@@ -1,28 +1,31 @@
-//! CR 118.7/118.9d, 601.2f-h, 702.41, 903.8 (frozen 2026-09-25):
+//! CR 118.7/118.9d, 601.2f-h, 903.8 (frozen 2026-09-25):
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
-//! Counts/tax are historical facts authenticated by accepted-input replay.
+//! Tax is a historical fact authenticated by accepted-input replay.
 //! Never validate a locked total by consulting the later battlefield.
 use super::*;
+use mtg_contracts::kir::SpellCostChange;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct CostLock {
+pub struct CostLock {
     increases: Quantity,
-    reducers: Vec<CountFact>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    static_changes: Vec<SpellCostChange>,
 }
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct CountFact {
-    slot: u32,
-    count: u32,
+
+#[derive(Default)]
+pub(super) struct SpellCostChoices<'a> {
+    pub optional: &'a [String],
+    pub mode_mask: Option<u8>,
+    /// CR 608.2g, 118.9: the effect casting this spell pays no mana cost.
+    pub without_mana_cost: bool,
+    pub ordinary_graveyard: bool,
 }
-/// Pure construction: substitute only base, then X/additionals/increases, then
-/// every distinct reduction slot, finally floor generic at zero.
+/// Pure construction: substitute only base, then X/additionals/increases.
 fn total_cost(
     mut base: ManaCost,
     x: Option<&Quantity>,
     additionals: &[ManaCost],
     increases: &Quantity,
-    reductions: &[(Quantity, u32)],
 ) -> ManaCost {
     if let Some(x) = x {
         base.generic.add(x);
@@ -32,286 +35,571 @@ fn total_cost(
         base.colored.extend_from_slice(&cost.colored);
     }
     base.generic.add(increases);
-    for (per_object, count) in reductions {
-        let mut amount = per_object.clone();
-        amount.multiply(&Quantity::from(i64::from(*count)));
-        base.generic.subtract(&amount);
-    }
-    if base.generic.is_negative() {
-        base.generic = Quantity::zero();
-    }
     base
 }
-pub(super) fn entry_cost_lock_charge(entry: &StackInstance) -> usize {
+// CR 601.2f, 118.7a-d. Generic reductions only subtract generic
+// mana. A colored or colorless reduction consumes its own requirement
+// first; any excess then reduces generic mana. For these fixed symbols
+// the reductions commute because both use the same zero floor.
+fn apply_static_cost_changes(
+    cost: &mut ManaCost,
+    changes: &[SpellCostChange],
+) -> Result<(), String> {
+    for change in changes {
+        if let SpellCostChange::Increase { mana } = change {
+            if mana.generic.is_negative() {
+                return Err("negative static cost increase".into());
+            }
+            cost.generic.add(&mana.generic);
+            cost.colored.extend_from_slice(&mana.colored);
+        }
+    }
+    for change in changes {
+        if let SpellCostChange::Reduce { mana } = change {
+            if mana.generic.is_negative() {
+                return Err("negative static cost reduction".into());
+            }
+            cost.generic.subtract(&mana.generic);
+            for color in &mana.colored {
+                if let Some(index) = cost.colored.iter().position(|c| c == color) {
+                    cost.colored.remove(index);
+                } else {
+                    cost.generic.subtract(&1.into());
+                }
+            }
+        }
+    }
+    cost.generic = std::mem::take(&mut cost.generic).max(Quantity::zero());
+    Ok(())
+}
+
+impl CostLock {
+    /// CR 601.2f, 602.2b: an activation's own changes, read once as its
+    /// total is determined. An activation pays no commander tax.
+    pub(super) fn activation(static_changes: Vec<SpellCostChange>) -> Self {
+        Self {
+            increases: Quantity::zero(),
+            static_changes,
+        }
+    }
+}
+
+/// CR 601.2f, 602.2b: the announced activation total after its locked
+/// changes (no lock: the announced total itself).
+pub(super) fn locked_activation_total(
+    mut cost: ManaCost,
+    lock: Option<&CostLock>,
+) -> Result<ManaCost, String> {
+    if let Some(lock) = lock {
+        if lock.increases != Quantity::zero() {
+            return Err("activation cost lock with tax".into());
+        }
+        apply_static_cost_changes(&mut cost, &lock.static_changes)?;
+    }
+    Ok(cost)
+}
+
+/// The locked changes are, in printed order, a subsequence of the printed
+/// changes: each keeps its direction and colored symbols, and a counted one
+/// a nonnegative multiple of its generic mana (replay authenticates which
+/// applied and the count; CR 601.2f).
+fn activation_lock_consistent(
+    printed: &[mtg_contracts::ActivationCostChange],
+    locked: &[SpellCostChange],
+) -> bool {
+    let mut printed = printed.iter();
+    locked.iter().all(|locked| {
+        printed.any(|p| match (&p.change, locked) {
+            (SpellCostChange::Increase { mana: a }, SpellCostChange::Increase { mana: b })
+            | (SpellCostChange::Reduce { mana: a }, SpellCostChange::Reduce { mana: b }) => {
+                a.colored == b.colored
+                    && !b.generic.is_negative()
+                    && if p.multiplier.is_some() {
+                        a.generic > Quantity::zero() && b.generic.is_multiple_of(&a.generic)
+                    } else {
+                        a.generic == b.generic
+                    }
+            }
+            _ => false,
+        })
+    })
+}
+
+pub fn entry_cost_lock_charge(entry: &StackInstance) -> usize {
     entry
         .cost_lock
         .as_ref()
         .map_or(0, stored_history::payload_charge)
 }
-impl Game {
-    pub(super) fn cost_lock_charge(&self) -> usize {
-        let mut charge = self
-            .state
-            .rules
-            .stack
-            .iter()
-            .filter_map(|s| s.cost_lock.as_ref())
-            .fold(0usize, |n, lock| {
-                n.saturating_add(stored_history::payload_charge(lock))
-            });
-        // Cascade owners are already charged in full by cascade_charge.
-        if let Some(entry) = spell_cascade_grants::retained_resolving_entry(&self.state.rules.frame)
-        {
-            charge = charge.saturating_add(entry_cost_lock_charge(entry));
-        }
-        charge
+impl RulesTxn {
+    #[inline]
+    pub(crate) fn cost_lock_charge(&self) -> usize {
+        cost_lock_charge(self)
     }
 
+    #[inline]
     pub(super) fn cost_lock_inputs(
         &self,
-        card: CardId,
+        source: ObjectId,
         caster: PlayerId,
         from: Zone,
     ) -> Result<CostLock, String> {
-        let increases = if matches!(from, Zone::Command { .. }) {
-            if from != (Zone::Command { owner: caster }) {
-                return Err("unsupported command-zone casting permission".into());
-            }
-            self.state.rules.commanders.tax(card, caster)?
-        } else {
-            Quantity::zero()
-        };
-        let mut reducers = vec![];
-        for (slot, ability) in self.definition(card)?.static_abilities.iter().enumerate() {
-            if let Some((_, selector)) = ability.effect.counted_generic_reduction() {
-                let mut count = 0u32;
-                for object in self.state.rules.objects.values() {
-                    if object.present_on_battlefield()
-                        && (selector.controller == CountController::Any
-                            || object.controller == caster)
-                        && self
-                            .copiable_definition(object.id)?
-                            .characteristics
-                            .has_type(selector.kind)
-                    {
-                        count = count.checked_add(1).ok_or("battlefield count overflow")?;
-                    }
-                }
-                reducers.push(CountFact {
-                    slot: u32::try_from(slot).map_err(|_| "reducer slot overflow")?,
-                    count,
-                });
-            }
-        }
-        Ok(CostLock {
-            increases,
-            reducers,
-        })
+        cost_lock_inputs(self, source, caster, from)
     }
+
+    /// CR 601.2f, 602.2b: the activated ability's own cost changes that
+    /// apply now, each multiplied by its count, read from `source` as its
+    /// statics are.
+    #[inline]
+    pub(super) fn activation_cost_lock(
+        &self,
+        source: ObjectId,
+        changes: &[mtg_contracts::ActivationCostChange],
+    ) -> Result<Option<CostLock>, String> {
+        activation_cost_lock(self, source, changes)
+    }
+
+    #[inline]
     pub(super) fn validate_hybrid_colors(
         &self,
-        card: CardId,
+        source: ObjectId,
         colors: &[HybridPayment],
     ) -> Result<(), String> {
-        let symbols = &self.definition(card)?.characteristics.hybrid_mana;
-        if symbols.is_empty()
-            || symbols.len() != colors.len()
-            || !symbols
-                .iter()
-                .zip(colors)
-                .all(|(s, c)| s.colors.contains(c))
-        {
-            return Err("hybrid announcement requires one allowed color per printed symbol".into());
-        }
-        Ok(())
+        validate_hybrid_colors(self, source, colors)
     }
+
+    /// CR 107.4e-f, 601.2b, 602.2b: the hybrid symbols this entry's spell or
+    /// activated ability announces.
+    #[inline]
+    pub(crate) fn entry_hybrid_symbols(
+        &self,
+        entry: &StackInstance,
+    ) -> Result<&[ColorHybridSymbol], String> {
+        entry_hybrid_symbols(self, entry)
+    }
+
+    #[inline]
     pub(super) fn construct_spell_cost(
         &self,
-        card: CardId,
-        alternative: Option<cascade::AlternativeCost>,
+        source: ObjectId,
+        from: Zone,
         x: Option<&Quantity>,
-        selected: &[String],
+        choices: SpellCostChoices<'_>,
         hybrid: Option<&[HybridPayment]>,
         lock: &CostLock,
     ) -> Result<ManaCost, String> {
-        let definition = self.definition(card)?;
-        let program = definition
-            .spell
-            .as_ref()
-            .ok_or("missing spell cost program")?;
-        if lock.increases.is_negative() {
-            return Err("negative locked increase".into());
-        }
-        let slots = definition
-            .static_abilities
-            .iter()
-            .enumerate()
-            .filter_map(|(slot, a)| a.effect.counted_generic_reduction().map(|(q, _)| (slot, q)))
-            .collect::<Vec<_>>();
-        if lock.reducers.len() != slots.len() {
-            return Err("cost lock reducer count invariant".into());
-        }
-        let mut reductions = vec![];
-        for ((slot, per_object), fact) in slots.into_iter().zip(&lock.reducers) {
-            if usize::try_from(fact.slot).ok() != Some(slot)
-                || fact.count as usize
-                    > capacities::OWNED_LIMIT * 4 + capacities::TOKEN_CAPACITY as usize
-            {
-                return Err("cost lock reducer slot/battlefield bound invariant".into());
-            }
-            reductions.push((per_object, fact.count));
-        }
-        let mut additional = vec![];
-        for (index, identity) in selected.iter().enumerate() {
-            if selected[..index].contains(identity) {
-                return Err("duplicate additional cost".into());
-            }
-            additional.push(
-                program
-                    .optional_additional_costs
-                    .iter()
-                    .find(|c| c.identity == *identity)
-                    .ok_or("foreign additional cost")?
-                    .mana
-                    .clone(),
-            );
-        }
-        Ok(total_cost(
-            match alternative {
-                None => {
-                    let mut cost = definition.characteristics.mana_cost.clone();
-                    if let Some(colors) = hybrid {
-                        self.validate_hybrid_colors(card, colors)?;
-                        cost.colored
-                            .extend(colors.iter().filter_map(|choice| choice.color()));
-                    }
-                    cost
-                }
-                Some(cascade::AlternativeCost::WithoutManaCost) => zero_mana_cost(),
-                Some(cascade::AlternativeCost::Bestow) => {
-                    mtg_contracts::bestow_alternative(definition)
-                        .ok_or("missing printed bestow cost")?
-                        .0
-                        .clone()
-                }
-            },
-            x,
-            &additional,
-            &lock.increases,
-            &reductions,
-        ))
+        construct_spell_cost(self, source, from, x, choices, hybrid, lock)
     }
+
+    #[inline]
     pub(super) fn lock_spell_cost(&mut self) -> Result<(), String> {
-        let entry = self.top()?;
-        if !entry.kind.is_spell() {
-            return Ok(());
-        }
-        if entry.cost_lock.is_some() {
-            return self.validate_cost_lock(entry);
-        }
-        if entry.alternative_cost.is_none()
-            && !self
-                .copiable_definition(entry.source)?
-                .characteristics
-                .hybrid_mana
-                .is_empty()
-        {
-            self.validate_hybrid_colors(entry.source.card, &entry.hybrid_colors)?;
-        }
-        let lock = self.cost_lock_inputs(entry.source.card, entry.controller, entry.cast_from)?;
-        let total = self.construct_spell_cost(
-            entry.source.card,
-            entry.alternative_cost,
-            entry.x.as_ref(),
-            entry.selected_additional_costs.as_deref().unwrap_or(&[]),
-            (!entry.hybrid_colors.is_empty()).then_some(entry.hybrid_colors.as_slice()),
-            &lock,
-        )?;
-        let entry = self
-            .state
-            .rules
-            .stack
-            .last_mut()
-            .ok_or("missing lock entry")?;
-        entry.total_cost = total;
-        entry.cost_lock = Some(lock);
-        Ok(())
+        lock_spell_cost(self)
     }
-    pub(super) fn validate_cost_lock(&self, entry: &StackInstance) -> Result<(), String> {
-        if self.is_spell_copy(entry) {
-            return if entry.cost_lock.is_none()
-                && entry.hybrid_colors.is_empty()
-                && entry.paid.is_none()
-                && entry.total_cost == zero_mana_cost()
-                && entry.cast_from == Zone::Stack
-            {
-                Ok(())
-            } else {
-                Err("spell copy has casting or payment provenance".into())
-            };
-        }
-        let needs_choice = entry.kind.is_spell()
-            && entry.alternative_cost.is_none()
-            && !self
-                .copiable_definition(entry.source)?
-                .characteristics
-                .hybrid_mana
-                .is_empty();
-        let choosing = matches!(self.underlying_mana_frame(&self.state.rules.frame),Frame::HybridCost {cast} if cast.stack_id==entry.id);
-        if choosing && (!needs_choice || entry.paid.is_some())
-            || (!entry.hybrid_colors.is_empty()) != (needs_choice && !choosing)
-        {
-            return Err("hybrid announcement binding invariant".into());
-        }
-        if !entry.hybrid_colors.is_empty() {
-            self.validate_hybrid_colors(entry.source.card, &entry.hybrid_colors)?;
-        }
-        if !entry.kind.is_spell() {
-            return if entry.cost_lock.is_none() {
-                Ok(())
-            } else {
-                Err("nonspell cost lock".into())
-            };
-        }
-        if let Some(lock) = &entry.cost_lock {
-            if matches!(self.underlying_mana_frame(&self.state.rules.frame),
-                Frame::AdditionalCosts {cast} | Frame::HybridCost {cast} | Frame::AnnounceX {cast} | Frame::Modes {cast} | Frame::Targets {cast} | Frame::EntityTargets {cast} | Frame::StackTargets {cast} | Frame::PlayerTargets {cast} if cast.stack_id == entry.id)
-            {
-                return Err("spell cost locked before announcement choices".into());
-            }
-            if (!matches!(entry.cast_from, Zone::Command { .. })
-                && lock.increases != Quantity::zero())
-                || entry.total_cost
-                    != self.construct_spell_cost(
-                        entry.source.card,
-                        entry.alternative_cost,
-                        entry.x.as_ref(),
-                        entry.selected_additional_costs.as_deref().unwrap_or(&[]),
-                        (!entry.hybrid_colors.is_empty()).then_some(entry.hybrid_colors.as_slice()),
-                        lock,
-                    )?
-            {
-                return Err("locked spell total invariant".into());
-            }
-            return Ok(());
-        }
-        let frame = self.underlying_mana_frame(&self.state.rules.frame);
-        if entry.paid.is_none()
-            && matches!(frame,
-            Frame::AdditionalCosts {cast} | Frame::HybridCost {cast} | Frame::AnnounceX {cast} | Frame::Modes {cast} | Frame::Targets {cast} | Frame::EntityTargets {cast} | Frame::StackTargets {cast} | Frame::PlayerTargets {cast} if cast.stack_id == entry.id)
-            || matches!(frame, Frame::Fault { .. } | Frame::Finished { .. })
-        {
-            return Ok(());
-        }
-        Err("missing spell cost lock".into())
+
+    #[inline]
+    pub(crate) fn validate_cost_lock(&self, entry: &StackInstance) -> Result<(), String> {
+        validate_cost_lock(self, entry)
     }
 }
+
+fn cost_lock_charge(txn: &RulesTxn) -> usize {
+    // Every invocation has one owner: its stack entry, or the detached
+    // table while a frame still resolves it.
+    let rules = &txn.state.rules;
+    rules
+        .stack
+        .iter()
+        .chain(rules.detached.values())
+        .fold(0usize, |n, entry| {
+            n.saturating_add(entry_cost_lock_charge(entry))
+        })
+}
+fn cost_lock_inputs(
+    txn: &RulesTxn,
+    source: ObjectId,
+    caster: PlayerId,
+    from: Zone,
+) -> Result<CostLock, String> {
+    let increases = if matches!(from, Zone::Command { .. }) {
+        if from != (Zone::Command { owner: caster }) {
+            return Err("unsupported command-zone casting permission".into());
+        }
+        txn.state.rules.commanders.tax(source.card, caster)?
+    } else {
+        Quantity::zero()
+    };
+    let static_changes = txn.static_cost_changes(source, caster)?;
+    Ok(CostLock {
+        increases,
+        static_changes,
+    })
+}
+fn activation_cost_lock(
+    txn: &RulesTxn,
+    source: ObjectId,
+    changes: &[mtg_contracts::ActivationCostChange],
+) -> Result<Option<CostLock>, String> {
+    if changes.is_empty() {
+        return Ok(None);
+    }
+    let object = txn.current(source)?;
+    let mut locked = Vec::new();
+    for change in changes {
+        if !txn.condition_holds(object, change.condition.as_ref())? {
+            continue;
+        }
+        let mut applied = change.change.clone();
+        if let Some(amount) = &change.multiplier {
+            let count = txn
+                .cost_amount(object, amount)?
+                .ok_or("invalid activation cost multiplier")?;
+            if count.is_negative() {
+                return Err("negative activation cost multiplier".into());
+            }
+            let (SpellCostChange::Increase { mana } | SpellCostChange::Reduce { mana }) =
+                &mut applied;
+            mana.generic.multiply(&count);
+        }
+        locked.push(applied);
+    }
+    Ok(Some(CostLock::activation(locked)))
+}
+fn validate_hybrid_colors(
+    txn: &RulesTxn,
+    source: ObjectId,
+    colors: &[HybridPayment],
+) -> Result<(), String> {
+    stack_costs::validate_hybrid_choice(
+        &txn.copiable_definition(source)?.characteristics.hybrid_mana,
+        colors,
+    )
+}
+fn entry_hybrid_symbols<'txn>(
+    txn: &'txn RulesTxn,
+    entry: &StackInstance,
+) -> Result<&'txn [ColorHybridSymbol], String> {
+    Ok(match entry.kind {
+        // CR 118.9, 608.2g: a cast without its mana cost pays no symbol.
+        StackKind::Spell if entry.without_mana_cost => &[],
+        StackKind::Spell => &txn.stack_definition(entry)?.characteristics.hybrid_mana,
+        StackKind::Activated { .. } => &txn.entry_activated(entry)?.hybrid_mana,
+        _ => &[],
+    })
+}
+fn construct_spell_cost(
+    txn: &RulesTxn,
+    source: ObjectId,
+    from: Zone,
+    x: Option<&Quantity>,
+    choices: SpellCostChoices<'_>,
+    hybrid: Option<&[HybridPayment]>,
+    lock: &CostLock,
+) -> Result<ManaCost, String> {
+    let definition = txn.copiable_definition(source)?;
+    let program = definition
+        .spell
+        .as_ref()
+        .ok_or("missing spell cost program")?;
+    if lock.increases.is_negative() {
+        return Err("negative locked increase".into());
+    }
+    optional_costs::validate_cost_selections(
+        program
+            .optional_additional_costs
+            .iter()
+            .chain(&definition.alternative_cost),
+        choices.optional,
+    )?;
+    let mut additional = vec![];
+    if let Some(mask) = choices.mode_mask {
+        let modal = definition
+            .modal_spell
+            .as_ref()
+            .filter(|modal| modal.selections.contains_key(&mask))
+            .ok_or("unknown mode selection for spell cost")?;
+        if let Some((mana, count)) = modal.selected_cost(mask) {
+            additional.extend(std::iter::repeat_n(mana.clone(), count as usize));
+        }
+    }
+    // CR 118.9, 702.74a: an announced alternative cost replaces the
+    // mana cost of a hand or command-zone cast.
+    let mut alternative = None;
+    for identity in choices.optional {
+        if let Some(cost) = definition
+            .alternative_cost
+            .as_ref()
+            .filter(|c| c.identity == *identity)
+        {
+            if optional_costs::alternative_cost_in_zone(
+                definition,
+                from,
+                choices.ordinary_graveyard,
+            )
+            .is_none()
+                || choices.without_mana_cost
+                || x.is_some()
+                || hybrid.is_some()
+            {
+                return Err("alternative cost announced outside its casting route".into());
+            }
+            alternative = Some(cost.mana.clone());
+            continue;
+        }
+        additional.push(
+            program
+                .optional_additional_costs
+                .iter()
+                .find(|c| c.identity == *identity)
+                .ok_or("foreign additional cost")?
+                .mana
+                .clone(),
+        );
+    }
+    let mut cost = total_cost(
+        {
+            // CR 702.34a, 118.9: the flashback cost replaces the mana cost
+            // of a spell cast from its owner's graveyard.
+            let mut cost = match from {
+                // CR 118.9, 118.9a, 107.3b: casting without paying the
+                // mana cost is the one alternative cost; X can only be
+                // 0, and no hybrid symbol is paid. Additional costs
+                // and increases still apply (CR 118.9d).
+                _ if choices.without_mana_cost => {
+                    if txn.is_face_down(source)
+                        || hybrid.is_some()
+                        || x.is_some_and(|x| *x != Quantity::zero())
+                    {
+                        return Err(
+                            "a cast without its mana cost pays no X, hybrid or face-down cost"
+                                .into(),
+                        );
+                    }
+                    zero_mana_cost()
+                }
+                // CR 702.37a, c: a face-down spell pays {3} rather than
+                // its mana cost (an alternative cost, CR 118.9).
+                _ if txn.is_face_down(source) => {
+                    if x.is_some() || hybrid.is_some() {
+                        return Err("a face-down cast announces no X or hybrid".into());
+                    }
+                    FaceDownCast::cast_cost()
+                }
+                Zone::Graveyard { .. } if choices.ordinary_graveyard => {
+                    alternative.unwrap_or_else(|| definition.characteristics.mana_cost.clone())
+                }
+                // CR 702.81a, 702.133a: retrace and jump-start use the
+                // mana cost; their discard is a chosen-object cost.
+                Zone::Graveyard { .. }
+                    if definition.retrace || definition.has_graveyard_discard() =>
+                {
+                    definition.characteristics.mana_cost.clone()
+                }
+                // CR 702.138a, 118.9: the escape cost replaces it.
+                Zone::Graveyard { .. } if definition.escape.is_some() => {
+                    if x.is_some() || hybrid.is_some() {
+                        return Err("escape cost announces no X or hybrid".into());
+                    }
+                    definition
+                        .escape
+                        .as_ref()
+                        .map(|e| e.mana.clone())
+                        .ok_or("missing escape cost")?
+                }
+                Zone::Graveyard { .. }
+                    if source.face == CardFace::Back
+                        && txn
+                            .definition(source.card)?
+                            .transformed_cast_cost()
+                            .is_some() =>
+                {
+                    txn.definition(source.card)?
+                        .transformed_cast_cost()
+                        .ok_or("missing transforming cast cost")?
+                        .clone()
+                }
+                Zone::Graveyard { .. } => {
+                    if x.is_some() || hybrid.is_some() {
+                        return Err("flashback cost announces no X or hybrid".into());
+                    }
+                    definition
+                        .flashback
+                        .clone()
+                        .ok_or("graveyard cast without flashback")?
+                }
+                _ => alternative.unwrap_or_else(|| definition.characteristics.mana_cost.clone()),
+            };
+            if let Some(colors) = hybrid {
+                txn.validate_hybrid_colors(source, colors)?;
+                for choice in colors {
+                    choice.add_to(&mut cost);
+                }
+            }
+            cost
+        },
+        x,
+        &additional,
+        &lock.increases,
+    );
+    apply_static_cost_changes(&mut cost, &lock.static_changes)?;
+    Ok(cost)
+}
+fn lock_spell_cost(txn: &mut RulesTxn) -> Result<(), String> {
+    let entry = txn.top()?;
+    if !entry.kind.is_spell() {
+        return Ok(());
+    }
+    if entry.cost_lock.is_some() {
+        return txn.validate_cost_lock(entry);
+    }
+    if !txn
+        .stack_definition(entry)?
+        .characteristics
+        .hybrid_mana
+        .is_empty()
+    {
+        txn.validate_hybrid_colors(entry.source_id()?, &entry.hybrid_colors)?;
+    }
+    let lock = txn.cost_lock_inputs(entry.source_id()?, entry.controller, entry.cast_from)?;
+    let total = txn.construct_spell_cost(
+        entry.source_id()?,
+        entry.cast_from,
+        entry.x.as_ref(),
+        SpellCostChoices {
+            optional: entry.selected_additional_costs.as_deref().unwrap_or(&[]),
+            mode_mask: entry.mode_mask,
+            without_mana_cost: entry.without_mana_cost,
+            ordinary_graveyard: entry.play_permission.is_some(),
+        },
+        (!entry.hybrid_colors.is_empty()).then_some(entry.hybrid_colors.as_slice()),
+        &lock,
+    )?;
+    let entry = txn
+        .rules_mut()
+        .stack
+        .last_mut()
+        .ok_or("missing lock entry")?;
+    entry.total_cost = total;
+    entry.cost_lock = Some(lock);
+    Ok(())
+}
+fn validate_cost_lock(txn: &RulesTxn, entry: &StackInstance) -> Result<(), String> {
+    if txn.is_spell_copy(entry) {
+        let symbols = txn.entry_hybrid_symbols(entry)?;
+        let valid_hybrid = if symbols.is_empty() {
+            entry.hybrid_colors.is_empty()
+        } else {
+            stack_costs::validate_hybrid_choice(symbols, &entry.hybrid_colors).is_ok()
+        };
+        return if entry.cost_lock.is_none()
+            && valid_hybrid
+            && entry.paid.is_none()
+            && entry.total_cost == zero_mana_cost()
+            && entry.cast_from == Zone::Stack
+        {
+            Ok(())
+        } else {
+            Err("spell copy has casting or payment provenance".into())
+        };
+    }
+    let symbols = txn.entry_hybrid_symbols(entry)?;
+    let needs_choice = !symbols.is_empty();
+    let frame = txn.underlying_mana_frame(&txn.state.rules.frame)?;
+    let choosing = matches!(frame, Frame::HybridCost {cast} if cast.stack_id==entry.id);
+    // CR 601.2b: optional additional costs are declared before hybrid
+    // symbols, so the symbols stay unchosen through that stage.
+    let declaring = matches!(frame, Frame::ChooseModes {cast} | Frame::AdditionalCosts {cast} if cast.stack_id==entry.id);
+    // A game can end (CR 104.2a) while a spell is still being announced;
+    // its unpaid entry then keeps whatever it had announced.
+    let unfinished =
+        entry.paid.is_none() && matches!(frame, Frame::Fault { .. } | Frame::Finished { .. });
+    if choosing && (!needs_choice || entry.paid.is_some())
+        || (unfinished && !needs_choice && !entry.hybrid_colors.is_empty())
+        || (!unfinished
+            && (!entry.hybrid_colors.is_empty()) != (needs_choice && !choosing && !declaring))
+    {
+        return Err("hybrid announcement binding invariant".into());
+    }
+    if !entry.hybrid_colors.is_empty() {
+        stack_costs::validate_hybrid_choice(symbols, &entry.hybrid_colors)?;
+    }
+    if !entry.kind.is_spell() {
+        // CR 602.2b: an activation's hybrid symbols precede its X.
+        if entry.x.is_some() && needs_choice && entry.hybrid_colors.is_empty() {
+            return Err("activation announcement order invariant".into());
+        }
+        let changes = match entry.kind {
+            StackKind::Activated { .. } => &txn.entry_activated(entry)?.cost_changes,
+            _ => &vec![],
+        };
+        return match &entry.cost_lock {
+            None if changes.is_empty() => Ok(()),
+            Some(lock)
+                if !changes.is_empty()
+                    && lock.increases == Quantity::zero()
+                    && activation_lock_consistent(changes, &lock.static_changes) =>
+            {
+                Ok(())
+            }
+            _ => Err("activation cost lock invariant".into()),
+        };
+    }
+    // CR 601.2b: optional additional costs, then hybrid symbols, then X are
+    // announced in order, and the cost locks (CR 601.2f) only after all of
+    // them. A game that ends mid-announcement keeps that prefix.
+    let definition = txn.stack_definition(entry)?;
+    let additional_pending = !txn.optional_cost_declarations(entry)?.is_empty()
+        && entry.selected_additional_costs.is_none();
+    let hybrid_pending = needs_choice && entry.hybrid_colors.is_empty();
+    let x_pending = definition.x_mana_cost && entry.x.is_none();
+    if (!entry.hybrid_colors.is_empty() && additional_pending)
+        || (entry.x.is_some() && (additional_pending || hybrid_pending))
+        || (entry.cost_lock.is_some() && (additional_pending || hybrid_pending || x_pending))
+    {
+        return Err("spell announcement order invariant".into());
+    }
+    if let Some(lock) = &entry.cost_lock {
+        if matches!(txn.underlying_mana_frame(&txn.state.rules.frame)?,
+                Frame::ChooseModes {cast} | Frame::AdditionalCosts {cast} | Frame::HybridCost {cast} | Frame::AnnounceX {cast} | Frame::Targets {cast} | Frame::EntityTargets {cast} | Frame::StackTargets {cast} | Frame::PlayerTargets {cast} if cast.stack_id == entry.id)
+        {
+            return Err("spell cost locked before announcement choices".into());
+        }
+        if (!matches!(entry.cast_from, Zone::Command { .. }) && lock.increases != Quantity::zero())
+            || entry.total_cost
+                != txn.construct_spell_cost(
+                    entry.source_id()?,
+                    entry.cast_from,
+                    entry.x.as_ref(),
+                    SpellCostChoices {
+                        optional: entry.selected_additional_costs.as_deref().unwrap_or(&[]),
+                        mode_mask: entry.mode_mask,
+                        without_mana_cost: entry.without_mana_cost,
+                        ordinary_graveyard: entry.play_permission.is_some(),
+                    },
+                    (!entry.hybrid_colors.is_empty()).then_some(entry.hybrid_colors.as_slice()),
+                    lock,
+                )?
+        {
+            return Err("locked spell total invariant".into());
+        }
+        return Ok(());
+    }
+    let frame = txn.underlying_mana_frame(&txn.state.rules.frame)?;
+    // Only an unpaid entry may lack its lock: payment follows the lock.
+    if entry.paid.is_none()
+        && (matches!(frame,
+            Frame::ChooseModes {cast} | Frame::AdditionalCosts {cast} | Frame::HybridCost {cast} | Frame::AnnounceX {cast} | Frame::Targets {cast} | Frame::EntityTargets {cast} | Frame::StackTargets {cast} | Frame::PlayerTargets {cast} if cast.stack_id == entry.id)
+            || matches!(frame, Frame::Fault { .. } | Frame::Finished { .. }))
+    {
+        return Ok(());
+    }
+    Err("missing spell cost lock".into())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    // Synthetic typed composition: no complete optional-affinity source is admitted.
     #[test]
-    fn m4e_pure_cost_order_x_additionals_tax_multiple_slots_and_floor() {
+    fn pure_cost_adds_x_additionals_and_tax_to_the_base() {
         let base = ManaCost {
             generic: 2.into(),
             colored: vec![Color::W, Color::C],
@@ -320,40 +608,12 @@ mod tests {
             generic: 3.into(),
             colored: vec![Color::U],
         };
-        let result = total_cost(
-            base,
-            Some(&4.into()),
-            &[additional],
-            &2.into(),
-            &[(2.into(), 3), (1.into(), 4)],
-        );
         assert_eq!(
-            result,
+            total_cost(base, Some(&4.into()), &[additional], &2.into()),
             ManaCost {
-                generic: 1.into(),
+                generic: 11.into(),
                 colored: vec![Color::W, Color::C, Color::U]
             }
-        );
-        assert_eq!(
-            total_cost(
-                zero_mana_cost(),
-                None,
-                &[ManaCost {
-                    generic: 3.into(),
-                    colored: vec![Color::R]
-                }],
-                &2.into(),
-                &[(3.into(), 2)]
-            ),
-            ManaCost {
-                generic: 0.into(),
-                colored: vec![Color::R]
-            }
-        );
-        let huge: Quantity = "999999999999999999999999999999999".parse().unwrap();
-        assert_eq!(
-            total_cost(zero_mana_cost(), None, &[], &0.into(), &[(huge, 656)]),
-            zero_mana_cost()
         );
     }
 }

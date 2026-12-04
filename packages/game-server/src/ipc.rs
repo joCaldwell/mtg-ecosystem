@@ -1,11 +1,8 @@
 //! Host-private, length-prefixed stdio protocol. Never route these DTOs to HTTP.
 pub use crate::worker::WorkerIdentity;
 use crate::{
-    protocol::{
-        CommandEnvelope, CommandExecution, ExecutionStatus, SeatResume, StreamPage,
-        SubmissionResult,
-    },
-    worker::{ClockControl, Worker, WorkerPhase},
+    protocol::{CommandEnvelope, CommandExecution, ExecutionStatus, StreamPage, SubmissionResult},
+    worker::{ClockControl, Worker},
 };
 use mtg_contracts::{Catalog, strict_read};
 use mtg_core::MatchConfig;
@@ -25,34 +22,12 @@ pub const TASKS_MAX: u64 = 32;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "command", rename_all = "snake_case", deny_unknown_fields)]
 pub enum WorkerCommand {
-    Submit {
-        seat: u8,
-        request: CommandEnvelope,
-    },
-    CancelQueued {
-        seat: u8,
-        request: CommandEnvelope,
-    },
-    Resume {
-        seat: u8,
-    },
-    QueryActions {
-        seat: u8,
-        request: crate::protocol::ActionQueryRequest,
-    },
+    Submit { seat: u8, request: CommandEnvelope },
+    CancelQueued { seat: u8, request: CommandEnvelope },
     Advance,
-    Page {
-        seat: u8,
-        after: u64,
-        limit: u32,
-    },
-    Execution {
-        seat: u8,
-        command_id: String,
-    },
-    Clock {
-        control: ClockControl,
-    },
+    Page { seat: u8, after: u64, limit: u32 },
+    Execution { seat: u8, command_id: String },
+    Clock { control: ClockControl },
     Shutdown,
 }
 impl WorkerCommand {
@@ -60,8 +35,6 @@ impl WorkerCommand {
         let seat = match self {
             Self::Submit { seat, .. }
             | Self::CancelQueued { seat, .. }
-            | Self::QueryActions { seat, .. }
-            | Self::Resume { seat }
             | Self::Page { seat, .. }
             | Self::Execution { seat, .. } => Some(*seat),
             _ => None,
@@ -72,10 +45,6 @@ impl WorkerCommand {
                 if command_id.len()!=32 || !command_id.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)))
         {
             return Err(FrameError::Invalid);
-        }
-        if let Self::QueryActions { request, .. } = self {
-            let text = serde_json::to_string(request).map_err(|_| FrameError::Invalid)?;
-            crate::protocol::decode_action_request(&text).map_err(|_| FrameError::Invalid)?;
         }
         Ok(())
     }
@@ -125,12 +94,6 @@ pub enum WorkerReply {
     },
     Execution {
         execution: Option<CommandExecution>,
-    },
-    Resume {
-        resume: Box<SeatResume>,
-    },
-    Actions {
-        response: Box<crate::protocol::ActionQueryResponse>,
     },
     Stopped,
     Error {
@@ -319,15 +282,6 @@ fn own_limits() -> Result<KernelLimits, String> {
     }
     limits_at(group)
 }
-fn status(worker: &Worker) -> ExecutionStatus {
-    match worker.host_state().phase {
-        WorkerPhase::Running => ExecutionStatus::Running,
-        WorkerPhase::Waiting => ExecutionStatus::Waiting,
-        WorkerPhase::Paused { .. } => ExecutionStatus::ResourcePaused,
-        WorkerPhase::Faulted => ExecutionStatus::Faulted,
-        WorkerPhase::Finished { .. } => ExecutionStatus::Finished,
-    }
-}
 fn failure(reason: &str) -> WorkerReply {
     WorkerReply::Error {
         code: if reason.contains("idempotency key reused with different command") {
@@ -339,14 +293,11 @@ fn failure(reason: &str) -> WorkerReply {
 }
 fn handle(worker: &mut Worker, command: WorkerCommand) -> WorkerReply {
     match command {
-        WorkerCommand::QueryActions { seat, request } => WorkerReply::Actions {
-            response: Box::new(worker.query_actions(seat, request, Instant::now())),
-        },
         WorkerCommand::Submit { seat, request } => {
             match worker.submit(seat, request, Instant::now()) {
                 Ok(result) => WorkerReply::Submission {
                     result,
-                    status: status(worker),
+                    status: worker.host_state().phase.execution_status(),
                 },
                 Err(reason) => failure(&reason),
             }
@@ -355,7 +306,7 @@ fn handle(worker: &mut Worker, command: WorkerCommand) -> WorkerReply {
             match worker.cancel_queued(seat, request, Instant::now()) {
                 Ok(result) => WorkerReply::Submission {
                     result,
-                    status: status(worker),
+                    status: worker.host_state().phase.execution_status(),
                 },
                 Err(reason) => failure(&reason),
             }
@@ -382,14 +333,6 @@ fn handle(worker: &mut Worker, command: WorkerCommand) -> WorkerReply {
                 },
             }
         }
-        WorkerCommand::Resume { seat } => match worker.resume(seat) {
-            Ok(resume) => WorkerReply::Resume {
-                resume: Box::new(resume),
-            },
-            Err(_) => WorkerReply::Error {
-                code: WorkerErrorCode::Unavailable,
-            },
-        },
         WorkerCommand::Execution { seat, command_id } => {
             match worker.command_execution(seat, &command_id) {
                 Ok(execution) => WorkerReply::Execution { execution },
@@ -461,7 +404,7 @@ pub fn run_child(
                     identity: worker.identity().clone(),
                     pid: std::process::id(),
                     limits,
-                    status: status(&worker),
+                    status: worker.host_state().phase.execution_status(),
                     read: worker.read_descriptor()?,
                 },
             },
@@ -551,6 +494,26 @@ mod tests {
             assert!(decode::<RequestFrame>(body).is_err());
         }
         assert!(encode(&"x".repeat(MAX_FRAME_BYTES)).is_err());
+    }
+    #[test]
+    fn retired_resume_ipc_tags_are_rejected() {
+        assert!(decode::<WorkerCommand>(br#"{"command":"resume","seat":0}"#).is_err());
+        let fixture = crate::resume_reader::tests::Fixture::new();
+        let old_reply = serde_json::to_vec(&serde_json::json!({
+            "reply": "resume",
+            "resume": fixture.worker.resume(0).unwrap(),
+        }))
+        .unwrap();
+        assert!(matches!(
+            decode::<WorkerReply>(&old_reply),
+            Err(FrameError::Invalid)
+        ));
+        assert_eq!(
+            decode::<WorkerCommand>(br#"{"command":"clock","control":"resume"}"#).unwrap(),
+            WorkerCommand::Clock {
+                control: ClockControl::Resume,
+            }
+        );
     }
     #[test]
     fn invalid_seats_pages_ids_and_cgroup_paths_reject() {

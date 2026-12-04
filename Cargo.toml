@@ -1,5 +1,17 @@
 [workspace]
-members = ["packages/game-engine/crates/contracts", "packages/game-engine/crates/compiler", "packages/game-engine/crates/core", "packages/game-engine/crates/sim", "packages/game-server"]
+members = [
+    "packages/game-engine/crates/build-id",
+    "packages/game-engine/crates/compiler",
+    "packages/game-engine/crates/contracts",
+    "packages/game-engine/crates/core",
+    "packages/game-engine/crates/env",
+    "packages/game-engine/crates/observe",
+    "packages/game-engine/crates/oracle-ast",
+    "packages/game-engine/crates/sim",
+    "packages/game-engine/crates/view",
+    "packages/game-engine/crates/witness",
+    "packages/game-server",
+]
 resolver = "3"
 
 [workspace.package]
@@ -9,33 +21,76 @@ rust-version = "1.99"
 publish = false
 
 [workspace.dependencies]
+mtg-view = { path = "packages/game-engine/crates/view" }
+mtg-observe = { path = "packages/game-engine/crates/observe" }
+mtg-sim = { path = "packages/game-engine/crates/sim" }
+
 serde = { version = "1.0", features = ["derive"] }
-serde_json = { version = "1.0", features = ["raw_value"] }
+# float_roundtrip unifies serde_json with the host's jsonschema feature set, so
+# every selection (one crate or the workspace) shares one compiled copy.
+serde_json = { version = "1.0", features = ["raw_value", "float_roundtrip"] }
 schemars = "=1.2.3"
 num-bigint = "0.4"
 num-traits = "0.2"
 sha2 = "0.10"
 mtg-contracts = { path = "packages/game-engine/crates/contracts" }
+mtg-build-id = { path = "packages/game-engine/crates/build-id" }
+mtg-oracle-ast = { path = "packages/game-engine/crates/oracle-ast" }
 mtg-compiler = { path = "packages/game-engine/crates/compiler" }
 mtg-core = { path = "packages/game-engine/crates/core" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
 
+# The gate denies every other Clippy warning. These two would reshape rules
+# data (boxing snapshot-bearing enum variants) or long-standing internal call
+# signatures; neither signals a defect.
+[workspace.lints.clippy]
+large_enum_variant = "allow"
+too_many_arguments = "allow"
+
 [profile.release]
 overflow-checks = true
 
-# Optimize runtime-heavy verification while retaining development checks.
-# https://doc.rust-lang.org/cargo/reference/profiles.html
-[profile.test]
-opt-level = 2
-debug-assertions = true
-overflow-checks = true
+# One debug profile for check, Clippy, tests and the edit loop: `test` inherits
+# `dev`, so every command shares dependency artifacts and incremental state.
+# `debug = 0` skips DWARF/line tables (`panic!` keeps file:line and backtraces
+# keep symbol names); `lto = "off"` disables ThinLocal LTO across CGUs when
+# package overrides set `opt-level >= 1` (`mtg-core`, `mtg-contracts`), preventing
+# 136-CGU rebuild storms. Measured on 32T 9950X: warm `mtg-core` build
+# 57.6 -> 19.5 s, `mtg-compiler` 21.0 -> 6.9 s, cold 3m21s -> 1m31s, disk
+# 11 -> 8.4 GiB. ThinLocal runs engine tests ~20% faster, but a warm
+# `check:engine:gate` after a one-line edit (2 alternating rounds, load 10-25)
+# took 29.3 s (mtg-core engine) and 22.9 s (mtg-compiler) here against 42.6 s
+# and 20.7 s with ThinLocal, whose mtg-core rebuild alone took 26 s instead of 12 s.
+# `lto = "off"` deepens debug frames; the gate still runs tests at
+# libtest's default 2 MiB thread stack, so a test that outgrows it fails there.
+# https://doc.rust-lang.org/cargo/reference/profiles.html#debug
+# https://doc.rust-lang.org/cargo/reference/profiles.html#lto
+[profile.dev]
+debug = 0
+lto = "off"
 
-# Focused development tests favor compile time and keep backtrace locations.
-[profile.quick]
-inherits = "dev"
-opt-level = 0
-debug = "line-tables-only"
-debug-assertions = true
-overflow-checks = true
+# External packages are optimized once per worktree and carry no debug info.
+# https://doc.rust-lang.org/cargo/reference/profiles.html#overrides
+[profile.dev.package."*"]
+opt-level = 2
+debug = false
+
+# The rules hot path. Measured once in the single gate shape (jobs 8, 32
+# threads; generated/phase2d-1/opt-trial2.txt): build + unit + all 27
+# integration binaries took 304.8 s at opt-level 0 (30.3+101.8+172.7), 80.6 s at
+# 1 (29.3+19.2+32.1; its lib/bin artifacts were already built, a full member
+# rebuild measured 84.7 s in opt-trial.txt) and 199.2 s at 2 (153.6+16.8+28.8).
+[profile.dev.package.mtg-core]
+opt-level = 1
+
+[profile.dev.package.mtg-contracts]
+opt-level = 1
+
+# The generated archive AST (scripts/generate-rust-ast.ts) is regenerated, never
+# edited, so nothing reuses its incremental state (0.57 GiB of test and lib
+# sessions); core and compiler edits never rebuild it.
+# https://doc.rust-lang.org/cargo/reference/profiles.html#incremental
+[profile.dev.package.mtg-oracle-ast]
+incremental = false

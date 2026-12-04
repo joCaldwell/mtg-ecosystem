@@ -1,0 +1,359 @@
+//! Counted target occurrences: "two target creatures", "up to three target
+//! cards from your graveyard" (CR 115.1d, 115.3, 601.2c, 608.2b).
+//!
+//! One printed occurrence announces `count` distinct objects, or any number
+//! up to it. It lowers to `count` slots with one domain and filter; slot `k`
+//! is the archive selection identity with `/k` appended for `k > 0`, the
+//! shape `SpellProgram::target_group` recognizes. A variable occurrence
+//! keeps one slot and records its cardinality on the program. A simultaneous
+//! action uses the set of legal members. Order-free effects instead get one
+//! independent leaf per slot, after proving each leaf acts only on its member.
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+use super::*;
+
+/// The largest counted occurrence the reviewed group decision announces.
+const MAX_GROUP: u32 = 7;
+
+struct Group {
+    count: u32,
+    up_to: bool,
+    selection: String,
+}
+
+impl Group {
+    fn identity(&self, index: u32) -> String {
+        if index == 0 {
+            self.selection.clone()
+        } else {
+            format!("{}/{index}", self.selection)
+        }
+    }
+    fn code(&self) -> &'static str {
+        if self.up_to { "up_to" } else { "count" }
+    }
+}
+
+/// The one object operand of a step that may hold a counted occurrence.
+/// Up-to tap and untap bind their exact filter in the tap lowerer.
+fn field(step: &mut ast::Effect) -> Option<&mut ast::ObjectRef> {
+    Some(match step {
+        ast::Effect::Destroy(destroy) => &mut destroy.what,
+        ast::Effect::Pump(pump) => &mut pump.what,
+        ast::Effect::GainAbilities(grant) => match grant.what.as_mut() {
+            ast::EffectGainAbilitiesWhat::ObjectRef(what) => what,
+            ast::EffectGainAbilitiesWhat::Recipient(_) => return None,
+        },
+        ast::Effect::Regenerate(regenerate) => &mut regenerate.what,
+        ast::Effect::Variant105(tap) => &mut tap.what,
+        ast::Effect::PutCounters(counters) => &mut counters.on,
+        ast::Effect::Exile(exile) => &mut exile.what,
+        ast::Effect::ReturnToHand(movement) => &mut movement.what,
+        ast::Effect::MoveZone(movement) => &mut movement.what,
+        ast::Effect::Damage(damage) => match damage.to.as_mut() {
+            ast::DamageTarget::Object(to) => &mut to.r#ref,
+            _ => return None,
+        },
+        ast::Effect::Cant(cant) => &mut cant.what,
+        ast::Effect::Become(becoming) => &mut becoming.what,
+        ast::Effect::GainControl(control) => &mut control.what,
+        ast::Effect::ModifyCharacteristics(modify) => &mut modify.what,
+        _ => return None,
+    })
+}
+
+fn group(field: &ast::ObjectRef) -> Option<Group> {
+    let ast::ObjectRef::Target(target) = field else {
+        return None;
+    };
+    let ast::Amount::Fixed(count) = &*target.count else {
+        return None;
+    };
+    let count = u32::try_from(count.value)
+        .ok()
+        .filter(|count| *count >= 2)?;
+    Some(Group {
+        count,
+        up_to: target.up_to == Some(true),
+        selection: target.selection_id.clone()?,
+    })
+}
+
+/// CR 115.1d: a declared occurrence of a fixed number of objects.
+pub(super) fn counted(object: &ast::ObjectRef) -> bool {
+    group(object).is_some_and(|group| !group.up_to)
+}
+
+/// "The chosen cards": the contextual result of the block's declaration,
+/// with no description beyond "cards".
+fn chosen(object: &ast::ObjectRef) -> bool {
+    matches!(object, ast::ObjectRef::ChoiceResult(choice)
+        if choice.which == ast::ObjectFilterChosenColorWhich::Chosen
+            && super::card_result::bare_card_filter(&choice.filter))
+}
+
+/// One step of `sentence` acts on "the chosen cards".
+pub(super) fn names_chosen(sentence: &ast::Sentence) -> bool {
+    sentence
+        .steps
+        .iter()
+        .filter(|step| field(&mut (*step).clone()).is_some_and(|what| chosen(what)))
+        .count()
+        == 1
+}
+
+/// CR 601.2c, 608.2b: the step acting on "the chosen cards" acts on the
+/// declared occurrence, which it announces.
+pub(super) fn announce_chosen(
+    sentence: &ast::Sentence,
+    declared: &ast::ObjectRef,
+) -> crate::references::Copied<Vec<ast::Sentence>> {
+    let mut copy = sentence.clone();
+    for step in &mut copy.steps {
+        if let Some(what) = field(step)
+            && chosen(what)
+        {
+            *what = declared.clone();
+        }
+    }
+    crate::references::copied_sentences(std::slice::from_ref(sentence), vec![copy])
+}
+
+/// Rewrite the operand as the occurrence's `index`th single target.
+fn member(field: &mut ast::ObjectRef, group: &Group, index: u32) -> Result<(), Failure> {
+    let ast::ObjectRef::Target(target) = field else {
+        return Err(operand("target", group.code()));
+    };
+    target.up_to = None;
+    *target.count = ast::Amount::Fixed(Box::new(ast::AmountFixed { value: 1 }));
+    target.selection_id = Some(group.identity(index));
+    Ok(())
+}
+
+/// The occurrence a step's operand announces, with the step rewritten once
+/// per announced object. `None` leaves the step to its own lowerer.
+fn members(step: &ast::Effect) -> Option<(Group, Vec<crate::references::Copied<ast::Effect>>)> {
+    let mut probe = step.clone();
+    let group = group(&*field(&mut probe)?)?;
+    if group.up_to && matches!(step, ast::Effect::Variant105(_)) {
+        return None;
+    }
+    let steps = (0..group.count)
+        .map(|index| {
+            let mut copy = step.clone();
+            member(field(&mut copy)?, &group, index).ok()?;
+            Some(crate::references::copied(step, copy))
+        })
+        .collect::<Option<Vec<_>>>()?;
+    Some((group, steps))
+}
+
+/// CR 115.3, 601.2b-c: one selection uses the announced X or the eligible
+/// object set. Only audited simultaneous battlefield actions are admitted.
+fn variable_batch(
+    cx: &mut StepCx<'_>,
+    step: &ast::Effect,
+) -> Result<Option<Vec<Instruction>>, Failure> {
+    use kir::VariableTargetCount::*;
+    if !matches!(
+        step,
+        ast::Effect::Variant105(_)
+            | ast::Effect::Destroy(_)
+            | ast::Effect::Exile(_)
+            | ast::Effect::ReturnToHand(_)
+    ) {
+        return Ok(None);
+    }
+    let original = step;
+    let mut step = step.clone();
+    let target = match field(&mut step) {
+        Some(ast::ObjectRef::Target(target)) => target.clone(),
+        _ => return Ok(None),
+    };
+    let variable = match (&*target.count, target.up_to) {
+        (ast::Amount::X(_), None) => ExactlyX,
+        (ast::Amount::X(_), Some(true)) => UpToX,
+        (ast::Amount::Chosen(count), None) if count.minimum == 0 && count.maximum.is_none() => Any,
+        _ => return Ok(None),
+    };
+    if !cx.program.targets.is_empty() {
+        return Ok(None);
+    }
+    let Some(selection) = target.selection_id else {
+        return Ok(None);
+    };
+    member(
+        field(&mut step).ok_or_else(|| operand("target", "count"))?,
+        &Group {
+            count: 1,
+            up_to: false,
+            selection,
+        },
+        0,
+    )?;
+    let step = crate::references::copied(original, step);
+    let leaf = lower_step(cx, &step)?;
+    let instruction = batch(cx, &[leaf]).ok_or_else(|| operand("target", "count"))?;
+    cx.program.variable_target_count = Some(variable);
+    Ok(Some(vec![instruction]))
+}
+
+/// Lower one step whose operand is a counted occurrence, or `None` when it
+/// is not one. The group is the program's only target occurrence; a later
+/// step may name the same occurrence again (one selection identity).
+pub(super) fn lower(
+    cx: &mut StepCx<'_>,
+    step: &ast::Effect,
+) -> Result<Option<Vec<Instruction>>, Failure> {
+    let Some((group, steps)) = members(step) else {
+        return variable_batch(cx, step);
+    };
+    // A spell deals its damage to each member; another source's damage
+    // events would be observable one at a time (CR 120.3).
+    if matches!(step, ast::Effect::Damage(_)) && cx.context != Context::Spell {
+        return Err(operand("target", format!("{}:damage_source", group.code())));
+    }
+    // CR 608.2f, 603.2c: counters put on each of several targets are one
+    // simultaneous placement event over the group's legal members.
+    let counters = matches!(step, ast::Effect::PutCounters(_));
+    if group.count > MAX_GROUP {
+        return Err(operand(
+            "target",
+            format!("{}:{}", group.code(), group.count),
+        ));
+    }
+    let identities: Vec<String> = (0..group.count).map(|i| group.identity(i)).collect();
+    let rebound = cx
+        .program
+        .targets
+        .iter()
+        .map(|t| &t.selection_id)
+        .eq(identities.iter());
+    if !(cx.program.targets.is_empty()
+        || rebound && cx.program.has_optional_targets() == group.up_to)
+    {
+        return Err(operand(
+            "target",
+            format!("{}:shared_announcement", group.code()),
+        ));
+    }
+    for target in &mut cx.program.targets {
+        target.announcement.optional = false;
+    }
+    let mut out = vec![];
+    for (index, member) in steps.iter().enumerate() {
+        let instruction = lower_step(cx, member)?;
+        // Each member reads exactly its own slot as one independent leaf.
+        let Instruction::Kernel { node, .. } = &instruction;
+        if node.group_leaf_slot() != Some(index as u32)
+            || cx.program.targets.len() <= index
+            || cx.program.targets[index].selection_id != identities[index]
+        {
+            return Err(operand("target", format!("{}:leaf", group.code())));
+        }
+        out.push(instruction);
+    }
+    if cx.program.targets.len() != group.count as usize || cx.program.target_group().is_none() {
+        return Err(operand("target", format!("{}:shape", group.code())));
+    }
+    for target in &mut cx.program.targets {
+        target.announcement.optional = group.up_to;
+    }
+    if counters {
+        return Ok(Some(vec![placement(cx, &out)?]));
+    }
+    Ok(Some(batch(cx, &out).map_or(out, |batch| vec![batch])))
+}
+
+/// CR 608.2b, 608.2f: the per-member placements of one counted occurrence,
+/// identical but for their slot, become one placement on every legal member.
+fn placement(cx: &StepCx<'_>, members: &[Instruction]) -> Result<Instruction, Failure> {
+    let mut shape = None;
+    for (index, instruction) in members.iter().enumerate() {
+        let Instruction::Kernel {
+            node:
+                kir::Node::Do(Verb::PutCounters {
+                    on,
+                    counter,
+                    amount,
+                }),
+            ..
+        } = instruction
+        else {
+            return Err(operand("target", "group:counters:leaf"));
+        };
+        if *on != SetExpr::target(index as u32)
+            || shape.is_some_and(|(c, a)| (c, a) != (counter, amount))
+        {
+            return Err(operand("target", "group:counters:leaf"));
+        }
+        shape = Some((counter, amount));
+    }
+    let (counter, amount) = shape.ok_or_else(|| operand("target", "group:counters:leaf"))?;
+    Ok(Instruction::Kernel {
+        node: kir::Node::Do(Verb::PutCounters {
+            on: SetExpr::Targets {
+                slots: (0..members.len() as u32).collect(),
+            },
+            counter: counter.clone(),
+            amount: amount.clone(),
+        }),
+        source_block: cx.source_block,
+    })
+}
+
+/// CR 603.6a, 603.10a, 608.2b: one checked effect over the entire
+/// occurrence acts simultaneously on its legal members.
+/// Cards in graveyards are put onto the battlefield as one event (CR
+/// 603.6a, 603.10a); their moves to hand or exile stay per-member leaves.
+fn batch(cx: &StepCx<'_>, leaves: &[Instruction]) -> Option<Instruction> {
+    let graveyard = matches!(
+        cx.program.targets[0].domain,
+        TargetDomain::GraveyardCard { .. }
+            | TargetDomain::OwnGraveyardCard
+            | TargetDomain::OwnGraveyardCreatureCard
+    );
+    if !graveyard
+        && !matches!(
+            cx.program.targets[0].domain,
+            TargetDomain::BattlefieldPermanent | TargetDomain::ControlledBattlefieldPermanent
+        )
+    {
+        return None;
+    }
+    let what = || SetExpr::Targets {
+        slots: (0..leaves.len() as u32).collect(),
+    };
+    let effect = |leaf: &Instruction| match leaf.verb()? {
+        Verb::Move {
+            to: to @ Destination::Battlefield { .. },
+            ..
+        } if graveyard => Some(Verb::Move {
+            what: what(),
+            to: to.clone(),
+        }),
+        _ if graveyard => None,
+        Verb::Tap { .. } => Some(Verb::Tap { what: what() }),
+        Verb::Untap { .. } => Some(Verb::Untap { what: what() }),
+        Verb::Destroy {
+            regeneration_forbidden: false,
+            ..
+        } => Some(Verb::Destroy {
+            what: what(),
+            regeneration_forbidden: false,
+        }),
+        Verb::Move {
+            to: to @ (Destination::Exile | Destination::OwnerHand),
+            ..
+        } => Some(Verb::Move {
+            what: what(),
+            to: to.clone(),
+        }),
+        _ => None,
+    };
+    let first = effect(leaves.first()?)?;
+    leaves
+        .iter()
+        .skip(1)
+        .all(|leaf| effect(leaf).as_ref() == Some(&first))
+        .then(|| cx.act(first))
+}

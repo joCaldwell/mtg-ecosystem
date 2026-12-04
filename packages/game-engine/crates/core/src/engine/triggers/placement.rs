@@ -1,0 +1,706 @@
+use super::*;
+
+impl RulesTxn {
+    /// The once-each-turn key a pending intrinsic trigger would have
+    /// recorded: its source incarnation, the face up as it triggered and its
+    /// ability index. Only a limited ability ever records it.
+    #[inline]
+    pub(in crate::engine) fn trigger_use(trigger: &PendingTrigger) -> Option<TriggerUse> {
+        trigger_use(trigger)
+    }
+
+    /// The turn ledger's spells are this turn's frozen casts by their row's
+    /// seat; a limited trigger's use names a card of this game. Replay
+    /// proves the counts and uses themselves.
+    #[inline]
+    pub(in crate::engine) fn validate_turn_history(&self) -> Result<(), String> {
+        validate_turn_history(self)
+    }
+
+    #[inline]
+    pub(in crate::engine) fn followup_event_binding(
+        &self,
+        witness: &TriggerEventWitness,
+    ) -> Result<EventBinding, String> {
+        followup_event_binding(self, witness)
+    }
+
+    #[inline]
+    pub(in crate::engine) fn enqueue_trigger(
+        &mut self,
+        ability: EffectiveTriggerAbility,
+        controller: PlayerId,
+        source_facts: Option<ObjectBefore>,
+        grantor: Option<ObjectBefore>,
+        death_controller: Option<PlayerId>,
+        match_condition: Option<ConditionEvidence>,
+        arg5: (TriggerOccurrenceId, TriggerEventWitness, EventBinding),
+    ) -> Result<TriggerId, String> {
+        enqueue_trigger(
+            self,
+            ability,
+            controller,
+            source_facts,
+            grantor,
+            death_controller,
+            match_condition,
+            arg5,
+        )
+    }
+
+    #[inline]
+    pub(crate) fn preflight_trigger_emission(&mut self, additional: usize) -> Result<(), String> {
+        preflight_trigger_emission(self, additional)
+    }
+
+    #[inline]
+    pub(in crate::engine) fn preflight_stack_ids(&mut self, additional: u64) -> Result<(), String> {
+        preflight_stack_ids(self, additional)
+    }
+
+    #[inline]
+    pub(in crate::engine) fn apnap_seats(&self) -> impl Iterator<Item = PlayerId> {
+        apnap_seats(self)
+    }
+
+    #[inline]
+    pub(in crate::engine) fn apnap_players(&self) -> Vec<PlayerId> {
+        apnap_players(self)
+    }
+
+    #[inline]
+    pub(in crate::engine) fn frozen_cast_id(witness: &TriggerEventWitness) -> Option<StackId> {
+        frozen_cast_id(witness)
+    }
+
+    #[inline]
+    pub(in crate::engine) fn has_frozen_cast(&self, cast: StackId) -> bool {
+        has_frozen_cast(self, cast)
+    }
+
+    #[inline]
+    pub(in crate::engine) fn retire_frozen_cast(&mut self, cast: StackId) {
+        retire_frozen_cast(self, cast)
+    }
+
+    #[inline]
+    pub(super) fn remove_departed_pending_triggers(&mut self) {
+        remove_departed_pending_triggers(self)
+    }
+
+    #[inline]
+    pub(crate) fn begin_trigger_placement(
+        &mut self,
+        resume: Frame,
+        cleanup: bool,
+        changed: bool,
+    ) -> Result<bool, String> {
+        begin_trigger_placement(self, resume, cleanup, changed)
+    }
+
+    #[inline]
+    pub(super) fn group_ids(&self, placement: &TriggerPlacement) -> Vec<TriggerId> {
+        group_ids(self, placement)
+    }
+
+    #[inline]
+    pub(crate) fn trigger_order_ids(&self) -> Vec<TriggerId> {
+        trigger_order_ids(self)
+    }
+
+    #[inline]
+    pub(in crate::engine) fn trigger_request(&self) -> Result<Option<Decision<Rules>>, String> {
+        trigger_request(self)
+    }
+
+    #[inline]
+    pub(super) fn finish_trigger_placement(
+        &mut self,
+        placement: TriggerPlacement,
+    ) -> Result<(), String> {
+        finish_trigger_placement(self, placement)
+    }
+
+    // CR 117.5/603.3b-d: finish all SBAs first; place each controller's
+    // triggers in their chosen bottom-to-top order, active player first.
+    // Targets are chosen as each invocation is placed, with no priority or
+    // mana window between placements. Then check SBAs/pending triggers again.
+    #[inline]
+    pub(in crate::engine) fn trigger_step(&mut self, frame: Frame) -> Result<(), String> {
+        trigger_step(self, frame)
+    }
+}
+
+fn trigger_use(trigger: &PendingTrigger) -> Option<TriggerUse> {
+    match trigger.ability {
+        EffectiveTriggerAbility::Intrinsic { index } => Some(TriggerUse {
+            source: trigger.source?,
+            face: trigger.source_face,
+            ability: index,
+        }),
+        _ => None,
+    }
+}
+
+fn validate_turn_history(txn: &RulesTxn) -> Result<(), String> {
+    txn.validate_history()?;
+    for (seat, uses) in txn.state.rules.play_permission_uses.iter().enumerate() {
+        let casts = txn
+            .state
+            .rules
+            .history
+            .records
+            .iter()
+            .filter(|record| {
+                record.turn == txn.state.rules.turn.number
+                    && record.player.0 as usize == seat
+                    && matches!(record.fact, HistoryFact::Cast { .. })
+            })
+            .count();
+        if uses
+            .windows(2)
+            .any(|pair| pair[0].permission >= pair[1].permission)
+            || uses.iter().map(|used| u64::from(used.count)).sum::<u64>() > casts as u64
+            || !uses.iter().all(|used| {
+                txn.play_permission_limit(used.permission)
+                    .is_some_and(|limit| {
+                        used.count > 0
+                            && used.count <= limit.maximum
+                            && (!limit.only_your_turn
+                                || seat == txn.state.rules.turn_owner.0 as usize)
+                    })
+            })
+        {
+            return Err("snapshot play permission use invariant".into());
+        }
+    }
+    if txn.state.rules.trigger_uses.iter().any(|key| {
+        txn.effective_trigger(
+            key.source,
+            key.face,
+            EffectiveTriggerAbility::Intrinsic { index: key.ability },
+        )
+        .map_or(true, |ability| !ability.condition.once_each_turn())
+    }) {
+        return Err("snapshot trigger use invariant".into());
+    }
+    Ok(())
+}
+
+fn followup_event_binding(
+    txn: &RulesTxn,
+    witness: &TriggerEventWitness,
+) -> Result<EventBinding, String> {
+    EventBinding::from_witness(witness, txn, txn)
+}
+
+fn enqueue_trigger(
+    txn: &mut RulesTxn,
+    ability: EffectiveTriggerAbility,
+    controller: PlayerId,
+    source_facts: Option<ObjectBefore>,
+    grantor: Option<ObjectBefore>,
+    death_controller: Option<PlayerId>,
+    match_condition: Option<ConditionEvidence>,
+    (occurrence, witness, binding): (TriggerOccurrenceId, TriggerEventWitness, EventBinding),
+) -> Result<TriggerId, String> {
+    // CR 113.7a, 113.10a: exactly a granted trigger records its grantor.
+    if ability.granted().map(|grant| grant.grantor) != grantor.as_ref().map(|facts| facts.object) {
+        return Err("granted trigger grantor mismatch".into());
+    }
+    // CR 603.3a: a triggered ability is controlled by whoever controlled its
+    // source when it triggered, unless it is a delayed triggered ability,
+    // whose controller CR 603.7d-f set instead.
+    let controlled_by_source = match ability {
+        // A delayed (CR 603.7a) or reflexive (CR 603.12) trigger a resolving
+        // spell or ability creates is a resolution row, controlled by that
+        // spell's or ability's controller (CR 603.7d-e), whoever controls
+        // the row's source now.
+        EffectiveTriggerAbility::Followup { .. } => false,
+        // A mana ability doesn't use the stack (CR 605.3b), so it creates no
+        // resolution row: its "when that mana is spent" rider is the one
+        // delayed trigger carried as a printed ability (CR 106.6a). The
+        // player who controlled the mana ability controls it (CR 603.7e).
+        EffectiveTriggerAbility::Intrinsic { .. } | EffectiveTriggerAbility::Granted { .. } => {
+            !matches!(occurrence, TriggerOccurrenceId::ManaSpent(_))
+        }
+        // A game rule's trigger has no source object.
+        EffectiveTriggerAbility::Rule { .. } => false,
+    };
+    if controlled_by_source
+        && source_facts
+            .as_ref()
+            .is_some_and(|fact| fact.controller != controller)
+    {
+        return Err("trigger controller is not its source's controller".into());
+    }
+    txn.preflight_trigger_emission(1)?;
+    let id = TriggerId(txn.state.rules.next_trigger_id);
+    txn.rules_mut().next_trigger_id += 1;
+    let source = source_facts.as_ref().map(|fact| fact.object);
+    let source_handles = source
+        .map(|source| txn.capture_trigger_source_handles(source))
+        .transpose()?
+        .unwrap_or_default();
+    let grantor = grantor
+        .map(|facts| -> Result<_, String> {
+            Ok(Box::new(actions::GrantorFacts {
+                handles: txn.capture_trigger_source_handles(facts.object)?,
+                facts,
+            }))
+        })
+        .transpose()?;
+    let source_face = source_facts.as_ref().map_or(CardFace::Front, |fact| {
+        face_after(fact.object.face, fact.transforms)
+    });
+    if let TriggerEventWitness::SpellCast { cast } = &witness
+        && let Some(announcement) = &cast.announcement
+    {
+        let digest = mtg_contracts::digest(announcement)?;
+        let receipt = txn
+            .rules_mut()
+            .history
+            .cast_mut(cast.stack_id)
+            .ok_or("missing cast for a frozen announcement")?;
+        if receipt
+            .announcement_sha256
+            .as_ref()
+            .is_some_and(|stored| stored != &digest)
+        {
+            return Err("inconsistent frozen cast announcement".into());
+        }
+        receipt.announcement_sha256 = Some(digest);
+    }
+    txn.rules_mut().pending_triggers.push(PendingTrigger {
+        grantor,
+        source_face,
+        death_controller,
+        match_condition,
+        id,
+        source,
+        controller,
+        ability,
+        source_facts: source_facts.clone(),
+        source_handles,
+        event: occurrence.clone(),
+        witness: witness.clone(),
+        binding,
+    });
+    txn.record_event(Event::TriggerCollected {
+        trigger_id: id,
+        source,
+        player: controller,
+        ability,
+        occurrence,
+        witness,
+        source_facts: source_facts.map(Box::new),
+    })?;
+    Ok(id)
+}
+
+fn preflight_trigger_emission(txn: &mut RulesTxn, additional: usize) -> Result<(), String> {
+    txn.check_stack_capacity(additional)?;
+    let additional = u64::try_from(additional).map_err(|_| "trigger ID resource limit")?;
+    if txn
+        .state
+        .rules
+        .next_trigger_id
+        .checked_add(additional)
+        .is_none()
+    {
+        return Err(txn.capacity_error(RuleFault::TriggerIdCapacityExceeded {
+            next: txn.state.rules.next_trigger_id,
+            additional,
+        }));
+    }
+    txn.preflight_stack_ids(additional)
+}
+
+fn preflight_stack_ids(txn: &mut RulesTxn, additional: u64) -> Result<(), String> {
+    // One stack ID per pending trigger, plus any new entries.
+    let pending = u64::try_from(txn.state.rules.pending_triggers.len())
+        .map_err(|_| "stack ID resource limit")?;
+    let requested = pending
+        .checked_add(additional)
+        .ok_or("stack ID resource limit")?;
+    if u64::from(txn.state.rules.next_stack_id)
+        .checked_add(requested)
+        .is_none_or(|end| end > u64::from(u32::MAX))
+    {
+        return Err(txn.capacity_error(RuleFault::StackIdCapacityExceeded {
+            next: txn.state.rules.next_stack_id,
+            additional: requested,
+        }));
+    }
+    Ok(())
+}
+
+fn apnap_seats(txn: &RulesTxn) -> impl Iterator<Item = PlayerId> {
+    let anchor = txn.state.rules.turn_owner.0;
+    (0..4).map(move |offset| PlayerId((anchor + offset) % 4))
+}
+
+fn apnap_players(txn: &RulesTxn) -> Vec<PlayerId> {
+    txn.apnap_seats().filter(|p| txn.is_live(*p)).collect()
+}
+
+fn frozen_cast_id(witness: &TriggerEventWitness) -> Option<StackId> {
+    match witness {
+        TriggerEventWitness::SpellCast { cast } if cast.announcement.is_some() => {
+            Some(cast.stack_id)
+        }
+        _ => None,
+    }
+}
+
+fn has_frozen_cast(txn: &RulesTxn, cast: StackId) -> bool {
+    let rules = &txn.state.rules;
+    rules
+        .pending_triggers
+        .iter()
+        .any(|trigger| RulesTxn::frozen_cast_id(&trigger.witness) == Some(cast))
+        || rules
+            .stack
+            .iter()
+            .chain(rules.detached.values())
+            .any(|entry| entry.kind.frozen_cast() == Some(cast))
+}
+
+fn retire_frozen_cast(txn: &mut RulesTxn, cast: StackId) {
+    if !txn.has_frozen_cast(cast)
+        && let Some(receipt) = txn.rules_mut().history.cast_mut(cast)
+    {
+        receipt.announcement_sha256 = None;
+    }
+}
+
+fn remove_departed_pending_triggers(txn: &mut RulesTxn) {
+    let live = txn.live_players();
+    let mut frozen_casts = Vec::new();
+    txn.rules_mut().pending_triggers.retain(|trigger| {
+        if live.contains(&trigger.controller) {
+            return true;
+        }
+        frozen_casts.extend(RulesTxn::frozen_cast_id(&trigger.witness));
+        false
+    });
+    for cast in frozen_casts {
+        txn.retire_frozen_cast(cast);
+    }
+}
+
+fn begin_trigger_placement(
+    txn: &mut RulesTxn,
+    resume: Frame,
+    cleanup: bool,
+    changed: bool,
+) -> Result<bool, String> {
+    if txn.state.rules.pending_triggers.is_empty() {
+        return Ok(false);
+    }
+    txn.remove_departed_pending_triggers();
+    if txn.state.rules.pending_triggers.is_empty() {
+        return Ok(false);
+    }
+    txn.rules_mut().frame = Frame::TriggerOrder {
+        placement: TriggerPlacement {
+            resume: txn.save_frame(resume),
+            cleanup,
+            changed,
+            remaining: txn.apnap_players(),
+            before: txn.state.rules.next_trigger_id,
+            order: vec![],
+        },
+    };
+    Ok(true)
+}
+
+fn group_ids(txn: &RulesTxn, placement: &TriggerPlacement) -> Vec<TriggerId> {
+    let Some(player) = placement.remaining.first() else {
+        return vec![];
+    };
+    txn.state
+        .rules
+        .pending_triggers
+        .iter()
+        .filter(|t| t.id.0 < placement.before && t.controller == *player)
+        .map(|t| t.id)
+        .collect()
+}
+
+fn trigger_order_ids(txn: &RulesTxn) -> Vec<TriggerId> {
+    if let Frame::TriggerOrder { placement } = &txn.state.rules.frame {
+        if placement.order.is_empty() {
+            txn.group_ids(placement)
+        } else {
+            vec![]
+        }
+    } else {
+        vec![]
+    }
+}
+
+fn trigger_request(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
+    let Frame::TriggerOrder { placement } = &txn.state.rules.frame else {
+        return Ok(None);
+    };
+    let ids = txn.trigger_order_ids();
+    if ids.len() < 2 {
+        return Ok(None);
+    }
+    let player = *placement
+        .remaining
+        .first()
+        .ok_or("missing trigger controller")?;
+    let count = ids.len() as u32;
+    Ok(Some(
+        txn.order(
+            player,
+            Reason::OrderTriggers,
+            ids.into_iter()
+                .map(|trigger| Candidate::Trigger { trigger })
+                .collect(),
+            count,
+        ),
+    ))
+}
+
+fn finish_trigger_placement(txn: &mut RulesTxn, placement: TriggerPlacement) -> Result<(), String> {
+    txn.rules_mut().frame = Frame::Stabilize {
+        resume: placement.resume,
+        cleanup: placement.cleanup,
+        changed: placement.changed,
+    };
+    Ok(())
+}
+
+fn trigger_step(txn: &mut RulesTxn, frame: Frame) -> Result<(), String> {
+    match frame {
+        Frame::TriggerOrder { mut placement } => {
+            if !placement.order.is_empty() {
+                let id = placement.order.remove(0);
+                let index = txn
+                    .state
+                    .rules
+                    .pending_triggers
+                    .iter()
+                    .position(|t| t.id == id)
+                    .ok_or("missing ordered trigger")?;
+                let trigger = txn.rules_mut().pending_triggers.remove(index);
+                trigger.binding.validate(txn, &trigger.witness)?;
+                txn.validate_match_condition(
+                    &trigger.instance(),
+                    trigger.match_condition.as_ref(),
+                )?;
+                if !txn.is_live(trigger.controller) {
+                    if let Some(cast) = RulesTxn::frozen_cast_id(&trigger.witness) {
+                        txn.retire_frozen_cast(cast);
+                    }
+                    txn.rules_mut().frame = Frame::TriggerOrder { placement };
+                    return Ok(());
+                }
+                let stack_id = StackId(txn.state.rules.next_stack_id);
+                txn.rules_mut().next_stack_id = txn
+                    .state
+                    .rules
+                    .next_stack_id
+                    .checked_add(1)
+                    .ok_or("stack ID resource limit")?;
+                let targeted = match trigger.ability {
+                    EffectiveTriggerAbility::Intrinsic { .. }
+                    | EffectiveTriggerAbility::Granted { .. } => {
+                        let ability = txn.effective_trigger(
+                            trigger.source_id()?,
+                            trigger.source_face,
+                            trigger.ability,
+                        )?;
+                        !ability.program.targets.is_empty() || ability.modal.is_some()
+                    }
+                    EffectiveTriggerAbility::Followup { creator } => {
+                        !txn.resolution_trigger_program(creator)?.targets.is_empty()
+                    }
+                    EffectiveTriggerAbility::Rule { .. } => false,
+                };
+                let zero = ManaCost {
+                    generic: Quantity::zero(),
+                    colored: vec![],
+                };
+                // CR 701.27f: the transform count as an ability is put on
+                // the stack, or as a delayed trigger was created.
+                let source_transforms = match trigger.ability {
+                    EffectiveTriggerAbility::Followup { creator } => {
+                        txn.resolution_trigger_transforms(creator)?
+                    }
+                    EffectiveTriggerAbility::Intrinsic { .. }
+                    | EffectiveTriggerAbility::Granted { .. } => {
+                        txn.current(trigger.source_id()?).map_or_else(
+                            |_| trigger.source_facts.as_ref().map_or(0, |f| f.transforms),
+                            |o| o.transforms,
+                        )
+                    }
+                    EffectiveTriggerAbility::Rule { .. } => 0,
+                };
+                txn.rules_mut().stack.push(StackInstance {
+                    target_triggers: vec![],
+                    mode_mask: None,
+                    hybrid_colors: vec![],
+                    cost_lock: None,
+                    selected_additional_costs: None,
+
+                    x: None,
+                    death_controller: trigger.death_controller,
+                    sacrificed: None,
+                    sacrificed_set: vec![],
+                    chosen_payment: vec![],
+                    effect_source_handles: vec![],
+                    source_facts: trigger.source_facts.clone(),
+                    entity_targets: vec![],
+                    announced_entity_targets: vec![],
+                    stack_targets: vec![],
+                    announced_stack_targets: vec![],
+                    source_face: trigger.source_face,
+                    source_transforms,
+                    kind: StackKind::Triggered {
+                        match_condition: trigger.match_condition,
+                        ability: trigger.ability,
+                        grantor: trigger.grantor,
+                        source_handles: trigger.source_handles,
+                        trigger_id: id,
+                        event: trigger.event,
+                        witness: trigger.witness,
+                        binding: trigger.binding,
+                    },
+                    player_targets: vec![],
+                    id: stack_id,
+                    source: trigger.source,
+                    controller: trigger.controller,
+                    targets: vec![],
+                    announced_targets: vec![vec![]; 4],
+                    paid: (!targeted).then_some(zero.clone()),
+                    mana_uncounterable: false,
+                    without_mana_cost: false,
+                    cast_children: vec![],
+                    departure: StackDeparture::Unchanged,
+                    total_cost: zero,
+                    play_permission: None,
+                    cast_from: trigger
+                        .source_facts
+                        .as_ref()
+                        .map_or(Zone::Stack, |f| f.zone),
+                });
+                placement.changed |= placement.cleanup;
+                txn.rules_mut().passes.clear();
+                if targeted {
+                    txn.rules_mut().frame = Frame::TriggerTargets {
+                        placement,
+                        stack_id,
+                    };
+                } else {
+                    txn.record_event(Event::TriggerPlaced {
+                        trigger_id: id,
+                        stack_id,
+                        player: trigger.controller,
+                    })?;
+                    txn.rules_mut().frame = Frame::TriggerOrder { placement };
+                }
+            } else if txn.trigger_request()?.is_some() {
+                let input = txn
+                    .rules_mut()
+                    .pending
+                    .take()
+                    .ok_or("missing trigger ordering input")?;
+                let order = input.triggers()?;
+                txn.record_event(Event::TriggersOrdered {
+                    player: input.player,
+                    order: order.clone(),
+                })?;
+                placement.order = order;
+                txn.rules_mut().frame = Frame::TriggerOrder { placement };
+            } else if placement.remaining.is_empty() {
+                txn.finish_trigger_placement(placement)?;
+            } else {
+                let candidates = txn.group_ids(&placement);
+                if candidates.is_empty() {
+                    placement.remaining.remove(0);
+                } else {
+                    placement.order = candidates;
+                }
+                txn.rules_mut().frame = Frame::TriggerOrder { placement };
+            }
+        }
+        Frame::TriggerTargets {
+            placement,
+            stack_id,
+        } => {
+            if !txn.top_has_target_domain()? {
+                txn.rules_mut().pending = None;
+                return txn.reject_trigger_placement(
+                    placement,
+                    stack_id,
+                    TriggerPlacementFailure::NoLegalTargets,
+                );
+            }
+            if txn.unbound_modes(txn.top()?)? {
+                return txn.bind_trigger_modes(placement, stack_id);
+            }
+            if txn.program()?.targets.first().is_some_and(|t| {
+                matches!(
+                    t.domain,
+                    TargetDomain::BattlefieldPermanent
+                        | TargetDomain::ControlledBattlefieldPermanent
+                        | TargetDomain::OwnGraveyardCreatureCard
+                        | TargetDomain::GraveyardCard { .. }
+                        | TargetDomain::OwnGraveyardCard
+                )
+            }) {
+                return txn.bind_trigger_object_targets(placement, stack_id);
+            }
+            if txn.program()?.targets.first().is_some_and(|t| {
+                matches!(
+                    t.domain,
+                    TargetDomain::AnyDamageTarget | TargetDomain::PlayerOrPlaneswalker
+                )
+            }) {
+                return txn.bind_trigger_entity_targets(placement, stack_id);
+            }
+            let input = txn
+                .rules_mut()
+                .pending
+                .take()
+                .ok_or("missing trigger target input")?;
+            let stack_slots = txn
+                .program()?
+                .targets
+                .first()
+                .is_some_and(|spec| matches!(spec.domain, TargetDomain::Stack { .. }));
+            let players = if stack_slots {
+                txn.store_stack_targets(stack_id, input.stack_targets()?)?;
+                Vec::new()
+            } else {
+                input.players()?
+            };
+            let top = txn
+                .rules_mut()
+                .stack
+                .last_mut()
+                .ok_or("missing targeted trigger")?;
+            if top.id != stack_id {
+                return Err("targeted trigger identity invariant".into());
+            }
+            let StackKind::Triggered { trigger_id, .. } = top.kind else {
+                return Err("targeted trigger kind invariant".into());
+            };
+            top.player_targets = players;
+            top.paid = Some(top.total_cost.clone());
+            let controller = top.controller;
+            txn.record_event(Event::TriggerPlaced {
+                trigger_id,
+                stack_id,
+                player: controller,
+            })?;
+            txn.rules_mut().frame = Frame::TriggerOrder { placement };
+        }
+        _ => return Err("trigger placement frame invariant".into()),
+    }
+    Ok(())
+}

@@ -28,21 +28,38 @@ export function hasExplicitSourceZone(ref: ObjectRef): boolean {
   return ref.ref === "from-pool" && hasExplicitSourceZone(ref.pool);
 }
 
-function entryCounter(c: Cursor): EntryCounter | null {
+function entryCounter(c: Cursor, died?: ObjectRef): EntryCounter | null {
   return c.attempt(c => {
+    const article = c.isWord("a", "an");
     const count = parseCount(c);
     if (!count) return null;
-    const additional = c.word("additional") !== null;
+    const fewer = c.word("fewer") !== null;
+    if (fewer && (!died || article || count.amount !== "fixed" || count.value < 1)) return null;
+    const additional = !fewer && c.word("additional") !== null;
     const counter = parseCounterSpec(c);
     if (!counter || c.word("counter", "counters") === null) return null;
+    // CR 122.2, 603.10a: count the counters before death. The card being
+    // returned is a new object in its owner's graveyard and has no counters.
+    if (died && fewer) return { counter, count: { amount: "minus",
+      a: { amount: "counter-count-before-zone-change", counter, of: died, event: "dies" }, b: count } };
     return { count, counter, ...(additional ? { additional: true } : {}) };
   });
 }
 
-function counters(c: Cursor): EntryCounter[] | null {
+function counters(c: Cursor, died?: ObjectRef): EntryCounter[] | null {
   return c.attempt(c => {
     if (c.word("with") === null) return null;
-    const first = entryCounter(c);
+    // "with a number of +1/+1 counters on it equal to that result": one
+    // object's counters, the amount determined as it moves.
+    const numbered = c.attempt((c): EntryCounter[] | null => {
+      if (!c.words("a", "number", "of")) return null;
+      const counter = parseCounterSpec(c);
+      if (!counter || c.word("counters") === null || !c.words("on", "it")) return null;
+      const count = parseEqualTo(c);
+      return count ? [{ count, counter }] : null;
+    });
+    if (numbered) return numbered;
+    const first = entryCounter(c, died);
     if (!first) return null;
     const results = [first];
     while (true) {
@@ -54,7 +71,9 @@ function counters(c: Cursor): EntryCounter[] | null {
       if (!next) break;
       results.push(next);
     }
-    if (c.word("on") === null || c.word("it", "them") === null) return null;
+    if (c.word("on") === null) return null;
+    const pronoun = c.word("it", "them");
+    if (!pronoun || (first.count.amount === "minus" && first.count.a.amount === "counter-count-before-zone-change" && pronoun !== "it")) return null;
     return results;
   });
 }
@@ -69,7 +88,7 @@ function singular(ref: ObjectRef | PlayerRef): boolean {
 
 /** Called immediately after a battlefield destination. Does not consume the
  * separator of a following instruction. Every modifier belongs to one move. */
-export function parseBattlefieldEntryDetails(c: Cursor): EntryDetails | null {
+export function parseBattlefieldEntryDetails(c: Cursor, died?: ObjectRef): EntryDetails | null {
   return c.attempt(c => {
     const details: EntryDetails = {};
     const entry: BattlefieldEntryModifiers = {};
@@ -88,6 +107,11 @@ export function parseBattlefieldEntryDetails(c: Cursor): EntryDetails | null {
         details.tapped = true;
       } else if (c.word("under") !== null) {
         if (details.controller) return null;
+        // "under the control of that card's owner": each card's own owner (CR 108.3).
+        if (c.attempt(c => c.words("the", "control", "of", "that") && c.possessive("card") !== null && c.word("owner") !== null ? true : null)) {
+          details.controller = "owner";
+          continue;
+        }
         if (c.word("your") !== null) details.controller = "you";
         else if (c.word("its", "their") !== null && c.possessive("owner", "owners") !== null) details.controller = "owner";
         else return null;
@@ -99,7 +123,7 @@ export function parseBattlefieldEntryDetails(c: Cursor): EntryDetails | null {
         details.from = from;
       } else if (c.isWord("with")) {
         if (entry.counters) return null;
-        const parsed = counters(c);
+        const parsed = counters(c, died);
         if (!parsed) return null;
         entry.counters = parsed;
       } else if (c.word("attached") !== null) {
@@ -166,7 +190,11 @@ function multiplier(c: Cursor, subject: ObjectRef): Amount | null {
     const counterCount = aggregate || kicks ? null : c.attempt((c): Amount | null => {
       if (c.word("each") === null || c.isWord("different", "kind", "type", "color")) return null;
       const counter = c.isWord("counter", "counters") ? "any" : parseCounterSpec(c);
-      if (!counter || c.word("counter", "counters") === null || c.word("on", "among") === null) return null;
+      if (!counter || c.word("counter", "counters") === null) return null;
+      // "for each counter removed this way": the counters an instruction of
+      // the same replacement removed (CR 614.12, 608.2c).
+      if (c.words("removed", "this", "way")) return { amount: "event-quantity", event: "counter-removal", counter, scope: "this-way" };
+      if (c.word("on", "among") === null) return null;
       const on = parseObjectRef(c);
       return on ? { amount: "counter-count", counter, on } : null;
     });
@@ -261,6 +289,23 @@ function parseEntryWith(c: Cursor, what: ObjectRef, parseAbilities?: AbilityList
     if (!count) return null;
     const repeated = c.word("for") !== null ? multiplier(c, what) : undefined;
     if (repeated === null) return null;
+    // "a +1/+1 counter on it for each other red creature you control and a
+    // +1/+1 counter on it for each other green creature you control": each
+    // part carries its own multiplier, so no multiplier is shared.
+    const multiplied: StaticEffect[] = [];
+    while (repeated && !more.length) {
+      const next = c.attempt((c): StaticEffect | null => {
+        if (c.word("and") === null) return null;
+        const count = parseCount(c);
+        const counter = count && parseCounterSpec(c);
+        if (!count || !counter || c.word("counter", "counters") === null || c.word("on") === null
+          || c.word("it", "him", "her", "them") === null || c.word("for") === null) return null;
+        const each = multiplier(c, what);
+        return each ? { static: "enters-with-counters", what, counter, count, multiplier: each } : null;
+      });
+      if (!next) break;
+      multiplied.push(next);
+    }
     // Only a printed X count can be defined; a definition is never dangling.
     const binding = count.amount !== "x" ? null : c.attempt(c => {
       if (!c.punct(",") || !c.words("where", "x", "is")) return null;
@@ -276,6 +321,7 @@ function parseEntryWith(c: Cursor, what: ObjectRef, parseAbilities?: AbilityList
       ...(additional ? { additional: true } : {}), ...(repeated ? { multiplier: repeated } : {}),
       ...(condition && conditionKind ? { condition, conditionKind } : {}),
       ...(binding ? { bindings: [{ variable: "x" as const, value: binding }] } : {}) };
+    if (multiplied.length) return binding || condition || abilities ? null : { static: "group", effects: [first, ...multiplied] };
     if (!more.length && !abilities) return first;
     // A shared multiplier, definition or condition over several parts has no
     // single owner in the group; keep those combinations unsupported.

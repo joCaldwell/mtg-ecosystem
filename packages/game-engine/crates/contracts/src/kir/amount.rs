@@ -1,0 +1,196 @@
+//! Amounts: fixed, referenced and computed quantities (CR 107.1-107.3).
+use super::*;
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "amount", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Amount {
+    History {
+        query: Box<HistoryQuery>,
+    },
+    Fixed {
+        value: Quantity,
+    },
+    /// A number a reference denotes: announced X, a step result, a bound
+    /// variable.
+    Var {
+        of: Ref,
+    },
+    /// CR 608.2h: the number of objects in a set as the verb is performed.
+    Count {
+        set: SetExpr,
+    },
+    /// CR 102.2-102.3, 601.2f, 608.2h: the number of live players in a
+    /// relative player set as the cost locks or the verb reads it.
+    CountPlayers {
+        players: PlayerExpr,
+    },
+    /// A characteristic of one object, using last known information if it
+    /// has left (CR 608.2h).
+    StatOf {
+        object: Ref,
+        stat: Stat,
+    },
+    /// CR 608.2h: the greatest `stat` among the objects of a set as the verb
+    /// is performed; zero when the set is empty.
+    Greatest {
+        set: SetExpr,
+        stat: Stat,
+    },
+    /// CR 608.2h: "N for each [filter]": `factor` times a resolution count.
+    Times {
+        factor: Quantity,
+        of: Box<Amount>,
+    },
+    /// CR 700.5: count matching mana symbols in permanents this player controls.
+    Devotion {
+        player: PlayerExpr,
+        colors: Vec<Color>,
+    },
+    /// The life total of one player.
+    LifeOf {
+        player: PlayerExpr,
+    },
+    /// CR 122.1, 608.2h: how many counters of the named kind (or of all
+    /// kinds) are on one object, using last known information if it has left.
+    CountersOn {
+        object: Ref,
+        counter: Option<CounterKind>,
+    },
+    /// CR 122.1, 608.2h: how many counters of the named kind (or of all
+    /// kinds) one player has.
+    PlayerCounters {
+        player: PlayerExpr,
+        counter: Option<PlayerCounterKind>,
+    },
+    /// CR 509.1g, 702.23a: the number of creatures blocking `object` as the
+    /// verb is performed, less `beyond`, never below zero.
+    BlockersOf {
+        object: Ref,
+        beyond: u32,
+    },
+    /// CR 107.1, 208.2a: the sum of two or more numbers.
+    Sum {
+        terms: Vec<Amount>,
+    },
+    /// CR 107.1b: `minuend` minus `subtrahend`. The difference stays signed
+    /// until the verb that reads it applies its own quantity rule.
+    Difference {
+        minuend: Box<Amount>,
+        subtrahend: Box<Amount>,
+    },
+    /// CR 107.1a: half of a number, rounded down or up as printed.
+    Half {
+        of: Box<Amount>,
+        #[serde(default, skip_serializing_if = "super::is_false")]
+        round_up: bool,
+    },
+    /// CR 107.1, 208.1: the sum of `stat` over the objects of a set ("the
+    /// total power of creatures you control"); zero when the set is empty.
+    /// Read as a cost is determined (CR 601.2f) or an intervening comparison
+    /// is checked (CR 603.4).
+    Total {
+        set: SetExpr,
+        stat: Stat,
+    },
+    /// CR 500, 608.2h, 702.30a: the upkeep beginnings since `player`
+    /// began controlling this incarnation. Absent if that player does not
+    /// control it, using last known information once it leaves.
+    UpkeepsInControl {
+        object: Ref,
+        player: PlayerExpr,
+    },
+    /// CR 205.2a, 205.3i, 105.1: how many different card types, basic land
+    /// types or colors the objects of a set have among them. Read only by a
+    /// characteristic-defining ability (`kir::statics`).
+    Distinct {
+        set: SetExpr,
+        characteristic: DistinctCharacteristic,
+    },
+}
+
+/// The characteristic an [`Amount::Distinct`] counts the values of.
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum DistinctCharacteristic {
+    CardType,
+    BasicLandType,
+    Color,
+}
+
+impl Amount {
+    pub fn fixed(value: impl Into<Quantity>) -> Self {
+        Self::Fixed {
+            value: value.into(),
+        }
+    }
+    pub fn as_fixed(&self) -> Option<&Quantity> {
+        match self {
+            Self::Fixed { value } => Some(value),
+            _ => None,
+        }
+    }
+    /// The fixed draw counts covered by the original single-draw review.
+    pub(crate) fn is_reviewed_fixed_draw(&self) -> bool {
+        self.as_fixed()
+            .is_some_and(|value| *value == Quantity::from(1) || *value == Quantity::from(2))
+    }
+    /// CR 107.3: the value announced for X.
+    pub fn announced_x() -> Self {
+        Self::Var {
+            of: Ref::AnnouncedX,
+        }
+    }
+    /// CR 608.2h: a number the game state supplies when the verb reads it.
+    pub fn is_resolution_count(&self) -> bool {
+        match self {
+            Self::Count { .. }
+            | Self::Greatest { .. }
+            | Self::Devotion { .. }
+            | Self::CountersOn { .. }
+            | Self::BlockersOf { .. }
+            | Self::History { .. }
+            | Self::CountPlayers { .. } => true,
+            Self::Times { of, .. } => of.is_resolution_count(),
+            _ => false,
+        }
+    }
+    /// The count of a hand this number reads, which a draw changes.
+    pub fn counts_hand(&self) -> bool {
+        match self {
+            Self::Count {
+                set: SetExpr::Matching { zone, .. },
+            } => matches!(zone, ZoneExpr::Hand { .. }),
+            Self::Times { of, .. } => of.counts_hand(),
+            Self::Sum { terms } => terms.iter().any(Self::counts_hand),
+            Self::Difference {
+                minuend,
+                subtrahend,
+            } => minuend.counts_hand() || subtrahend.counts_hand(),
+            _ => false,
+        }
+    }
+    pub fn is_announced_x(&self) -> bool {
+        matches!(
+            self,
+            Self::Var {
+                of: Ref::AnnouncedX
+            }
+        )
+    }
+    /// The negative of `of` ("-X/-0", "-1/-1 for each ...").
+    pub fn negated(of: Self) -> Self {
+        Self::Times {
+            factor: Quantity::from(-1),
+            of: Box::new(of),
+        }
+    }
+    /// The magnitude of a signed delta and whether it is negated.
+    pub fn sign_split(&self) -> (bool, &Self) {
+        match self {
+            Self::Times { factor, of } if *factor == Quantity::from(-1) => (true, of),
+            _ => (false, self),
+        }
+    }
+}

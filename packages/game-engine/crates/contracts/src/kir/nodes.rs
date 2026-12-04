@@ -1,0 +1,670 @@
+//! Control nodes: sequencing, guards, choices and repetition.
+use super::*;
+use crate::{
+    CardKind, ChosenCostAction, ChosenObjectCost, ColorHybridSymbol, CostTerm, HybridPayment,
+    ManaCost, ObjectCost, SpellProgram,
+};
+
+// ---------------------------------------------------------------------------
+// Control
+// ---------------------------------------------------------------------------
+
+/// Conditions evaluated against the current invocation and its results.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "cond", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Cond {
+    Compare {
+        left: Amount,
+        cmp: Cmp,
+        right: Amount,
+    },
+    /// CR 102.1–3, 608.2h: whether one named player is in the denoted set.
+    Among {
+        player: PlayerExpr,
+        players: PlayerExpr,
+    },
+    Exists {
+        set: SetExpr,
+    },
+    /// CR 608.2h: the referenced object satisfies `filter`, using its last
+    /// known information once it has left its zone.
+    Satisfies {
+        object: Ref,
+        filter: Pred,
+    },
+    /// CR 102.2-102.3: some member of a player domain satisfies the
+    /// condition, with `var` referring to that individual player.
+    AnyPlayer {
+        var: u32,
+        players: PlayerExpr,
+        condition: Box<Cond>,
+    },
+    /// CR 725.3, 702.131c, 702.195b: some player in `players` holds
+    /// `designation`. A membership test over the holder set, which may be
+    /// empty (CR 725.1); the reader never sees it absent.
+    Designated {
+        designation: PlayerDesignation,
+        players: PlayerExpr,
+    },
+    /// CR 602.5: a measurement only an activation condition reads, compared
+    /// with a fixed number ([`super::check_cond`]).
+    Measured {
+        measure: super::Measure,
+        cmp: Cmp,
+        value: Quantity,
+    },
+    /// CR 118.12: "If [a player] does, doesn't or can't" after an earlier
+    /// sibling decision step (an [`Node::Optional`], [`Node::IfPays`] or
+    /// [`Node::UnlessPays`] of the same sequence) reads that step's
+    /// recorded decision, regardless of what events actually occurred.
+    Decision {
+        step: u32,
+        is: StepDecision,
+    },
+    Not {
+        condition: Box<Cond>,
+    },
+    All {
+        conditions: Vec<Cond>,
+    },
+}
+
+/// CR 118.3, 118.12: the decision a resolving optional action or cost
+/// recorded. "Does" is `Accepted`; "doesn't" is anything else (for a
+/// mandatory cost, the player could not start it); "can't" is `Unable`.
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum StepDecision {
+    /// The player chose to take the action or pay the cost and could start
+    /// it (CR 118.12), whatever replacement then changed (CR 118.11).
+    Accepted,
+    /// The player could and chose not to.
+    Declined,
+    /// The player could not start it: no choice was offered (CR 118.3,
+    /// 608.2d), or the player had left the game (CR 800.4a).
+    Unable,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "over", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Domain {
+    Players { players: PlayerExpr },
+    Objects { set: SetExpr },
+}
+
+/// CR 118.12 and 608.2h: the mana the resolving instruction asks for.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ManaRequirement {
+    pub generic: Amount,
+    pub colored: Vec<Color>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hybrid_mana: Vec<ColorHybridSymbol>,
+}
+
+impl ManaRequirement {
+    pub fn fixed_cost(&self) -> Option<ManaCost> {
+        if !self.hybrid_mana.is_empty() {
+            return None;
+        }
+        Some(ManaCost {
+            generic: self.generic.as_fixed()?.clone(),
+            colored: self.colored.clone(),
+        })
+    }
+
+    /// CR 107.4e: the admitted hybrid has two distinct colors.
+    pub fn hybrid_choices(&self) -> Option<[HybridPayment; 2]> {
+        let [symbol] = self.hybrid_mana.as_slice() else {
+            return None;
+        };
+        let [HybridPayment::Mana(a), HybridPayment::Mana(b)] = symbol.colors else {
+            return None;
+        };
+        (a != b && a != Color::C && b != Color::C).then_some(symbol.colors)
+    }
+}
+
+impl From<ManaCost> for ManaRequirement {
+    fn from(cost: ManaCost) -> Self {
+        Self {
+            generic: Amount::Fixed {
+                value: cost.generic,
+            },
+            colored: cost.colored,
+            hybrid_mana: vec![],
+        }
+    }
+}
+
+pub type ResolutionCost = CostTerm<ManaRequirement, Amount>;
+
+impl ResolutionCost {
+    pub fn mana(cost: impl Into<ManaRequirement>) -> Self {
+        Self::Mana { cost: cost.into() }
+    }
+
+    pub fn chosen(action: ChosenCostAction, count: u32, filter: Pred) -> Self {
+        Self::Object {
+            cost: ObjectCost::Chosen(ChosenObjectCost {
+                action,
+                count,
+                filter,
+                minimum_power: None,
+                another: false,
+            }),
+        }
+    }
+}
+
+/// CR 608.2d: what a resolving [`Node::Choose`] chooses from.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "domain", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ChoiceDomain {
+    /// Between `minimum` and `maximum` members of `set`.
+    Objects {
+        set: SetExpr,
+        minimum: Amount,
+        maximum: Amount,
+    },
+    /// CR 608.2d: between `minimum` and `maximum` of the live players
+    /// `players` denotes, chosen together and bound as one set.
+    Players {
+        players: PlayerExpr,
+        minimum: Amount,
+        maximum: Amount,
+    },
+    /// One public value of a kind (CR 608.2d), not an object.
+    Value { kind: ValueDomain },
+    /// CR 608.2d: one of `options`, each an instruction, chosen while
+    /// resolving. Only an option that is possible now can be chosen; when
+    /// none is, the choice does nothing. The chosen option is performed;
+    /// nothing is bound, so the enclosing `Choose`'s body is empty.
+    Instructions { options: Vec<Node> },
+}
+
+/// The kinds of value a resolution choice names.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "value", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ValueDomain {
+    /// CR 205.3m: one creature type.
+    CreatureType,
+    /// CR 205.2a: one card type among `among`; "a permanent type" is the
+    /// CR 110.4 list.
+    CardType { among: Vec<CardTypeName> },
+}
+
+impl ValueDomain {
+    pub fn kind(&self) -> ValueKind {
+        match self {
+            Self::CreatureType => ValueKind::CreatureType,
+            Self::CardType { .. } => ValueKind::CardType,
+        }
+    }
+}
+
+/// The kind of a chosen value, without its domain.
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum ValueKind {
+    CreatureType,
+    CardType,
+    /// CR 608.2d: one instruction of a [`ChoiceDomain::Instructions`].
+    Instruction,
+}
+
+/// CR 205.2a: the card types a Commander object can have, including those
+/// no admitted object has (battle and kindred cards are rejected at
+/// admission, so naming one matches nothing).
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum CardTypeName {
+    Artifact,
+    Battle,
+    Creature,
+    Enchantment,
+    Instant,
+    Kindred,
+    Land,
+    Planeswalker,
+    Sorcery,
+}
+
+impl CardTypeName {
+    /// CR 205.2a: the card types a Commander object can have, in that
+    /// rule's alphabetical order.
+    pub const ALL: [Self; 9] = [
+        Self::Artifact,
+        Self::Battle,
+        Self::Creature,
+        Self::Enchantment,
+        Self::Instant,
+        Self::Kindred,
+        Self::Land,
+        Self::Planeswalker,
+        Self::Sorcery,
+    ];
+    /// CR 110.4: the permanent types.
+    pub const PERMANENT: [Self; 6] = [
+        Self::Artifact,
+        Self::Battle,
+        Self::Creature,
+        Self::Enchantment,
+        Self::Land,
+        Self::Planeswalker,
+    ];
+
+    /// The represented card type, if any admitted object can have it.
+    pub fn card_kind(self) -> Option<CardKind> {
+        Some(match self {
+            Self::Artifact => CardKind::Artifact,
+            Self::Creature => CardKind::Creature,
+            Self::Enchantment => CardKind::Enchantment,
+            Self::Instant => CardKind::Instant,
+            Self::Land => CardKind::Land,
+            Self::Planeswalker => CardKind::Planeswalker,
+            Self::Sorcery => CardKind::Sorcery,
+            Self::Battle | Self::Kindred => return None,
+        })
+    }
+
+    pub fn index(self) -> u8 {
+        self as u8
+    }
+
+    /// The printed name (CR 205.2a).
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Artifact => "Artifact",
+            Self::Battle => "Battle",
+            Self::Creature => "Creature",
+            Self::Enchantment => "Enchantment",
+            Self::Instant => "Instant",
+            Self::Kindred => "Kindred",
+            Self::Land => "Land",
+            Self::Planeswalker => "Planeswalker",
+            Self::Sorcery => "Sorcery",
+        }
+    }
+}
+
+/// A value a player chose (CR 608.2d, 614.12): what an object must have
+/// to be "of the chosen type".
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(tag = "value", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ChosenValue {
+    CreatureType { kind: CreatureType },
+    CardType { kind: CardTypeName },
+}
+
+impl ChosenValue {
+    /// CR 205.2a, 205.3: the one predicate an object "of the chosen type"
+    /// satisfies, whichever carrier holds the answer. A type no admitted
+    /// object has matches nothing.
+    pub fn atom(self) -> Atom {
+        match self {
+            Self::CreatureType { kind } => Atom::Subtype {
+                subtype: kind.name().to_owned(),
+            },
+            Self::CardType { kind } => match kind.card_kind() {
+                Some(kind) => Atom::Type { kind },
+                None => Atom::AnyType { kinds: vec![] },
+            },
+        }
+    }
+
+    pub fn kind(self) -> ValueKind {
+        match self {
+            Self::CreatureType { .. } => ValueKind::CreatureType,
+            Self::CardType { .. } => ValueKind::CardType,
+        }
+    }
+
+    /// Whether the answer is in `domain`.
+    pub fn within(self, domain: &ValueDomain) -> bool {
+        match (self, domain) {
+            (Self::CreatureType { .. }, ValueDomain::CreatureType) => true,
+            (Self::CardType { kind }, ValueDomain::CardType { among }) => among.contains(&kind),
+            _ => false,
+        }
+    }
+}
+
+/// CR 701.20a, 608.2c: reveal "until" cards matching `filter` are found;
+/// the found cards are also bound as `BoundVar { id: found }`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RevealUntil {
+    pub filter: Pred,
+    pub found: u32,
+}
+
+/// Control over verbs. A node is performed in written order (CR 608.2c).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum Node {
+    Do(Verb),
+    Seq(Vec<Node>),
+    If {
+        condition: Cond,
+        then: Box<Node>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        otherwise: Option<Box<Node>>,
+    },
+    /// CR 608.2d: `chooser` decides during resolution whether to perform it.
+    Optional {
+        chooser: PlayerExpr,
+        node: Box<Node>,
+    },
+    /// Performs `body` once per member, binding `BoundVar { id: var }`.
+    ForEach {
+        var: u32,
+        over: Domain,
+        body: Box<Node>,
+    },
+    /// CR 608.2d: `chooser` chooses from `domain` while resolving; the
+    /// answer is bound as `var` while `body` is performed (objects as
+    /// `BoundVar { id: var }`, a value through [`Atom::ChosenValue`]). An
+    /// instruction choice performs the chosen option and binds nothing.
+    /// Targets never come from a choice (CR 601.2c, 115).
+    Choose {
+        var: u32,
+        chooser: PlayerExpr,
+        domain: ChoiceDomain,
+        body: Box<Node>,
+    },
+    /// CR 701.20a, 701.20b: publicly reveal a library prefix in place and
+    /// bind the cards named by the following instructions. With `until`,
+    /// the prefix runs through the `count`th card matching its filter, or
+    /// is the whole library when fewer match.
+    RevealTop {
+        var: u32,
+        player: PlayerExpr,
+        count: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        until: Option<RevealUntil>,
+        body: Box<Node>,
+    },
+    /// CR 118.12a: perform `node` unless `payer` pays.
+    UnlessPays {
+        payer: PlayerExpr,
+        payment: ResolutionCost,
+        node: Box<Node>,
+    },
+    /// CR 118.12, 608.2c: perform `node` if `payer` starts to pay the cost.
+    IfPays {
+        payer: PlayerExpr,
+        payment: ResolutionCost,
+        /// A player who can pay must start payment.
+        #[serde(default, skip_serializing_if = "is_false")]
+        required: bool,
+        node: Box<Node>,
+    },
+    /// CR 603.7: perform `node` when the delayed event next occurs.
+    Delayed {
+        event: DelayedEvent,
+        /// Index of the preceding instruction whose actual result supplies
+        /// the captured incarnations: the source its entry move returned, or
+        /// each token its creation made (CR 111.1, 400.7, 603.7c).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        capture_from: Option<u32>,
+        program: Box<SpellProgram>,
+    },
+    /// CR 603.12: create a separate trigger upon performing an action.
+    Reflexive {
+        when: ReflexiveWhen,
+        program: Box<SpellProgram>,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "performed", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ReflexiveWhen {
+    /// CR 118.12, 603.12: the enclosing `IfPays` payment was made. Its
+    /// decision is the event, so this is admitted only as that body.
+    Paid,
+    Moved {
+        step: u32,
+        to: ResultZone,
+    },
+}
+
+impl Node {
+    /// CR 110.2a, 400.7j, 603.7c: the body moves each captured object
+    /// under its own owner's control. The producer proves cardinality and zone.
+    pub(crate) fn returns_captured_members(&self) -> bool {
+        let Self::ForEach {
+            var,
+            over: Domain::Objects {
+                set: SetExpr::Captured {},
+            },
+            body,
+        } = self
+        else {
+            return false;
+        };
+        matches!(body.as_ref(), Self::Do(Verb::Move {
+            what: SetExpr::One { object: Ref::BoundVar { id: subject } },
+            to: crate::kir::Destination::Battlefield {
+                controller: PlayerExpr::OwnerOf { object: Ref::BoundVar { id: owner_of } },
+                ..
+            },
+        }) if subject == var && owner_of == var)
+    }
+
+    /// The final action may create one independent resolution trigger.
+    pub fn resolution_followup(&self) -> Option<(&Self, &SpellProgram)> {
+        match self {
+            Self::Delayed { program, .. } | Self::Reflexive { program, .. } => {
+                Some((self, program))
+            }
+            Self::Seq(nodes) => nodes.last()?.resolution_followup(),
+            Self::IfPays { .. } => self
+                .reflexive_payment()
+                .and_then(|(_, _, trigger)| trigger.resolution_followup()),
+            _ => None,
+        }
+    }
+
+    /// CR 603.12: the final `IfPays` whose body is its reflexive trigger
+    /// ("you may [pay]. When you do, ..."): its payer, payment and trigger.
+    pub fn reflexive_payment(&self) -> Option<(&PlayerExpr, &ResolutionCost, &Self)> {
+        match self {
+            Self::IfPays {
+                payer,
+                payment,
+                node,
+                ..
+            } if matches!(
+                node.as_ref(),
+                Self::Reflexive {
+                    when: ReflexiveWhen::Paid,
+                    ..
+                }
+            ) =>
+            {
+                Some((payer, payment, node))
+            }
+            Self::Seq(nodes) => nodes.last()?.reflexive_payment(),
+            _ => None,
+        }
+    }
+
+    /// Whether any verb of this tree, including the programs of its
+    /// delayed and reflexive triggers, satisfies `wanted`.
+    pub fn any_verb(&self, wanted: &mut impl FnMut(&Verb) -> bool) -> bool {
+        self.any_node(&mut |node| matches!(node, Self::Do(verb) if wanted(verb)))
+    }
+
+    /// Whether this node or any node beneath it, including the programs
+    /// of its delayed and reflexive triggers, satisfies `wanted`.
+    pub fn any_node(&self, wanted: &mut impl FnMut(&Self) -> bool) -> bool {
+        if wanted(self) {
+            return true;
+        }
+        match self {
+            Self::Do(_) => false,
+            Self::Seq(nodes) => nodes.iter().any(|node| node.any_node(wanted)),
+            Self::If {
+                then, otherwise, ..
+            } => then.any_node(wanted) || otherwise.as_ref().is_some_and(|n| n.any_node(wanted)),
+            Self::Choose { domain, body, .. } => {
+                matches!(domain, ChoiceDomain::Instructions { options }
+                    if options.iter().any(|node| node.any_node(wanted)))
+                    || body.any_node(wanted)
+            }
+            Self::Optional { node, .. }
+            | Self::UnlessPays { node, .. }
+            | Self::IfPays { node, .. }
+            | Self::ForEach { body: node, .. }
+            | Self::RevealTop { body: node, .. } => node.any_node(wanted),
+            Self::Delayed { program, .. } | Self::Reflexive { program, .. } => program
+                .instructions
+                .iter()
+                .any(|crate::Instruction::Kernel { node, .. }| node.any_node(wanted)),
+        }
+    }
+
+    /// The kernel's one node address: child `index` of this node. A `Seq`
+    /// member is its position; `If` is `then` at 0 and `otherwise` at 1;
+    /// option `i` of an instruction choice is at `i + 1` (CR 608.2d), its
+    /// (empty) body at 0; every other body is at 0.
+    pub fn child(&self, index: u32) -> Option<&Self> {
+        match self {
+            Self::Seq(nodes) => nodes.get(index as usize),
+            Self::If {
+                then, otherwise, ..
+            } => match index {
+                0 => Some(then.as_ref()),
+                1 => otherwise.as_deref(),
+                _ => None,
+            },
+            Self::Choose {
+                domain: ChoiceDomain::Instructions { options },
+                ..
+            } if index > 0 => options.get(index as usize - 1),
+            Self::ForEach { body, .. }
+            | Self::Choose { body, .. }
+            | Self::RevealTop { body, .. }
+            | Self::Optional { node: body, .. }
+            | Self::UnlessPays { node: body, .. }
+            | Self::IfPays { node: body, .. }
+                if index == 0 =>
+            {
+                Some(body.as_ref())
+            }
+            _ => None,
+        }
+    }
+
+    /// The node at `path` beneath this one, by [`Node::child`].
+    pub fn at(&self, path: &[u32]) -> Option<&Self> {
+        path.iter().try_fold(self, |node, &index| node.child(index))
+    }
+
+    /// The node at `path` when every node above it performs its child at
+    /// most once per performance of this root: a `Seq` member, an `If`
+    /// branch, or the body of an optional or paid action. The root may
+    /// also be a player-distributing `ForEach`, which the kernel performs
+    /// as one action across its members (CR 608.2e). Iterating and choice
+    /// bodies (`ForEach`, `Choose`, `RevealTop`) bind per member and are
+    /// not addressed here. A durable result (a token or a resolved effect)
+    /// records this address as its provenance (CR 111.1, 611.2).
+    pub fn performed_once_at(&self, path: &[u32]) -> Option<&Self> {
+        let mut node = self;
+        for (depth, &index) in path.iter().enumerate() {
+            let once = match node {
+                Self::Seq(_)
+                | Self::If { .. }
+                | Self::Optional { .. }
+                | Self::UnlessPays { .. }
+                | Self::IfPays { .. } => true,
+                Self::ForEach {
+                    var,
+                    over: Domain::Players { .. },
+                    body,
+                } => depth == 0 && distributes_player_actions(*var, body),
+                _ => false,
+            };
+            if !once {
+                return None;
+            }
+            node = node.child(index)?;
+        }
+        Some(node)
+    }
+
+    /// The verb of a single-action node.
+    pub fn verb(&self) -> Option<&Verb> {
+        match self {
+            Self::Do(verb) => Some(verb),
+            _ => None,
+        }
+    }
+
+    /// CR 608.2b: the one announced object a target-group leaf acts on.
+    /// The leaf's whole action applies to that object, so it is skipped
+    /// when the object was not chosen or is an illegal target.
+    pub fn group_leaf_slot(&self) -> Option<u32> {
+        let one = |set: &SetExpr| match set {
+            SetExpr::One {
+                object: Ref::Target { slot },
+            } => Some(*slot),
+            _ => None,
+        };
+        let slot = match self.verb()? {
+            Verb::Destroy { what, .. }
+            | Verb::Move { what, .. }
+            | Verb::Tap { what }
+            | Verb::Untap { what }
+            | Verb::PutCounters { on: what, .. } => one(what)?,
+            verb if let Some((what, _)) = verb.temporary_modification() => one(what)?,
+            Verb::Damage {
+                source: Ref::Source,
+                to: DamageTo::Ref {
+                    who: Ref::Target { slot },
+                },
+                ..
+            } => *slot,
+            Verb::RestrictCombat {
+                affects:
+                    CombatProhibitionScope::Target {
+                        target: Ref::Target { slot },
+                    },
+                ..
+            } => *slot,
+            _ => return None,
+        };
+        (crate::kir::target_slots(self) == std::collections::BTreeSet::from([slot])).then_some(slot)
+    }
+
+    pub(crate) fn uses_continuation(&self) -> bool {
+        match self {
+            Self::Seq(_) => true,
+            Self::Optional { .. }
+            | Self::If { .. }
+            | Self::ForEach { .. }
+            | Self::Choose { .. }
+            | Self::RevealTop { .. }
+            | Self::UnlessPays { .. }
+            | Self::IfPays { .. } => true,
+            Self::Reflexive { .. } => true,
+            Self::Do(_) | Self::Delayed { .. } => false,
+        }
+    }
+}
+
+/// CR 601.2b-c: the sole occurrence's cardinality at announcement.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum VariableTargetCount {
+    Any,
+    ExactlyX,
+    UpToX,
+}

@@ -1,0 +1,928 @@
+use super::*;
+
+fn is_zero_quantity(value: &Quantity) -> bool {
+    *value == Quantity::zero()
+}
+/// CR 122.1: how many counters of one kind a permanent has.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VisibleCounter {
+    pub kind: mtg_contracts::kir::CounterKind,
+    pub count: Quantity,
+}
+
+/// A CR 614.1c choice attached to one public battlefield incarnation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(tag = "chosen", rename_all = "snake_case", deny_unknown_fields)]
+pub enum EntrySelection {
+    Color {
+        color: mtg_contracts::Color,
+    },
+    CreatureType {
+        kind: mtg_contracts::kir::CreatureType,
+    },
+    Player {
+        player: PlayerId,
+    },
+}
+
+impl EntrySelection {
+    pub fn color(self) -> Option<mtg_contracts::Color> {
+        match self {
+            Self::Color { color } => Some(color),
+            _ => None,
+        }
+    }
+}
+
+impl<H> VisibleObject<H> {
+    pub fn can_remove_counters(&self, cost: &mtg_contracts::RemoveCounterCost) -> bool {
+        self.counter_count(&cost.kind) >= cost.amount
+    }
+
+    /// CR 122.1: +1/+1 and loyalty balances have dedicated public fields.
+    pub fn counter_count(&self, kind: &mtg_contracts::kir::CounterKind) -> Quantity {
+        use mtg_contracts::kir::CounterKind;
+        match kind {
+            CounterKind::PlusOnePlusOne => self.plus_one_counters.clone(),
+            CounterKind::Loyalty => self.loyalty_counters.clone(),
+            _ => self
+                .counters
+                .iter()
+                .find(|c| &c.kind == kind)
+                .map_or_else(Quantity::zero, |c| c.count.clone()),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VisibleCommanderReturnChoice {
+    pub designation: String,
+    pub owner: PlayerId,
+    pub to_command: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(transparent)]
+pub struct ObjectHandle(pub String);
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(transparent)]
+pub struct StackHandle(pub String);
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(rename = "VisibleAbility")]
+#[serde(bound(deserialize = "H: Deserialize<'de>, O: Deserialize<'de>"))]
+pub struct VisibleAbility<H = StackHandle, O = ObjectHandle> {
+    pub handle: H,
+    pub source: VisibleTarget<O>,
+    pub oracle_id: String,
+    pub ability: ActivatedAbilityIdentity<O>,
+}
+impl<H, O> VisibleAbility<H, O> {
+    pub fn map_handles<T, P: for<'a> From<&'a O>>(
+        self,
+        mut convert: impl FnMut(H) -> T,
+    ) -> VisibleAbility<T, P> {
+        VisibleAbility {
+            handle: convert(self.handle),
+            source: self.source.convert(),
+            oracle_id: self.oracle_id,
+            ability: self.ability.map_handles(|object| P::from(&object)),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(transparent)]
+pub struct TriggerHandle(pub String);
+/// Public origin uses only already captured public/historical handles.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(tag = "origin", rename_all = "snake_case", deny_unknown_fields)]
+#[serde(bound(deserialize = "O: Deserialize<'de>"))]
+#[schemars(rename = "VisibleTriggerAbility")]
+pub enum VisibleTriggerAbility<O = ObjectHandle> {
+    Intrinsic {
+        index: u32,
+    },
+    /// CR 113.7a, 113.10a: a triggered ability a static grants; the
+    /// grantor's handle is the one announced as it triggered.
+    Granted {
+        grant: GrantedAbilityId<O>,
+    },
+    Followup {},
+    Rule {
+        label: String,
+    },
+}
+impl<O> VisibleTriggerAbility<O> {
+    pub fn map_handles<T>(self, convert: impl FnOnce(O) -> T) -> VisibleTriggerAbility<T> {
+        match self {
+            Self::Intrinsic { index } => VisibleTriggerAbility::Intrinsic { index },
+            Self::Granted { grant } => VisibleTriggerAbility::Granted {
+                grant: grant.map_handles(convert),
+            },
+            Self::Followup {} => VisibleTriggerAbility::Followup {},
+            Self::Rule { label } => VisibleTriggerAbility::Rule { label },
+        }
+    }
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(rename = "VisibleTriggered")]
+#[serde(bound(deserialize = "H: Deserialize<'de>, O: Deserialize<'de>"))]
+pub struct VisibleTriggered<H = StackHandle, O = ObjectHandle> {
+    pub handle: H,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<VisibleTarget<O>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub oracle_id: Option<String>,
+    pub ability: VisibleTriggerAbility<O>,
+}
+impl<H, O> VisibleTriggered<H, O> {
+    pub fn map_handles<T, P: for<'a> From<&'a O>>(
+        self,
+        mut convert: impl FnMut(H) -> T,
+    ) -> VisibleTriggered<T, P> {
+        VisibleTriggered {
+            handle: convert(self.handle),
+            source: self.source.map(VisibleTarget::convert),
+            oracle_id: self.oracle_id,
+            ability: self.ability.map_handles(|object| P::from(&object)),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VisiblePendingTrigger {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    pub handle: TriggerHandle,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<VisibleTarget>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub oracle_id: Option<String>,
+    pub ability: VisibleTriggerAbility,
+}
+fn is_zero(value: &u64) -> bool {
+    *value == 0
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(transparent)]
+pub struct DecisionToken(pub String);
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(rename = "VisiblePlayer")]
+#[serde(bound(deserialize = "O: Deserialize<'de>"))]
+pub struct VisiblePlayer<O = ObjectHandle> {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub monarch: bool,
+    /// Public viewer handles, grouped by physical owner (CR406.1–3).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub exile: Vec<O>,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub library_shuffles: u64,
+    #[serde(default, skip_serializing_if = "is_zero_quantity")]
+    pub poison_counters: Quantity,
+    #[serde(default, skip_serializing_if = "is_zero_quantity")]
+    pub energy_counters: Quantity,
+    pub player: PlayerId,
+    pub status: PlayerStatus,
+    pub life: Quantity,
+    /// Unrestricted mana only; restricted units are in `restricted_mana`.
+    pub mana: BTreeMap<Color, Quantity>,
+    /// CR 106.4a-b: players announce the mana left in their pools, so pools
+    /// are public. CR 106.6: restricted units keep their canonical
+    /// (restriction, color) buckets; the visible total is `mana` plus these.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub restricted_mana: Vec<mtg_contracts::RestrictedMana>,
+    pub hand_count: u32,
+    pub library_count: u32,
+}
+impl<O> VisiblePlayer<O> {
+    /// The whole visible pool by color, restricted units included.
+    pub fn mana_total(&self) -> BTreeMap<Color, Quantity> {
+        let mut total = self.mana.clone();
+        for unit in &self.restricted_mana {
+            total.entry(unit.color).or_default().add(&unit.amount);
+        }
+        total
+    }
+    pub fn convert<T: for<'a> From<&'a O>>(self) -> VisiblePlayer<T> {
+        VisiblePlayer {
+            monarch: self.monarch,
+            exile: self.exile.iter().map(T::from).collect(),
+            library_shuffles: self.library_shuffles,
+            poison_counters: self.poison_counters,
+            energy_counters: self.energy_counters,
+            player: self.player,
+            status: self.status,
+            life: self.life,
+            mana: self.mana,
+            restricted_mana: self.restricted_mana,
+            hand_count: self.hand_count,
+            library_count: self.library_count,
+        }
+    }
+}
+/// The printed parts of a double-faced, adventurer or split card. Available
+/// only when the viewer can identify the card (CR 712.6-7).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VisibleFaces {
+    pub layout: FaceLayout,
+    pub front_name: String,
+    /// The back face, inset Adventure or right split half (CR 709.3, 715.2).
+    pub back_name: String,
+    /// The selected face. A split card off the stack has both printed
+    /// names and no single active half (CR 709.3b–4, 712.8, 715.3b).
+    pub active_face: Option<CardFace>,
+    /// CR 715.3d: exiled as a resolving Adventure; its controller may play it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub on_adventure: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(rename = "VisibleObject")]
+#[serde(bound(deserialize = "H: Deserialize<'de>"))]
+pub struct VisibleObject<H = ObjectHandle> {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub faces: Option<VisibleFaces>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub face_down: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exiled_by: Option<H>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub phased_out: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entry_selection: Option<EntrySelection>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub entered_this_turn: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mana_ability_used: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attached_to: Option<H>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attached_player: Option<PlayerId>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<H>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub keywords: Vec<KeywordAbility>,
+    /// CR 113.10a, 613.1f: abilities battlefield statics grant this
+    /// permanent now, in timestamp order; public like its keywords. Each
+    /// names its grant and carries the granted ability.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub granted_abilities: Vec<VisibleGrantedAbility<H>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub restrictions: Vec<CreatureRestriction>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token: Option<VisibleToken>,
+    #[serde(default, skip_serializing_if = "quantity_is_zero")]
+    pub plus_one_counters: Quantity,
+    #[serde(default, skip_serializing_if = "quantity_is_zero")]
+    pub loyalty_counters: Quantity,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub loyalty_used_this_turn: bool,
+    /// CR 122.1: the other counter kinds on this permanent, public like
+    /// +1/+1 counters, in kind order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub counters: Vec<VisibleCounter>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub characteristics: Option<Characteristics>,
+    pub marked_damage: Quantity,
+    pub attack_ready: bool,
+    pub handle: H,
+    pub oracle_id: String,
+    pub owner: PlayerId,
+    pub controller: PlayerId,
+    pub zone: Zone,
+    pub tapped: bool,
+}
+
+impl<H> VisibleObject<H> {
+    pub fn map_handles<T>(self, mut convert: impl FnMut(H) -> T) -> VisibleObject<T> {
+        VisibleObject {
+            faces: self.faces,
+            face_down: self.face_down,
+            exiled_by: self.exiled_by.map(&mut convert),
+            phased_out: self.phased_out,
+            entry_selection: self.entry_selection,
+            entered_this_turn: self.entered_this_turn,
+            mana_ability_used: self.mana_ability_used,
+            attached_to: self.attached_to.map(&mut convert),
+            attached_player: self.attached_player,
+            attachments: self.attachments.into_iter().map(&mut convert).collect(),
+            keywords: self.keywords,
+            granted_abilities: self
+                .granted_abilities
+                .into_iter()
+                .map(|a| a.map_handles(&mut convert))
+                .collect(),
+            restrictions: self.restrictions,
+            token: self.token,
+            plus_one_counters: self.plus_one_counters,
+            loyalty_counters: self.loyalty_counters,
+            loyalty_used_this_turn: self.loyalty_used_this_turn,
+            counters: self.counters,
+            characteristics: self.characteristics,
+            marked_damage: self.marked_damage,
+            attack_ready: self.attack_ready,
+            handle: convert(self.handle),
+            oracle_id: self.oracle_id,
+            owner: self.owner,
+            controller: self.controller,
+            zone: self.zone,
+            tapped: self.tapped,
+        }
+    }
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VisibleCommander {
+    pub designation: String,
+    pub oracle_id: String,
+    pub history: CommanderHistory,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(rename = "VisibleTarget")]
+#[serde(bound(deserialize = "O: Deserialize<'de>"))]
+pub struct VisibleTarget<O = ObjectHandle> {
+    pub announced: O,
+    pub current: Option<O>,
+}
+impl<O> VisibleTarget<O> {
+    pub fn convert<T: for<'a> From<&'a O>>(self) -> VisibleTarget<T> {
+        VisibleTarget {
+            announced: T::from(&self.announced),
+            current: self.current.as_ref().map(T::from),
+        }
+    }
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(rename = "VisibleStackTarget")]
+#[serde(bound(deserialize = "H: Deserialize<'de>"))]
+pub struct VisibleStackTarget<H = StackHandle> {
+    pub announced: H,
+    pub current: Option<H>,
+}
+impl<H> VisibleStackTarget<H> {
+    pub fn map_handles<T>(self, mut convert: impl FnMut(H) -> T) -> VisibleStackTarget<T> {
+        VisibleStackTarget {
+            announced: convert(self.announced),
+            current: self.current.map(&mut convert),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(tag = "entity", rename_all = "snake_case", deny_unknown_fields)]
+pub enum PlayerTargetEntity {
+    Player { player: PlayerId },
+    Object { object: ObjectHandle },
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(tag = "entity", rename_all = "snake_case", deny_unknown_fields)]
+#[schemars(rename = "VisibleEntityTarget")]
+#[serde(bound(deserialize = "O: Deserialize<'de>"))]
+pub enum VisibleEntityTarget<O = ObjectHandle> {
+    Player { player: PlayerId },
+    Object { object: VisibleTarget<O> },
+}
+impl<O> VisibleEntityTarget<O> {
+    pub fn convert<T: for<'a> From<&'a O>>(self) -> VisibleEntityTarget<T> {
+        match self {
+            Self::Player { player } => VisibleEntityTarget::Player { player },
+            Self::Object { object } => VisibleEntityTarget::Object {
+                object: object.convert(),
+            },
+        }
+    }
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(rename = "VisibleStackEntry")]
+#[serde(bound(deserialize = "H: Deserialize<'de>, O: Deserialize<'de>"))]
+pub struct VisibleStackEntry<H = StackHandle, O = ObjectHandle> {
+    /// Union of chosen modes. Bit zero is the first printed mode.
+    /// Absent until modes are announced.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode_mask: Option<u8>,
+    /// Zero-based indices in printed order, including each repeated choice.
+    /// Absent until modes are announced.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chosen_modes: Option<Vec<u8>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selected_additional_costs: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub x: Option<Quantity>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hybrid_colors: Vec<HybridPayment>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mana_value: Option<Quantity>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub triggered: Option<VisibleTriggered<H, O>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub entity_targets: Vec<VisibleEntityTarget<O>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub handle: Option<H>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stack_targets: Vec<VisibleStackTarget<H>>,
+    pub spell: Option<O>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ability: Option<VisibleAbility<H, O>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub player_targets: Vec<PlayerId>,
+    pub controller: PlayerId,
+    pub cast_complete: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub spell_copy: bool,
+    /// CR 702.34a: this spell was cast from its owner's graveyard for its
+    /// flashback cost and is exiled as it leaves the stack.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub flashback: bool,
+    pub targets: Vec<VisibleTarget<O>>,
+}
+impl<H, O> VisibleStackEntry<H, O> {
+    pub fn map_handles<T, P: for<'a> From<&'a O>>(
+        self,
+        mut convert: impl FnMut(H) -> T,
+    ) -> VisibleStackEntry<T, P> {
+        VisibleStackEntry {
+            mode_mask: self.mode_mask,
+            chosen_modes: self.chosen_modes,
+            selected_additional_costs: self.selected_additional_costs,
+            x: self.x,
+            hybrid_colors: self.hybrid_colors,
+            mana_value: self.mana_value,
+            triggered: self.triggered.map(|row| row.map_handles(&mut convert)),
+            entity_targets: self
+                .entity_targets
+                .into_iter()
+                .map(|t| t.convert())
+                .collect(),
+            handle: self.handle.map(&mut convert),
+            stack_targets: self
+                .stack_targets
+                .into_iter()
+                .map(|row| row.map_handles(&mut convert))
+                .collect(),
+            spell: self.spell.as_ref().map(P::from),
+            ability: self.ability.map(|row| row.map_handles(&mut convert)),
+            player_targets: self.player_targets,
+            controller: self.controller,
+            cast_complete: self.cast_complete,
+            spell_copy: self.spell_copy,
+            flashback: self.flashback,
+            targets: self.targets.into_iter().map(|t| t.convert()).collect(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(rename = "VisibleAttacker")]
+#[serde(bound(deserialize = "O: Deserialize<'de>"))]
+pub struct VisibleAttacker<O = ObjectHandle> {
+    pub attacker: O,
+    pub defender: PlayerId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub planeswalker: Option<O>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub defender_removed: bool,
+    pub blocked: bool,
+    pub blockers: Vec<O>,
+}
+impl<O> VisibleAttacker<O> {
+    pub fn convert<T: for<'a> From<&'a O>>(self) -> VisibleAttacker<T> {
+        VisibleAttacker {
+            attacker: T::from(&self.attacker),
+            defender: self.defender,
+            planeswalker: self.planeswalker.as_ref().map(T::from),
+            defender_removed: self.defender_removed,
+            blocked: self.blocked,
+            blockers: self.blockers.iter().map(T::from).collect(),
+        }
+    }
+}
+/// CR 708.9: a face-down card revealed as its owner left the game, named by
+/// the viewer's handle for that spell or permanent just before it left.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RevealedFaceDown {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub handle: Option<ObjectHandle>,
+    pub owner: PlayerId,
+    pub oracle_id: String,
+}
+/// A remembered public tuck. Position is one-based; memory gives no object
+/// handle or authority to inspect or target a card in a hidden library.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct KnownLibraryPosition {
+    pub library_owner: PlayerId,
+    pub position: u32,
+    pub oracle_id: String,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(rename = "PermittedView")]
+#[serde(bound(deserialize = "O: Deserialize<'de>"))]
+pub struct PermittedView<O = ObjectHandle> {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub known_searched_hand: Vec<(PlayerId, String)>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub known_library_positions: Vec<KnownLibraryPosition>,
+    /// CR 701.20a: library identities revealed while a spell resolves.
+    /// A reveal gives neither a position nor an object handle.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub revealed_library_cards: Vec<(PlayerId, String)>,
+    /// CR 708.9: the face-down cards each departed owner revealed as they
+    /// left the game, by owner and Oracle identity.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub revealed_face_down: Vec<RevealedFaceDown>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sacrifice_choices: Vec<(PlayerId, O)>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub setup: Option<VisibleSetup>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub effects: Vec<VisibleEffect>,
+    pub combat: Vec<VisibleAttacker<O>>,
+    pub viewer: PlayerId,
+    pub active: Option<PlayerId>,
+    pub turn_owner: PlayerId,
+    pub turn: TurnState,
+    pub live_turn_order: Vec<PlayerId>,
+    pub commanders: Vec<VisibleCommander>,
+    pub priority: Option<PlayerId>,
+    pub players: Vec<VisiblePlayer>,
+    pub objects: Vec<VisibleObject>,
+    pub stack: Vec<VisibleStackEntry>,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Observation {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decision_context: Option<DecisionContext>,
+    pub observation_version: u32,
+    pub view: PermittedView,
+    pub decision: Option<Decision<Viewer>>,
+}
+
+fn quantity_is_zero(value: &Quantity) -> bool {
+    *value == Quantity::zero()
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Phase {
+    Beginning,
+    PrecombatMain,
+    Combat,
+    PostcombatMain,
+    Ending,
+}
+// Steps in their chronological order within one supported turn.
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum TurnStep {
+    Untap,
+    Upkeep,
+    Draw,
+    PrecombatMain,
+    BeginningCombat,
+    DeclareAttackers,
+    DeclareBlockers,
+    FirstStrikeDamage,
+    CombatDamage,
+    EndCombat,
+    PostcombatMain,
+    End,
+    Cleanup,
+}
+impl TurnStep {
+    pub fn phase(self) -> Phase {
+        match self {
+            Self::Untap | Self::Upkeep | Self::Draw => Phase::Beginning,
+            Self::PrecombatMain => Phase::PrecombatMain,
+            Self::BeginningCombat
+            | Self::DeclareAttackers
+            | Self::DeclareBlockers
+            | Self::FirstStrikeDamage
+            | Self::CombatDamage
+            | Self::EndCombat => Phase::Combat,
+            Self::PostcombatMain => Phase::PostcombatMain,
+            Self::End | Self::Cleanup => Phase::Ending,
+        }
+    }
+    pub fn next_step(self) -> Self {
+        match self {
+            Self::Untap => Self::Upkeep,
+            Self::Upkeep => Self::Draw,
+            Self::Draw => Self::PrecombatMain,
+            Self::PrecombatMain => Self::BeginningCombat,
+            Self::BeginningCombat => Self::DeclareAttackers,
+            Self::DeclareAttackers => Self::DeclareBlockers,
+            Self::DeclareBlockers => Self::CombatDamage,
+            Self::FirstStrikeDamage => Self::CombatDamage,
+            Self::CombatDamage => Self::EndCombat,
+            Self::EndCombat => Self::PostcombatMain,
+            Self::PostcombatMain => Self::End,
+            Self::End => Self::Cleanup,
+            Self::Cleanup => Self::Untap,
+        }
+    }
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TurnState {
+    pub number: u64,
+    pub step: TurnStep,
+    pub lands_played: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum VisibleSetupPhase {
+    Declare,
+    Bottom,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VisibleSetupPlayer {
+    pub player: PlayerId,
+    pub kept: bool,
+    /// Accepted declaration rule-steps, including the current round before redraw.
+    pub mulligans_taken: u8,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VisibleSetup {
+    pub round: u8,
+    pub phase: VisibleSetupPhase,
+    pub players: Vec<VisibleSetupPlayer>,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum DecisionSourceKind {
+    Spell,
+    Activated,
+    Triggered,
+    ManaAbility,
+    Effect,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DecisionSource {
+    pub kind: DecisionSourceKind,
+    pub oracle_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub object: Option<ObjectHandle>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ability: Option<u32>,
+    pub text: String,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DecisionInstruction {
+    pub source_block: u32,
+    pub text: String,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CandidateLabel {
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<DecisionSource>,
+}
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DecisionContext {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<DecisionSource>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instruction: Option<DecisionInstruction>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub candidates: Vec<CandidateLabel>,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VisibleToken {
+    pub name: String,
+    pub keywords: Vec<KeywordAbility>,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(tag = "zone", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Zone {
+    Battlefield,
+    Hand { owner: PlayerId },
+    Graveyard { owner: PlayerId },
+    Library { owner: PlayerId },
+    Command { owner: PlayerId },
+    Exile,
+    Stack,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CommanderHistory {
+    pub owner: PlayerId,
+    pub color_identity: Vec<Color>,
+    #[serde(deserialize_with = "player_quantity_map")]
+    pub command_casts: BTreeMap<PlayerId, Quantity>,
+    #[serde(deserialize_with = "player_quantity_map")]
+    pub combat_damage: BTreeMap<PlayerId, Quantity>,
+}
+// JSON object keys are strings. Internally tagged publication/IPC enums
+// deserialize buffered Content, which cannot decode a string as the numeric
+// scalar inside PlayerId. Adapt these map KEYS only; PlayerId values remain
+// numeric. Serialization and JsonSchema still use the original field types.
+pub(super) fn player_quantity_map<'de, D>(
+    deserializer: D,
+) -> Result<BTreeMap<PlayerId, Quantity>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    struct PlayerQuantities;
+    impl<'de> serde::de::Visitor<'de> for PlayerQuantities {
+        type Value = BTreeMap<PlayerId, Quantity>;
+        fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            formatter.write_str("a map with canonical decimal u8 player keys")
+        }
+        fn visit_map<M>(self, mut map: M) -> Result<Self::Value, M::Error>
+        where
+            M: serde::de::MapAccess<'de>,
+        {
+            let mut result = BTreeMap::new();
+            while let Some((key, quantity)) = map.next_entry::<String, Quantity>()? {
+                let player = key
+                    .parse::<u8>()
+                    .map_err(|_| serde::de::Error::custom("invalid player history map key"))?;
+                if key != player.to_string() {
+                    return Err(serde::de::Error::custom(
+                        "noncanonical player history map key",
+                    ));
+                }
+                if result.insert(PlayerId(player), quantity).is_some() {
+                    return Err(serde::de::Error::custom("duplicate player history map key"));
+                }
+            }
+            Ok(result)
+        }
+    }
+    deserializer.deserialize_map(PlayerQuantities)
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PlayerStatus {
+    Live,
+    Left,
+}
+/// The intrinsic ability for a basic land type, an index into this source's
+/// printed mana abilities, or a mana ability a battlefield static grants it
+/// now, named by its grant (`VisibleObject::granted_abilities`, CR 113.10a).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(tag = "ability", rename_all = "snake_case", deny_unknown_fields)]
+#[serde(bound(deserialize = "O: Deserialize<'de>"))]
+#[schemars(rename = "ManaAbilityIdentity")]
+pub enum ManaAbilityIdentity<O = ObjectHandle> {
+    Intrinsic { color: Color },
+    Printed { index: u32 },
+    Granted { grant: GrantedAbilityId<O> },
+}
+impl<O> ManaAbilityIdentity<O> {
+    pub fn map_handles<T>(self, convert: impl FnOnce(O) -> T) -> ManaAbilityIdentity<T> {
+        match self {
+            Self::Intrinsic { color } => ManaAbilityIdentity::Intrinsic { color },
+            Self::Printed { index } => ManaAbilityIdentity::Printed { index },
+            Self::Granted { grant } => ManaAbilityIdentity::Granted {
+                grant: grant.map_handles(convert),
+            },
+        }
+    }
+}
+
+/// CR 602.1, 602.2: the activated ability an action activates or a stack
+/// item came from: an index into its source's printed activated abilities,
+/// or an activated ability a battlefield static grants it, named by its
+/// grant (`VisibleObject::granted_abilities`, CR 113.10a).
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
+)]
+#[serde(tag = "ability", rename_all = "snake_case", deny_unknown_fields)]
+#[serde(bound(deserialize = "O: Deserialize<'de>"))]
+#[schemars(rename = "ActivatedAbilityIdentity")]
+pub enum ActivatedAbilityIdentity<O = ObjectHandle> {
+    Printed { index: u32 },
+    Granted { grant: GrantedAbilityId<O> },
+}
+impl<O> ActivatedAbilityIdentity<O> {
+    /// The printed index this identity names.
+    pub fn printed_index(&self) -> Option<u32> {
+        match self {
+            Self::Printed { index } => Some(*index),
+            Self::Granted { .. } => None,
+        }
+    }
+    /// The grant this identity names.
+    pub fn granted(&self) -> Option<&GrantedAbilityId<O>> {
+        match self {
+            Self::Printed { .. } => None,
+            Self::Granted { grant } => Some(grant),
+        }
+    }
+    pub fn map_handles<T>(self, convert: impl FnOnce(O) -> T) -> ActivatedAbilityIdentity<T> {
+        match self {
+            Self::Printed { index } => ActivatedAbilityIdentity::Printed { index },
+            Self::Granted { grant } => ActivatedAbilityIdentity::Granted {
+                grant: grant.map_handles(convert),
+            },
+        }
+    }
+    pub fn try_map_handles<T, E>(
+        self,
+        convert: impl FnOnce(O) -> Result<T, E>,
+    ) -> Result<ActivatedAbilityIdentity<T>, E> {
+        Ok(match self {
+            Self::Printed { index } => ActivatedAbilityIdentity::Printed { index },
+            Self::Granted { grant } => ActivatedAbilityIdentity::Granted {
+                grant: GrantedAbilityId {
+                    grantor: convert(grant.grantor)?,
+                    static_ability: grant.static_ability,
+                    change: grant.change,
+                },
+            },
+        })
+    }
+}
+
+/// CR 113.10a, 613.1f: a granted ability named by its grant: the granting
+/// object, the index of its printed static ability and that static's
+/// change. It is not a position in the recipient's current list, so
+/// another grant leaving never renames it; once the grantor leaves, its
+/// handle no longer resolves.
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
+)]
+#[serde(deny_unknown_fields)]
+#[serde(bound(deserialize = "O: Deserialize<'de>"))]
+#[schemars(rename = "GrantedAbilityId")]
+pub struct GrantedAbilityId<O = ObjectHandle> {
+    pub grantor: O,
+    pub static_ability: u32,
+    pub change: u32,
+}
+impl<O> GrantedAbilityId<O> {
+    pub fn map_handles<T>(self, convert: impl FnOnce(O) -> T) -> GrantedAbilityId<T> {
+        GrantedAbilityId {
+            grantor: convert(self.grantor),
+            static_ability: self.static_ability,
+            change: self.change,
+        }
+    }
+}
+
+/// One ability a battlefield static grants an object (CR 113.10a, 613.1f):
+/// its grant and the ability itself. The ability is published because a
+/// grantor need not have a catalog Oracle ID: a token copy (CR 111.1,
+/// 707.2) publishes none.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[serde(bound(deserialize = "O: Deserialize<'de>"))]
+#[schemars(rename = "VisibleGrantedAbility")]
+pub struct VisibleGrantedAbility<O = ObjectHandle> {
+    pub id: GrantedAbilityId<O>,
+    pub ability: mtg_contracts::kir::GrantedAbility,
+}
+impl<O> VisibleGrantedAbility<O> {
+    pub fn map_handles<T>(self, convert: impl FnOnce(O) -> T) -> VisibleGrantedAbility<T> {
+        VisibleGrantedAbility {
+            id: self.id.map_handles(convert),
+            ability: self.ability,
+        }
+    }
+}
+
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
+)]
+#[serde(transparent)]
+pub struct PlayerId(pub u8);
+impl From<&ObjectHandle> for ObjectHandle {
+    fn from(handle: &Self) -> Self {
+        handle.clone()
+    }
+}
+impl From<&StackHandle> for StackHandle {
+    fn from(handle: &Self) -> Self {
+        handle.clone()
+    }
+}
+impl From<&EffectHandle> for EffectHandle {
+    fn from(handle: &Self) -> Self {
+        handle.clone()
+    }
+}

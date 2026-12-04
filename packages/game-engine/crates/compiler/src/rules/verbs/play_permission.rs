@@ -1,0 +1,199 @@
+//! CR 406.3, 611.2a-b: "you may play/cast [the exiled card(s)] this turn"
+//! after exiling the top of your own library. The permission names the
+//! exact exiled incarnations (CR 400.7): leaving exile ends it, so "for as
+//! long as it remains exiled" is an indefinite permission on that object.
+//! Playing a land this way is still a land play and casting still follows
+//! the card's timing and costs (CR 305.2, 601.2, 601.3).
+//! Other permission holders, alternative or extra costs, timing riders,
+//! use limits and other durations reject by name.
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+use super::*;
+
+pub(super) fn lower(
+    cx: &mut StepCx<'_>,
+    grant: &ast::EffectGrantPlayPermission,
+) -> Result<Instruction, Failure> {
+    uncounted(cx)?;
+    let ast::EffectGrantPlayPermission {
+        optional,
+        decided_by,
+        starting_with,
+        for_each,
+        for_each_beyond,
+        for_each_vote,
+        duration,
+        permission,
+        duration_scope,
+    } = grant;
+    for (field, present) in [
+        ("optional", optional.is_some()),
+        ("decided_by", decided_by.is_some()),
+        ("starting_with", starting_with.is_some()),
+        ("for_each", for_each.is_some()),
+        ("for_each_beyond", for_each_beyond.is_some()),
+        ("for_each_vote", for_each_vote.is_some()),
+        ("duration_scope", duration_scope.is_some()),
+    ] {
+        if present {
+            return Err(operand("play_permission", field));
+        }
+    }
+    let ast::CardPlayInstruction {
+        who,
+        action,
+        what,
+        from,
+        from_among,
+        alternative_cost,
+        optional_alternative_cost,
+        required_if_able,
+        additional_costs,
+        spell_abilities,
+        timing,
+        using_keyword,
+        as_adventure,
+        occurrence,
+        condition,
+        use_limit,
+        mana_payment,
+        riders,
+    } = &**permission;
+    for (field, present) in [
+        ("from_among", from_among.is_some()),
+        ("alternative_cost", alternative_cost.is_some()),
+        (
+            "optional_alternative_cost",
+            optional_alternative_cost.is_some(),
+        ),
+        ("required_if_able", required_if_able.is_some()),
+        ("additional_costs", additional_costs.is_some()),
+        ("spell_abilities", spell_abilities.is_some()),
+        ("timing", timing.is_some()),
+        ("using_keyword", using_keyword.is_some()),
+        ("as_adventure", as_adventure.is_some()),
+        ("occurrence", occurrence.is_some()),
+        ("condition", condition.is_some()),
+        ("use_limit", use_limit.is_some()),
+        ("mana_payment", mana_payment.is_some()),
+        ("riders", riders.is_some()),
+    ] {
+        if present {
+            return Err(operand("play_permission", field));
+        }
+    }
+    let ast::PlayerRef::You(_) = **who else {
+        return Err(operand("play_permission_holder", variant(&**who)));
+    };
+    let until = until(duration)?;
+    let action = match action {
+        ast::CardPlayInstructionAction::Play => kir::PlayAction::Play,
+        ast::CardPlayInstructionAction::Cast => kir::PlayAction::Cast,
+    };
+    if let Some(from) = from {
+        return from_graveyard(cx, what, from, action, until);
+    }
+    let Some((set, _)) = card_result::step_result(cx, what)? else {
+        return Err(operand("play_permission_subject", variant(&**what)));
+    };
+    // CR 108.3, 406.3: only cards the permission holder owns, exiled from
+    // their own library, can be played this way here.
+    let you = PlayerExpr::you(cx.context);
+    let own_library = cx.result_from.is_some_and(|index| {
+        matches!(cx.program.instructions[index].verb(),
+            Some(Verb::ExileLibraryTop { player, .. }) if *player == you)
+    });
+    if !own_library {
+        return Err(operand("play_permission_subject", "not_own_library"));
+    }
+    if let ast::EffectGrantPlayPermissionDuration::AsLongAs(remains) = &**duration {
+        let ast::Condition::Remains(remains) = &*remains.condition else {
+            unreachable!("until() admits only a remains-in-exile condition");
+        };
+        if card_result::movement_mention(&remains.what, kir::ResultZone::Exile).is_none() {
+            return Err(operand("play_permission_duration", "remains_subject"));
+        }
+    }
+    Ok(cx.act(Verb::GrantPlay {
+        what: set,
+        action,
+        until,
+    }))
+}
+
+fn from_graveyard(
+    cx: &mut StepCx<'_>,
+    what: &ast::ObjectRef,
+    from: &ast::CardPlayInstructionFrom,
+    action: kir::PlayAction,
+    until: kir::Until,
+) -> Result<Instruction, Failure> {
+    use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
+    let ast::CardPlayInstructionFrom::ZoneRef(from) = from else {
+        return Err(operand("play_permission", "from"));
+    };
+    if from.zone != ast::Zone::Graveyard
+        || from.owner.as_deref() != Some(&Owner::Your)
+        || from.position.is_some()
+        || from.depth.is_some()
+        || until != kir::Until::EndOfTurn
+    {
+        return Err(operand("play_permission", "graveyard_origin_or_duration"));
+    }
+    let what = match what {
+        ast::ObjectRef::Target(target) if target.filter.zone.is_none() => {
+            let mut target = target.clone();
+            target.filter.zone = Some(Box::new(ast::ZoneRef {
+                zone: from.zone,
+                position: None,
+                depth: None,
+                owner: from.owner.clone(),
+            }));
+            let slot =
+                bind_graveyard_target(cx.program, cx.slots, &ast::ObjectRef::Target(target), true)?;
+            SetExpr::One {
+                object: Ref::Target { slot },
+            }
+        }
+        ast::ObjectRef::Each(group)
+            if action == kir::PlayAction::Cast
+                && group.filter.cls == Some(ast::ObjectFilterCls::Spell) =>
+        {
+            let mut filter = (*group.filter).clone();
+            filter.cls = Some(ast::ObjectFilterCls::Card);
+            SetExpr::Matching {
+                zone: kir::ZoneExpr::Graveyard {
+                    of: PlayerExpr::you(cx.context),
+                },
+                filter: crate::operands::lower_card_filter(&filter)?,
+            }
+        }
+        other => return Err(operand("play_permission_subject", variant(other))),
+    };
+    Ok(cx.act(Verb::GrantPlay {
+        what,
+        action,
+        until,
+    }))
+}
+
+/// CR 514.2, 611.2a: the permission's end.
+fn until(duration: &ast::EffectGrantPlayPermissionDuration) -> Result<kir::Until, Failure> {
+    use ast::EffectGrantPlayPermissionDuration as D;
+    match duration {
+        D::ThisTurn(_) | D::EndOfTurn(_) => Ok(kir::Until::EndOfTurn),
+        D::EndOfYourNextTurn(_) => Ok(kir::Until::EndOfControllerNextTurn),
+        // CR 400.7: a new object in another zone has no permission.
+        D::AsLongAs(condition) => match &*condition.condition {
+            ast::Condition::Remains(remains)
+                if remains.zone.zone == ast::Zone::Exile
+                    && remains.zone.owner.is_none()
+                    && remains.zone.position.is_none()
+                    && remains.zone.depth.is_none() =>
+            {
+                Ok(kir::Until::Indefinite)
+            }
+            other => Err(operand("play_permission_duration", variant(other))),
+        },
+        other => Err(operand("play_permission_duration", variant(other))),
+    }
+}

@@ -5,8 +5,9 @@
 // (declared combat actions), 608.2i (history), 700.4 (dies), and 119:
 // https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 
-import type { Amount, Comparison, Condition, Cost, CounterSpec, GroupConstraint, ObjectFilter, ObjectRef, PhaseName, PlayerRef, ZoneRef } from "../ast.ts";
+import type { Amount, CombatDefender, Comparison, Condition, Cost, CounterSpec, GroupConstraint, ObjectFilter, ObjectRef, PhaseName, PlayerRef, ZoneRef } from "../ast.ts";
 import { Cursor } from "./cursor.ts";
+import type { Token } from "../lexer.ts";
 import { isManaSymbol } from "../symbols.ts";
 import { parseKeywordName } from "./keywords.ts";
 import { parseDiceCondition } from "./dice.ts";
@@ -36,6 +37,8 @@ export interface ConditionGrammar {
   /** Set for conditions of resolving instructions only: a "this way" outcome
    * test looks back at an earlier instruction of the same sequence. */
   outcomes?: true;
+  /** The immediately enclosing trigger carries a group of declared attackers. */
+  declaredAttackers?: true;
   parseAmount(c: Cursor): Amount | null;
   parseComparison(c: Cursor): Comparison | null;
   parseCount(c: Cursor): Amount | null;
@@ -261,6 +264,82 @@ function parseCountersOn(c: Cursor, g: ConditionGrammar): Condition | null {
   });
 }
 
+/** CR 122.1: count the permanents that each have a matching counter,
+ * rather than count the total counters among those permanents. */
+function parseCountWithCounters(c: Cursor, g: ConditionGrammar): Condition | null {
+  return c.attempt(c => {
+    const comparison = parseComparison(c, g);
+    if (!comparison || comparison.op !== "ge" || comparison.value.amount !== "fixed" || comparison.value.value < 2 ||
+        !c.isWord("permanents")) return null;
+    const of = g.parseFilter(c);
+    if (!of || of.cls !== "permanent" || of.zone || of.counterConstraints || !c.word("have") || !c.word("a", "an")) return null;
+    const counter = g.parseCounterSpec(c);
+    if (!counter || !c.words("counter", "on", "them")) return null;
+    return { condition: "count", of: { ...of, counterConstraints: [{ counter, comparison: { op: "ge", value: one } }] }, comparison };
+  });
+}
+
+/** CR 508.1b, 603.4, 608.2h: check each member of the referenced
+ * declaration, including its last known defender if it has left.
+ * https://magic.wizards.com/en/news/feature/core-set-2021-and-jumpstart-release-notes-2020-06-20 */
+function parseDeclaredAttackersCount(c: Cursor, g: ConditionGrammar): Condition | null {
+  return c.attempt(c => {
+    const comparison = parseComparison(c, g);
+    if (!comparison || comparison.op !== "ge" || comparison.value.amount !== "fixed" ||
+        comparison.value.value < 2 || !c.word("of")) return null;
+    const fromAmong = g.parseObjectRef(c);
+    if (fromAmong?.ref !== "that" || !fromAmong.plural || !fromAmong.filter ||
+        fromAmong.filter.types?.length !== 1 || fromAmong.filter.types[0] !== "creature" ||
+        Object.keys(fromAmong.filter).length !== 1 ||
+        !c.words("are", "attacking", "you", "and") || !c.punct("/") || !c.words("or", "planeswalkers", "you", "control")) return null;
+    return { condition: "count", comparison, of: {
+      fromAmong,
+      attackingLookup: "current-or-last-known",
+      attacking: [
+        { defender: "player", who: { player: "you" } },
+        { defender: "object", what: { ref: "each", filter: { types: ["planeswalker"], control: "you" } } },
+      ],
+    } };
+  });
+}
+
+/** "If they attacked you and/or a planeswalker you control": in the
+ * enclosing trigger's declaration, an attacker is attacking a listed
+ * defender. Without a declaration context the past tense has no period. */
+function parseDeclarationAttacked(c: Cursor, g: ConditionGrammar): Condition | null {
+  return c.attempt((c): Condition | null => {
+    const who = g.parsePlayerRef(c);
+    if (!who || c.word("attacked") === null) return null;
+    const defender = (c: Cursor): CombatDefender | null => c.attempt(c => {
+      const player = g.parsePlayerRef(c);
+      if (player) return { defender: "player" as const, who: player };
+      const what = g.parseObjectRef(c);
+      return what && { defender: "object" as const, what };
+    });
+    const first = defender(c);
+    if (!first) return null;
+    const defenders = [first];
+    const join = c.attempt(c => {
+      if (c.word("or") !== null) return true;
+      return c.word("and") !== null && c.punct("/") && c.word("or") !== null ? true : null;
+    });
+    if (join) {
+      const second = defender(c);
+      if (!second) return null;
+      defenders.push(second);
+    }
+    return c.isPunct(",") ? { condition: "declaration-attacked", who, defenders } : null;
+  });
+}
+
+/** CR 115.9a: exactly one occurrence of a target, even if a spell with
+ * multiple target slots happens to choose the same object more than once. */
+function parseSingleTargetCondition(c: Cursor): Condition | null {
+  return c.attempt(c => c.words("it", "has", "a", "single", "target") ? {
+    condition: "is-filter", what: { ref: "it" }, filter: { singleTarget: true },
+  } : null);
+}
+
 function parseQualifiedCount(c: Cursor, g: ConditionGrammar): Condition | null {
   return c.attempt(c => {
     if (c.words("there", "are") || c.words("there", "is") || c.word("there's") !== null) {
@@ -331,6 +410,12 @@ function parseCombatHistory(c: Cursor, g: ConditionGrammar): Condition | null {
       if (!who) return null;
       const negate = parsePastNegation(c);
       if (c.word("attacked", ...(negate ? ["attack"] : [])) === null) return null;
+      const defending = negate ? null : c.attempt(c => {
+        const defending = g.parsePlayerRef(c);
+        const own = who.player === "you" ? "your" : "their";
+        return defending && c.words("during", own, "last", "turn") ? defending : null;
+      });
+      if (defending) return { condition: "attacked-player", who, defending, during: "own-last-turn" };
       let withFilter: ObjectFilter | undefined;
       let groupConstraints: GroupConstraint[] | undefined;
       let attackerCount: Comparison | undefined;
@@ -411,16 +496,23 @@ function parseHistoryOwner(c: Cursor, g: ConditionGrammar): PlayerRef | null {
 function parseHasKeyword(c: Cursor, g: ConditionGrammar): Condition | null {
   return c.attempt(c => {
     const offset = c.tokens.slice(c.pos).findIndex(token => token.kind === "word" && !token.possessive &&
-      ["has", "have", "doesn't", "don't"].includes(token.value));
+      ["has", "have", "doesn't", "don't", "had", "didn't"].includes(token.value));
     if (offset <= 0) return null;
     const subject = new Cursor(c.tokens.slice(c.pos, c.pos + offset));
     const what = g.parseObjectRef(subject);
     if (!what || !subject.done()) return null;
     c.pos += offset;
-    const negate = c.word("doesn't", "don't") !== null;
-    if (negate ? c.word("have") === null : c.word("has", "have") === null) return null;
+    // "if it didn't have decayed" in a leaves-the-battlefield trigger: the
+    // past tense asks about the object as it last existed (CR 603.10a), the
+    // same object that "it" already denotes there.
+    const past = c.isWord("had", "didn't");
+    if (past && what.ref !== "it") return null;
+    const negate = c.word("doesn't", "don't", "didn't") !== null;
+    if (negate ? c.word("have") === null : c.word("has", "have", "had") === null) return null;
     const keyword = parseKeywordName(c);
     if (!keyword) return null;
+    // The look-back stays explicit, like "if it had counters on it".
+    if (past) return negated({ condition: "is-filter", what, filter: { withAbility: [keyword] }, time: "previous" }, negate);
     return negated({ condition: "has-keyword", what, keyword }, negate);
   });
 }
@@ -641,6 +733,7 @@ function parseZoneHistory(c: Cursor, g: ConditionGrammar): Condition | null {
     if (what) subject = { match: "object", what };
     else {
       const article = c.word("a", "an") !== null;
+      const anotherAt = c.pos;
       const another = !article && c.word("another") !== null;
       const exact = c.isWord("no", "exactly");
       let comparison: Comparison | null = article || another ? { op: "ge", value: one } : parseComparison(c, g);
@@ -651,6 +744,7 @@ function parseZoneHistory(c: Cursor, g: ConditionGrammar): Condition | null {
       if (another) {
         if (filter.other) return null;
         filter.other = true;
+        c.fold(filter, anotherAt, anotherAt + 1);
       }
       // Past-tense control belongs to the movement, not the object's present.
       if (!possessor && c.words("you", "controlled")) controllerAtMove = { player: "you" };
@@ -716,6 +810,24 @@ function parseZoneHistory(c: Cursor, g: ConditionGrammar): Condition | null {
 
 /** CR 700.11: a player descended if a permanent card was put into that
  * player's graveyard from anywhere this turn; it need not still be there. */
+function parseCoordinatedEntryHistory(c: Cursor, g: ConditionGrammar): Condition | null {
+  return c.attempt(c => {
+    if (!c.isWord("this")) return null;
+    const what = g.parseObjectRef(c);
+    if (what?.ref !== "this" || !c.word("or") || !c.isWord("another")) return null;
+    const other = parseZoneHistory(c, g);
+    if (other?.condition !== "zone-change-history" || other.event !== "enters" || other.subject.match !== "filter") return null;
+    const { filter } = other.subject;
+    // CR 603.6a: the coordinated subjects share the same move and moving
+    // controller; source identity remains distinct from a type match.
+    if (!filter.other || filter.types?.length !== 1 || filter.types[0] !== what.noun || Object.keys(filter).length !== 2) return null;
+    return { condition: "any-of", conditions: [
+      { ...other, subject: { match: "object", what } },
+      other,
+    ] };
+  });
+}
+
 function parseDescended(c: Cursor): Condition | null {
   return c.attempt((c): Condition | null => {
     let negate = false;
@@ -829,8 +941,9 @@ function parseCastHistory(c: Cursor, g: ConditionGrammar): Condition | null {
       what = rest;
     }
     const during = c.words("this", "turn") ? "this-turn" : c.words("last", "turn") ? "last-turn" : null;
-    if (!during) return null;
-    return negated({ condition: "cast-count", who: subject.who, what, comparison, during, ...(from ? { from } : {}) }, subject.negate);
+    const period = during ?? (c.words("this", "game") ? "this-game" : null);
+    if (!period) return null;
+    return negated({ condition: "cast-count", who: subject.who, what, comparison, during: period, ...(from ? { from } : {}) }, subject.negate);
   });
 }
 
@@ -913,7 +1026,8 @@ function parseAtom(c: Cursor, g: ConditionGrammar): Condition | null {
   if (dice) return dice;
   const aggregate = parseAggregateCondition(c, g) ?? parsePlayerCounters(c, g);
   if (aggregate) return aggregate;
-  return parsePutActionOutcome(c, g) ?? parseEventOutcome(c, g) ?? parseAttributeComparison(c, g) ?? parseGraveyardPosition(c, g) ?? parseCharacteristicRelationCondition(c, g) ?? parseSearchHistory(c, g) ?? parseZoneState(c, g) ?? parseKicked(c, g) ?? parseHandCount(c, g) ?? parsePersonalZoneCount(c, g) ?? parseOwnedInExile(c, g) ?? parseZoneSize(c, g) ?? parseCopularZoneCount(c, g) ?? parseQualifiedCount(c, g)
+  return parseCountWithCounters(c, g) ?? (g.declaredAttackers ? parseDeclaredAttackersCount(c, g) ?? parseDeclarationAttacked(c, g) : null) ?? parseSingleTargetCondition(c)
+    ?? parseCoordinatedEntryHistory(c, g) ?? parsePutActionOutcome(c, g) ?? parseEventOutcome(c, g) ?? parseAttributeComparison(c, g) ?? parseGraveyardPosition(c, g) ?? parseCharacteristicRelationCondition(c, g) ?? parseSearchHistory(c, g) ?? parseZoneState(c, g) ?? parseKicked(c, g) ?? parseHandCount(c, g) ?? parsePersonalZoneCount(c, g) ?? parseOwnedInExile(c, g) ?? parseZoneSize(c, g) ?? parseCopularZoneCount(c, g) ?? parseQualifiedCount(c, g)
     ?? parseHasKeyword(c, g) ?? parseManaSpent(c, g) ?? parseDamageHistory(c, g)
     ?? parseCombatHistory(c, g) ?? parseCastObjectHistory(c, g) ?? parseZoneHistory(c, g)
     ?? parseLifeHistory(c, g) ?? parseEnergyHistory(c, g) ?? parseCastPair(c, g) ?? parseCastHistory(c, g) ?? g.parseAtomic(c);
@@ -922,7 +1036,50 @@ function parseAtom(c: Cursor, g: ConditionGrammar): Condition | null {
 /** Repeated complete clauses can form an unambiguous boolean expression.
  * Object-filter alternatives remain inside parseFilter. Mixed AND/OR clauses
  * without an explicit grouping syntax fail instead of inventing precedence. */
+/** "You've cast a spell from a graveyard or activated an ability of a card
+ * in a graveyard this turn": two history predicates of one printed subject,
+ * the subject stated before the first and the period after the last. Each
+ * alternative is read as a complete clause with that subject and period. */
+function parseSharedHistoryAlternatives(c: Cursor, g: ConditionGrammar): Condition | null {
+  return c.attempt((c): Condition | null => {
+    const start = c.pos;
+    const subject = c.tokens[start];
+    if (subject?.kind !== "word" || subject.value !== "you've") return null;
+    const isWord = (index: number, ...values: string[]) => {
+      const token = c.tokens[index];
+      return token?.kind === "word" && !token.possessive && values.includes(token.value);
+    };
+    let or = -1;
+    for (let i = start + 1; i < c.tokens.length && !(c.tokens[i].kind === "punct"); i++)
+      if (isWord(i, "or") && isWord(i + 1, "cast", "activated")) { or = i; break; }
+    if (or < 0) return null;
+    let period = -1;
+    for (let i = or + 2; i + 1 < c.tokens.length && c.tokens[i].kind !== "punct"; i++)
+      if (isWord(i, "this") && isWord(i + 1, "turn")) period = i;
+    if (period < 0 || (c.tokens[period + 2] && c.tokens[period + 2].kind !== "punct")) return null;
+    const clause = (tokens: Token[]): Condition | null => {
+      const sub = new Cursor(tokens);
+      const parsed = parseAtom(sub, g);
+      return parsed && sub.done() ? parsed : null;
+    };
+    const periodTokens = c.tokens.slice(period, period + 2);
+    const first = clause([...c.tokens.slice(start, or), ...periodTokens]);
+    const second = first && clause([subject, ...c.tokens.slice(or + 1, period + 2)]);
+    if (!first || !second || !("who" in first) || !("who" in second)) return null;
+    // Each alternative proves only its own clause; the subject is the first
+    // clause's occurrence and the shared period belongs to the disjunction.
+    c.mark(first, start, or, "complete-production");
+    c.mark(second, or + 1, period, "complete-production");
+    (second as { who: PlayerRef }).who = c.alias(first.who as PlayerRef);
+    c.pos = period + 2;
+    const either: Condition = { condition: "any-of", conditions: [first, second] };
+    return c.hull(either, start, c.pos);
+  });
+}
+
 export function parseConditionExpression(c: Cursor, g: ConditionGrammar): Condition | null {
+  const shared = parseSharedHistoryAlternatives(c, g);
+  if (shared) return shared;
   return c.attempt(c => {
     const first = parseAtom(c, g);
     if (!first) return null;

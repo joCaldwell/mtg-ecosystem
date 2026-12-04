@@ -6,7 +6,6 @@ import { parseTrigger } from '../src/parser/triggers.ts';
 import { parseCounterChangeTrigger } from '../src/parser/counter-events.ts';
 import { Cursor } from '../src/parser/cursor.ts';
 import { lex } from '../src/lexer.ts';
-import { analyzeCardBindings } from '../src/semantic/bindings.ts';
 
 // Actual text pinned to Scryfall. CR122.2/6/7 and603.2c define removal,
 // entry with counters, threshold crossings, and occurrence grouping:
@@ -126,12 +125,5 @@ describe('counter-change triggers preserve occurrence, actor, and recipient scop
         { effect: 'cant', what: { ref: 'each', filter: { types: ['creature'] } }, action: 'be-blocked', duration: { duration: 'this-turn' } },
       ]),
     ]);
-  });
-  it('keeps event participants and removed-counter quantities unresolved, never substituting the source', () => {
-    const result = parse('Whenever one or more counters are removed from a creature, draw that many cards.');
-    const bound = analyzeCardBindings({ identity: 'counter-test', source: { name: 'Counter fixture', layout: 'normal', type_line: 'Artifact' }, faces: [{ sourceFaceIndex: 0, result }] });
-    assert.equal(bound.fullyBound, false);
-    assert.ok(bound.diagnostics.some(d => d.code === 'unsupported-scope' && /Counter-change/.test(d.message)));
-    assert.ok(bound.references.some(r => 'amount' in r.expression && r.expression.amount === 'that-much' && r.binding === 'unresolved'));
   });
 });

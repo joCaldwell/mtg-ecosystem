@@ -1,7 +1,7 @@
 //! CR 205.1, 205.2, 205.3, 205.4: type-line components are independent.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
-pub(super) struct ParsedTypes {
+pub(crate) struct ParsedTypes {
     pub kind: CardKind,
     pub additional_types: Vec<CardKind>,
     pub basic: bool,
@@ -9,17 +9,9 @@ pub(super) struct ParsedTypes {
     pub snow: bool,
     pub subtypes: Vec<String>,
 }
-pub(super) fn parse_source(line: &str, layout: &str) -> Result<ParsedTypes, Failure> {
-    if layout == "saga" && line == "Enchantment — Saga" {
-        // The chapter adapter subsequently binds the complete source and graph.
-        let mut enchantment = parse("Enchantment")?;
-        enchantment.subtypes.push("Saga".into());
-        return Ok(enchantment);
-    }
-    parse(line)
-}
-
-pub(super) fn parse(line: &str) -> Result<ParsedTypes, Failure> {
+/// `adventure`: the line belongs to an adventurer's inset part, whose only
+/// admitted subtype is Adventure on an instant or sorcery (CR 715.2).
+pub(super) fn parse(line: &str, adventure: bool) -> Result<ParsedTypes, Failure> {
     let (head, tail) = line.split_once(" — ").unwrap_or((line, ""));
     let mut types = BTreeSet::new();
     let mut supertypes = BTreeSet::new();
@@ -38,6 +30,7 @@ pub(super) fn parse(line: &str) -> Result<ParsedTypes, Failure> {
             "Land" => CardKind::Land,
             "Instant" => CardKind::Instant,
             "Sorcery" => CardKind::Sorcery,
+            "Planeswalker" => CardKind::Planeswalker,
             _ => return Err(unsupported("source.type_line.card_type", word)),
         };
         if !types.insert(kind) {
@@ -51,12 +44,14 @@ pub(super) fn parse(line: &str) -> Result<ParsedTypes, Failure> {
         CardKind::Enchantment,
         CardKind::Instant,
         CardKind::Sorcery,
+        CardKind::Planeswalker,
     ]
     .into_iter()
     .find(|k| types.contains(k))
     .ok_or_else(|| invalid("source.type_line", "missing card type"))?;
     if (types.len() > 1
         && (types.contains(&CardKind::Instant) || types.contains(&CardKind::Sorcery)))
+        || (types.len() > 1 && types.contains(&CardKind::Planeswalker))
         || (types.contains(&CardKind::Creature) && types.contains(&CardKind::Land))
     {
         return Err(unsupported(
@@ -73,8 +68,15 @@ pub(super) fn parse(line: &str) -> Result<ParsedTypes, Failure> {
     if supertypes.contains("Basic") && kind != CardKind::Land {
         return Err(invalid("source.type_line", "basic requires land"));
     }
+    if adventure && (tail != "Adventure" || !matches!(kind, CardKind::Instant | CardKind::Sorcery))
+    {
+        return Err(unsupported(
+            "source.type_line.subtypes",
+            "adventure part requires an instant or sorcery Adventure",
+        ));
+    }
     for subtype in tail.split_whitespace() {
-        if unsupported_rules_subtype(subtype) {
+        if unsupported_rules_subtype(subtype) && !adventure && subtype != "Saga" {
             return Err(unsupported(
                 "source.type_line.subtypes",
                 format!("subtype:{}", subtype.to_lowercase()),

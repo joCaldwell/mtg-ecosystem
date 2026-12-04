@@ -3,7 +3,7 @@
 use crate::{
     ipc::{WorkerCommand, WorkerReply},
     process::{SpawnConfig, WorkerProcess},
-    protocol::ExecutionStatus,
+    protocol::{ExecutionStatus, SeatResume},
     worker::ClockControl,
 };
 use std::{
@@ -120,16 +120,11 @@ impl Broker {
         Ok(receiver)
     }
     pub async fn call(&self, command: WorkerCommand) -> Reply {
-        // Both HTTP and the lifecycle projector use this call boundary. Pure
-        // committed Resume never enters the one-rules-executor queue.
-        if let WorkerCommand::Resume { seat } = command {
-            return self.resume(seat).await;
-        }
         self.enqueue(command)?
             .await
             .unwrap_or(Err(BrokerError::Unavailable))
     }
-    async fn resume(&self, seat: u8) -> Reply {
+    pub(crate) async fn resume(&self, seat: u8) -> Result<SeatResume, BrokerError> {
         let permit = self
             .reader_admission
             .clone()
@@ -156,11 +151,7 @@ impl Broker {
         {
             return Err(BrokerError::Unavailable);
         }
-        result
-            .map(|resume| WorkerReply::Resume {
-                resume: Box::new(resume),
-            })
-            .map_err(|_| BrokerError::Unavailable)
+        result.map_err(|_| BrokerError::Unavailable)
     }
     fn revoke_reader(&self) {
         if let Ok(mut gate) = self.reader.lock()
@@ -290,11 +281,6 @@ impl Broker {
                 queue.next_request(&status, served, last_clock, tokio::time::Instant::now())
             };
             let command = if let Some(item) = item {
-                if matches!(item.command, WorkerCommand::QueryActions { .. })
-                    && item.replies.iter().all(oneshot::Sender::is_closed)
-                {
-                    continue;
-                }
                 let result = await_worker_reply(process.call(item.command, CALL_TIMEOUT))
                     .await
                     .map_err(|_| BrokerError::Unavailable);
@@ -384,7 +370,7 @@ mod tests {
         WorkerCommand::Submit {
             seat: 0,
             request: CommandEnvelope {
-                protocol_version: 1,
+                protocol_version: crate::protocol::PROTOCOL_VERSION,
                 command_id: format!("{id:032x}"),
                 expected_revision: Counter::new(0),
                 command: CommandBody::Concede,
@@ -399,18 +385,19 @@ mod tests {
             reader_admission: Arc::new(Semaphore::new(READER_LIMIT)),
         }
     }
-    #[tokio::test]
-    async fn slow_clock_completion_services_queued_query_before_another_tick() {
+    fn page_request() -> WorkerCommand {
+        WorkerCommand::Page {
+            seat: 0,
+            after: 0,
+            limit: 1,
+        }
+    }
+    // The paused clock jumps over the slow call's sleep; every Instant below
+    // reads that same virtual clock.
+    #[tokio::test(start_paused = true)]
+    async fn slow_clock_completion_services_queued_read_before_another_tick() {
         let broker = idle();
-        let _receiver = broker
-            .enqueue(WorkerCommand::QueryActions {
-                seat: 0,
-                request: crate::protocol::ActionQueryRequest::Continue {
-                    cursor: "a".repeat(64),
-                    work: 1,
-                },
-            })
-            .unwrap();
+        let _receiver = broker.enqueue(page_request()).unwrap();
         let mut last_clock = tokio::time::Instant::now() - Duration::from_secs(2);
         assert!(
             broker
@@ -441,7 +428,7 @@ mod tests {
             .unwrap()
             .next_request(&ExecutionStatus::Waiting, 0, last_clock, finished)
             .expect("slow clock must leave a service interval for the queued query");
-        assert!(matches!(item.command, WorkerCommand::QueryActions { .. }));
+        assert_eq!(item.command, page_request());
         assert_eq!(item.replies.len(), 1);
         assert!(!item.replies[0].is_closed());
         broker.enqueue(submission(8)).unwrap();
@@ -574,25 +561,17 @@ mod tests {
             result.unwrap()
         });
         entered_rx.await.unwrap();
-        let mut baseline = actor.enqueue(WorkerCommand::Resume { seat: 0 }).unwrap();
+        let mut baseline = actor.enqueue(page_request()).unwrap();
         assert!(matches!(
             baseline.try_recv(),
             Err(oneshot::error::TryRecvError::Empty)
         ));
         for seat in 0..4 {
-            let reply = tokio::time::timeout(
-                Duration::from_secs(2),
-                broker.call(WorkerCommand::Resume { seat }),
-            )
-            .await
-            .unwrap()
-            .unwrap();
-            assert_eq!(
-                reply,
-                WorkerReply::Resume {
-                    resume: Box::new(fixture.worker.resume(seat).unwrap())
-                }
-            );
+            let resume = tokio::time::timeout(Duration::from_secs(2), broker.resume(seat))
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(resume, fixture.worker.resume(seat).unwrap());
             assert!(!held.is_finished());
         }
         assert!(matches!(
@@ -617,13 +596,10 @@ mod tests {
             .acquire_many_owned(READER_LIMIT as u32)
             .await
             .unwrap();
-        assert_eq!(
-            broker.call(WorkerCommand::Resume { seat: 0 }).await,
-            Err(BrokerError::Busy)
-        );
+        assert_eq!(broker.resume(0).await, Err(BrokerError::Busy));
         assert!(broker.queue.lock().unwrap().requests.is_empty());
         drop(permits);
-        assert!(broker.call(WorkerCommand::Resume { seat: 0 }).await.is_ok());
+        assert!(broker.resume(0).await.is_ok());
         // Fatal reply revokes before a caller can observe the reply; recovery
         // cannot borrow the previous Ready even though dead/stopping are false.
         let (sender, receiver) = oneshot::channel();
@@ -639,17 +615,11 @@ mod tests {
         ));
         assert!(!broker.queue.lock().unwrap().dead);
         assert!(reader.read(0).is_err());
-        assert_eq!(
-            broker.call(WorkerCommand::Resume { seat: 0 }).await,
-            Err(BrokerError::Unavailable)
-        );
+        assert_eq!(broker.resume(0).await, Err(BrokerError::Unavailable));
         *broker.reader.lock().unwrap() = Some(f.reader());
-        assert!(broker.call(WorkerCommand::Resume { seat: 0 }).await.is_ok());
+        assert!(broker.resume(0).await.is_ok());
         broker.stop();
-        assert_eq!(
-            broker.call(WorkerCommand::Resume { seat: 0 }).await,
-            Err(BrokerError::Unavailable)
-        );
+        assert_eq!(broker.resume(0).await, Err(BrokerError::Unavailable));
     }
     #[tokio::test]
     async fn dropped_read_retains_bounded_admission_and_revoked_epoch_cannot_escape() {
@@ -667,7 +637,7 @@ mod tests {
             release_rx.recv().unwrap();
         });
         locked_rx.await.unwrap();
-        let mut abandoned = Box::pin(broker.call(WorkerCommand::Resume { seat: 0 }));
+        let mut abandoned = Box::pin(broker.resume(0));
         // Poll exactly once: production admission occurs synchronously, then
         // spawn_blocking waits on the held connection. No timing sleeps.
         std::future::poll_fn(|cx| {
@@ -684,17 +654,14 @@ mod tests {
             broker.reader_admission.available_permits(),
             READER_LIMIT - 1
         );
-        let mut stale = Box::pin(broker.call(WorkerCommand::Resume { seat: 1 }));
+        let mut stale = Box::pin(broker.resume(1));
         std::future::poll_fn(|cx| {
             assert!(stale.as_mut().poll(cx).is_pending());
             std::task::Poll::Ready(())
         })
         .await;
         broker.revoke_reader(); // recovery fence, before any new Ready
-        assert_eq!(
-            broker.call(WorkerCommand::Resume { seat: 2 }).await,
-            Err(BrokerError::Unavailable)
-        );
+        assert_eq!(broker.resume(2).await, Err(BrokerError::Unavailable));
         release_tx.send(()).unwrap();
         held.await.unwrap();
         assert_eq!(stale.await, Err(BrokerError::Unavailable));
@@ -711,7 +678,7 @@ mod tests {
         .unwrap();
         drop(all);
         *broker.reader.lock().unwrap() = Some(f.reader());
-        assert!(broker.call(WorkerCommand::Resume { seat: 0 }).await.is_ok());
+        assert!(broker.resume(0).await.is_ok());
     }
     #[tokio::test(flavor = "current_thread")]
     async fn completed_resume_cannot_escape_after_pinned_worker_death() {
@@ -757,7 +724,7 @@ mod tests {
             release_rx.recv().unwrap();
         });
         locked_rx.await.unwrap();
-        let mut response = Box::pin(broker.call(WorkerCommand::Resume { seat: 0 }));
+        let mut response = Box::pin(broker.resume(0));
         std::future::poll_fn(|cx| {
             assert!(response.as_mut().poll(cx).is_pending());
             std::task::Poll::Ready(())

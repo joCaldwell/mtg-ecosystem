@@ -1,0 +1,181 @@
+//! Resolving keyword actions (CR 701.14, 701.16, 701.34, 701.36).
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+use super::*;
+
+pub(super) fn lower(
+    cx: &mut StepCx<'_>,
+    action: ast::EffectVariant52Action,
+    who: &ast::PlayerRef,
+    times: Option<&ast::Amount>,
+) -> Result<Instruction, Failure> {
+    if !matches!(who, ast::PlayerRef::You(_)) || times.is_some() {
+        return Err(step(
+            "keyword-action",
+            &format!("{}:actor_or_count", action.as_str()),
+        ));
+    }
+    let player = PlayerExpr::you(cx.context);
+    use ast::EffectVariant52Action as Action;
+    let node = match action {
+        Action::Investigate => kir::Node::Do(Verb::CreateTokens {
+            controller: player,
+            count: Amount::fixed(1),
+            token: kir::TokenSpec::Predefined {
+                kind: PredefinedToken::Clue,
+            },
+            tapped: false,
+        }),
+        // CR 701.36a-b, 608.2d: choose a creature token you control, then
+        // create a token that's a copy of it; with none, nothing happens.
+        Action::Populate => {
+            let chosen = cx.vars.bind();
+            kir::Node::Choose {
+                var: chosen.id(),
+                chooser: player.clone(),
+                domain: kir::ChoiceDomain::Objects {
+                    set: SetExpr::battlefield(Pred(vec![
+                        Atom::Type {
+                            kind: CardKind::Creature,
+                        },
+                        Atom::ControlledBy {
+                            player: player.clone(),
+                        },
+                        Atom::Token,
+                    ])),
+                    minimum: Amount::fixed(1),
+                    maximum: Amount::fixed(1),
+                },
+                body: Box::new(kir::Node::Do(Verb::CreateTokens {
+                    controller: player,
+                    count: Amount::fixed(1),
+                    token: kir::TokenSpec::Copy {
+                        original: kir::Ref::BoundVar { id: chosen.id() },
+                    },
+                    tapped: false,
+                })),
+            }
+        }
+        // CR 701.34a: choose any number of permanents and/or players with
+        // a counter, then give each another of each kind it has.
+        //
+        // Departure from the rule's single choice: the permanents and the
+        // players are chosen in two nested picks, permanents first. The
+        // kernel's choice domains are per kind (`ChoiceDomain::Objects`,
+        // `ChoiceDomain::Players`), and one mixed domain would be a second
+        // binder for this one verb. The result is the same choice: the second
+        // pick follows the first with nothing run between them (no
+        // instruction, trigger or priority), the player sees both before
+        // anything is placed, and the counters go on in one simultaneous
+        // placement (CR 701.34a).
+        Action::Proliferate => {
+            let objects = cx.vars.bind();
+            let players = cx.vars.bind();
+            let member = cx.vars.bind();
+            let has_counters = |var: u32| kir::Cond::Compare {
+                left: Amount::PlayerCounters {
+                    player: PlayerExpr::Is {
+                        who: Ref::BoundVar { id: var },
+                    },
+                    counter: None,
+                },
+                cmp: Cmp::AtLeast,
+                right: Amount::fixed(1),
+            };
+            let holders = SetExpr::battlefield(Pred(vec![Atom::Counters {
+                counter: None,
+                cmp: Cmp::AtLeast,
+                value: 1.into(),
+            }]));
+            let holding_players = PlayerExpr::Where {
+                players: Box::new(PlayerExpr::EachPlayer),
+                var: member.id(),
+                condition: Box::new(has_counters(member.id())),
+            };
+            kir::Node::Choose {
+                var: objects.id(),
+                chooser: player.clone(),
+                domain: kir::ChoiceDomain::Objects {
+                    set: holders.clone(),
+                    minimum: Amount::fixed(0),
+                    maximum: Amount::Count { set: holders },
+                },
+                body: Box::new(kir::Node::Choose {
+                    var: players.id(),
+                    chooser: player,
+                    domain: kir::ChoiceDomain::Players {
+                        players: holding_players.clone(),
+                        minimum: Amount::fixed(0),
+                        maximum: Amount::CountPlayers {
+                            players: holding_players,
+                        },
+                    },
+                    body: Box::new(kir::Node::Do(Verb::AddExistingCounters {
+                        on: SetExpr::Pool {
+                            pool: Ref::BoundVar { id: objects.id() },
+                        },
+                        players: PlayerExpr::Is {
+                            who: Ref::BoundVar { id: players.id() },
+                        },
+                        amount: Amount::fixed(1),
+                    })),
+                }),
+            }
+        }
+    };
+    Ok(Instruction::Kernel {
+        source_block: cx.source_block,
+        node,
+    })
+}
+
+pub(super) fn fight(
+    cx: &mut StepCx<'_>,
+    a: &ast::ObjectRef,
+    b: &ast::ObjectRef,
+) -> Result<Instruction, Failure> {
+    let first = if matches!(a, ast::ObjectRef::It(_) | ast::ObjectRef::That(_)) {
+        // CR 608.2c, 701.14a: the announced creature the pronoun names.
+        let object = match referent::permanent(cx, a) {
+            Ok(object @ kir::Ref::Target { .. }) => object,
+            _ => return Err(step("fight", "ambiguous first participant")),
+        };
+        let previous = cx
+            .program
+            .instructions
+            .last()
+            .filter(|i| i.source_block() == cx.source_block)
+            .and_then(Instruction::verb);
+        let prior = previous.and_then(|verb| match verb {
+            Verb::PutCounters { on, .. } => Some(on),
+            verb => verb.temporary_modification().map(|(what, _)| what),
+        });
+        if !matches!(prior, Some(SetExpr::One { object: prior }) if *prior == object) {
+            return Err(step(
+                "fight",
+                "first participant has no preceding creature effect",
+            ));
+        }
+        object
+    } else {
+        fighter(cx, a)?
+    };
+    let second = fighter(cx, b)?;
+    Ok(cx.act(Verb::Fight { first, second }))
+}
+
+fn fighter(cx: &mut StepCx<'_>, object: &ast::ObjectRef) -> Result<kir::Ref, Failure> {
+    match object {
+        // CR 701.14a: an announced fighter must be a creature.
+        ast::ObjectRef::Target(_) => Ok(kir::Ref::Target {
+            slot: bind_printed_target(cx.program, cx.slots, object, TargetRequirement::Creature)?,
+        }),
+        // CR 701.14b: a fighter that is not a creature on the battlefield at
+        // resolution deals and is dealt no damage; the runtime checks both.
+        ast::ObjectRef::SelfObject(_) | ast::ObjectRef::This(_)
+            if crate::references::names_source(object) && cx.context != Context::Spell =>
+        {
+            Ok(kir::Ref::Source)
+        }
+        _ => Err(step("fight", "participant")),
+    }
+}

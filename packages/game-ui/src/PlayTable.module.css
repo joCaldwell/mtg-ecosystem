@@ -1,0 +1,348 @@
+/* The table is a size container. PlayTable measures it and sets card sizes
+   inline (play-fit.ts mirrors the lengths here). */
+.table:focus { outline: none; }
+.table {
+  position: relative;
+  /* Dragging and clicking cards never selects page text. */
+  -webkit-user-select: none;
+  user-select: none;
+  container-type: size;
+  block-size: 100%;
+  min-block-size: 28rem;
+  overflow: clip;
+  background:
+    radial-gradient(ellipse 80% 70% at 50% 40%, var(--game-mat-top), var(--game-mat-base) 75%),
+    var(--game-mat-base);
+}
+.layout {
+  /* First-paint fallbacks. */
+  --game-card-w: 9.375rem;
+  --game-hand-w: 9.375rem;
+  --game-hand-step: calc(var(--game-hand-w) + .375rem);
+  --game-peek: max(1.5rem, calc(var(--game-card-w) * 1.396 * .13));
+  /* The rail's cards shrink on short tables so the whole column fits. */
+  --game-mini-w: clamp(4.25rem, calc((100cqh - 24rem) / 4.4), 6.25rem);
+  --game-pile-w: clamp(4rem, calc((100cqh - 24rem) / 5), 5.625rem);
+  position: absolute;
+  inset: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 9.375rem;
+  grid-template-rows: minmax(0, 1fr) auto;
+  grid-template-areas: 'field rail' 'hand rail';
+  column-gap: .75rem;
+  row-gap: .5rem;
+  /* The bottom matches FIT.inset: the hand sits clear of the table's edge. */
+  padding: .75rem .75rem 1rem;
+  transition: inset var(--game-fast) ease-out;
+}
+
+/* Opponents sit in a band above the battlefield, side by side, each as wide
+   as play-fit.ts gives it. The band is as tall as its tallest seat and sits
+   one row gap above the battlefield (FIT.seatTop). */
+.layout[data-seats] {
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  grid-template-areas: 'seats rail' 'field rail' 'hand rail';
+}
+/* Seats too many for one row at FIT.seatFloor wrap onto another, as play-fit.ts breaks them. */
+.seats { grid-area: seats; display: flex; flex-wrap: wrap; align-items: flex-start; gap: .5rem; min-inline-size: 0; }
+/* Narrower than one seat's floor, the band scrolls inside itself; the page never does. */
+.seats[data-scroll] { flex-wrap: nowrap; overflow-x: auto; overscroll-behavior-x: contain; }
+/* A defeated seat's pill sits level with the live seats' header rows. */
+.seats:has(> :not([data-out])) > [data-out] { margin-block-start: .875rem; } /* FIT.seatPillDrop */
+.layout[data-seats] .field { padding-block-start: .25rem; }
+
+.field {
+  grid-area: field;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: .5rem;
+  min-block-size: 0;
+  padding-block-start: 1rem;
+  overflow: hidden auto;
+  border-radius: .75rem;
+  outline: 1px dashed transparent;
+  outline-offset: -1px;
+}
+/* Rows start at the top of the board, so a solo table has no empty band
+   (an opponent area joins above only when there are opponents). Lanes pack
+   from the left and carry no visible title: the cards show which lane is which. */
+/* The rows share the board's spare height, so the lanes reach the hand with
+   no empty band; each lane keeps its cards bottom-aligned, centred in its band. */
+.row { display: flex; flex: 1 0 auto; flex-wrap: wrap; justify-content: flex-start; align-items: stretch; gap: .5rem; }
+/* Empty lanes, and rows of them, take no height: a drop on the field finds the row. */
+.row:not(:has([data-play-slot])) { display: none; }
+.lane:not(:has([data-play-slot])) { display: none; }
+.lane {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap; /* one line, so align-content centres it */
+  align-items: flex-end;
+  align-content: center;
+  gap: .5rem;
+  /* Each lane's band runs the full board width. */
+  flex: 1 0 auto;
+  padding: .25rem;
+  border: 1px dashed transparent;
+  border-radius: .625rem;
+  background: rgb(255 255 255 / .018);
+  transition: background var(--game-fast), border-color var(--game-fast);
+}
+.lane[data-stack] { flex: none; background: rgb(106 163 255 / .05); }
+/* A lane past its smallest cards overlaps them, keeping each card's left edge and title. */
+.lane[data-overlap] > [data-play-slot] ~ [data-play-slot] { margin-inline-start: var(--game-lane-shift); }
+/* During a drag only legal destinations show a faint outline; the one under
+   the pointer is plainly stronger. The field itself only shows as a target. */
+.lane[data-eligible], .hand[data-eligible] { border-color: rgb(255 255 255 / .22); }
+.lane[data-target], .hand[data-target] {
+  border-style: solid;
+  border-color: var(--game-accent);
+  background: var(--game-selection);
+  box-shadow: inset 0 0 0 1px var(--game-accent);
+}
+/* Another player's board, shown at full size: its frame takes the seat's colour. */
+.field[data-seat] {
+  border-radius: .75rem;
+  background: color-mix(in srgb, var(--game-seat) 5%, transparent);
+  box-shadow: inset 0 3px 0 var(--game-seat), inset 0 0 0 1px color-mix(in srgb, var(--game-seat) 55%, transparent);
+}
+.field[data-target] { outline: 2px solid var(--game-accent); outline-offset: -2px; background: rgb(106 163 255 / .05); }
+.box {
+  position: absolute;
+  border: 1px solid var(--game-accent);
+  border-radius: .125rem;
+  background: rgb(106 163 255 / .12);
+  pointer-events: none;
+  z-index: 8;
+}
+
+/* The hand has its height first; cards sit whole above an 8px inset. */
+.handRow { grid-area: hand; display: flex; min-inline-size: 0; }
+.hand {
+  --game-marker-w: var(--game-hand-w);
+  --game-marker-bottom: 0;
+  position: relative;
+  display: flex;
+  justify-content: safe center;
+  align-items: flex-end;
+  flex: 1;
+  min-inline-size: 0;
+  block-size: calc(var(--game-hand-w) * 1.396);
+  border: 1px dashed transparent;
+  border-radius: .625rem;
+}
+.hand[data-scroll] { overflow: auto hidden; scrollbar-width: thin; }
+/* How many cards are in hand, just after the last one. */
+.handCount {
+  align-self: flex-end;
+  flex: none;
+  margin-inline-start: .5rem;
+  margin-block-end: .25rem;
+  min-inline-size: 1.75rem;
+  padding: .25rem .4375rem;
+  border: 1px solid rgb(255 255 255 / .2);
+  border-radius: 999px;
+  background: rgb(10 10 10 / .85);
+  color: var(--game-soft);
+  font: 700 .75rem/1 var(--game-sans);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+.prompt {
+  grid-area: field;
+  align-self: end;
+  justify-self: center;
+  z-index: 5;
+  margin-block-end: .75rem;
+  max-inline-size: 100%;
+}
+
+/* Choosing an opening hand: the seven cards in the middle, the choice under them. */
+.opening {
+  grid-column: 1;
+  grid-row: 1 / -1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1rem;
+  min-block-size: 0;
+}
+.opening > .hand { flex: none; inline-size: 100%; }
+.openingPrompt { max-inline-size: 100%; }
+
+/* One compact rail: life and counters, the command zone, then the piles at the bottom. */
+.rail {
+  grid-area: rail;
+  display: flex;
+  flex-direction: column;
+  gap: .75rem;
+  min-block-size: 0;
+  overflow: hidden auto;
+  scrollbar-width: none;
+}
+.piles {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: .5rem;
+}
+/* The viewer's piles while another board is shown: still theirs, set back. */
+.piles[data-dim] { opacity: .5; transition: opacity var(--game-fast); }
+.piles[data-dim]:hover, .piles[data-dim]:focus-within { opacity: 1; }
+.pile { position: relative; display: grid; gap: .25rem; justify-items: center; border: 1px dashed transparent; border-radius: .5rem; padding: .1875rem; }
+.pile[data-eligible] { border-color: rgb(255 255 255 / .22); }
+.pile[data-target] { border-color: var(--game-accent); background: var(--game-selection); box-shadow: 0 0 0 1px var(--game-accent); }
+.pileCard {
+  --game-w: var(--game-pile-w);
+  position: relative;
+  inline-size: var(--game-pile-w);
+  aspect-ratio: 488 / 680;
+  padding: 0;
+  border: 1px solid rgb(255 255 255 / .14);
+  border-radius: calc(var(--game-pile-w) * .048);
+  background: rgb(255 255 255 / .03);
+  color: inherit;
+  cursor: pointer;
+  box-shadow: 1px 1px 0 #1b1b1b, 2px 2px 0 #151515, 3px 3px 0 #101010, 0 .5rem 1rem rgb(0 0 0 / .4);
+  transition: transform var(--game-fast), box-shadow var(--game-fast);
+}
+/* An empty pile is a compact labelled count; during a drag it is outlined in place, never resized. */
+.pile[data-empty] .pileCard {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .5rem;
+  aspect-ratio: auto;
+  inline-size: 100%;
+  block-size: 2rem;
+  padding-inline: .625rem .375rem;
+  box-shadow: none;
+  border-style: dashed;
+  border-color: rgb(255 255 255 / .22);
+  background: rgb(255 255 255 / .015);
+  color: var(--game-muted);
+  font: 600 .75rem/1 var(--game-sans);
+}
+.pile[data-empty] .pileBadge { position: static; translate: none; min-inline-size: 1.5rem; padding: .1875rem .375rem; box-shadow: none; }
+.pile[data-empty] { align-self: stretch; }
+.pile[data-empty] > .pileLabel { display: none; }
+.pile[data-empty][data-eligible] .pileCard { border-color: rgb(255 255 255 / .45); }
+.pile[data-empty][data-target] .pileCard { border-style: solid; border-color: var(--game-accent); color: var(--game-text); }
+.pileCard:hover:not(:disabled) { transform: translateY(-2px); box-shadow: 0 0 0 1px rgb(255 255 255 / .35), 0 .5rem 1.25rem rgb(0 0 0 / .55); }
+.pileCard:disabled { cursor: default; }
+.back {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background:
+    radial-gradient(circle at 50% 50%, rgb(140 110 60 / .35), transparent 55%),
+    repeating-linear-gradient(45deg, #2a2016 0 6px, #241b12 6px 12px);
+  border: 3px solid #120d08;
+}
+.pileBadge {
+  position: absolute;
+  inset-block-end: .375rem;
+  inset-inline-start: 50%;
+  translate: -50% 0;
+  z-index: 2;
+  min-inline-size: 1.75rem;
+  padding: .25rem .5rem;
+  border-radius: 999px;
+  border: 1px solid rgb(255 255 255 / .22);
+  background: rgb(10 10 10 / .9);
+  color: var(--game-text);
+  font: 700 .8125rem/1 var(--game-sans);
+  font-variant-numeric: tabular-nums;
+  box-shadow: 0 2px 6px rgb(0 0 0 / .5);
+}
+.pileLabel { color: var(--game-muted); font: 600 .75rem/1 var(--game-sans); }
+/* A revealed library top shows face up like a graveyard's, marked with an eye. */
+.eye {
+  position: absolute;
+  inset-block-start: .25rem;
+  inset-inline-end: .25rem;
+  z-index: 2;
+  display: inline-flex;
+  padding: .1875rem;
+  border-radius: 999px;
+  background: rgb(10 10 10 / .85);
+  border: 1px solid rgb(255 255 255 / .3);
+  color: var(--game-text);
+  box-shadow: 0 1px 4px rgb(0 0 0 / .5);
+}
+.eye svg { inline-size: .75rem; block-size: .75rem; }
+
+.scrim {
+  grid-column: 1;
+  grid-row: 1 / -1;
+  z-index: 14;
+  border-radius: .75rem;
+  background: rgb(0 0 0 / .5);
+  pointer-events: none;
+}
+.overlay {
+  position: absolute;
+  z-index: 15;
+  display: flex;
+  align-items: flex-end;
+  justify-content: flex-end;
+  pointer-events: none;
+}
+/* The overlay caps its height with max-height only, so a percentage would not
+   resolve: children inherit the cap. */
+.overlay > * { pointer-events: auto; max-inline-size: 100%; max-block-size: inherit; }
+/* Docked: one strip along the board above the hand, as wide as its content, its height set inline. */
+.overlay[data-dock] { align-items: stretch; justify-content: flex-start; }
+.overlay[data-dock] > * { flex: 0 1 auto; min-inline-size: 0; block-size: 100%; }
+.drawer {
+  --game-drawer-w: min(18.75rem, calc(100% - 2rem));
+  position: absolute;
+  inset-block: .5rem;
+  inset-inline-end: .5rem;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  inline-size: var(--game-drawer-w);
+  border: 1px solid rgb(255 255 255 / .1);
+  border-radius: .75rem;
+  background: #0c0c0c;
+  box-shadow: -1rem 0 3rem rgb(0 0 0 / .55);
+}
+.drawerHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .5rem;
+  padding: .625rem .625rem .625rem .875rem;
+  border-block-end: 1px solid var(--game-line);
+}
+.drawerHead h2 { margin: 0; font-size: var(--game-text-title); font-weight: 650; }
+.close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 2rem;
+  block-size: 2rem;
+  padding: 0;
+  border: 0;
+  border-radius: .375rem;
+  background: transparent;
+  color: var(--game-soft);
+  font-size: 1.125rem;
+  cursor: pointer;
+}
+.close:hover { background: rgb(255 255 255 / .08); color: var(--game-text); }
+.drawerBody { flex: 1; min-block-size: 0; overflow: auto; padding: .875rem; }
+.drawerBody[data-fill] { display: flex; flex-direction: column; overflow: hidden; padding-block-end: 0; }
+.drawerBody[data-fill] > * { flex: 1; min-block-size: 0; }
+
+/* From 1280px the table reflows beside the drawer (cards fit the narrower
+   board); narrower tables let it overlay. */
+@container (min-width: 80rem) {
+  .table[data-drawer] > .layout { inset-inline-end: calc(18.75rem + .5rem); }
+  .table[data-drawer] > .drawer { box-shadow: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .lane, .pileCard, .layout { transition: none; }
+}

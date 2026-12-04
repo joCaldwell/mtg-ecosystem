@@ -7,15 +7,15 @@ use std::{
     sync::{Arc, OnceLock},
 };
 
-const CHUNK: usize = 32;
+pub const CHUNK: usize = 32;
 
 // The memo is derived from an immutable entry, never part of history's wire
 // format/equality. Complete-entry memo helpers remain only for generic tests;
 // production retained views use row/metadata segments in StoredHistory.
 // No cache is consulted by Serialize or ordinary iteration.
-struct HistoryEntry<T> {
+pub struct HistoryEntry<T> {
     value: T,
-    canonical: OnceLock<Result<Box<[u8]>, String>>,
+    pub canonical: OnceLock<Result<Box<[u8]>, String>>,
 }
 impl<T: Clone> Clone for HistoryEntry<T> {
     fn clone(&self) -> Self {
@@ -25,11 +25,12 @@ impl<T: Clone> Clone for HistoryEntry<T> {
         }
     }
 }
-pub struct History<T> {
-    chunks: Vec<Arc<Vec<Arc<HistoryEntry<T>>>>>,
-    tail: Vec<Arc<HistoryEntry<T>>>,
-    len: usize,
-    flat: OnceLock<Vec<T>>,
+testkit_fields! {
+    pub struct History<T> {
+        chunks: Vec<Arc<Vec<Arc<HistoryEntry<T>>>>>,
+        tail: Vec<Arc<HistoryEntry<T>>>,
+        len: usize,
+    }
 }
 impl<T> Default for History<T> {
     fn default() -> Self {
@@ -37,7 +38,6 @@ impl<T> Default for History<T> {
             chunks: vec![],
             tail: vec![],
             len: 0,
-            flat: OnceLock::new(),
         }
     }
 }
@@ -47,7 +47,6 @@ impl<T: Clone> Clone for History<T> {
             chunks: self.chunks.clone(),
             tail: self.tail.clone(),
             len: self.len,
-            flat: OnceLock::new(),
         }
     }
 }
@@ -59,7 +58,6 @@ impl<T> History<T> {
         self.len == 0
     }
     pub fn push(&mut self, value: T) {
-        self.flat.take();
         self.tail.push(Arc::new(HistoryEntry {
             value,
             canonical: OnceLock::new(),
@@ -94,13 +92,6 @@ impl<T> History<T> {
     {
         self.iter().any(|v| v == value)
     }
-    /// Materialize the native flat compatibility view only when requested.
-    pub fn as_slice(&self) -> &[T]
-    where
-        T: Clone,
-    {
-        self.flat.get_or_init(|| self.iter().cloned().collect())
-    }
 }
 impl<T> History<T> {
     fn entry(&self, index: usize) -> &HistoryEntry<T> {
@@ -115,8 +106,8 @@ impl<T> History<T> {
     /// Memoize complete canonical bytes for an immutable typed entry. The
     /// private initializer must emit the generic canonical oracle's exact
     /// bytes. A warm hit skips it entirely, including its local accelerator.
-    #[cfg(test)]
-    pub(super) fn canonical_entry_bytes_with(
+    #[cfg(feature = "testkit")]
+    pub(crate) fn canonical_entry_bytes_with(
         &self,
         index: usize,
         initialize: impl FnOnce(&T) -> Result<Box<[u8]>, String>,
@@ -129,8 +120,8 @@ impl<T> History<T> {
             .map_err(Clone::clone)
     }
     /// Independent generic oracle for initializer and invalidation tests.
-    #[cfg(test)]
-    pub(super) fn canonical_entry_bytes(&self, index: usize) -> Result<&[u8], String>
+    #[cfg(feature = "testkit")]
+    pub(crate) fn canonical_entry_bytes(&self, index: usize) -> Result<&[u8], String>
     where
         T: Serialize,
     {
@@ -148,7 +139,6 @@ impl<T> Index<usize> for History<T> {
 impl<T: Clone> IndexMut<usize> for History<T> {
     fn index_mut(&mut self, index: usize) -> &mut T {
         assert!(index < self.len);
-        self.flat.take();
         let chunk = index / CHUNK;
         let entry = if chunk < self.chunks.len() {
             Arc::make_mut(&mut Arc::make_mut(&mut self.chunks[chunk])[index % CHUNK])
@@ -161,12 +151,14 @@ impl<T: Clone> IndexMut<usize> for History<T> {
         &mut entry.value
     }
 }
+impl<T: Eq> Eq for History<T> {}
+
 impl<T: Eq> History<T> {
     /// Identity is a sufficient equality proof only for reflexive entries.
     /// Keep the generic PartialEq implementation below unchanged: NaN and
     /// arbitrary PartialEq-only users must still use complete value comparison.
     /// Called only by private StoredHistory; memos never participate in Eq.
-    pub(super) fn eq_reflexive(&self, other: &Self) -> bool {
+    pub(crate) fn eq_reflexive(&self, other: &Self) -> bool {
         fn entries_equal<T: Eq>(
             left: &[Arc<HistoryEntry<T>>],
             right: &[Arc<HistoryEntry<T>>],
@@ -192,7 +184,7 @@ impl<T: PartialEq> PartialEq for History<T> {
         self.len == other.len && self.iter().eq(other.iter())
     }
 }
-impl<T: Eq> Eq for History<T> {}
+
 impl<T: fmt::Debug> fmt::Debug for History<T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_list().entries(self.iter()).finish()
@@ -229,7 +221,3 @@ impl<'de, T: Deserialize<'de>> Deserialize<'de> for History<T> {
         deserializer.deserialize_seq(Entries(std::marker::PhantomData))
     }
 }
-
-#[cfg(test)]
-#[path = "history_tests.rs"]
-mod tests;

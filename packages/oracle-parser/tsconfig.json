@@ -1,15 +1,23 @@
 {
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
-    "noEmit": true,
     "allowImportingTsExtensions": true,
-    "declaration": false,
+    // Declaration-only output records each file's public shape, so an edit
+    // that keeps it rechecks just that file (noEmit rechecks every importer
+    // on a file's first edit). The output is a deletable cache.
+    "declaration": true,
+    "emitDeclarationOnly": true,
+    "outDir": "../../generated/typescript/oracle-parser",
     "sourceMap": false,
     "lib": [
       "ES2022"
     ],
     "noUnusedLocals": true,
-    "noUnusedParameters": true
+    "noUnusedParameters": true,
+    // tsc keys this cache on file contents and options, so an unchanged
+    // program skips type checking; the deletable cache rebuilds on demand.
+    "incremental": true,
+    "tsBuildInfoFile": "../../generated/typescript/oracle-parser.tsbuildinfo"
   },
   "include": [
     "src/**/*",

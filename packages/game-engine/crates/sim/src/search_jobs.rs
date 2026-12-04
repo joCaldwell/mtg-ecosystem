@@ -6,8 +6,8 @@ use super::{
 };
 use mtg_contracts::{Catalog, Quantity};
 use mtg_core::{
-    Advance, Budget, Observation, PlayerId, PlayerRequest, PlayerResponse, PlayerStatus,
-    QueryResult, QueryValue, RootHandleMap, SampleBuildOutcome, SampledGame, SearchCapture,
+    Advance, Answer, Budget, Observation, PayAnswer, PlayerId, PlayerStatus, QueryResult,
+    QueryValue, Reason, RootHandleMap, SampleBuildOutcome, SampledGame, SearchCapture,
     WorldProposal, Zone,
 };
 use serde::{Deserialize, Serialize};
@@ -23,11 +23,13 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub(super) const WORKLOAD: &str = "commander-open-search-v1";
-pub(super) const SCHEDULING_POLICY: &str = "first-eight-all-candidates-then-extras-soft2500-v1";
-pub(super) const DESIRED_WORLDS: usize = 32;
-pub(super) const MINIMUM_WORLDS: usize = 8;
-pub(super) const HORIZON: u64 = 256;
+/// Version 2: cast candidates no longer carry a mode (Phase 3B-1).
+pub const REPORT_VERSION: u32 = 2;
+pub const WORKLOAD: &str = "commander-open-search-v1";
+pub const SCHEDULING_POLICY: &str = "first-eight-all-candidates-then-extras-soft2500-v1";
+pub const DESIRED_WORLDS: usize = 32;
+pub const MINIMUM_WORLDS: usize = 8;
+pub const HORIZON: u64 = 256;
 const WORKERS: usize = 4;
 const HARD_MS: u64 = 5_000;
 const EXTRA_ADMISSION_MS: u64 = 2_500;
@@ -37,16 +39,16 @@ const CORE_CALL_LIMIT: u64 = 100_000;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct SearchRequest {
+pub struct SearchRequest {
     pub request_version: u32,
     pub root_index: u32,
     pub public_job_seed: [u8; 32],
     pub worker_cpu_ids: [usize; WORKERS],
 }
 #[derive(Clone, Default)]
-pub(super) struct Cancellation(Arc<AtomicBool>);
+pub struct Cancellation(Arc<AtomicBool>);
 impl Cancellation {
-    pub(super) fn cancel(&self) {
+    pub fn cancel(&self) {
         self.0.store(true, Ordering::SeqCst);
     }
 }
@@ -93,7 +95,7 @@ impl Control {
 }
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct TrialCounts {
+pub struct TrialCounts {
     pub accepted_inputs: u64,
     pub advance_calls: u64,
     pub query_calls: u64,
@@ -131,7 +133,7 @@ impl TrialCounts {
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct TrialTimings {
+pub struct TrialTimings {
     pub fork_micros: u128,
     pub query_micros: u128,
     pub policy_micros: u128,
@@ -145,7 +147,7 @@ pub(super) struct TrialTimings {
 }
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct WorldTimings {
+pub struct WorldTimings {
     pub world_index: u64,
     pub build_calls: u64,
     pub build_micros: u128,
@@ -153,7 +155,7 @@ pub(super) struct WorldTimings {
 }
 #[derive(Debug, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct RootTimings {
+pub struct RootTimings {
     pub capture_and_caller_handling_micros: u128,
     pub candidate_generation_micros: u128,
     pub sampling_micros: u128,
@@ -164,14 +166,14 @@ pub(super) struct RootTimings {
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct PlayerEvaluation {
+pub struct PlayerEvaluation {
     pub player: PlayerId,
     pub public_status: PlayerStatus,
     pub utility: Quantity,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "outcome", rename_all = "snake_case", deny_unknown_fields)]
-pub(super) enum TrialOutcome {
+pub enum TrialOutcome {
     Terminal {
         winner: Option<PlayerId>,
         evaluations: Vec<PlayerEvaluation>,
@@ -207,7 +209,7 @@ impl TrialOutcome {
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct TrialResult {
+pub struct TrialResult {
     pub world_index: u64,
     pub assignment_digest: String,
     pub candidate_index: usize,
@@ -218,7 +220,7 @@ pub(super) struct TrialResult {
 }
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct WorldResult {
+pub struct WorldResult {
     pub world_index: u64,
     pub assignment_digest: String,
     pub build_calls: u64,
@@ -228,7 +230,7 @@ pub(super) struct WorldResult {
 }
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct CandidateAggregate {
+pub struct CandidateAggregate {
     pub candidate_index: usize,
     pub candidate_id: String,
     pub useful_distinct_worlds: usize,
@@ -242,14 +244,14 @@ pub(super) struct CandidateAggregate {
 }
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct WorldSpec {
+pub struct WorldSpec {
     pub world_index: u64,
     pub sampling_attempt: u64,
     pub assignment_digest: String,
 }
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct SearchReport {
+pub struct SearchReport {
     pub report_version: u32,
     pub workload: String,
     pub context_id: String,
@@ -299,7 +301,7 @@ trait TrialExecutor: Sized {
         &self,
         viewer: PlayerId,
         token: mtg_core::DecisionToken,
-        response: PlayerResponse,
+        response: Answer,
         budget: Budget,
     ) -> QueryResult;
     fn resume_work(&self, work: mtg_core::Work, budget: Budget) -> QueryResult;
@@ -325,7 +327,7 @@ macro_rules! trial_executor {
                 &self,
                 viewer: PlayerId,
                 token: mtg_core::DecisionToken,
-                response: PlayerResponse,
+                response: Answer,
                 budget: Budget,
             ) -> QueryResult {
                 <$kind>::check_player_response(self, viewer, token, response, budget)
@@ -400,7 +402,7 @@ fn observation<G: TrialExecutor>(
 fn respond<G: TrialExecutor>(
     game: &mut G,
     observation: &Observation,
-    response: PlayerResponse,
+    response: Answer,
     control: &Control,
     counts: &mut TrialCounts,
     timings: &mut TrialTimings,
@@ -409,7 +411,7 @@ fn respond<G: TrialExecutor>(
         .decision
         .as_ref()
         .ok_or("missing sampled decision")?
-        .token()
+        .id
         .clone();
     let value = complete_query(game, control, counts, timings, || {
         game.check_player_response(
@@ -478,16 +480,14 @@ fn evaluations(
         .collect()
 }
 struct PlanRecipe {
-    mode: Option<u32>,
     targets: TargetPlan,
     mana: Vec<mtg_core::ObjectHandle>,
     spending: std::collections::BTreeMap<mtg_contracts::Color, Quantity>,
     invocation: bool,
 }
 struct PlanSteps {
-    initial: PlayerResponse,
+    initial: Answer,
     initial_sent: bool,
-    mode: Option<u32>,
     targets: TargetPlan,
     mana_sources: VecDeque<mtg_core::ObjectHandle>,
     spending: std::collections::BTreeMap<mtg_contracts::Color, Quantity>,
@@ -496,15 +496,13 @@ struct PlanSteps {
 }
 impl PlanSteps {
     fn recipe(candidate: &Candidate) -> PlanRecipe {
-        let (mode, targets, mana, spending, invocation) = match &candidate.plan {
+        let (targets, mana, spending, invocation) = match &candidate.plan {
             ActionPlan::Cast {
-                mode,
                 targets,
                 mana_sources,
                 spending,
                 ..
             } => (
-                *mode,
                 targets.clone(),
                 mana_sources.clone(),
                 spending.clone(),
@@ -516,16 +514,14 @@ impl PlanSteps {
                 spending,
                 ..
             } => (
-                None,
                 targets.clone(),
                 mana_sources.clone(),
                 spending.clone(),
                 true,
             ),
-            _ => (None, TargetPlan::None, vec![], Default::default(), false),
+            _ => (TargetPlan::None, vec![], Default::default(), false),
         };
         PlanRecipe {
-            mode,
             targets,
             mana,
             spending,
@@ -534,16 +530,18 @@ impl PlanSteps {
     }
     fn new(candidate: &Candidate, map: &RootHandleMap) -> Result<Self, String> {
         let PlanRecipe {
-            mode,
             targets,
             mana,
             spending,
             invocation,
         } = Self::recipe(candidate);
         Ok(Self {
-            initial: map.response(&search_policy::initial_response(&candidate.plan))?,
+            initial: map.answer(&map.captured_decision()?.pick_one(
+                &mtg_core::Candidate::Action {
+                    action: search_policy::initial_action(&candidate.plan),
+                },
+            )?)?,
             initial_sent: false,
-            mode,
             targets: targets.mapped(map)?,
             mana_sources: mana
                 .iter()
@@ -554,27 +552,7 @@ impl PlanSteps {
             complete: false,
         })
     }
-    #[cfg(test)]
-    fn identity(candidate: &Candidate) -> Self {
-        let PlanRecipe {
-            mode,
-            targets,
-            mana,
-            spending,
-            invocation,
-        } = Self::recipe(candidate);
-        Self {
-            initial: search_policy::initial_response(&candidate.plan),
-            initial_sent: false,
-            mode,
-            targets,
-            mana_sources: mana.into(),
-            spending,
-            invocation,
-            complete: false,
-        }
-    }
-    fn next(&mut self, observation: &Observation) -> Result<Option<PlayerResponse>, String> {
+    fn next(&mut self, observation: &Observation) -> Result<Option<Answer>, String> {
         if self.complete {
             return Ok(None);
         }
@@ -583,7 +561,7 @@ impl PlanSteps {
             .as_ref()
             .ok_or("root staged action lost its decision")?;
         if !self.initial_sent {
-            if !matches!(request, PlayerRequest::Priority { .. }) {
+            if !matches!(request.reason, Reason::Priority) {
                 return Err("root action did not start at ordinary priority".into());
             }
             self.initial_sent = true;
@@ -602,21 +580,20 @@ impl PlanSteps {
             self.complete = true;
             return Ok(None);
         }
-        Ok(Some(match request {
-            PlayerRequest::Modes { .. } => PlayerResponse::Modes {
-                mode: self.mode.ok_or("root plan omitted mandatory mode")?,
+        Ok(Some(match request.reason {
+            Reason::Targets { .. } => search_policy::target_answer(&self.targets, request)?,
+            Reason::Mana { .. } => match self.mana_sources.pop_front() {
+                Some(object) => crate::policy::payment_source(request, object)?,
+                None => Answer::Pay {
+                    pay: PayAnswer::Finish {
+                        undo_on_failure: true,
+                    },
+                },
             },
-            PlayerRequest::Targets { .. }
-            | PlayerRequest::PlayerTargets { .. }
-            | PlayerRequest::EntityTargets { .. } => {
-                search_policy::target_response(&self.targets, request)?
-            }
-            PlayerRequest::Mana { .. } => match self.mana_sources.pop_front() {
-                Some(object) => PlayerResponse::ActivateMana { object },
-                None => PlayerResponse::FinishMana { undo_mana: true },
-            },
-            PlayerRequest::SpendMana { .. } => PlayerResponse::SpendMana {
-                spending: self.spending.clone(),
+            Reason::SpendMana { .. } => Answer::Pay {
+                pay: PayAnswer::Spend {
+                    unrestricted: self.spending.clone(),
+                },
             },
             _ => return Err("unexpected root announcement continuation".into()),
         }))
@@ -713,9 +690,9 @@ fn run_trial_body<G: TrialExecutor>(
                     // Trusted host uses only chooser identity from the raw
                     // request; the policy receives the scoped observation.
                     let view =
-                        observation(&game, request.player(), control, &mut counts, &mut timings)?;
+                        observation(&game, request.player, control, &mut counts, &mut timings)?;
                     let policy_started = Instant::now();
-                    let chosen = (|| -> Result<PlayerResponse, String> {
+                    let chosen = (|| -> Result<Answer, String> {
                         if let Some(response) = plan.next(&view)? {
                             Ok(response)
                         } else {
@@ -877,7 +854,7 @@ fn world_job(
         trials,
     }
 }
-pub(super) fn memory() -> Result<(u64, u64), String> {
+pub fn memory() -> Result<(u64, u64), String> {
     let status = fs::read_to_string("/proc/self/status")
         .map_err(|e| format!("RSS measurement unavailable: {e}"))?;
     let read = |name: &str| -> Result<u64, String> {
@@ -987,7 +964,7 @@ fn select_candidate(aggregates: &[CandidateAggregate], viewer: usize) -> Option<
     Some(aggregates[best].candidate_index)
 }
 
-pub(super) fn run(
+pub fn run(
     catalog: &Catalog,
     capture: SearchCapture,
     request: SearchRequest,
@@ -995,7 +972,7 @@ pub(super) fn run(
 ) -> Result<SearchReport, String> {
     run_cancellable(catalog, capture, request, started, Cancellation::default())
 }
-pub(super) fn run_cancellable(
+pub fn run_cancellable(
     catalog: &Catalog,
     capture: SearchCapture,
     request: SearchRequest,
@@ -1247,7 +1224,7 @@ pub(super) fn run_cancellable(
     let strategy_operations = control.operations.load(Ordering::Relaxed);
     drop(control);
     let mut report = SearchReport {
-        report_version: 1,
+        report_version: REPORT_VERSION,
         workload: WORKLOAD.into(),
         context_id,
         request,
@@ -1292,12 +1269,12 @@ pub(super) fn run_cancellable(
 /// Reconstruct the recorded completed worklist without wall deadlines. This is
 /// semantic verification, not a second performance measurement. Diagnostic
 /// stops remain explicitly unverified and never count as useful rollouts.
-pub(super) fn replay_report(
+pub fn replay_report(
     catalog: &Catalog,
     capture: &SearchCapture,
     report: &SearchReport,
 ) -> Result<serde_json::Value, String> {
-    if report.report_version != 1
+    if report.report_version != REPORT_VERSION
         || report.workload != WORKLOAD
         || report.context_id != capture.context_id()
         || report.scheduling_policy != SCHEDULING_POLICY
@@ -1519,9 +1496,6 @@ fn validate_report_manifest(
 }
 
 #[cfg(test)]
-pub(crate) mod fixed_work;
-
-#[cfg(test)]
 mod schedule_equivalence;
 
 #[cfg(test)]
@@ -1540,7 +1514,7 @@ mod tests {
             standalone_mana_actions_omitted: true,
         };
         SearchReport {
-            report_version: 1,
+            report_version: REPORT_VERSION,
             workload: WORKLOAD.into(),
             context_id: "context".into(),
             request: SearchRequest {

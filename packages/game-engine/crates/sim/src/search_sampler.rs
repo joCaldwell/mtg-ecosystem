@@ -6,8 +6,8 @@ use mtg_core::{
 };
 use std::collections::BTreeMap;
 
-pub(super) const ASSIGNMENT_RNG: &str = "sha256-counter-le32-rejection-fisher-yates-v1";
-pub(super) const MAX_DISTINCT_ATTEMPTS: u64 = 256;
+pub const ASSIGNMENT_RNG: &str = "sha256-counter-le32-rejection-fisher-yates-v1";
+pub const MAX_DISTINCT_ATTEMPTS: u64 = 256;
 
 fn seed_bytes(parts: &impl serde::Serialize) -> Result<[u8; 32], String> {
     let hex = sha256(canonical(parts)?.as_bytes());
@@ -86,7 +86,7 @@ fn remove(counts: &mut BTreeMap<String, u32>, oracle: &str) -> Result<(), String
 /// Uniform remaining physical-copy permutations, conditioned on permitted facts;
 /// output hand order and interchangeable copy labels are subsequently quotiented.
 /// This sampling assumption is not a certified posterior or opponent policy.
-pub(super) fn propose(
+pub fn propose(
     capture: &SearchCapture,
     public_job_seed: &[u8; 32],
     world_index: u64,
@@ -203,7 +203,7 @@ pub(super) fn propose(
             .collect();
     }
     Ok(WorldProposal {
-        proposal_version: 1,
+        proposal_version: mtg_core::formats::PROPOSAL_VERSION,
         context_id: capture.context_id().into(),
         sampler_version: SEARCH_SAMPLER.into(),
         world_index,
@@ -256,7 +256,7 @@ mod tests {
             match game.advance(Budget::new(1024)) {
                 Advance::Suspended { .. } => continue,
                 Advance::AwaitingDecision(request) => {
-                    let player = request.player();
+                    let player = request.player;
                     let QueryResult::Complete(QueryValue::Observation(observation)) =
                         game.observe(player, Budget::new(100_000))
                     else {
@@ -271,14 +271,15 @@ mod tests {
                             super::super::search_roots::capture(&game, player).unwrap(),
                         );
                     }
-                    let response = match observation.decision.unwrap() {
-                        PlayerRequest::OpeningPlacement { .. } => {
-                            PlayerResponse::OpeningPlacement { object: None }
-                        }
-                        PlayerRequest::Mulligan { .. } => PlayerResponse::Mulligan { take: false },
-                        PlayerRequest::Priority { .. } => PlayerResponse::Pass,
+                    let decision = observation.decision.unwrap();
+                    let candidate = match decision.reason {
+                        Reason::OpeningHand { .. } => Candidate::Flag { flag: Flag::Keep },
+                        Reason::Priority => Candidate::Action {
+                            action: Action::Pass,
+                        },
                         other => panic!("unexpected preparation choice {other:?}"),
                     };
+                    let response = decision.pick_one(&candidate).unwrap();
                     let QueryResult::Complete(QueryValue::Validated(receipt)) = game
                         .check_player_response(
                             player,
@@ -302,7 +303,7 @@ mod tests {
         else {
             panic!("decision");
         };
-        request.token().clone()
+        request.id.clone()
     }
 
     #[test]

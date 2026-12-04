@@ -4,7 +4,6 @@ import { lex } from "../src/lexer.ts";
 import { Cursor } from "../src/parser/cursor.ts";
 import { parseOracleText } from "../src/parser/index.ts";
 import { parsePlayerRef, parsePossessivePlayer, parseZoneRef } from "../src/parser/refs.ts";
-import { analyzeCardBindings } from "../src/semantic/bindings.ts";
 
 const n = (value: number) => ({ amount: "fixed", value } as const);
 const chosen = (which: "chosen" | "last-chosen" = "chosen") => ({ player: "chosen-player", choice: { choice: "chosen-value", category: "player", which } } as const);
@@ -50,12 +49,6 @@ describe("singular chosen-player references", () => {
       { steps: [{ effect: "lose-life", who: chosen(), amount: { amount: "x" } }, { effect: "gain-life", who: you, amount: { amount: "x" } }],
         bindings: [{ variable: "x", value: { amount: "count", of: { types: ["artifact"], control: "you" } } }] },
     ] }]);
-    const result = parseOracleText(text, "Haunt the Network", { includeSourceProvenance: true });
-    const graph = analyzeCardBindings({ identity: "haunt-fixture", source: { name: "Haunt the Network", layout: "normal", type_line: "Sorcery" }, faces: [{ sourceFaceIndex: 0, result }] });
-    assert.equal(graph.fullyBound, false);
-    const reference = graph.references.find(r => "player" in r.expression && r.expression.player === "chosen-player");
-    assert.equal(reference?.binding, "unresolved");
-    assert.equal(graph.nodes.filter(n => n.node === "selection" && n.selection === "target").length, 1);
   });
   it("retains recency and possessives without inventing plural or counterpart choice semantics", () => {
     const player = new Cursor(lex("the last chosen player"));

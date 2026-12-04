@@ -27,8 +27,7 @@ export interface NativeLifecycleOptions { executable: string; identity: GameIden
 const same = (a: GameIdentity, b: GameIdentity) => ["catalog_sha256", "profile", "engine_build_id", "server_build_id"].every(key => a[key as keyof GameIdentity] === b[key as keyof GameIdentity]);
 const unavailable = () => new Error("Native lifecycle unavailable");
 /** Actual offline registry/native process bridge. Default browser qualification
- * remains false in composition. Only foundations' existing finite policy runs;
- * attachments remain separately admitted but unavailable for automated launch. */
+ * remains false in composition. Foundations supplies the finite launch policy. */
 export function createNativeLifecycle(options: NativeLifecycleOptions): NativeGameAdapter {
   if (!isAbsolute(options.executable) || !isAbsolute(options.directory)) throw new Error("Native lifecycle requires absolute paths");
   const publicOrigin = new URL(options.humanOrigin);
@@ -223,7 +222,7 @@ export function createNativeLifecycle(options: NativeLifecycleOptions): NativeGa
       const tail = url.pathname.slice(prefix.length);
       // Reviewed route authority: game-server/src/protocol.rs ROUTES. No arbitrary
       // proxy, operator, other match, encoded path or caller-selected destination.
-      const allowed = request.method === "GET" ? /^(manifest|resume|presentation|events|commands\/[a-f0-9]{32})$/.test(tail) : /^(commands|actions\/query|commands\/[a-f0-9]{32}\/cancel)$/.test(tail);
+      const allowed = request.method === "GET" ? /^(manifest|resume|presentation|events|commands\/[a-f0-9]{32})$/.test(tail) : /^(commands|commands\/[a-f0-9]{32}\/cancel)$/.test(tail);
       if (!allowed || (url.search && !(request.method === "GET" && tail === "events"))) throw unavailable();
       if (url.search) {
         const keys = [...url.searchParams.keys()];

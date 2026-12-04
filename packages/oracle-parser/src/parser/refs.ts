@@ -17,7 +17,7 @@ import {
 import { isManaSymbol } from "../symbols.ts";
 import { Cursor } from "./cursor.ts";
 import { parseCharacteristicRelationQualifier } from "./characteristic-relations.ts";
-import { parseConditionExpression } from "./conditions.ts";
+import { parseConditionExpression, type ConditionGrammar } from "./conditions.ts";
 import { parseAttachmentCondition } from "./attachment-conditions.ts";
 import { parseBaseStatQualifier } from "./base-stats.ts";
 import { parseBlockHistoryQualifier, parseCombatActionHistoryPredicate, parseDamageHistoryPredicate } from "./history-filters.ts";
@@ -82,16 +82,19 @@ export function targetSelectionProvenance(token: Token | undefined): TargetSelec
 /** "a"/"an"/"three"/"3"/"X" — counting words used before nouns. */
 export function parseCount(c: Cursor): Amount | null {
   return c.attempt((c): Amount | null => {
+    const start = c.pos;
     const n = c.number();
-    if (n !== null) return { amount: "fixed", value: n };
-    if (c.word("a", "an") !== null) return { amount: "fixed", value: 1 };
+    if (n !== null) return c.mark({ amount: "fixed", value: n }, start);
+    if (c.word("a", "an") !== null) return c.mark({ amount: "fixed", value: 1 }, start);
     if (c.word("x") !== null) return { amount: "x" };
     const t = c.peek();
     if (t?.kind === "word" && !t.possessive) {
       const wn = wordNumber(t.value);
       if (wn !== undefined) {
         c.pos++;
-        return { amount: "fixed", value: wn };
+        // "up to one hundred target creatures" (Baldin, Century Herdmaster).
+        if (wn < 10 && c.word("hundred") !== null) return c.mark({ amount: "fixed", value: wn * 100 }, start);
+        return c.mark({ amount: "fixed", value: wn }, start);
       }
     }
     return c.fail("count");
@@ -127,6 +130,15 @@ function parseAmountTerm(c: Cursor): Amount | null {
       const value = c.number();
       return value === null ? null : { amount: "fixed", value: -value };
     }
+    const product = c.attempt((c): Amount | null => {
+      const token = c.peek();
+      if (token?.kind !== "number" && !(token?.kind === "word" && !token.possessive && wordNumber(token.value) !== undefined)) return null;
+      const factor = parseCount(c);
+      if (factor?.amount !== "fixed" || c.word("times") === null) return null;
+      const of = parseAmountTerm(c);
+      return of && { amount: "product", factors: [factor, of] };
+    });
+    if (product) return product;
     if (c.words("twice")) {
       const of = parseAmountTerm(c);
       if (!of) return null;
@@ -187,6 +199,12 @@ function parseAmountTerm(c: Cursor): Amount | null {
       if (party) return party;
       const symbols = parseManaSymbolCount(c, parseFilter);
       if (symbols) return symbols;
+      const identity = c.attempt((c): Amount | null => {
+        if (!c.words("colors", "in", "your") || c.possessive("commander", "commanders") === null
+          || !c.words("color", "identity")) return null;
+        return { amount: "commander-color-identity-count", whose: { player: "you" } };
+      });
+      if (identity) return identity;
       const doors = parseUnlockedDoorCount(c);
       if (doors) return doors;
       if (c.words("cards", "looked", "at", "while", "scrying", "this", "way")) return { amount: "event-quantity", event: "scry-looked-at", scope: "this-way" };
@@ -221,7 +239,20 @@ function parseAmountTerm(c: Cursor): Amount | null {
       // "The number of spells you've cast this turn": completed actions.
       const history = parseHistoryUnit(c) ?? parseTimesCastUnit(c, true, { ref: "it" });
       if (history) return history;
-      const of = parseFilter(c);
+      const countedAt = c.pos;
+      let of = parseFilter(c);
+      // "Reveal a creature card with mana value less than or equal to the
+      // number of lands you control from among them": the pool qualifies the
+      // enclosing selection, as a following zone phrase does for counters.
+      if (of?.fromAmong) {
+        const from = c.tokens.findIndex((token, index) => index >= countedAt && index < c.pos && token.kind === "word"
+          && token.value === "from" && c.tokens[index + 1]?.kind === "word" && (c.tokens[index + 1] as { value: string }).value === "among");
+        const counted = from > countedAt ? new Cursor(c.tokens.slice(countedAt, from)) : null;
+        const narrowed = counted && parseFilter(counted);
+        if (!counted || !narrowed || !counted.done() || narrowed.fromAmong) return null;
+        c.pos = from;
+        of = narrowed;
+      }
       if (!of || hasCombatHistory(of)) return null;
       return { amount: "count", of };
     }
@@ -246,6 +277,13 @@ function parseAttributeExtremum(c: Cursor): Extract<Amount, { amount: "attribute
     // objects that description matches, like "among commanders you own".
     const viaAmong = c.word("among") !== null;
     if (!viaAmong && !c.words("of", "a") && !c.words("of", "an")) return null;
+    // CR 903.3: "your commanders" are the cards you own that have the
+    // commander designation, in whatever zone they are.
+    const commanders = viaAmong ? c.attempt((c): ObjectFilter | null => {
+      const start = c.pos;
+      return c.words("your", "commanders") ? c.mark({ commander: true, own: "you" }, start) : null;
+    }) : null;
+    if (commanders) return { amount: "attribute-extremum", extremum: adjective === "greatest" || adjective === "highest" ? "maximum" : "minimum", attribute, among: commanders };
     const first = parseFilter(c);
     const among = first && viaAmong ? (parsePooledFilter(c, first, parseFilter, false) ?? first) : first;
     return among && { amount: "attribute-extremum", extremum: adjective === "greatest" || adjective === "highest" ? "maximum" : "minimum", attribute, among };
@@ -328,7 +366,13 @@ function parseAttributeAmount(c: Cursor): Amount | null {
 export function parseEqualTo(c: Cursor): Amount | null {
   return c.attempt((c): Amount | null => {
     if (!c.words("equal", "to")) return null;
-    return parseAmount(c);
+    const first = parseAmount(c);
+    const second = first && c.attempt(c => {
+      if (c.word("or") === null) return null;
+      const second = parseAmount(c);
+      return second && c.punct(",") && c.words("whichever", "is", "greater") ? second : null;
+    });
+    return second ? { amount: "greater-of", of: [first, second] } : first;
   });
 }
 
@@ -443,6 +487,10 @@ export function parseZoneRef(c: Cursor): ZoneRef | null {
       owner = "each-player";
     else if (c.attempt((c) => (c.word("that") !== null && c.possessive("player") !== null ? true : null)))
       owner = "that-player";
+    // "the bottom of that library": the personal zone already named, whose
+    // owner is the player referent "that player" would name.
+    else if (c.attempt((c) => (c.word("that") !== null && c.isWord("library") ? true : null)))
+      owner = "that-player";
     else if (c.attempt((c) => (c.word("the") !== null && c.possessive("player") !== null ? true : null)))
       owner = { player: "the-player" };
     else if (c.isWord("target")) {
@@ -504,6 +552,19 @@ function classifyNominal(value: string, raw: string): { cls: NominalClass; word:
   const subtype = canonicalSubtypeName(raw);
   if (subtype) return { cls: "subtype", word: subtype };
   return null;
+}
+
+/** The nominal at the cursor and its token width. "Time Lord" is the one
+ * two-word creature subtype (CR 205.3m), so it can join a nominal list
+ * ("a Time Lord or Alien spell") like any one-word subtype. */
+function nominalAt(c: Cursor): { cls: NominalClass; word: string; width: number } | null {
+  const t = c.peek();
+  if (t?.kind !== "word" || t.possessive) return null;
+  const next = c.peek(1);
+  if (t.value === "time" && next?.kind === "word" && !next.possessive && (next.value === "lord" || next.value === "lords"))
+    return { cls: "subtype", word: "Time Lord", width: 2 };
+  const nominal = classifyNominal(t.value, t.raw);
+  return nominal && { ...nominal, width: 1 };
 }
 
 /** May these two nominal classes appear in one or-list? ("creature or player") */
@@ -699,7 +760,7 @@ export function hoistSelectionPool(first: ObjectFilter, members: ObjectFilter[],
   return { fromAmong, members: [...members.slice(0, -1), rest] };
 }
 const PRENOMINAL_KEYS = new Set<keyof ObjectFilter>(["cls", "types", "subtypes", "supertypes", "colors", "nonColors", "colorless", "multicolored",
-  "monocolored", "nonTypes", "nonSubtypes", "nonSupertypes", "nonToken", "status", "permanent", "allOf"]);
+  "monocolored", "nonTypes", "nonSubtypes", "nonSupertypes", "nonToken", "nonCommander", "status", "permanent", "allOf"]);
 
 /** CR 113.3, 605.1 and 606.1: ability category, mana-ability status,
  * loyalty-ability status, and source identity are separate constraints. */
@@ -790,6 +851,9 @@ export function parseObjectRelationPredicate(c: Cursor): ObjectFilter | null {
       const defender = (c: Cursor): CombatDefender | null => c.attempt((c): CombatDefender | null => {
         // "attacking one of your opponents": whichever single opponent it attacks.
         if (c.words("one", "of", "your", "opponents")) return { defender: "player", who: { player: "an-opponent" } };
+        // "Creatures attacking your opponents": each attacks one of them (CR 506.4c).
+        if (c.attempt(c => c.words("your", "opponents") && !c.isWord("control", "controls", "own", "owns") ? true : null))
+          return { defender: "player", who: { player: "an-opponent" } };
         const who = parsePlayerRef(c);
         if (who) return isPluralPlayerRef(who) ? null : { defender: "player", who };
         const what = parseRelationObject(c);
@@ -899,17 +963,31 @@ function parseFilterExpression(c: Cursor, predicate: boolean, eachUnion = false,
         break;
       }
       const t = c.peek();
-      // "target 1/1 creature": exactly that power and toughness (CR 208.1).
-      if (t?.kind === "number" && !sawNominal && c.pos === filterStart && isTargetWord(c.tokens[filterStart - 1])) {
+      // "target 1/1 creature", "a 1/1 creature", "each 1/1 creature":
+      // exactly that power and toughness (CR 208.1).
+      const introducer = c.tokens[filterStart - 1];
+      if (t?.kind === "number" && !sawNominal && c.pos === filterStart && introducer?.kind === "word"
+        && !introducer.possessive && ["target", "a", "an", "each"].includes(introducer.value)) {
         const stats = c.attempt((c): PropertyConstraint[] | null => {
           const power = c.number();
           if (power === null || !c.punct("/")) return null;
           const toughness = c.number();
-          if (toughness === null || !c.isWord("creature", "creatures")) return null;
+          if (toughness === null || !c.isWord("creature", "creatures") || c.peek(1)?.kind === "word" && ["token", "tokens"].includes((c.peek(1) as { value: string }).value)) return null;
           return [{ property: "power", comparison: { op: "eq", value: { amount: "fixed", value: power } } },
             { property: "toughness", comparison: { op: "eq", value: { amount: "fixed", value: toughness } } }];
         });
         if (stats) { f.properties = stats; continue; }
+      }
+      // "an Urza's Mine": the land subtype Urza's is spelled as a
+      // possessive before the land subtype it pairs with (CR 205.3i).
+      if (t?.kind === "word" && t.possessive && t.raw === "Urza" && t.possessiveSuffix === "'s" && !sawNominal) {
+        const paired = c.peek(1);
+        if (paired?.kind === "word" && !paired.possessive
+          && ["Mine", "Power-Plant", "Tower"].includes(canonicalSubtypeName(paired.raw) ?? "")) {
+          c.pos++;
+          (f.subtypes ??= []).push("Urza's");
+          continue;
+        }
       }
       if (!t || t.kind !== "word" || t.possessive) break;
       const v = t.value;
@@ -923,7 +1001,7 @@ function parseFilterExpression(c: Cursor, predicate: boolean, eachUnion = false,
       if (sawNominal && v === "other" && following?.kind === "word" && following.value === "than") break;
       // "creatures tapped this way" names what an instruction tapped, not
       // creatures that are currently tapped.
-      if (sawNominal && v === "tapped" && following?.kind === "word" && following.value === "this") {
+      if (sawNominal && (v === "tapped" || v === "goaded") && following?.kind === "word" && following.value === "this") {
         const way = c.peek(2);
         if (way?.kind === "word" && way.value === "way") break;
       }
@@ -1013,7 +1091,7 @@ function parseFilterExpression(c: Cursor, predicate: boolean, eachUnion = false,
         || ["the", "those", "these", "that", "this", "its", "their"].includes(determiner.value);
       if (v === "exiled" && !sawNominal && !definite && !f.zone && following?.kind === "word" && !following.possessive) {
         c.pos++;
-        f.zone = { zone: "exile" };
+        f.zone = c.mark({ zone: "exile" }, c.pos - 1);
         exiledPrefix = true;
         continue;
       }
@@ -1077,6 +1155,7 @@ function parseFilterExpression(c: Cursor, predicate: boolean, eachUnion = false,
       if (v === "multicolored") { c.pos++; f.multicolored = true; continue; }
       if (v === "monocolored") { c.pos++; f.monocolored = true; continue; }
       if (v === "nontoken") { c.pos++; f.nonToken = true; continue; }
+      if (v === "noncommander") { c.pos++; f.nonCommander = true; continue; }
       if (v.startsWith("non")) {
         const rest = v.startsWith("non-") ? v.slice(4) : v.slice(3);
         const restSingular = singularize(rest);
@@ -1129,12 +1208,7 @@ function parseFilterExpression(c: Cursor, predicate: boolean, eachUnion = false,
         }
       }
 
-      if (c.words("time", "lord") || c.words("time", "lords")) {
-        (f.subtypes ??= []).push("Time Lord");
-        sawNominal = true;
-        continue;
-      }
-      const nominal = classifyNominal(v, t.raw);
+      const nominal = nominalAt(c);
       if (nominal) {
         creatureTail = null;
         // "player" only heads a filter when part of an or-union
@@ -1143,7 +1217,8 @@ function parseFilterExpression(c: Cursor, predicate: boolean, eachUnion = false,
           const nxt = c.peek(1);
           if (!(nxt?.kind === "word" && nxt.value === "or")) break;
         }
-        c.pos++;
+        const nominalStart = c.pos;
+        c.pos += nominal.width;
         sawNominal = true;
         const record = (n: { cls: NominalClass; word: string }) => {
           if (n.cls === "type") (f.types ??= []).push(n.word);
@@ -1159,10 +1234,15 @@ function parseFilterExpression(c: Cursor, predicate: boolean, eachUnion = false,
           }
         };
         const alternatives = [nominal];
+        const positions = [nominalStart];
+        const memberStatus: (NonNullable<ObjectFilter["status"]>[number] | null)[] = [null];
         let ambiguousAlternative = false;
         let listJoined = false;
+        let lastJoin: ReturnType<typeof parseLogicalJoin> = null;
+        const memberAt: number[] = [c.pos];
         const listStart = c.pos;
         while (c.attempt((c) => {
+          const before = c.pos;
           const scope = nominalOrScope(c, nominal);
           if (scope !== "shared") {
             independentAlternative = scope === "branch";
@@ -1180,9 +1260,16 @@ function parseFilterExpression(c: Cursor, predicate: boolean, eachUnion = false,
           if (c.isWord("a", "an", "another") && (plainAnd || join === "and-or"
             || (comma && !(predicate && !join && hasArticleNominalOrTail(c))))) return null;
           if (!plainAnd) c.word("a", "an");
+          // "Auras, Equipment, and modified creatures": in a serial list a
+          // status adjective qualifies only its own member.
+          const memberStart = c.pos;
+          const adjective = c.peek();
+          const status = comma && adjective?.kind === "word" && !adjective.possessive && STATUS_WORDS.has(adjective.value)
+            ? adjective.value as NonNullable<ObjectFilter["status"]>[number] : null;
+          if (status) c.pos++;
           const nt = c.peek();
           if (nt?.kind !== "word" || nt.possessive) return null;
-          const n2 = classifyNominal(nt.value, nt.raw);
+          const n2 = nominalAt(c);
           if (!n2 || !orCompatible(nominal.cls, n2.cls)) return null;
           if (plainAnd) {
             const after = c.peek(1);
@@ -1196,11 +1283,24 @@ function parseFilterExpression(c: Cursor, predicate: boolean, eachUnion = false,
               && t.value === nominal.word.toLowerCase() && nt.value === n2.word.toLowerCase();
             if (!sharedHead && !plural && !singularUnion) return null;
           }
-          c.pos++;
+          if (status && n2.cls === "player") return null;
+          positions.push(memberStart);
+          c.pos += n2.width;
           alternatives.push(n2);
-          if (join) listJoined = true;
+          memberStatus.push(status);
+          memberAt.push(before);
+          if (join) { listJoined = true; lastJoin = join; }
           return true;
         })) { /* collect alternatives before assigning their logical scope */ }
+        // Per-member statuses belong to a conjunctive list only ("Auras,
+        // Equipment, and modified creatures"); in an "or" list the members are
+        // independently headed descriptions, which their own grammar reads.
+        const firstStatus = memberStatus.findIndex(Boolean);
+        if (firstStatus > 0 && lastJoin !== "and") {
+          c.pos = memberAt[firstStatus];
+          alternatives.length = positions.length = memberStatus.length = firstStatus;
+          if (alternatives.length === 1) listJoined = false;
+        }
         // A comma-separated list needs its closing conjunction. Otherwise the
         // comma ends this noun phrase: "you control an Island, creatures …".
         const closesLater = () => {
@@ -1213,6 +1313,7 @@ function parseFilterExpression(c: Cursor, predicate: boolean, eachUnion = false,
         if (alternatives.length > 1 && !listJoined && !closesLater()) {
           c.pos = listStart;
           alternatives.length = 1;
+          memberStatus.length = 1;
           ambiguousAlternative = false;
           independentAlternative = false;
         }
@@ -1224,9 +1325,11 @@ function parseFilterExpression(c: Cursor, predicate: boolean, eachUnion = false,
           if (alternatives.length !== 2 || alternatives.every(n => n.cls === "player")) return c.fail("simple object-or-player union");
           alternatives.forEach(record);
         } else {
-          const branches = alternatives.map((n): ObjectFilter =>
-            n.cls === "type" ? { types: [n.word] } : n.cls === "class" ? { cls: n.word as ObjectFilter["cls"] } : { subtypes: [n.word] });
-          (f.allOf ??= []).push({ anyOf: branches });
+          const branches = alternatives.map((n, index): ObjectFilter => c.mark({
+            ...(memberStatus[index] ? { status: [memberStatus[index]] } : {}),
+            ...(n.cls === "type" ? { types: [n.word] } : n.cls === "class" ? { cls: n.word as ObjectFilter["cls"] } : { subtypes: [n.word] }),
+          }, positions[index], positions[index] + n.width + (memberStatus[index] ? 1 : 0)));
+          (f.allOf ??= []).push(c.hull({ anyOf: branches }, nominalStart));
           // "artifact, enchantment, or creature with flying": a keyword or
           // power/toughness test after bare card types that end in "creature"
           // describes the creature alternative only (Broken Wings can destroy
@@ -1243,7 +1346,7 @@ function parseFilterExpression(c: Cursor, predicate: boolean, eachUnion = false,
 
     if (exiledPrefix && f.cls !== "card") return c.fail("exiled cards");
     const hasAdjective = f.colors || f.nonColors || f.colorless || f.multicolored || f.monocolored
-      || f.supertypes || f.nonSupertypes || f.nonTypes || f.nonSubtypes || f.nonToken || f.status
+      || f.supertypes || f.nonSupertypes || f.nonTypes || f.nonSubtypes || f.nonToken || f.nonCommander || f.status
       || f.allOf;
     if (!sawNominal && !(predicate && hasAdjective)) return c.fail("filter");
 
@@ -1251,6 +1354,7 @@ function parseFilterExpression(c: Cursor, predicate: boolean, eachUnion = false,
     // assigning a second controller or zone would otherwise erase the first.
     let qualified = false;
     for (;;) {
+      const qualifierStart = c.pos;
       const qualifier = c.attempt(c => {
         // A connector belongs here only if a complete qualifier follows.
         const connector = c.word("and", "or");
@@ -1276,7 +1380,12 @@ function parseFilterExpression(c: Cursor, predicate: boolean, eachUnion = false,
       const keys = Object.keys(qualifier) as (keyof ObjectFilter)[];
       const creatureOnly = keys.length === 1 && (keys[0] === "withAbility" || keys[0] === "withoutAbility"
         || (keys[0] === "properties" && qualifier.properties!.every(property => property.property !== "mana-value")));
-      if (creatureTail && creatureOnly) { Object.assign(creatureTail, qualifier); creatureTail = null; continue; }
+      if (creatureTail && creatureOnly) {
+        Object.assign(creatureTail, qualifier);
+        c.fold(creatureTail, qualifierStart);
+        creatureTail = null;
+        continue;
+      }
       creatureTail = null;
       if (keys.length === 1 && qualifier.zone && f.zone) {
         // No object is in two zones at once: "cards you own in exile and in
@@ -1328,6 +1437,26 @@ function parseFilterExpression(c: Cursor, predicate: boolean, eachUnion = false,
 
 const PERSONAL_ZONE_WORDS = new Set(["hand", "graveyard", "library", "hands", "graveyards", "libraries"]);
 
+/** "that's enchanted by an Aura you control" / "with another Aura attached
+ * to it": some Aura matching the description is attached (CR 303.4). */
+function parseHasAttachedQualifier(c: Cursor): ObjectFilter | null {
+  return c.attempt(c => {
+    if (c.words("that's", "enchanted", "by") || c.words("that", "is", "enchanted", "by") || c.words("that", "are", "enchanted", "by")) {
+      if (c.word("a", "an") === null) return null;
+      const aura = parseFilter(c);
+      return aura?.subtypes?.length === 1 && aura.subtypes[0] === "Aura" ? { hasAttached: aura } : null;
+    }
+    if (c.word("with") === null) return null;
+    const other = c.word("another") !== null;
+    if (!other && c.word("an", "a") === null) return null;
+    // The noun phrase reads "Aura attached to it" as one description.
+    const aura = parseFilter(c);
+    const to = aura?.attachedTo;
+    if (!aura || Object.keys(aura).join() !== "subtypes,attachedTo" || aura.subtypes!.join() !== "Aura" || !to || !("ref" in to) || to.ref !== "it") return null;
+    return { hasAttached: { subtypes: aura.subtypes!, ...(other ? { other: true as const } : {}) } };
+  });
+}
+
 function parseFilterQualifier(c: Cursor, head: ObjectFilter): ObjectFilter | null {
   return c.attempt((c): ObjectFilter | null => {
     const characteristicRelation = parseCharacteristicRelationQualifier(c, { parseObjectRef });
@@ -1338,6 +1467,9 @@ function parseFilterQualifier(c: Cursor, head: ObjectFilter): ObjectFilter | nul
     if (blockHistory) return head.combatHistory ? null : blockHistory;
     const damageHistory = parseDamageHistoryPredicate(c, { parseRelationObject, parsePlayerRef });
     if (damageHistory) return { damageHistory };
+    const controllerMatches = head.controllerMatches || head.control || head.controlledBy ? null
+      : parseWhoseControllerQualifier(c) ?? parseControlledByChoosers(c);
+    if (controllerMatches) return { controllerMatches };
     const zoneHistory = parseZoneChangeHistoryQualifier(c, head, { parseZoneRef, parsePossessivePlayer });
     if (zoneHistory) return zoneHistory;
     const pastControl = parsePastControlQualifier(c, head, { parsePlayerRef, parseQualifier: parseFilterQualifier });
@@ -1346,6 +1478,13 @@ function parseFilterQualifier(c: Cursor, head: ObjectFilter): ObjectFilter | nul
     if (costTapper) return head.relation ? null : costTapper;
     const parity = parseParityQualifier(c);
     if (parity) return head.parity ? null : parity;
+    const attached = head.hasAttached ? null : parseHasAttachedQualifier(c);
+    if (attached) return attached;
+    // "permanents you own that your opponents control": a relative control
+    // clause after an ownership qualifier (CR 108.3, 110.2).
+    if (head.own === "you" && !head.control && !head.controlledBy
+      && (c.words("that", "your", "opponents", "control") || c.words("that", "an", "opponent", "controls")))
+      return { control: "opponent" };
     const predicate = c.attempt(c => {
       if (c.word("that's") === null && !c.words("that", "is") && !c.words("that", "are")) return null;
       if (c.word("both") !== null) {
@@ -1358,7 +1497,12 @@ function parseFilterQualifier(c: Cursor, head: ObjectFilter): ObjectFilter | nul
       c.word("a", "an");
       return parseObjectRelationPredicate(c) ?? parseFilterExpression(c, true);
     });
-    if (predicate) return predicate;
+    if (predicate) {
+      // "that's an artifact or that has mana value 3 or less": two relative
+      // clauses on one noun, either of which admits the object.
+      const alternative = c.attempt(c => c.word("or") !== null && c.isWord("that") ? parseFilterQualifier(c, head) : null);
+      return alternative ? { anyOf: [predicate, alternative] } : predicate;
+    }
     const negatedPredicate = parseNegatedPredicate(c, c => parseFilterExpression(c, true));
     if (negatedPredicate) return negatedPredicate;
     const relation = parseObjectRelationPredicate(c);
@@ -1434,7 +1578,13 @@ function parseFilterQualifier(c: Cursor, head: ObjectFilter): ObjectFilter | nul
     // that "targets only" already carries.
     const targetsOnly = c.attempt((c): ObjectRef | PlayerRef | null => {
       if (c.word("that") === null || c.word("target", "targets") === null || c.word("only") === null) return null;
-      const single = c.attempt(c => c.words("a", "single") ? parseFilter(c) : null);
+      const single = c.attempt(c => {
+        if (!c.words("a", "single")) return null;
+        // CR 109.1, 110.1, 115.9c: one distinct target in either domain.
+        const permanentOrPlayer = c.attempt(c => c.words("permanent", "or", "player") && (c.done() || c.isPunct("."))
+          ? { cls: "permanent" as const, orPlayer: true } : null);
+        return permanentOrPlayer ?? parseFilter(c);
+      });
       if (single) return { ref: "filter", filter: single, count: { amount: "fixed", value: 1 } };
       return c.attempt(parsePlayerRef) ?? parseObjectRef(c);
     });
@@ -1452,6 +1602,9 @@ function parseFilterQualifier(c: Cursor, head: ObjectFilter): ObjectFilter | nul
       });
       return some ?? c.attempt(parsePlayerRef) ?? parseObjectRef(c);
     });
+    // "that targets you or a creature you control": either target suffices.
+    const alternative = targets && "player" in targets ? c.attempt(c => c.word("or") !== null ? parseObjectRef(c) : null) : null;
+    if (targets && alternative) return { anyOf: [{ targets }, { targets: alternative }] };
     if (targets) return { targets };
     const cast = c.attempt(c => {
       const by = parsePlayerRef(c);
@@ -1465,13 +1618,13 @@ function parseFilterQualifier(c: Cursor, head: ObjectFilter): ObjectFilter | nul
       const name = c.peek();
       if (name?.kind !== "card-name") return null;
       c.pos++;
-      return { notName: { name: "literal", value: name.value } };
+      return { notName: c.mark({ name: "literal", value: name.value }, c.pos - 1) };
     }
     if (c.word("named") !== null) {
       const name = c.peek();
       if (name?.kind !== "card-name") return null;
       c.pos++;
-      return { name: { name: "literal", value: name.value } };
+      return { name: c.mark({ name: "literal", value: name.value }, c.pos - 1) };
     }
     // Control (CR 108.4) and ownership (108.3) are independent; "but" joins
     // the two requirements on the same object.
@@ -1535,9 +1688,13 @@ function parseFilterQualifier(c: Cursor, head: ObjectFilter): ObjectFilter | nul
     if (c.words("from", "outside", "the", "game")) return { outsideGame: true };
     let preposition: string | null = null;
     const zone = c.attempt(c => {
+      // "creature cards total in all graveyards": "total" restates that the
+      // pooled zones are counted together (CR 404.1).
+      const total = c.word("total") !== null;
       preposition = c.word("in", "from");
-      if (preposition === null) return null;
-      return parseZoneRef(c);
+      if (preposition === null || (total && preposition !== "in")) return null;
+      const zone = parseZoneRef(c);
+      return !total || zone?.owner === "all-players" || zone?.owner === "all-opponents" ? zone : null;
     });
     if (zone) {
       // "from your hand or graveyard": the candidate is in either of that
@@ -1580,7 +1737,7 @@ function parseFilterQualifier(c: Cursor, head: ObjectFilter): ObjectFilter | nul
     // "in the pile of their choice" / "from the chosen pile" (CR 700.3b).
     const inPile = c.attempt(c => c.word("in", "from") !== null ? parsePileRef(c, parsePossessivePlayer) : null);
     if (inPile) return { fromAmong: inPile };
-    if (c.words("on", "the", "battlefield")) return { zone: { zone: "battlefield" } };
+    if (c.words("on", "the", "battlefield")) return { zone: c.mark({ zone: "battlefield" }, c.pos - 2) };
     if (c.words("that", "aren't", "on", "the", "battlefield") || c.words("that", "isn't", "on", "the", "battlefield"))
       return { outsideZone: { zone: "battlefield" } };
     // "with power or toughness 4 or greater": either value satisfies the
@@ -1618,16 +1775,35 @@ function parseFilterQualifier(c: Cursor, head: ObjectFilter): ObjectFilter | nul
       const value = property.comparison.value as Extract<Amount, { amount: "attribute-extremum" }>;
       return { properties: [property], allOf: [structuredClone(value.among)] };
     }
-    if (property) return { properties: [property] };
+    if (property) {
+      // CR 202.3: an explicit disjunction of two mana values is a set of
+      // values, not an interval. The remaining qualifier applies to both.
+      const alternative = property.property === "mana-value" && property.comparison.op === "eq" &&
+        property.comparison.value.amount === "fixed" ? c.attempt(c => {
+          if (c.word("or") === null) return null;
+          return c.number();
+        }) : null;
+      if (alternative !== null) return { allOf: [{ anyOf: [
+        { properties: [property] },
+        { properties: [{ property: "mana-value", comparison: { op: "eq", value: { amount: "fixed", value: alternative } } }] },
+      ] }] };
+      return { properties: [property] };
+    }
     // "cards exiled this way that weren't cast" leaves "this way" to the
     // preceding participle; the cast meant is the same one.
     if (c.words("not", "cast", "this", "way") || c.words("that", "weren't", "cast", "this", "way")
       || c.words("that", "wasn't", "cast", "this", "way") || c.words("that", "weren't", "cast")) return { notCastThisWay: true };
+    // CR 305.6: a "basic land type" is one of these subtypes, regardless
+    // of whether the land has the basic supertype.
+    if (head.cls === "card" && head.types?.length === 1 && head.types[0] === "land" &&
+        c.words("with", "a", "basic", "land", "type")) return {
+      anyOf: ["Plains", "Island", "Swamp", "Mountain", "Forest"].map(type => ({ subtypes: [type] })),
+    };
     const zoneChange = parseZoneChangeRelation(c, parseZoneRef);
     if (zoneChange) return { relation: zoneChange };
     const eventRelation = parseObjectRelation(c) ?? parseDevouredRelation(c, parseObjectRef) ?? parseCountersPutRelation(c, parseCounterSpec);
     if (eventRelation) return { relation: eventRelation };
-    return parseCounterConstraint(c) ?? parseAbilityConstraint(c, head.cls === "spell");
+    return parseCounterConstraint(c) ?? parseAbilityConstraint(c);
   });
 }
 
@@ -1674,10 +1850,12 @@ function parseCounterConstraint(c: Cursor, predicate = false): ObjectFilter | nu
  * Under negation, "without flying or reach" requires both to be absent.
  * CR 702.1: a keyword can stand for one or more abilities.
  * https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt */
-function parseAbilityConstraint(c: Cursor, spellHead = false): ObjectFilter | null {
+function parseAbilityConstraint(c: Cursor): ObjectFilter | null {
   return c.attempt(c => {
     // "a spell that has convoke" states the same test as "with convoke".
-    const mode = c.word("with", "without") ?? (spellHead && c.words("that", "has") ? "with" : null);
+    // So does "each of those cards that has suspend" (any head, singular
+    // or plural agreement).
+    const mode = c.word("with", "without") ?? (c.words("that", "has") || c.words("that", "have") ? "with" : null);
     if (!mode) return null;
     if (mode === "with" && c.words("no", "abilities")) return { hasAbilities: false };
     // "with a morph ability" / "with morph abilities" name the keyword ability.
@@ -1723,13 +1901,17 @@ const poolMembers = new WeakSet<PropertyConstraint>();
  * compared set unambiguously. */
 function parseTiedExtremum(c: Cursor, head: ObjectFilter): ObjectFilter | null {
   return c.attempt((c): ObjectFilter | null => {
-    if (Object.keys(head).length !== 1 || head.types?.length !== 1 || head.types[0] !== "creature") return null;
+    if (Object.keys(head).length !== 1 || head.types?.length !== 1) return null;
+    const [type] = head.types;
     if (!c.words("with", "the")) return null;
     const adjective = c.word("greatest", "least");
-    const attribute = adjective && c.word("power", "toughness");
-    if (!adjective || (attribute !== "power" && attribute !== "toughness")) return null;
-    if (!c.words("or", "tied", "for", "the", adjective, attribute)) return null;
-    const value: Amount = { amount: "attribute-extremum", extremum: adjective === "greatest" ? "maximum" : "minimum", attribute, among: { types: ["creature"] } };
+    // CR 202.3: mana value is defined for every card and permanent; power
+    // and toughness only compare creatures (CR 208.1).
+    const attribute = adjective && (c.words("mana", "value") ? "mana-value" : type === "creature" ? c.word("power", "toughness") : null);
+    if (!adjective || (attribute !== "power" && attribute !== "toughness" && attribute !== "mana-value")) return null;
+    if (attribute === "mana-value" && !["artifact", "creature", "enchantment", "planeswalker"].includes(type)) return null;
+    if (!c.words("or", "tied", "for", "the", adjective, ...(attribute === "mana-value" ? ["mana", "value"] : [attribute]))) return null;
+    const value: Amount = { amount: "attribute-extremum", extremum: adjective === "greatest" ? "maximum" : "minimum", attribute, among: { types: [type] } };
     return { properties: [{ property: attribute, comparison: { op: "eq", value } }] };
   });
 }
@@ -1787,7 +1969,43 @@ export function isPluralPlayerRef(ref: PlayerRef): boolean {
   if (ref.player === "group") return true;
   if ((ref.player === "target-player" || ref.player === "target-opponent") && ref.count) return true;
   return ref.player === "filtered" ? isPluralPlayerRef(ref.base)
-    : ref.player === "each-player" || ref.player === "each-opponent" || ref.player === "those-players";
+    : ref.player === "each-player" || ref.player === "each-opponent" || ref.player === "each-opponent-of" || ref.player === "those-players";
+}
+
+/** "whose controller was dealt combat damage by this creature this turn":
+ * the candidate object's controller is the recipient of that damage
+ * history (CR 108.4, 120.3). Only the passive recipient reading is a
+ * description of the controller; other relatives stay unsupported. */
+function parseWhoseControllerQualifier(c: Cursor): PlayerFilter | null {
+  return c.attempt((c): PlayerFilter | null => {
+    if (!c.words("whose", "controller")) return null;
+    if (c.word("was") === null && !c.words("has", "been")) return null;
+    const damageHistory = parseDamageHistoryPredicate(c, { parseRelationObject, parsePlayerRef });
+    return damageHistory?.role === "recipient" ? { damageHistory } : null;
+  });
+}
+
+/** "who chose war" after a player noun: the named option that player picked. */
+function parseChoseOption(c: Cursor): PlayerFilter | null {
+  return c.attempt((c): PlayerFilter | null => {
+    const start = c.pos;
+    if (!c.words("who", "chose")) return null;
+    const token = c.peek();
+    // A determiner or quantity starts a chosen object or number, not an option word.
+    if (token?.kind !== "word" || token.possessive || !/^[a-z]+$/.test(token.raw)
+      || ["a", "an", "the", "that", "this", "those", "one", "any", "each", "no", "not", "to", "it", "them"].includes(token.value)) return null;
+    c.pos++;
+    return { choseOption: c.mark({ option: token.value }, start) };
+  });
+}
+
+/** "Creatures controlled by players who chose war": each creature's own
+ * controller is one of the players the description admits. */
+function parseControlledByChoosers(c: Cursor): PlayerFilter | null {
+  return c.attempt((c): PlayerFilter | null => {
+    if (!c.words("controlled", "by", "players")) return null;
+    return parseChoseOption(c);
+  });
 }
 
 /** Each candidate supplies the hand/life/control subject, and is the actor
@@ -1821,11 +2039,31 @@ function parsePlayerQualifier(c: Cursor, base?: PlayerRef): PlayerFilter | null 
     if (searched) return searched;
     const votedFor = parseVotedForQualifier(c, { parsePlayerRef });
     if (votedFor) return votedFor;
+    // "Who cast a spell this turn" / "who attacked with a creature this
+    // turn": at least one such completed action in the period.
+    const castHistory = c.attempt((c): PlayerFilter | null => {
+      const start = c.pos;
+      if (c.words("who", "cast", "a") || c.words("who", "cast", "an")) {
+        const what = parseFilter(c);
+        return what?.cls === "spell" && c.words("this", "turn")
+          ? { castHistory: c.mark({ what, during: "this-turn" as const }, start) } : null;
+      }
+      if (!c.words("who", "attacked", "with", "a")) return null;
+      const attackers = parseFilter(c);
+      return attackers && Object.keys(attackers).length === 1 && attackers.types?.length === 1 && attackers.types[0] === "creature"
+        && c.words("this", "turn") ? { attackHistory: c.mark({ with: attackers, during: "this-turn" as const }, start) } : null;
+    });
+    if (castHistory) return castHistory;
+    const chose = parseChoseOption(c);
+    if (chose) return chose;
     // CR 119.3: "who lost life this turn" is any life-loss event that turn.
     const lifeChange = c.attempt(c => {
       if (c.word("who") === null) return null;
       const change = c.word("gained", "lost");
-      return change && c.words("life", "this", "turn") ? { lifeChange: { change: change as "gained" | "lost", during: "this-turn" as const } } : null;
+      // "who lost 3 or more life this turn": the turn's total against a bound.
+      const comparison = change && !c.isWord("life") ? parseComparison(c) : null;
+      if (!change || (comparison === null && !c.isWord("life")) || !c.words("life", "this", "turn")) return null;
+      return { lifeChange: { change: change as "gained" | "lost", during: "this-turn" as const, ...(comparison ? { comparison } : {}) } };
     });
     if (lifeChange) return lifeChange;
     // "who doesn't control an Elf" is "who controls no Elves".
@@ -1851,6 +2089,13 @@ function parsePlayerQualifier(c: Cursor, base?: PlayerRef): PlayerFilter | null 
       return filter && comparison ? { controls: { filter, comparison } } : null;
     });
     if (controls) return controls;
+    // "whose life total is less than half their starting life total" (CR 119.1).
+    const lifeTotal = c.attempt(c => {
+      if (!c.words("whose", "life", "total", "is")) return null;
+      const comparison = parseComparison(c);
+      return comparison && { lifeTotal: comparison };
+    });
+    if (lifeTotal) return lifeTotal;
     if (c.word("with") === null && !(c.word("who") !== null && c.word("has", "have") !== null)) return null;
     const comparison: Comparison | null = c.word("no") !== null
       ? { op: "eq", value: { amount: "fixed", value: 0 } } : parseComparison(c);
@@ -1909,6 +2154,16 @@ function parsePlayerBase(c: Cursor): PlayerRef | null {
     // "each of your opponents" / "one of your opponents": the same players as
     // "each opponent" / "an opponent" (CR 102.2-3).
     if (c.words("each", "of", "your", "opponents")) return { player: "each-opponent" };
+    if (c.attempt(c => c.words("each", "of", "that") && c.possessive("player") !== null
+      && c.word("opponents") !== null ? true : null))
+      return { player: "each-opponent-of", of: { player: "that-player" } };
+    // "each of its controller's opponents" (Bounty Board).
+    const opponentsOf = c.attempt((c): PlayerRef | null => {
+      if (!c.words("each", "of")) return null;
+      const of = parsePossessivePlayer(c);
+      return of && of.player === "controller" && c.word("opponents") !== null ? { player: "each-opponent-of", of } : null;
+    });
+    if (opponentsOf) return opponentsOf;
     if (c.words("one", "of", "your", "opponents")) return { player: "an-opponent" };
     if (c.words("target", "player")) return { player: "target-player", ...randomTarget(c), ...targetSelectionProvenance(target) };
     if (c.words("target", "opponent")) return { player: "target-opponent", ...randomTarget(c), ...targetSelectionProvenance(target) };
@@ -1932,6 +2187,8 @@ function parsePlayerBase(c: Cursor): PlayerRef | null {
     const definite = parseDefiniteMostPlayer(c, { parseFilter });
     if (definite) return definite;
     if (c.words("those", "players")) return { player: "those-players" };
+    if (c.words("the", "player", "who", "has", "the", "initiative"))
+      return { player: "the-initiative-holder" };
     if (c.words("the", "player")) {
       // Definite descriptions such as "the player with the most life" are
       // not this bare contextual reference and must retain their qualifier.
@@ -1949,7 +2206,7 @@ function parsePlayerBase(c: Cursor): PlayerRef | null {
     // "Enchant opponent" (a separate line) already restricts what the Aura can
     // enchant, so "enchanted opponent" is the same player as "enchanted player".
     if (c.words("enchanted", "player") || c.words("enchanted", "opponent")) return { player: "enchanted-player" };
-    if (c.word("you") !== null) return { player: "you" };
+    if (c.word("you") !== null) return c.mark({ player: "you" }, c.pos - 1);
     const relational = parseRelationalPlayer(c, parseObjectRef);
     if (relational) return relational;
     const of = parsePossessiveObject(c);
@@ -1993,16 +2250,18 @@ export function parseObjectRef(c: Cursor): ObjectRef | null {
   return parseObjectRefInternal(c, false);
 }
 
-function parseSelectionFilter(c: Cursor, enabled: boolean): { filter: ObjectFilter; groupConstraints?: GroupConstraint[] } | null {
+function parseSelectionFilter(c: Cursor, enabled: boolean, singleTarget = false): { filter: ObjectFilter; groupConstraints?: GroupConstraint[] } | null {
   return c.attempt(c => {
-    const filter = parseFilter(c);
+    const filter = parseFilter(c) ?? (singleTarget ? parseOpponentPermanentTargetFilter(c) : null);
     if (!filter) return null;
     if (!enabled) return { filter };
     const groupConstraints: GroupConstraint[] = [];
     // "controlled by the same opponent": each is controlled by an opponent,
     // and one player controls them all.
+    const controlAt = c.pos;
     if (!filter.control && !filter.controlledBy && c.words("controlled", "by", "the", "same", "opponent")) {
       filter.control = "opponent";
+      c.fold(filter, controlAt);
       groupConstraints.push({ constraint: "same-controller" });
     }
     for (;;) {
@@ -2014,6 +2273,7 @@ function parseSelectionFilter(c: Cursor, enabled: boolean): { filter: ObjectFilt
       // After a collective constraint, later qualifiers still restrict each
       // candidate, e.g. "different names that each have mana value X or less".
       if (!groupConstraints.length) break;
+      const qualifierAt = c.pos;
       const qualifier = c.attempt((c): ObjectFilter | null => {
         const conjunction = c.word("and") !== null;
         const each = c.attempt(c => {
@@ -2034,8 +2294,28 @@ function parseSelectionFilter(c: Cursor, enabled: boolean): { filter: ObjectFilt
       if ((qualifier.otherThan && filter.other) || keys.some(key => filter[key] !== undefined))
         (filter.allOf ??= []).push(qualifier);
       else Object.assign(filter, qualifier);
+      c.fold(filter, qualifierAt);
     }
     return { filter, ...(groupConstraints.length ? { groupConstraints } : {}) };
+  });
+}
+
+/** One target from a series of permanent kinds, with the opponent controller
+ * shared by the whole series. The immediate optional search by "that player"
+ * refers to the chosen target's controller, whichever kind it is (CR 109.5,
+ * 115.1c, 608.2c). "Nonbasic" still qualifies only the land alternative. */
+function parseOpponentPermanentTargetFilter(c: Cursor): ObjectFilter | null {
+  return c.attempt(c => {
+    const first = c.word("artifact", "enchantment");
+    if (!first || !c.punct(",")) return null;
+    const second = c.word(first === "artifact" ? "enchantment" : "artifact");
+    if (!second || !c.punct(",") || !c.words("or", "nonbasic", "land", "an", "opponent", "controls")) return null;
+    const end = c.pos;
+    if (!c.punct(".") || !c.words("that", "player", "may", "search", "their", "library")) return null;
+    c.pos = end;
+    return { control: "opponent", anyOf: [
+      { types: [first] }, { types: [second] }, { types: ["land"], nonSupertypes: ["basic"] },
+    ] };
   });
 }
 
@@ -2135,8 +2415,13 @@ function parseObjectRefInternal(c: Cursor, groups: boolean): ObjectRef | null {
       if (c.word("the") === null) return null;
       const position = c.word("top", "bottom");
       if (!position) return null;
-      const count = parseAmount(c) ?? { amount: "fixed", value: 1 };
-      if (c.word("card", "cards") === null || c.word("of") === null) return null;
+      const stated = parseAmount(c);
+      const noun = c.word("card", "cards");
+      if (noun === null) return null;
+      // A bare plural "cards" prints no count; that node stays unlocated.
+      const count = stated ?? (noun === "card" ? c.mark({ amount: "fixed", value: 1 }, c.pos - 1)
+        : { amount: "fixed" as const, value: 1 });
+      if (c.word("of") === null) return null;
       const of = parseZoneRef(c);
       if (of?.zone !== "library" || of.position) return null;
       return { ref: "library-cards", position: position as "top" | "bottom", count, of };
@@ -2173,6 +2458,7 @@ function parseObjectRefInternal(c: Cursor, groups: boolean): ObjectRef | null {
     if (anyTarget) return anyTarget;
 
     const chosenTargets = c.attempt((c): ObjectRef | null => {
+      const countAt = c.pos;
       const count: Amount | null = c.words("any", "number", "of")
         ? { amount: "chosen", minimum: 0 }
         : c.words("one", "or", "two")
@@ -2180,14 +2466,19 @@ function parseObjectRefInternal(c: Cursor, groups: boolean): ObjectRef | null {
           : (groups || isTargetWord(c.peek(3)) || isTargetWord(c.peek(4)) && c.peek(3)?.kind === "word" && (c.peek(3) as { value: string }).value === "other") && c.words("one", "or", "more")
             ? { amount: "chosen", minimum: 1 } : null;
       if (!count) return null;
+      c.mark(count, countAt);
       const pluralTarget = c.peek();
       if (c.word("targets") !== null) return { ref: "any-target", count, ...targetSelectionProvenance(pluralTarget) };
+      const otherAt = c.pos;
       const other = c.word("other") !== null;
       const targetToken = c.peek();
       const target = c.word("target") !== null;
       const selected = parseSelectionFilter(c, groups);
       if (!selected) return null;
-      if (other) selected.filter.other = true;
+      if (other) {
+        selected.filter.other = true;
+        c.fold(selected.filter, otherAt, otherAt + 1);
+      }
       return target ? { ref: "target", ...selected, count, ...targetSelectionProvenance(targetToken) } : { ref: "filter", ...selected, count };
     });
     if (chosenTargets) return chosenTargets;
@@ -2217,6 +2508,11 @@ function parseObjectRefInternal(c: Cursor, groups: boolean): ObjectRef | null {
       return { ref: "that", filter, ...(word === "those" ? { plural: true } : {}) };
     });
     if (thatRef) return thatRef;
+    // "the creature that died": the creature whose death triggered the
+    // ability, as "that creature" (CR 603.10a looks back in time for it).
+    const theDied = c.attempt((c): ObjectRef | null =>
+      c.words("the", "creature", "that", "died") ? { ref: "that", filter: { types: ["creature"] } } : null);
+    if (theDied) return theDied;
     // "Whenever enchanted creature deals damage to a creature, destroy the
     // other creature": one definite participant of the event, contrasted with
     // another one; "other" stays the unresolved lexical contrast.
@@ -2231,18 +2527,26 @@ function parseObjectRefInternal(c: Cursor, groups: boolean): ObjectRef | null {
     if (theOther) return theOther;
 
     const targetRef = c.attempt((c): ObjectRef | null => {
+      const anotherAt = c.pos;
       const another = c.word("another") !== null;
       const upTo = c.words("up", "to");
       // "Up to that many target ...": the count is the symbolic anaphoric amount
       // (a repeated payment's count, the previous instruction's number).
       const thatMany = upTo ? c.attempt((c): Amount | null => c.words("that", "many") ? { amount: "that-much" } : null) : null;
-      const count: Amount = thatMany ?? c.attempt(parseCount) ?? { amount: "fixed", value: 1 };
+      const stated = thatMany ?? c.attempt(parseCount);
+      const count: Amount = stated ?? { amount: "fixed", value: 1 };
+      const otherAt = c.pos;
       const other = c.word("other") !== null;
       const token = c.peek();
       if (c.word("target") === null) return null;
-      const selected = parseSelectionFilter(c, groups);
+      const singleTarget = !another && !other && !upTo && count.amount === "fixed" && count.value === 1;
+      const selected = parseSelectionFilter(c, groups, singleTarget);
       if (!selected || !validSelectionCount(count)) return null;
-      if (another || other) selected.filter.other = true;
+      if (another || other) {
+        selected.filter.other = true;
+        const exclusionAt = another ? anotherAt : otherAt;
+        c.fold(selected.filter, exclusionAt, exclusionAt + 1);
+      }
       if (another && (upTo || count.amount !== "fixed" || count.value !== 1)) return null;
       // "up to four target cards from a player's graveyard": one player's
       // graveyard holds every target, as "from a single graveyard" says.
@@ -2252,6 +2556,7 @@ function parseObjectRefInternal(c: Cursor, groups: boolean): ObjectRef | null {
         && (upTo || count.amount !== "fixed" || count.value !== 1)) selected.filter.zone = { ...zone, owner: "any-single" };
       const chosenBy = !selected.groupConstraints ? parseTargetChooser(c) : null;
       if (chosenBy) selected.filter = parseResumedFilterQualifiers(c, selected.filter);
+      if (!stated) c.implicit(count, "implied-singular-target");
       return { ref: "target", ...selected, count, ...(upTo ? { upTo: true } : {}), ...(chosenBy ? { chosenBy } : {}), ...targetSelectionProvenance(token) };
     });
     if (targetRef) return targetRef;
@@ -2312,11 +2617,16 @@ function parseObjectRefInternal(c: Cursor, groups: boolean): ObjectRef | null {
     const countedRef = c.attempt((c): ObjectRef | null => {
       const upTo = c.words("up", "to");
       const another = c.word("another") !== null;
-      const count: Amount | null = another ? { amount: "fixed", value: 1 } : parseAmount(c);
+      const count: Amount | null = another ? c.mark({ amount: "fixed", value: 1 }, c.pos - 1) : parseAmount(c);
       if (!count) return null;
       const selected = parseSelectionFilter(c, groups);
       if (!selected || !validSelectionCount(count)) return null;
-      if (another) selected.filter.other = true;
+      if (another) {
+        selected.filter.other = true;
+        // The same "another" token is already the recorded count. The
+        // filter keeps its noun phrase and the containing reference owns both.
+        c.hull(selected.filter);
+      }
       return { ref: "filter", ...selected, count, ...(upTo ? { upTo: true } : {}) };
     });
     if (countedRef) return countedRef;
@@ -2347,7 +2657,7 @@ export function parsePossessivePlayer(c: Cursor): PlayerRef | null {
       return { player: "enchanted-player" };
     if (c.attempt(c => c.word("defending") !== null && c.possessive("player") !== null ? true : null))
       return { player: "defending-player" };
-    if (c.word("your") !== null) return { player: "you" };
+    if (c.word("your") !== null) return c.mark({ player: "you" }, c.pos - 1);
     if (c.word("their") !== null) return { player: "they" };
     const target = c.peek();
     if (c.word("target") !== null) {
@@ -2356,6 +2666,8 @@ export function parsePossessivePlayer(c: Cursor): PlayerRef | null {
       return null;
     }
     if (c.word("that") !== null && c.possessive("player", "opponent") !== null) return { player: "that-player" };
+    // CR 724.1: the monarch is a designation one player holds at a time.
+    if (c.attempt(c => c.word("the") !== null && c.possessive("monarch") !== null ? true : null)) return { player: "the-monarch" };
     if (c.word("the") !== null && c.possessive("player") !== null) return { player: "the-player" };
     if (c.word("an") !== null && c.possessive("opponent") !== null) return { player: "an-opponent" };
     if (c.word("each") !== null) {
@@ -2385,7 +2697,7 @@ const RESULT_EVENTS = {
  * link: tapped is otherwise a status and returned/drawn have no bare
  * definite form ("the tapped creature" is a current-state description). */
 const LINKED_RESULT_EVENTS = {
-  tapped: "tap", returned: "return", countered: "counter", milled: "mill", drawn: "draw", chosen: "choose",
+  tapped: "tap", returned: "return", countered: "counter", milled: "mill", drawn: "draw", chosen: "choose", created: "create", goaded: "goad",
 } as const;
 /** "The milled card(s)" does have a bare definite form: milled is never a
  * status, so it can only name the cards a mill just moved (CR 701.17a). */
@@ -2399,13 +2711,18 @@ function parseObjectRelation(c: Cursor): ObjectRelation | null {
   return c.attempt(c => {
     const who = parsePlayerRef(c);
     const event = c.word("exiled", "sacrificed", "discarded", "revealed", "destroyed") as keyof typeof RESULT_EVENTS | null;
+    if (!event && !who && c.words("put", "onto", "the", "battlefield", "with")) {
+      // CR 607.2a: linked to the ability of the source that put it there.
+      const source = parseObjectRef(c);
+      return source && (source.ref === "this" || source.ref === "self") ? { relation: "linked-entry", source } : null;
+    }
     if (!event && !who && c.words("created", "with")) {
       // CR 607.2c: linked to the token-making ability printed on the source.
       const source = parseObjectRef(c);
       return source && { relation: "linked-creation", source };
     }
     if (!event) {
-      const linked = c.word("tapped", "returned", "countered", "milled", "drawn", "chosen") as keyof typeof LINKED_RESULT_EVENTS | null;
+      const linked = c.word("tapped", "returned", "countered", "milled", "drawn", "chosen", "created", "goaded") as keyof typeof LINKED_RESULT_EVENTS | null;
       if (!linked || !c.words("this", "way")) return null;
       return { relation: "event-result", event: LINKED_RESULT_EVENTS[linked], scope: "this-way", ...(who ? { who } : {}) };
     }
@@ -2540,6 +2857,8 @@ export function parseDuration(c: Cursor): Duration | null {
           ? { duration: "until-next-linked-exile", who: { player: "you" }, source } : null;
       }
       const what = parseObjectRef(c);
+      if ((what?.ref === "self" || what?.ref === "this") && c.words("leaves", "the", "battlefield"))
+        return { duration: "until-leaves-battlefield", what };
       if (!what || (what.ref !== "self" && what.ref !== "this") || !c.words("is", "cast", "from")) return null;
       const from = parseZoneRef(c);
       return from && { duration: "until-cast", what, from };
@@ -2571,7 +2890,7 @@ function isSingleIndefinite(ref: ObjectRef): boolean {
     && !JSON.stringify(ref.filter).includes('"anyOf"');
 }
 
-export function parseCondition(c: Cursor, options?: { purpose?: "unless"; outcomes?: true }): Condition | null {
+export function parseCondition(c: Cursor, options?: Pick<ConditionGrammar, "purpose" | "outcomes" | "declaredAttackers">): Condition | null {
   return parseConditionExpression(c, {
     ...options,
     parseAmount, parseComparison, parseCount, parseCounterSpec, parseFilter, parseObjectRef,
@@ -2624,7 +2943,11 @@ function parseAtomicCondition(c: Cursor): Condition | null {
       return of ? { condition: "count", of, comparison } : null;
     });
     if (counted) return counted;
+    if (c.words("you're", "the", "defending", "player") || c.words("you", "are", "the", "defending", "player"))
+      return { condition: "is-defending-player", who: { player: "you" } };
     if (c.words("you", "do", "so") || c.words("you", "do")) return { condition: "you-do" };
+    // "you may pay {E}. If you pay, ..." restates the optional payment's "if you do".
+    if (c.attempt(c => c.words("you", "pay") && c.isPunct(",") ? true : null)) return { condition: "you-do" };
     const notCast = c.attempt((c): Condition | null => {
       if (!c.words("you", "don't", "cast")) return null;
       const what = parseObjectRef(c);
@@ -2646,6 +2969,8 @@ function parseAtomicCondition(c: Cursor): Condition | null {
       // "As long as any player controls a black permanent": some player does.
       else if (c.words("any", "player")) who = { player: "a-player" };
       else if (c.words("that", "player")) who = { player: "that-player" };
+      // "unless they control a commander": only a player controls objects.
+      else if (c.isWord("they") && c.tokens.slice(c.pos + 1, c.pos + 2).some(next => "value" in next && next.value === "control")) { c.pos++; who = { player: "they" }; }
       else if (c.words("defending", "player")) who = { player: "defending-player" };
       else if (c.words("your", "team")) who = { player: "your-team" };
       // "no opponent controls a white creature": no opponent controls one.
@@ -2687,6 +3012,27 @@ function parseAtomicCondition(c: Cursor): Condition | null {
         return second && isSingleIndefinite(second) ? second : null;
       }) : null;
       if (also) return { condition: "all-of", conditions: [{ condition: "control", who, what }, { condition: "control", who: structuredClone(who), what: also }] };
+      // "you control a God, a Demigod, or a legendary enchantment": a comma
+      // list of indefinites ending in "or" is satisfied by any one of them.
+      const alternatives = !tied && isSingleIndefinite(what) ? c.attempt(c => {
+        const more: ObjectFilter[] = [];
+        for (;;) {
+          if (!c.punct(",")) return null;
+          const last = c.word("or") !== null;
+          if (!c.isWord("a", "an")) return null;
+          const next = parseObjectRef(c);
+          if (!next || next.ref !== "filter") return null;
+          // The object grammar reads the tail "a Demigod, or a legendary
+          // enchantment" as its own two-item list; that closes this one.
+          const tail = !last && Object.keys(next.filter).join() === "anyOf" && next.count.amount === "fixed" && next.count.value === 1;
+          if (tail) { more.push(...next.filter.anyOf!); return more.length >= 2 ? more : null; }
+          if (!isSingleIndefinite(next)) return null;
+          more.push(next.filter);
+          if (last) return more.length >= 2 ? more : null;
+        }
+      }) : null;
+      if (alternatives && what.ref === "filter")
+        return { condition: "control", who, what: { ref: "filter", filter: { anyOf: [what.filter, ...alternatives] }, count: what.count } };
       return { condition: "control", who, what };
     });
     if (control) return control;
@@ -2850,6 +3196,13 @@ function parseAtomicCondition(c: Cursor): Condition | null {
         if (negate && connector === "and") return c.fail("negated status conjunction");
         return { condition: connector === "or" ? "any-of" : "all-of", conditions: parts };
       };
+      if (!time && c.words("being", "declared", "as", "an", "attacker"))
+        return wrap({ condition: "being-declared-attacker", what });
+      // "it was attacking or blocking alone": the trailing "alone" qualifies
+      // both statuses (CR 506.5), one of which held as it last existed.
+      if (status === "attacking" && time && c.words("or", "blocking", "alone"))
+        return wrap({ condition: "any-of", conditions: (["attacking-alone", "blocking-alone"] as const).map(status =>
+          ({ condition: "status" as const, what, status, time })) });
       if (status) {
         const chained = moreStatuses({ condition: "status", what, status, ...(time ? { time } : {}) });
         return chained && wrap(chained);

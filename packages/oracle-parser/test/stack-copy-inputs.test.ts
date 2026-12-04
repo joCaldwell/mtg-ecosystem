@@ -5,7 +5,6 @@ import { lex } from "../src/lexer.ts";
 import { Cursor } from "../src/parser/cursor.ts";
 import { parseOracleText } from "../src/parser/index.ts";
 import { parseStackCopy, prepareStackCopyInput } from "../src/parser/stack-copy.ts";
-import { analyzeCardBindings } from "../src/semantic/bindings.ts";
 
 // Oracle corpus SHA256 5e97d5c4b94e8a080ec4615bbee6cc4528333ed921e47dd1d16990a28870ff60:
 // Melek, Thurid, Lucky Clover, Chandra Hope's Beacon, Rowan Kenrith,
@@ -23,9 +22,6 @@ function parsed(text: string, name = "Fixture"): Extract<ParseCardResult, { ok: 
   const result = parseOracleText(text, name, { includeSourceProvenance: true });
   assert.ok(result.ok, JSON.stringify(result));
   return result;
-}
-function graph(result: ParseCardResult) {
-  return analyzeCardBindings({ identity: "fixture", source: { name: "Fixture", layout: "normal", type_line: "Enchantment" }, faces: [{ sourceFaceIndex: 0, result }] });
 }
 
 describe("proven first-instruction stack-copy inputs", () => {
@@ -50,14 +46,6 @@ describe("proven first-instruction stack-copy inputs", () => {
       trigger: { trigger: "cast", who: you, what: { ref: "enchanted", noun: "card" } },
       effects: [{ steps: [copied] }],
     }]);
-    const binding = graph(parsed("When you cast enchanted card, copy it."));
-    assert.equal(binding.fullyBound, false);
-    // CR 303.4m: "enchanted card" is whatever this Aura is attached to.
-    const enchanted = binding.references.find(ref => "ref" in ref.expression && ref.expression.ref === "enchanted");
-    assert.ok(enchanted && enchanted.binding === "bound" && binding.nodes.some(node => node.id === enchanted.target && node.node === "derived-object"));
-    // With the enchanted card bound, "it" is the spell that cast trigger matched.
-    const copiedSpell = binding.references.find(ref => "ref" in ref.expression && ref.expression.ref === "trigger-event-object");
-    assert.ok(copiedSpell && copiedSpell.binding === "bound" && binding.nodes.some(node => node.id === copiedSpell.target && node.node === "event-result"));
     for (const [printed, what] of [
       ["this card", { ref: "this", noun: "card" }], ["that card", { ref: "that", filter: { cls: "card" } }],
       ["it", { ref: "it" }], ["equipped card", { ref: "equipped", noun: "card" }],
@@ -149,35 +137,11 @@ describe("proven first-instruction stack-copy inputs", () => {
       trigger: { trigger: "cast", who: you, what: { types: ["creature"], cls: "spell" } },
       occurrence: "next", nextOnly: true, duration: { duration: "this-turn" }, targets: "delayed-ability", effects: [{ steps: [copied] }],
     }] }]);
-    const binding = graph(nested);
-    // "It" is the spell the delayed trigger itself matched (CR 603.7), not the enclosing trigger's spell.
-    const copiedSpell = binding.references.find(ref => "ref" in ref.expression && ref.expression.ref === "trigger-event-object");
-    assert.ok(copiedSpell && copiedSpell.binding === "bound" && copiedSpell.target.endsWith("/effects/0/steps/0/trigger#objects"), JSON.stringify(copiedSpell));
     for (const text of [
       "Whenever you cast a spell, copy it. At the beginning of the next end step, copy it.",
       "Whenever you cast a spell, at the beginning of the next end step, copy it.",
       "When you next cast a spell this turn, if you control a creature, copy it.",
       "Whenever you cast a spell, target creature gains \"{T}: Copy it.\" until end of turn.",
     ]) assert.equal(parseOracleText(text).ok, false, text);
-  });
-  it("binds the explicit input to its matching lexical event, while copy-result scopes remain unsupported", () => {
-    const result = parsed("Whenever you cast a spell, copy it.");
-    const binding = graph(result);
-    const input = binding.references.find(ref => "ref" in ref.expression && ref.expression.ref === "trigger-event-object");
-    assert.ok(input && input.binding === "bound", JSON.stringify(binding));
-    const node = binding.nodes.find(node => node.id === input.target);
-    assert.ok(node?.node === "event-result");
-    assert.equal(node.cardinality, "one");
-    assert.equal(node.identity, "same-objects");
-    assert.deepEqual(node.description, { cls: "spell" });
-    const event = binding.nodes.find(candidate => candidate.id === node.event);
-    assert.ok(event?.node === "event" && event.operation === "trigger:cast");
-    assert.equal(binding.fullyBound, false);
-    assert.ok(binding.diagnostics.some(diagnostic => diagnostic.message.includes("Stack-copy results")));
-    const mismatch = structuredClone(result);
-    const ability = mismatch.abilities[0];
-    if (ability.kind !== "triggered") throw new Error("expected trigger");
-    ability.effects[0].steps = [{ ...copied, what: { ref: "trigger-event-object", event: "activate" } }];
-    assert.ok(graph(mismatch).references.some(ref => "ref" in ref.expression && ref.expression.ref === "trigger-event-object" && ref.binding === "unresolved"));
   });
 });

@@ -36,6 +36,11 @@ pub struct SampleRestoreWork {
     snapshot: Box<SampleSnapshot>,
 }
 impl SampledGame {
+    #[cfg(feature = "testkit")]
+    pub fn test_game(&self) -> &Game {
+        &self.game
+    }
+
     pub(super) fn from_origin(
         game: Game,
         capture: SearchCapture,
@@ -59,7 +64,7 @@ impl SampledGame {
         &self,
         viewer: PlayerId,
         token: DecisionToken,
-        response: PlayerResponse,
+        response: Answer,
         budget: Budget,
     ) -> QueryResult {
         self.game
@@ -99,9 +104,9 @@ impl SampledGame {
     }
     pub fn snapshot(&self) -> Result<String, String> {
         canonical(&SampleSnapshot {
-            sample_snapshot_version: 1,
+            sample_snapshot_version: crate::formats::SAMPLE_SNAPSHOT_VERSION,
             origin_kind: SEARCH_RECONSTRUCTION.into(),
-            build_id: BUILD_ID.into(),
+            build_id: build_id().into(),
             capture_id: self.capture.context_id().into(),
             proposal: (*self.proposal).clone(),
             origin_id: self.origin_id.clone(),
@@ -116,6 +121,16 @@ impl SampledGame {
         json: &str,
         budget: Budget,
     ) -> SampleRestoreOutcome {
+        Self::restore_from(capture, json, budget, |proposal| {
+            SampleBuildWork::new(catalog, capture, proposal)
+        })
+    }
+    pub(super) fn restore_from(
+        capture: &SearchCapture,
+        json: &str,
+        budget: Budget,
+        rebuild: impl FnOnce(WorldProposal) -> Result<SampleBuildWork, SearchRejection>,
+    ) -> SampleRestoreOutcome {
         let snapshot = match strict_read::<SampleSnapshot>(json) {
             Ok(s) => s,
             Err(e) => return SampleRestoreOutcome::Rejected(invalid(e)),
@@ -125,20 +140,19 @@ impl SampledGame {
         if let Err(e) = snapshot.proposal.validate_shape() {
             return SampleRestoreOutcome::Rejected(invalid(e));
         }
-        if snapshot.sample_snapshot_version != 1
+        if snapshot.sample_snapshot_version != crate::formats::SAMPLE_SNAPSHOT_VERSION
             || snapshot.origin_kind != SEARCH_RECONSTRUCTION
-            || snapshot.build_id != BUILD_ID
+            || snapshot.build_id != build_id()
             || snapshot.capture_id != capture.context_id()
             || snapshot.origin_id
                 != digest(&(capture.context_id(), &snapshot.proposal)).unwrap_or_default()
         {
             return SampleRestoreOutcome::Rejected(invalid("sample origin envelope"));
         }
-        let work =
-            match SampleBuildWork::start_for_restore(catalog, capture, snapshot.proposal.clone()) {
-                Ok(work) => work,
-                Err(e) => return SampleRestoreOutcome::Rejected(e),
-            };
+        let work = match rebuild(snapshot.proposal.clone()) {
+            Ok(work) => work,
+            Err(e) => return SampleRestoreOutcome::Rejected(e),
+        };
         SampleRestoreWork {
             stage: Some(RestoreStage::Build(work)),
             snapshot: Box::new(snapshot),
@@ -220,12 +234,10 @@ impl SampleRestoreWork {
                         game.state.rules.rule_steps < snapshot.boundary,
                     ))) {
                         Advance::AwaitingDecision(request) => {
-                            if request.player() != input.player
-                                || request.decision_id() != input.decision_id
-                            {
+                            if request.player != input.player || request.id != input.decision_id {
                                 return Err(invalid("sample replay decision identity"));
                             }
-                            game.respond(input.player, input.decision_id, input.response.clone())
+                            game.respond(input.player, input.decision_id, input.answer.clone())
                                 .map_err(invalid)?;
                         }
                         Advance::Suspended { .. } => {}

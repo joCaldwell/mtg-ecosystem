@@ -5,494 +5,566 @@ use super::*;
 // One equip can begin an otherwise empty-stack episode. Four Rancors can
 // each enter the graveyard once per episode; recasting requires an empty stack.
 
-impl Game {
+impl RulesTxn {
     /// Only the inner permanent-completion movement changes; the caller still
     /// owns stack removal, completion history, priority and stabilization.
+    #[inline]
     pub(super) fn finish_spell_aura_entry(
         &mut self,
         source: ObjectId,
         controller: PlayerId,
-        target: ObjectId,
+        target: AttachmentHost,
         stack_id: StackId,
     ) -> Result<(), String> {
-        if self.current(source)?.controller != controller {
-            return Err("Aura completion controller mismatch".into());
-        }
-        self.commit(
-            ProposedEvent::EnterAttached {
-                object: source,
-                target,
-            },
-            BatchCause::SpellCompletion {
-                stack_id,
-                player: controller,
-                source,
-            },
-        )?;
-        Ok(())
+        finish_spell_aura_entry(self, source, controller, target, stack_id)
     }
 
-    pub(super) fn next_attachment_allocation(&self) -> Result<(u64, u64), String> {
-        let timestamp = self.state.rules.next_attachment_timestamp;
-        if timestamp == 0 {
-            return Err("invalid attachment timestamp counter".into());
-        }
-        let next = timestamp
-            .checked_add(1)
-            .ok_or("attachment timestamp resource limit")?;
-        Ok((timestamp, next))
+    /// CR 303.4f–i, 608.3c: either a choice made on entry or the legal
+    /// target of a resolving Aura spell establishes its attachment.
+    #[inline]
+    pub(super) fn validate_aura_entry(
+        &self,
+        object: ObjectId,
+        target: AttachmentHost,
+        controller: PlayerId,
+    ) -> Result<(), String> {
+        validate_aura_entry(self, object, target, controller)
     }
 
-    /// CR 301.5/303.4/701.3: type/domain validity only. Exact incarnation,
-    /// battlefield presence and spell targetability belong to the caller. In
-    /// particular, gaining Hexproof/Shroud never ends an existing attachment.
-    pub(super) fn attachment_target_type_valid(
+    #[inline]
+    pub(super) fn aura_enchants_player(&self, aura: ObjectId) -> Result<bool, String> {
+        aura_enchants_player(self, aura)
+    }
+
+    /// CR 301.5, 303.4c/e, 701.3: whether the attachment `source` may be
+    /// attached to `target`: an Equipment's creature, or what an Aura's
+    /// enchant restriction allows under its current controller. Exact
+    /// incarnation, battlefield presence and spell targetability belong to
+    /// the caller. In particular, gaining Hexproof/Shroud never ends an
+    /// existing attachment.
+    #[inline]
+    pub(crate) fn attachment_legal(
         &self,
         source: ObjectId,
         target: ObjectId,
     ) -> Result<bool, String> {
-        let definition = self.copiable_definition(source)?;
-        let target_characteristics = self.structural_characteristics(target)?;
-        if definition
-            .static_abilities
-            .iter()
-            .any(|ability| ability.effect == StaticEffect::ControlEnchantedPermanent)
+        attachment_legal(self, source, target)
+    }
+
+    /// CR 303.4a/c/e/f, 702.5a: whether `aura`'s enchant restriction allows
+    /// the permanent `candidate`, with `you` the Aura's controller: its
+    /// current one on the battlefield, or the one it enters under. The
+    /// restriction is decided exactly; an undecided one is an engine error.
+    #[inline]
+    pub(in crate::engine) fn enchant_allows(
+        &self,
+        aura: ObjectId,
+        candidate: ObjectId,
+        you: PlayerId,
+    ) -> Result<bool, String> {
+        enchant_allows(self, aura, candidate, you)
+    }
+
+    #[inline]
+    pub(crate) fn validate_attachment_state(&self) -> Result<(), String> {
+        validate_attachment_state(self)
+    }
+
+    // An indexed list is valid only for the current, unchanged rules state.
+    // Both paths preserve object-table order and exact phased-in membership.
+    #[inline]
+    pub(super) fn battlefield_static_sources<'a>(
+        &'a self,
+        sources: Option<&'a [CardId]>,
+    ) -> impl Iterator<Item = &'a Object> + 'a {
+        battlefield_static_sources(self, sources)
+    }
+
+    #[inline]
+    pub(crate) fn current_keywords(&self, object: ObjectId) -> Result<Vec<KeywordAbility>, String> {
+        current_keywords(self, object)
+    }
+
+    /// CR 613.1f, 613.7: printed keywords, then the layer-6 rows
+    /// ([`Self::ability_rows`]) in order. "Can't have" applies last.
+    #[inline]
+    pub(super) fn current_keywords_with_sources(
+        &self,
+        object: ObjectId,
+        sources: Option<&[CardId]>,
+    ) -> Result<Vec<KeywordAbility>, String> {
+        current_keywords_with_sources(self, object, sources)
+    }
+
+    #[inline]
+    pub(crate) fn has_restriction(
+        &self,
+        object: ObjectId,
+        restriction: CreatureRestriction,
+    ) -> Result<bool, String> {
+        has_restriction(self, object, restriction)
+    }
+
+    #[inline]
+    pub(super) fn creature_restrictions(
+        &self,
+        object: ObjectId,
+    ) -> Result<impl Iterator<Item = CreatureRestriction> + '_, String> {
+        creature_restrictions(self, object)
+    }
+
+    #[inline]
+    pub(super) fn creature_restrictions_with_sources<'a>(
+        &'a self,
+        object: ObjectId,
+        sources: Option<&'a [CardId]>,
+    ) -> Result<impl Iterator<Item = CreatureRestriction> + 'a, String> {
+        creature_restrictions_with_sources(self, object, sources)
+    }
+
+    /// A failed layer calculation is an error, never "untargetable".
+    #[inline]
+    pub(crate) fn targetable_by(
+        &self,
+        object: ObjectId,
+        controller: PlayerId,
+    ) -> Result<bool, String> {
+        targetable_by(self, object, controller)
+    }
+
+    /// CR 115.1, 601.2c: each target slot is legal by its own domain, so
+    /// "target player or planeswalker" beside "any target" restricts only
+    /// its own slot.
+    #[inline]
+    pub(super) fn entity_target_legal(
+        &self,
+        target: TargetEntity,
+        entry: &StackInstance,
+        slot: usize,
+    ) -> Result<bool, String> {
+        entity_target_legal(self, target, entry, slot)
+    }
+
+    #[inline]
+    pub(super) fn damage_target_legal<'a>(
+        &self,
+        target: TargetEntity,
+        controller: PlayerId,
+        planeswalker_only: bool,
+        characteristics: impl FnOnce() -> Result<std::borrow::Cow<'a, Characteristics>, String>,
+    ) -> Result<bool, String> {
+        damage_target_legal(self, target, controller, planeswalker_only, characteristics)
+    }
+
+    #[inline]
+    pub(crate) fn attachment_sbas(
+        &self,
+        occurrences: &mut Vec<ProposedEvent>,
+    ) -> Result<(), String> {
+        attachment_sbas(self, occurrences)
+    }
+}
+
+fn finish_spell_aura_entry(
+    txn: &mut RulesTxn,
+    source: ObjectId,
+    controller: PlayerId,
+    target: AttachmentHost,
+    stack_id: StackId,
+) -> Result<(), String> {
+    if txn.current(source)?.controller != controller {
+        return Err("Aura completion controller mismatch".into());
+    }
+    txn.commit_entry_batch(
+        BatchCause::SpellCompletion {
+            stack_id,
+            player: controller,
+            source,
+        },
+        EventGroup::Occurrence {
+            proposed: ProposedEvent::Move {
+                object: source,
+                destination: Zone::Battlefield,
+            },
+        },
+        &[(
+            source,
+            events::EntryOverride {
+                attached_to: Some(target),
+                ..Default::default()
+            },
+        )],
+    )?;
+    Ok(())
+}
+fn validate_aura_entry(
+    txn: &RulesTxn,
+    object: ObjectId,
+    target: AttachmentHost,
+    controller: PlayerId,
+) -> Result<(), String> {
+    let source = txn.current(object)?;
+    let characteristics = txn.structural_characteristics(object)?;
+    let owner = txn.state.rules.cards[&object.card].owner;
+    let chosen = source.zone == Zone::Exile
+        || matches!(source.zone, Zone::Library { owner: p } | Zone::Graveyard { owner: p } | Zone::Hand { owner: p } if p == owner);
+    if !(source.zone == Zone::Stack || chosen)
+        || !characteristics.has_supported_aura_subtypes()
+        || !txn.is_live(source.controller)
+        || !match target {
+            AttachmentHost::Object(target) => {
+                txn.enchant_allows(object, target, controller)?
+                    && txn
+                        .current(target)
+                        .is_ok_and(|o| o.present_on_battlefield() && txn.is_live(o.controller))
+                    && (chosen || txn.targetable_by(target, source.controller)?)
+                    && !txn.protected_from(target, &characteristics)?
+            }
+            AttachmentHost::Player { player } => {
+                txn.aura_enchants_player(object)? && txn.is_live(player)
+            }
+        }
+    {
+        return Err("invalid attached Aura entry".into());
+    }
+    Ok(())
+}
+fn aura_enchants_player(txn: &RulesTxn, aura: ObjectId) -> Result<bool, String> {
+    let definition = txn.copiable_definition(aura)?;
+    Ok(definition.characteristics.has_supported_aura_subtypes()
+        && definition
+            .spell
+            .as_ref()
+            .and_then(|spell| spell.targets.first())
+            .is_some_and(|spec| spec.domain == TargetDomain::AnyPlayer))
+}
+fn attachment_legal(txn: &RulesTxn, source: ObjectId, target: ObjectId) -> Result<bool, String> {
+    let definition = txn.copiable_definition(source)?;
+    // CR 301.5, 301.5c: Equipment attaches only to a creature, and an Equipment
+    // that's also a creature can't equip.
+    if definition.characteristics.subtypes == ["Equipment"] {
+        return Ok(!txn
+            .structural_characteristics(source)?
+            .has_type(CardKind::Creature)
+            && txn
+                .structural_characteristics(target)?
+                .has_type(CardKind::Creature));
+    }
+    if definition.characteristics.has_supported_aura_subtypes() {
+        return txn.enchant_allows(source, target, txn.current(source)?.controller);
+    }
+    Ok(false)
+}
+fn enchant_allows(
+    txn: &RulesTxn,
+    aura: ObjectId,
+    candidate: ObjectId,
+    you: PlayerId,
+) -> Result<bool, String> {
+    let definition = txn.copiable_definition(aura)?;
+    let Some(spec) = definition
+        .spell
+        .as_ref()
+        .and_then(|p| p.targets.first())
+        .filter(|spec| {
+            matches!(
+                spec.domain,
+                TargetDomain::BattlefieldPermanent | TargetDomain::ControlledBattlefieldPermanent
+            )
+        })
+    else {
+        return Ok(false);
+    };
+    if !spec.is_enchant_restriction() {
+        return Err("unadmitted enchant restriction".into());
+    }
+    match txn.permanent_spec_matches(candidate, you, None, None, spec)? {
+        crate::query::Tri::Yes => Ok(true),
+        crate::query::Tri::No => Ok(false),
+        crate::query::Tri::Unknown => Err("undecided enchant restriction".into()),
+    }
+}
+fn validate_attachment_state(txn: &RulesTxn) -> Result<(), String> {
+    let timestamps = txn.state.rules.timestamps;
+    if timestamps.next() == 0 {
+        return Err("snapshot timestamp counter invariant".into());
+    }
+    for o in txn.state.rules.objects.values() {
+        // CR 613.7m: an APNAP position among the game's seats.
+        if usize::from(o.keyword_rank) >= txn.state.rules.players.len() {
+            return Err("snapshot timestamp rank invariant".into());
+        }
+        if o.keyword_timestamp.is_some() != (o.zone == Zone::Battlefield)
+            || o.keyword_timestamp.is_some_and(|t| !timestamps.contains(t))
+            || o.battlefield_entry_timestamp.is_some() != o.battlefield_entry_turn.is_some()
+            || o.battlefield_entry_timestamp
+                .is_some_and(|t| !timestamps.contains(t) || Some(t) > o.keyword_timestamp)
         {
-            // Validate the whole narrow source: a malformed control Aura must
-            // not fall back to the legacy creature-only attachment family.
-            Ok(mtg_contracts::aura_control_domain(definition)
-                .is_some_and(|domain| domain.accepts(&target_characteristics)))
-        } else if mtg_contracts::bestow_alternative(definition).is_some()
-            || definition
+            return Err("snapshot battlefield timestamp invariant".into());
+        }
+        if o.attached_to.is_some() != o.attachment_timestamp.is_some()
+            || o.attachment_timestamp
+                .is_some_and(|t| !timestamps.contains(t) || Some(t) > o.keyword_timestamp)
+        {
+            return Err("snapshot attachment timestamp invariant".into());
+        }
+        let Some(target) = o.attached_to else {
+            continue;
+        };
+        if let AttachmentHost::Player { player } = target {
+            if o.zone != Zone::Battlefield
+                || !txn.is_live(o.controller)
+                || !txn.state.rules.original_seating.contains(&player)
+                || !txn.aura_enchants_player(o.id)?
+            {
+                return Err("snapshot player attachment invariant".into());
+            }
+            continue;
+        }
+        let target = target.object().ok_or("missing attachment object")?;
+        // A departed/moved target can remain recorded until CR 704.5m/n.
+        // Never follow its successor or accept an invented future target.
+        let known_target = txn.state.rules.objects.get(&target.card).map_or_else(
+            || {
+                txn.state
+                    .rules
+                    .cards
+                    .get(&target.card)
+                    .is_some_and(|c| !txn.is_live(c.owner))
+            },
+            |current| {
+                current.id.incarnation > target.incarnation
+                    || (current.id == target && current.zone == Zone::Battlefield)
+            },
+        );
+        // Only a printed Aura or Equipment attaches; one whose type a
+        // layer-4 effect removed waits for CR 704.5p (checked below).
+        if o.zone != Zone::Battlefield
+            || !txn.is_live(o.controller)
+            || o.id == target
+            || !txn
+                .copiable_definition(o.id)?
                 .characteristics
                 .subtypes
                 .iter()
                 .any(|s| s == "Equipment" || s == "Aura")
+            || !known_target
         {
-            Ok(target_characteristics.has_type(CardKind::Creature))
-        } else {
-            Ok(false)
+            return Err("snapshot attachment invariant".into());
         }
     }
-
-    pub(super) fn validate_attachment_state(&self) -> Result<(), String> {
-        let next = self.state.rules.next_attachment_timestamp;
-        if next == 0 {
-            return Err("snapshot attachment counter invariant".into());
+    // Illegal attachments may exist during resolution. A priority request
+    // proves stabilization finished, so every applicable SBA was applied.
+    if matches!(txn.state.rules.frame, Frame::Priority) {
+        let mut pending = Vec::new();
+        txn.attachment_sbas(&mut pending)?;
+        if !pending.is_empty() {
+            return Err("unstabilized attachment at priority".into());
         }
-        let mut timestamps = BTreeSet::new();
-        for o in self.state.rules.objects.values() {
-            if o.attached_to.is_some() != o.attachment_timestamp.is_some()
-                || o.attachment_timestamp
-                    .is_some_and(|t| t == 0 || t >= next || !timestamps.insert(t))
-            {
-                return Err("snapshot attachment timestamp invariant".into());
-            }
-            let Some(target) = o.attached_to else {
-                continue;
-            };
-            // A departed/moved target can remain recorded until CR 704.5m/n.
-            // Never follow its successor or accept an invented future target.
-            let known_target = self.state.rules.objects.get(&target.card).map_or_else(
-                || {
-                    self.state
-                        .rules
-                        .cards
-                        .get(&target.card)
-                        .is_some_and(|c| !self.is_live(c.owner))
-                },
-                |current| {
-                    current.id.incarnation > target.incarnation
-                        || (current.id == target && current.zone == Zone::Battlefield)
-                },
-            );
-            if o.zone != Zone::Battlefield
-                || !self.is_live(o.controller)
-                || o.id == target
-                || !self
-                    .structural_characteristics(o.id)?
-                    .subtypes
-                    .iter()
-                    .any(|s| s == "Equipment" || s == "Aura")
-                || (o.present_on_battlefield()
-                    && mtg_contracts::bestow_alternative(self.definition(o.id.card)?).is_some()
-                    && self.zone(target) != Some(Zone::Battlefield))
-                || !known_target
-                || !self.attachment_target_type_valid(o.id, target)?
-            {
-                return Err("snapshot attachment invariant".into());
-            }
-        }
-        Ok(())
     }
-
-    pub(super) fn target_is_creature(&self, object: ObjectId) -> bool {
-        self.current(object)
-            .is_ok_and(|o| o.present_on_battlefield())
-            && self
-                .structural_characteristics(object)
-                .is_ok_and(|d| d.kind == CardKind::Creature)
+    Ok(())
+}
+fn battlefield_static_sources<'a>(
+    txn: &'a RulesTxn,
+    sources: Option<&'a [CardId]>,
+) -> impl Iterator<Item = &'a Object> + 'a {
+    let objects = &txn.state.rules.objects;
+    sources
+        .into_iter()
+        .flatten()
+        .filter_map(move |card| objects.get(card))
+        .chain(
+            sources
+                .is_none()
+                .then(|| objects.values())
+                .into_iter()
+                .flatten(),
+        )
+        .filter(|object| object.present_on_battlefield())
+}
+fn current_keywords(txn: &RulesTxn, object: ObjectId) -> Result<Vec<KeywordAbility>, String> {
+    txn.current_keywords_with_sources(object, None)
+}
+fn current_keywords_with_sources(
+    txn: &RulesTxn,
+    object: ObjectId,
+    sources: Option<&[CardId]>,
+) -> Result<Vec<KeywordAbility>, String> {
+    use ability_layers::AbilityRow;
+    if txn.current(object).is_ok_and(|o| o.hideaway.is_some()) {
+        return Ok(vec![]);
     }
-    pub(super) fn static_modifications(&self, target: ObjectId) -> Vec<&StaticEffect> {
-        self.timestamped_static_modifications(target)
-            .into_iter()
-            .map(|(effect, _)| effect)
-            .collect()
-    }
-    fn timestamped_static_modifications(
-        &self,
-        target: ObjectId,
-    ) -> Vec<(&StaticEffect, Option<u64>)> {
-        let Ok(permanent) = self.current(target) else {
-            return vec![];
-        };
-        if !permanent.present_on_battlefield() {
-            return vec![];
-        }
-        let creature = self.target_is_creature(target);
-        self.state
-            .rules
-            .objects
-            .values()
-            .filter(|o| o.present_on_battlefield())
-            .flat_map(|o| {
-                self.copiable_definition(o.id)
-                    .into_iter()
-                    .flat_map(move |d| {
-                        d.static_abilities
-                            .iter()
-                            .filter_map(move |a| match &a.effect {
-                                StaticEffect::GrantOtherControlledPermanentsIndestructible
-                                    if a.functioning_zone == FunctioningZone::Battlefield
-                                        && o.id != target
-                                        && o.controller == permanent.controller =>
-                                {
-                                    Some((&a.effect, o.keyword_timestamp))
-                                }
-                                StaticEffect::ModifyCreatures { scope, .. }
-                                    if creature
-                                        && match scope {
-                                            CreatureScope::Source => o.id == target,
-                                            CreatureScope::Controller => {
-                                                o.controller == permanent.controller
-                                            }
-                                            CreatureScope::AttackingController => {
-                                                // CR 508.1k/506.4/611.3a: attacking is
-                                                // incarnation-bound combat membership,
-                                                // independent of tapping or readiness.
-                                                o.controller == permanent.controller
-                                                    && self
-                                                        .state
-                                                        .rules
-                                                        .combat
-                                                        .iter()
-                                                        .any(|attacker| attacker.attacker == target)
-                                            }
-                                            CreatureScope::Equipped | CreatureScope::Enchanted => {
-                                                o.attached_to == Some(target)
-                                            }
-                                        } =>
-                                {
-                                    Some((&a.effect, o.keyword_timestamp))
-                                }
-                                _ => None,
-                            })
-                    })
-            })
-            .collect()
-    }
-    pub(super) fn current_keywords(&self, object: ObjectId) -> Vec<KeywordAbility> {
-        if self.current(object).is_ok_and(|o| o.hideaway.is_some()) {
-            return vec![];
-        }
-        let mut keywords = self
-            .copiable_definition(object)
+    let present = txn
+        .current(object)
+        .is_ok_and(|o| o.zone == Zone::Battlefield);
+    let mut keywords = if present && txn.printed_abilities_lost_with_sources(object, sources)? {
+        vec![]
+    } else {
+        txn.copiable_definition(object)
             .map(|d| d.keywords.clone())
-            .unwrap_or_default();
-        let present = self
-            .current(object)
-            .is_ok_and(|o| o.zone == Zone::Battlefield);
-        let latest_removal = present
-            .then(|| {
-                self.state
-                    .rules
-                    .effects
-                    .iter()
-                    .filter_map(|effect| match &effect.kind {
-                        ResolvedEffectKind::RemoveIndestructibleSet { targets, timestamp }
-                            if targets.contains(&object) =>
-                        {
-                            Some((effect.id, *timestamp))
-                        }
-                        _ => None,
-                    })
-                    .max()
-            })
-            .flatten();
-        if latest_removal.is_some() {
-            keywords.retain(|keyword| *keyword != KeywordAbility::Indestructible);
-        }
-        for (effect, timestamp) in self.timestamped_static_modifications(object) {
-            let grants: &[KeywordAbility] = match effect {
-                StaticEffect::ModifyCreatures {
-                    keywords: grants, ..
-                } => grants,
-                StaticEffect::GrantOtherControlledPermanentsIndestructible => {
-                    &[KeywordAbility::Indestructible]
-                }
-                _ => continue,
-            };
-            for keyword in grants {
-                if *keyword == KeywordAbility::Indestructible
-                    && latest_removal
-                        .is_some_and(|(_, removed_at)| timestamp.unwrap_or(0) <= removed_at)
-                {
-                    continue;
-                }
-                if !keywords.contains(keyword) {
-                    keywords.push(*keyword);
-                }
-            }
-        }
-        // CR 611.2c/613.1f/400.7: union only for the captured incarnation;
-        // source departure does not end an already resolved EOT grant.
-        for effect in &self.state.rules.effects {
-            let grants = match &effect.kind {
-                ResolvedEffectKind::GrantKeywords {
-                    target, keywords, ..
-                } if *target == object && self.scalar_keyword_effect_applies(effect, object) => {
-                    Some(keywords)
-                }
-                ResolvedEffectKind::GrantKeywordsSet {
-                    targets, keywords, ..
-                } if targets.contains(&object)
-                    && self
-                        .current(object)
-                        .is_ok_and(|o| o.present_on_battlefield()) =>
-                {
-                    Some(keywords)
-                }
-                _ => None,
-            };
-            if let Some(grants) = grants {
+            .unwrap_or_default()
+    };
+    if !present {
+        return Ok(keywords);
+    }
+    let (rows, forbidden) = txn.ability_rows(object, sources)?;
+    for row in rows {
+        match row {
+            AbilityRow::Grant(grants) => {
                 for keyword in grants {
-                    if *keyword == KeywordAbility::Indestructible
-                        && latest_removal.is_some_and(|(removed_id, _)| effect.id <= removed_id)
-                    {
-                        continue;
-                    }
                     if !keywords.contains(keyword) {
                         keywords.push(*keyword);
                     }
                 }
             }
+            AbilityRow::Remove(removed) => keywords.retain(|k| !removed.contains(k)),
+            AbilityRow::RemoveAll => keywords.clear(),
+            AbilityRow::GrantAbility(..) => {}
         }
-        keywords
     }
-    pub(super) fn has_restriction(
-        &self,
-        object: ObjectId,
-        restriction: CreatureRestriction,
-    ) -> bool {
-        self.creature_restrictions(object).any(|r| r == restriction)
+    keywords.retain(|k| !forbidden.contains(k));
+    Ok(keywords)
+}
+fn has_restriction(
+    txn: &RulesTxn,
+    object: ObjectId,
+    restriction: CreatureRestriction,
+) -> Result<bool, String> {
+    Ok(txn.creature_restrictions(object)?.any(|r| r == restriction))
+}
+fn creature_restrictions(
+    txn: &RulesTxn,
+    object: ObjectId,
+) -> Result<impl Iterator<Item = CreatureRestriction> + '_, String> {
+    txn.creature_restrictions_with_sources(object, None)
+}
+fn creature_restrictions_with_sources<'a>(
+    txn: &'a RulesTxn,
+    object: ObjectId,
+    sources: Option<&'a [CardId]>,
+) -> Result<impl Iterator<Item = CreatureRestriction> + 'a, String> {
+    use mtg_contracts::kir::CombatRequirement as R;
+    Ok(txn
+        .combat_requirements(object, sources)?
+        .filter_map(|rule| match rule {
+            R::CantAttack => Some(CreatureRestriction::CantAttack),
+            R::CantBlock => Some(CreatureRestriction::CantBlock),
+            R::CantAttackOrBlock => Some(CreatureRestriction::CantAttackOrBlock),
+            R::CantBeBlocked => Some(CreatureRestriction::CantBeBlocked),
+            R::CanBlockOnlyFlying => Some(CreatureRestriction::CanBlockOnlyFlying),
+            R::AttackEachCombat
+            | R::AttackAsThoughNoDefender
+            | R::AssignCombatDamageWithToughness
+            | R::AdditionalBlocks(_)
+            | R::UnlimitedBlocks => None,
+        }))
+}
+fn targetable_by(txn: &RulesTxn, object: ObjectId, controller: PlayerId) -> Result<bool, String> {
+    // CR 702.11b/18a apply only while the ability functions on battlefield.
+    let Ok(o) = txn.current(object) else {
+        return Ok(false);
+    };
+    if o.phased_out.is_some() {
+        return Ok(false);
     }
-
-    pub(super) fn creature_restrictions(
-        &self,
-        object: ObjectId,
-    ) -> impl Iterator<Item = CreatureRestriction> + '_ {
-        self.static_modifications(object)
-            .into_iter()
-            .filter_map(|effect| match effect {
-                StaticEffect::ModifyCreatures { restrictions, .. } => Some(restrictions),
-                _ => None,
-            })
-            .flatten()
-            .copied()
+    if !o.present_on_battlefield() {
+        return Ok(true);
     }
-
-    pub(super) fn targetable_by(&self, object: ObjectId, controller: PlayerId) -> bool {
-        // CR 702.11b/18a apply only while the ability functions on battlefield.
-        if self.current(object).is_ok_and(|o| o.phased_out.is_some()) {
-            return false;
-        }
-        !self.current(object).is_ok_and(|o| {
-            o.present_on_battlefield()
-                && (self.has_keyword(object, KeywordAbility::Shroud)
-                    || (o.controller != controller
-                        && self.has_keyword(object, KeywordAbility::Hexproof)))
+    let keywords = txn.current_keywords(object)?;
+    Ok(!keywords.contains(&KeywordAbility::Shroud)
+        && (o.controller == controller || !keywords.contains(&KeywordAbility::Hexproof)))
+}
+fn entity_target_legal(
+    txn: &RulesTxn,
+    target: TargetEntity,
+    entry: &StackInstance,
+    slot: usize,
+) -> Result<bool, String> {
+    txn.damage_target_legal(
+        target,
+        entry.controller,
+        !txn.program_for(entry).is_ok_and(|program| {
+            program
+                .targets
+                .get(slot)
+                .is_none_or(|spec| spec.domain != TargetDomain::PlayerOrPlaneswalker)
+        }),
+        || txn.targeting_characteristics(entry),
+    )
+}
+fn damage_target_legal<'a>(
+    txn: &RulesTxn,
+    target: TargetEntity,
+    controller: PlayerId,
+    planeswalker_only: bool,
+    characteristics: impl FnOnce() -> Result<std::borrow::Cow<'a, Characteristics>, String>,
+) -> Result<bool, String> {
+    Ok(txn.entity_legal(target)?
+        && match target {
+            TargetEntity::Player { .. } => true,
+            TargetEntity::Object { object } => {
+                (!planeswalker_only || txn.is_battlefield_planeswalker(object))
+                    && txn.targetable_by(object, controller)?
+                    && characteristics()
+                        .and_then(|source| txn.protected_from(object, &source))
+                        .is_ok_and(|protected| !protected)
+            }
         })
-    }
-    pub(super) fn entity_target_legal(&self, target: TargetEntity, entry: &StackInstance) -> bool {
-        let choosing = matches!(self.state.rules.frame, Frame::EntityTargets { .. })
-            && self.top().is_ok_and(|top| top.id == entry.id);
-        let program = if choosing {
-            self.program()
-        } else {
-            self.program_for(entry)
-        };
-        if program.is_ok_and(|p| mtg_contracts::graveyard_shuffle::offered_by(p).is_some()) {
-            return match target {
-                TargetEntity::Player { .. } => self.entity_legal(target),
-                TargetEntity::Object { object } => self.current(object).is_ok_and(|o| {
-                    let Zone::Graveyard { owner } = o.zone else {
-                        return false;
-                    };
-                    entry
-                        .entity_targets
-                        .first()
-                        .is_none_or(|p| *p == TargetEntity::Player { player: owner })
-                        && self.player_graveyard_card(o, owner)
-                }),
-            };
-        }
-        self.entity_legal(target)
-            && match target {
-                TargetEntity::Player { .. } => true,
-                TargetEntity::Object { object } => {
-                    self.targetable_by(object, entry.controller)
-                        && self
-                            .targeting_characteristics(entry)
-                            .is_ok_and(|source| !self.protected_from(object, &source))
-                }
-            }
-    }
-    // CR 701.3d/702.103f: host departure ends bestow in the movement
-    // itself. A phased-out Aura instead checks its host on phase-in (702.103g).
-    pub(super) fn detach_bestowed_from(&mut self, host: ObjectId) -> Result<(), String> {
-        let mut detached = Vec::new();
-        for o in self
-            .state
-            .rules
-            .objects
-            .values()
-            .filter(|o| o.present_on_battlefield() && o.attached_to == Some(host))
-        {
-            if mtg_contracts::bestow_alternative(self.definition(o.id.card)?).is_some() {
-                detached.push(o.id.card);
-            }
-        }
-        for card in detached {
-            let o = self
-                .state
-                .rules
-                .objects
-                .get_mut(&card)
-                .ok_or("missing bestowed permanent")?;
-            o.attached_to = None;
-            o.attachment_timestamp = None;
-        }
-        Ok(())
-    }
-
-    pub(super) fn attachment_sbas(
-        &self,
-        occurrences: &mut Vec<ProposedEvent>,
-    ) -> Result<(), String> {
-        for o in self
-            .state
-            .rules
-            .objects
-            .values()
-            .filter(|o| o.present_on_battlefield())
-        {
-            let source = self.color_layer(o.id)?;
-            let subtypes = &source.subtypes;
-            let legal = match o.attached_to {
-                Some(target) => {
-                    target != o.id
-                        && self
-                            .current(target)
-                            .is_ok_and(|t| t.present_on_battlefield() && self.is_live(t.controller))
-                        && self.attachment_target_type_valid(o.id, target)?
-                        && !self.protected_from(target, &source)
-                }
-                None => false,
-            };
-            if legal {
-                continue;
-            }
-            if o.attached_to.is_some()
-                && mtg_contracts::bestow_alternative(self.definition(o.id.card)?).is_some()
-            {
-                occurrences.push(ProposedEvent::Attach {
-                    object: o.id,
-                    target: None,
-                });
-            } else if subtypes == &["Aura"] {
-                occurrences.push(ProposedEvent::Move {
-                    object: o.id,
-                    destination: Zone::Graveyard {
-                        owner: self.state.rules.cards[&o.id.card].owner,
-                    },
-                });
-            } else if subtypes == &["Equipment"] && o.attached_to.is_some() {
+}
+fn attachment_sbas(txn: &RulesTxn, occurrences: &mut Vec<ProposedEvent>) -> Result<(), String> {
+    for o in txn
+        .state
+        .rules
+        .objects
+        .values()
+        .filter(|o| o.present_on_battlefield())
+    {
+        // CR 704.5m-p: classify by current types; a permanent that is no
+        // longer an Aura or Equipment (CR 205.1a) becomes unattached.
+        let current = txn.structural_characteristics(o.id)?;
+        let attachment = |name: &str| current.subtypes.iter().any(|s| s == name);
+        let (aura, equipment) = (attachment("Aura"), attachment("Equipment"));
+        if !aura && !equipment {
+            if o.attached_to.is_some() {
                 occurrences.push(ProposedEvent::Attach {
                     object: o.id,
                     target: None,
                 });
             }
+            continue;
         }
-        Ok(())
-    }
-    pub(super) fn execute_attachment_instruction(
-        &mut self,
-        frame: Resolving,
-        instruction: Instruction,
-    ) -> Result<(), String> {
-        let block = match instruction {
-            Instruction::AttachEquipment { source_block, .. }
-            | Instruction::ReturnAuraFromGraveyard { source_block } => source_block,
-            _ => return Err("not an attachment instruction".into()),
-        };
-        let cause = BatchCause::Instruction {
-            stack_id: frame.spell.id,
-            player: frame.spell.controller,
-            source: frame.spell.source,
-            cursor: frame.cursor,
-            source_block: block,
-        };
-        match instruction {
-            Instruction::AttachEquipment { target_slot, .. } => {
-                let object = frame.spell.source;
-                let target = frame.spell.targets[target_slot as usize];
-                if frame.legal_targets.get(target_slot as usize) == Some(&true)
-                    && self.object_target_legal(&frame.spell, target)
-                    && self
-                        .current(object)
-                        .is_ok_and(|o| o.present_on_battlefield() && o.attached_to != Some(target))
-                {
-                    self.commit(
-                        ProposedEvent::Attach {
-                            object,
-                            target: Some(target),
-                        },
-                        cause,
-                    )?;
-                }
+        let printed = &txn.copiable_definition(o.id)?.characteristics;
+        let subtypes = &printed.subtypes;
+        let legal = match o.attached_to {
+            Some(AttachmentHost::Player { player }) => {
+                aura && txn.aura_enchants_player(o.id)? && txn.is_live(player)
             }
-            Instruction::ReturnAuraFromGraveyard { .. } => {
-                // CR 400.7d: the trigger finds the new graveyard incarnation,
-                // but cannot find a later incarnation after another zone move.
-                let source = frame.spell.source;
-                let incarnation = source
-                    .incarnation
-                    .checked_add(1)
-                    .ok_or("Aura incarnation overflow")?;
-                let object = ObjectId {
-                    card: source.card,
-                    incarnation,
-                };
-                let owner = self.state.rules.cards[&source.card].owner;
-                if self
-                    .current(object)
-                    .is_ok_and(|o| o.zone == (Zone::Graveyard { owner }))
-                {
-                    self.move_object_for(object, Zone::Hand { owner }, cause)?;
-                }
+            Some(AttachmentHost::Object(target)) => {
+                target != o.id
+                    && txn
+                        .current(target)
+                        .is_ok_and(|t| t.present_on_battlefield() && txn.is_live(t.controller))
+                    && txn.attachment_legal(o.id, target)?
+                    && !txn.protected_from(target, txn.color_layer(o.id)?.as_ref())?
             }
-            _ => return Err("not an attachment instruction".into()),
+            None => false,
+        };
+        if legal {
+            continue;
         }
-        self.finish_instruction(frame, InstructionOutcome::Effect { actual: None })
+        if printed.has_supported_aura_subtypes() && aura {
+            occurrences.push(ProposedEvent::Move {
+                object: o.id,
+                destination: Zone::Graveyard {
+                    owner: txn.state.rules.cards[&o.id.card].owner,
+                },
+            });
+        } else if subtypes == &["Equipment"] && equipment && o.attached_to.is_some() {
+            occurrences.push(ProposedEvent::Attach {
+                object: o.id,
+                target: None,
+            });
+        }
     }
+    Ok(())
 }

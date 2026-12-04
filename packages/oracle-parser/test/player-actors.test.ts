@@ -6,7 +6,6 @@ import { Cursor } from "../src/parser/cursor.ts";
 import { parseOracleText } from "../src/parser/index.ts";
 import { parsePlayerGroupActor } from "../src/parser/player-actors.ts";
 import { parsePlayerRef, parsePossessivePlayer, parseZoneRef } from "../src/parser/refs.ts";
-import { analyzeCardBindings } from "../src/semantic/bindings.ts";
 
 const n = (value: number) => ({ amount: "fixed", value } as const);
 const you = { player: "you" } as const;
@@ -131,17 +130,5 @@ describe("definite contextual player references", () => {
     assert.deepEqual(parsePlayerRef(new Cursor(lex("the player who controls the most creatures"))), { player: "definite", filter: { controls: {
       filter: { types: ["creature"] }, comparison: { op: "eq", value: { amount: "per-player-extremum", extremum: "maximum",
         among: { player: "each-player" }, count: { count: "controlled", of: { types: ["creature"] } } } } } } });
-  });
-  it("diagnoses group result scope and definite-player identity instead of inventing antecedents", () => {
-    for (const text of ["You and target opponent each create a 1/1 white Soldier creature token. Sacrifice it.", "Target player draws a card. The player draws a card.", "The player draws a card."]) {
-      const name = "Player binding fixture";
-      const result = parseOracleText(text, name, { includeSourceProvenance: true });
-      assert.ok(result.ok, JSON.stringify(result.lines));
-      const graph = analyzeCardBindings({ identity: "player-fixture", source: { name, layout: "normal", type_line: "Sorcery" }, faces: [{ sourceFaceIndex: 0, result }] });
-      assert.equal(graph.fullyBound, false, text);
-      assert.ok(graph.diagnostics.some(d => /Grouped|definite player/.test(d.message)), JSON.stringify(graph.diagnostics));
-      const it = graph.references.find(r => r.expression && "ref" in r.expression && r.expression.ref === "it");
-      if (it) assert.equal(it.binding, "unresolved");
-    }
   });
 });

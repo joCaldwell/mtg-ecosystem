@@ -7,14 +7,14 @@
 use super::*;
 use std::io::{BufWriter, Write};
 
-const HASH_BUFFER_BYTES: usize = 64 * 1024;
-#[cfg(test)]
-type ObjectBytes = BTreeMap<String, (visibility::VisibleObject, Vec<u8>)>;
+pub const HASH_BUFFER_BYTES: usize = 64 * 1024;
+#[cfg(feature = "testkit")]
+pub type ObjectBytes = BTreeMap<String, (VisibleObject, Vec<u8>)>;
 
 fn json<W: Write, T: Serialize>(writer: &mut W, value: &T) -> Result<(), String> {
     serde_json::to_writer(writer, value).map_err(|e| e.to_string())
 }
-fn raw<W: Write>(writer: &mut W, bytes: &[u8]) -> Result<(), String> {
+pub fn raw<W: Write>(writer: &mut W, bytes: &[u8]) -> Result<(), String> {
     writer.write_all(bytes).map_err(|e| e.to_string())
 }
 fn object_entries(value: &serde_json::Value) -> Result<Vec<(&String, &serde_json::Value)>, String> {
@@ -28,10 +28,10 @@ fn object_entries(value: &serde_json::Value) -> Result<Vec<(&String, &serde_json
 }
 // Retain the earlier typed-row encoder as a test oracle alongside generic
 // canonical serialization; production uses shared row/metadata segments.
-#[cfg(test)]
-fn write_view<W: Write>(
+#[cfg(feature = "testkit")]
+pub fn write_view<W: Write>(
     writer: &mut W,
-    view: &visibility::PermittedView,
+    view: &PermittedView,
     previous: &mut ObjectBytes,
 ) -> Result<(), String> {
     // Keep every serialized field dynamically. Only object rows get a local
@@ -125,7 +125,7 @@ fn write_knowledge<W: Write>(
     }
     Ok(())
 }
-pub(super) fn write_state<W: Write>(state: &State, writer: &mut W) -> Result<(), String> {
+pub fn write_state<W: Write>(state: &State, writer: &mut W) -> Result<(), String> {
     // History clones share immutable chunks. Clear only these cloned histories
     // before Value conversion; the real histories and their caches are untouched.
     let mut skeleton = state.clone();
@@ -170,22 +170,18 @@ pub(super) fn write_state<W: Write>(state: &State, writer: &mut W) -> Result<(),
     }
     Ok(())
 }
-fn write_buffered_state<W: Write>(state: &State, sink: &mut W) -> Result<(), String> {
+pub fn write_buffered_state<W: Write>(state: &State, sink: &mut W) -> Result<(), String> {
     // Serializer fragments are often single bytes. Buffer only the byte
     // sink, preserving every canonical byte while batching SHA updates.
     let mut writer = BufWriter::with_capacity(HASH_BUFFER_BYTES, sink);
     write_state(state, &mut writer)?;
     writer.flush().map_err(|e| e.to_string())
 }
-pub(super) fn state_digest(state: &State) -> Result<String, String> {
+pub fn state_digest(state: &State) -> Result<String, String> {
     let mut sink = Sha256Sink::new();
     write_buffered_state(state, &mut sink)?;
     Ok(sink.finalize_hex())
 }
-
-#[cfg(test)]
-#[path = "state_digest_cache_tests.rs"]
-mod cache_tests;
 
 #[cfg(test)]
 mod tests {
@@ -223,7 +219,7 @@ mod tests {
                 ],
             ),
             (
-                include_str!("../../../../tests/fixtures/expected-commander-ir.json"),
+                include_str!("../../../../tests/fixtures/expected-action-ir.json"),
                 vec![
                     ScenarioConfig::command_casting(),
                     ScenarioConfig::commander_lifecycle(),
@@ -231,14 +227,14 @@ mod tests {
                 ],
             ),
             (
-                include_str!("../../../../tests/fixtures/expected-damage-ir.json"),
+                include_str!("../../../../tests/fixtures/expected-action-ir.json"),
                 vec![
                     ScenarioConfig::commander_damage(),
                     ScenarioConfig::commander_damage_borrowed(),
                 ],
             ),
             (
-                include_str!("../../../../tests/fixtures/expected-library-ir.json"),
+                include_str!("../../../../tests/fixtures/expected-action-ir.json"),
                 vec![ScenarioConfig::commander_library()],
             ),
             (
@@ -248,56 +244,6 @@ mod tests {
                     ScenarioConfig::actions_borrowed(),
                     ScenarioConfig::actions_empty_library(),
                     ScenarioConfig::mixed_mana(),
-                ],
-            ),
-            (
-                include_str!("../../../../tests/fixtures/expected-stack-ir.json"),
-                vec![
-                    ScenarioConfig::stack_costs(),
-                    ScenarioConfig::stack_costs_borrowed(),
-                    ScenarioConfig::stack_costs_empty_library(),
-                    ScenarioConfig::stack_costs_library(),
-                ],
-            ),
-            (
-                include_str!("../../../../tests/fixtures/expected-damage-life-ir.json"),
-                vec![
-                    ScenarioConfig::damage_life(),
-                    ScenarioConfig::damage_life_low(),
-                    ScenarioConfig::damage_life_borrowed(),
-                    ScenarioConfig::damage_life_empty_library(),
-                    ScenarioConfig::damage_life_library(),
-                ],
-            ),
-            (
-                include_str!("../../../../tests/fixtures/expected-trigger-ir.json"),
-                vec![
-                    ScenarioConfig::triggers(),
-                    ScenarioConfig::triggers_low(),
-                    ScenarioConfig::triggers_borrowed(),
-                    ScenarioConfig::triggers_empty_library(),
-                    ScenarioConfig::triggers_nonactive(),
-                ],
-            ),
-            (
-                include_str!("../../../../tests/fixtures/expected-effects-ir.json"),
-                vec![
-                    ScenarioConfig::effects(),
-                    ScenarioConfig::effects_furnace(),
-                    ScenarioConfig::effects_two_furnaces(),
-                    ScenarioConfig::effects_borrowed(),
-                    ScenarioConfig::effects_low(),
-                ],
-            ),
-            (
-                include_str!("../../../../tests/fixtures/expected-choices-ir.json"),
-                vec![
-                    ScenarioConfig::choices(),
-                    ScenarioConfig::choices_furnace(),
-                    ScenarioConfig::conditions(),
-                    ScenarioConfig::conditions_nonempty(),
-                    ScenarioConfig::conditions_borrowed(),
-                    ScenarioConfig::conditions_no_targets(),
                 ],
             ),
         ];
@@ -378,24 +324,37 @@ mod tests {
         value["ability_handles"] = serde_json::json!({"2":"ability2","10":"ability10"});
         value["next_ability_handle"] = 11.into();
         game.state.knowledge.visibility[0] = serde_json::from_value(value).unwrap();
+        let timestamp = game.rules_mut().timestamps.allocate().unwrap();
         game.state.rules.effects.push(ResolvedEffect {
+            timestamp,
             id: EffectId(2),
             origin: EffectOrigin {
                 activated_ability: None,
-                mode: Some(1),
+                granted: None,
+                source_face: CardFace::Front,
                 stack_id: StackId(3),
                 source: ObjectId {
+                    face: Default::default(),
                     card: CardId(0),
                     incarnation: 0,
                 },
                 controller: PlayerId(0),
-                source_handles: vec![ObjectHandle("historical\nsource".into())],
+                source_handles: vec!["historical\nsource".into()],
                 cursor: 2,
+                path: Vec::new(),
                 source_block: 1,
             },
             target_handles: vec![],
-            expires_in_cleanup_of_turn: 10,
-            kind: ResolvedEffectKind::PreventCombatDamage,
+            duration: EffectDuration {
+                until: mtg_contracts::kir::Until::EndOfTurn,
+                turn: 10,
+            },
+            kind: ResolvedEffectKind::PreventDamage {
+                kind: mtg_contracts::kir::DamageKindFilter::Combat,
+                to: None,
+                by: None,
+                remaining: None,
+            },
         });
         game.state.rules.next_effect_id = 3;
         game.state.rules.next_trigger_id = 11;
@@ -415,16 +374,29 @@ mod tests {
             match game.advance(Budget::new(1)) {
                 Advance::AwaitingDecision(r) => {
                     let response = match &r {
-                        Request::Priority { .. } => Response::Pass,
-                        Request::Attackers { .. } => Response::Attackers { attacks: vec![] },
-                        Request::Discard {
-                            count, candidates, ..
-                        } => Response::Discard {
-                            objects: candidates.iter().take(*count).copied().collect(),
+                        Decision {
+                            reason: Reason::Priority,
+                            ..
+                        } => Answer::Pick {
+                            picks: vec![vec![0]],
+                        },
+                        Decision {
+                            reason: Reason::Attackers,
+                            ..
+                        } => r.attack(vec![]),
+                        Decision {
+                            reason: Reason::Discard,
+                            shape: Shape::Pick { slots, .. },
+                            ..
+                        } => Answer::Pick {
+                            picks: slots
+                                .iter()
+                                .map(|s| s.allowed.iter().take(s.min as usize).copied().collect())
+                                .collect(),
                         },
                         _ => panic!("unexpected {r:?}"),
                     };
-                    game.respond(r.player(), r.decision_id(), response).unwrap();
+                    game.respond(r.player, r.id, response).unwrap();
                     check(&game);
                 }
                 Advance::Suspended { .. } => {}

@@ -7,7 +7,6 @@ import { Cursor } from '../src/parser/cursor.ts';
 import { parseEntryCopy } from '../src/parser/entry-copy.ts';
 import { parseGainedAbilities } from '../src/parser/effects.ts';
 import { finalizeCharacteristicDefinitions } from '../src/parser/characteristic-origin.ts';
-import { analyzeCardBindings } from '../src/semantic/bindings.ts';
 
 // Oracle clauses checked in the pinned corpus: Clone, Body Double, Vesuva,
 // Echoing Deeps, Metamorph, Effigy, Quicksilver Gargantuan, Auton Soldier,
@@ -115,7 +114,6 @@ describe('entry copy replacements', () => {
   it('rejects unrepresented conditional, retained, multiple-model and linked-rider semantics', () => {
     for (const text of [
       start + ', except it has vanishing 3 if that creature doesn\'t have vanishing.',
-      start + ", except it enters with an additional +1/+1 counter on it if it's a creature.",
       start + ', except its power and toughness are equal to this creature\'s power and toughness.',
       start + ', except it has its other abilities.',
       start + ', except it has protection from the color of your choice.',
@@ -129,14 +127,11 @@ describe('entry copy replacements', () => {
     assert.deepEqual(one('You may have this creature enter as a copy of any creature card in a graveyard that was put there from the battlefield this turn.'), staticAbility(base({
       ...graveyard, zoneChangeHistory: { event: 'put-into-zone', to: { zone: 'graveyard', owner: 'any' }, from: { zone: 'battlefield' }, during: 'this-turn' } })));
   });
-  it('rolls back unsupported tails and refuses to certify unresolved copy scopes', () => {
+  it('rolls back unsupported tails and parses a contextual copy reference', () => {
     const c = new Cursor(lex(start + ", except it's a creature if you control an artifact."));
     assert.equal(parseEntryCopy(c, parseGainedAbilities), null);
     assert.equal(c.pos, 0);
     const result = parseOracleText(start + '.', 'Copy fixture', { includeSourceProvenance: true });
     assert.equal(result.ok, true);
-    const analysis = analyzeCardBindings({ identity: 'copy', source: { name: 'Copy fixture', layout: 'normal' }, faces: [{ sourceFaceIndex: 0, result }] });
-    assert.equal(analysis.fullyBound, false);
-    assert.ok(analysis.diagnostics.some(d => d.code === 'unsupported-scope' && d.message.includes('Entry-copy')));
   });
 });

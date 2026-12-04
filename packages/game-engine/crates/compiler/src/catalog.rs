@@ -1,5 +1,8 @@
 //! Offline data-manifest catalog construction. No profile admission lives here.
-use crate::{CompileResult, compile, fixtures};
+use crate::{
+    CompileResult, compile_result, fixtures,
+    ingest::{Schema5Evidence, verify_current_fixture},
+};
 use mtg_contracts::*;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -15,9 +18,6 @@ pub enum CatalogError {
         path: PathBuf,
         reason: String,
     },
-    InvalidRecordGroups {
-        reason: String,
-    },
     InvalidData {
         reason: String,
     },
@@ -31,23 +31,6 @@ pub enum CatalogError {
         path: String,
         reason: String,
     },
-}
-impl CatalogError {
-    /// Keep the historical CLI envelope for callers that have not opted in to JSON errors.
-    pub fn into_legacy_build_error(self) -> Self {
-        let (file, diagnostic) = match self {
-            Self::UnsupportedSource { file, path, reason } => {
-                (file, CompileResult::Unsupported { path, reason })
-            }
-            Self::InvalidSource { file, path, reason } => {
-                (file, CompileResult::Invalid { path, reason })
-            }
-            error => return error,
-        };
-        Self::InvalidData {
-            reason: format!("{file}: {diagnostic:?}"),
-        }
-    }
 }
 impl From<String> for CatalogError {
     fn from(reason: String) -> Self {
@@ -114,8 +97,6 @@ pub struct FixtureRecord {
     pub record_sha256: String,
     pub source_sha256: String,
     pub ast_sha256: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub binding_sha256: Option<String>,
     pub archive: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub archive_line: Option<usize>,
@@ -143,13 +124,16 @@ fn embedded_file(path: &Path) -> Result<String, String> {
         .map(|(_, raw)| (*raw).to_owned())
         .ok_or_else(|| format!("missing embedded data {}", path.display()))
 }
-fn origin_registry(raw: &str) -> Result<Vec<AcceptedArchive>, String> {
+fn origin_registry(
+    raw: &str,
+    registered: &[AcceptedArchive],
+) -> Result<Vec<AcceptedArchive>, String> {
     let origins: Vec<AcceptedArchive> = strict_read(raw)?;
     let mut seen = BTreeSet::new();
     for origin in &origins {
         let mut metadata = origin.clone();
         metadata.record_sha256.clear();
-        let matches = accepted_archives()?.iter().any(|accepted| {
+        let matches = registered.iter().any(|accepted| {
             let mut accepted = accepted.clone();
             accepted.record_sha256.clear();
             accepted == metadata
@@ -169,20 +153,69 @@ fn origin_registry(raw: &str) -> Result<Vec<AcceptedArchive>, String> {
     }
     Ok(origins)
 }
-pub fn validate_embedded_record_groups() -> Result<(), CatalogError> {
-    let raw = embedded_file(Path::new("record-groups.json"))?;
-    let _: BTreeMap<String, Vec<String>> =
-        strict_read(&raw).map_err(|reason| CatalogError::InvalidRecordGroups { reason })?;
-    if let Some(reason) = fixtures::RECORD_GROUP_ERROR {
-        return Err(CatalogError::InvalidRecordGroups {
-            reason: reason.into(),
-        });
+
+// Offline promotion verifies a replacement for the embedded predecessor.
+fn fixture_registry(
+    provenance: &Path,
+    promotion: bool,
+) -> Result<std::borrow::Cow<'static, [AcceptedArchive]>, String> {
+    let embedded = accepted_archives()?;
+    if !promotion {
+        return Ok(embedded.into());
     }
-    Ok(())
+    let dir = provenance.parent().ok_or("provenance has no parent")?;
+    let proposed = parse_archive_registry(&read_file(&dir.join("accepted-archives.json"))?)?;
+    let predecessor = &embedded[0];
+    let new = &proposed[0];
+    if new.baseline.cut == "r7"
+        && new.baseline.manifest_sha256 == predecessor.manifest_sha256
+        && new.baseline.file_sha256 == predecessor.file_sha256
+        && new.manifest_sha256 != predecessor.manifest_sha256
+        && new.file_sha256 != predecessor.file_sha256
+    {
+        return Ok(proposed.into());
+    }
+    Err("promotion requires a fresh R7 archive based on the embedded registration".into())
 }
+
+pub(crate) fn lower_archive_fixture(
+    archive: &AcceptedArchive,
+    raw: &str,
+) -> Result<Definition, crate::Failure> {
+    let verified = verify_current_fixture(archive, raw)?;
+    crate::compose::lower(archive, &verified)
+}
+
+/// Reproduce a pinned R7 compiler witness from its registered header.
+#[cfg(any(test, feature = "frozen-witness"))]
+pub fn compile_frozen_witness(header: &str, raw: &str) -> CompileResult {
+    compile_result(
+        accepted_manifest(header)
+            .map_err(|e| crate::invalid("manifest", e))
+            .and_then(|archive| lower_archive_fixture(archive, raw)),
+    )
+}
+
+fn compiled(file: &str, archive: &AcceptedArchive, raw: &str) -> Result<Definition, CatalogError> {
+    match compile_result(lower_archive_fixture(archive, raw)) {
+        CompileResult::Lowered { definition } => Ok(*definition),
+        CompileResult::Unsupported { path, reason } => Err(CatalogError::UnsupportedSource {
+            file: file.to_owned(),
+            path,
+            reason,
+        }),
+        CompileResult::Invalid { path, reason } => Err(CatalogError::InvalidSource {
+            file: file.to_owned(),
+            path,
+            reason,
+        }),
+    }
+}
+
 fn build_with(
     path: &Path,
     read: impl Fn(&Path) -> Result<String, String>,
+    promotion: bool,
 ) -> Result<(CatalogManifest, Catalog), CatalogError> {
     let manifest: CatalogManifest =
         strict_read(&read(path)?).map_err(|reason| CatalogError::InvalidManifest {
@@ -199,7 +232,11 @@ fn build_with(
         return Err("unsupported fixture provenance version or rules".into());
     }
     let source_dir = provenance_path.parent().ok_or("provenance has no parent")?;
-    let origins = origin_registry(&read(&source_dir.join("accepted-archives.json"))?)?;
+    let registry = fixture_registry(&provenance_path, promotion)?;
+    let origins = origin_registry(
+        &read(&source_dir.join("accepted-archives.json"))?,
+        &registry,
+    )?;
     let mut witnesses = std::collections::BTreeMap::new();
     for row in &provenance.records {
         if witnesses
@@ -224,7 +261,7 @@ fn build_with(
             return Err(format!("{file}: record hash mismatch").into());
         }
         let header = read(&relative(source_dir, &row.archive))?;
-        let archive = accepted_manifest(&header)?;
+        let archive = registered_manifest(&header, &registry)?;
         if archive.manifest_file != row.archive {
             return Err(format!("{file}: archive name mismatch").into());
         }
@@ -237,53 +274,15 @@ fn build_with(
             )
             .into());
         }
-        match compile(&header, &raw) {
-            CompileResult::Lowered { definition } => {
-                // Extraction metadata describes the original archive row. Only
-                // byte-pinned failed rows have separately authenticated replacement ASTs.
-                let (archive_ast, archive_binding) = if row.record_sha256
-                    == library_top_mana::ARCHIVED_ROW
-                    && definition.provenance.parser_sha256 == library_top_mana::PARSER
-                {
-                    (None, library_top_mana::ARCHIVED_BINDING)
-                } else if let Some(binding) = crate::greatest_power::archived_predecessor(
-                    &row.record_sha256,
-                    &definition.provenance,
-                ) {
-                    (None, binding)
-                } else {
-                    (
-                        Some(definition.provenance.ast_sha256.as_str()),
-                        definition.provenance.binding_sha256.as_str(),
-                    )
-                };
-                if definition.oracle_id != row.oracle_id
-                    || definition.provenance.source_sha256 != row.source_sha256
-                    || archive_ast != row.ast_sha256.as_deref()
-                    || row
-                        .binding_sha256
-                        .as_deref()
-                        .is_some_and(|expected| archive_binding != expected)
-                {
-                    return Err(format!("{file}: provenance identity mismatch").into());
-                }
-                definitions.push(*definition);
-            }
-            CompileResult::Unsupported { path, reason } => {
-                return Err(CatalogError::UnsupportedSource {
-                    file: file.clone(),
-                    path,
-                    reason,
-                });
-            }
-            CompileResult::Invalid { path, reason } => {
-                return Err(CatalogError::InvalidSource {
-                    file: file.clone(),
-                    path,
-                    reason,
-                });
-            }
+        let definition = compiled(file, archive, &raw)?;
+        if definition.oracle_id != row.oracle_id
+            || definition.provenance.source_sha256 != row.source_sha256
+            || Some(definition.provenance.ast_sha256.as_str()) != row.ast_sha256.as_deref()
+            || definition.provenance.archive_manifest_sha256 != archive.manifest_sha256
+        {
+            return Err(format!("{file}: provenance identity mismatch").into());
         }
+        definitions.push(definition);
     }
     definitions.sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
     let catalog = Catalog {
@@ -292,24 +291,32 @@ fn build_with(
         rules_sha256: RULES_SHA256.into(),
         definitions,
     };
-    catalog.validate()?;
+    catalog.validate_for_archive(&registry[0])?;
     Ok((manifest, catalog))
 }
-pub fn build_catalog(path: &Path) -> Result<Catalog, CatalogError> {
-    build_with(path, read_file).map(|(_, c)| c)
-}
+/// Lower the pinned source rows selected by an embedded manifest.
 pub fn embedded_catalog(name: &str) -> Result<Catalog, CatalogError> {
-    validate_embedded_record_groups()?;
-    build_with(
-        &Path::new("catalogs").join(format!("{name}.json")),
-        embedded_file,
-    )
-    .map(|(_, c)| c)
+    let manifest = Path::new("catalogs").join(format!("{name}.json"));
+    build_with(&manifest, embedded_file, false).map(|(_, catalog)| catalog)
 }
+
 /// Without --write this is a check, including exact expected JSON bytes.
 /// The digest hashes canonical IR; the manifest selects the fixture encoding.
 pub fn generate_catalog(path: &Path, write: bool) -> Result<serde_json::Value, CatalogError> {
-    let (manifest, catalog) = build_with(path, read_file)?;
+    generate_with(path, write, false)
+}
+
+/// Rebuild catalog goldens inside the staged replacement before installation.
+pub fn generate_promotion_catalog(path: &Path) -> Result<serde_json::Value, CatalogError> {
+    generate_with(path, true, true)
+}
+
+fn generate_with(
+    path: &Path,
+    write: bool,
+    promotion: bool,
+) -> Result<serde_json::Value, CatalogError> {
+    let (manifest, catalog) = build_with(path, read_file, promotion)?;
     let base = path.parent().ok_or("manifest has no parent")?;
     let expected = relative(base, &manifest.expected_ir);
     let digest_path = relative(base, &manifest.expected_digest);
@@ -334,9 +341,10 @@ pub fn generate_catalog(path: &Path, write: bool) -> Result<serde_json::Value, C
 /// Verify the full archive pin and compare every provenance row for this origin
 /// to its original line, including whitespace and the line terminator. Other
 /// accepted origins are reported separately, never claimed as verified.
-pub fn verify_archive(
+pub fn verify_fixture_archive(
     archive_path: &Path,
     provenance_path: &Path,
+    promotion: bool,
 ) -> Result<serde_json::Value, CatalogError> {
     use std::io::{BufRead, BufReader};
     let mut reader = BufReader::new(fs::File::open(archive_path).map_err(|e| e.to_string())?);
@@ -344,20 +352,22 @@ pub fn verify_archive(
     reader
         .read_until(b'\n', &mut header)
         .map_err(|e| e.to_string())?;
-    let accepted = accepted_manifest(std::str::from_utf8(&header).map_err(|e| e.to_string())?)?;
-    verify_archive_with(reader, &header, accepted, provenance_path).map_err(Into::into)
+    let registry = fixture_registry(provenance_path, promotion)?;
+    let accepted = registered_manifest(
+        std::str::from_utf8(&header).map_err(|e| e.to_string())?,
+        &registry,
+    )?;
+    verify_archive_with(reader, &header, accepted, provenance_path, &registry).map_err(Into::into)
 }
 fn verify_archive_with(
     mut reader: impl std::io::BufRead,
     header: &[u8],
     accepted: &AcceptedArchive,
     provenance_path: &Path,
+    registry: &[AcceptedArchive],
 ) -> Result<serde_json::Value, String> {
     use sha2::{Digest, Sha256};
-    let expected_hash = accepted
-        .file_sha256
-        .as_ref()
-        .ok_or("verification requires a retained full archive file SHA-256")?;
+    let expected_hash = &accepted.file_sha256;
     let dir = provenance_path.parent().ok_or("provenance has no parent")?;
     if fs::read(dir.join(&accepted.manifest_file)).map_err(|e| e.to_string())? != header {
         return Err("fixture manifest differs from raw archive header".into());
@@ -369,7 +379,7 @@ fn verify_archive_with(
     {
         return Err("unsupported fixture provenance version or rules".into());
     }
-    let origins = origin_registry(&read_file(&dir.join("accepted-archives.json"))?)?;
+    let origins = origin_registry(&read_file(&dir.join("accepted-archives.json"))?, registry)?;
     let origin = origins
         .iter()
         .find(|a| a.manifest_sha256 == accepted.manifest_sha256)
@@ -399,6 +409,7 @@ fn verify_archive_with(
     let count = rows.len();
     let mut hash = Sha256::new();
     hash.update(header);
+    let mut evidence = Schema5Evidence::new(accepted, header.len())?;
     let mut line = Vec::new();
     let mut number = 1usize;
     loop {
@@ -412,6 +423,12 @@ fn verify_archive_with(
         }
         number = number.checked_add(1).ok_or("archive line count overflow")?;
         hash.update(&line);
+        let raw = std::str::from_utf8(&line).map_err(|e| e.to_string())?;
+        let verified = evidence.record(
+            raw.strip_suffix('\n').ok_or("schema-5 row is missing LF")?,
+            line.len(),
+            number,
+        )?;
         if let Some(row) = rows.remove(&number) {
             let raw = fs::read(dir.join(&row.file)).map_err(|e| format!("{}: {e}", row.file))?;
             if raw != line {
@@ -420,22 +437,11 @@ fn verify_archive_with(
                     row.file
                 ));
             }
-            let record: serde_json::Value =
-                strict_read(std::str::from_utf8(&raw).map_err(|e| e.to_string())?)?;
-            if sha256(
-                std::str::from_utf8(&raw)
-                    .map_err(|e| e.to_string())?
-                    .trim_end()
-                    .as_bytes(),
-            ) != row.record_sha256
-                || record["oracleIdentity"] != row.oracle_id
-                || record["sourceSha256"] != row.source_sha256
-                || record["astSha256"].as_str() != row.ast_sha256.as_deref()
-                || row
-                    .binding_sha256
-                    .as_deref()
-                    .is_some_and(|expected| record["bindingSha256"].as_str() != Some(expected))
-            {
+            let line = std::str::from_utf8(&raw).map_err(|e| e.to_string())?;
+            let provenance_agrees = verified.origin.oracle_identity == row.oracle_id
+                && verified.origin.source_sha256 == row.source_sha256
+                && verified.ast_sha256 == row.ast_sha256;
+            if sha256(line.trim_end().as_bytes()) != row.record_sha256 || !provenance_agrees {
                 return Err(format!("{}: provenance identity/hash mismatch", row.file));
             }
         }
@@ -443,6 +449,7 @@ fn verify_archive_with(
     if format!("{:x}", hash.finalize()) != *expected_hash {
         return Err("archive file SHA-256 mismatch".into());
     }
+    evidence.finish()?;
     if !rows.is_empty() {
         return Err("archive_line is beyond end of archive".into());
     }
@@ -451,48 +458,13 @@ fn verify_archive_with(
     )
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn all_committed_catalogs_are_fresh() {
-        for (name, _) in fixtures::FILES
-            .iter()
-            .filter(|(name, _)| name.starts_with("catalogs/") && name.ends_with(".json"))
-        {
-            let path = Path::new(name);
-            let (manifest, catalog) = build_with(path, embedded_file).unwrap();
-            let base = path.parent().unwrap();
-            assert!(
-                read_file(
-                    &Path::new(env!("CARGO_MANIFEST_DIR"))
-                        .join("../../tests/fixtures")
-                        .join(relative(base, &manifest.expected_ir))
-                )
-                .unwrap()
-                    == expected_json(&manifest, &catalog).unwrap(),
-                "{name}: expected IR bytes differ"
-            );
-            assert_eq!(
-                read_file(
-                    &Path::new(env!("CARGO_MANIFEST_DIR"))
-                        .join("../../tests/fixtures")
-                        .join(relative(base, &manifest.expected_digest))
-                )
-                .unwrap(),
-                digest(&catalog).unwrap(),
-                "{name}"
-            );
-        }
-    }
-}
-
 /// Select exact names or Oracle IDs, verify the entire accepted JSONL, then
 /// copy its raw lines (including their original line terminators) unchanged.
-pub fn extract_records(
+pub fn extract_fixture_records(
     archive_path: &Path,
     provenance_path: &Path,
     selectors: &[String],
+    promotion: bool,
 ) -> Result<serde_json::Value, String> {
     use std::io::{BufRead, BufReader};
     if selectors.is_empty() {
@@ -504,8 +476,16 @@ pub fn extract_records(
         .read_until(b'\n', &mut line)
         .map_err(|e| e.to_string())?;
     let header = std::str::from_utf8(&line).map_err(|e| e.to_string())?;
-    let accepted = accepted_manifest(header)?;
-    extract_verified(reader, line, accepted, provenance_path, selectors)
+    let registry = fixture_registry(provenance_path, promotion)?;
+    let accepted = registered_manifest(header, &registry)?;
+    extract_verified(
+        reader,
+        line,
+        accepted,
+        provenance_path,
+        selectors,
+        &registry,
+    )
 }
 fn extract_verified(
     mut reader: impl std::io::BufRead,
@@ -513,38 +493,27 @@ fn extract_verified(
     accepted: &AcceptedArchive,
     provenance_path: &Path,
     selectors: &[String],
+    registry: &[AcceptedArchive],
 ) -> Result<serde_json::Value, String> {
     use sha2::{Digest, Sha256};
     let header = std::str::from_utf8(&header_bytes).map_err(|e| e.to_string())?;
     let mut line = header_bytes.clone();
-    let expected_hash = accepted
-        .file_sha256
-        .as_ref()
-        .ok_or("extraction requires a retained full archive file SHA-256")?;
+    let expected_hash = &accepted.file_sha256;
     let mut hash = Sha256::new();
     hash.update(&line);
+    let mut evidence = Schema5Evidence::new(accepted, line.len())?;
     let dir = provenance_path.parent().ok_or("provenance has no parent")?;
     if read_file(&dir.join(&accepted.manifest_file))? != header {
         return Err("fixture manifest differs from raw archive header".into());
     }
     let mut provenance: FixtureProvenance = strict_read(&read_file(provenance_path)?)?;
     let origins_path = dir.join("accepted-archives.json");
-    let mut origins = origin_registry(&read_file(&origins_path)?)?;
+    let mut origins = origin_registry(&read_file(&origins_path)?, registry)?;
     if provenance.fixture_version != 1
         || provenance.rules_edition != RULES_EDITION
         || provenance.rules_sha256 != RULES_SHA256
     {
         return Err("unsupported fixture provenance version or rules".into());
-    }
-    #[derive(Deserialize)]
-    struct Identity {
-        #[serde(rename = "oracleIdentity")]
-        id: String,
-        source: Named,
-    }
-    #[derive(Deserialize)]
-    struct Named {
-        name: String,
     }
     let mut selected = std::collections::BTreeMap::new();
     let mut hits = vec![0usize; selectors.len()];
@@ -560,11 +529,19 @@ fn extract_verified(
         }
         number += 1;
         hash.update(&line);
-        let identity: Identity =
-            serde_json::from_slice(&line).map_err(|e| format!("archive line {number}: {e}"))?;
+        let raw = std::str::from_utf8(&line).map_err(|e| e.to_string())?;
+        let verified = evidence.record(
+            raw.strip_suffix('\n').ok_or("schema-5 row is missing LF")?,
+            line.len(),
+            number,
+        )?;
+        let name = verified.source["name"]
+            .as_str()
+            .ok_or("missing source name")?;
+        let id = &verified.origin.oracle_identity;
         let mut matches = false;
         for (selector, count) in selectors.iter().zip(&mut hits) {
-            if *selector == identity.id || *selector == identity.source.name {
+            if selector == id || selector == name {
                 *count += 1;
                 matches = true;
             }
@@ -572,20 +549,25 @@ fn extract_verified(
         if matches {
             // Oracle IDs provide collision-free fixture filenames regardless of
             // punctuation, Unicode, or duplicate human-readable names.
-            if identity.id.len() != 36
-                || !identity
-                    .id
-                    .bytes()
-                    .all(|b| b.is_ascii_hexdigit() || b == b'-')
-            {
+            if id.len() != 36 || !id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-') {
                 return Err("invalid Oracle ID filename".into());
             }
-            selected.insert(identity.id, (number, identity.source.name, line.clone()));
+            selected.insert(
+                id.to_owned(),
+                (
+                    number,
+                    name.to_owned(),
+                    line.clone(),
+                    verified.origin.source_sha256,
+                    verified.ast_sha256,
+                ),
+            );
         }
     }
     if format!("{:x}", hash.finalize()) != *expected_hash {
         return Err("archive file SHA-256 mismatch; no fixtures written".into());
     }
+    evidence.finish()?;
     for (selector, count) in selectors.iter().zip(hits) {
         if count != 1 {
             return Err(format!(
@@ -595,8 +577,8 @@ fn extract_verified(
     }
     let mut outputs = vec![];
     let mut report = vec![];
-    for (id, (line_number, name, raw)) in selected {
-        let file = format!("{id}.json");
+    for (id, (line_number, name, raw, source_sha256, ast_sha256)) in selected {
+        let file = format!("cards/{id}.json");
         if dir.join(&file).exists()
             || provenance.records.iter().any(|r| {
                 r.file == file || (r.oracle_id == id && r.archive == accepted.manifest_file)
@@ -605,67 +587,6 @@ fn extract_verified(
             return Err(format!(
                 "fixture/provenance already exists for {id}; no fixtures written"
             ));
-        }
-        // Extraction preserves records even when their AST cannot lower. Its
-        // shallow mirror checks source integrity without imposing compiler AST
-        // or complete-card parsing requirements on record selection.
-        #[derive(Deserialize)]
-        #[serde(rename_all = "camelCase")]
-        struct ExtractRecord {
-            record_type: String,
-            oracle_identity: String,
-            source_sha256: String,
-            source: Box<serde_json::value::RawValue>,
-            binding_sha256: Option<String>,
-            binding: Option<Box<serde_json::value::RawValue>>,
-            ast_sha256: Option<String>,
-        }
-        let record: ExtractRecord = serde_json::from_slice(&raw).map_err(|e| e.to_string())?;
-        // Excluded archive records retain only their source and exclusion
-        // reason; binding exists only for in-scope records (oracle_parser.md#ast-archive).
-        let binding_valid = match (&record.binding, &record.binding_sha256) {
-            (Some(binding), Some(hash)) => sha256(binding.get().as_bytes()) == *hash,
-            (None, None) => true,
-            _ => false,
-        };
-        if record.oracle_identity != id
-            || record.record_type != "card"
-            || sha256(record.source.get().as_bytes()) != record.source_sha256
-            || !binding_valid
-        {
-            return Err(format!(
-                "{id}: invalid record identity or source/binding hashes"
-            ));
-        }
-        let ast_sha256 = record.ast_sha256;
-        if let Some(expected_ast) = &ast_sha256 {
-            // Use raw subvalues for the JS archive hash; never reserialize AST
-            // objects into Rust's sorted-key representation.
-            #[derive(Deserialize)]
-            struct Ast {
-                abilities: Box<serde_json::value::RawValue>,
-            }
-            #[derive(Deserialize)]
-            struct AstFace {
-                result: Box<serde_json::value::RawValue>,
-            }
-            #[derive(Deserialize)]
-            struct AstRecord {
-                faces: Vec<AstFace>,
-            }
-            let ast: AstRecord = serde_json::from_slice(&raw).map_err(|e| e.to_string())?;
-            let abilities = ast
-                .faces
-                .iter()
-                .map(|f| {
-                    serde_json::from_str::<Ast>(f.result.get())
-                        .map(|a| a.abilities.get().to_owned())
-                        .map_err(|e| e.to_string())
-                })
-                .collect::<Result<Vec<_>, _>>()?;
-            if sha256(format!("[{}]", abilities.join(",")).as_bytes()) != *expected_ast {
-                return Err(format!("{id}: AST hash mismatch"));
-            }
         }
         let record_hash = sha256(
             std::str::from_utf8(&raw)
@@ -677,19 +598,13 @@ fn extract_verified(
             .iter_mut()
             .find(|a| a.manifest_sha256 == accepted.manifest_sha256)
             .ok_or("missing accepted archive origin")?;
-        origin.record_sha256.insert(record_hash);
+        origin.record_sha256.insert(record_hash.clone());
         provenance.records.push(FixtureRecord {
-            file: file.clone(),
+            file: file.to_owned(),
             oracle_id: id.clone(),
-            record_sha256: sha256(
-                std::str::from_utf8(&raw)
-                    .map_err(|e| e.to_string())?
-                    .trim_end()
-                    .as_bytes(),
-            ),
-            source_sha256: record.source_sha256,
+            record_sha256: record_hash,
+            source_sha256,
             ast_sha256,
-            binding_sha256: None,
             archive: accepted.manifest_file.clone(),
             archive_line: Some(line_number),
         });
@@ -699,6 +614,7 @@ fn extract_verified(
         outputs.push((dir.join(file), raw));
     }
     // All selectors, identities, hashes and collisions are checked before writes.
+    fs::create_dir_all(dir.join("cards")).map_err(|e| e.to_string())?;
     for (path, bytes) in outputs {
         fs::write(path, bytes).map_err(|e| e.to_string())?;
     }
@@ -746,9 +662,83 @@ mod guard_tests {
             let _ = fs::remove_dir_all(&self.0);
         }
     }
+    /// Every committed catalog's reviewed IR is bound to its manifest: each
+    /// row's pinned identity, the definition count and the committed digest.
+    #[test]
+    fn every_embedded_catalog_recompiles_from_source() {
+        for (path, _) in fixtures::FILES {
+            let path = Path::new(path);
+            if path.parent() == Some(Path::new("catalogs")) {
+                let catalog =
+                    embedded_catalog(path.file_stem().unwrap().to_str().unwrap()).unwrap();
+                assert!(!catalog.definitions.is_empty());
+                let disk = Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("../../tests/fixtures")
+                    .join(path);
+                generate_catalog(&disk, false).unwrap();
+            }
+        }
+    }
+    /// Ported from the retired Node contract: every on-disk data manifest
+    /// regenerates its committed IR bytes and digest (check mode, no writes).
+    #[test]
+    fn all_data_catalog_manifests_regenerate_their_committed_ir_and_digests() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/catalogs");
+        let mut manifests: Vec<_> = fs::read_dir(&dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| path.extension().is_some_and(|e| e == "json"))
+            .collect();
+        manifests.sort();
+        let names: Vec<_> = manifests
+            .iter()
+            .map(|p| p.file_stem().unwrap().to_str().unwrap().to_owned())
+            .collect();
+        assert_eq!(names, ["action", "base", "composition", "match", "witness"]);
+        for path in manifests {
+            let manifest: CatalogManifest = strict_read(&read_file(&path).unwrap()).unwrap();
+            let report = generate_catalog(&path, false).unwrap();
+            assert_eq!(report["definitions"], manifest.records.len());
+            assert_eq!(report["schema_version"], manifest.schema_version);
+            assert_eq!(report["schema_version"], CURRENT_IR_VERSION);
+        }
+    }
+    /// Ported from the retired Node contract: Rust lowering reproduces the
+    /// reviewed base IR, with the fixed creature-spell and land shapes.
+    #[test]
+    fn rust_lowering_matches_reviewed_base_ir() {
+        let catalog = embedded_catalog("base").unwrap();
+        let reviewed: serde_json::Value =
+            serde_json::from_str(include_str!("../../../tests/fixtures/expected-ir.json")).unwrap();
+        assert_eq!(serde_json::to_value(&catalog).unwrap(), reviewed);
+        assert_eq!(catalog.schema_version, CURRENT_IR_VERSION);
+        for definition in &catalog.definitions {
+            let value = serde_json::to_value(definition).unwrap();
+            match definition.characteristics.kind {
+                CardKind::Creature => {
+                    assert_eq!(
+                        value["spell"],
+                        serde_json::json!({"timing": "main_phase", "resolution": "permanent",
+                            "functioning_zone": "stack", "targets": [], "instructions": []})
+                    );
+                    assert!(
+                        definition
+                            .capabilities
+                            .contains(&Capability::CastCreatureV1)
+                    );
+                }
+                CardKind::Land => {
+                    assert!(definition.spell.is_none());
+                    assert!(definition.capabilities.contains(&Capability::LandPlayV1));
+                }
+                _ => {}
+            }
+        }
+    }
     #[test]
     fn malformed_catalog_is_a_serializable_runtime_error() {
-        let error = build_with(Path::new("catalogs/broken.json"), |_| Ok("{".into())).unwrap_err();
+        let error =
+            build_with(Path::new("catalogs/broken.json"), |_| Ok("{".into()), false).unwrap_err();
         assert!(matches!(error, CatalogError::InvalidManifest { .. }));
         let json = serde_json::to_string(&error).unwrap();
         assert_eq!(serde_json::from_str::<CatalogError>(&json).unwrap(), error);
@@ -762,10 +752,9 @@ mod guard_tests {
                     && !name.ends_with(".sha256")
                     && !name.ends_with("policy.json"))
         );
-        validate_embedded_record_groups().unwrap();
     }
     #[test]
-    fn write_refuses_relabelling_a_record_with_another_accepted_header() {
+    fn write_refuses_relabelling_a_record_with_an_unregistered_header() {
         let scratch = Scratch::new();
         fs::create_dir(scratch.0.join("catalogs")).unwrap();
         let manifest_raw = embedded_file(Path::new("catalogs/base.json")).unwrap();
@@ -775,13 +764,12 @@ mod guard_tests {
         provenance
             .records
             .iter_mut()
-            .find(|r| r.file == "grizzly-bears.json")
+            .find(|r| r.file == "cards/14c8f55d-d177-4c25-a931-ebeb9e6062a0.json")
             .unwrap()
             .archive = "archive-manifest-current.json".into();
         for file in [
             "accepted-archives.json",
-            "archive-manifest.json",
-            "archive-manifest-current.json",
+            crate::fixtures::CURRENT_HEADER_FILE,
         ] {
             fs::write(
                 scratch.0.join(file),
@@ -789,8 +777,10 @@ mod guard_tests {
             )
             .unwrap();
         }
+        fs::write(scratch.0.join("archive-manifest-current.json"), "{}").unwrap();
         for file in &manifest.records {
             let file = relative(Path::new("catalogs"), file);
+            fs::create_dir_all(scratch.0.join(&file).parent().unwrap()).unwrap();
             fs::write(scratch.0.join(&file), embedded_file(&file).unwrap()).unwrap();
         }
         fs::write(
@@ -804,7 +794,7 @@ mod guard_tests {
             generate_catalog(&path, true)
                 .unwrap_err()
                 .to_string()
-                .contains("labelled archive origin")
+                .contains("unsupported archive version")
         );
         assert!(
             !scratch
@@ -822,120 +812,132 @@ mod guard_tests {
         );
     }
     #[test]
-    fn one_catalog_can_validate_records_from_multiple_accepted_archives() {
-        let p: FixtureProvenance =
-            strict_read(&embedded_file(Path::new("provenance.json")).unwrap()).unwrap();
-        let records = accepted_archives()
-            .unwrap()
-            .iter()
-            .filter_map(|a| {
-                p.records
-                    .iter()
-                    .find(|r| r.archive == a.manifest_file)
-                    .map(|row| format!("../{}", row.file))
-            })
-            .collect::<Vec<_>>();
-        assert!(records.len() >= 2);
-        let raw = serde_json::json!({"schema_version":CURRENT_IR_VERSION,"output_order":"canonical","provenance":"../provenance.json","records":records,"expected_ir":"unused.json","expected_digest":"unused.sha256"}).to_string();
-        let (_, c) = build_with(Path::new("catalogs/mixed.json"), |path| {
-            if path == Path::new("catalogs/mixed.json") {
-                Ok(raw.clone())
-            } else {
-                embedded_file(path)
-            }
-        })
-        .unwrap();
-        assert_eq!(c.definitions.len(), records.len());
-        assert_eq!(
-            c.definitions
-                .iter()
-                .map(|d| &d.provenance.archive_manifest_sha256)
-                .collect::<BTreeSet<_>>()
-                .len(),
-            records.len()
-        );
-    }
-    #[test]
     fn manifest_rejects_duplicates_missing_witnesses_tampering_and_wrong_archive() {
         for change in [
+            "none",
             "duplicate",
             "missing",
             "record",
             "identity",
-            "binding",
             "archive",
             "header",
             "version",
         ] {
-            let result = build_with(Path::new("catalogs/base.json"), |p| {
-                let raw = embedded_file(p)?;
-                let mut v: serde_json::Value = strict_read(&raw)?;
-                if p == Path::new("catalogs/base.json") {
-                    if change == "duplicate" {
-                        let first = v["records"][0].clone();
-                        v["records"].as_array_mut().unwrap().push(first);
-                    }
-                    if change == "version" {
-                        v["schema_version"] = 2.into();
-                    }
-                }
-                if p == Path::new("provenance.json") {
-                    let rows = v["records"].as_array_mut().unwrap();
-                    if change == "missing" {
-                        rows.retain(|r| r["file"] != "grizzly-bears.json");
-                    }
-                    if let Some(row) = rows.iter_mut().find(|r| r["file"] == "grizzly-bears.json") {
-                        if change == "record" {
-                            row["record_sha256"] = "0".repeat(64).into();
+            // Two pinned current-cut rows that composition lowers.
+            let manifest = serde_json::json!({"schema_version":CURRENT_IR_VERSION,"output_order":"canonical","provenance":"../provenance.json","records":["../cards/d21a89eb-7c5b-459a-acc7-12b20b13bf79.json","../cards/6eb7a870-b626-4326-9e4c-45193f8ce138.json"],"expected_ir":"unused.json","expected_digest":"unused.sha256"}).to_string();
+            let result = build_with(
+                Path::new("catalogs/compose.json"),
+                |p| {
+                    let raw = if p == Path::new("catalogs/compose.json") {
+                        manifest.clone()
+                    } else {
+                        embedded_file(p)?
+                    };
+                    let mut v: serde_json::Value = strict_read(&raw)?;
+                    if p == Path::new("catalogs/compose.json") {
+                        if change == "duplicate" {
+                            let first = v["records"][0].clone();
+                            v["records"].as_array_mut().unwrap().push(first);
                         }
-                        if change == "identity" {
-                            row["oracle_id"] = "wrong".into();
-                        }
-                        if change == "binding" {
-                            row["binding_sha256"] = "0".repeat(64).into();
-                        }
-                        if change == "archive" {
-                            row["archive"] = "unknown.json".into();
+                        if change == "version" {
+                            v["schema_version"] = 2.into();
                         }
                     }
-                }
-                if p == Path::new("archive-manifest.json") && change == "header" {
-                    v["schemaVersion"] = 4.into();
-                }
-                // Preserve source/header bytes except where deliberately changed.
-                if p == Path::new("catalogs/base.json")
-                    || p == Path::new("provenance.json")
-                    || (p == Path::new("archive-manifest.json") && change == "header")
-                {
-                    Ok(v.to_string())
-                } else {
-                    Ok(raw)
-                }
-            });
-            if change == "binding" {
-                assert!(matches!(&result, Err(CatalogError::InvalidData { reason })
-                    if reason.contains("provenance identity mismatch")));
+                    if p == Path::new("provenance.json") {
+                        let rows = v["records"].as_array_mut().unwrap();
+                        if change == "missing" {
+                            rows.retain(|r| {
+                                r["file"] != "cards/d21a89eb-7c5b-459a-acc7-12b20b13bf79.json"
+                            });
+                        }
+                        if let Some(row) = rows.iter_mut().find(|r| {
+                            r["file"] == "cards/d21a89eb-7c5b-459a-acc7-12b20b13bf79.json"
+                        }) {
+                            if change == "record" {
+                                row["record_sha256"] = "0".repeat(64).into();
+                            }
+                            if change == "identity" {
+                                row["oracle_id"] = "wrong".into();
+                            }
+                            if change == "archive" {
+                                row["archive"] = "unknown.json".into();
+                            }
+                        }
+                    }
+                    if p == Path::new(crate::fixtures::CURRENT_HEADER_FILE) && change == "header" {
+                        v["schemaVersion"] = 3.into();
+                    }
+                    // Preserve source/header bytes except where deliberately changed.
+                    if p == Path::new("catalogs/compose.json")
+                        || p == Path::new("provenance.json")
+                        || (p == Path::new(crate::fixtures::CURRENT_HEADER_FILE)
+                            && change == "header")
+                    {
+                        Ok(v.to_string())
+                    } else {
+                        Ok(raw)
+                    }
+                },
+                false,
+            );
+            if change == "none" {
+                let (_, catalog) = result.expect("pinned current rows build unchanged");
+                assert_eq!(catalog.definitions.len(), 2);
+                continue;
             }
             assert!(result.is_err(), "{change}");
         }
     }
+    const HEADER: &str = crate::tests::CURRENT;
+    const ISLAND: &str =
+        include_str!("../../../tests/fixtures/cards/b2c6aa39-2d2a-459c-a555-fb48ba993373.json");
+    const UNPARSED: &str =
+        include_str!("../../../tests/fixtures/cards/19ef24b7-25f5-4ae2-b892-3e15ed62d299.json");
+
+    // Use a registered header and a real row, with synthetic population pins
+    // for this private one-row stream. No real archive bytes or pins change.
+    fn test_archive(raw: &str) -> (AcceptedArchive, Vec<u8>) {
+        use serde_json::value::RawValue;
+        let mut fields: BTreeMap<String, Box<RawValue>> = strict_read(raw).unwrap();
+        fields.insert(
+            "sourceIndex".into(),
+            RawValue::from_string("0".into()).unwrap(),
+        );
+        let source: serde_json::Value = strict_read(fields["source"].get()).unwrap();
+        let id: String = strict_read(fields["oracleIdentity"].get()).unwrap();
+        let name = source["name"].as_str().unwrap();
+        let printed = fields
+            .get("printedSha256")
+            .map_or("excluded".into(), |raw| {
+                strict_read::<String>(raw.get()).unwrap()
+            });
+        let raw = format!("{}\n", serde_json::to_string(&fields).unwrap()).into_bytes();
+        let mut accepted = accepted_manifest(HEADER).unwrap().clone();
+        accepted.file_sha256 = sha256(&[HEADER.as_bytes(), &raw].concat());
+        let pins = &mut accepted.pins;
+        pins.file_bytes = (HEADER.len() + raw.len()) as u64;
+        pins.max_line_bytes = HEADER.len().max(raw.len());
+        pins.input_records = 1;
+        pins.canonical_records_sha256 = sha256(format!("{}\n", fields["source"].get()).as_bytes());
+        pins.printed_records_sha256 = sha256(format!("0\t{id}\t{printed}\n").as_bytes());
+        pins.name_catalog_sha256 = sha256(format!("{name}\n").as_bytes());
+        pins.name_catalog_names = 1;
+        (accepted, raw)
+    }
+
     fn extraction_case(
         selectors: &[String],
         corrupt: bool,
-        override_raw: Option<Vec<u8>>,
-    ) -> (Scratch, Result<serde_json::Value, String>, Vec<u8>) {
-        use sha2::{Digest, Sha256};
+        fixture: &str,
+    ) -> (
+        Scratch,
+        Result<serde_json::Value, String>,
+        AcceptedArchive,
+        Vec<u8>,
+    ) {
         let scratch = Scratch::new();
-        let header = fixtures::MANIFEST.as_bytes().to_vec();
-        let raw = override_raw.unwrap_or_else(|| {
-            embedded_file(Path::new("island.json"))
-                .unwrap()
-                .into_bytes()
-        });
-        let mut all = header.clone();
-        all.extend(&raw);
-        let mut accepted = accepted_manifest(fixtures::MANIFEST).unwrap().clone();
-        accepted.file_sha256 = Some(format!("{:x}", Sha256::digest(&all)));
+        let header = HEADER.as_bytes().to_vec();
+        let (accepted, raw) = test_archive(fixture);
         fs::write(scratch.0.join(&accepted.manifest_file), &header).unwrap();
         fs::write(
             scratch.0.join("accepted-archives.json"),
@@ -950,30 +952,41 @@ mod guard_tests {
         };
         let p = scratch.0.join("provenance.json");
         fs::write(&p, serde_json::to_vec(&provenance).unwrap()).unwrap();
-        let mut body = raw.clone();
+        let mut source = accepted.clone();
         if corrupt {
-            body.extend(b"\n");
+            source.file_sha256 = "0".repeat(64);
         }
-        let result = extract_verified(Cursor::new(body), header, &accepted, &p, selectors);
-        (scratch, result, raw)
+        let result = extract_verified(
+            Cursor::new(&raw),
+            header,
+            &source,
+            &p,
+            selectors,
+            accepted_archives().unwrap(),
+        );
+        (scratch, result, accepted, raw)
     }
+
     #[test]
     fn extraction_preserves_raw_bytes_and_records_archive_and_line() {
-        let island: serde_json::Value =
-            strict_read(&embedded_file(Path::new("island.json")).unwrap()).unwrap();
+        let island: serde_json::Value = strict_read(ISLAND).unwrap();
         let id = island["oracleIdentity"].as_str().unwrap();
-        let (scratch, result, raw) = extraction_case(&["Island".into(), id.into()], false, None);
+        let (scratch, result, accepted, raw) =
+            extraction_case(&["Island".into(), id.into()], false, ISLAND);
         let report = result.unwrap();
         assert_eq!(report["extracted"][0]["archive_line"], 2);
-        assert_eq!(fs::read(scratch.0.join(format!("{id}.json"))).unwrap(), raw);
+        let file = format!("cards/{id}.json");
+        assert_eq!(report["extracted"][0]["file"], file);
+        assert_eq!(fs::read(scratch.0.join(&file)).unwrap(), raw);
         let p: FixtureProvenance =
             strict_read(&fs::read_to_string(scratch.0.join("provenance.json")).unwrap()).unwrap();
-        assert_eq!(p.records[0].archive, "archive-manifest.json");
+        assert_eq!(p.records[0].archive, accepted.manifest_file);
         assert_eq!(
             p.records[0].record_sha256,
             sha256(std::str::from_utf8(&raw).unwrap().trim_end().as_bytes())
         );
     }
+
     #[test]
     fn verification_checks_original_lines_bytes_pins_and_provenance() {
         for change in [
@@ -987,16 +1000,12 @@ mod guard_tests {
             "file_hash",
             "origin",
         ] {
-            let (scratch, result, raw) = extraction_case(&["Island".into()], false, None);
+            let (scratch, result, mut accepted, raw) =
+                extraction_case(&["Island".into()], false, ISLAND);
             let report = result.unwrap();
             let file = report["extracted"][0]["file"].as_str().unwrap();
             let path = scratch.0.join("provenance.json");
             let mut p: FixtureProvenance = strict_read(&read_file(&path).unwrap()).unwrap();
-            let mut accepted = accepted_manifest(fixtures::MANIFEST).unwrap().clone();
-            let header = fixtures::MANIFEST.as_bytes();
-            let mut all = header.to_vec();
-            all.extend(&raw);
-            accepted.file_sha256 = Some(sha256(&all));
             match change {
                 "terminator" => {
                     fs::write(scratch.0.join(file), [raw.as_slice(), b"\n"].concat()).unwrap()
@@ -1006,12 +1015,18 @@ mod guard_tests {
                 "past_end" => p.records[0].archive_line = Some(3),
                 "identity" => p.records[0].oracle_id = "wrong".into(),
                 "record_hash" => p.records[0].record_sha256 = "0".repeat(64),
-                "file_hash" => accepted.file_sha256 = Some("0".repeat(64)),
+                "file_hash" => accepted.file_sha256 = "0".repeat(64),
                 "origin" => p.records[0].archive = "archive-manifest-current.json".into(),
                 _ => {}
             }
             fs::write(&path, serde_json::to_vec(&p).unwrap()).unwrap();
-            let verified = verify_archive_with(Cursor::new(raw), header, &accepted, &path);
+            let verified = verify_archive_with(
+                Cursor::new(raw),
+                HEADER.as_bytes(),
+                &accepted,
+                &path,
+                accepted_archives().unwrap(),
+            );
             if change == "none" {
                 assert_eq!(verified.unwrap()["verified_records"], 1);
             } else {
@@ -1019,6 +1034,7 @@ mod guard_tests {
             }
         }
     }
+
     #[test]
     fn extraction_never_writes_for_bad_file_hash_missing_or_inexact_selector() {
         for (selectors, corrupt) in [
@@ -1026,7 +1042,7 @@ mod guard_tests {
             (vec!["island".into()], false),
             (vec!["Missing".into()], false),
         ] {
-            let (scratch, result, _) = extraction_case(&selectors, corrupt, None);
+            let (scratch, result, _, _) = extraction_case(&selectors, corrupt, ISLAND);
             assert!(result.is_err());
             let p: FixtureProvenance =
                 strict_read(&fs::read_to_string(scratch.0.join("provenance.json")).unwrap())
@@ -1035,23 +1051,11 @@ mod guard_tests {
             assert_eq!(fs::read_dir(&scratch.0).unwrap().count(), 3);
         }
     }
+
     #[test]
     fn extraction_keeps_unparsed_records_without_inventing_an_ast_hash() {
-        // Preserve the source/binding raw JSON spellings when changing only
-        // these envelope fields; all are covered by the synthetic file hash.
-        let raw = embedded_file(Path::new("island.json")).unwrap();
-        let original: serde_json::Value = strict_read(&raw).unwrap();
-        let changed = raw
-            .replace(
-                &format!(
-                    "\"astSha256\":\"{}\"",
-                    original["astSha256"].as_str().unwrap()
-                ),
-                "\"astSha256\":null",
-            )
-            .replace("\"status\":\"parsed\"", "\"status\":\"unparsed\"");
-        let (scratch, result, bytes) =
-            extraction_case(&["Island".into()], false, Some(changed.into_bytes()));
+        let (scratch, result, _, bytes) =
+            extraction_case(&["Boreal Outrider".into()], false, UNPARSED);
         let report = result.unwrap();
         let file = report["extracted"][0]["file"].as_str().unwrap();
         assert_eq!(fs::read(scratch.0.join(file)).unwrap(), bytes);
@@ -1059,47 +1063,43 @@ mod guard_tests {
             strict_read(&fs::read_to_string(scratch.0.join("provenance.json")).unwrap()).unwrap();
         assert_eq!(p.records[0].ast_sha256, None);
         assert!(matches!(
-            compile(fixtures::MANIFEST, std::str::from_utf8(&bytes).unwrap()),
+            compile_frozen_witness(HEADER, UNPARSED),
             CompileResult::Unsupported { .. }
         ));
     }
+
     #[test]
-    fn excluded_records_need_no_binding_or_faces_and_remain_nonexecutable() {
-        // Preserve raw source spelling while modeling the documented excluded
-        // envelope. The private stream boundary uses its own synthetic file pin.
-        let mut record: std::collections::BTreeMap<String, Box<serde_json::value::RawValue>> =
-            serde_json::from_str(&embedded_file(Path::new("island.json")).unwrap()).unwrap();
-        for key in ["binding", "bindingSha256", "astSha256", "faces"] {
+    fn excluded_records_need_no_faces_and_remain_nonexecutable() {
+        use serde_json::value::RawValue;
+        let mut record: BTreeMap<String, Box<RawValue>> = strict_read(ISLAND).unwrap();
+        for key in ["astSha256", "faces", "printed", "printedSha256"] {
             record.remove(key);
         }
         record.insert(
             "status".into(),
-            serde_json::value::RawValue::from_string("\"excluded\"".into()).unwrap(),
+            RawValue::from_string("\"excluded\"".into()).unwrap(),
         );
-        let mut raw = serde_json::to_vec(&record).unwrap();
-        raw.push(b'\n');
-        let (scratch, result, bytes) = extraction_case(&["Island".into()], false, Some(raw));
+        record.insert(
+            "reason".into(),
+            RawValue::from_string("\"test:excluded\"".into()).unwrap(),
+        );
+        let raw = serde_json::to_string(&record).unwrap();
+        let (scratch, result, mut accepted, bytes) =
+            extraction_case(&["Island".into()], false, &raw);
         let report = result.unwrap();
         let file = report["extracted"][0]["file"].as_str().unwrap();
         assert_eq!(fs::read(scratch.0.join(file)).unwrap(), bytes);
         let p: FixtureProvenance =
             strict_read(&fs::read_to_string(scratch.0.join("provenance.json")).unwrap()).unwrap();
         assert_eq!(p.records[0].ast_sha256, None);
-        assert!(!matches!(
-            compile(fixtures::MANIFEST, std::str::from_utf8(&bytes).unwrap()),
-            CompileResult::Lowered { .. }
+        let extracted = std::str::from_utf8(&bytes).unwrap();
+        accepted
+            .record_sha256
+            .insert(p.records[0].record_sha256.clone());
+        assert!(matches!(
+            lower_archive_fixture(&accepted, extracted),
+            Err(crate::Failure { path, reason, .. })
+                if path == "printed.P1" && reason == "excluded record has no parse"
         ));
-    }
-    #[test]
-    fn historical_archive_has_no_full_file_identity_and_cannot_be_extracted() {
-        let scratch = Scratch::new();
-        let path = scratch.0.join("historical.jsonl");
-        fs::write(&path, fixtures::MANIFEST).unwrap();
-        let result = extract_records(
-            &path,
-            &scratch.0.join("provenance.json"),
-            &["Island".into()],
-        );
-        assert!(result.unwrap_err().contains("full archive file SHA-256"));
     }
 }

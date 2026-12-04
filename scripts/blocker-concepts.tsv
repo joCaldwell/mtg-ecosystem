@@ -1,0 +1,134 @@
+# Blocker concepts for scripts/blocker-probe.py: one ordered table, first match wins.
+# The lead and the probe owner maintain it; lanes do not edit it.
+# Columns (tab-separated): kind, concept, value.
+#   concept  ID  title of a general system the foundation builds
+#   mechanic ID  title of per-mechanic or card-specific residue (keywords, named actions, shells)
+#   artifact -   regex: codes the probe's own edits cause; kept in blockers.jsonl, excluded from counts
+#   code     ID  regex on the normalized code: lower case, 'account:account_' -> 'acct:', 'vocabulary_' removed
+#   error    ID  regex on a grammar-failed line's parser error
+#   text     ID  case-insensitive regex on a grammar-failed line's printed text
+# A code no row matches is reported as 'unlabelled'; add a row for it here.
+# Extend the table when new codes appear; keep concept IDs stable so runs compare.
+concept	C01	Reference/antecedent resolution (pronouns, "that player", related/"exiled with", possessives, "that much", other/another)
+concept	C02	Context reference binding (source, event object, attached object, step results at runtime)
+concept	C03	Uniform object operands (every verb takes any resolved object/player reference, not only targets)
+concept	C04	Granted and quoted abilities (incl. token abilities, keyword grants, nested abilities)
+concept	C05	Condition evaluation (intervening-if, "as long as", static and state conditions)
+concept	C06	Game-history queries (was cast/kicked, mana spent, did X this turn, "this way", zone-change history)
+concept	C07	Optional and contingent control flow (may / if you do / when you do / unless / otherwise, mid-resolution payments)
+concept	C08	Choices and linked chosen values (choose a type/color/object, "the chosen", A-or-B instructions)
+concept	C09	Hidden-zone selection pipelines (look at / reveal / search, "among them", "the rest")
+concept	C10	General zone-change instruction (any origin, library positions, entry modifiers, exiled state)
+concept	C11	Replacement and prevention effects (would ... instead, enters-with, prevent/redirect damage)
+concept	C12	Layer-system continuous effects (P/T, types, abilities, control, become, scoped statics)
+concept	C13	Durations, delayed triggers and linked "until" effects
+concept	C14	Trigger event matching (general event patterns, filters, "one or more", alternatives)
+concept	C15	Counters (any kind, remove/move/double/distribute, counter amounts)
+concept	C16	Stack objects (copy, counter abilities, retarget, spell predicates)
+concept	C17	Targeting (counts, divided, mixed domains, target filters, up-to)
+concept	C18	Object filter predicates (relations, names, properties, controller/owner)
+concept	C19	Player groups and per-player simultaneous actions (each player, filtered players, votes)
+concept	C20	Compound/simultaneous instructions ("A and B", multiple counters, "then")
+concept	C21	Costs (non-mana, chosen-object, X, energy, composite) and cost modification
+concept	C22	Casting/play permissions and alternative casting (from other zones, without paying, alt costs, cast restrictions)
+concept	C23	Mana production and spending riders
+concept	C24	Dynamic amounts and variable binding (X, counts, dice result, life change)
+concept	C25	Token definitions (copies, named and predefined tokens)
+concept	C26	Combat rules (attack/block restrictions and requirements, combat damage, remove from combat)
+concept	C27	Turn structure and untap-step rules (extra turns/phases, untap suppression, end turn)
+concept	C28	Attachment (attach, Aura/Equipment rules, enchant qualifiers)
+mechanic	C29	Keyword mechanics backlog (one rules entry per keyword: cumulative upkeep, ninjutsu, partner, bestow ...)
+mechanic	C30	Named keyword actions and minigames (goad, connive, explore, venture, ring, dice, coins, monarch, emblems ...)
+mechanic	C31	Card frame/layout shells (DFC sagas, battles, mutate, prepare, class, stickers, kindred, snow)
+concept	C32	Printed-text accounting (AST does not account for printed text: parser fidelity)
+mechanic	C33	Grammar residue (unparsed phrasing with no system behind it)
+mechanic	C34	Out-of-game, draft and Un-set mechanics (card-specific, outside the game model)
+artifact	-	invalid_source_ast_provenance
+code	C13	^verb:.*duration
+code	C10	^verb:(move-zone|return-to-hand|exile|shuffle-into-library|mill|put-on-library)
+code	C09	^verb:(look-at|reveal|scan-library|search)
+code	C15	^verb:(put-counters|remove-counters|move-counters|double-counters|distribute)
+code	C20	^verb:simultaneous
+code	C07	^verb:(pay-cost|optional)
+code	C08	^verb:(choose|modal)
+code	C23	^verb:add-mana
+code	C13	^verb:create-delayed
+code	C12	^verb:(become|modify|gain-control|set|switch|multiply)
+code	C16	^verb:(counter|copy)
+code	C17	^verb:declare-target
+code	C11	^verb:(prevent|redirect|regenerate)
+code	C26	^verb:combat
+code	C18	^verb:(discard|sacrifice|destroy|tap|untap)
+code	C21	^acct:keyword_static_cost
+code	C07	^compose\.step\.otherwise
+code	C09	rest_step
+code	C28	^acct:keyword_enchant|^acct:keyword_paired
+code	C29	^acct:keyword
+code	C29	choose a background|crew_contribution
+code	C07	condition_preceding_action
+code	C32	printed_recipient
+code	C08	scope_options
+code	C32	spans|printed_action|printed_count|symbols_un|printed_keyword|keyword_list_differs|printed_cost_differs|printed_choice|printed_number|block_grouping|self_name|ability_word|^lines:|unread_ability_field|mirror|repeated_or_trailing_x|source\.power:printed_star
+code	C34	(?<![a-z0-9])(sticker|stickers|attraction|draft|conspiracy|max_speed|contraption|put_sticker|open_attraction|puts_sticker)(?![a-z0-9])
+code	C31	source\.layout|card_type:kindred|source\.face|snow_support|^subtype:|layout_|shell:|source\.type_line|multiface|final-chapter|class_level|level_band|station|supertype
+code	C04	granted|quoted|nested_ability|token:abilities|keyword_grant|gain-abilities|player_gain_abilities|^ref:source:static|parameterized.keyword|effects\.token\.keywords|player_abilities|grant_recipient
+code	C27	untap_step|untap-step|optional_untap|untap_during|add_turns|add_phases|add_steps|end_turn|end-turn|vocabulary_phase_(?!end_of_combat)|current_phase|day_night|daybound|nightbound|skip_time
+code	C13	duration|delayed|end_effect_action|until|this_combat|linked_exile|persistent_provenance|exiled_state|source_left|phase_end_of_combat
+code	C06	was_cast|mana_spent_to_cast|put_action_history|preceding_action|during_last_turn|zone_change_history|searched_zone|history|kicked|additional_cost_paid|alternative_cost_paid|cast_count|cast_ordinal|activation_count|resolution_ordinal|first_event|this_way|life_change|damage_history|was_attacked|(?<![a-z0-9])(attacked)(?![a-z0-9])
+code	C05	conditional|condition|intervening
+code	C16	copy_stack|stack_object|counter:ability|change_targets|choose_new_targets|stackobject|stack_spell|trigger:cast|cast:what|(?<![a-z0-9])(spell|spells)(?![a-z0-9])
+code	C07	decision_unlinked|optional|you_do|you_dont|payment|pay-cost|scope_otherwise|unless|if_pays|scope_options
+code	C08	choice|choose|chosen|friend_or_foe
+code	C09	look-at|look_at|reveal|scan-library|search|rest_group|consumer_sequence|look_permission|among|splice
+code	C11	replacement|enters-with|entry_copy|prevent|redirect|madness|prevention|enters_with|regenerat|entry-counters|entry_modifier
+code	C14	trigger|event_gated|leaves_zone|put_into_zone|transforms|becomes_untapped|deals-damage
+code	C02	^ref:|^bindings:|operand:bindings
+code	C28	attach|enchant|equip|variant29|aura|paired
+code	C26	combat|attack|(?<![a-z0-9])(block|blocks|blocked|blocking|block_requirement|becomes-blocked)(?![a-z0-9])|defending|goad|exert
+code	C23	mana
+code	C15	(?<![a-z0-9])(counter|counters|counter_kind|counter_kind_or_amount|double_counters|distribute_counters|move_counters|counter_change)(?![a-z0-9])|counter_kind|suspend
+code	C25	token
+code	C22	play_card|play-permission|play_permission|cast_restriction|cast_timing|foretell|rebound|cascade|flashback|escape|plot
+code	C21	cost|energy|alternative|x_symbol|x_unannounced|binding_x|x_is_not_announced|activation_restriction|^restriction:
+code	C19	player_filtered|each_player|player_that_player|event_group|refined_group|enchanted_player|vote|^static:player|player_relation|players|owner_their|relation_owner
+code	C20	simultaneous|compound
+code	C01	pronoun|that_player|ref_related|related_|amount[:_]quantity|other_context|another|antecedent|after_move|moved_object|source_moved|replacement_event_object|unbound|relation_
+code	C01	ref_moved|ref_ambiguous|ref_evaluated|ref_unrepresented|ref_copy_result
+code	C03	operand:target:ref_|operand:object|cant_recipient|operand:destination|mover|object_or_owner|operand:result|recipient|verb:damage:source|damage\.source
+code	C17	target|divided|declare-target|selection
+code	C18	filter|relation|name|controlled_by|properties|qualified|qualifier|status
+code	C30	(?<![a-z0-9])(connive|explore|venture|ring_tempts|incubate|earthbend|airbend|monstrosity|adapt|bolster|support|clash|clash_result|roll_dice|flip_coin|dice_result|create_role|empower_jace|convert|amass|phase_out|phase_in|get_emblem|emblem|lose_game|win_game|monarch|initiative|designation|dungeon|planeswalk|learn|forage|time_travel|discover|recruit|blight|endure|behold|beheld|collect_evidence|chaos_ensues|villainous_choice|secret_choice_damage|manifest|manifest_dread|cloak|suspect|prepare|transform|investigate|fateseal|detain|unlock_door|lock_or_unlock_door|crank|exploit|ring|party_size|completed_dungeon|ring_tempted|ring_bearer_choice|full_party|assemble_contraption|vote_result)(?![a-z0-9])|verb:transform
+code	C24	(?<![a-z0-9])(amount|amounts|count|counts|distinct_count|life_total|number|parity|x)(?![a-z0-9])|amount_|_count|count_
+code	C20	^compose\.control:kir_
+code	C07	^compose\.control:
+code	C12	static|modifier|become|modify-characteristics|lose_abilities|lose-abilities|control|multiply_pt|switch_pt|set_pt|pump|cda|characteristics|type_operation|continuous|layer|exchange|legend_rule|cant_have|prohibit
+code	C29	keyword|cumulative|ninjutsu|partner|bestow|infect|toxic|background
+code	C12	copy_card|change_text
+code	C31	turn_face|unsuspect|unprepare|infinity|crew_shape|loyalty|toughness|two_part
+code	C20	repeat_process|later_instruction|scope_effects|resolution:|draw:damage_quantity
+code	C08	pile|anchor_words
+code	C34	visit
+code	C27	phase_cleanup|phase_main
+code	C10	fight_each_other|kernel_operation_verb
+code	C01	graveyard_cards|ref_rest|affected_object|to_them|amassed_army|haunted
+code	C24	binding_variables|entered_creature_s_power
+code	C21	off_battlefield_restriction
+code	C03	^operand:(exile_zone_owner|for_each_body|set:graveyard)
+code	C10	^verb:(cant|fight|for_each|scry|shuffle):
+error	C14	expected 'enters'
+text	C34	\bdraft|conspiracy|noted|outside the game|sticker|attraction|contraption|\bstickers?\b
+text	C04	(has|have|gains?|with) "|"[^"]+:
+text	C11	\binstead\b|\bwould\b|\bprevent
+text	C30	\bdice\b|\broll\b|\bcoin\b|\bvote|\bmonarch|\binitiative|venture|dungeon|the ring
+text	C19	\beach (player|opponent)|for each player|each of your opponents|players? who
+text	C22	\bmay (cast|play)\b|without paying|rather than pay|from (your|their|a) graveyard|from exile
+text	C13	\buntil\b|for as long as|\bnext (turn|end step|upkeep)|at the beginning of the next
+text	C09	\blook at\b|\breveal|\bsearch|among them|the rest
+text	C05	\bas long as\b|\bif\b|\bunless\b
+text	C16	\bcopy\b|\bcounter target\b|\bspell\b
+text	C15	\bcounters?\b
+text	C26	\battack|\bblock|combat damage
+text	C12	\bgets? [+-]|\bbecomes?\b|\bcontrol of\b|\blose all abilities|can't
+text	C24	\bequal to\b|\bnumber of\b|\bfor each\b|\bX\b
+text	C01	\bthat (card|creature|player|permanent|spell)\b|\bthis way\b|\bthose\b
+text	C33	.

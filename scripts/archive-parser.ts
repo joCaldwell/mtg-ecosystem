@@ -1,23 +1,21 @@
 // A reproducible, nonexecutable archive of parser results and complete source
 // records. This is deliberately separate from semantic lowering / Card IR.
 import fs from "node:fs";
-import { link, mkdir, open, rename, rm } from "node:fs/promises";
+import { link, open, rm } from "node:fs/promises";
 import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
-import { createInterface } from "node:readline";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { parseOracleText } from "../packages/oracle-parser/src/index.ts";
 import { buildCardNameCatalog } from "../packages/oracle-parser/src/card-names.ts";
+import { parseOracleTextWithPrintedEvidence } from "../packages/oracle-parser/src/printed/evidence.ts";
+import type { PrintedCard, PrintedFace } from "../packages/oracle-parser/src/printed/schema.ts";
 import type { ParseCardResult } from "../packages/oracle-parser/src/ast.ts";
-import { analyzeCardBindings } from "../packages/oracle-parser/src/semantic/bindings.ts";
-import type { CardBindingAnalysis } from "../packages/oracle-parser/src/semantic/types.ts";
 import { readCards, type ScryfallCard } from "./lib/scryfall.ts";
-import { SCOPE, identity, sha256, sourceIdentity, emptyBindingSummary, addBindingSummary } from "./validate-parser.ts";
-import { loadPaperEvidence, paperExclusion, readPaperEvidence, type PaperEvidence } from "./lib/paper-evidence.ts";
+import { SCOPE, identity, sha256, sourceIdentity } from "./validate-parser.ts";
+import { loadPaperEvidence, paperExclusion, type PaperEvidence } from "./lib/paper-evidence.ts";
+import { currentInputs, currentPredecessor, frozenSource, inputPath } from "./lib/inputs.ts";
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
-const DEFAULT_INPUT = path.join(ROOT, ".scryfall-cache/oracle-cards.json");
-const DEFAULT_OUTPUT = path.join(ROOT, "generated/oracle-ast.jsonl");
+const CANDIDATE_OUTPUT = path.join(ROOT, "generated/archive-cuts/oracle-ast-candidate.jsonl");
 type Fingerprint = ReturnType<typeof sourceIdentity>;
 type Fingerprinter = () => Fingerprint;
 
@@ -35,13 +33,12 @@ interface RecordSource {
 }
 export type ArchiveRecord = RecordSource & (
   | { status: "excluded"; reason: string }
-  | { status: "parsed"; faces: ArchivedFace[]; astSha256: string; binding: CardBindingAnalysis; bindingSha256: string }
-  | { status: "unsupported"; faces: ArchivedFace[]; binding: CardBindingAnalysis; bindingSha256: string }
+  | { status: "parsed"; faces: ArchivedFace[]; astSha256: string }
+  | { status: "unsupported"; faces: ArchivedFace[] }
 );
 export interface ArchiveManifest {
   recordType: "manifest";
   artifactKind: "oracle-ast-archive";
-  schemaVersion: 3;
   executable: false;
   corpus: { sha256: string; bytes: number; canonicalRecordsSha256: string; snapshotFile: string };
   paperEvidence: PaperEvidence["fingerprint"];
@@ -54,15 +51,6 @@ export interface ArchiveManifest {
   cardsOk: number;
   linesChecked: number;
   linesOk: number;
-  bindingSummary: ReturnType<typeof emptyBindingSummary>;
-}
-export interface ParserArchive {
-  manifest: ArchiveManifest;
-  records: ArchiveRecord[];
-  /** Exact original bytes, published separately to preserve JSON number
-   * spellings, whitespace, and future fields without any decoding losses. */
-  sourceBytes: Buffer;
-  paperEvidenceBytes: Buffer;
 }
 
 /** JSON.parse can produce Infinity for a number such as 1e400. JSON.stringify
@@ -75,7 +63,7 @@ function requireFiniteJson(value: unknown): void {
   }
 }
 
-function requireSnapshot(expected: Fingerprint, fingerprint: Fingerprinter): void {
+export function requireSnapshot(expected: Fingerprint, fingerprint: Fingerprinter): void {
   if (JSON.stringify(fingerprint()) !== JSON.stringify(expected)) {
     throw new Error("Parser sources changed during archive generation; retry after edits finish");
   }
@@ -89,12 +77,13 @@ function successfulAstHash(faces: ArchivedFace[]): string {
   return sha256(JSON.stringify(abilities));
 }
 
-/** Build against one local corpus snapshot. Missing texts and unsupported
- * blocks remain failures. Excluded and duplicate source rows are retained. */
-export function buildArchive(options: { cacheFile?: string; fingerprint?: Fingerprinter; paperEvidence?: PaperEvidence } = {}): ParserArchive {
+type ArchiveOptions = { cacheFile?: string; fingerprint?: Fingerprinter; paperEvidence?: PaperEvidence };
+
+/** Stream parser results and printed evidence in source order under the paper scope. */
+export function prepareArchive(options: ArchiveOptions = {}) {
   const fingerprint = options.fingerprint ?? sourceIdentity;
   const parser = fingerprint();
-  const corpus = fs.readFileSync(options.cacheFile ?? DEFAULT_INPUT);
+  const corpus = fs.readFileSync(options.cacheFile ?? frozenSource("oracle"));
   const evidence = options.paperEvidence ?? loadPaperEvidence();
   const cards = readCards(corpus);
   const cardNames = buildCardNameCatalog(cards);
@@ -102,56 +91,60 @@ export function buildArchive(options: { cacheFile?: string; fingerprint?: Finger
   const sourceRecordsHash = createHash("sha256");
   const corpusSha256 = sha256(corpus);
   const manifest: ArchiveManifest = {
-    recordType: "manifest", artifactKind: "oracle-ast-archive", schemaVersion: 3, executable: false,
+    recordType: "manifest", artifactKind: "oracle-ast-archive", executable: false,
     corpus: { sha256: corpusSha256, bytes: corpus.length, canonicalRecordsSha256: "", snapshotFile: `oracle-source-${corpusSha256}.json` },
     paperEvidence: evidence.fingerprint,
     parser,
     rules: { edition: "2026-09-25", url: "https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt" },
     scope: SCOPE, inputRecords: cards.length, excluded: {},
     cardsChecked: 0, cardsOk: 0, linesChecked: 0, linesOk: 0,
-    bindingSummary: emptyBindingSummary(),
   };
-  const seen = new Set<string>();
-  const records = cards.map((source, sourceIndex): ArchiveRecord => {
-    const canonicalSource = JSON.stringify(source);
-    sourceRecordsHash.update(canonicalSource).update("\n");
-    const oracleIdentity = identity(source);
-    const base: RecordSource = {
-      recordType: "card", sourceIndex, oracleIdentity, sourceSha256: sha256(canonicalSource), source,
-    };
-    const reason = paperExclusion(source, evidence) ?? (seen.has(oracleIdentity) ? "duplicate" : undefined);
-    if (reason) {
-      manifest.excluded[reason] = (manifest.excluded[reason] ?? 0) + 1;
-      return { ...base, status: "excluded", reason };
-    }
-    seen.add(oracleIdentity);
-    manifest.cardsChecked++;
-    const faces = (source.card_faces ?? [source]).map((face, sourceFaceIndex): ArchivedFace => {
-      if (face.oracle_text == null) return { sourceFaceIndex, status: "missing-oracle-text", name: face.name };
-      const result = parseOracleText(face.oracle_text, face.name, {
-        layout: source.layout, typeLine: face.type_line ?? source.type_line ?? undefined, includeSourceProvenance: true, cardNames,
-      });
-      for (const line of result.lines) {
-        manifest.linesChecked++;
-        if (line.ok) manifest.linesOk++;
+  function* records(): Generator<{ record: ArchiveRecord; printed?: PrintedCard }> {
+    const seen = new Set<string>();
+    for (const [sourceIndex, source] of cards.entries()) {
+      const canonicalSource = JSON.stringify(source);
+      sourceRecordsHash.update(canonicalSource).update("\n");
+      const oracleIdentity = identity(source);
+      const base: RecordSource = {
+        recordType: "card", sourceIndex, oracleIdentity, sourceSha256: sha256(canonicalSource), source,
+      };
+      const reason = paperExclusion(source, evidence) ?? (seen.has(oracleIdentity) ? "duplicate" : undefined);
+      if (reason) {
+        manifest.excluded[reason] = (manifest.excluded[reason] ?? 0) + 1;
+        yield { record: { ...base, status: "excluded", reason } };
+        continue;
       }
-      requireFiniteJson(result);
-      return { sourceFaceIndex, status: "attempted", result };
-    });
-    const binding = analyzeCardBindings({ identity: oracleIdentity, source, faces: faces.map(face => ({
-      sourceFaceIndex: face.sourceFaceIndex, ...(face.status === "attempted" ? { result: face.result } : {}),
-    })) });
-    addBindingSummary(manifest.bindingSummary, binding);
-    const bindingSha256 = sha256(JSON.stringify(binding));
-    if (faces.every(face => face.status === "attempted" && face.result.ok)) {
-      manifest.cardsOk++;
-      return { ...base, status: "parsed", faces, astSha256: successfulAstHash(faces), binding, bindingSha256 };
+      seen.add(oracleIdentity);
+      manifest.cardsChecked++;
+      const printedFaces: PrintedFace[] = [];
+      const faces = (source.card_faces ?? [source]).map((face, sourceFaceIndex): ArchivedFace => {
+        if (face.oracle_text == null) {
+          printedFaces.push({ sourceFaceIndex, status: "missing-oracle-text",
+            field: Object.hasOwn(face, "oracle_text") ? "null" : "absent" });
+          return { sourceFaceIndex, status: "missing-oracle-text", name: face.name };
+        }
+        const context = { layout: source.layout, typeLine: face.type_line ?? source.type_line ?? undefined, cardNames };
+        const { result, printed } = parseOracleTextWithPrintedEvidence(face.oracle_text, face.name, context, sourceFaceIndex);
+        printedFaces.push(printed);
+        for (const line of result.lines) {
+          manifest.linesChecked++;
+          if (line.ok) manifest.linesOk++;
+        }
+        requireFiniteJson(result);
+        return { sourceFaceIndex, status: "attempted", result };
+      });
+      const parsed = faces.every(face => face.status === "attempted" && face.result.ok);
+      if (parsed) manifest.cardsOk++;
+      const record: ArchiveRecord = parsed ? { ...base, status: "parsed", faces, astSha256: successfulAstHash(faces) }
+        : { ...base, status: "unsupported", faces };
+      const printed: PrintedCard = { artifactKind: "oracle-printed-evidence", schemaVersion: 1, faces: printedFaces };
+      requireFiniteJson(printed);
+      yield { record, printed };
     }
-    return { ...base, status: "unsupported", faces, binding, bindingSha256 };
-  });
-  manifest.corpus.canonicalRecordsSha256 = sourceRecordsHash.digest("hex");
-  requireSnapshot(parser, fingerprint);
-  return { manifest, records, sourceBytes: corpus, paperEvidenceBytes: evidence.bytes };
+    manifest.corpus.canonicalRecordsSha256 = sourceRecordsHash.digest("hex");
+    requireSnapshot(parser, fingerprint);
+  }
+  return { manifest, records, cardNames, sourceBytes: corpus, paperEvidenceBytes: evidence.bytes };
 }
 
 async function verifySourceSnapshot(snapshotFile: string, expected: { sha256: string; bytes: number }): Promise<void> {
@@ -166,7 +159,7 @@ async function verifySourceSnapshot(snapshotFile: string, expected: { sha256: st
   }
 }
 
-async function publishSourceSnapshot(sourceBytes: Buffer, expected: { sha256: string; bytes: number; snapshotFile: string }, directory: string): Promise<void> {
+export async function publishSourceSnapshot(sourceBytes: Buffer, expected: { sha256: string; bytes: number; snapshotFile: string }, directory: string): Promise<void> {
   if (sourceBytes.length !== expected.bytes || sha256(sourceBytes) !== expected.sha256) {
     throw new Error("Raw source bytes do not match the archive corpus hash");
   }
@@ -188,101 +181,57 @@ async function publishSourceSnapshot(sourceBytes: Buffer, expected: { sha256: st
   } finally { await rm(temporary, { force: true }); }
 }
 
-/** Verify the persisted file by parsing each record back, comparing its exact
- * serialized representation, and independently recomputing source/AST hashes.
- * Streaming avoids retaining a second copy of the entire bulk corpus. */
-export async function verifyArchiveFile(file: string, archive: ParserArchive): Promise<void> {
-  await verifySourceSnapshot(path.join(path.dirname(file), archive.manifest.corpus.snapshotFile), archive.manifest.corpus);
-  const evidenceFile = path.join(path.dirname(file), archive.manifest.paperEvidence.snapshotFile);
-  await verifySourceSnapshot(evidenceFile, archive.manifest.paperEvidence);
-  const evidence = readPaperEvidence(fs.readFileSync(evidenceFile));
-  const input = fs.createReadStream(file, { encoding: "utf8" });
-  const lines = createInterface({ input, crlfDelay: Infinity });
-  const sourceRecordsHash = createHash("sha256");
-  let lineIndex = 0;
-  const seen = new Set<string>();
-  try {
-    for await (const line of lines) {
-      const expected = lineIndex === 0 ? archive.manifest : archive.records[lineIndex - 1];
-      if (!expected || line !== JSON.stringify(expected)) throw new Error(`Archive round-trip mismatch at line ${lineIndex + 1}`);
-      const decoded: unknown = JSON.parse(line);
-      requireFiniteJson(decoded);
-      if (JSON.stringify(decoded) !== line) throw new Error(`Archive serialization mismatch at line ${lineIndex + 1}`);
-      if (lineIndex > 0) {
-        // Equality with the expected typed record above establishes its shape.
-        const record = decoded as ArchiveRecord;
-        const reason = paperExclusion(record.source, evidence) ?? (seen.has(record.oracleIdentity) ? "duplicate" : undefined);
-        if (reason ? record.status !== "excluded" || record.reason !== reason : record.status === "excluded")
-          throw new Error("Archived paper scope mismatch");
-        if (!reason) seen.add(record.oracleIdentity);
-        const canonicalSource = JSON.stringify(record.source);
-        if (sha256(canonicalSource) !== record.sourceSha256) throw new Error("Archived source hash mismatch");
-        sourceRecordsHash.update(canonicalSource).update("\n");
-        if (record.status === "parsed" && successfulAstHash(record.faces) !== record.astSha256) {
-          throw new Error("Archived AST hash mismatch");
-        }
-        if (record.status !== "excluded" && sha256(JSON.stringify(record.binding)) !== record.bindingSha256)
-          throw new Error("Archived reference binding hash mismatch");
-      }
-      lineIndex++;
-    }
-    if (lineIndex !== archive.records.length + 1) throw new Error("Truncated archive");
-    if (sourceRecordsHash.digest("hex") !== archive.manifest.corpus.canonicalRecordsSha256) {
-      throw new Error("Archived corpus records hash mismatch");
-    }
-  } finally {
-    lines.close();
-    input.destroy();
-  }
-}
-
-/** Publish only a complete verified file. Unique same-directory temporary
- * files and atomic rename leave a previous archive intact on every failure. */
-export async function publishArchive(archive: ParserArchive, outputFile = DEFAULT_OUTPUT, fingerprint: Fingerprinter = sourceIdentity): Promise<void> {
-  for (const snapshot of [archive.manifest.corpus.snapshotFile, archive.manifest.paperEvidence.snapshotFile]) {
-    if (path.resolve(outputFile) === path.resolve(path.dirname(outputFile), snapshot))
-      throw new Error("Archive output must not overwrite a source or evidence snapshot");
-  }
-  requireSnapshot(archive.manifest.parser, fingerprint);
-  await mkdir(path.dirname(outputFile), { recursive: true });
-  await publishSourceSnapshot(archive.sourceBytes, archive.manifest.corpus, path.dirname(outputFile));
-  await publishSourceSnapshot(archive.paperEvidenceBytes, archive.manifest.paperEvidence, path.dirname(outputFile));
-  const temporary = `${outputFile}.${randomUUID()}.tmp`;
-  try {
-    const handle = await open(temporary, "wx");
-    try {
-      await handle.writeFile(`${JSON.stringify(archive.manifest)}\n`);
-      for (const record of archive.records) await handle.writeFile(`${JSON.stringify(record)}\n`);
-      await handle.sync();
-    } finally {
-      await handle.close();
-    }
-    await verifyArchiveFile(temporary, archive);
-    requireSnapshot(archive.manifest.parser, fingerprint);
-    await rename(temporary, outputFile);
-  } finally {
-    await rm(temporary, { force: true });
-  }
+/** Call after canonical serialization is established, so these preimages
+ * are exactly the ones written in the row. */
+export function verifyRecordHashes(record: ArchiveRecord): string {
+  const canonicalSource = JSON.stringify(record.source);
+  if (sha256(canonicalSource) !== record.sourceSha256) throw new Error("source hash mismatch (SHA-256 preimage)");
+  if (record.status === "parsed" && successfulAstHash(record.faces) !== record.astSha256)
+    throw new Error("AST hash mismatch (SHA-256 preimage)");
+  return canonicalSource;
 }
 
 async function main(): Promise<void> {
   const args = process.argv.slice(2);
-  let cacheFile = DEFAULT_INPUT, outputFile = DEFAULT_OUTPUT;
+  const options = new Map<string, string>();
+  const flags = ["--input", "--output", "--paper-evidence", "--rules", "--verify-candidate",
+    "--expect-source", "--expect-generator", "--reproduce-baseline"];
+  const literal = new Set(["--expect-source", "--expect-generator", "--reproduce-baseline"]);
   for (let i = 0; i < args.length; i += 2) {
-    if (!args[i + 1] || (args[i] !== "--input" && args[i] !== "--output")) {
-      throw new Error("Usage: npm run archive-parser -- [--input path] [--output path]");
-    }
-    if (args[i] === "--input") cacheFile = path.resolve(args[i + 1]);
-    else outputFile = path.resolve(args[i + 1]);
+    const [flag, value] = [args[i], args[i + 1]];
+    if (!flags.includes(flag) || !value || value.startsWith("--") || options.has(flag))
+      throw new Error(`Usage: npm run archive-parser -- [${flags.join(" VALUE] [")} VALUE]`);
+    options.set(flag, literal.has(flag) ? value : path.resolve(value));
   }
-  if (path.resolve(cacheFile) === path.resolve(outputFile)) throw new Error("Archive output must not overwrite its source corpus");
-  const archive = buildArchive({ cacheFile });
-  await publishArchive(archive, outputFile);
-  console.log(`Archived ${archive.records.length} complete source records to ${outputFile}`);
-  console.log(`Accepted parsing: ${archive.manifest.cardsOk}/${archive.manifest.cardsChecked}; executable: false`);
-  console.log(`Corpus SHA-256: ${archive.manifest.corpus.sha256}`);
+  const verify = options.get("--verify-candidate");
+  const { checkR7Candidate, writeR7Candidate } = await import("./archive-r7.ts");
+  const pins = currentInputs();
+  if (verify) {
+    if (options.size !== 1) throw new Error("--verify-candidate takes just the candidate path");
+    console.log(JSON.stringify(await checkR7Candidate(verify, currentPredecessor(), pins), null, 2));
+    return;
+  }
+  const sourceSha256 = options.get("--expect-source"), generatorSha256 = options.get("--expect-generator");
+  const reproduce = options.get("--reproduce-baseline");
+  if ((sourceSha256 || generatorSha256 || reproduce) && !(sourceSha256 && generatorSha256 && reproduce))
+    throw new Error("--expect-source, --expect-generator and --reproduce-baseline go together");
+  const mode = reproduce && sourceSha256 && generatorSha256
+    ? { baseline: JSON.parse(reproduce) as unknown, expect: { sourceSha256, generatorSha256 } }
+    : { predecessor: currentPredecessor() };
+  const cacheFile = options.get("--input") ?? inputPath(path.basename(pins.oracle.path));
+  const outputFile = options.get("--output") ?? CANDIDATE_OUTPUT;
+  const evidenceFile = options.get("--paper-evidence") ?? inputPath(path.basename(pins.paperEvidence.path));
+  const report = await writeR7Candidate({
+    mode, output: outputFile, rulesFile: options.get("--rules") ?? inputPath("ComprehensiveRules-20260925.txt"),
+    archive: { cacheFile, paperEvidence: loadPaperEvidence(evidenceFile) },
+  }, pins);
+  console.log(JSON.stringify(report, null, 2));
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
-  main().catch(error => { console.error(error instanceof Error ? error.message : error); process.exitCode = 1; });
+  main().catch(error => {
+    console.error(error instanceof Error ? error.message : error);
+    // Exit 3 tells a fresh frozen-input compile that this reader is not the registered one.
+    process.exitCode = error instanceof Error && error.name === "ReaderIdentityError" ? 3 : 1;
+  });
 }

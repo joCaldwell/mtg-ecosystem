@@ -1,0 +1,212 @@
+//! The suspended frame: where the rules stopped and the progress needed to
+//! continue. A frame names invocations by `StackId` and owns none of them.
+use crate::engine::*;
+
+/// Index of the immediate parent in the saved frame stack, bottom first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct FrameLink(pub usize);
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Casting {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sacrifices: Vec<ObjectId>,
+    #[serde(default, skip_serializing_if = "AnnouncementOrigin::is_spell")]
+    pub origin: AnnouncementOrigin,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spending: Option<BTreeMap<Color, Quantity>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delve: Option<Vec<ObjectId>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tap_payment: Option<Vec<(ObjectId, Option<Color>)>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub spending_restricted: Vec<RestrictedMana>,
+    pub stack_id: StackId,
+    pub original_object: ObjectId,
+    pub prior_passes: Vec<PlayerId>,
+    pub mana_activations: Vec<ManaActivationReceipt>,
+    pub undo_mana: bool,
+    /// CR 701.23e: announcing this spell from its owner's hand consumed one
+    /// publicly known copy of its identity there; a reversal restores it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub revealed_hand_consumed: bool,
+    /// CR 608.2g: the suspended resolution this cast returns to; no
+    /// player receives priority after it is cast.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resume: Option<FrameLink>,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Resolving {
+    /// The evaluated step that owns this suspended procedure. Its address
+    /// names the original KIR node and its parent receives the actual result.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(in crate::engine) procedure: Option<FrameLink>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entrant_draw: Option<Box<ObjectBefore>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fight: Option<Box<[ObjectBefore; 2]>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub condition_check: Option<ConditionEvidence>,
+    pub stack_id: StackId,
+    pub cursor: u32,
+    pub legal_targets: Vec<bool>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub target_facts: Vec<Option<TargetFacts>>,
+    pub outcomes: Vec<InstructionOutcome>,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "stage", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Frame {
+    BattlefieldEntry {
+        entry: Box<battlefield_entry::PendingEntry>,
+    },
+    LinkedReturn {
+        group: Box<linked_returns::PendingReturn>,
+    },
+    /// CR 616.1: the affected object's controller orders noncommuting
+    /// replacements; the answered step replays from `order.resume`.
+    ReplacementOrder {
+        order: Box<replacement::PendingOrder>,
+    },
+    Kernel {
+        task: Box<kir::Task>,
+    },
+    SettleBatch {
+        batch: Box<PendingBatch>,
+    },
+
+    /// CR305.6/605.3: select an intrinsic ability before activation or costs.
+    ManaSourceChoice {
+        player: PlayerId,
+        source: ObjectId,
+        scope: ManaSourceScope,
+        resume: FrameLink,
+    },
+
+    LegendRule {
+        resume: FrameLink,
+        groups: Vec<Vec<ObjectId>>,
+        kept: Vec<ObjectId>,
+    },
+    AdditionalCosts {
+        cast: Casting,
+    },
+    ChooseModes {
+        cast: Casting,
+    },
+    AnnounceX {
+        cast: Casting,
+    },
+    HybridCost {
+        cast: Casting,
+    },
+    SacrificeCost {
+        cast: Casting,
+    },
+    ChosenObjectCost {
+        cast: Casting,
+        selected: Vec<ObjectId>,
+    },
+    ResolutionPayment {
+        frame: Resolving,
+        payment: ResolutionPayment,
+    },
+    /// CR 116.2b, 702.37e: paying a morph cost to turn a permanent face up.
+    TurnFaceUp {
+        payment: face_down::FaceUpPayment,
+    },
+    /// CR 508.1h-j: paying a declaration's locked-in cost to attack.
+    AttackPayment {
+        payment: attack_cost::AttackPayment,
+    },
+
+    ManaAbility {
+        activation: Box<ManaActivation>,
+    },
+    /// CR 605.4a: choose a child mana ability's output while the parent
+    /// production and any suspended payment remain committed in order.
+    ManaTrigger {
+        mana: Box<ManaChildren>,
+    },
+    Setup,
+
+    CounterPlacement {
+        transaction: CounterPlacementTransaction,
+    },
+    TriggerOrder {
+        placement: TriggerPlacement,
+    },
+    TriggerTargets {
+        placement: TriggerPlacement,
+        stack_id: StackId,
+    },
+    EntityTargets {
+        cast: Casting,
+    },
+    StackTargets {
+        cast: Casting,
+    },
+    PlayerTargets {
+        cast: Casting,
+    },
+    SpendMana {
+        cast: Casting,
+    },
+    ResolutionChoice {
+        frame: Resolving,
+        choice: ResolutionChoice,
+    },
+    CommanderReturn {
+        object: ObjectId,
+        destination: Zone,
+        continuation: CommanderContinuation,
+    },
+    Attackers,
+    Blockers {
+        remaining: Vec<PlayerId>,
+    },
+    Damage,
+    DamageChoice {
+        source: ObjectId,
+    },
+    Discard {
+        player: PlayerId,
+        count: usize,
+    },
+    CleanupClear,
+    Stabilize {
+        resume: FrameLink,
+        cleanup: bool,
+        changed: bool,
+    },
+    Draw,
+    TurnDraw {
+        player: PlayerId,
+        remaining: Quantity,
+    },
+    Priority,
+    Transition,
+    EnterStep,
+    Targets {
+        cast: Casting,
+    },
+    Mana {
+        cast: Casting,
+    },
+    Payment {
+        cast: Casting,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        order: Option<activation_payment::PaymentOrder>,
+    },
+    Resolve {
+        frame: Resolving,
+    },
+    Fault {
+        reason: String,
+    },
+    Finished {
+        winner: PlayerId,
+    },
+}

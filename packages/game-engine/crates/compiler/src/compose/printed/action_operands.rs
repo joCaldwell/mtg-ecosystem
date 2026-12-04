@@ -1,0 +1,712 @@
+//! Printed operands of draw, mill, discard and life changes.
+//!
+//! CR 107.1, 109.5, 608.2c: bind a printed recipient and literal count to
+//! its own action. A certificate assigns a sentence or modal clause to
+//! typed fields. Each action consumes its own verb and following count
+//! within that range. A coordinated action can reuse a proved subject.
+//! Computed operands still use the account's reference proof and their
+//! verb's typed amount lowering.
+//!
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+
+use super::{ast, contains_path, rules_text};
+use crate::{
+    compose::block_account::clauses,
+    resolution::{BlockResolutionSpans, SpanSegment},
+    rules::{
+        card_result::{PlayerResultRead, player_result_read},
+        each_other_player,
+    },
+};
+use std::collections::BTreeMap;
+
+#[derive(Clone, Copy)]
+enum ActionVerb {
+    Draw,
+    Mill,
+    Discard,
+    Gain,
+    Lose,
+}
+
+impl ActionVerb {
+    fn verb(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Draw => ("draw", "draws"),
+            Self::Mill => ("mill", "mills"),
+            Self::Discard => ("discard", "discards"),
+            Self::Gain => ("gain", "gains"),
+            Self::Lose => ("lose", "loses"),
+        }
+    }
+
+    fn noun(self, singular: bool) -> &'static str {
+        match self {
+            Self::Gain | Self::Lose => "life",
+            _ if singular => "card",
+            _ => "cards",
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Quantity<'a> {
+    Fixed(i64),
+    X,
+    Hand,
+    PerCounter(i64, &'a str),
+    PerPlayer(i64),
+    PerCastThisTurn(i64),
+    Expression,
+}
+
+impl<'a> From<&'a ast::Amount> for Quantity<'a> {
+    fn from(amount: &'a ast::Amount) -> Self {
+        use ast::Amount::*;
+        match amount {
+            Fixed(number) => Self::Fixed(number.value),
+            X(_) => Self::X,
+            Product(product) => match product.factors.as_slice() {
+                [Fixed(factor), CounterCount(amount)] => match &*amount.counter {
+                    ast::ObjectFilterCounterConstraintsItemCounter::CounterSpec(counter) => {
+                        Self::PerCounter(factor.value, &counter.r#type)
+                    }
+                    _ => Self::Expression,
+                },
+                [Fixed(factor), PlayerCount(_)] => Self::PerPlayer(factor.value),
+                [Fixed(factor), CastCount(_)] => Self::PerCastThisTurn(factor.value),
+                _ => Self::Expression,
+            },
+            _ => Self::Expression,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Action<'a> {
+    verb: ActionVerb,
+    who: &'a ast::PlayerRef,
+    quantity: Quantity<'a>,
+    random: bool,
+    for_each: Option<&'a ast::ObjectFilter>,
+}
+
+impl<'a> Action<'a> {
+    fn of(effect: &'a ast::Effect) -> Option<Self> {
+        let (verb, who, quantity, for_each) = match effect {
+            ast::Effect::Draw(step) => (
+                ActionVerb::Draw,
+                &step.who,
+                Quantity::from(&*step.amount),
+                &step.for_each,
+            ),
+            ast::Effect::Mill(step) => (
+                ActionVerb::Mill,
+                &step.who,
+                Quantity::from(&*step.amount),
+                &step.for_each,
+            ),
+            ast::Effect::Variant99(step) => {
+                let verb = match step.effect {
+                    ast::ReplacementEventVariant4Event::GainLife => ActionVerb::Gain,
+                    ast::ReplacementEventVariant4Event::LoseLife => ActionVerb::Lose,
+                };
+                (
+                    verb,
+                    &step.who,
+                    Quantity::from(&*step.amount),
+                    &step.for_each,
+                )
+            }
+            ast::Effect::Discard(step) => {
+                let quantity = match &*step.what {
+                    ast::CostDiscardWhat::Hand => Quantity::Hand,
+                    ast::CostDiscardWhat::ObjectRef(cards) => match &**cards {
+                        ast::ObjectRef::All(_) => Quantity::Hand,
+                        ast::ObjectRef::Filter(cards) => Quantity::from(&*cards.count),
+                        // Other discard selections are rejected in discard::lower.
+                        _ => return None,
+                    },
+                };
+                (ActionVerb::Discard, &step.who, quantity, &step.for_each)
+            }
+            _ => return None,
+        };
+        Some(Self {
+            verb,
+            who,
+            quantity,
+            random: matches!(effect, ast::Effect::Discard(step) if step.random == Some(true)),
+            for_each: for_each.as_deref(),
+        })
+    }
+}
+
+fn number(word: &str) -> Option<i64> {
+    const NUMBERS: [&str; 21] = [
+        "zero",
+        "one",
+        "two",
+        "three",
+        "four",
+        "five",
+        "six",
+        "seven",
+        "eight",
+        "nine",
+        "ten",
+        "eleven",
+        "twelve",
+        "thirteen",
+        "fourteen",
+        "fifteen",
+        "sixteen",
+        "seventeen",
+        "eighteen",
+        "nineteen",
+        "twenty",
+    ];
+    match word {
+        "a" | "an" => Some(1),
+        "fifty" => Some(50),
+        word => word.parse().ok().or_else(|| {
+            NUMBERS
+                .iter()
+                .position(|spelling| *spelling == word)
+                .map(|n| n as i64)
+        }),
+    }
+}
+
+fn words(text: &str) -> Vec<&str> {
+    let mut words = Vec::new();
+    for clause in text.split_inclusive([',', '.', ';', ':']) {
+        let (text, punctuation) = if clause.ends_with([',', '.', ';', ':']) {
+            clause.split_at(clause.len() - 1)
+        } else {
+            (clause, "")
+        };
+        words.extend(
+            text.split(|c: char| !c.is_alphanumeric() && !matches!(c, '\'' | '-' | '+' | '/'))
+                .filter(|word| !word.is_empty()),
+        );
+        if !punctuation.is_empty() {
+            words.push(punctuation);
+        }
+    }
+    words
+}
+
+fn explicit_recipient(who: &ast::PlayerRef, head: &[&str]) -> bool {
+    use ast::PlayerRef::*;
+    let phrase: &[&str] = match who {
+        You(_) => &["you"],
+        EachPlayer(_) => &["each", "player"],
+        EachOpponent(_) => &["each", "opponent"],
+        TargetPlayer(player) => {
+            return target_recipient(head, player.count.as_deref(), "player", "players");
+        }
+        TargetOpponent(player) => {
+            return target_recipient(head, player.count.as_deref(), "opponent", "opponents");
+        }
+        Group(group) if crate::rules::listed_player_group(group) => {
+            let [first, second] = group.members.as_slice() else {
+                return false;
+            };
+            let Some(head) = head.strip_suffix(&["each"]) else {
+                return false;
+            };
+            let Some(and) = head.iter().position(|word| *word == "and") else {
+                return false;
+            };
+            return explicit_recipient(first, &head[..and])
+                && explicit_recipient(second, &head[and + 1..]);
+        }
+        ThatPlayer(_) => &["that", "player"],
+        They(_) => &["they"],
+        DefendingPlayer(_) => &["defending", "player"],
+        Controller(player) => return related_recipient(head, "controller", &player.of),
+        Owner(player) => return related_recipient(head, "owner", &player.of),
+        // CR 608.2c, 609.3: this subject qualifies its printed group by
+        // inability. The account separately proves the producing action.
+        Filtered(filtered) if player_result_read(filtered) == Some(PlayerResultRead::Unable) => {
+            return head
+                .strip_suffix(&["who", "can't"])
+                .is_some_and(|group| explicit_recipient(&filtered.base, group));
+        }
+        _ if each_other_player(who) => &["each", "other", "player"],
+        _ => return false,
+    };
+    head == phrase
+}
+
+fn target_recipient(
+    head: &[&str],
+    count: Option<&ast::Amount>,
+    singular: &str,
+    plural: &str,
+) -> bool {
+    match (head, count) {
+        (["target", noun], None) => *noun == singular,
+        (["target", noun], Some(ast::Amount::Fixed(count))) => {
+            *noun == singular && count.value == 1
+        }
+        ([word, "target", noun], Some(ast::Amount::Fixed(count))) => {
+            *noun == plural && count.value > 1 && number(word) == Some(count.value)
+        }
+        _ => false,
+    }
+}
+
+fn related_recipient(head: &[&str], role: &str, of: &ast::ObjectRef) -> bool {
+    match (head, of) {
+        (["its", actual], ast::ObjectRef::It(_)) => *actual == role,
+        (["that", noun, actual], ast::ObjectRef::That(object))
+            if *actual == role && object.plural.is_none() =>
+        {
+            match object.filter.types.as_deref() {
+                Some([kind]) => noun.strip_suffix("'s") == Some(kind.as_str()),
+                _ => false,
+            }
+        }
+        _ => false,
+    }
+}
+
+fn conjunction(head: &[&str]) -> bool {
+    matches!(
+        head,
+        [] | [","]
+            | ["then"]
+            | ["and"]
+            | [",", "then"]
+            | ["and", "then"]
+            | [",", "and"]
+            | [",", "and", "then"]
+    )
+}
+
+fn instruction_start(words: &[&str]) -> usize {
+    let lead = match words {
+        ["then", ",", ..] => 2,
+        ["then", ..] => 1,
+        _ => 0,
+    };
+    // A certified sentence or nested instruction can begin with its own
+    // condition, quantifier or delayed trigger header.
+    if matches!(
+        &words[lead..],
+        ["if" | "unless" | "for" | "at" | "when" | "whenever", ..]
+    ) {
+        let start = words[lead..]
+            .iter()
+            .position(|word| *word == ",")
+            .map_or(lead, |at| lead + at + 1);
+        // CR 614.15: a self-replacement's "instead" announces the
+        // alternative and governs no recipient or count.
+        start + usize::from(words.get(start) == Some(&"instead"))
+    } else {
+        lead
+    }
+}
+
+fn printed_quantity(action: &Action<'_>, tail: &[&str]) -> (Quantity<'static>, usize) {
+    let verb = action.verb;
+    if matches!(verb, ActionVerb::Discard) {
+        let controller = matches!(action.who, ast::PlayerRef::You(_));
+        // "Discard your hand" or "discard all the cards in your hand".
+        let (lead, tail) = match tail {
+            ["all", "the", "cards", "in", rest @ ..] => (4, rest),
+            _ => (0, tail),
+        };
+        let hand = if controller {
+            matches!(tail, ["your", "hand", ..])
+        } else {
+            matches!(tail, ["their", "hand" | "hands", ..])
+        };
+        if hand {
+            return (Quantity::Hand, lead + 2);
+        }
+    }
+    if let [count, noun, ..] = tail {
+        if *count == "x" && *noun == verb.noun(false) {
+            return (Quantity::X, 2);
+        }
+        if let Some(n) = number(count)
+            && *noun == verb.noun(n == 1)
+        {
+            return (Quantity::Fixed(n), 2);
+        }
+    }
+    if matches!(verb, ActionVerb::Draw)
+        && let [count, "additional", noun, ..] = tail
+        && let Some(n) = number(count)
+        && *noun == verb.noun(n == 1)
+    {
+        return (Quantity::Fixed(n), 3);
+    }
+    (Quantity::Expression, 0)
+}
+
+fn counter_multiplier<'a>(tail: &'a [&'a str]) -> Option<&'a [&'a str]> {
+    let ["for", "each", rest @ ..] = tail else {
+        return None;
+    };
+    let end = rest.windows(2).position(|word| word == ["counter", "on"])?;
+    let counter = &rest[..end];
+    // A predicate "for each creature ... with a counter on it" counts
+    // objects, not the counters on that set.
+    (!counter
+        .iter()
+        .any(|word| matches!(*word, "with" | "without")))
+    .then_some(counter)
+}
+
+fn proved_quantity(action: &Action<'_>, tail: &[&str]) -> Option<usize> {
+    let (printed, count) = printed_quantity(action, tail);
+    let after = &tail[count..];
+    let counter = counter_multiplier(after);
+    let count = match (action.quantity, counter) {
+        (Quantity::PerCastThisTurn(factor), None)
+            if printed == Quantity::Fixed(factor)
+                && after
+                    .starts_with(&["for", "each", "spell", "you've", "cast", "this", "turn"]) =>
+        {
+            count + 7
+        }
+        (Quantity::PerCounter(factor, name), Some(words))
+            if printed == Quantity::Fixed(factor) && words.iter().copied().eq(name.split(' ')) =>
+        {
+            // The account's reference proof binds the counted object.
+            count + words.len() + 4
+        }
+        // CR 608.2h: "[N] for each [opponent | player] who ...". The typed
+        // lowerer proves the players' own filter.
+        (Quantity::PerPlayer(factor), None)
+            if printed == Quantity::Fixed(factor)
+                && matches!(after, ["for", "each", "opponent" | "player", ..]) =>
+        {
+            count + 3
+        }
+        (quantity, None) if quantity == printed => count,
+        _ => return None,
+    };
+    let random =
+        matches!(action.verb, ActionVerb::Discard) && tail[count..].starts_with(&["at", "random"]);
+    if random != action.random {
+        return None;
+    }
+    let count = count + 2 * usize::from(random);
+    let multiplier = &tail[count..];
+    // The literal factor cannot stand in for an entire printed set count.
+    // The typed lowerer checks the set predicate itself.
+    if multiplier.starts_with(&["for", "each"]) != action.for_each.is_some() {
+        return None;
+    }
+    Some(count + linked_words(action, multiplier)?)
+}
+
+// CR 608.2c, 701.9c, 701.17c: the literal count can be a multiplier of
+// an earlier result. Prove the card noun and result words at this action;
+// the linked-result lowerer separately proves the producer and ordering.
+fn linked_read(filter: &ast::ObjectFilter) -> Option<&'static [&'static str]> {
+    use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
+    use ast::ObjectRelationEventResultEvent as Event;
+    match filter.relation.as_deref()? {
+        ast::ObjectRelation::EventResult(result)
+            if result.scope == ast::ObjectRelationEventResultScope::ThisWay =>
+        {
+            Some(match result.event {
+                Event::Discard => &["discarded"],
+                Event::Draw => &["drawn"],
+                Event::Mill => &["milled"],
+                Event::Exile => &["exiled"],
+                Event::Return => &["returned"],
+                _ => return None,
+            })
+        }
+        ast::ObjectRelation::ZoneChange(result)
+            if result.scope.is_some() && result.to.zone == ast::Zone::Graveyard =>
+        {
+            Some(match result.to.owner.as_deref()? {
+                Owner::Your => &["put", "into", "your", "graveyard"],
+                Owner::Their => &["put", "into", "their", "graveyard"],
+                Owner::ThatPlayer => &["put", "into", "that", "player's", "graveyard"],
+                _ => return None,
+            })
+        }
+        _ => None,
+    }
+}
+
+fn linked_words(action: &Action<'_>, tail: &[&str]) -> Option<usize> {
+    let typed = action
+        .for_each
+        .and_then(|filter| Some((filter, linked_read(filter)?)));
+    let printed = (|| {
+        let ["for", "each", rest @ ..] = tail else {
+            return None;
+        };
+        let noun = rest.iter().position(|word| *word == "card")?;
+        let after_noun = &rest[noun + 1..];
+        let end = after_noun
+            .windows(2)
+            .position(|phrase| phrase == ["this", "way"])?;
+        let reading = &after_noun[..end];
+        // The fixed multiplier shares this literal syntax only with card
+        // result counts, whose action or destination follows the noun.
+        if !matches!(
+            reading,
+            ["discarded" | "drawn" | "milled" | "exiled" | "returned"] | ["put", "into", ..]
+        ) {
+            return None;
+        }
+        Some((&rest[..noun], reading, noun + end + 5))
+    })();
+    match (typed, printed) {
+        (None, None) => Some(0),
+        (Some((filter, reading)), Some((qualities, printed, consumed)))
+            if reading == printed
+                && filter.cls == Some(ast::ObjectFilterCls::Card)
+                && filter.types.as_deref().unwrap_or_default() == qualities =>
+        {
+            Some(consumed)
+        }
+        _ => None,
+    }
+}
+
+fn imperative_prefix(words: &[&str]) -> bool {
+    matches!(
+        words.strip_prefix(&["you"]).unwrap_or(words),
+        [
+            "add"
+                | "create"
+                | "deal"
+                | "destroy"
+                | "exile"
+                | "get"
+                | "look"
+                | "put"
+                | "return"
+                | "reveal"
+                | "sacrifice"
+                | "scry"
+                | "search"
+                | "surveil"
+                | "tap"
+                | "untap",
+            ..
+        ]
+    )
+}
+
+fn preceding_predicate(words: &[&str]) -> bool {
+    let words = words
+        .iter()
+        .position(|word| !matches!(*word, "," | "and" | "then"))
+        .map_or(&[][..], |start| &words[start..]);
+    imperative_prefix(words)
+        || words.iter().take(5).any(|word| {
+            word.strip_suffix('s')
+                .is_some_and(|root| imperative_prefix(&[root]))
+        })
+}
+
+fn proves_recipient(
+    action: &Action<'_>,
+    head: &[&str],
+    previous: Option<&ast::PlayerRef>,
+    imperative: bool,
+) -> bool {
+    let head = match head {
+        [subject @ .., "may" | "must" | "also"] => subject,
+        _ => head,
+    };
+    let subject = head.strip_prefix(&["you", "may", "have"]).unwrap_or(head);
+    if explicit_recipient(action.who, subject) {
+        return true;
+    }
+    let separator = head
+        .iter()
+        .rposition(|word| matches!(*word, "," | "and" | "then"));
+    let (prior, subject) = separator.map_or((&[][..], head), |i| (&head[..i], &head[i + 1..]));
+    if !conjunction(head) && previous.is_none() && !preceding_predicate(prior) {
+        return false;
+    }
+    if explicit_recipient(action.who, subject) {
+        return true;
+    }
+    if !subject.is_empty() {
+        return false;
+    }
+    match previous {
+        Some(who) => who == action.who,
+        None if imperative && matches!(action.who, ast::PlayerRef::You(_)) => {
+            conjunction(head) || imperative_prefix(prior)
+        }
+        // A leading explicit subject can govern the next predicate even
+        // when the first predicate is outside the count families.
+        None => (1..prior.len().min(4)).any(|length| {
+            explicit_recipient(action.who, &prior[..length])
+                && preceding_predicate(&prior[length..length + 1])
+        }),
+    }
+}
+
+fn adjacent_steps(earlier: &str, later: &str) -> bool {
+    let (Some((first_list, first)), Some((second_list, second))) =
+        (earlier.rsplit_once('/'), later.rsplit_once('/'))
+    else {
+        return false;
+    };
+    first_list == second_list
+        && matches!((first.parse::<usize>(), second.parse()), (Ok(i), Ok(j))
+                    if i.checked_add(1) == Some(j))
+}
+
+fn prove_clause(text: &str, actions: &[(&str, Action<'_>)]) -> Result<(), String> {
+    let text = rules_text(text);
+    let words = words(&text);
+    let mut at = instruction_start(&words);
+    let mut previous: Option<(&str, &ast::PlayerRef)> = None;
+    for (path, action) in actions {
+        let (base, singular) = action.verb.verb();
+        let rest = &words[at..];
+        let index = rest
+            .iter()
+            .position(|word| *word == base || *word == singular)
+            .ok_or_else(|| format!("printed:action:{path}"))?;
+        let (head, predicate) = rest.split_at(index);
+        let related = previous
+            .filter(|(earlier, _)| adjacent_steps(earlier, path))
+            .map(|(_, who)| who);
+        if !proves_recipient(action, head, related, predicate[0] == base) {
+            return Err(format!("printed:recipient:{path}"));
+        }
+        let length = proved_quantity(action, &predicate[1..])
+            .ok_or_else(|| format!("printed:count:{path}"))?;
+        at += index + 1 + length;
+        previous = Some((*path, action.who));
+    }
+    Ok(())
+}
+
+fn prove_option(
+    path: &str,
+    opt: &ast::ModalOption,
+    text: &str,
+    actions: &[(&str, Action<'_>)],
+) -> Result<(), String> {
+    // CR 207.2d, 700.2: the option's flavor label takes no action and
+    // each option sentence owns only the steps of its typed sentence.
+    let invalid = || format!("printed:action-span:{path}");
+    let body = match opt.label.as_deref() {
+        Some(label) => text
+            .strip_prefix(label)
+            .and_then(|text| text.strip_prefix(" — "))
+            .ok_or_else(invalid)?,
+        None => text,
+    };
+    let pieces = clauses(body, '.');
+    if pieces.len() != opt.effects.len() {
+        return Err(invalid());
+    }
+    let mut accounted = 0;
+    for (i, (start, end)) in pieces.into_iter().enumerate() {
+        let sentence = format!("{path}/effects/{i}");
+        let steps: Vec<_> = actions
+            .iter()
+            .copied()
+            .filter(|(path, _)| contains_path(&sentence, path))
+            .collect();
+        accounted += steps.len();
+        if !steps.is_empty() {
+            prove_clause(&body[start..end], &steps)?;
+        }
+    }
+    if accounted != actions.len() {
+        return Err(invalid());
+    }
+    Ok(())
+}
+
+pub(in crate::compose) fn action_operands(
+    ability: &ast::Ability,
+    line: &str,
+    spans: &BlockResolutionSpans,
+) -> Result<(), String> {
+    let mut clauses: Vec<_> = spans
+        .certificate
+        .segments
+        .iter()
+        .filter_map(|segment| {
+            let SpanSegment::Fields(segment) = segment else {
+                return None;
+            };
+            Some((segment, Vec::new()))
+        })
+        .collect();
+    let mut actions = Vec::new();
+    let mut nested = Vec::new();
+    let mut options = BTreeMap::new();
+    ability.visit_nodes(|path, node| match node {
+        // A quoted ability has its own text and proof scope.
+        ast::AbilityNode::Ability(_) if !path.is_empty() => nested.push(path.to_owned()),
+        ast::AbilityNode::Effect(ast::Effect::Modal(modal)) => {
+            for (i, opt) in modal.options.iter().enumerate() {
+                options.insert(format!("{path}/options/{i}"), opt);
+            }
+        }
+        ast::AbilityNode::Effect(effect) => {
+            if let Some(action) = Action::of(effect)
+                && !nested.iter().any(|parent| contains_path(parent, path))
+            {
+                actions.push((path.to_owned(), action));
+            }
+        }
+        _ => {}
+    });
+    for (path, action) in &actions {
+        let owned = clauses
+            .iter_mut()
+            .filter_map(|(clause, owned)| {
+                let depth = clause
+                    .fields
+                    .iter()
+                    .filter(|field| {
+                        // CR 614.15: the sentence owns the original action,
+                        // and the folded range names the replacement step.
+                        contains_path(field, path)
+                            && !path.strip_prefix(field.as_str()).is_some_and(|tail| {
+                                tail == "/original" || tail.starts_with("/original/")
+                            })
+                    })
+                    .map(String::len)
+                    .max()?;
+                Some((depth, Some(owned)))
+            })
+            .reduce(|best, next| match next.0.cmp(&best.0) {
+                std::cmp::Ordering::Greater => next,
+                std::cmp::Ordering::Less => best,
+                std::cmp::Ordering::Equal => (best.0, None),
+            })
+            .and_then(|(_, owned)| owned)
+            .ok_or_else(|| format!("printed:action-span:{path}"))?;
+        owned.push((path.as_str(), *action));
+    }
+    for (segment, actions) in clauses {
+        if actions.is_empty() {
+            continue;
+        }
+        let offset = |value| usize::try_from(value).map_err(|_| "printed:action-span");
+        let text = line
+            .get(offset(segment.start)?..offset(segment.end)?)
+            .ok_or("printed:action-span")?;
+        match segment.fields.as_slice() {
+            [path] if let Some(opt) = options.get(path) => prove_option(path, opt, text, &actions)?,
+            _ => prove_clause(text, &actions)?,
+        }
+    }
+    Ok(())
+}

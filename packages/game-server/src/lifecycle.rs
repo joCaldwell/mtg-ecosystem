@@ -1,5 +1,6 @@
 //! Product-owned one-match lifecycle. Registry mutation stays offline; there is
 //! no shared hot registry. Stdin EOF is the supervisor lifetime lease.
+use crate::file_lock::FileLock;
 use crate::{
     broker::Broker,
     ipc::{WorkerCommand, WorkerReply},
@@ -71,10 +72,10 @@ fn private_dir_with_sync(
             return Err("invalid lifecycle path".into());
         }
         prefix.push(part.as_os_str());
-        if let Ok(meta) = fs::symlink_metadata(&prefix) {
-            if meta.file_type().is_symlink() {
-                return Err("symlink lifecycle path".into());
-            }
+        if let Ok(meta) = fs::symlink_metadata(&prefix)
+            && meta.file_type().is_symlink()
+        {
+            return Err("symlink lifecycle path".into());
         }
     }
     match fs::create_dir(path) {
@@ -147,7 +148,7 @@ fn check(binding: &Binding) -> Result<MatchConfig, String> {
             .id
             .bytes()
             .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
-        || binding.engine_build_id != mtg_core::BUILD_ID
+        || binding.engine_build_id != crate::ENGINE_BUILD.id
         || binding.server_build_id != *crate::SERVER_BUILD_ID
         || !crate::delivery::is_hash(&binding.deck_sha256)
     {
@@ -200,7 +201,7 @@ pub fn stop(root: &Path) -> Result<(), String> {
         .mode(0o600)
         .open(root.join("fence.lock"))
         .map_err(err)?;
-    fence_lock.lock().map_err(err)?;
+    let fence_lock = FileLock::lock(fence_lock).map_err(err)?;
     let next = generation(root)?
         .checked_add(1)
         .ok_or("lifecycle generation exhausted")?;
@@ -218,7 +219,7 @@ pub fn join(root: &Path) -> Result<(), String> {
         .mode(0o600)
         .open(root.join("owner.lock"))
         .map_err(err)?;
-    lease.lock().map_err(err)?;
+    let _lease = FileLock::lock(lease).map_err(err)?;
     quiesce(root)
 }
 /// Query/stop only our persisted generated transient service; never a caller
@@ -348,7 +349,7 @@ pub async fn run(root: &Path) -> Result<(), String> {
         .mode(0o600)
         .open(root.join("owner.lock"))
         .map_err(err)?;
-    lease.try_lock().map_err(|_| "lifecycle already owned")?;
+    let lease = FileLock::try_lock(lease).map_err(|_| "lifecycle already owned")?;
     let alive = Arc::new(AtomicBool::new(true));
     let (tx, rx) = tokio::sync::oneshot::channel();
     let life = alive.clone();
@@ -535,9 +536,9 @@ pub async fn run(root: &Path) -> Result<(), String> {
         }
         let mut ready = false;
         while !fenced(root, &alive, binding.generation) && !task.is_finished() && !server.is_finished() {
-            let WorkerReply::Resume { resume } = broker.call(WorkerCommand::Resume { seat: 0 }).await.map_err(|_| "native resume unavailable")? else { return Err("native resume unavailable".into()); };
+            let resume = broker.resume(0).await.map_err(|_| "native resume unavailable")?;
             allow_recovery_pause = matches!(resume.lifecycle, Some(crate::protocol::ExecutionStatus::Running | crate::protocol::ExecutionStatus::Waiting | crate::protocol::ExecutionStatus::Applied | crate::protocol::ExecutionStatus::Queued));
-            let token = match &resume.state { ResumeState::Available { observation } => observation.decision.as_ref().map(|d| d.token().0.clone()), ResumeState::Pending => None };
+            let token = match &resume.state { ResumeState::Available { observation } => observation.decision.as_ref().map(|d| d.id.0.clone()), ResumeState::Pending => None };
             if token != waiting.token { waiting = Wait { since: if token.is_some() { Some(now()?) } else { None }, token }; save(&root.join("wait.json"), &waiting)?; }
             save(&root.join("status.json"), &Status { version: 1, human_waiting_since: waiting.since, human_decision_token: waiting.token.as_deref(), outcome: &resume.outcome })?;
             if !ready {
@@ -561,14 +562,13 @@ pub async fn run(root: &Path) -> Result<(), String> {
                 })
                 .await,
             Ok(WorkerReply::Clocked { .. })
-        ) {
-            if let Err(error) = save(&root.join("resume-lifetime.json"), &true) {
-                broker.stop();
-                let _ = task.await;
-                server.abort();
-                let _ = server.await;
-                return Err(error);
-            }
+        ) && let Err(error) = save(&root.join("resume-lifetime.json"), &true)
+        {
+            broker.stop();
+            let _ = task.await;
+            server.abort();
+            let _ = server.await;
+            return Err(error);
         }
     }
     host.stop();
@@ -598,7 +598,7 @@ pub fn profile_info(name: &str) -> Result<(), String> {
         .map_err(err)?;
     println!(
         "{}",
-        serde_json::json!({"profile": profile.name, "catalog_sha256": profile.catalog_sha256, "engine_build_id":mtg_core::BUILD_ID, "server_build_id":*crate::SERVER_BUILD_ID, "decks":profile.decks})
+        serde_json::json!({"profile": profile.name, "catalog_sha256": profile.catalog_sha256, "engine_build_id":crate::ENGINE_BUILD.id, "server_build_id":*crate::SERVER_BUILD_ID, "decks":profile.decks})
     );
     Ok(())
 }
@@ -694,7 +694,7 @@ mod tests {
             generation: 0,
             id: "a".repeat(32),
             profile: p.name.clone(),
-            engine_build_id: mtg_core::BUILD_ID.into(),
+            engine_build_id: crate::ENGINE_BUILD.id.into(),
             server_build_id: crate::SERVER_BUILD_ID.clone(),
             catalog_sha256: p.catalog_sha256.clone(),
             deck_sha256: "b".repeat(64),

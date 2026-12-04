@@ -6,7 +6,6 @@ import { Cursor } from "../src/parser/cursor.ts";
 import { parseForEach } from "../src/parser/for-each.ts";
 import { parseSentences } from "../src/parser/effects.ts";
 import { parseOracleText } from "../src/parser/index.ts";
-import { analyzeCardBindings } from "../src/semantic/bindings.ts";
 
 // Actual Scryfall wording: Dismantling Wave, Seasoned Pyromancer,
 // Hollowhenge Overlord, Graveyard Glutton, Rhys the Redeemed, Fighting Chance.
@@ -128,12 +127,5 @@ describe("explicit per-member instruction scopes", () => {
         ...perInstruction, each: { ref: "each", filter: { types: ["creature"] } }, effects: [{ steps: [{ effect: "draw", who: you, amount: one }] }],
       }] }],
     }]);
-  });
-  it("marks member references, target multiplicity and output aggregation as unresolved", () => {
-    const result = parsed("For each opponent, destroy up to one target creature that player controls.");
-    const graph = analyzeCardBindings({ identity: "loop", source: { name: "Fixture", layout: "normal", type_line: "Sorcery" }, faces: [{ sourceFaceIndex: 0, result }] });
-    assert.equal(graph.fullyBound, false);
-    assert.ok(graph.diagnostics.some(d => d.code === "unsupported-scope" && d.message.includes("membership timing")));
-    assert.ok(graph.references.filter(r => JSON.stringify(r.expression).includes('"that-player"')).every(r => r.binding === "unresolved"));
   });
 });

@@ -5,7 +5,6 @@ import { lex } from "../src/lexer.ts";
 import { Cursor } from "../src/parser/cursor.ts";
 import { parseCondition } from "../src/parser/refs.ts";
 import { parseOracleText } from "../src/parser/index.ts";
-import { analyzeCardBindings } from "../src/semantic/bindings.ts";
 
 // Card clauses checked in cached Scryfall corpus SHA256
 // 5e97d5c4b94e8a080ec4615bbee6cc4528333ed921e47dd1d16990a28870ff60.
@@ -179,8 +178,10 @@ describe("keyword predicates", () => {
   });
 
   it("does not reinterpret keyword counters, statuses, parameters, or unknown names", () => {
-    for (const clause of ["it has imaginarywalk", "it has modified", "it has ward {2}", "it had flying", "it has flying and unknownwalk"])
+    for (const clause of ["it has imaginarywalk", "it has modified", "it has ward {2}", "it has flying and unknownwalk"])
       assert.equal(parseOracleText(`If ${clause}, draw a card.`).ok, false, clause);
+    // The past tense keeps its look-back (CR 603.10a) instead of becoming "has".
+    assert.deepEqual(condition("it had flying"), { condition: "is-filter", what: { ref: "it" }, filter: { withAbility: ["flying"] }, time: "previous" });
     assert.equal(condition("it has a flying counter on it").condition, "is-filter");
   });
 });
@@ -309,26 +310,5 @@ describe("attack groups and implied battlefield departures", () => {
       "Whenever a creature card is put into a graveyard, draw a card.",
       "Whenever you attack with two creatures and a planeswalker, draw a card.",
     ]) assert.equal(parseOracleText(text).ok, false, text);
-  });
-});
-
-describe("new historical and attack scopes remain uncertified", () => {
-  it("diagnoses the missing event-specific binding analysis", () => {
-    for (const text of [
-      "If an opponent was dealt damage this turn, draw a card.",
-      "If {B} was spent to cast this spell, draw a card.",
-      "Whenever you attack with one or more creatures, draw a card.",
-      "Each spell you cast has split second if mana from an artifact was spent to cast it.",
-    ]) {
-      const parsed = parseOracleText(text, "History fixture", { includeSourceProvenance: true });
-      assert.ok(parsed.ok);
-      const result = analyzeCardBindings({ identity: "history", source: { name: "History fixture", layout: "normal" },
-        faces: [{ sourceFaceIndex: 0, result: parsed }] });
-      // History needs the engine's event record; grouped attacks and
-      // per-spell conditions still need their own binding scopes.
-      assert.equal(result.fullyBound, false);
-      assert.ok(result.engineFeatures.some(need => need.feature === "event-history")
-        || result.diagnostics.some(diagnostic => diagnostic.code === "unsupported-scope"), text);
-    }
   });
 });

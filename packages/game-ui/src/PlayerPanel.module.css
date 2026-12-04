@@ -1,0 +1,108 @@
+.panel { display: flex; flex-direction: column; gap: .625rem; inline-size: 100%; }
+.vitals {
+  display: grid;
+  gap: .375rem;
+  padding: .5rem;
+  border: 1px solid rgb(255 255 255 / .09);
+  border-radius: .75rem;
+  background: rgb(8 8 8 / .82);
+}
+/* A shown seat's panel stands in the viewer's place in the seat's colour. */
+.panel[data-seat] .vitals {
+  border-color: color-mix(in srgb, var(--game-seat) 55%, transparent);
+  box-shadow: inset 0 3px 0 var(--game-seat);
+}
+.panel[data-seat] .name { color: var(--game-seat); }
+/* What combat damage would do: "→ 37 · 3 damage" and the commander damage
+   it adds; or why it is refused. */
+.after { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: .25rem; min-inline-size: 0; }
+.pending {
+  display: inline-flex;
+  padding: .125rem .375rem;
+  border: 1px dashed var(--game-bad);
+  border-radius: 999px;
+  color: #ffb4b4;
+  font: 700 .6875rem/1 var(--game-sans);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.outcome {
+  overflow: hidden;
+  color: #ffb4b4;
+  font: 700 .75rem/1.2 var(--game-sans);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.outcome[data-refused] { color: var(--game-muted); font-weight: 600; }
+.name { color: var(--game-muted); font: 600 .75rem/1.2 var(--game-sans); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lifeRow { display: flex; align-items: center; justify-content: space-between; gap: .25rem; }
+.lifeValue, .lifeInput {
+  flex: 1;
+  min-inline-size: 0;
+  padding: 0 .25rem;
+  border: 0;
+  border-radius: .375rem;
+  background: transparent;
+  color: var(--game-text);
+  font: 700 2rem/1.1 var(--game-sans);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+/* Before the game starts life reads the same; only the controls are inactive. */
+.lifeValue:disabled { color: var(--game-text); opacity: 1; cursor: default; }
+.lifeValue:not(:disabled) { cursor: text; }
+.lifeValue:not(:disabled):hover { background: rgb(255 255 255 / .06); }
+.lifeInput { inline-size: 100%; background: #050505; outline: 1px solid var(--game-accent); font-size: 1.5rem; }
+.lifeStep, .more {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  inline-size: 1.75rem;
+  block-size: 1.75rem;
+  padding: 0;
+  border: 1px solid rgb(255 255 255 / .16);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--game-soft);
+  cursor: pointer;
+}
+.lifeStep:hover:not(:disabled), .more:hover { border-color: var(--game-control-line); color: var(--game-text); background: rgb(255 255 255 / .06); }
+/* Inactive before the game starts: still plainly a control, plainly off. */
+.lifeStep:disabled { opacity: 1; color: rgb(255 255 255 / .42); border-style: dashed; border-color: rgb(255 255 255 / .24); cursor: not-allowed; }
+.chips { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem; }
+.counter { box-shadow: none; background: rgb(255 255 255 / .04); border-color: rgb(255 255 255 / .14); }
+.more { inline-size: auto; min-inline-size: 1.75rem; gap: .25rem; padding-inline: .375rem; block-size: 1.5rem; font: 600 .6875rem/1 var(--game-sans); }
+.designation {
+  display: inline-flex;
+  align-items: center;
+  gap: .25rem;
+  block-size: 1.5rem;
+  padding: 0 .5rem;
+  border: 1px solid #b8953a;
+  border-radius: 999px;
+  background: rgb(184 149 58 / .16);
+  color: #f5d77a;
+  font: 600 .6875rem/1 var(--game-sans);
+  cursor: pointer;
+}
+.designation:disabled { cursor: default; }
+.zone {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  gap: .25rem;
+  padding: .375rem .375rem .25rem;
+  border: 1px dashed rgb(255 255 255 / .12);
+  border-radius: .625rem;
+  transition: background var(--game-fast), border-color var(--game-fast);
+}
+.zone[data-eligible] { border-color: rgb(255 255 255 / .32); }
+.zone[data-target] { border-color: var(--game-accent); border-style: solid; background: var(--game-selection); box-shadow: 0 0 0 1px var(--game-accent); }
+/* An empty zone (the command zone once the commander is cast) is a slim
+   labelled slot until a card comes back. */
+.zone[data-empty] { padding-block: .625rem; }
+.zoneCards { display: flex; gap: .375rem; }
+.zoneLabel { color: var(--game-muted); font: 600 .6875rem/1.2 var(--game-sans); }

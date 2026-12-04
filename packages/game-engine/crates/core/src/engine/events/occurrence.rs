@@ -1,0 +1,1508 @@
+use super::*;
+
+impl RulesTxn {
+    #[inline]
+    pub(super) fn apply_move(
+        &mut self,
+        object: ObjectId,
+        destination: Zone,
+        arg2: (Option<(PlayerId, CardFace)>, bool),
+        entry_state: Option<&Self>,
+        modifiers: battlefield_entry::EntryModifiers,
+    ) -> Result<MoveOutcome, String> {
+        apply_move(self, object, destination, arg2, entry_state, modifiers)
+    }
+
+    #[inline]
+    pub(super) fn destruction_is_prevented(
+        &self,
+        object: ObjectId,
+        before: Option<&PreEventFacts>,
+    ) -> Result<bool, String> {
+        destruction_is_prevented(self, object, before)
+    }
+
+    #[inline]
+    pub(crate) fn apply_occurrence(
+        &mut self,
+        proposed: &ProposedEvent,
+    ) -> Result<EventFacts, String> {
+        apply_occurrence(self, proposed)
+    }
+
+    // CR 611.3b, 613.1f, 702.12b, 704.3: simultaneous destruction
+    // consumes the common prior layer-6 view. Ordered leaves capture fresh facts.
+    // No new snapshot state: this authority is already in occurrence evidence.
+    // https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+    #[inline]
+    pub(crate) fn apply_occurrence_with_prior(
+        &mut self,
+        proposed: &ProposedEvent,
+        before: Option<&PreEventFacts>,
+    ) -> Result<EventFacts, String> {
+        apply_occurrence_with_prior(self, proposed, before)
+    }
+
+    /// CR 400.7, 701.23e: one occurrence, with each physical departure from a
+    /// publicly known hand accounted once, around any nested leaves (a
+    /// discard is a move).
+    #[inline]
+    pub(super) fn apply_prepared_occurrence(
+        &mut self,
+        proposed: &ProposedEvent,
+        before: Option<&PreEventFacts>,
+        authority: BatchAuthority<'_>,
+    ) -> Result<EventFacts, String> {
+        apply_prepared_occurrence(self, proposed, before, authority)
+    }
+
+    #[inline]
+    pub(super) fn apply_occurrence_with_entry_state(
+        &mut self,
+        proposed: &ProposedEvent,
+        before: Option<&PreEventFacts>,
+        authority: BatchAuthority<'_>,
+        entry_state: Option<&Self>,
+    ) -> Result<EventFacts, String> {
+        apply_occurrence_with_entry_state(self, proposed, before, authority, entry_state)
+    }
+
+    #[inline]
+    pub(super) fn apply_occurrence_leaf(
+        &mut self,
+        proposed: &ProposedEvent,
+        before: Option<&PreEventFacts>,
+        authority: BatchAuthority<'_>,
+        entry_state: Option<&Self>,
+    ) -> Result<EventFacts, String> {
+        apply_occurrence_leaf(self, proposed, before, authority, entry_state)
+    }
+}
+
+fn apply_move(
+    txn: &mut RulesTxn,
+    object: ObjectId,
+    destination: Zone,
+    (intended, face_down_cast): (Option<(PlayerId, CardFace)>, bool),
+    entry_state: Option<&RulesTxn>,
+    modifiers: battlefield_entry::EntryModifiers,
+) -> Result<MoveOutcome, String> {
+    let object = &object;
+    let redirect = entry_state
+        .unwrap_or(txn)
+        .settle_move(*object, destination)?;
+    let destination = &redirect
+        .as_ref()
+        .map_or(destination, |redirect| redirect.destination);
+    let o = txn.current(*object)?.clone();
+    // CR 712.8a,f, 712.11-14: use the chosen face on a cast or land
+    // play, retain it on spell resolution, and otherwise use the front.
+    let face = match *destination {
+        Zone::Battlefield if o.zone == Zone::Stack => object.face,
+        Zone::Battlefield | Zone::Stack => intended.map_or(CardFace::Front, |(_, face)| face),
+        _ => CardFace::Front,
+    };
+    // CR 702.37c, 708.3-708.4: a face-down cast is turned face down
+    // before it is put on the stack, and the spell becomes a face-down
+    // permanent. Every other move turns the card face up (CR 708.9).
+    let face_down_entry = match *destination {
+        Zone::Stack => face_down_cast,
+        Zone::Battlefield => o.zone == Zone::Stack && o.face_down,
+        _ => false,
+    };
+    if face_down_cast && (*destination != Zone::Stack || face != CardFace::Front) {
+        return Err("face-down cast outside the stack".into());
+    }
+    // CR 304.4, 307.4, 712.14b: an instant or sorcery cannot enter.
+    if *destination == Zone::Battlefield
+        && matches!(
+            txn.face_definition(object.card, face)?.characteristics.kind,
+            CardKind::Instant | CardKind::Sorcery
+        )
+    {
+        return Err("an instant or sorcery cannot enter the battlefield".into());
+    }
+    // CR 111.8: once a token has left the battlefield it cannot move again.
+    if txn
+        .state
+        .rules
+        .tokens
+        .get(&object.card)
+        .is_some_and(|t| t.is_token(&o))
+        && o.zone != Zone::Battlefield
+    {
+        return Err("token cannot move again after leaving battlefield".into());
+    }
+    txn.retain_source_lki(*object)?;
+    let owner = txn
+        .state
+        .rules
+        .cards
+        .get(&object.card)
+        .ok_or("missing movement card")?
+        .owner;
+    if let Zone::Hand { owner: p }
+    | Zone::Graveyard { owner: p }
+    | Zone::Library { owner: p }
+    | Zone::Command { owner: p } = destination
+        && *p != owner
+    {
+        return Err("zone owner invariant".into());
+    }
+    if txn
+        .state
+        .rules
+        .match_state
+        .as_ref()
+        .is_some_and(|m| m.setup.is_none())
+        && o.zone == (Zone::Library { owner })
+        && *destination == (Zone::Hand { owner })
+    {
+        let oracle_id = txn.state.rules.cards[&object.card].oracle_id.clone();
+        txn.remember_draw(owner, oracle_id);
+    }
+    txn.rules_mut()
+        .mana_ability_uses
+        .retain(|k| k.source != *object);
+    txn.rules_mut()
+        .activation_uses
+        .retain(|k| k.source != *object);
+    // CR 400.7: a zone move creates a new incarnation, and an actual
+    // outcome explicitly provides its successor. No stale lookup.
+    let successor = ObjectId {
+        face,
+        card: object.card,
+        incarnation: object
+            .incarnation
+            .checked_add(1)
+            .ok_or("incarnation resource limit")?,
+    };
+    txn.rules_mut()
+        .commander_returns
+        .retain(|id| id.card != object.card);
+    if txn.state.rules.commanders.history(object.card).is_some()
+        && matches!(destination, Zone::Graveyard { .. } | Zone::Exile)
+    {
+        txn.rules_mut().commander_returns.insert(successor);
+    }
+    let intended_controller = intended.map(|(player, _)| player);
+    let controller = if *destination == Zone::Battlefield {
+        intended_controller.unwrap_or(o.controller)
+    } else if *destination == Zone::Stack {
+        intended_controller.unwrap_or(owner)
+    } else {
+        owner
+    };
+    let timestamp = if *destination == Zone::Battlefield {
+        Some(txn.allocate_timestamp(entry_state)?)
+    } else {
+        None
+    };
+    let prior = entry_state.unwrap_or(txn);
+    let mut entering = prior.new_zone_object(
+        successor,
+        controller,
+        *destination,
+        face_down_entry,
+        timestamp,
+        &modifiers,
+    );
+    if *destination == Zone::Battlefield {
+        // CR 702.109a: a paid alternative cost can grant haste to the
+        // entrant before its characteristics are read on the battlefield.
+        if let Some(spell) = modifiers.resolving_spell {
+            entering.entry_haste = prior
+                .paid_permanent_completion(prior.entry(spell)?)?
+                .is_some_and(|completion| completion.grant_haste);
+        }
+        let replacements = prior.apply_entry_replacements(*object, &mut entering, &modifiers, None);
+        for placed in txn.defer_replacement(replacements)? {
+            txn.record_quantity(placed);
+        }
+    }
+    txn.remove_from_combat(*object);
+    txn.remove_regeneration_shields(*object);
+    for library in txn.rules_mut().libraries.values_mut() {
+        library.retain(|c| *c != object.card);
+    }
+    if let Zone::Library { owner } = destination {
+        txn.rules_mut()
+            .libraries
+            .entry(*owner)
+            .or_default()
+            .push(object.card);
+    }
+    txn.rules_mut().objects.insert(object.card, entering);
+    // CR 708.9: a face-down permanent or spell leaving for any zone other
+    // than the battlefield is revealed to all players as it moves. Public
+    // zones show it; a hand or library keeps that public knowledge.
+    if o.face_down && !face_down_entry {
+        match *destination {
+            Zone::Hand { owner } => txn.remember_revealed_hand(owner, &[successor])?,
+            Zone::Library { .. } => txn.remember_revealed_library_top(successor),
+            _ => {}
+        }
+    }
+    Ok(MoveOutcome {
+        previous: *object,
+        successor,
+        from: o.zone,
+        destination: *destination,
+        redirect,
+    })
+}
+
+fn destruction_is_prevented(
+    txn: &RulesTxn,
+    object: ObjectId,
+    before: Option<&PreEventFacts>,
+) -> Result<bool, String> {
+    let Some(before) = before else {
+        return txn.has_keyword(object, KeywordAbility::Indestructible);
+    };
+    // The leaf's facts are produced against its pre-event fork, not supplied
+    // by a caller. Captured characteristics may include layer-4 effects.
+    // Missing facts never mean an unprotected target. Restore verifies the
+    // complete prior payload (including keywords) through boundary replay.
+    let [fact] = before.objects.as_slice() else {
+        return Err("missing or ambiguous destruction prior object".into());
+    };
+    let current = txn.current(object)?;
+    txn.validate_fact_identity(fact)?;
+    if fact.object != object
+        || fact.zone != Zone::Battlefield
+        || current.zone != fact.zone
+        || fact.owner != txn.state.rules.cards[&object.card].owner
+        || fact.controller != current.controller
+    {
+        return Err("mismatched destruction prior object".into());
+    }
+    Ok(fact.keywords.contains(&KeywordAbility::Indestructible))
+}
+
+fn apply_occurrence(txn: &mut RulesTxn, proposed: &ProposedEvent) -> Result<EventFacts, String> {
+    txn.apply_occurrence_with_prior(proposed, None)
+}
+
+fn apply_occurrence_with_prior(
+    txn: &mut RulesTxn,
+    proposed: &ProposedEvent,
+    before: Option<&PreEventFacts>,
+) -> Result<EventFacts, String> {
+    txn.apply_prepared_occurrence(proposed, before, BatchAuthority::Ordinary)
+}
+
+fn apply_prepared_occurrence(
+    txn: &mut RulesTxn,
+    proposed: &ProposedEvent,
+    before: Option<&PreEventFacts>,
+    authority: BatchAuthority<'_>,
+) -> Result<EventFacts, String> {
+    txn.apply_occurrence_with_entry_state(proposed, before, authority, None)
+}
+
+fn apply_occurrence_with_entry_state(
+    txn: &mut RulesTxn,
+    proposed: &ProposedEvent,
+    before: Option<&PreEventFacts>,
+    authority: BatchAuthority<'_>,
+    entry_state: Option<&RulesTxn>,
+) -> Result<EventFacts, String> {
+    let known_hand = txn.known_hand_cards();
+    let actual = txn.apply_occurrence_leaf(proposed, before, authority, entry_state)?;
+    txn.forget_departed_hand_cards(known_hand)?;
+    Ok(actual)
+}
+
+fn apply_occurrence_leaf(
+    _txn: &mut RulesTxn,
+    proposed: &ProposedEvent,
+    before: Option<&PreEventFacts>,
+    authority: BatchAuthority<'_>,
+    entry_state: Option<&RulesTxn>,
+) -> Result<EventFacts, String> {
+    let regeneration = match authority {
+        BatchAuthority::Settlement(batch_settlement::SettlementAuthority::Regeneration(
+            permission,
+        )) => Some(permission),
+        _ => None,
+    };
+    if regeneration::creates_shield(proposed)
+        && !matches!(authority, BatchAuthority::CreateRegenerationShield)
+    {
+        return Err("regeneration shield requires authenticated creation".into());
+    }
+
+    let actual = match proposed {
+        ProposedEvent::Mill {
+            player,
+            count,
+            cards,
+        } => _txn.apply_mill(*player, count, cards, before)?,
+
+        ProposedEvent::ReorderLibraryTop {
+            player,
+            looked,
+            top,
+        } => _txn.apply_library_top_reorder(*player, looked, top)?,
+        ProposedEvent::PutLibraryPrefixOnBottom {
+            player,
+            looked,
+            bottom,
+            random,
+        } => _txn.apply_library_prefix_to_bottom(*player, looked, bottom, *random)?,
+        ProposedEvent::PartitionLibraryTop {
+            player,
+            looked,
+            top,
+            selected,
+            destination,
+        } => _txn.apply_library_partition(*player, looked, top, selected, *destination, before)?,
+        ProposedEvent::ShuffleLibrary { player } => _txn.apply_library_shuffle(*player, None)?,
+        ProposedEvent::ShuffleLibraryToTop { player, found } => {
+            _txn.apply_library_shuffle(*player, *found)?
+        }
+        ProposedEvent::RevealFound { player, objects } => {
+            _txn.apply_found_reveal(*player, objects)?
+        }
+        ProposedEvent::Attach { object, target } => {
+            let prior = entry_state.unwrap_or(_txn);
+            let current = prior.current(*object)?;
+            let target_valid = match target {
+                Some(t) => {
+                    *t != *object
+                        && prior.current(*t).is_ok_and(|o| {
+                            o.present_on_battlefield() && prior.is_live(o.controller)
+                        })
+                        && prior.attachment_legal(*object, *t)?
+                        && !prior.protected_from(*t, prior.color_layer(*object)?.as_ref())?
+                }
+                None => true,
+            };
+            // CR 704.5p: anything attached may become unattached; only an
+            // Aura or Equipment attaches.
+            if !current.present_on_battlefield()
+                || !prior.is_live(current.controller)
+                || (target.is_some()
+                    && !prior
+                        .structural_characteristics(*object)?
+                        .subtypes
+                        .iter()
+                        .any(|s| s == "Equipment" || s == "Aura"))
+                || !target_valid
+            {
+                return Err("invalid attachment event".into());
+            }
+            let previous = current.attached_to;
+            let target = target.map(AttachmentHost::Object);
+            let rank = prior.apnap_rank(current.controller);
+            let allocation = if previous != target && target.is_some() {
+                Some(_txn.allocate_timestamp(entry_state)?)
+            } else {
+                None
+            };
+            let o = _txn
+                .rules_mut()
+                .objects
+                .get_mut(&object.card)
+                .ok_or("missing attachment")?;
+            if previous != target {
+                o.attached_to = target;
+                o.attachment_timestamp = allocation;
+                if let Some(timestamp) = allocation {
+                    o.keyword_timestamp = Some(timestamp);
+                    o.keyword_rank = rank;
+                }
+            }
+            EventFacts {
+                object: Some(*object),
+                attachment: Some(AttachmentChange {
+                    previous,
+                    target,
+                    timestamp: None,
+                }),
+                ..Default::default()
+            }
+        }
+        ProposedEvent::DestroyPermanent { object } => {
+            if !_txn
+                .current(*object)
+                .is_ok_and(|o| o.present_on_battlefield())
+            {
+                return Err("invalid destroy permanent event".into());
+            }
+            // CR 702.12b, 701.8b, 614.17c: a forbidden destruction
+            // never reaches Move or its death-to-exile replacement.
+            if _txn.destruction_is_prevented(*object, before)? {
+                return Ok(EventFacts {
+                    object: Some(*object),
+                    replacement: None,
+                    prevented: true,
+                    ..Default::default()
+                });
+            }
+            if let Some(shield) = _txn.settle_destruction(*object, regeneration, before)? {
+                return _txn.apply_regeneration(*object, shield);
+            }
+            _txn.apply_occurrence_leaf(
+                &ProposedEvent::Move {
+                    object: *object,
+                    destination: Zone::Graveyard {
+                        owner: _txn.state.rules.cards[&object.card].owner,
+                    },
+                },
+                before,
+                authority,
+                entry_state,
+            )?
+        }
+        ProposedEvent::GivePlayerCounters {
+            player,
+            poison,
+            energy,
+        } => {
+            if !matches!(authority, BatchAuthority::PlaceCounters) {
+                return Err("counter placement requires complete batch authority".into());
+            }
+            let recipient = &mut _txn.rules_mut().players[player.0 as usize];
+            recipient.poison_counters.add(poison);
+            recipient.energy_counters.add(energy);
+            EventFacts::default()
+        }
+        ProposedEvent::PutCounters { object, counters } => {
+            if !matches!(
+                authority,
+                BatchAuthority::PlaceCounters | BatchAuthority::PlaceMainPhaseLore
+            ) {
+                return Err("counter placement requires complete batch authority".into());
+            }
+            // The staged allocation checks which permanents this instruction
+            // permits. Proliferate can add to a formerly animated land.
+            if !_txn.current(*object)?.present_on_battlefield()
+                || counters.is_empty()
+                || counters.iter().any(|c| c.amount <= Quantity::zero())
+                || counters.windows(2).any(|w| w[0].counter >= w[1].counter)
+            {
+                return Err("invalid counter placement".into());
+            }
+            // CR 614.1a, 614.16: each kind is one member a quantity
+            // replacement may modify; a resolving effect's placement is
+            // produced by an effect, precombat-main lore is not.
+            let prior = entry_state.unwrap_or(_txn);
+            let effect = matches!(authority, BatchAuthority::PlaceCounters);
+            let controller = prior.current(*object)?.controller;
+            // `creature` answers the printed recipient noun (replacement::applies).
+            let creature = prior.is_battlefield_creature(*object)?;
+            let mut placed = vec![];
+            for c in counters {
+                let application = entry_state.unwrap_or(_txn).replace_quantity(
+                    replacement::QuantityMember::Counters {
+                        holder: *object,
+                        controller,
+                        creature,
+                        counter: &c.counter,
+                        shown: Some(*object),
+                    },
+                    &c.amount,
+                    effect,
+                );
+                placed.push(_txn.defer_replacement(application)?);
+            }
+            // CR 613.7c: existing counters of the same kind share the
+            // timestamp of the new placement.
+            let timestamp = _txn.allocate_timestamp(entry_state)?;
+            let o = _txn
+                .rules_mut()
+                .objects
+                .get_mut(&object.card)
+                .ok_or("missing counter recipient")?;
+            for (c, application) in counters.iter().zip(&placed) {
+                o.add_counters(&c.counter, &application.amount, timestamp);
+            }
+            for application in placed {
+                _txn.record_quantity(application);
+            }
+            EventFacts::default()
+        }
+        ProposedEvent::PayCounterCost { object, cost } => {
+            if !matches!(authority, BatchAuthority::BoundPayment(_)) {
+                return Err("counter cost requires payment authority".into());
+            }
+            _txn.current(*object)?;
+            match cost {
+                CounterCost::Remove { counters } => {
+                    _txn.rules_mut()
+                        .objects
+                        .get_mut(&object.card)
+                        .ok_or("missing source")?
+                        .pay_counters(&counters.counter, &counters.amount)?;
+                }
+                CounterCost::Loyalty { change } => {
+                    _txn.pay_loyalty_counters(*object, change)?;
+                    _txn.stamp_loyalty_use(*object)?;
+                }
+            }
+            EventFacts::default()
+        }
+        ProposedEvent::RemoveCounters { object, counters } => {
+            // CR 122.3, 704.5q: the SBA can remove only the matching
+            // positive and negative P/T counters, in one occurrence.
+            if !matches!(authority, BatchAuthority::RemoveCounters)
+                && RulesTxn::annihilation(_txn.current(*object)?).as_ref() != Some(proposed)
+            {
+                return Err("invalid counter removal".into());
+            }
+            let row = _txn
+                .rules_mut()
+                .objects
+                .get_mut(&object.card)
+                .ok_or("missing counter removal recipient")?;
+            for counter in counters {
+                row.remove_counters(&counter.counter, &counter.amount);
+            }
+            EventFacts::default()
+        }
+        ProposedEvent::CreateTokens {
+            controller,
+            source,
+            count,
+            spec,
+            tapped,
+        } => _txn.apply_token_creation(*controller, *source, *count, spec, *tapped, entry_state)?,
+        event @ (ProposedEvent::CeaseToken { object }
+        | ProposedEvent::CeaseSpellCopy { object }) => {
+            _txn.apply_token_cessation(*object, event)?
+        }
+        ProposedEvent::Setup { action } => EventFacts {
+            setup: Some(_txn.apply_setup_action(action)?),
+            ..Default::default()
+        },
+        ProposedEvent::Damage { group } => {
+            if !matches!(
+                authority,
+                BatchAuthority::Settlement(batch_settlement::SettlementAuthority::Damage(_))
+            ) {
+                return Err("damage requires checked settlement authority".into());
+            }
+            _txn.write_damage(group)?
+        }
+        event @ (ProposedEvent::CreateEffect { .. } | ProposedEvent::CleanupEffects) => {
+            _txn.apply_effect_event(event, entry_state)?
+        }
+        ProposedEvent::GainLife { player, amount } | ProposedEvent::LoseLife { player, amount } => {
+            if !_txn.is_live(*player) || *amount <= Quantity::zero() {
+                return Err("invalid life change".into());
+            }
+            let change = if matches!(proposed, ProposedEvent::GainLife { .. }) {
+                let application = entry_state
+                    .unwrap_or(_txn)
+                    .replace_life_gain(*player, None, amount);
+                let application = _txn.defer_replacement(application)?;
+                _txn.apply_life_gain(application)?
+            } else {
+                let (previous, current) =
+                    _txn.rules_mut().players[player.0 as usize].lose_life(amount);
+                LifeChange {
+                    player: *player,
+                    previous,
+                    current,
+                    source: None,
+                }
+            };
+            EventFacts {
+                life: Some(change),
+                ..Default::default()
+            }
+        }
+        ProposedEvent::CounterStackObject { target, .. } => {
+            if !matches!(authority, BatchAuthority::CounterStackObject) {
+                return Err("counter requires authenticated resolution".into());
+            }
+            let index = _txn
+                .state
+                .rules
+                .stack
+                .iter()
+                .position(|entry| entry.id == *target)
+                .ok_or("missing counter target")?;
+            let entry = &_txn.state.rules.stack[index];
+            if !_txn.stack_entry_complete(entry) {
+                return Err("counter target is incomplete".into());
+            }
+            if _txn.spell_cannot_be_countered(entry)? {
+                return Ok(EventFacts {
+                    stack: Some(StackChange {
+                        target: *target,
+                        spell: false,
+                        source: None,
+                    }),
+                    prevented: true,
+                    ..Default::default()
+                });
+            }
+            let spell = entry.kind.is_spell();
+            let source = entry.source;
+            let movement = if spell {
+                let source = entry.source_id()?;
+                let owner = _txn
+                    .state
+                    .rules
+                    .cards
+                    .get(&source.card)
+                    .ok_or("missing countered spell physical card")?
+                    .owner;
+                let destination = _txn.stack_departure(entry, Zone::Graveyard { owner });
+                let EventFacts {
+                    movement: Some(movement),
+                    ..
+                } = _txn.apply_occurrence_leaf(
+                    &ProposedEvent::Move {
+                        object: source,
+                        destination,
+                    },
+                    before,
+                    authority,
+                    entry_state,
+                )?
+                else {
+                    return Err("missing countered spell movement".into());
+                };
+                Some(movement)
+            } else {
+                None
+            };
+            // CR 608.2m: if the counter names the resolving spell,
+            // its instruction still owns the detached invocation.
+            _txn.unstack(index)?;
+            EventFacts {
+                movement,
+                stack: Some(StackChange {
+                    target: *target,
+                    source,
+                    spell,
+                }),
+                ..Default::default()
+            }
+        }
+        ProposedEvent::PayManaSelected {
+            player,
+            cost,
+            spending,
+            restricted,
+        } => {
+            if !_txn.is_live(*player) || cost.generic.is_negative() {
+                return Err("invalid payment cost or player".into());
+            }
+            let payer = &_txn.state.rules.players[player.0 as usize];
+            let mut total = spending.clone();
+            for unit in restricted {
+                total.entry(unit.color).or_default().add(&unit.amount);
+            }
+            mtg_view::validate_selected_mana_cost(cost, &total)?;
+            let remaining = mtg_view::subtract_selected_mana(payer.mana.clone(), spending)?;
+            let buckets =
+                mtg_view::subtract_restricted_mana(payer.restricted_mana.clone(), restricted)?;
+            let payer = &mut _txn.rules_mut().players[player.0 as usize];
+            payer.mana = remaining;
+            payer.restricted_mana = buckets;
+            EventFacts {
+                player: Some(*player),
+                mana: Some(ManaChange {
+                    cost: Some(cost.clone()),
+                    spending: spending.clone(),
+                    restricted: restricted.clone(),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }
+        }
+        ProposedEvent::Sacrifice { object, player } => {
+            if !entry_state.unwrap_or(_txn).is_live(*player)
+                || !_txn.current(*object)?.present_on_battlefield()
+                || _txn.current(*object)?.controller != *player
+            {
+                return Err("invalid sacrifice event".into());
+            }
+            #[cfg(feature = "testkit")]
+            if matches!(authority, BatchAuthority::BoundPayment(_))
+                && crate::testkit::sacrifice_replacement_subject(*object)
+            {
+                let result = _txn.replace_quantity(
+                    replacement::QuantityMember::Counters {
+                        holder: *object,
+                        controller: *player,
+                        creature: true,
+                        counter: &mtg_contracts::kir::CounterKind::PlusOnePlusOne,
+                        shown: Some(*object),
+                    },
+                    &1.into(),
+                    true,
+                );
+                _txn.defer_replacement(result)?;
+            }
+            let owner = _txn
+                .state
+                .rules
+                .cards
+                .get(&object.card)
+                .ok_or("missing sacrificed card")?
+                .owner;
+            let EventFacts {
+                movement: Some(movement),
+                ..
+            } = _txn.apply_occurrence_leaf(
+                &ProposedEvent::Move {
+                    object: *object,
+                    destination: Zone::Graveyard { owner },
+                },
+                before,
+                authority,
+                entry_state,
+            )?
+            else {
+                return Err("missing sacrifice movement".into());
+            };
+            EventFacts {
+                movements: vec![movement],
+                action: Some(ZoneAction::Sacrifice { player: *player }),
+                ..Default::default()
+            }
+        }
+        ProposedEvent::DiscardCard { object, player } => {
+            if !_txn.is_live(*player)
+                || _txn.current(*object)?.zone != (Zone::Hand { owner: *player })
+            {
+                return Err("invalid discard event".into());
+            }
+            let EventFacts {
+                movement: Some(movement),
+                ..
+            } = _txn.apply_occurrence_leaf(
+                &ProposedEvent::Move {
+                    object: *object,
+                    destination: Zone::Graveyard { owner: *player },
+                },
+                before,
+                authority,
+                entry_state,
+            )?
+            else {
+                return Err("missing discard movement".into());
+            };
+            EventFacts {
+                movements: vec![movement],
+                action: Some(ZoneAction::Discard {
+                    player: *player,
+                    cycled: false,
+                }),
+                ..Default::default()
+            }
+        }
+
+        ProposedEvent::PutOnTopOwnerLibrary { object } => {
+            let owner = _txn
+                .state
+                .rules
+                .cards
+                .get(&object.card)
+                .ok_or("missing top-library card")?
+                .owner;
+            let previous_top = _txn
+                .state
+                .rules
+                .libraries
+                .get(&owner)
+                .and_then(|cards| cards.first())
+                .copied();
+            let EventFacts {
+                movement: Some(movement),
+                ..
+            } = _txn.apply_occurrence_leaf(
+                &ProposedEvent::Move {
+                    object: *object,
+                    destination: Zone::Library { owner },
+                },
+                before,
+                authority,
+                entry_state,
+            )?
+            else {
+                return Err("top-library movement invariant".into());
+            };
+            // CR 614.1a: a replacement (unearth's exile) can divert the
+            // move; only a card that reached the library goes on top.
+            if movement.destination == (Zone::Library { owner }) {
+                let cards = _txn
+                    .rules_mut()
+                    .libraries
+                    .get_mut(&owner)
+                    .ok_or("missing owner library")?;
+                cards.retain(|card| *card != object.card);
+                cards.insert(0, object.card);
+            }
+            EventFacts {
+                movement: Some(movement),
+                library: Some(LibraryChange {
+                    previous_top,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }
+        }
+        ProposedEvent::Lose { player, reason } => {
+            if !_txn.is_live(*player)
+                || match reason {
+                    // The singleton instruction and target were checked at the
+                    // batch boundary before any occurrence could change state.
+                    PlayerLossReason::Life => {
+                        _txn.state.rules.players[player.0 as usize].life > Quantity::zero()
+                    }
+                    PlayerLossReason::CommanderDamage => !_txn
+                        .state
+                        .rules
+                        .commanders
+                        .combat_loss_candidates()
+                        .contains(player),
+                    PlayerLossReason::Poison => {
+                        _txn.state.rules.players[player.0 as usize].poison_counters
+                            < Quantity::from(10)
+                    }
+                    PlayerLossReason::FailedDraw => {
+                        !_txn.state.rules.players[player.0 as usize].failed_draw
+                    }
+                }
+            {
+                return Err("invalid state-based player loss".into());
+            }
+            _txn.rules_mut().losing_players.push(*player);
+            EventFacts {
+                player: Some(*player),
+                loss: Some(*reason),
+                ..Default::default()
+            }
+        }
+        ProposedEvent::DeclareAttackers { attacks } => {
+            _txn.confirm_attack_declaration(attacks)?;
+            _txn.rules_mut().combat_declared = !attacks.is_empty();
+            let mut defenders: Vec<_> = attacks
+                .iter()
+                .filter_map(|(_, defender, planeswalker)| {
+                    planeswalker.is_none().then_some(*defender)
+                })
+                .collect();
+            defenders.sort();
+            defenders.dedup();
+            _txn.rules_mut().combat_defenders = defenders;
+            _txn.rules_mut().combat = attacks
+                .iter()
+                .map(|(attacker, defender, planeswalker)| Attacker {
+                    planeswalker: *planeswalker,
+                    defender_removed: planeswalker.is_some_and(|target| {
+                        !_txn.is_battlefield_planeswalker(target)
+                            || _txn
+                                .current(target)
+                                .is_ok_and(|o| o.controller != *defender)
+                    }),
+                    attacker: *attacker,
+                    defender: *defender,
+                    blocked: false,
+                    blockers: vec![],
+                })
+                .collect();
+            EventFacts {
+                attacks: attacks.clone(),
+                ..Default::default()
+            }
+        }
+        ProposedEvent::DeclareBlockers { player, blocks } => {
+            _txn.validate_blocks(*player, blocks)?;
+            for (b, a) in blocks {
+                let attacker = _txn
+                    .rules_mut()
+                    .combat
+                    .iter_mut()
+                    .find(|x| x.attacker == *a)
+                    .ok_or("missing blocker attacker")?;
+                attacker.blocked = true;
+                attacker.blockers.push(*b);
+                _txn.rules_mut().blocking_creatures.insert(*b);
+            }
+            EventFacts {
+                blocks: blocks.clone(),
+                player: Some(*player),
+                ..Default::default()
+            }
+        }
+        ProposedEvent::DrawInstruction { player, amount } => {
+            if !_txn.is_live(*player) || *amount <= Quantity::zero() {
+                return Err("invalid draw instruction".into());
+            }
+            let hand_size = _txn
+                .state
+                .rules
+                .objects
+                .values()
+                .filter(|o| o.zone == (Zone::Hand { owner: *player }))
+                .count();
+            let application = _txn.replace_quantity(
+                replacement::QuantityMember::DrawCards {
+                    player: *player,
+                    hand_size,
+                },
+                amount,
+                false,
+            );
+            let application = _txn.defer_replacement(application)?;
+            _txn.record_quantity(application);
+            EventFacts::default()
+        }
+        ProposedEvent::DrawAttempt { player, to_command } => {
+            if !_txn.is_live(*player) {
+                return Err("invalid draw player".into());
+            }
+            if let Some(card) = _txn.top_library_card(*player) {
+                let object = _txn.object_id(card).ok_or("missing library object")?;
+                let destination = if *to_command {
+                    if _txn.state.rules.commanders.history(card).is_none() {
+                        return Err("invalid commander draw replacement".into());
+                    }
+                    Zone::Command { owner: *player }
+                } else {
+                    Zone::Hand { owner: *player }
+                };
+                EventFacts::moved(_txn.apply_move(
+                    object,
+                    destination,
+                    (None, false),
+                    None,
+                    Default::default(),
+                )?)
+            } else {
+                if *to_command {
+                    return Err("missing commander draw replacement".into());
+                }
+                // CR 121.6a: an empty library can still have its draw
+                // replaced. Only an unreplaced attempt sets the SBA flag.
+                let replacement = _txn.replace_quantity(
+                    replacement::QuantityMember::DrawFromEmptyLibrary { player: *player },
+                    &Quantity::from(1),
+                    false,
+                );
+                let replacement = _txn.defer_replacement(replacement)?;
+                if replacement.applied.is_empty() {
+                    _txn.rules_mut().players[player.0 as usize].failed_draw = true;
+                }
+                _txn.record_quantity(replacement);
+                EventFacts::default()
+            }
+        }
+        ProposedEvent::ClearDamage { objects, marked } => {
+            if objects.is_empty() || objects.windows(2).any(|pair| pair[0] >= pair[1]) {
+                return Err("empty or noncanonical damage clearing set".into());
+            }
+            for object in objects {
+                let o = _txn.current(*object)?;
+                if o.zone != Zone::Battlefield || (!marked && !o.deathtouch_damage) {
+                    return Err("invalid damage clearing recipient".into());
+                }
+            }
+            let mut cleared_damage = Vec::new();
+            for object in objects {
+                let row = _txn
+                    .rules_mut()
+                    .objects
+                    .get_mut(&object.card)
+                    .ok_or("missing damage clearing object")?;
+                if let Some(amount) = row.clear_damage(*marked) {
+                    cleared_damage.push((*object, amount));
+                }
+            }
+            EventFacts {
+                objects: objects.clone(),
+                cleared_damage,
+                ..Default::default()
+            }
+        }
+        ProposedEvent::StateBasedGraveyard { object, reason } => {
+            let o = _txn.current(*object)?;
+            let facts = match before {
+                Some(prior) => prior
+                    .objects
+                    .iter()
+                    .find(|f| f.object == *object)
+                    .ok_or("missing common-prior SBA object")?
+                    .clone(),
+                None => _txn.object_before(*object)?,
+            };
+            let toughness = facts
+                .characteristics
+                .toughness
+                .as_ref()
+                .ok_or("missing SBA toughness")?;
+            // CR 704.5f-h: these state-based actions apply only to creatures.
+            if !o.present_on_battlefield()
+                || facts.zone != Zone::Battlefield
+                || !facts.characteristics.has_type(CardKind::Creature)
+                || match reason {
+                    CreatureLossReason::ZeroToughness => toughness > &Quantity::zero(),
+                    CreatureLossReason::Deathtouch => {
+                        toughness <= &Quantity::zero() || !facts.deathtouch_damage
+                    }
+                    CreatureLossReason::LethalDamage => {
+                        toughness <= &Quantity::zero() || &facts.marked_damage < toughness
+                    }
+                }
+            {
+                return Err("invalid creature SBA".into());
+            }
+            if *reason != CreatureLossReason::ZeroToughness
+                && facts.keywords.contains(&KeywordAbility::Indestructible)
+            {
+                return Err("indestructible creature ignores destruction SBA".into());
+            }
+            if *reason != CreatureLossReason::ZeroToughness
+                && let Some(shield) = _txn.settle_destruction(*object, regeneration, before)?
+            {
+                return _txn.apply_regeneration(*object, shield);
+            }
+            let destination = Zone::Graveyard {
+                owner: _txn.state.rules.cards[&object.card].owner,
+            };
+            let EventFacts {
+                movement: Some(movement),
+                ..
+            } = _txn.apply_occurrence_leaf(
+                &ProposedEvent::Move {
+                    object: *object,
+                    destination,
+                },
+                before,
+                authority,
+                entry_state,
+            )?
+            else {
+                return Err("SBA movement".into());
+            };
+            EventFacts {
+                movement: Some(movement),
+                creature_loss: Some(*reason),
+                ..Default::default()
+            }
+        }
+        ProposedEvent::Untap { object } => {
+            let o = _txn.current(*object)?;
+            if !o.present_on_battlefield() || !o.tapped {
+                return Err("invalid untap event".into());
+            }
+            // CR 122.1d, 614.1a: a stun counter is removed instead, on
+            // every untap path (untap step, effects and costs).
+            let stun = mtg_contracts::kir::CounterKind::Stun;
+            if o.counter_count(&stun) > Quantity::zero() {
+                _txn.rules_mut()
+                    .objects
+                    .get_mut(&object.card)
+                    .ok_or("missing untap object")?
+                    .remove_counters(&stun, &Quantity::from(1));
+                return Ok(EventFacts::default());
+            }
+            _txn.rules_mut()
+                .objects
+                .get_mut(&object.card)
+                .ok_or("missing untap object")?
+                .tapped = false;
+            _txn.mark_chosen_cost_untapped(*object);
+            EventFacts {
+                object: Some(*object),
+                tapped: Some(false),
+                ..Default::default()
+            }
+        }
+        ProposedEvent::ClearMana { player } => {
+            if !_txn.is_live(*player) {
+                return Err("invalid mana clearing player".into());
+            }
+            let p = &mut _txn.rules_mut().players[player.0 as usize];
+            let previous = std::mem::take(&mut p.mana);
+            let previous_restricted = std::mem::take(&mut p.restricted_mana);
+            triggers::forget_spent_origins(_txn.rules_mut());
+            EventFacts {
+                player: Some(*player),
+                mana: Some(ManaChange {
+                    previous,
+                    restricted: previous_restricted,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }
+        }
+        ProposedEvent::LandPlayed { player } => {
+            if !_txn.main_phase_action(*player) || !_txn.has_land_play_allowance(*player)? {
+                return Err("invalid land-play counting event".into());
+            }
+            let previous = _txn.state.rules.turn.lands_played;
+            let current = previous.checked_add(1).ok_or("land play resource limit")?;
+            _txn.rules_mut().turn.lands_played = current;
+            EventFacts {
+                player: Some(*player),
+                land_plays: Some(LandPlayChange { previous, current }),
+                ..Default::default()
+            }
+        }
+        ProposedEvent::TurnTransition { next, owner } => {
+            if !matches!(_txn.state.rules.frame, Frame::Transition)
+                || _txn.next_turn_state()? != (next.clone(), *owner)
+            {
+                return Err("invalid turn-transition event".into());
+            }
+            // CR510.4/702.7b: capture eligibility atomically as the first
+            // damage step begins, before any later departure boundary.
+            if next.step == TurnStep::FirstStrikeDamage {
+                _txn.rules_mut().first_strike_participants = _txn.first_strikers()?;
+            }
+            // CR511.3: remove every combatant as the end of combat step
+            // ends, before the separately budgeted postcombat entry unit.
+            if _txn.state.rules.turn.step == TurnStep::EndCombat {
+                _txn.clear_combat();
+                _txn.rules_mut().history.combat = None;
+            }
+            // CR 503.1a, 702.30a: count each player's upkeeps as they begin.
+            if next.step == TurnStep::Upkeep && next.step != _txn.state.rules.turn.step {
+                _txn.rules_mut().players[owner.0 as usize].upkeeps += 1;
+            }
+            let previous = std::mem::replace(&mut _txn.rules_mut().turn, next.clone());
+            let previous_owner = std::mem::replace(&mut _txn.rules_mut().turn_owner, *owner);
+            _txn.rules_mut().active = _txn.is_live(*owner).then_some(*owner);
+            if next.number != previous.number {
+                _txn.expire_characteristics_at_turn_start(previous_owner, *owner);
+                _txn.rules_mut().mana_ability_uses.clear();
+                _txn.rules_mut().activation_uses.clear();
+                _txn.rules_mut().trigger_uses.clear();
+                _txn.rules_mut().history.rotate(next.number);
+                _txn.rules_mut().play_permission_uses = std::array::from_fn(|_| vec![]);
+                let active = _txn.state.rules.active;
+                for o in _txn.rules_mut().objects.values_mut() {
+                    if o.zone == Zone::Battlefield && Some(o.controller) == active {
+                        o.attack_ready = true;
+                    }
+                }
+            }
+            let phased_in = if next.step == TurnStep::Untap {
+                _txn.phase_in_for_next_untap(previous_owner)?
+            } else {
+                vec![]
+            };
+            EventFacts {
+                turn: Some(TurnChange {
+                    phased_in,
+                    previous,
+                    current: next.clone(),
+                    previous_owner,
+                    owner: *owner,
+                }),
+                ..Default::default()
+            }
+        }
+        // CR 701.27a, 708.8, 712.18: the same permanent changes face.
+        // CR 613.7f-g,m: both operations refresh its keyword timestamp.
+        ProposedEvent::ChangeFace { object, change } => {
+            use mtg_contracts::kir::FaceChange;
+            let prior = _txn.current(*object)?;
+            if !prior.present_on_battlefield() {
+                return Err("face change requires a present permanent".into());
+            }
+            let definition = _txn.definition(object.card)?;
+            let (turns, megamorph) = match change {
+                FaceChange::OtherPrintedFace => {
+                    let turns = prior
+                        .transforms
+                        .checked_add(1)
+                        .ok_or("face change count limit")?;
+                    if prior.face_down
+                        || !definition.supports_permanent_face_change()
+                        || definition
+                            .face(state::face_after(object.face, turns))
+                            .is_none_or(|face| {
+                                matches!(
+                                    face.characteristics.kind,
+                                    CardKind::Instant | CardKind::Sorcery
+                                )
+                            })
+                    {
+                        return Err("invalid other printed face".into());
+                    }
+                    (turns, false)
+                }
+                FaceChange::RevealFront => {
+                    let morph = definition
+                        .face_down
+                        .as_ref()
+                        .ok_or("revealing a card without morph")?;
+                    if !prior.face_down || !object.face.is_front() {
+                        return Err("invalid turn face up event".into());
+                    }
+                    (prior.transforms, morph.kind == FaceDownKind::Megamorph)
+                }
+            };
+            // CR 614.1e, 614.16, 702.37b: the megamorph counter is put
+            // as the permanent turns face up. The prospective face
+            // determines whether it is a creature.
+            let controller = prior.controller;
+            let application = if megamorph {
+                let mut face_up = _txn.fork();
+                face_up
+                    .rules_mut()
+                    .objects
+                    .get_mut(&object.card)
+                    .ok_or("missing face-down object")?
+                    .face_down = false;
+                let application = _txn.replace_quantity(
+                    replacement::QuantityMember::Counters {
+                        holder: *object,
+                        controller,
+                        // `creature` answers the printed recipient noun (replacement::applies).
+                        creature: face_up.is_battlefield_creature(*object)?,
+                        counter: &mtg_contracts::kir::CounterKind::PlusOnePlusOne,
+                        shown: Some(*object),
+                    },
+                    &Quantity::from(1),
+                    true,
+                );
+                Some(_txn.defer_replacement(application)?)
+            } else {
+                None
+            };
+            let rank = _txn.apnap_rank(controller);
+            let timestamp = _txn.allocate_timestamp(entry_state)?;
+            let permanent = _txn
+                .rules_mut()
+                .objects
+                .get_mut(&object.card)
+                .ok_or("missing face-change object")?;
+            permanent.transforms = turns;
+            permanent.face_down = false;
+            permanent.keyword_timestamp = Some(timestamp);
+            permanent.keyword_rank = rank;
+            if let Some(application) = application {
+                permanent.plus_one_counters.add(&application.amount);
+                _txn.record_quantity(application);
+            }
+            // CR 506.4: a permanent that stops being a creature leaves combat.
+            if !_txn.is_battlefield_creature(*object)? {
+                _txn.remove_from_combat(*object);
+            }
+            EventFacts {
+                object: Some(*object),
+                ..Default::default()
+            }
+        }
+        ProposedEvent::Tap { object } => {
+            let o = _txn.current(*object)?;
+            if !o.present_on_battlefield() || o.tapped {
+                return Err("invalid tap event".into());
+            }
+            _txn.rules_mut()
+                .objects
+                .get_mut(&object.card)
+                .ok_or("missing tap object")?
+                .tapped = true;
+            EventFacts {
+                object: Some(*object),
+                tapped: Some(true),
+                ..Default::default()
+            }
+        }
+        ProposedEvent::AddMana {
+            player,
+            source,
+            buckets,
+            activation,
+        } => {
+            if _txn.current(*source).is_err()
+                && !matches!(
+                    authority,
+                    BatchAuthority::ResolveManaProduction | BatchAuthority::ActivateMana(_)
+                )
+                && !_txn
+                    .state
+                    .rules
+                    .cards
+                    .get(&source.card)
+                    .is_some_and(|card| !_txn.is_live(card.owner))
+            {
+                return Err("missing mana source".into());
+            }
+            if buckets.is_empty() || !_txn.is_live(*player) {
+                return Err("empty mana production or departed recipient".into());
+            }
+            let mut keys = BTreeSet::new();
+            for bucket in buckets {
+                if bucket.amount <= Quantity::zero()
+                    || !keys.insert((bucket.color, &bucket.restriction))
+                    || bucket
+                        .restriction
+                        .as_ref()
+                        .is_some_and(|rule| !rule.valid_bucket())
+                {
+                    return Err("invalid mana production bucket".into());
+                }
+            }
+            let pool = &_txn.state.rules.players[player.0 as usize].restricted_mana;
+            let requested = pool.len()
+                + buckets
+                    .iter()
+                    .filter(|bucket| {
+                        bucket.restriction.as_ref().is_some_and(|rule| {
+                            pool.binary_search_by(|unit| unit.key().cmp(&(rule, bucket.color)))
+                                .is_err()
+                        })
+                    })
+                    .count();
+            if requested > restricted_mana::MAX_RESTRICTED_BUCKETS {
+                return Err(
+                    _txn.capacity_error(RuleFault::RestrictedManaBucketCapacityExceeded {
+                        capacity: restricted_mana::MAX_RESTRICTED_BUCKETS,
+                        requested,
+                    }),
+                );
+            }
+            let p = &mut _txn.rules_mut().players[player.0 as usize];
+            for bucket in buckets {
+                if let Some(restriction) = &bucket.restriction {
+                    restricted_mana::credit(
+                        &mut p.restricted_mana,
+                        &RestrictedMana {
+                            restriction: restriction.clone(),
+                            color: bucket.color,
+                            amount: bucket.amount.clone(),
+                        },
+                    );
+                } else {
+                    p.mana.entry(bucket.color).or_default().add(&bucket.amount);
+                }
+            }
+            EventFacts {
+                player: Some(*player),
+                mana: Some(ManaChange {
+                    production: Some(ManaProductionFacts {
+                        source: *source,
+                        buckets: buckets.clone(),
+                        activation: activation.clone(),
+                        producer_at_tap: None,
+                    }),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }
+        }
+        ProposedEvent::ReverseManaActivation { receipt } => {
+            _txn.reverse_mana_activation(receipt)?
+        }
+        ProposedEvent::LeaveGame {
+            object,
+            departing_owner,
+        } => {
+            _txn.current(*object)?;
+            _txn.retain_source_lki(*object)?;
+            if _txn.state.rules.cards[&object.card].owner != *departing_owner
+                || _txn.is_live(*departing_owner)
+            {
+                return Err("invalid leave-game ownership/status".into());
+            }
+            _txn.rules_mut()
+                .commander_returns
+                .retain(|id| id.card != object.card);
+            _txn.remove_from_combat(*object);
+            _txn.remove_regeneration_shields(*object);
+            for library in _txn.rules_mut().libraries.values_mut() {
+                library.retain(|c| *c != object.card);
+            }
+            _txn.rules_mut()
+                .mana_ability_uses
+                .retain(|k| k.source != *object);
+            _txn.rules_mut()
+                .activation_uses
+                .retain(|k| k.source != *object);
+            _txn.rules_mut().objects.remove(&object.card);
+            EventFacts {
+                object: Some(*object),
+                player: Some(*departing_owner),
+                ..Default::default()
+            }
+        }
+        ProposedEvent::Move {
+            object,
+            destination,
+        } => {
+            let intended = match authority {
+                BatchAuthority::SpellToStack { player, face, .. } => Some((player, face)),
+                BatchAuthority::BattlefieldEntry {
+                    land: Some((source, player, face)),
+                    ..
+                } if source == *object && *destination == Zone::Battlefield => Some((player, face)),
+                _ => None,
+            };
+            let entry = if *destination == Zone::Battlefield {
+                entry_override(authority.entry_overrides(), *object)
+            } else {
+                EntryOverride::default()
+            };
+            let intended = entry
+                .controller
+                .map(|player| (player, object.face))
+                .or(intended);
+            let face_down = matches!(
+                authority,
+                BatchAuthority::SpellToStack {
+                    face_down: true,
+                    ..
+                }
+            );
+            if let Some(target) = entry.attached_to {
+                // CR 110.2a, 303.4e: "you" is the player it enters under.
+                let state = entry_state.unwrap_or(_txn);
+                let you = match intended {
+                    Some((player, _)) => player,
+                    None => state.current(*object)?.controller,
+                };
+                state.validate_aura_entry(*object, target, you)?;
+            }
+            let movement = _txn.apply_move(
+                *object,
+                *destination,
+                (intended, face_down),
+                entry_state,
+                battlefield_entry::EntryModifiers {
+                    tapped: entry.tapped,
+                    accepted: entry.accepted,
+                    attached_to: entry.attached_to,
+                    resolving_spell: authority.resolving_spell(*object),
+                    effects: authority.entry_effects(*object),
+                },
+            )?;
+            let attachment = if let Some(target) = entry.attached_to {
+                if movement.destination != Zone::Battlefield {
+                    return Err("unsupported replaced attached entry".into());
+                }
+                // CR 603.6a, 613.7d–e: publish one entry already attached
+                // at the entrant's timestamp, before observing its ETB.
+                let timestamp = _txn
+                    .current(movement.successor)?
+                    .keyword_timestamp
+                    .ok_or("missing attached entry timestamp")?;
+                Some(AttachmentChange {
+                    target: Some(target),
+                    timestamp: Some(timestamp),
+                    previous: None,
+                })
+            } else {
+                None
+            };
+            EventFacts {
+                attachment,
+                ..EventFacts::moved(movement)
+            }
+        }
+    };
+    _txn.update_library_position_memory(proposed, &actual);
+    Ok(actual)
+}

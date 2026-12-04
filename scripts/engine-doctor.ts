@@ -1,5 +1,4 @@
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
@@ -49,7 +48,7 @@ export function inspectEngine(options: Options): Check[] {
   else {
     const require = createRequire(path.join(root, "package.json"));
     const lock = JSON.parse(fs.readFileSync(path.join(root, "package-lock.json"), "utf8"));
-    for (const name of ["typescript", "@types/node", "ajv"]) {
+    for (const name of ["typescript", "@types/node"]) {
       const expected = lock.packages[`node_modules/${name}`]?.version;
       let found: string | undefined;
       try { found = JSON.parse(fs.readFileSync(require.resolve(`${name}/package.json`), "utf8")).version; } catch { /* Actionable missing dependency below. */ }
@@ -75,7 +74,7 @@ export function inspectEngine(options: Options): Check[] {
       const available = freeBytes(existing);
       const gib = available / 1024 ** 3;
       const status = available < 256 * 1024 ** 2 ? "fail" : available < 2 * 1024 ** 3 ? "warn" : "ok";
-      add(label, status, `${gib.toFixed(2)} GiB available; this is not a native-build budget approval`, status === "ok" ? undefined : "Inspect storage with the build owner; preserve evidence and existing caches. See docs/game-engine-storage.md.");
+      add(label, status, `${gib.toFixed(2)} GiB available; this is not a native-build budget approval`, status === "ok" ? undefined : "Inspect storage with the build owner; preserve evidence and existing caches. See docs/game-engine-development.md#storage-and-cleanup.");
     } catch { add(label, "fail", "Cannot inspect filesystem capacity.", "Check directory access and mount availability."); }
   }
   add("Cargo cache", "ok", env.CARGO_TARGET_DIR ? "Selected target inherited; no cache created or modified. Use engine-cache.py status for the resolved path and budget." : "Cargo default target; coordinate native builds and cache selection with the build owner.");
@@ -93,8 +92,7 @@ export function inspectEngine(options: Options): Check[] {
       else add("upstream", match[1] === "0" && match[2] === "0" ? "ok" : "warn", `ahead ${match[1]}, behind ${match[2]} relative to locally stored upstream; remote freshness unknown`, "Fetch explicitly when needed; inspect divergence before integrating. Never force-push shared work.");
     }
   }
-  const sharedLock = path.join(os.homedir(), ".local/share/mtg-ecosystem/engine-verification/cargo.lock");
-  add("native coordination", "ok", `Standalone Cargo commands require the shared advisory lock (${sharedLock}); check:engine owns its lock internally.`);
+  add("native coordination", "ok", "Native commands take the selected target's advisory lock (python3 scripts/engine-cache.py lock); worktrees with separate targets never wait on each other. check:engine and engine:dev own it internally.");
   return checks;
 }
 

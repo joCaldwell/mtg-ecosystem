@@ -1,0 +1,822 @@
+use super::*;
+
+impl RulesTxn {
+    #[inline]
+    pub(in crate::engine::kir) fn begin_kernel_control(
+        &mut self,
+        frame: Resolving,
+    ) -> Result<(), String> {
+        begin_kernel_control(self, frame)
+    }
+
+    #[inline]
+    pub(super) fn install_kernel(&mut self, task: Task) {
+        install_kernel(self, task)
+    }
+
+    #[inline]
+    pub(in crate::engine) fn kernel_root(&self) -> Result<&Resolving, String> {
+        kernel_root(self)
+    }
+
+    #[inline]
+    pub(in crate::engine) fn node_at(&self, task: &Task) -> Result<(&Node, u32), String> {
+        node_at(self, task)
+    }
+
+    /// Read the original checked node at a procedure's call site.
+    #[inline]
+    pub(in crate::engine) fn resolving_node(
+        &self,
+        frame: &Resolving,
+    ) -> Result<(&Node, u32), String> {
+        resolving_node(self, frame)
+    }
+
+    #[inline]
+    pub(super) fn procedure_task(&self, link: FrameLink) -> Result<&Task, String> {
+        procedure_task(self, link)
+    }
+
+    #[inline]
+    pub(in crate::engine) fn validate_procedure_owner(
+        &self,
+        frame: &Resolving,
+    ) -> Result<(), String> {
+        validate_procedure_owner(self, frame)
+    }
+
+    #[inline]
+    pub(in crate::engine) fn active_kernel_node(&self) -> Result<(&Resolving, &Node, u32), String> {
+        active_kernel_node(self)
+    }
+
+    /// CR 108.3, 608.2c: a board set whose ownership names the player an
+    /// enclosing `ForEach` binds ("all creatures they own"). The rest of the
+    /// filter is read as performed, then only that player's cards remain.
+    #[inline]
+    pub(in crate::engine) fn bound_set(
+        &self,
+        task: &Task,
+        zone: &ZoneExpr,
+        filter: &Pred,
+    ) -> Result<Vec<ObjectId>, String> {
+        bound_set(self, task, zone, filter)
+    }
+
+    #[inline]
+    pub(in crate::engine) fn control_objects(
+        &self,
+        task: &Task,
+        set: &SetExpr,
+    ) -> Result<Vec<ObjectId>, String> {
+        control_objects(self, task, set)
+    }
+
+    #[inline]
+    pub(super) fn revealed_objects(
+        &self,
+        task: &Task,
+        var: u32,
+        filter: &Pred,
+        except: Option<u32>,
+    ) -> Result<Vec<ObjectId>, String> {
+        revealed_objects(self, task, var, filter, except)
+    }
+
+    #[inline]
+    pub(super) fn control_players(
+        &self,
+        task: &Task,
+        expression: &PlayerExpr,
+    ) -> Result<Vec<PlayerId>, String> {
+        control_players(self, task, expression)
+    }
+
+    #[inline]
+    pub(super) fn player_action_scope(
+        &self,
+        task: &Task,
+    ) -> Result<Option<(u32, &PlayerExpr)>, String> {
+        player_action_scope(self, task)
+    }
+
+    #[inline]
+    pub(super) fn player_action_members(
+        &self,
+        task: &Task,
+    ) -> Result<Option<Vec<(PlayerId, Task)>>, String> {
+        player_action_members(self, task)
+    }
+
+    #[inline]
+    pub(super) fn chooser(
+        &self,
+        task: &Task,
+        expression: &PlayerExpr,
+    ) -> Result<Option<PlayerId>, String> {
+        chooser(self, task, expression)
+    }
+
+    #[inline]
+    pub(in crate::engine) fn control_amount(
+        &self,
+        task: &Task,
+        amount: &Amount,
+    ) -> Result<Quantity, String> {
+        control_amount(self, task, amount)
+    }
+
+    /// CR 608.2c-608.2h: a condition the resolving ability reads.
+    #[inline]
+    pub(super) fn condition(&self, task: &Task, cond: &Cond) -> Result<bool, String> {
+        condition(self, task, cond)
+    }
+
+    #[inline]
+    pub(super) fn return_kernel(&mut self, resume: FrameLink) -> Result<(), String> {
+        return_kernel(self, resume)
+    }
+
+    /// The saved resolving invocation is followed by the task that collects
+    /// this instruction's leaf results in execution order, across suspensions.
+    #[inline]
+    pub(super) fn kernel_results(&mut self) -> Result<&mut Vec<InstructionOutcome>, String> {
+        kernel_results(self)
+    }
+
+    #[inline]
+    pub(super) fn schedule(
+        &mut self,
+        resume: FrameLink,
+        tasks: impl DoubleEndedIterator<Item = Task>,
+    ) -> Result<(), String> {
+        schedule(self, resume, tasks)
+    }
+
+    #[inline]
+    pub(in crate::engine) fn kernel_request(
+        &self,
+        task: &Task,
+    ) -> Result<Option<Decision<Rules>>, String> {
+        kernel_request(self, task)
+    }
+
+    /// CR 608.2d, 800.4a: a suspended optional choice is offered only while
+    /// accepting it is still possible. A departure while it waits (the
+    /// affected player conceding, a target leaving) withdraws the offer, as
+    /// a departed chooser does; the continuation then skips the node.
+    #[inline]
+    pub(super) fn still_offered(&self, task: &Task) -> Result<bool, String> {
+        still_offered(self, task)
+    }
+
+    #[inline]
+    pub(super) fn resolution_object_cost(node: &Node) -> Option<&ChosenObjectCost> {
+        resolution_object_cost(node)
+    }
+
+    #[inline]
+    pub(super) fn is_sacrifice_payment(node: &Node) -> bool {
+        is_sacrifice_payment(node)
+    }
+
+    #[inline]
+    pub(super) fn object_payment_candidates(
+        &self,
+        player: PlayerId,
+        node: &Node,
+    ) -> Result<Vec<ObjectId>, String> {
+        object_payment_candidates(self, player, node)
+    }
+
+    #[inline]
+    pub(in crate::engine) fn kernel_choice_context(
+        &self,
+        task: &Task,
+    ) -> Result<(u32, Option<ObjectId>), String> {
+        kernel_choice_context(self, task)
+    }
+
+    #[inline]
+    pub(in crate::engine) fn kernel_charge(&self) -> usize {
+        kernel_charge(self)
+    }
+}
+
+fn begin_kernel_control(txn: &mut RulesTxn, frame: Resolving) -> Result<(), String> {
+    let first_batch = txn.state.rules.next_batch_id;
+    let resume = txn.save_frame(Frame::Resolve { frame });
+    let root = Task {
+        resume,
+        path: Vec::new(),
+        iterations: Vec::new(),
+        bindings: BTreeMap::new(),
+        stage: Stage::Complete {
+            outcomes: Vec::new(),
+            results: StepResults::default(),
+            decisions: StepDecisions::default(),
+            first_batch,
+        },
+    };
+    let mut task = Task {
+        stage: Stage::Run,
+        ..root.clone()
+    };
+    task.resume = txn.save_frame(Frame::Kernel {
+        task: Box::new(root),
+    });
+    if let (Node::Do(verb), block) = txn.node_at(&task)?
+        && verb.is_evaluated()
+    {
+        return txn.evaluate_step(task, &verb.clone(), block);
+    }
+    txn.install_kernel(task);
+    Ok(())
+}
+
+fn install_kernel(txn: &mut RulesTxn, task: Task) {
+    txn.rules_mut().frame = Frame::Kernel {
+        task: Box::new(task),
+    };
+}
+
+fn kernel_root(txn: &RulesTxn) -> Result<&Resolving, String> {
+    match txn.state.rules.frames.first() {
+        Some(Frame::Resolve { frame }) => Ok(frame),
+        _ => Err("missing kernel invocation".into()),
+    }
+}
+
+fn node_at<'txn>(txn: &'txn RulesTxn, task: &Task) -> Result<(&'txn Node, u32), String> {
+    let frame = txn.kernel_root()?;
+    let Some(Instruction::Kernel { node, source_block }) = txn
+        .program_for(txn.entry(frame.stack_id)?)?
+        .instructions
+        .get(frame.cursor as usize)
+    else {
+        return Err("missing kernel instruction".into());
+    };
+    let node = node
+        .at(&task.path)
+        .ok_or("invalid kernel continuation address")?;
+    Ok((node, *source_block))
+}
+
+fn resolving_node<'txn>(
+    txn: &'txn RulesTxn,
+    frame: &Resolving,
+) -> Result<(&'txn Node, u32), String> {
+    if let Some(link) = frame.procedure {
+        return txn.node_at(txn.procedure_task(link)?);
+    }
+    let instruction = txn
+        .program_for(txn.entry(frame.stack_id)?)?
+        .instructions
+        .get(frame.cursor as usize)
+        .ok_or("missing resolving instruction")?;
+    let Instruction::Kernel { node, source_block } = instruction;
+    Ok((node, *source_block))
+}
+
+fn procedure_task(txn: &RulesTxn, link: FrameLink) -> Result<&Task, String> {
+    match txn.saved_frame(link)? {
+        Frame::Kernel { task } if task.stage == Stage::AwaitProcedure => Ok(task),
+        _ => Err("missing evaluated procedure owner".into()),
+    }
+}
+
+fn validate_procedure_owner(txn: &RulesTxn, frame: &Resolving) -> Result<(), String> {
+    let link = frame.procedure.ok_or("missing procedure link")?;
+    txn.procedure_task(link)?;
+    let root = txn.kernel_root()?;
+    if frame.stack_id != root.stack_id
+        || frame.cursor != root.cursor
+        || frame.legal_targets != root.legal_targets
+        || frame.outcomes != root.outcomes
+        || frame.condition_check != root.condition_check
+    {
+        return Err("snapshot procedure invocation invariant".into());
+    }
+    Ok(())
+}
+
+fn active_kernel_node(txn: &RulesTxn) -> Result<(&Resolving, &Node, u32), String> {
+    let Frame::Kernel { task } = &txn.state.rules.frame else {
+        return Err("missing active kernel task".into());
+    };
+    let (node, block) = txn.node_at(task)?;
+    Ok((txn.kernel_root()?, node, block))
+}
+
+fn bound_set(
+    txn: &RulesTxn,
+    task: &Task,
+    zone: &ZoneExpr,
+    filter: &Pred,
+) -> Result<Vec<ObjectId>, String> {
+    let mut owners = vec![];
+    let mut rest = bound_values(task, filter)?;
+    rest.0.retain(|atom| match atom {
+        Atom::OwnedBy {
+            player: PlayerExpr::Is {
+                who: Ref::BoundVar { id },
+            },
+        } => {
+            owners.push(*id);
+            false
+        }
+        _ => true,
+    });
+    let mut objects = txn.kernel_set(txn.kernel_root()?, zone, &rest)?.0;
+    for id in owners {
+        let Some(Binding::Players(owners)) = task.bindings.get(&id) else {
+            return Err("missing kernel owner binding".into());
+        };
+        objects.retain(|object| {
+            txn.state
+                .rules
+                .cards
+                .get(&object.card)
+                .is_some_and(|card| owners.contains(&card.owner))
+        });
+    }
+    Ok(objects)
+}
+
+fn control_objects(txn: &RulesTxn, task: &Task, set: &SetExpr) -> Result<Vec<ObjectId>, String> {
+    let frame = txn.kernel_root()?;
+    let entry = txn.entry(frame.stack_id)?;
+    Ok(match set {
+        SetExpr::Captured {} => txn.resolution_capture_members(frame)?,
+        SetExpr::Matching { zone, filter } => txn.bound_set(task, zone, filter)?,
+        SetExpr::Revealed {
+            var,
+            filter,
+            except,
+        } => txn.revealed_objects(task, *var, filter, *except)?,
+        SetExpr::Result {
+            step,
+            filter,
+            destination,
+        } => match txn.result_cards(task, *step, filter, destination.as_ref())? {
+            Resolved::Present(objects) => objects,
+            Resolved::Absent(_) => vec![],
+        },
+        SetExpr::LiveResult { step, zone, filter } => {
+            match txn.live_result(task, *step, *zone, filter)? {
+                Resolved::Present(objects) => objects,
+                Resolved::Absent(_) => vec![],
+            }
+        }
+        SetExpr::One {
+            object: Ref::Source,
+        } => vec![entry.source_id()?],
+        SetExpr::One {
+            object: Ref::Target { slot },
+        } => {
+            let slot = *slot as usize;
+            if frame.legal_targets.get(slot) == Some(&true) {
+                txn.bound_object_target(entry, slot)
+                    .copied()
+                    .into_iter()
+                    .collect()
+            } else {
+                Vec::new()
+            }
+        }
+        SetExpr::One {
+            object: Ref::BoundVar { id },
+        }
+        | SetExpr::Pool {
+            pool: Ref::BoundVar { id },
+        } => {
+            let Some(Binding::Objects(objects)) = task.bindings.get(id) else {
+                return Err("missing kernel object binding".into());
+            };
+            objects.clone()
+        }
+        _ => return Err("unsupported kernel object expression".into()),
+    })
+}
+
+fn revealed_objects(
+    txn: &RulesTxn,
+    task: &Task,
+    var: u32,
+    filter: &Pred,
+    except: Option<u32>,
+) -> Result<Vec<ObjectId>, String> {
+    let objects = |var| match task.bindings.get(&var) {
+        Some(Binding::Revealed(objects)) => Ok(objects.as_slice()),
+        _ => Err("missing revealed library binding"),
+    };
+    let excluded = except.map(objects).transpose()?.unwrap_or_default();
+    let you = txn.entry(txn.kernel_root()?.stack_id)?.controller;
+    let mut selected = vec![];
+    for &id in objects(var)? {
+        if excluded.contains(&id)
+            || !txn
+                .current(id)
+                .is_ok_and(|obj| matches!(obj.zone, Zone::Library { .. }))
+        {
+            continue;
+        }
+        if filter.is_empty() || txn.damage_fact_matches(filter, you, None, &txn.object_before(id)?)
+        {
+            selected.push(id);
+        }
+    }
+    Ok(selected)
+}
+
+fn control_players(
+    txn: &RulesTxn,
+    task: &Task,
+    expression: &PlayerExpr,
+) -> Result<Vec<PlayerId>, String> {
+    Ok(match txn.denoted_players(task, expression)? {
+        Resolved::Present(players) => players,
+        Resolved::Absent(_) => vec![],
+    })
+}
+
+/// CR 608.2e: the task for a distributed action has the leaf's address
+/// and no individual member. A member task has the same address, one
+/// player binding, and its stable ordinal in the turn's seating order.
+fn player_action_scope<'txn>(
+    txn: &'txn RulesTxn,
+    task: &Task,
+) -> Result<Option<(u32, &'txn PlayerExpr)>, String> {
+    if task.path.first() != Some(&0) {
+        return Ok(None);
+    }
+    let mut root = task.clone();
+    root.path.clear();
+    Ok(match txn.node_at(&root)?.0 {
+        Node::ForEach {
+            var,
+            over: Domain::Players { players },
+            body,
+        } if mtg_contracts::kir::distributes_player_actions(*var, body) => Some((*var, players)),
+        _ => None,
+    })
+}
+
+fn player_action_members(
+    txn: &RulesTxn,
+    task: &Task,
+) -> Result<Option<Vec<(PlayerId, Task)>>, String> {
+    let Some((var, players)) = txn.player_action_scope(task)? else {
+        return Ok(None);
+    };
+    if task.bindings.contains_key(&var) {
+        return Ok(None);
+    }
+    let players = txn.control_players(task, players)?;
+    let mut members = Vec::new();
+    for (ordinal, player) in txn.apnap_seats().enumerate() {
+        if players.contains(&player) && txn.is_live(player) {
+            let mut member = task.with_player(var, player)?;
+            member.iterations.push(ordinal as u32);
+            members.push((player, member));
+        }
+    }
+    Ok(Some(members))
+}
+
+fn chooser(
+    txn: &RulesTxn,
+    task: &Task,
+    expression: &PlayerExpr,
+) -> Result<Option<PlayerId>, String> {
+    match txn.control_players(task, expression)?.as_slice() {
+        [] => Ok(None),
+        [player] => Ok(txn.is_live(*player).then_some(*player)),
+        _ => Err("kernel choice requires one player".into()),
+    }
+}
+
+fn control_amount(txn: &RulesTxn, task: &Task, amount: &Amount) -> Result<Quantity, String> {
+    let evaluated = match amount {
+        Amount::Count {
+            set:
+                SetExpr::Matching {
+                    zone: ZoneExpr::Battlefield,
+                    filter,
+                },
+        } => filter.0.iter().any(|atom| {
+            matches!(
+                atom,
+                Atom::ControlledBy {
+                    player: PlayerExpr::Is {
+                        who: Ref::BoundVar { .. }
+                    }
+                }
+            )
+        }),
+        Amount::Count {
+            set:
+                SetExpr::Matching {
+                    zone: ZoneExpr::Hand { .. },
+                    ..
+                },
+        }
+        | Amount::Sum { .. }
+        | Amount::Difference { .. }
+        | Amount::PlayerCounters { .. } => true,
+        _ => false,
+    };
+    if evaluated {
+        return match txn.evaluated_amount(task, amount)? {
+            Resolved::Present(amount) => Ok(amount),
+            Resolved::Absent(_) => Err("condition amount read an absent operand".into()),
+        };
+    }
+    match amount {
+        Amount::Count { set } => Ok(Quantity::from(txn.control_objects(task, set)?.len() as i64)),
+        // CR 608.2c: the players the control expression denotes now, as the
+        // choice over them reads them.
+        Amount::CountPlayers { players } => Ok(Quantity::from(
+            i64::try_from(txn.control_players(task, players)?.len())
+                .map_err(|_| "player count limit")?,
+        )),
+        _ => txn.kernel_amount(txn.kernel_root()?, amount),
+    }
+}
+
+fn condition(txn: &RulesTxn, task: &Task, cond: &Cond) -> Result<bool, String> {
+    txn.evaluate_condition(&CondCtx::Resolution { task }, cond)
+}
+
+fn return_kernel(txn: &mut RulesTxn, resume: FrameLink) -> Result<(), String> {
+    let Frame::Kernel { task } = txn.saved_frame(resume)?.clone() else {
+        return Err("invalid kernel return frame".into());
+    };
+    if let Stage::Complete { mut outcomes, .. } = task.stage {
+        let outcome = match outcomes.len() {
+            0 => InstructionOutcome::Effect { actual: None },
+            1 => outcomes.remove(0),
+            _ => InstructionOutcome::Kernel { outcomes },
+        };
+        txn.finish_instruction(txn.kernel_root()?.clone(), outcome)
+    } else {
+        txn.install_kernel(*task);
+        Ok(())
+    }
+}
+
+fn kernel_results(txn: &mut RulesTxn) -> Result<&mut Vec<InstructionOutcome>, String> {
+    let Some(Frame::Kernel { task }) = txn.rules_mut().frames.get_mut(1) else {
+        return Err("missing kernel completion".into());
+    };
+    let Stage::Complete { outcomes, .. } = &mut task.stage else {
+        return Err("missing kernel result collector".into());
+    };
+    Ok(outcomes)
+}
+
+fn schedule(
+    txn: &mut RulesTxn,
+    resume: FrameLink,
+    tasks: impl DoubleEndedIterator<Item = Task>,
+) -> Result<(), String> {
+    let mut tasks = tasks.rev().peekable();
+    let mut parent = resume;
+    while let Some(mut task) = tasks.next() {
+        task.resume = parent;
+        if tasks.peek().is_none() {
+            txn.install_kernel(task);
+            return Ok(());
+        }
+        parent = txn.save_frame(Frame::Kernel {
+            task: Box::new(task),
+        });
+    }
+    txn.return_kernel(parent)
+}
+
+fn kernel_request(txn: &RulesTxn, task: &Task) -> Result<Option<Decision<Rules>>, String> {
+    let Some(player) = task.chooser().filter(|p| txn.is_live(*p)) else {
+        return Ok(None);
+    };
+    if !txn.still_offered(task)? {
+        return Ok(None);
+    }
+    if matches!(task.stage, Stage::Step(StepProgress::Collect { .. })) {
+        return txn.collect_request(task);
+    }
+    if let Some(progress) = task.search_progress() {
+        return txn.search_request(task, progress);
+    }
+    if let Stage::Step(StepProgress::PartitionCaptured { captured }) = &task.stage {
+        return txn.partition_request(task, captured).map(Some);
+    }
+    if let Some(captured) = task.captured_selection() {
+        return txn.captured_request(task, captured).map(Some);
+    }
+    if matches!(task.stage, Stage::Step(StepProgress::Moves { .. })) {
+        return txn.move_request(task);
+    }
+    if matches!(task.stage, Stage::Step(StepProgress::Plays { .. })) {
+        return txn.play_request(task);
+    }
+    if matches!(task.stage, Stage::Ask(AskKind::ObjectPayment { .. })) {
+        let (node, _) = txn.node_at(task)?;
+        let required = matches!(node, Node::IfPays { required: true, .. });
+        let decline = (!required).then_some(Candidate::Flag {
+            flag: Flag::Decline,
+        });
+        let candidates = txn.object_payment_candidates(player, node)?;
+        return Ok(Some(
+            txn.pick(
+                player,
+                if required {
+                    Reason::Sacrifice
+                } else {
+                    Reason::OptionalEffect
+                },
+                decline
+                    .into_iter()
+                    .chain(
+                        candidates
+                            .into_iter()
+                            .map(|object| Candidate::Object { object }),
+                    )
+                    .collect(),
+                1,
+                1,
+            ),
+        ));
+    }
+    if matches!(task.stage, Stage::Ask(AskKind::Value { .. })) {
+        let (Node::Choose { domain, .. }, _) = txn.node_at(task)? else {
+            return Err("missing value choice node".into());
+        };
+        let (kind, candidates) = match domain {
+            ChoiceDomain::Value {
+                kind: ValueDomain::CreatureType,
+            } => (
+                ValueKind::CreatureType,
+                CreatureType::all()
+                    .map(|kind| Candidate::CreatureType { kind })
+                    .collect(),
+            ),
+            ChoiceDomain::Value {
+                kind: ValueDomain::CardType { among },
+            } => (
+                ValueKind::CardType,
+                among
+                    .iter()
+                    .map(|&kind| Candidate::CardType { kind })
+                    .collect(),
+            ),
+            // CR 608.2d: only the options possible now are offered.
+            ChoiceDomain::Instructions { options } => (
+                ValueKind::Instruction,
+                txn.possible_options(task, options)?
+                    .into_iter()
+                    .map(|index| Candidate::Instruction { index })
+                    .collect(),
+            ),
+            ChoiceDomain::Objects { .. } | ChoiceDomain::Players { .. } => {
+                return Err("missing value choice node".into());
+            }
+        };
+        return Ok(Some(txn.pick(
+            player,
+            Reason::ChooseValue { kind },
+            candidates,
+            1,
+            1,
+        )));
+    }
+    if let Stage::Ask(AskKind::OptionalDraws { choices, .. }) = &task.stage {
+        return Ok(Some(txn.pick_flags(
+            player,
+            Reason::OptionalResolution {
+                previous: choices.clone(),
+            },
+            &[Flag::Accept, Flag::Decline],
+        )));
+    }
+    if let Stage::Ask(AskKind::PickPlayers {
+        candidates,
+        minimum,
+        maximum,
+        ..
+    }) = &task.stage
+    {
+        // CR 608.2d, 800.4a: one answer names every chosen player; a
+        // player who has left is not offered.
+        let offered: Vec<_> = candidates
+            .iter()
+            .filter(|player| txn.is_live(**player))
+            .map(|&player| Candidate::Player { player })
+            .collect();
+        let maximum = (*maximum).min(offered.len());
+        let bound = |n: usize| u32::try_from(n).map_err(|_| "too many player candidates");
+        return Ok(Some(txn.pick(
+            player,
+            Reason::ResolveEntityChoice,
+            offered,
+            bound((*minimum).min(maximum))?,
+            bound(maximum)?,
+        )));
+    }
+    if let Some((_, remaining)) = task.single_pick() {
+        let candidates: Vec<_> = remaining
+            .iter()
+            .copied()
+            .filter(|object| txn.current(*object).is_ok())
+            .collect();
+        return Ok((!candidates.is_empty())
+            .then(|| txn.pick_objects(player, Reason::ResolveObjectChoice, candidates, 1)));
+    }
+    Ok(Some(txn.pick_flags(
+        player,
+        Reason::OptionalEffect,
+        &[Flag::Accept, Flag::Decline],
+    )))
+}
+
+fn still_offered(txn: &RulesTxn, task: &Task) -> Result<bool, String> {
+    match (&task.stage, txn.node_at(task)?.0) {
+        (Stage::Ask(AskKind::Optional { .. }), Node::Optional { node, .. }) => {
+            txn.performable(task, node)
+        }
+        (Stage::Ask(AskKind::PickPlayers { candidates, .. }), _) => {
+            Ok(candidates.iter().any(|player| txn.is_live(*player)))
+        }
+        (Stage::Ask(AskKind::ObjectPayment { payer }), node)
+            if RulesTxn::is_sacrifice_payment(node) =>
+        {
+            Ok(!txn.object_payment_candidates(*payer, node)?.is_empty())
+        }
+        _ => Ok(true),
+    }
+}
+
+fn resolution_object_cost(node: &Node) -> Option<&ChosenObjectCost> {
+    match node {
+        Node::IfPays { payment, .. } | Node::UnlessPays { payment, .. } => match payment {
+            ResolutionCost::Object {
+                cost: ObjectCost::Chosen(cost),
+            } => Some(cost),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn is_sacrifice_payment(node: &Node) -> bool {
+    RulesTxn::resolution_object_cost(node)
+        .is_some_and(|cost| cost.action == ChosenCostAction::Sacrifice)
+}
+
+fn object_payment_candidates(
+    txn: &RulesTxn,
+    player: PlayerId,
+    node: &Node,
+) -> Result<Vec<ObjectId>, String> {
+    let cost = RulesTxn::resolution_object_cost(node).ok_or("missing resolution object cost")?;
+    match cost.action {
+        // CR 701.21a, 109.5: a permanent the payer controls that the cost
+        // names, of any type; "another" excludes the resolving source.
+        ChosenCostAction::Sacrifice => {
+            let source = cost
+                .another
+                .then(|| txn.entry(txn.kernel_root()?.stack_id)?.source_id())
+                .transpose()?;
+            return Ok(txn.sacrifice_cost_candidates(player, &cost.filter, source));
+        }
+        ChosenCostAction::Discard => {}
+        _ => return Err("unsupported resolution object cost".into()),
+    }
+    let mut eligible = Vec::new();
+    for card in txn.action_hand(player) {
+        let facts = txn.object_facts(txn.current(card)?);
+        if crate::query::matches_pred(&facts, player, &cost.filter) == crate::query::Tri::Yes {
+            eligible.push(card);
+        }
+    }
+    Ok(eligible)
+}
+
+fn kernel_choice_context(txn: &RulesTxn, task: &Task) -> Result<(u32, Option<ObjectId>), String> {
+    Ok((txn.node_at(task)?.1, task.candidate()))
+}
+
+fn kernel_charge(txn: &RulesTxn) -> usize {
+    let charge = |frame: &Frame| match frame {
+        Frame::Kernel { task } => stored_history::payload_charge(task),
+        _ => 0,
+    };
+    txn.state
+        .rules
+        .frames
+        .iter()
+        .fold(charge(&txn.state.rules.frame), |sum, f| {
+            sum.saturating_add(charge(f))
+        })
+}

@@ -1,0 +1,51 @@
+{
+  "artifactKind": "oracle-compile-inputs",
+  "schemaVersion": 2,
+  "oracle": {
+    "path": "../../../../generated/inputs/oracle-source-f8cb9da28e34b01dbd72504f059e012bda62db7d332acd2e3b43e75570e92738.json",
+    "bytes": 203323272,
+    "sha256": "f8cb9da28e34b01dbd72504f059e012bda62db7d332acd2e3b43e75570e92738",
+    "canonicalRecordsSha256": "2acb9b7730fb81a944a393dd99303d86617a2a62b22fe77a3fda1c833cf93582"
+  },
+  "paperEvidence": {
+    "path": "../../../../generated/inputs/paper-printing-evidence-d3a68c4ae14b1349a9d7b9972a19ca8176db06133020b690eb7348d0d972c699.json",
+    "bytes": 8216961,
+    "sha256": "d3a68c4ae14b1349a9d7b9972a19ca8176db06133020b690eb7348d0d972c699"
+  },
+  "scope": "paper-printing-evidence-non-silver-non-acorn-v2",
+  "rules": {
+    "edition": "2026-09-25",
+    "sha256": "8d860e451f20f38865b725b42d82feb714c725373dd8f3b32b8652b3eeb070ca"
+  },
+  "reader": {
+    "revision": "e798c2be10fabf018aa36711b38a36a18a90fdb8",
+    "sourceSha256": "5dfcd5498746b3050ce4670c6a43597d795597853f9aa93841f83dbba9639431"
+  },
+  "archive": {
+    "file": "oracle-ast-cap18-attack-destinations.jsonl",
+    "schemaVersion": 5,
+    "bytes": 422864453,
+    "sha256": "6c844ef334fdd30b564f0e22875ea6c79f24a3339708036de48b3364a7084dd3",
+    "headerSha256": "4df08d445447909c0d14b80b3cab14c798ac9269d2d7af69a585e7f257803c6f"
+  },
+  "r6": {
+    "archiveManifest": "archive-manifest-r7-candidate-4df08d445447909c0d14b80b3cab14c798ac9269d2d7af69a585e7f257803c6f.json",
+    "rulesPath": "../../../../generated/inputs/ComprehensiveRules-20260925.txt",
+    "printed": {
+      "schemaVersion": 1,
+      "schemaSha256": "372726596d541248b2b2caf0bfe2797b8b98ab19d513ec4a251044e0585dcf35",
+      "vocabularySha256": "9cb5c98e08b292d267afa16e657a2f5f58aa4ca9af7ff31d05c31ab78b379d3e",
+      "generatorSha256": "d3d6583e1d32a4083faab5117b037c7c14a953d90d0714ecf69c6611b04feada",
+      "recordsSha256": "bda4f3ff73a2eb6c9db5f4f17ed7a686d017b66fb6a10c9573113d7c502e6d13"
+    },
+    "nameCatalog": {
+      "sha256": "101b11ae52b305afab73cca17cd884552f03ad76cbce0c23e54a15195087b193",
+      "names": 40046
+    },
+    "legacyRows": "changed"
+  },
+  "compiler": {
+    "irVersion": 1,
+    "bulkFormatVersion": 2
+  }
+}

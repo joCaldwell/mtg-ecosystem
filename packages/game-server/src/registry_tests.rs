@@ -90,7 +90,7 @@ fn private_bound_capacity_lock_and_restart() {
     assert!(MatchRegistry::open(&a.root()).is_err());
     let record = add(&mut r, &a, "a1");
     assert!(record.config == config());
-    assert_eq!(record.metadata.engine_build_id, mtg_core::BUILD_ID);
+    assert_eq!(record.metadata.engine_build_id, crate::ENGINE_BUILD.id);
     assert_eq!(record.metadata.catalog_sha256, digest(&catalog()).unwrap());
     assert_eq!(record.metadata.config_sha256, digest(&config()).unwrap());
     assert_eq!(
@@ -128,8 +128,12 @@ fn private_bound_capacity_lock_and_restart() {
             .collect::<Vec<_>>(),
         vec!["a1", "b2"]
     );
+    // Like a forked child before exec, this descriptor keeps the same open
+    // file description alive through the next supervisor's acquisition.
+    let inherited = r.owner_lock.file().try_clone().unwrap();
     drop(r);
     let r = MatchRegistry::open(&a.root()).unwrap();
+    drop(inherited);
     assert!(r.snapshot_auth().unwrap()["a1"] == auth["a1"]);
     assert!(r.load_all_matches().unwrap()[0].config == config());
 }

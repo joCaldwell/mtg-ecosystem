@@ -53,6 +53,10 @@ function parseSimpleProhibition(c: Cursor): RuleBody | null {
     if (c.words("gain", "life")) return { rule: "cant-gain-life" };
     if (c.words("lose", "life")) return { rule: "cant-lose-life" };
     if (c.words("draw", "cards")) return { rule: "cant-draw-cards" };
+    if (c.words("draw", "more", "than")) {
+      const maximum = parseAmount(c);
+      return maximum && c.word("card", "cards") !== null && c.words("each", "turn") ? { rule: "draw-limit", maximum, period: "turn" } : null;
+    }
     if (c.words("search", "libraries")) return { rule: "cant-search-libraries" };
     if (c.words("cycle", "cards")) return { rule: "cant-cycle-cards" };
     return null;

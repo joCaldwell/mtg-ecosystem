@@ -1,0 +1,390 @@
+//! The same ordered decision in rules identity space and in one seat's
+//! permitted identity space. Only the latter is exported to the host schema.
+use super::*;
+use mtg_contracts::{CardFace, Color, HybridPayment, ManaCost, Quantity, TargetSpec};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use std::fmt::Debug;
+
+pub trait Identity: Clone + Debug + Eq + Serialize + DeserializeOwned {}
+impl<T: Clone + Debug + Eq + Serialize + DeserializeOwned> Identity for T {}
+
+pub trait Space: Clone + Debug + Eq {
+    type Id: Identity;
+    type Object: Identity;
+    type Stack: Identity;
+    type Trigger: Identity;
+    type Damage: Identity;
+    type Effect: Identity;
+    type Entity: Identity;
+    type Commander: Identity;
+    type PreviousCommanderChoice: Identity;
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, JsonSchema)]
+pub enum Viewer {}
+
+impl Space for Viewer {
+    type Id = DecisionToken;
+    type Object = ObjectHandle;
+    type Stack = StackHandle;
+    type Trigger = TriggerHandle;
+    type Damage = DamageHandle;
+    type Effect = EffectHandle;
+    type Entity = PlayerTargetEntity;
+    type Commander = String;
+    type PreviousCommanderChoice = VisibleCommanderReturnChoice;
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields, bound = "")]
+#[schemars(
+    bound = "S: JsonSchema, S::Id: JsonSchema, Candidate<S>: JsonSchema, Reason<S>: JsonSchema"
+)]
+pub struct Decision<S: Space> {
+    #[serde(rename = "token")]
+    pub id: S::Id,
+    pub player: PlayerId,
+    pub reason: Reason<S>,
+    pub candidates: Vec<Candidate<S>>,
+    pub shape: Shape,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(
+    tag = "candidate",
+    rename_all = "snake_case",
+    deny_unknown_fields,
+    bound = ""
+)]
+#[schemars(
+    bound = "S: JsonSchema, S::Object: JsonSchema, S::Stack: JsonSchema, S::Effect: JsonSchema, S::Damage: JsonSchema, S::Trigger: JsonSchema"
+)]
+pub enum Candidate<S: Space> {
+    Object {
+        object: S::Object,
+    },
+    Stack {
+        stack: S::Stack,
+    },
+    Player {
+        player: PlayerId,
+    },
+    Trigger {
+        trigger: S::Trigger,
+    },
+    Replacement {
+        choice: ReplacementOption<S>,
+    },
+    Color {
+        color: Color,
+    },
+    /// CR 601.2h: positions in the invocation's nonmana term list.
+    CostTerm {
+        order: Vec<u8>,
+    },
+    CreatureType {
+        kind: mtg_contracts::kir::CreatureType,
+    },
+    /// CR 205.2a: one card type a value choice names.
+    CardType {
+        kind: mtg_contracts::kir::CardTypeName,
+    },
+    /// CR 608.2d: one option of a resolving instruction choice, by its
+    /// position among the printed options.
+    Instruction {
+        index: u8,
+    },
+    ManaBundle {
+        symbols: Vec<Color>,
+    },
+    ManaAbility {
+        ability: ManaAbilityIdentity<S::Object>,
+    },
+    AdditionalCost {
+        id: String,
+        mana: ManaCost,
+    },
+    Modes {
+        /// Selection key within the modal declaration.
+        mask: u8,
+        labels: Vec<String>,
+        /// Zero-based printed mode indices, with repeats.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        chosen_modes: Vec<u8>,
+    },
+    HybridPayment {
+        payment: HybridPayment,
+    },
+    Flag {
+        flag: Flag,
+    },
+    Action {
+        action: Action<S>,
+    },
+}
+
+/// The offered instance, paired with its hit when a shield may cover several hits.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(
+    tag = "kind",
+    rename_all = "snake_case",
+    deny_unknown_fields,
+    bound = ""
+)]
+#[schemars(
+    bound = "S: JsonSchema, S::Object: JsonSchema, S::Effect: JsonSchema, S::Damage: JsonSchema"
+)]
+pub enum ReplacementOption<S: Space> {
+    Source {
+        object: S::Object,
+    },
+    Damage {
+        effect: S::Effect,
+        damage: S::Damage,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Flag {
+    Accept,
+    Decline,
+    Keep,
+    Mulligan,
+    CommandZone,
+    Destination,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(
+    tag = "action",
+    rename_all = "snake_case",
+    deny_unknown_fields,
+    bound = ""
+)]
+#[schemars(bound = "S: JsonSchema, S::Object: JsonSchema")]
+pub enum Action<S: Space> {
+    Pass,
+    PlayLand {
+        object: S::Object,
+    },
+    PlayLandBackFace {
+        object: S::Object,
+    },
+    Cast {
+        card: S::Object,
+    },
+    CastBackFace {
+        card: S::Object,
+    },
+    CastGranted {
+        card: S::Object,
+        face: CardFace,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        source: Option<S::Object>,
+    },
+    // CR 702.37a-c: cast face down as a 2/2 creature for {3}; CR 702.37e,
+    // 116.2b: the special action turning a face-down permanent face up.
+    CastFaceDown {
+        card: S::Object,
+    },
+    TurnFaceUp {
+        object: S::Object,
+    },
+    ActivateMana {
+        object: S::Object,
+    },
+    ActivateAbility {
+        object: S::Object,
+        ability: ActivatedAbilityIdentity<S::Object>,
+    },
+}
+
+/// Describes why a decision was issued. During execution a rule may inspect a
+/// recomputed reason. Only the shape determines whether an answer is legal.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(
+    tag = "reason",
+    rename_all = "snake_case",
+    deny_unknown_fields,
+    bound = ""
+)]
+#[schemars(
+    description = "Display facts. Bounds and joint constraints are carried by the shape.",
+    bound = "S: JsonSchema, S::Object: JsonSchema, S::Entity: JsonSchema, S::Commander: JsonSchema, S::PreviousCommanderChoice: JsonSchema"
+)]
+pub enum Reason<S: Space> {
+    Priority,
+    Targets {
+        specs: Vec<TargetSpec>,
+    },
+    Mana {
+        source: Option<S::Object>,
+    },
+    Attackers,
+    Blockers,
+    CombatDamage {
+        source: S::Object,
+        power: Quantity,
+    },
+    Discard,
+    CommanderReturn {
+        object: Option<S::Object>,
+        designation: S::Commander,
+        destination: Zone,
+        previous: Vec<S::PreviousCommanderChoice>,
+    },
+    OptionalEffect,
+    /// CR 101.4b: public choices already made for this same instruction.
+    OptionalResolution {
+        previous: Vec<(PlayerId, bool)>,
+    },
+    /// The destination of an attack. The shape identifies the legal players and permanents.
+    AttackDestination,
+    OrderTriggers,
+    OrderCosts,
+    OpeningHand {
+        mulligans_taken: u8,
+        bottom_if_mulligan: u8,
+    },
+    BottomOpening,
+    Sacrifice,
+    SacrificeCost,
+    ChosenObjectCost {
+        action: mtg_contracts::ChosenCostAction,
+    },
+    ForcedSacrifice {
+        previous: Vec<(PlayerId, S::Object)>,
+    },
+    AnnounceX,
+    LegendRule {
+        previous: Vec<S::Object>,
+    },
+    AdditionalCosts,
+    ChooseModes,
+    ManaCostChoices,
+    ManaAbility {
+        source: S::Object,
+    },
+    ManaColor {
+        source: Option<S::Object>,
+    },
+    SpendMana {
+        source: Option<S::Object>,
+    },
+    ResolveDiscard,
+    /// CR 701.23a-d: the cards found in the decider's own library. The
+    /// shape's bounds say how many must be found.
+    SearchLibrary,
+    /// CR 701.22a, 701.25a: choose which looked-at cards leave the prefix.
+    LibraryPartition {
+        destination: mtg_contracts::kir::LibraryPartitionDestination,
+    },
+    /// CR 701.22a, 701.25a: the cards going back on top, topmost first.
+    OrderLibraryTop,
+    /// CR 701.22a: the cards going to the bottom, in their final order from
+    /// the top of that group down.
+    OrderLibraryBottom,
+    /// CR 303.4f: the object an Aura put onto the battlefield without being
+    /// cast enters attached to. The slot's subject is the Aura.
+    EntryAttachment,
+    /// CR 608.2d: choose a public object while applying an instruction.
+    ResolveObjectChoice,
+    /// CR 608.2d: choose public players or objects while applying an instruction.
+    ResolveEntityChoice,
+    /// CR 608.2d: name a value of `kind` (CR 205.3m creature type, CR 205.2a
+    /// card type) or choose one of an instruction's options while applying
+    /// it.
+    ChooseValue {
+        kind: mtg_contracts::kir::ValueKind,
+    },
+    /// CR 608.2d: the found land to put onto the battlefield tapped.
+    SearchSplitBattlefield,
+    /// CR 701.20e: choose a looked-at card to put into hand.
+    LookChooseHand,
+    /// CR 608.2c-d: choose cards of the decider's own hand or graveyard while
+    /// applying an instruction. The shape's bounds say how many must be chosen.
+    ResolveCardChoice,
+    /// CR 615.7, 616.1: choose a replacement, a hit for a shield, or a
+    /// value for a replacement already applying. Hidden subjects are omitted.
+    Replacement {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        affected: Option<S::Entity>,
+    },
+}
+
+impl<S: Space> Reason<S> {
+    /// Stable discriminant for a decision in the viewer's stored knowledge.
+    pub fn code(&self) -> u8 {
+        match self {
+            Self::Priority => 0,
+            Self::Targets { .. } => 1,
+            Self::Mana { .. } => 2,
+            Self::Attackers => 3,
+            Self::Blockers => 4,
+            Self::CombatDamage { .. } => 5,
+            Self::Discard => 6,
+            Self::CommanderReturn { .. } => 7,
+            // 8, 10 and 40 are reserved for retired replacement reasons.
+            Self::OptionalEffect => 9,
+            Self::OrderTriggers => 11,
+            Self::OpeningHand { .. } => 12,
+            Self::BottomOpening => 13,
+            Self::Sacrifice => 14,
+            Self::SacrificeCost => 15,
+            Self::ForcedSacrifice { .. } => 16,
+            Self::AnnounceX => 17,
+            Self::LegendRule { .. } => 18,
+            Self::AdditionalCosts => 19,
+            Self::ManaCostChoices => 20,
+            Self::ManaAbility { .. } => 21,
+            Self::ManaColor { .. } => 22,
+            Self::SpendMana { .. } => 23,
+            Self::ResolveDiscard => 24,
+            Self::SearchLibrary => 25,
+            Self::LibraryPartition {
+                destination: mtg_contracts::kir::LibraryPartitionDestination::Bottom,
+            } => 26,
+            Self::LibraryPartition {
+                destination: mtg_contracts::kir::LibraryPartitionDestination::Graveyard,
+            } => 27,
+            Self::OrderLibraryTop => 28,
+            Self::OrderLibraryBottom => 29,
+            Self::EntryAttachment => 30,
+            Self::ChooseModes => 31,
+            Self::ChosenObjectCost { .. } => 32,
+            Self::ResolveObjectChoice => 35,
+            Self::SearchSplitBattlefield => 36,
+            Self::LookChooseHand => 37,
+            Self::ResolveCardChoice => 38,
+            Self::AttackDestination => 39,
+            Self::ChooseValue { .. } => 41,
+            Self::OptionalResolution { .. } => 42,
+            Self::ResolveEntityChoice => 43,
+            Self::Replacement { .. } => 44,
+            Self::OrderCosts => 45,
+        }
+    }
+}
+impl<S: Space> Decision<S> {
+    pub fn index(&self, candidate: &Candidate<S>) -> Option<u32> {
+        self.candidates
+            .iter()
+            .position(|row| row == candidate)
+            .and_then(|i| i.try_into().ok())
+    }
+    pub fn candidate(&self, index: u32) -> Result<&Candidate<S>, String> {
+        self.candidates
+            .get(index as usize)
+            .ok_or_else(|| "index outside decision candidates".into())
+    }
+    pub fn pick_one(&self, candidate: &Candidate<S>) -> Result<Answer, String> {
+        let index = self.index(candidate).ok_or("candidate not offered")?;
+        let answer = Answer::Pick {
+            picks: vec![vec![index]],
+        };
+        self.shape.check(&answer)?;
+        Ok(answer)
+    }
+}

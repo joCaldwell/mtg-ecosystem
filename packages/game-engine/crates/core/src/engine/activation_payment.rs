@@ -1,0 +1,898 @@
+//! CR 601.2h, 602.2b, 605.3: check and settle spell and activation payments.
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+use super::*;
+use history_query::{HistoryId, HistoryLedger};
+use payments::{AnnouncementCompleted, AnnouncementPayment};
+
+impl RulesTxn {
+    #[inline]
+    pub(super) fn payment_order_label(&self, order: &[u8]) -> Option<String> {
+        payment_order_label_impl(self, order)
+    }
+
+    #[inline]
+    pub(super) fn check_activation_source_terms(
+        &self,
+        player: PlayerId,
+        source: ObjectId,
+        terms: &ActivationCost,
+    ) -> Result<(), String> {
+        check_activation_source_terms(self, player, source, terms)
+    }
+
+    #[inline]
+    fn check_cost_term(
+        &self,
+        player: PlayerId,
+        source: ObjectId,
+        term: &CostTerm,
+    ) -> Result<(), String> {
+        check_cost_term(self, player, source, term)
+    }
+}
+
+fn payment_order_label_impl(txn: &RulesTxn, order: &[u8]) -> Option<String> {
+    match &txn.state.rules.frame {
+        Frame::ManaAbility { activation } => {
+            payment_order_label(activation.ability.costs.0.iter(), order)
+        }
+        Frame::Payment {
+            cast,
+            order: Some(selection),
+        } => {
+            let payment = txn.stack_payment(cast, &selection.selected).ok()??;
+            payment_order_label(payment.terms.iter().map(|term| &term.term), order)
+        }
+        _ => None,
+    }
+}
+fn check_activation_source_terms(
+    txn: &RulesTxn,
+    player: PlayerId,
+    source: ObjectId,
+    terms: &ActivationCost,
+) -> Result<(), String> {
+    for term in &terms.0 {
+        txn.check_cost_term(player, source, term)?;
+    }
+    Ok(())
+}
+fn check_cost_term(
+    txn: &RulesTxn,
+    player: PlayerId,
+    source: ObjectId,
+    term: &CostTerm,
+) -> Result<(), String> {
+    match term {
+        CostTerm::TapSource if !txn.source_tap_payable(player, source)? => {
+            Err(ILLEGAL_ORDER.into())
+        }
+        CostTerm::PayLife { amount }
+            if !txn.state.rules.players[player.0 as usize].can_pay_life(amount) =>
+        {
+            Err(ILLEGAL_ORDER.into())
+        }
+        CostTerm::RemoveSourceCounters { cost } => {
+            let object = txn.current(source).map_err(|_| ILLEGAL_ORDER)?;
+            if !object.present_on_battlefield()
+                || object.controller != player
+                || object.counter_count(&cost.kind) < cost.amount
+            {
+                return Err(ILLEGAL_ORDER.into());
+            }
+            Ok(())
+        }
+        CostTerm::Loyalty { change } => txn
+            .loyalty_after_cost(player, source, change)
+            .map(|_| ())
+            .map_err(|_| ILLEGAL_ORDER.into()),
+        CostTerm::Object {
+            cost: ObjectCost::Source { action },
+        } => {
+            let allowed = match action {
+                ChosenCostAction::Discard => txn.hand_activation_source_payable(player, source),
+                ChosenCostAction::ExileFromGraveyard => {
+                    txn.graveyard_activation_source_payable(player, source)
+                }
+                ChosenCostAction::Sacrifice => txn
+                    .current(source)
+                    .is_ok_and(|o| o.present_on_battlefield() && o.controller == player),
+                ChosenCostAction::Tap => false,
+            };
+            if !allowed {
+                return Err(ILLEGAL_ORDER.into());
+            }
+            Ok(())
+        }
+        _ => Ok(()),
+    }
+}
+
+fn payment_order_label<'a>(
+    terms: impl Iterator<Item = &'a CostTerm>,
+    order: &[u8],
+) -> Option<String> {
+    let action_label = |action, source| match (action, source) {
+        (ChosenCostAction::Discard, true) => "Discard this card",
+        (ChosenCostAction::Discard, false) => "Discard the chosen cards",
+        (ChosenCostAction::ExileFromGraveyard, true) => "Exile this card",
+        (ChosenCostAction::ExileFromGraveyard, false) => "Exile the chosen cards",
+        (ChosenCostAction::Sacrifice, true) => "Sacrifice this permanent",
+        (ChosenCostAction::Sacrifice, false) => "Sacrifice the chosen permanents",
+        (ChosenCostAction::Tap, _) => "Tap the chosen permanents",
+    };
+    let labels = terms
+        .filter_map(|term| {
+            Some(match term {
+                CostTerm::Mana { .. } => return None,
+                CostTerm::TapSource => "Tap this permanent".into(),
+                CostTerm::PayLife { amount } => format!("Pay {amount} life"),
+                CostTerm::RemoveSourceCounters { .. } => {
+                    "Remove counters from this permanent".into()
+                }
+                CostTerm::Loyalty { .. } => "Pay loyalty".into(),
+                CostTerm::Object {
+                    cost: ObjectCost::Source { action },
+                } => action_label(*action, true).into(),
+                CostTerm::Object {
+                    cost: ObjectCost::Chosen(cost),
+                } => action_label(cost.action, false).into(),
+            })
+        })
+        .collect::<Vec<String>>();
+    Some(
+        order
+            .iter()
+            .map(|&i| labels.get(i as usize).map(String::as_str))
+            .collect::<Option<Vec<_>>>()?
+            .join(", then "),
+    )
+}
+
+/// CR 601.2h: the exact selected subjects stay private. A choice stores one
+/// complete order so a replacement request can replay the entire payment.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PaymentOrder {
+    selected: Vec<ObjectId>,
+    order: Option<Vec<u8>>,
+}
+
+const ILLEGAL_ORDER: &str = "cost term cannot be paid in this order";
+
+pub(super) fn object_cost_event(
+    player: PlayerId,
+    object: ObjectId,
+    action: ChosenCostAction,
+) -> ProposedEvent {
+    match action {
+        ChosenCostAction::Discard => ProposedEvent::DiscardCard { object, player },
+        ChosenCostAction::ExileFromGraveyard => ProposedEvent::Move {
+            object,
+            destination: Zone::Exile,
+        },
+        ChosenCostAction::Sacrifice => ProposedEvent::Sacrifice { object, player },
+        ChosenCostAction::Tap => ProposedEvent::Tap { object },
+    }
+}
+
+pub(super) fn life_cost_event(player: PlayerId, amount: Quantity) -> ProposedEvent {
+    ProposedEvent::LoseLife { player, amount }
+}
+
+#[derive(Clone)]
+pub(super) struct BoundCostTerm {
+    player: PlayerId,
+    source: ObjectId,
+    term: CostTerm,
+    selected: Vec<ObjectId>,
+}
+
+impl BoundCostTerm {
+    pub(super) fn pays_counters(&self) -> bool {
+        matches!(
+            self.term,
+            CostTerm::RemoveSourceCounters { .. } | CostTerm::Loyalty { .. }
+        )
+    }
+
+    fn group(&self) -> EventGroup {
+        let player = self.player;
+        let source = self.source;
+        let proposed = match &self.term {
+            CostTerm::TapSource => ProposedEvent::Tap { object: source },
+            CostTerm::Object {
+                cost: ObjectCost::Source { action },
+            } => object_cost_event(player, source, *action),
+            CostTerm::Object {
+                cost: ObjectCost::Chosen(cost),
+            } => {
+                return EventGroup::Simultaneous {
+                    occurrences: self
+                        .selected
+                        .iter()
+                        .map(|&o| object_cost_event(player, o, cost.action))
+                        .collect(),
+                };
+            }
+            CostTerm::PayLife { amount } => life_cost_event(player, amount.clone()),
+            CostTerm::RemoveSourceCounters { cost } => ProposedEvent::PayCounterCost {
+                object: source,
+                cost: CounterCost::Remove {
+                    counters: CounterAmount {
+                        counter: cost.kind.clone(),
+                        amount: cost.amount.clone(),
+                    },
+                },
+            },
+            CostTerm::Loyalty { change } => ProposedEvent::PayCounterCost {
+                object: source,
+                cost: CounterCost::Loyalty {
+                    change: change.clone(),
+                },
+            },
+            CostTerm::Mana { .. } => unreachable!("mana has a fixed position in payment"),
+        };
+        EventGroup::Occurrence { proposed }
+    }
+
+    pub(super) fn check(&self, txn: &RulesTxn, group: &EventGroup) -> Result<(), String> {
+        if let CostTerm::Object {
+            cost: ObjectCost::Chosen(cost),
+        } = &self.term
+        {
+            // CR 601.2h: bind the chosen tap predicate before the batch.
+            // In each position, the same subject must still be able to tap.
+            let payable = if cost.action == ChosenCostAction::Tap {
+                self.selected.iter().all(|&id| {
+                    txn.current(id).is_ok_and(|object| {
+                        object.present_on_battlefield()
+                            && object.controller == self.player
+                            && !object.tapped
+                    })
+                })
+            } else {
+                txn.chosen_cost_payable(self.player, self.source, cost, &self.selected)?
+            };
+            if !payable {
+                return Err(ILLEGAL_ORDER.into());
+            }
+        } else {
+            txn.check_cost_term(self.player, self.source, &self.term)?;
+        }
+        if self.group() != *group {
+            return Err("cost term settlement evidence mismatch".into());
+        }
+        Ok(())
+    }
+}
+
+/// The rest of the batch is a permutation of the nonmana terms. This value
+/// is derived from the invocation, the locked mana allocation and the exact
+/// chosen subjects each time it is used.
+pub(super) struct BoundPayment {
+    player: PlayerId,
+    cause: BatchCause,
+    fixed: Vec<ProposedEvent>,
+    terms: Vec<BoundCostTerm>,
+}
+
+impl BoundPayment {
+    pub(super) fn new(
+        terms: &[CostTerm],
+        source: ObjectId,
+        player: PlayerId,
+        cause: BatchCause,
+        fixed: Vec<ProposedEvent>,
+        additional_life: Quantity,
+        selected: &[ObjectId],
+    ) -> Self {
+        // CR 400.7, 601.2h: a chosen subject is bound before ordering.
+        // Every admitted term acts on that incarnation. An action seeking
+        // a predecessor's newly created or moved object must reject in KIR.
+        let mut terms = terms
+            .iter()
+            .filter(|t| !matches!(t, CostTerm::Mana { .. }))
+            .cloned()
+            .collect::<Vec<_>>();
+        if additional_life > Quantity::zero() {
+            terms.push(CostTerm::PayLife {
+                amount: additional_life,
+            });
+        }
+        Self {
+            player,
+            cause,
+            fixed,
+            terms: terms
+                .into_iter()
+                .map(|term| BoundCostTerm {
+                    player,
+                    source,
+                    selected: if term.chosen_object().is_some() {
+                        selected.to_vec()
+                    } else {
+                        vec![]
+                    },
+                    term,
+                })
+                .collect(),
+        }
+    }
+
+    pub(super) fn settle(
+        &self,
+        txn: &mut RulesTxn,
+        order: &[u8],
+    ) -> Result<Vec<OccurrenceResult>, String> {
+        let mut children = vec![];
+        let mut proof = vec![];
+        for proposed in &self.fixed {
+            children.push(EventGroup::Occurrence {
+                proposed: proposed.clone(),
+            });
+            proof.push(None);
+        }
+        for &index in order {
+            let term = &self.terms[index as usize];
+            children.push(term.group());
+            proof.push(Some(term.clone()));
+        }
+        if children.is_empty() {
+            return Ok(vec![]);
+        }
+        Ok(txn
+            .commit_ordered_payment_batch(self.cause.clone(), children, &proof)?
+            .occurrences)
+    }
+
+    pub(super) fn orders(&self, txn: &RulesTxn) -> Vec<Vec<u8>> {
+        fn permutations(prefix: &mut Vec<u8>, remaining: u8, out: &mut Vec<Vec<u8>>) {
+            if remaining == 0 {
+                out.push(prefix.clone());
+            }
+            for index in 0..u8::BITS as u8 {
+                let bit = 1 << index;
+                if remaining & bit != 0 {
+                    prefix.push(index);
+                    permutations(prefix, remaining ^ bit, out);
+                    prefix.pop();
+                }
+            }
+        }
+        // A cast admits at most one spell term and one graveyard term.
+        // Activations admit at most five nonmana terms. A Phyrexian
+        // payment combines its symbols into at most one additional term.
+        debug_assert!(self.terms.len() < u8::BITS as usize);
+        let mut permutations_in_order = vec![];
+        permutations(
+            &mut vec![],
+            (1 << self.terms.len()) - 1,
+            &mut permutations_in_order,
+        );
+        if permutations_in_order.len() == 1 {
+            return permutations_in_order;
+        }
+
+        let mut representatives = vec![];
+        let mut proved = vec![];
+        for order in permutations_in_order {
+            let mut fork = txn.fork();
+            fork.in_rule_step = true;
+            fork.trace = TraceEvidence::new(TraceMode::Off);
+            fork.actual_journal = None;
+            fork.replacement_answers = Arc::from([]);
+            match self.settle(&mut fork, &order) {
+                Ok(occurrences) => {
+                    let history = std::mem::replace(
+                        &mut fork.rules_mut().history,
+                        txn.state.rules.history.clone(),
+                    );
+                    // Evidence bytes vary with the order of otherwise equal
+                    // occurrences. The fork already checked the capacity,
+                    // so that trace accounting is not a payment outcome.
+                    fork.rules_mut().retained_auxiliary_charge =
+                        txn.state.rules.retained_auxiliary_charge;
+                    let outcome = OrderOutcome {
+                        state: fork.state.rules,
+                        history,
+                        occurrences,
+                    };
+                    if proved
+                        .iter()
+                        .any(|prior: &OrderOutcome| prior.equivalent(&outcome))
+                    {
+                        continue;
+                    }
+                    proved.push(outcome);
+                }
+                Err(error)
+                    if error == ILLEGAL_ORDER
+                        && fork.replacement_request.is_none()
+                        && fork.state.rules.typed_fault.is_none() =>
+                {
+                    continue;
+                }
+                // No equivalence proof when replacement settlement is waiting
+                // for a choice or a capacity bound prevents us checking it.
+                Err(_) => {}
+            }
+            representatives.push(order);
+        }
+        representatives
+    }
+
+    pub(super) fn decision(&self, txn: &RulesTxn, orders: Vec<Vec<u8>>) -> Decision<Rules> {
+        txn.pick(
+            self.player,
+            Reason::OrderCosts,
+            orders
+                .into_iter()
+                .map(|order| Candidate::CostTerm { order })
+                .collect(),
+            1,
+            1,
+        )
+    }
+}
+
+struct OrderOutcome {
+    state: RulesState,
+    history: HistoryLedger,
+    occurrences: Vec<OccurrenceResult>,
+}
+
+impl OrderOutcome {
+    fn equivalent(&self, other: &Self) -> bool {
+        // Pending triggers (including their captures and witness lineage)
+        // belong to the post-state. Only actual occurrence order is erased.
+        let base = self.state.history.records.len();
+        self.state == other.state
+            && self.history.combat == other.history.combat
+            && self.history.records[..base] == other.history.records[..base]
+            && same_members(
+                &self.history.records[base..],
+                &other.history.records[base..],
+                |a, b| {
+                    let same_id = match (&a.id, &b.id) {
+                        (HistoryId::Actual(a), HistoryId::Actual(b))
+                        | (HistoryId::Declaration(a), HistoryId::Declaration(b)) => {
+                            a.occurrence.batch == b.occurrence.batch
+                        }
+                        _ => a.id == b.id,
+                    };
+                    same_id
+                        && a.turn == b.turn
+                        && a.combat == b.combat
+                        && a.player == b.player
+                        && a.fact == b.fact
+                },
+            )
+            && same_members(&self.occurrences, &other.occurrences, |a, b| {
+                a.proposed == b.proposed
+                    && a.actual == b.actual
+                    && a.quantities == b.quantities
+                    && a.counter_changes == b.counter_changes
+                    && a.actual.moves().all(|movement| {
+                        let departure = movement.previous;
+                        a.before.objects.iter().find(|o| o.object == departure)
+                            == b.before.objects.iter().find(|o| o.object == departure)
+                    })
+            })
+    }
+}
+
+fn same_members<T>(a: &[T], b: &[T], equal: impl Fn(&T, &T) -> bool) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut matched = vec![false; b.len()];
+    a.iter().all(|member| {
+        let Some(index) = b
+            .iter()
+            .enumerate()
+            .position(|(i, candidate)| !matched[i] && equal(member, candidate))
+        else {
+            return false;
+        };
+        matched[index] = true;
+        true
+    })
+}
+
+impl RulesTxn {
+    #[inline]
+    fn stack_activation_payment(
+        &self,
+        cast: &Casting,
+        selected: &[ObjectId],
+    ) -> Result<Option<BoundPayment>, String> {
+        stack_activation_payment(self, cast, selected)
+    }
+
+    #[inline]
+    fn complete_stack_payment(
+        &mut self,
+        cast: &Casting,
+        payment: &BoundPayment,
+        order: &[u8],
+    ) -> Result<AnnouncementPayment, String> {
+        complete_stack_payment(self, cast, payment, order)
+    }
+
+    #[cfg(any(test, feature = "testkit"))]
+    #[inline]
+    pub(crate) fn pay_announcement_costs(
+        &mut self,
+        cast: &Casting,
+        selected: &[ObjectId],
+    ) -> Result<AnnouncementPayment, String> {
+        pay_announcement_costs(self, cast, selected)
+    }
+
+    #[inline]
+    pub(super) fn start_stack_payment(
+        &mut self,
+        cast: Casting,
+        selected: &[ObjectId],
+    ) -> Result<(), String> {
+        start_stack_payment(self, cast, selected)
+    }
+
+    #[inline]
+    fn stack_payment(
+        &self,
+        cast: &Casting,
+        selected: &[ObjectId],
+    ) -> Result<Option<BoundPayment>, String> {
+        stack_payment(self, cast, selected)
+    }
+
+    #[inline]
+    pub(super) fn payment_order_decision(
+        &self,
+        cast: &Casting,
+        order: &PaymentOrder,
+    ) -> Result<Option<Decision<Rules>>, String> {
+        payment_order_decision(self, cast, order)
+    }
+
+    #[inline]
+    pub(super) fn validate_payment_order(
+        &self,
+        cast: &Casting,
+        selection: &PaymentOrder,
+    ) -> Result<(), String> {
+        validate_payment_order(self, cast, selection)
+    }
+
+    /// CR 800.4a: a departure can remove a bound subject or a continuous
+    /// effect that made two payment orders distinct.
+    #[inline]
+    pub(super) fn revalidate_payment_order_departure(&mut self) -> Result<(), String> {
+        revalidate_payment_order_departure(self)
+    }
+
+    #[inline]
+    pub(super) fn payment_order_step(
+        &mut self,
+        cast: Casting,
+        selection: PaymentOrder,
+    ) -> Result<(), String> {
+        payment_order_step(self, cast, selection)
+    }
+}
+
+fn stack_activation_payment(
+    txn: &RulesTxn,
+    cast: &Casting,
+    selected: &[ObjectId],
+) -> Result<Option<BoundPayment>, String> {
+    let stack = txn.top()?;
+    let StackKind::Activated { ability, .. } = stack.kind else {
+        return Err("activation payment requires a stack ability".into());
+    };
+    let terms = txn
+        .stack_cost_terms(stack)
+        .ok_or("missing activation terms")?;
+    let player = stack.controller;
+    let source = stack.source_id()?;
+    if stack.id != cast.stack_id || stack.paid.is_some() || cast.origin.is_spell() {
+        return Err("activation payment binding invariant".into());
+    }
+    txn.validate_cost_lock(stack)?;
+    let cost = txn.mana_due(stack, cast)?;
+    let life = payments::phyrexian_life(&stack.hybrid_colors);
+    if !txn.state.rules.players[player.0 as usize].can_pay_life(&life)
+        || !txn.can_pay_announced(stack, &cost)?
+        || txn
+            .check_activation_source_terms(player, source, terms)
+            .is_err()
+    {
+        return Ok(None);
+    }
+    txn.check_sacrifice_payment(stack, cast)?;
+    let subjects = match terms.chosen() {
+        Some(chosen) if chosen.action == ChosenCostAction::Sacrifice && selected.is_empty() => {
+            &cast.sacrifices
+        }
+        Some(_) if cast.sacrifices.is_empty() => selected,
+        None if selected.is_empty() => selected,
+        _ => return Err("activation payment subject invariant".into()),
+    };
+    if let Some(chosen) = terms.chosen() {
+        // Reserve the source for its symbol even if the written tap
+        // would otherwise accept it before the symbol is attempted.
+        if chosen.action == ChosenCostAction::Tap
+            && terms.taps_source()
+            && subjects.contains(&source)
+        {
+            return Err("activation's source cannot pay two tap costs".into());
+        }
+        if !txn.chosen_cost_payable(player, source, chosen, subjects)? {
+            return Err("chosen-object cost is not payable".into());
+        }
+    }
+    let spending = cast
+        .spending
+        .clone()
+        .ok_or("missing explicit activation mana allocation")?;
+    let restricted = cast.spending_restricted.clone();
+    txn.validate_announced_allocation(stack, &cost, &spending, &restricted)?;
+    let mana = (cost != zero_mana_cost()).then_some(ProposedEvent::PayManaSelected {
+        player,
+        cost,
+        spending,
+        restricted,
+    });
+    Ok(Some(BoundPayment::new(
+        &terms.0,
+        source,
+        player,
+        BatchCause::AbilityActivation {
+            stack_id: stack.id,
+            player,
+            source,
+            decision_id: txn.state.rules.revision,
+            ability,
+        },
+        mana.into_iter().collect(),
+        life,
+        subjects,
+    )))
+}
+fn complete_stack_payment(
+    txn: &mut RulesTxn,
+    cast: &Casting,
+    payment: &BoundPayment,
+    order: &[u8],
+) -> Result<AnnouncementPayment, String> {
+    let stack = txn.top()?.clone();
+    let uncounterable =
+        stack.kind.is_spell() && txn.cast_spending_prevents_countering(&stack, cast)?;
+    let chosen = payment
+        .terms
+        .iter()
+        .find_map(|term| term.term.chosen_object().map(|cost| (term, cost)));
+    // Capture the same layered facts used to bind the cohort, before
+    // a source tap can affect them. Departures retain positional facts.
+    let tap_facts = match chosen {
+        Some((term, cost)) if cost.action == ChosenCostAction::Tap => term
+            .selected
+            .iter()
+            .map(|&id| txn.object_before(id))
+            .collect::<Result<Vec<_>, _>>()?,
+        _ => vec![],
+    };
+    let occurrences = payment.settle(txn, order)?;
+    if let Some((chosen, cost)) = chosen {
+        if cost.action == ChosenCostAction::Sacrifice {
+            let records_cost_object = txn.records_sacrificed_cost_object(&stack)?;
+            let entry = txn
+                .rules_mut()
+                .stack
+                .last_mut()
+                .ok_or("missing sacrifice invocation")?;
+            if records_cost_object && let [object] = chosen.selected.as_slice() {
+                let fact = occurrences.iter()
+                        .filter(|o| matches!(o.proposed, ProposedEvent::Sacrifice { object: id, .. } if id == *object))
+                        .find_map(|o| o.before.objects.iter().find(|fact| fact.object == *object))
+                        .ok_or("missing sacrifice departure facts")?;
+                entry.sacrificed = Some(fact.clone());
+            } else {
+                entry.sacrificed_set = chosen.selected.clone();
+            }
+        } else {
+            let mut receipts = vec![];
+            if payment.terms.iter().any(|t| t.term == CostTerm::TapSource) {
+                let source = stack.source_id()?;
+                receipts.extend(occurrences.iter().filter(|o| {
+                        matches!(o.proposed, ProposedEvent::Tap { object } if object == source)
+                    }).cloned());
+            }
+            for subject in &chosen.selected {
+                receipts.extend(
+                    occurrences
+                        .iter()
+                        .filter(|o| match o.proposed {
+                            ProposedEvent::Tap { object }
+                            | ProposedEvent::DiscardCard { object, .. }
+                            | ProposedEvent::Move { object, .. } => object == *subject,
+                            _ => false,
+                        })
+                        .cloned(),
+                );
+            }
+            txn.record_chosen_payment(receipts, tap_facts)?;
+        }
+    }
+    txn.rules_mut()
+        .stack
+        .last_mut()
+        .ok_or("missing paid invocation")?
+        .paid = Some(stack.total_cost.clone());
+    match stack.kind {
+        StackKind::Activated { ability, .. } => {
+            txn.record_ability_activated(stack.id, stack.source_id()?, stack.controller, ability)?;
+        }
+        StackKind::Spell => txn.finish_paid_cast(&stack, cast, uncounterable)?,
+        _ => return Err("stack payment completion invariant".into()),
+    }
+    Ok(AnnouncementPayment::Completed(AnnouncementCompleted {
+        stack_id: stack.id,
+        controller: stack.controller,
+    }))
+}
+#[cfg(any(test, feature = "testkit"))]
+fn pay_announcement_costs(
+    txn: &mut RulesTxn,
+    cast: &Casting,
+    selected: &[ObjectId],
+) -> Result<AnnouncementPayment, String> {
+    let Some(payment) = txn.stack_payment(cast, selected)? else {
+        return Ok(AnnouncementPayment::Unpayable);
+    };
+    let orders = payment.orders(txn);
+    let [order] = orders.as_slice() else {
+        return Err("payment requires one legal cost order".into());
+    };
+    txn.complete_stack_payment(cast, &payment, order)
+}
+fn start_stack_payment(
+    txn: &mut RulesTxn,
+    cast: Casting,
+    selected: &[ObjectId],
+) -> Result<(), String> {
+    let result = if let Some(payment) = txn.stack_payment(&cast, selected)? {
+        let orders = payment.orders(txn);
+        match orders.as_slice() {
+            [] => AnnouncementPayment::Unpayable,
+            [order] => txn.complete_stack_payment(&cast, &payment, order)?,
+            _ => {
+                txn.rules_mut().frame = Frame::Payment {
+                    cast,
+                    order: Some(PaymentOrder {
+                        selected: selected.to_vec(),
+                        order: None,
+                    }),
+                };
+                return Ok(());
+            }
+        }
+    } else {
+        AnnouncementPayment::Unpayable
+    };
+    txn.finish_announcement_payment(cast, result)
+}
+fn stack_payment(
+    txn: &RulesTxn,
+    cast: &Casting,
+    selected: &[ObjectId],
+) -> Result<Option<BoundPayment>, String> {
+    if cast.origin.is_spell() {
+        txn.stack_spell_payment(cast, selected)
+    } else {
+        txn.stack_activation_payment(cast, selected)
+    }
+}
+fn payment_order_decision(
+    txn: &RulesTxn,
+    cast: &Casting,
+    order: &PaymentOrder,
+) -> Result<Option<Decision<Rules>>, String> {
+    if order.order.is_some() {
+        return Ok(None);
+    }
+    let payment = txn
+        .stack_payment(cast, &order.selected)?
+        .ok_or("unpayable ordered payment")?;
+    Ok(Some(payment.decision(txn, payment.orders(txn))))
+}
+fn validate_payment_order(
+    txn: &RulesTxn,
+    cast: &Casting,
+    selection: &PaymentOrder,
+) -> Result<(), String> {
+    let payment = txn
+        .stack_payment(cast, &selection.selected)?
+        .ok_or("unpayable snapshot payment order")?;
+    validate_order_representative(&payment.orders(txn), selection.order.as_deref())
+}
+fn revalidate_payment_order_departure(txn: &mut RulesTxn) -> Result<(), String> {
+    let Frame::Payment {
+        cast,
+        order: Some(selection),
+    } = &txn.state.rules.frame
+    else {
+        return Ok(());
+    };
+    let orders = txn
+        .stack_payment(cast, &selection.selected)
+        .ok()
+        .flatten()
+        .map_or_else(Vec::new, |payment| payment.orders(txn));
+    let cast = cast.clone();
+    if orders.is_empty() {
+        let undo = cast.undo_mana;
+        return txn.reverse_cast(cast, "departure made costs unpayable", undo);
+    }
+    let mut selection = selection.clone();
+    if refresh_order(&orders, &mut selection.order) {
+        let rules = txn.rules_mut();
+        rules.pending = None;
+        rules.frame = Frame::Payment {
+            cast,
+            order: Some(selection),
+        };
+    }
+    Ok(())
+}
+fn payment_order_step(
+    txn: &mut RulesTxn,
+    cast: Casting,
+    mut selection: PaymentOrder,
+) -> Result<(), String> {
+    let payment = txn
+        .stack_payment(&cast, &selection.selected)?
+        .ok_or("unpayable ordered payment")?;
+    if let Some(order) = &selection.order {
+        let completed = txn.complete_stack_payment(&cast, &payment, order)?;
+        return txn.finish_announcement_payment(cast, completed);
+    }
+    let input = txn.rules_mut().pending.take().ok_or("missing cost order")?;
+    let Candidate::CostTerm { order } = input.one()? else {
+        return Err("expected cost order".into());
+    };
+    validate_order_representative(&payment.orders(txn), Some(order))?;
+    selection.order = Some(order.clone());
+    txn.rules_mut().frame = Frame::Payment {
+        cast,
+        order: Some(selection),
+    };
+    Ok(())
+}
+
+pub(super) fn validate_order_representative(
+    orders: &[Vec<u8>],
+    selected: Option<&[u8]>,
+) -> Result<(), String> {
+    if !selected.map_or(orders.len() > 1, |order| {
+        orders.iter().any(|offered| offered == order)
+    }) {
+        return Err("cost order was not offered".into());
+    }
+    Ok(())
+}
+
+/// Preserve a selected representative if it is still payable. An order
+/// that becomes unique after a departure can resume without a new offer.
+pub(super) fn refresh_order(orders: &[Vec<u8>], selected: &mut Option<Vec<u8>>) -> bool {
+    if validate_order_representative(orders, selected.as_deref()).is_ok() {
+        return false;
+    }
+    *selected = match orders {
+        [only] => Some(only.clone()),
+        _ => None,
+    };
+    true
+}

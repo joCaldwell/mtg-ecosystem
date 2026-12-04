@@ -1,0 +1,517 @@
+//! Derived capability tiers.
+//!
+//! A definition earns a tier only when all its capabilities and checked
+//! execution paths have earned it. The three reviews above Executes are
+//! independent. No card identity or profile participates in the decision.
+//!
+//! | Tier | Earned when | Admits to |
+//! | --- | --- | --- |
+//! | [`ExecutionTier::Executes`] | the operation has an interpreter arm and a rules test | headless pods |
+//! | [`ExecutionTier::HeadlessQualified`] | it ran in the pod parity corpus with state validation and snapshot round trips | analytics and paired runs |
+//! | [`ExecutionTier::Search`] | its hidden-information behavior is reviewed for the sampler | search |
+//! | [`ExecutionTier::Hosting`] | every decision it raises has source labels and a client control | hosting |
+use super::*;
+use crate::{
+    AcceptedArchive, Capability, ChosenCostAction, Definition, FunctioningZone, Instruction,
+    SpellProgram, TriggerCondition,
+};
+
+mod executes;
+pub(super) use executes::{mana_production_supported, validate_resolution_targets};
+
+/// CR 113.3: the `Executes` tier of a definition: its card shell and every
+/// non-kernel surface has an executor ([`executes`]) and every kernel node
+/// checks in its own context ([`check`](super::check)).
+pub(crate) fn inspect_executable_source<T>(
+    d: &Definition,
+    archive: Option<&AcceptedArchive>,
+    inspect: impl FnOnce(&serde_json::Value) -> T,
+) -> Result<T, String> {
+    executes::validate(d, archive, inspect)
+}
+
+/// One admission tier (see the module table).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ExecutionTier {
+    Executes,
+    HeadlessQualified,
+    Search,
+    Hosting,
+}
+
+/// The tiers an executor, capability or definition has earned. `Executes` is
+/// implied by existence.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Tiers {
+    headless_qualified: bool,
+    search: bool,
+    hosting: bool,
+}
+
+impl Tiers {
+    /// Executes only: no review beyond the interpreter arm and rules test.
+    pub const EXECUTES: Self = Self {
+        headless_qualified: false,
+        search: false,
+        hosting: false,
+    };
+    /// Every review passed.
+    pub const ALL: Self = Self {
+        headless_qualified: true,
+        search: true,
+        hosting: true,
+    };
+    /// Reviewed for search and hosting, not yet run in the parity corpus.
+    pub const SEARCH_HOSTING: Self = Self {
+        headless_qualified: false,
+        search: true,
+        hosting: true,
+    };
+    /// Reviewed for hosting only.
+    pub const HOSTING: Self = Self {
+        headless_qualified: false,
+        search: false,
+        hosting: true,
+    };
+
+    pub fn admits(self, tier: ExecutionTier) -> bool {
+        match tier {
+            ExecutionTier::Executes => true,
+            ExecutionTier::HeadlessQualified => self.headless_qualified,
+            ExecutionTier::Search => self.search,
+            ExecutionTier::Hosting => self.hosting,
+        }
+    }
+
+    /// The tiers both sides have earned.
+    pub fn meet(self, other: Self) -> Self {
+        Self {
+            headless_qualified: self.headless_qualified && other.headless_qualified,
+            search: self.search && other.search,
+            hosting: self.hosting && other.hosting,
+        }
+    }
+}
+
+/// The tiers reviewed for each capability. The combined requirements of a
+/// definition also include the qualification of its checked executors.
+pub fn surface_tiers(capability: Capability) -> Tiers {
+    use Capability as C;
+    match capability {
+        C::TemporaryPowerToughnessV1
+        | C::NormalLayoutV1
+        | C::BasicLandManaV1
+        | C::LandPlayV1
+        | C::BaseCreatureV1
+        | C::CommanderIdentityV1
+        | C::CastInstantV1
+        | C::CastCreatureV1
+        | C::CreatureTargetV1
+        | C::CastSorceryV1
+        | C::ControllerDrawV1
+        | C::OpponentTargetV1
+        | C::TargetPlayerSacrificeCreatureV1
+        | C::AnyPlayerTargetV1
+        | C::LifeGainV1
+        | C::LifeLossV1
+        | C::TriggeredAbilityV1
+        | C::SelfEntersBattlefieldV1
+        | C::OtherCreatureEntersBattlefieldV1
+        | C::CreatureDiesV1
+        | C::DefenderV1
+        | C::ComposedAbilityV1 => Tiers::ALL,
+        C::PlaneswalkerV1 => Tiers::EXECUTES,
+        C::CastEnchantmentV1
+        | C::OwnerHandMoveV1
+        | C::OwnerLibraryTopMoveV1
+        | C::ActivatedAbilityV1
+        | C::SacrificeSourceCostV1
+        | C::ControllerDiscardV1
+        | C::StackSpellTargetV1
+        | C::StackAbilityTargetV1
+        | C::CounterStackObjectV1
+        | C::TapSourceCostV1
+        | C::OrderCostsV1
+        | C::ManaActivationCostV1
+        | C::AnyDamageTargetV1
+        | C::NoncombatDamageV1
+        | C::SelfDiesV1 => Tiers::SEARCH_HOSTING,
+        C::ModalChoiceV1
+        | C::ModalDoubleFacedV1
+        | C::TransformingDoubleFacedV1
+        | C::SplitV1
+        | C::AdventurerV1
+        | C::TransformSourceV1
+        | C::FaceDownCastV1
+        | C::GrantedManaAbilitiesV1
+        | C::GrantedActivatedAbilitiesV1
+        | C::DamagePreventionV1
+        | C::DamageBudgetPreventionV1
+        | C::StaticDamageReplacementV1
+        | C::QuantityReplacementV1
+        | C::UnpreventableDamageV1
+        | C::CharacteristicPowerToughnessV1
+        | C::MinusOneCountersV1
+        | C::KeywordCountersV1
+        | C::StunCountersV1
+        | C::SagaV1
+        | C::NamedCountersV1 => Tiers::EXECUTES,
+        C::CastArtifactV1
+        | C::PermanentManaV1
+        | C::CompositeActivationCostV1
+        | C::FlyingV1
+        | C::ReachV1
+        | C::VigilanceV1
+        | C::HasteV1
+        | C::LifelinkV1
+        | C::DeathtouchV1
+        | C::TrampleV1
+        | C::FirstStrikeV1
+        | C::DoubleStrikeV1
+        | C::MenaceV1
+        | C::CreatureTokensV1
+        | C::PlusOneCountersV1
+        | C::DestroyCreatureV1
+        | C::GraveyardRecursionV1
+        | C::CreatureAnthemV1
+        | C::TargetPlayerDrawV1
+        | C::AttachmentsV1 => Tiers::HOSTING,
+        C::PredefinedArtifactTokensV1
+        | C::PlayerGraveyardShuffleV1
+        | C::ProtectionFromEverythingV1
+        | C::BasicLandwalkV1
+        | C::EvasionKeywordsV1
+        | C::FixedColorProtectionV1
+        | C::CastHistoryV1
+        | C::CastManaValueSweepV1
+        | C::CastTriggerV1
+        | C::CastColorPredicateV1
+        | C::CastSubtypePredicateV1
+        | C::SourceTapTriggerV1
+        | C::AttackTriggerV1
+        | C::DamageTriggerV1
+        | C::SourceDamageTriggerV2
+        | C::EventPlayerDiscardV1
+        | C::EventPlayerSacrificeV1
+        | C::FilteredDamageTriggerV1
+        | C::DamageControllerDiscardV1
+        | C::EventPlayerRecipientV1
+        | C::UntapControllerLandsV1
+        | C::StepBeginningTriggerV1
+        | C::ContinuousStaticsV1
+        | C::RuleStaticsV1
+        | C::TemporaryCombatProhibitionV1
+        | C::ResolvedControlV1
+        | C::ResolvedCharacteristicsV1
+        | C::EntryChoiceV1
+        | C::EntryCountersV1
+        | C::ConditionalEntryTappedV1
+        | C::EntryLifePaymentV1
+        | C::EntryRevealV1
+        | C::EntersTappedV1
+        | C::TypedNonbasicIntrinsicManaV1
+        | C::FlashV1
+        | C::EnterAsCopyOfPermanentEnteredThisTurnV1
+        | C::TappedPermanentTargetV1
+        | C::PowerFilteredRemovalV1
+        | C::UntapPermanentV1
+        | C::OptionalObjectTargetV1
+        | C::TapPermanentV1
+        | C::ActivatedTapPermanentV1
+        | C::ActivatedCreatureTapV1
+        | C::TapSourceDestroyV1
+        | C::TapSourceUntapCreatureV1
+        | C::ActivatedPermanentOwnerHandV1
+        | C::ActivatedArtifactDrawV1
+        | C::PermanentOwnerHandMoveV1
+        | C::FixedMillProgramV1
+        | C::ControllerCountedDrawV1
+        | C::ControlledCreatureSpellCopyV1
+        | C::PayLifeCostV1
+        | C::DiscardSourceCostV1
+        | C::ExileSourceCostV1
+        | C::VehicleV1
+        | C::ChosenObjectCostV1
+        | C::PlayerOrPlaneswalkerTargetV1
+        | C::KernelControlV1
+        | C::ResolutionObjectChoiceV1
+        | C::TargetCharacteristicsV1
+        | C::OptionalTargetGroupV1
+        | C::CountedTargetGroupV1
+        | C::EntryGraveyardExileV1
+        | C::ControlledLandEntryV1
+        | C::IndestructibleV1
+        | C::ActivatedSourceKeywordGrantV1
+        | C::FightV1
+        | C::PopulateV1
+        | C::FlankingV1
+        | C::SourceRelativePowerTargetV1
+        | C::PlayerCountersV1
+        | C::RegenerationShieldV1
+        | C::ProliferateV1
+        | C::MultiTypeCreatureTokensV1
+        | C::GraveyardCardTargetV1
+        | C::OwnGraveyardCardReturnV1
+        | C::PrivateLibraryReorderV1
+        | C::SearchLibraryTopV1
+        | C::SearchSplitBasicLandsV1
+        | C::OwnerLibraryBottomMoveV1
+        | C::OwnerLibraryShuffleMoveV1
+        | C::PrivateLibrarySelectionV1
+        | C::ResolutionCardChoiceV1
+        | C::PermanentRemovalV1
+        | C::SacrificeV1
+        | C::FixedArtifactSacrificeCostV1
+        | C::BoardWipesV1
+        | C::SelfSpellProtectionV1
+        | C::StackActionRestrictionV1
+        | C::ExilePlayPermissionV1
+        | C::ResolutionCastV1
+        | C::GraveyardPlayPermissionV1
+        | C::PlayerAttachmentsV1
+        | C::LinkedZoneReturnV1
+        | C::PlayerDesignationV1
+        | C::LibraryExileUntilV1
+        | C::AnnouncedXDrawV1
+        | C::AnnouncedXEffectsV1
+        | C::TargetPlayerDiscardV1
+        | C::RandomPlayerDiscardV1
+        // CR 603.4: opened with its executor and rules tests; no review yet.
+        | C::InterveningIfV1
+        | C::ResolutionTriggerV1
+        | C::EventTriggerV1
+        | C::TriggerTurnHistoryV1
+        | C::TriggerEventConditionV1
+        | C::SacrificeSourceV1 => Tiers::EXECUTES,
+    }
+}
+
+/// CR 601.2h, 118.8: only a printed additional sacrifice names a cost object.
+pub(crate) fn spell_cost_object(p: &SpellProgram) -> bool {
+    p.printed_sacrifice().is_some_and(|cost| cost.count == 1)
+}
+
+/// CR 602.2b, 118.8: an activation's cost records exactly one object when it
+/// is a mandatory sacrifice of one selected permanent.
+pub(crate) fn activation_cost_object(a: &crate::ActivatedAbility) -> bool {
+    a.cost
+        .chosen()
+        .is_some_and(|cost| cost.action == ChosenCostAction::Sacrifice && cost.count == 1)
+}
+
+/// Review of a definition’s checked execution paths, independent of its
+/// declared capabilities. Every instruction still checks in its own context
+/// when another program or cast path already limits the result to Executes.
+fn definition_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
+    let mut tiers = Tiers::ALL;
+    let mut add = |p: &SpellProgram,
+                   context: Context,
+                   source_zone: FunctioningZone,
+                   event: Option<&TriggerCondition>,
+                   announced_x: bool,
+                   single_cost_object: bool,
+                   granted: bool|
+     -> Result<(), KirError> {
+        let env = Env {
+            context,
+            source_zone,
+            targets: &p.targets,
+            event,
+            // CR 107.3a, 602.2b: a spell or an activated ability announces
+            // its own X.
+            announced_x,
+            single_cost_object,
+            granted,
+        };
+        for Instruction::Kernel { node, .. } in &p.instructions {
+            tiers = tiers.meet(check(node, &env)?.tiers);
+        }
+        Ok(())
+    };
+    for p in d.spell_programs() {
+        add(
+            p,
+            Context::Spell,
+            FunctioningZone::Stack,
+            None,
+            d.x_mana_cost,
+            spell_cost_object(p),
+            false,
+        )?;
+    }
+    for a in &d.activated {
+        for p in a.programs() {
+            add(
+                p,
+                Context::Activated,
+                a.functioning_zone,
+                None,
+                a.x_mana_cost,
+                activation_cost_object(a),
+                false,
+            )?;
+        }
+    }
+    for a in &d.triggered {
+        for p in a.programs() {
+            add(
+                p,
+                Context::Triggered,
+                a.functioning_zone,
+                Some(&a.condition),
+                d.entry_trigger_reads_x(a),
+                false,
+                false,
+            )?;
+        }
+    }
+    // CR 113.10a, 201.5a: a granted activated ability checks as its
+    // recipient's activation, where `Ref::Grantor` names the grantor.
+    let granted: Vec<_> = d.granted_activated().collect();
+    for a in &granted {
+        for p in a.programs() {
+            add(
+                p,
+                Context::Activated,
+                a.functioning_zone,
+                None,
+                a.x_mana_cost,
+                activation_cost_object(a),
+                true,
+            )?;
+        }
+    }
+    // CR 113.10a, 603.1: a granted triggered ability checks as its holder's
+    // trigger.
+    let triggers: Vec<_> = d.granted_triggered().collect();
+    for a in &triggers {
+        for p in a.programs() {
+            add(
+                p,
+                Context::Triggered,
+                a.functioning_zone,
+                Some(&a.condition),
+                false,
+                false,
+                true,
+            )?;
+        }
+    }
+    if !granted.is_empty() || !triggers.is_empty() {
+        tiers = Tiers::EXECUTES;
+    }
+
+    for a in &d.mana_abilities {
+        tiers = tiers.meet(mana_ability_tiers(a)?);
+    }
+    // CR 113.10a, 605.3a: each granted mana ability is checked and the
+    // activation executor may offer a selection on the recipient.
+    for s in &d.static_abilities {
+        if let StaticEffect::Continuous { changes, .. } = &s.effect {
+            for change in changes {
+                if let Change::GrantAbility {
+                    ability: GrantedAbility::Mana(a),
+                } = change
+                {
+                    mana_ability_tiers(a)?;
+                    tiers = Tiers::EXECUTES;
+                }
+            }
+        }
+    }
+    executes::surfaces(d).map_err(KirError::Unaudited)?;
+    if !reviewed_cast_and_activation_paths(d) {
+        tiers = Tiers::EXECUTES;
+    }
+    if let Some(back) = &d.back_face {
+        tiers = tiers.meet(definition_execution_tiers(back)?);
+    }
+    Ok(tiers)
+}
+
+/// Qualification of the casting, payment and activation executors. The
+/// ordinary paths have been reviewed. Alternative announcements, optional
+/// payments and mana ability selection have only been qualified to execute.
+fn reviewed_cast_and_activation_paths(d: &Definition) -> bool {
+    !d.characteristics.is_attachment()
+        && !d.x_mana_cost
+        && d.characteristics.hybrid_mana.is_empty()
+        && !d.improvise
+        && !d.convoke
+        && !d.delve
+        && d.flashback.is_none()
+        && d.graveyard_costs.is_empty()
+        && d.face_down.is_none()
+        && !d.retrace
+        && d.escape.is_none()
+        && d.alternative_cost.is_none()
+        && !d.triggered.iter().any(|t| {
+            matches!(
+                t.condition.intervening_if(),
+                Some(Cond::Compare {
+                    left: Amount::UpkeepsInControl { .. },
+                    ..
+                })
+            )
+        })
+        && d.spell
+            .as_ref()
+            .is_none_or(|p| p.additional_costs.is_empty() && p.optional_additional_costs.is_empty())
+        && d.mana_abilities.len() <= 1
+        && d.mana_abilities.iter().all(|a| {
+            a.condition.is_none()
+                && a.costs.removed_counters().is_none()
+                && a.costs.chosen().is_none()
+        })
+        && d.activated.iter().all(reviewed_stack_activation)
+}
+
+fn reviewed_stack_activation(a: &crate::ActivatedAbility) -> bool {
+    !a.x_mana_cost
+        && a.hybrid_mana.is_empty()
+        && a.restriction.is_none()
+        && !crate::cycling::typecycling_activation(a)
+        && !crate::cycling::hand_discard_draw_activation(a)
+        && !a
+            .cost
+            .has_source_object_cost(ChosenCostAction::ExileFromGraveyard)
+        && a.cost.removed_counters().is_none()
+        && (a.cost.life().is_none() || a.cost.tap_life_sacrifice())
+        && a.cost.chosen().is_none_or(|cost| {
+            cost.action == ChosenCostAction::Sacrifice
+                && cost.count == 1
+                && cost.filter.0.iter().any(|atom| {
+                    matches!(
+                        atom,
+                        Atom::Type { .. } | Atom::AnyType { .. } | Atom::Subtype { .. }
+                    )
+                })
+                && !a.cost.taps_source()
+                && !cost.another
+        })
+}
+
+/// Surfaces that have yet to earn `tier` and whether a checked execution
+/// path also limits the definition. Invalid definitions return their error.
+pub fn unqualified(
+    d: &Definition,
+    tier: ExecutionTier,
+) -> Result<(Vec<Capability>, bool), KirError> {
+    Ok((
+        d.requirements()
+            .into_iter()
+            .filter(|c| !surface_tiers(*c).admits(tier))
+            .collect(),
+        !definition_execution_tiers(d)?.admits(tier),
+    ))
+}
+
+/// The tiers a definition has earned, limited by all its capabilities and
+/// checked execution paths. An invalid definition earns no tier.
+pub fn definition_tiers(d: &Definition) -> Result<Tiers, KirError> {
+    Ok(d.requirements()
+        .into_iter()
+        .map(surface_tiers)
+        .fold(definition_execution_tiers(d)?, Tiers::meet))
+}

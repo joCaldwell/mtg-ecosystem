@@ -1,0 +1,141 @@
+//! "Put counters" (CR 122).
+use super::*;
+
+/// CR 122.1, 122.6: a positive fixed number of +1/+1 counters, or a fixed
+/// or announced-X number of -1/-1 counters (CR 122.1a), on the exact source,
+/// one announced creature or a matching creature set.
+pub(super) fn lower(
+    cx: &mut StepCx<'_>,
+    counters: &ast::EffectPutCounters,
+) -> Result<Instruction, Failure> {
+    let ast::EffectPutCounters {
+        optional,
+        decided_by,
+        starting_with,
+        for_each,
+        for_each_beyond,
+        for_each_vote,
+        duration,
+        counter,
+        count,
+        on,
+        who,
+        up_to,
+        max_total,
+    } = counters;
+    if starting_with.is_some()
+        || for_each_beyond.is_some()
+        || for_each_vote.is_some()
+        || duration.is_some()
+        || up_to.is_some()
+        || max_total.is_some()
+        || who
+            .as_deref()
+            .is_some_and(|who| !matches!(who, ast::PlayerRef::You(_)))
+        || (decided_by.is_some()
+            && !(optional.is_some()
+                && matches!(decided_by.as_deref(), Some(ast::PlayerRef::You(_)))))
+    {
+        return Err(step("put-counters", "qualified"));
+    }
+    let counter = object_counter_kind(&counter.r#type)?;
+    let amount = if let Some(filter) = for_each {
+        pilot_each_filter(cx, filter, count, None)?
+    } else {
+        pilot_amount(cx, count)?
+    };
+    let on = on.as_ref();
+    let on = if is_set(on) {
+        pilot_board_set(cx, on, None)?
+    } else if matches!(on, ast::ObjectRef::This(_) | ast::ObjectRef::SelfObject(_))
+        && crate::references::names_source(on)
+        && cx.context != Context::Spell
+    {
+        kir::SetExpr::source()
+    } else if matches!(on, ast::ObjectRef::SelfObject(_)) && crate::references::in_quoted() {
+        // CR 201.5a: the card's name inside a quoted ability is its grantor,
+        // which takes no counters here.
+        return Err(operand("object", "quoted:self"));
+    } else if let Some(object) = attached_host(cx, on, TargetRequirement::Permanent)? {
+        SetExpr::One { object }
+    } else if let Some((set, _)) = card_result::step_result(cx, on)? {
+        set
+    } else if let Some(set) = referent::target_group(cx, on)? {
+        set
+    } else if matches!(on, ast::ObjectRef::It(_) | ast::ObjectRef::That(_)) {
+        // CR 608.2c: the one permanent the pronoun names.
+        match referent::permanent(cx, on)? {
+            Ref::Target { slot } => SetExpr::target(slot),
+            object => SetExpr::One { object },
+        }
+    } else {
+        // CR 122.1: every kind goes on any permanent the target admits.
+        kir::SetExpr::target(bind_printed_target(
+            cx.program,
+            cx.slots,
+            on,
+            TargetRequirement::Permanent,
+        )?)
+    };
+    Ok(cx.act(Verb::PutCounters {
+        on,
+        counter,
+        amount,
+    }))
+}
+
+/// CR 107.14, 122.1f, 704.5c: a fixed award to you or to each opponent.
+pub(super) fn player(
+    cx: &mut StepCx<'_>,
+    who: &ast::PlayerRef,
+    counter: &ast::CounterSpec,
+    count: &ast::Amount,
+) -> Result<Instruction, Failure> {
+    let player = match who {
+        ast::PlayerRef::You(_) => PlayerExpr::you(cx.context),
+        ast::PlayerRef::EachOpponent(_) => PlayerExpr::opponents(cx.context),
+        _ => return Err(step("get-counters", "player")),
+    };
+    let counter = match counter.r#type.as_str() {
+        "poison" => kir::PlayerCounterKind::Poison,
+        "energy" => kir::PlayerCounterKind::Energy,
+        _ => return Err(step("get-counters", "counter_kind")),
+    };
+    Ok(cx.act(Verb::GiveCounters {
+        player,
+        counter,
+        amount: Amount::Fixed {
+            value: fixed_positive_amount(count)?,
+        },
+    }))
+}
+
+/// CR 122.1, 609.3: the fixed one-lore removal on an announced permanent.
+pub(super) fn remove(
+    cx: &mut StepCx<'_>,
+    from: &ast::ObjectRef,
+    counter: &ast::ObjectFilterCounterConstraintsItemCounter,
+    count: &ast::CostRemoveCountersCount,
+) -> Result<Instruction, Failure> {
+    uncounted(cx)?;
+    let reject = || step("remove-counters", "counter_kind_or_amount");
+    let ast::ObjectFilterCounterConstraintsItemCounter::CounterSpec(counter) = counter else {
+        return Err(reject());
+    };
+    if counter.r#type != "lore" {
+        return Err(reject());
+    }
+    let ast::CostRemoveCountersCount::Amount(count) = count else {
+        return Err(reject());
+    };
+    let amount = fixed_positive_amount(count)?;
+    if amount != Quantity::from(1) {
+        return Err(reject());
+    }
+    let from = bind_printed_target(cx.program, cx.slots, from, TargetRequirement::Permanent)?;
+    Ok(cx.act(Verb::RemoveCounters {
+        from: kir::Ref::Target { slot: from },
+        counter: kir::CounterKind::Lore,
+        amount,
+    }))
+}

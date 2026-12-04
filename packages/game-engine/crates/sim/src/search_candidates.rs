@@ -1,28 +1,28 @@
 //! Bounded strategy candidates from the real root's permitted observation only.
 //! This is an explicitly pruned adapter, never an exhaustive legality oracle.
 use mtg_contracts::{
-    ActivationCost, CardKind, Catalog, Color, Definition, FunctioningZone, Instruction,
-    LifeRecipient, ManaCost, Quantity, SpellProgram, TargetDomain, canonical, sha256,
+    CardKind, Catalog, Color, Definition, FunctioningZone, ManaCost, Quantity, SpellProgram,
+    TargetDomain, canonical, fixed, kernel, sha256, target_object, target_player,
 };
 use mtg_core::{
-    ObjectHandle, Observation, PlayerId, PlayerRequest, PlayerTargetEntity, RootHandleMap,
-    VisibleObject, Zone,
+    Decision, ObjectHandle, Observation, PlayerId, PlayerTargetEntity, Reason, RootHandleMap,
+    Viewer, VisibleObject, Zone,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
-pub(super) const CANDIDATE_POLICY: &str = "foundations-public-plans-v1";
-pub(super) const MAX_CANDIDATES: usize = 32;
+pub const CANDIDATE_POLICY: &str = "foundations-public-plans-v2";
+pub const MAX_CANDIDATES: usize = 32;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "targets", rename_all = "snake_case", deny_unknown_fields)]
-pub(super) enum TargetPlan {
+pub enum TargetPlan {
     None,
     Objects { objects: Vec<ObjectHandle> },
     Players { players: Vec<PlayerId> },
     Entities { entities: Vec<PlayerTargetEntity> },
 }
 impl TargetPlan {
-    pub(super) fn mapped(&self, map: &RootHandleMap) -> Result<Self, String> {
+    pub fn mapped(&self, map: &RootHandleMap) -> Result<Self, String> {
         Ok(match self {
             Self::None => Self::None,
             Self::Objects { objects } => Self::Objects {
@@ -52,14 +52,13 @@ impl TargetPlan {
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
-pub(super) enum ActionPlan {
+pub enum ActionPlan {
     Pass,
     PlayLand {
         object: ObjectHandle,
     },
     Cast {
         card: ObjectHandle,
-        mode: Option<u32>,
         targets: TargetPlan,
         mana_sources: Vec<ObjectHandle>,
         spending: BTreeMap<Color, Quantity>,
@@ -74,27 +73,27 @@ pub(super) enum ActionPlan {
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Candidate {
+pub struct Candidate {
     pub candidate_id: String,
     pub plan: ActionPlan,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct CandidateSet {
+pub struct CandidateSet {
     pub policy: String,
     pub candidates: Vec<Candidate>,
     pub truncated_at_limit: bool,
     pub coalesced_basic_hand_copies: usize,
     pub standalone_mana_actions_omitted: bool,
 }
-pub(super) fn definition<'a>(catalog: &'a Catalog, oracle: &str) -> Result<&'a Definition, String> {
+pub fn definition<'a>(catalog: &'a Catalog, oracle: &str) -> Result<&'a Definition, String> {
     catalog
         .definitions
         .iter()
         .find(|d| d.oracle_id == oracle)
         .ok_or_else(|| format!("missing public definition {oracle}"))
 }
-pub(super) fn land_color(catalog: &Catalog, oracle: &str) -> Option<Color> {
+pub fn land_color(catalog: &Catalog, oracle: &str) -> Option<Color> {
     let d = definition(catalog, oracle).ok()?;
     if d.characteristics.kind != CardKind::Land
         || !d.characteristics.basic
@@ -120,7 +119,7 @@ pub(super) fn land_color(catalog: &Catalog, oracle: &str) -> Option<Color> {
         .collect::<Vec<_>>();
     (colors.len() == 1).then(|| colors[0])
 }
-pub(super) fn spend(
+pub fn spend(
     cost: &ManaCost,
     available: &BTreeMap<Color, Quantity>,
 ) -> Option<BTreeMap<Color, Quantity>> {
@@ -147,7 +146,7 @@ pub(super) fn spend(
     }
     (generic == Quantity::zero()).then_some(spending)
 }
-pub(super) fn funding(
+pub fn funding(
     catalog: &Catalog,
     observation: &Observation,
     cost: &ManaCost,
@@ -194,7 +193,7 @@ pub(super) fn funding(
         sources.push(land.handle.clone());
     }
 }
-pub(super) fn cast_cost(
+pub fn cast_cost(
     d: &Definition,
     object: &VisibleObject,
     observation: &Observation,
@@ -218,19 +217,28 @@ pub(super) fn cast_cost(
     }
     Ok(cost)
 }
-pub(super) fn beneficial(program: &SpellProgram) -> bool {
+pub fn beneficial(program: &SpellProgram) -> bool {
     program
         .instructions
         .iter()
         .any(|instruction| match instruction {
-            Instruction::GainLife {
-                recipient: LifeRecipient::Target { .. },
+            kernel!(GainLife {
+                player: target_player!(_),
                 ..
+            }) => true,
+            instruction
+                if let Some((
+                    target_object!(_),
+                    mtg_contracts::kir::Change::PowerToughness {
+                        power: fixed!(power),
+                        toughness: fixed!(toughness),
+                    },
+                )) = instruction
+                    .verb()
+                    .and_then(mtg_contracts::kir::Verb::temporary_modification) =>
+            {
+                power > &Quantity::zero() || toughness > &Quantity::zero()
             }
-            | Instruction::PreventNextDamage { .. } => true,
-            Instruction::ModifyPowerToughness {
-                power, toughness, ..
-            } => power > &Quantity::zero() || toughness > &Quantity::zero(),
             _ => false,
         })
 }
@@ -242,8 +250,8 @@ fn target_plans(
     if program.targets.is_empty() {
         return Ok(vec![TargetPlan::None]);
     }
-    let domain = program.targets[0].domain;
-    if program.targets.iter().any(|s| s.domain != domain) {
+    let domain = &program.targets[0].domain;
+    if program.targets.iter().any(|s| &s.domain != domain) {
         return Err("candidate adapter does not admit mixed target domains".into());
     }
     let view = &observation.view;
@@ -252,10 +260,12 @@ fn target_plans(
         .objects
         .iter()
         .filter(|o| {
-            o.zone == Zone::Battlefield
-                && o.characteristics
-                    .as_ref()
-                    .is_some_and(|c| c.kind == CardKind::Creature)
+            mtg_core::query::matches_target_domain(
+                &mtg_core::query::in_view(view, o),
+                view.viewer,
+                domain,
+            )
+            .is_yes()
         })
         .collect::<Vec<_>>();
     objects.sort_by(|a, b| {
@@ -267,34 +277,24 @@ fn target_plans(
         .iter()
         .filter(|p| {
             p.status == mtg_core::PlayerStatus::Live
-                && (domain != TargetDomain::OpponentPlayer || p.player != view.viewer)
+                && (domain != &TargetDomain::OpponentPlayer || p.player != view.viewer)
         })
         .map(|p| p.player)
         .collect::<Vec<_>>();
     players.sort_by_key(|p| ((*p == view.viewer) != own, p.0));
-    let variants = match domain {
-        TargetDomain::ControlledBattlefieldCreature
-        | TargetDomain::ControlledBattlefieldPermanent
-        | TargetDomain::BlockingBattlefieldCreature
+    let common = match domain {
+        TargetDomain::ControlledBattlefieldPermanent
         | TargetDomain::OwnGraveyardCreatureCard
-        | TargetDomain::CreatureOrPlaneswalker
         | TargetDomain::PlayerGraveyardCards { .. }
+        | TargetDomain::GraveyardCard { .. }
         | TargetDomain::OwnGraveyardCard => {
             return Err("staples target outside foundations search".into());
         }
-        TargetDomain::BattlefieldCreature => objects
-            .iter()
-            .map(|o| TargetPlan::Objects {
-                objects: vec![o.handle.clone()],
-            })
-            .collect::<Vec<_>>(),
-        TargetDomain::OpponentPlayer
-        | TargetDomain::AnyPlayer
-        | TargetDomain::PlayerOrPlaneswalker => players
+        TargetDomain::OpponentPlayer | TargetDomain::AnyPlayer => players
             .iter()
             .map(|p| TargetPlan::Players { players: vec![*p] })
             .collect(),
-        TargetDomain::AnyDamageTarget => players
+        TargetDomain::AnyDamageTarget | TargetDomain::PlayerOrPlaneswalker => players
             .iter()
             .map(|p| TargetPlan::Entities {
                 entities: vec![PlayerTargetEntity::Player { player: *p }],
@@ -305,16 +305,37 @@ fn target_plans(
                 }],
             }))
             .collect(),
-        TargetDomain::BattlefieldPermanent
-        | TargetDomain::StackSpell
-        | TargetDomain::ControlledCreatureSpell
-        | TargetDomain::StackActivatedOrTriggeredAbility => vec![],
+        TargetDomain::BattlefieldPermanent | TargetDomain::Stack { .. } => vec![],
     };
     let mut plans = vec![TargetPlan::None];
-    for _ in &program.targets {
+    for target in &program.targets {
+        // Evaluate each slot independently. The permitted view may lack a
+        // fact needed by the filter, so only a definite match is offered.
+        let filtered;
+        let variants = if domain == &TargetDomain::BattlefieldPermanent {
+            filtered = objects
+                .iter()
+                .filter(|o| {
+                    target.filter.as_ref().is_some_and(|filter| {
+                        mtg_core::query::matches_permanent_filter(
+                            &mtg_core::query::in_view(view, o),
+                            view.viewer,
+                            filter,
+                        )
+                        .is_yes()
+                    })
+                })
+                .map(|o| TargetPlan::Objects {
+                    objects: vec![o.handle.clone()],
+                })
+                .collect::<Vec<_>>();
+            &filtered
+        } else {
+            &common
+        };
         let mut next = vec![];
         'outer: for prefix in &plans {
-            for choice in &variants {
+            for choice in variants {
                 check()?;
                 let plan = match (prefix, choice) {
                     (TargetPlan::None, choice) => choice.clone(),
@@ -346,7 +367,19 @@ fn target_plans(
     }
     Ok(plans)
 }
-fn push(set: &mut CandidateSet, plan: ActionPlan) -> Result<bool, String> {
+
+fn push(
+    decision: &Decision<Viewer>,
+    set: &mut CandidateSet,
+    plan: ActionPlan,
+) -> Result<bool, String> {
+    let action = super::search_policy::initial_action(&plan);
+    if decision
+        .index(&mtg_core::Candidate::Action { action })
+        .is_none()
+    {
+        return Ok(true);
+    }
     if set.candidates.len() == MAX_CANDIDATES {
         set.truncated_at_limit = true;
         return Ok(false);
@@ -356,15 +389,15 @@ fn push(set: &mut CandidateSet, plan: ActionPlan) -> Result<bool, String> {
     Ok(true)
 }
 /// Selects Pass, one representative per identical basic hand definition, funded
-/// spells (all selected modes/target tuples up to the cap), and funded nonmana
+/// spells (all target tuples up to the cap), and funded nonmana
 /// activations. Standalone mana-floating actions are an explicit policy exclusion.
-pub(super) fn generate(
+pub fn generate(
     catalog: &Catalog,
     observation: &Observation,
     check: &mut dyn FnMut() -> Result<(), String>,
 ) -> Result<CandidateSet, String> {
     let view = &observation.view;
-    if !matches!(observation.decision, Some(PlayerRequest::Priority { player, .. }) if player == view.viewer)
+    if !matches!(observation.decision, Some(Decision { reason:Reason::Priority, player, .. }) if player == view.viewer)
         || view.active != Some(view.viewer)
         || !view.stack.is_empty()
         || !matches!(
@@ -374,6 +407,10 @@ pub(super) fn generate(
     {
         return Err("candidate generation requires acting active empty-stack priority".into());
     }
+    let decision = observation
+        .decision
+        .as_ref()
+        .ok_or("missing priority decision")?;
     let mut set = CandidateSet {
         policy: CANDIDATE_POLICY.into(),
         candidates: vec![],
@@ -386,7 +423,7 @@ pub(super) fn generate(
                 && land_color(catalog, &o.oracle_id).is_some()
         }),
     };
-    push(&mut set, ActionPlan::Pass)?;
+    push(decision, &mut set, ActionPlan::Pass)?;
     let mut seen_basics = BTreeSet::new();
     if view.turn.lands_played == 0 {
         for object in &view.objects {
@@ -403,6 +440,7 @@ pub(super) fn generate(
                 continue;
             }
             if !push(
+                decision,
                 &mut set,
                 ActionPlan::PlayLand {
                     object: object.handle.clone(),
@@ -441,35 +479,18 @@ pub(super) fn generate(
         else {
             continue;
         };
-        let programs = if program.modes.is_empty() {
-            vec![(None, program)]
-        } else {
-            program
-                .modes
-                .iter()
-                .enumerate()
-                .map(|(i, m)| {
-                    Ok((
-                        Some(u32::try_from(i).map_err(|_| "mode index overflow")?),
-                        &m.program,
-                    ))
-                })
-                .collect::<Result<Vec<_>, String>>()?
-        };
-        for (mode, selected) in programs {
-            for targets in target_plans(selected, observation, check)? {
-                if !push(
-                    &mut set,
-                    ActionPlan::Cast {
-                        card: object.handle.clone(),
-                        mode,
-                        targets,
-                        mana_sources: mana_sources.clone(),
-                        spending: spending.clone(),
-                    },
-                )? {
-                    return Ok(set);
-                }
+        for targets in target_plans(program, observation, check)? {
+            if !push(
+                decision,
+                &mut set,
+                ActionPlan::Cast {
+                    card: object.handle.clone(),
+                    targets,
+                    mana_sources: mana_sources.clone(),
+                    spending: spending.clone(),
+                },
+            )? {
+                return Ok(set);
             }
         }
     }
@@ -481,24 +502,20 @@ pub(super) fn generate(
         let d = definition(catalog, &object.oracle_id)?;
         for (ability, activated) in d.activated.iter().enumerate() {
             check()?;
-            let (mana_sources, spending) = match &activated.cost {
-                ActivationCost::TapSource
-                    if object.tapped
-                        || (d.characteristics.kind == CardKind::Creature
-                            && !object.attack_ready) =>
-                {
+            if activated.cost.taps_source() && !crate::policy::available_tap(object) {
+                continue;
+            }
+            let (mana_sources, spending) = if let Some(cost) = activated.cost.mana_only() {
+                let Some(payment) = funding(catalog, observation, cost) else {
                     continue;
-                }
-                ActivationCost::Mana { cost } => {
-                    let Some(payment) = funding(catalog, observation, cost) else {
-                        continue;
-                    };
-                    payment
-                }
-                _ => (vec![], BTreeMap::new()),
+                };
+                payment
+            } else {
+                (vec![], BTreeMap::new())
             };
             for targets in target_plans(&activated.program, observation, check)? {
                 if !push(
+                    decision,
                     &mut set,
                     ActionPlan::Activate {
                         object: object.handle.clone(),
@@ -514,4 +531,61 @@ pub(super) fn generate(
         }
     }
     Ok(set)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mtg_contracts::{PermanentFilter, TargetSpec};
+
+    #[test]
+    fn target_plans_require_a_known_match_for_each_slot() {
+        let catalog = mtg_compiler::catalog::embedded_catalog("match").unwrap();
+        let root = crate::search_roots::prepare(&catalog, 0).unwrap();
+        let capture = crate::search_roots::capture(&root.game, root.case.viewer).unwrap();
+        let mut observation = capture.data().context.observation.clone();
+        let visible = observation
+            .view
+            .objects
+            .iter()
+            .find(|o| o.zone == Zone::Battlefield && o.characteristics.is_some())
+            .unwrap()
+            .clone();
+        let object = |key: &str, kind: Option<CardKind>| {
+            let mut object = visible.clone();
+            object.handle = ObjectHandle(key.into());
+            match kind {
+                Some(kind) => object.characteristics.as_mut().unwrap().kind = kind,
+                None => object.characteristics = None,
+            }
+            object
+        };
+        observation.view.objects = vec![
+            object("artifact", Some(CardKind::Artifact)),
+            object("creature", Some(CardKind::Creature)),
+            object("unknown", None),
+        ];
+        let mut program = SpellProgram::instructions(mtg_contracts::SpellTiming::Instant);
+        program.targets = [CardKind::Artifact, CardKind::Creature]
+            .into_iter()
+            .enumerate()
+            .map(|(slot, kind)| {
+                TargetSpec::new(
+                    slot as u32,
+                    format!("line:0:{slot}"),
+                    TargetDomain::BattlefieldPermanent,
+                )
+                .with_filter(PermanentFilter::any().with_types([kind]))
+            })
+            .collect();
+        assert_eq!(
+            target_plans(&program, &observation, &mut || Ok(())).unwrap(),
+            [TargetPlan::Objects {
+                objects: vec![
+                    ObjectHandle("artifact".into()),
+                    ObjectHandle("creature".into())
+                ],
+            }]
+        );
+    }
 }

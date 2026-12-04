@@ -1,0 +1,750 @@
+//! The one admission of a [`Cond`] at the site that reads it. CR 603.4
+//! (intervening "if"), 602.5 and 605.3a (activation conditions), 604.1 and
+//! 611.3a (static abilities), 614.12 (entry replacement), 608.2h (last-known
+//! information). Pinned rules:
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//!
+//! A leaf is admitted at a site only if that site's reader in the rules
+//! core supplies every read it needs: the players, the bound objects, the
+//! facts, history and visibility. The site table:
+//!
+//! | Site | Reader | Reads |
+//! | --- | --- | --- |
+//! | [`CondSite::Static`] | type-layer static reader | counts, counters, devotion, active player, member life totals, designation holders, command-zone casts |
+//! | [`CondSite::Trigger`] | current-state reader over derived facts | board, graveyard and hand-size counts, life, total power, greatest mana value, card types, designation holders, the source's facts and control interval, turn history, the committed cast on a self-entry |
+//! | [`CondSite::Activation`] | the same reader | the same, plus the activation measures |
+//! | [`CondSite::Entry`] | the pre-entry static reader | battlefield counts, the number of opponents and member life totals |
+//! | [`CondSite::Resolution`] | the resolving frame (`control_amount` / `control_objects`) | what its [`ResolutionScope`] admits: amounts, counted sets and bound objects; designation holders for "you" or a domain; an earlier sibling's decision (CR 118.12) |
+//! | [`CondSite::Duration`] | the current-state reader over layered facts, in the effect's context | the source's facts and battlefield sets, with the effect's controller as "you" |
+//!
+//! At resolution (CR 608.2c, 608.2h) the kernel node checker owns the scope:
+//! the players, announced targets, earlier step results and decisions, and
+//! bound variables of the resolving instruction ([`super::check`]). It supplies the operand
+//! audits through [`ResolutionScope`]; this module owns the structure.
+//!
+//! **Visibility.** A trigger's presence and an activation's legality are
+//! public, so no site reads a hidden zone's characteristics: only a hand's
+//! size is read (CR 402.3), and no library is read.
+//!
+//! **Absent operands.** A leaf whose operand can be absent at its site is
+//! unsatisfied when it is, and no rule says what negating that means
+//! (CR 607.5a, 208.5 cover narrower cases). Such a leaf under any `Not` is
+//! rejected (`condition:negated_absent`). An event player tested for a
+//! designation is one such operand: the player may have left the game.
+//!
+//! **Durations.** An "as long as" duration (CR 611.2b) is read after each
+//! event batch, outside layer application, so it reads fully layered facts.
+//! Its "you" is the controller of the spell or ability that created the
+//! effect, fixed when the effect is created (CR 109.5). Its source is that
+//! source's incarnation (CR 400.7), absent once it has left, phased out
+//! (CR 702.26d) or left the game with its owner (CR 800.4a).
+use super::*;
+
+/// CR 608.2c, 608.2h: what a resolving instruction's scope reads. The
+/// kernel node checker implements it over the instruction it checks.
+pub trait ResolutionScope {
+    /// An amount the resolving frame reads with these existential player
+    /// bindings; never absent.
+    fn amount(&self, amount: &Amount, members: &[u32]) -> Result<(), KirError>;
+    /// A set the resolving frame counts.
+    fn set(&self, set: &SetExpr) -> Result<(), KirError>;
+    /// Whether the frame reads `filter` on the object `object` names.
+    fn object(&self, object: &Ref, filter: &Pred) -> Result<(), KirError>;
+    /// CR 118.12: whether sibling `step`, earlier in the same sequence, is a
+    /// decision step whose record the resolving frame keeps.
+    fn decision(&self, step: u32) -> Result<(), KirError>;
+    /// Whether the frame can read both sides of a player membership test.
+    fn membership(
+        &self,
+        player: &PlayerExpr,
+        players: &PlayerExpr,
+        negated: bool,
+    ) -> Result<(), KirError>;
+}
+
+impl std::fmt::Debug for dyn ResolutionScope + '_ {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ResolutionScope")
+    }
+}
+
+/// Where a condition is read, with what that site binds.
+#[derive(Clone, Copy, Debug)]
+pub enum CondSite<'a> {
+    /// CR 604.1, 611.3a: a static ability's condition.
+    Static,
+    /// CR 603.4: a triggered ability's intervening "if", read when the
+    /// event occurs and again as the ability resolves.
+    Trigger { pattern: &'a EventPattern },
+    /// CR 602.5, 605.3a: read as an activation begins. `source` is false
+    /// where the condition can't read the ability's source (a mana
+    /// replacement, CR 614.15).
+    Activation { source: bool },
+    /// CR 614.12: read against the battlefield before the entrant enters.
+    Entry,
+    /// CR 608.2c: a resolving instruction's "if", read in its scope.
+    Resolution { scope: &'a dyn ResolutionScope },
+    /// CR 611.2b: the bound of an "as long as" duration, read after each
+    /// event batch with the effect's source and controller. `recipient` is
+    /// the target slot whose announced object is the effect's one captured
+    /// recipient (CR 611.2c), the only host an attachment atom names there.
+    Duration { recipient: Option<u32> },
+}
+
+/// Whether the site reads `cond`; see the module table.
+pub fn check_cond(site: CondSite<'_>, cond: &Cond) -> Result<(), KirError> {
+    if let CondSite::Trigger { pattern } = site
+        && pattern
+            .alternatives()
+            .any(|event| matches!(event, EventPattern::BecomesTarget { .. }))
+    {
+        // CR 603.2, 601.2c: a targeting trigger is checked mid-announcement,
+        // before any condition reader has a settled game state.
+        return Err(unread("condition at a targeting trigger"));
+    }
+    Checker {
+        site,
+        vars: Vec::new(),
+    }
+    .cond(cond, false)
+}
+
+/// CR 603.2: a printed "while" is part of the trigger event. The ability
+/// triggers only if the condition holds as the event occurs; unlike an
+/// intervening "if" (CR 603.4) it is never checked again as the ability
+/// resolves. The rules core reads it once, as it checks the event
+/// (CR 603.10: the game state immediately after the event).
+///
+/// A source attack or block (CR 508.3a, 509.3a), or a paid tap for mana
+/// (CR 106.12a), can read the controller's permanent count or a designation
+/// at matching. The declaration or activation has paid its costs by then.
+pub fn check_trigger_gate(pattern: &EventPattern, cond: &Cond) -> Result<(), KirError> {
+    require(pattern.supports_trigger_gate(), "trigger gate event")?;
+    check_cond(CondSite::Trigger { pattern }, cond)?;
+    fn controlled(set: &SetExpr) -> bool {
+        matches!(set, SetExpr::Matching { zone: ZoneExpr::Battlefield, filter }
+        if filter.0.iter().any(|atom| {
+            matches!(atom, Atom::ControlledBy { player } if player.is_you())
+        }))
+    }
+    fn at_match(cond: &Cond) -> bool {
+        match cond {
+            Cond::Not { condition } => at_match(condition),
+            Cond::Exists { set } => controlled(set),
+            Cond::Compare {
+                left: Amount::Count { set },
+                right: Amount::Fixed { .. },
+                ..
+            } => controlled(set),
+            // CR 725.3: designations are read at the committed event.
+            Cond::Designated { .. } => true,
+            _ => false,
+        }
+    }
+    require(at_match(cond), "trigger gate predicate")
+}
+
+fn unread(what: &str) -> KirError {
+    KirError::Unaudited(format!("condition:{what}"))
+}
+
+/// CR 725.3: a designation read over a domain of players ("an opponent",
+/// "a player"): true when any member holds it, false when none does.
+fn designation_domain(players: &PlayerExpr) -> bool {
+    players.is_opponents_of_you() || matches!(players, PlayerExpr::EachPlayer)
+}
+
+fn require(ok: bool, what: &str) -> Result<(), KirError> {
+    if ok { Ok(()) } else { Err(unread(what)) }
+}
+
+struct Checker<'a> {
+    site: CondSite<'a>,
+    vars: Vec<u32>,
+}
+
+impl Checker<'_> {
+    fn cond(&mut self, cond: &Cond, negated: bool) -> Result<(), KirError> {
+        match cond {
+            Cond::Not { condition } => self.cond(condition, true),
+            Cond::All { conditions } => {
+                require(!conditions.is_empty(), "empty_all")?;
+                conditions.iter().try_for_each(|c| self.cond(c, negated))
+            }
+            Cond::AnyPlayer {
+                var,
+                players,
+                condition,
+            } => {
+                // Keep this site list aligned with the engine's CondCtx check:
+                // Duration is evaluated through CondCtx::Effect.
+                require(
+                    !matches!(self.site, CondSite::Duration { .. }),
+                    "player_domain",
+                )?;
+                require(designation_domain(players), "player_domain")?;
+                require(!self.vars.contains(var), "player_domain")?;
+                self.vars.push(*var);
+                let checked = self.cond(condition, negated);
+                self.vars.pop();
+                checked
+            }
+            Cond::Compare { left, cmp, right } => {
+                // The resolving frame reads a committed cast through its
+                // own history audit (CR 702.33d: this spell's).
+                if !matches!(self.site, CondSite::Resolution { .. })
+                    && let Some((query, value)) = committed_cast(left, *cmp, right)
+                {
+                    return self.committed_cast(query, value);
+                }
+                for amount in [left, right] {
+                    let absent = self.amount(amount)?;
+                    require(!(absent && negated), "negated_absent")?;
+                }
+                Ok(())
+            }
+            Cond::Exists { set } => self.set(set),
+            Cond::Among { player, players } if *player == PlayerExpr::active() => match self.site {
+                CondSite::Static => {
+                    require(super::statics::player_is_bound(players), "active_player")
+                }
+                CondSite::Resolution { scope } => scope.membership(player, players, negated),
+                CondSite::Entry | CondSite::Duration { .. } => Err(unread("active_player")),
+                // CR 601.2, 603.4, 800.4j: the cast records its caster
+                // even if that caster later leaves the game. This compares
+                // identities and needs no further facts about the caster.
+                CondSite::Trigger { pattern }
+                    if *players == PlayerExpr::event(EventPlayerRole::Caster) =>
+                {
+                    require(
+                        pattern
+                            .alternatives()
+                            .all(|event| matches!(event, EventPattern::Cast { .. })),
+                        "player",
+                    )
+                }
+                _ => self.player(players),
+            },
+            Cond::Among { player, players } => match self.site {
+                CondSite::Resolution { scope } => scope.membership(player, players, negated),
+                _ => Err(unread("player_membership")),
+            },
+            // CR 725.3: the holder set is read at every admitting site; it
+            // may be empty, a definite false (CR 725.1). Activation and
+            // entry have no consumer; a duration's (Garland, Royal
+            // Kidnapper's "as long as they're the monarch") reads an event
+            // player the effect does not bind yet (CAP-5 PR 3).
+            Cond::Designated { players, .. } => match self.site {
+                CondSite::Static => {
+                    require(super::statics::player_is_bound(players), "designation")
+                }
+                CondSite::Trigger { .. } => self.designation_players(players, negated),
+                CondSite::Resolution { .. } => require(
+                    players.is_you() || designation_domain(players),
+                    "designation",
+                ),
+                CondSite::Activation { .. } | CondSite::Entry | CondSite::Duration { .. } => {
+                    Err(unread("designation"))
+                }
+            },
+            Cond::Satisfies { object, filter } => {
+                let absent = self.satisfies(object, filter)?;
+                require(!(absent && negated), "negated_absent")
+            }
+            // CR 118.12: only a resolving instruction records decisions. The
+            // record is never absent once its earlier sibling has run, so a
+            // negation ("if you don't") is a definite reading.
+            Cond::Decision { step, .. } => match self.site {
+                CondSite::Resolution { scope } => scope.decision(*step),
+                _ => Err(unread("decision")),
+            },
+            Cond::Measured {
+                measure,
+                cmp,
+                value,
+            } => self.measured(measure, *cmp, value),
+        }
+    }
+
+    /// One player the site binds: "you", an [`Cond::AnyPlayer`] member, or
+    /// an event participant the core records for this pattern.
+    fn player(&self, player: &PlayerExpr) -> Result<(), KirError> {
+        let bound = match player {
+            _ if player.is_you() => true,
+            PlayerExpr::Is {
+                who: Ref::BoundVar { id },
+            } => self.vars.contains(id),
+            PlayerExpr::Is {
+                who: Ref::EventPlayer { role },
+            } => match self.site {
+                CondSite::Trigger { pattern } => pattern.supplies_condition_player(*role),
+                _ => false,
+            },
+            _ => false,
+        };
+        require(bound, "player")
+    }
+
+    /// CR 725.3, 800.4a: the players a designation read tests at a
+    /// trigger: a domain, or one bound player. An event player can have
+    /// left the game, where no rule says what "isn't the monarch" means.
+    fn designation_players(&self, players: &PlayerExpr, negated: bool) -> Result<(), KirError> {
+        if designation_domain(players) {
+            return Ok(());
+        }
+        self.player(players)?;
+        let event = matches!(
+            players,
+            PlayerExpr::Is {
+                who: Ref::EventPlayer { .. }
+            }
+        );
+        require(!(event && negated), "negated_absent")
+    }
+
+    /// Whether the amount can read as absent, or why the site can't read it.
+    fn amount(&self, amount: &Amount) -> Result<bool, KirError> {
+        if let Amount::Fixed { .. } = amount {
+            return Ok(false);
+        }
+        match self.site {
+            CondSite::Resolution { scope } => scope.amount(amount, &self.vars),
+            CondSite::Duration { .. } => Err(unread("duration_amount")),
+            // CR 119.1, 614.12: each existential member is a live seat
+            // with a public life total, including before the entrant moves.
+            CondSite::Static | CondSite::Entry
+                if let Amount::LifeOf {
+                    player:
+                        PlayerExpr::Is {
+                            who: Ref::BoundVar { id },
+                        },
+                } = amount =>
+            {
+                require(self.vars.contains(id), "player")
+            }
+            CondSite::Static => require(super::statics::condition_amount(amount), "static_amount"),
+            CondSite::Entry => match amount {
+                Amount::Count {
+                    set:
+                        SetExpr::Matching {
+                            zone: ZoneExpr::Battlefield,
+                            filter,
+                        },
+                } => require(super::statics::entry_pred(filter), "entry_count"),
+                // CR 102.3: the number of opponents.
+                Amount::CountPlayers { players } if players.is_opponents_of_you() => Ok(()),
+                _ => Err(unread("entry_amount")),
+            },
+            CondSite::Trigger { .. } | CondSite::Activation { .. } => match amount {
+                Amount::Count { set } => self.set(set),
+                // CR 119.1: a player's life total.
+                Amount::LifeOf { player } => self.player(player),
+                // CR 208.1, 208.3: the total power of matching creatures. Only
+                // a creature has power, so the filter must admit only
+                // creatures; a noncreature member would have none to add.
+                Amount::Total {
+                    set:
+                        SetExpr::Matching {
+                            zone: ZoneExpr::Battlefield,
+                            filter,
+                        },
+                    stat: Stat::Power,
+                } => {
+                    require(filter.only_creatures(), "total_power_of_noncreatures")?;
+                    self.board(filter)
+                }
+                // CR 202.3: the greatest mana value among matching permanents.
+                Amount::Greatest {
+                    set:
+                        SetExpr::Matching {
+                            zone: ZoneExpr::Battlefield,
+                            filter,
+                        },
+                    stat: Stat::ManaValue,
+                } => self.board(filter),
+                // CR 205.2a, 404: the card types among a graveyard's cards.
+                Amount::Distinct {
+                    set:
+                        SetExpr::Matching {
+                            zone: ZoneExpr::Graveyard { of },
+                            filter,
+                        },
+                    characteristic: DistinctCharacteristic::CardType,
+                } => {
+                    self.player(of)?;
+                    require(card_pred(filter), "graveyard_filter")
+                }
+                // CR 608.2h, 702.30a: the source's control interval, absent
+                // when "you" no longer control it.
+                Amount::UpkeepsInControl {
+                    object: Ref::Source,
+                    player,
+                } if matches!(self.site, CondSite::Trigger { .. }) => {
+                    self.player(player)?;
+                    return Ok(true);
+                }
+                Amount::History { query } => self.history(query),
+                _ => Err(unread("amount")),
+            },
+        }?;
+        Ok(false)
+    }
+
+    /// CR 400.2, 402.3: a public set the current-state reader counts.
+    fn set(&self, set: &SetExpr) -> Result<(), KirError> {
+        match self.site {
+            CondSite::Resolution { scope } => scope.set(set),
+            CondSite::Static => require(super::statics::condition_set(set), "static_set"),
+            // CR 611.2b: a battlefield set the duration reader counts.
+            CondSite::Duration { .. } => match set {
+                SetExpr::Matching {
+                    zone: ZoneExpr::Battlefield,
+                    filter,
+                } => self.board(filter),
+                _ => Err(unread("set")),
+            },
+            CondSite::Entry => match set {
+                SetExpr::Matching {
+                    zone: ZoneExpr::Battlefield,
+                    filter,
+                } => require(super::statics::entry_pred(filter), "entry_count"),
+                _ => Err(unread("entry_set")),
+            },
+            CondSite::Trigger { .. } | CondSite::Activation { .. } => match set {
+                SetExpr::Matching {
+                    zone: ZoneExpr::Battlefield,
+                    filter,
+                } => self.board(filter),
+                SetExpr::Matching {
+                    zone: ZoneExpr::Graveyard { of },
+                    filter,
+                } => {
+                    self.player(of)?;
+                    require(card_pred(filter), "graveyard_filter")
+                }
+                SetExpr::Matching {
+                    zone: ZoneExpr::Hand { of },
+                    filter,
+                } => {
+                    self.player(of)?;
+                    // CR 402.3: a hand's size is public, its cards are not.
+                    require(filter.0.is_empty(), "hidden_zone")
+                }
+                _ => Err(unread("set")),
+            },
+        }
+    }
+
+    /// CR 109.5, 613: a battlefield filter over derived facts. A controller
+    /// is "you", an opponent, any player or one bound player; identity names
+    /// only the source.
+    fn board(&self, filter: &Pred) -> Result<(), KirError> {
+        let mut controllers = Vec::new();
+        collect_controllers(filter, &mut controllers);
+        for player in controllers {
+            if !designation_domain(player) {
+                self.player(player)?;
+            }
+        }
+        let subject = match self.site {
+            CondSite::Duration { recipient } => Subject::DurationBoard { recipient },
+            _ => Subject::Board,
+        };
+        attachment_hosts(filter, subject)?;
+        require(facts_pred(filter, 0, subject), "board_filter")
+    }
+
+    /// Whether the read can be absent, or why the site can't read it.
+    fn satisfies(&self, object: &Ref, filter: &Pred) -> Result<bool, KirError> {
+        require(!filter.0.is_empty(), "satisfies")?;
+        match (self.site, object) {
+            // CR 506.4, 110.5, 208.1: the source's own facts. At a trigger's
+            // match the source may have left the battlefield.
+            (CondSite::Trigger { .. }, Ref::Source) => {
+                require(facts_pred(filter, 0, Subject::Source), "source_filter")?;
+                Ok(true)
+            }
+            // CR 611.2b, 400.7: the effect's source incarnation; absent
+            // once it is gone.
+            (CondSite::Duration { .. }, Ref::Source) => {
+                require(facts_pred(filter, 0, Subject::Source), "source_filter")?;
+                Ok(true)
+            }
+            (CondSite::Activation { source: true }, Ref::Source) => {
+                require(facts_pred(filter, 0, Subject::Source), "source_filter")?;
+                Ok(false)
+            }
+            // CR 608.2b, 608.2h: an object the resolving frame bound; read
+            // as unsatisfied, never absent, once it is gone.
+            (CondSite::Resolution { scope }, object) => {
+                scope.object(object, filter)?;
+                Ok(false)
+            }
+            _ => Err(unread("satisfies")),
+        }
+    }
+
+    /// CR 602.5: the activation measures.
+    fn measured(&self, measure: &Measure, cmp: Cmp, value: &Quantity) -> Result<(), KirError> {
+        let CondSite::Activation { source } = self.site else {
+            return Err(unread("measure"));
+        };
+        require(
+            cmp == Cmp::AtLeast && !value.is_negative() && *value != Quantity::zero(),
+            "measure",
+        )?;
+        let yours = |filter: &Pred| {
+            let controller = Atom::ControlledBy {
+                player: PlayerExpr::you(Context::Activated),
+            };
+            let rest: Vec<_> = filter.0.iter().filter(|a| **a != controller).collect();
+            rest.len() + 1 == filter.0.len()
+                && !rest.is_empty()
+                && rest.iter().all(|a| permanent_atom(a))
+        };
+        let ok = match measure {
+            Measure::OpponentControls { filter } => {
+                !filter.0.is_empty() && filter.0.iter().all(permanent_atom)
+            }
+            Measure::SharedName { filter } => yours(filter),
+            Measure::SourceEnteredThisTurn {} => source && *value == Quantity::from(1),
+            Measure::LifeAboveStarting {} => true,
+        };
+        require(ok, "measure")
+    }
+
+    /// CR 500, 601.2i: turn history the site's reader measures.
+    fn history(&self, query: &HistoryQuery) -> Result<(), KirError> {
+        match self.site {
+            CondSite::Static => require(query.command_zone_casts(), "history"),
+            CondSite::Entry | CondSite::Resolution { .. } | CondSite::Duration { .. } => {
+                Err(unread("history"))
+            }
+            CondSite::Trigger { .. } | CondSite::Activation { .. } => {
+                require(
+                    matches!(
+                        query.window,
+                        HistoryWindow::Turn | HistoryWindow::PreviousTurn | HistoryWindow::Combat
+                    ) && !matches!(
+                        query.player,
+                        HistoryPlayer::CandidateController | HistoryPlayer::EventPlayer
+                    ) && !(matches!(self.site, CondSite::Activation { .. })
+                        && matches!(query.aggregate, HistoryAggregate::DistinctDefenders {})),
+                    "history",
+                )?;
+                query.check()
+            }
+        }
+    }
+
+    /// CR 601.2, 603.4: "if you cast it" or "if its evoke cost was paid" on
+    /// the source's own entry, read from the cast that became it.
+    fn committed_cast(&self, query: &HistoryQuery, value: &Quantity) -> Result<(), KirError> {
+        let CondSite::Trigger { pattern } = self.site else {
+            return Err(unread("committed_cast"));
+        };
+        require(
+            *pattern == EventPattern::self_enters()
+                && *value == Quantity::from(1)
+                && (*query == HistoryQuery::own_cast()
+                    || *query == HistoryQuery::paid_cost(crate::EVOKE_COST)),
+            "committed_cast",
+        )?;
+        query.check()
+    }
+}
+
+/// A committed-cast comparison, the only form a committed-cast query has.
+fn committed_cast<'a>(
+    left: &'a Amount,
+    cmp: Cmp,
+    right: &'a Amount,
+) -> Option<(&'a HistoryQuery, &'a Quantity)> {
+    match (left, right) {
+        (Amount::History { query }, Amount::Fixed { value })
+            if query.window == HistoryWindow::CommittedCast && cmp == Cmp::AtLeast =>
+        {
+            Some((query, value))
+        }
+        (Amount::History { query }, _) | (_, Amount::History { query })
+            if query.window == HistoryWindow::CommittedCast =>
+        {
+            // Any other shape is rejected by `history`.
+            None
+        }
+        _ => None,
+    }
+}
+
+fn collect_controllers<'p>(filter: &'p Pred, out: &mut Vec<&'p PlayerExpr>) {
+    for atom in &filter.0 {
+        if let Atom::ControlledBy { player } = atom {
+            out.push(player);
+        }
+    }
+}
+
+/// Where a facts predicate is read: over each permanent of a battlefield
+/// count, of a duration's battlefield set, or over the source alone.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Subject {
+    Board,
+    DurationBoard { recipient: Option<u32> },
+    Source,
+}
+
+/// CR 301.5, 303.4b, 611.2c: an attachment atom names a host only at the
+/// top level of a duration's battlefield set, and that host is the
+/// effect's captured recipient.
+fn attachment_hosts(filter: &Pred, subject: Subject) -> Result<(), KirError> {
+    fn nested(filter: &Pred) -> bool {
+        filter.0.iter().any(|atom| match atom {
+            Atom::AttachedTo { .. } => true,
+            Atom::AnyOf { alternatives } => alternatives.iter().any(nested),
+            _ => false,
+        })
+    }
+    for atom in &filter.0 {
+        match atom {
+            Atom::AttachedTo { host } => match (subject, host) {
+                (Subject::DurationBoard { recipient: Some(r) }, Ref::Target { slot })
+                    if r == *slot => {}
+                (Subject::DurationBoard { .. }, _) => return Err(unread("attached_to:host")),
+                _ => return Err(unread("attached_to:site")),
+            },
+            Atom::AnyOf { alternatives } if alternatives.iter().any(nested) => {
+                return Err(unread("attached_to:site"));
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+/// CR 613: the atoms the derived-facts reader answers for a permanent. In
+/// a count, a top-level controller is any one bound player and only
+/// "another" names the source; nested controllers and the source's own
+/// facts read only "you", an opponent or any player.
+fn facts_pred(filter: &Pred, depth: usize, subject: Subject) -> bool {
+    filter.0.len() <= 16
+        && filter.0.iter().all(|atom| match atom {
+            Atom::Type { .. }
+            | Atom::NotType { .. }
+            | Atom::Legendary
+            | Atom::NotLegendary
+            | Atom::Basic
+            | Atom::NotBasic
+            | Atom::Color { .. }
+            | Atom::NotColor { .. }
+            | Atom::Tapped
+            | Atom::Untapped
+            | Atom::Attacking
+            | Atom::Blocking
+            | Atom::Token
+            | Atom::NotToken
+            | Atom::Keyword { .. }
+            | Atom::NotKeyword { .. } => true,
+            Atom::AnyType { kinds } => !kinds.is_empty(),
+            Atom::Subtype { subtype } | Atom::NotSubtype { subtype } => {
+                crate::cast_subtype::subtype_spelling(subtype)
+            }
+            Atom::Power { value, .. }
+            | Atom::Toughness { value, .. }
+            | Atom::ManaValue { value, .. } => value.as_fixed().is_some(),
+            // Bound by `Checker::board`.
+            Atom::ControlledBy { .. } if depth == 0 && subject != Subject::Source => true,
+            Atom::ControlledBy { player } => player.is_you() || designation_domain(player),
+            // CR 903.3: "your commander".
+            Atom::CommanderOf { player } => player.is_you(),
+            // "another": a count never names the source itself, which
+            // `Cond::Satisfies` reads.
+            Atom::IsNot { object } => subject != Subject::Source && *object == Ref::Source,
+            // CR 611.2b, 400.7: a duration's set may be the source
+            // incarnation itself, "for as long as this remains on the
+            // battlefield".
+            Atom::Is { object } => {
+                matches!(subject, Subject::DurationBoard { .. }) && *object == Ref::Source
+            }
+            // Bound by `attachment_hosts`.
+            Atom::AttachedTo { .. } => {
+                depth == 0 && matches!(subject, Subject::DurationBoard { .. })
+            }
+            Atom::AnyOf { alternatives } => {
+                depth < 8
+                    && alternatives.len() >= 2
+                    && alternatives
+                        .iter()
+                        .all(|p| !p.0.is_empty() && facts_pred(p, depth + 1, subject))
+            }
+            Atom::OwnedBy { .. }
+            | Atom::SharesCreatureTypeWith { .. }
+            | Atom::Counters { .. }
+            | Atom::SourceChosenColor {}
+            | Atom::SourceChosenCreatureType {}
+            | Atom::ChosenValue { .. }
+            | Atom::History { .. } => false,
+        })
+}
+
+/// CR 608.2h: the atoms the facts reader answers for one object a resolving
+/// frame bound, as it is now or as it last existed; a controller reads only
+/// "you", an opponent or any player, as for the source. Last-known facts do
+/// not record combat (CR 506.4), so a combat status rejects.
+pub(crate) fn object_facts_pred(filter: &Pred) -> bool {
+    fn combat(filter: &Pred) -> bool {
+        filter.0.iter().any(|atom| match atom {
+            Atom::Attacking | Atom::Blocking => true,
+            Atom::AnyOf { alternatives } => alternatives.iter().any(combat),
+            _ => false,
+        })
+    }
+    !filter.0.is_empty() && !combat(filter) && facts_pred(filter, 0, Subject::Source)
+}
+
+/// CR 404.2: a graveyard card's types and subtypes.
+fn card_pred(filter: &Pred) -> bool {
+    filter.0.iter().all(|atom| match atom {
+        Atom::Type { .. } | Atom::NotType { .. } | Atom::AnyType { .. } | Atom::Subtype { .. } => {
+            true
+        }
+        Atom::AnyOf { alternatives } => {
+            alternatives.len() >= 2 && alternatives.iter().all(|p| !p.0.is_empty() && card_pred(p))
+        }
+        _ => false,
+    })
+}
+
+/// The characteristic and status atoms the activation measures read with
+/// fully derived facts (CR 613).
+fn permanent_atom(atom: &Atom) -> bool {
+    match atom {
+        Atom::Type { .. }
+        | Atom::NotType { .. }
+        | Atom::AnyType { .. }
+        | Atom::Subtype { .. }
+        | Atom::NotSubtype { .. }
+        | Atom::Legendary
+        | Atom::NotLegendary
+        | Atom::Basic
+        | Atom::NotBasic
+        | Atom::Color { .. }
+        | Atom::NotColor { .. }
+        | Atom::Token
+        | Atom::NotToken
+        | Atom::Tapped
+        | Atom::Untapped
+        | Atom::Keyword {
+            keyword: KeywordAbility::Flying,
+        } => true,
+        Atom::Power { value, .. } | Atom::Toughness { value, .. } => {
+            value.as_fixed().is_some_and(|v| !v.is_negative())
+        }
+        Atom::AnyOf { alternatives } => {
+            alternatives.len() >= 2
+                && alternatives
+                    .iter()
+                    .all(|p| !p.0.is_empty() && p.0.iter().all(permanent_atom))
+        }
+        _ => false,
+    }
+}

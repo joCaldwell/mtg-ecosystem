@@ -47,10 +47,11 @@ export function parseLibraryScan(c: Cursor, g: Grammar): Effect[] | null {
     else {
       const repeated = g.player(c);
       if (!repeated || !sameActor(who, repeated) || c.word(operation, `${operation}s`) === null) return null;
-      count = g.count(c);
+      // "until you reveal that many creature cards" counts the preceding result.
+      count = c.attempt(c => c.words('that', 'many') ? { amount: 'that-much' as const } : null) ?? g.count(c);
       matching = count && g.filter(c);
     }
-    if (!count || (count.amount !== 'x' && (count.amount !== 'fixed' || count.value < 0))) return null;
+    if (!count || (count.amount !== 'x' && count.amount !== 'that-much' && (count.amount !== 'fixed' || count.value < 0))) return null;
     if (!matching || matching.cls !== 'card' || describesAnotherPool(matching)) return null;
     return [{ effect: 'scan-library', who, operation, library, until: { count, matching } }];
   });

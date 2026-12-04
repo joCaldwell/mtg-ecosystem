@@ -1,24 +1,25 @@
-//! A deliberately fixed, tiny developer probe. This is trusted diagnostic data,
-//! not a player API, full game, universal replay debugger, or acceptance gate.
-use mtg_compiler::{CompileResult, compile, fixtures};
-use mtg_contracts::{Catalog, Color, Quantity, canonical, digest, sha256, strict_read};
+//! A deliberately fixed, tiny smoke scenario run as a unit test: source rows,
+//! public decisions, outcomes and replay agreement. Not a player API.
+use crate::BUILD;
+use mtg_compiler::fixtures;
+use mtg_contracts::{Color, Quantity, accepted_archives, canonical, digest, sha256};
 use mtg_core::{
-    Advance, BUILD_DEBUG_ASSERTIONS, BUILD_ID, BUILD_OPT_LEVEL, BUILD_PROFILE, BUILD_RUSTC,
-    BUILD_TARGET, Budget, Game, Observation, PlayerId, PlayerRequest, PlayerResponse, Prepared,
-    QueryRejection, QueryResult, QueryValue, ReplayJournal, ScenarioConfig, TraceMode,
+    Action, Advance, Answer, Budget, Candidate, Decision, Game, Observation, PlayerId, Prepared,
+    QueryRejection, QueryResult, QueryValue, Reason, ReplayJournal, ScenarioConfig, TraceMode,
+    Viewer,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::{
-    fs::OpenOptions,
-    io::{Read, Write},
-    path::Path,
-    time::Instant,
-};
 
 const MAX_BYTES: usize = 65_536;
 const WORK: u64 = 1_024;
-const SOURCE_NAMES: [&str; 5] = ["forest", "grizzly-bears", "island", "unsummon", "isamaru"];
+const SOURCES: [(&str, &str); 5] = [
+    ("forest", "b34bb2dc-c1af-4d77-b0b3-a0fb342a5fc6"),
+    ("grizzly-bears", "14c8f55d-d177-4c25-a931-ebeb9e6062a0"),
+    ("isamaru", "cfb756dd-6fe1-430a-8f04-8b10cac62a86"),
+    ("island", "b2c6aa39-2d2a-459c-a555-fb48ba993373"),
+    ("unsummon", "837182db-1bf3-4a2c-bd01-1af9d9873561"),
+];
 const SCENARIO: &str = "land-return-mana-priority-smoke-v1";
 const CLASSIFICATION: &str = "trusted_host_diagnostic_not_player_payload";
 
@@ -50,45 +51,55 @@ fn short(text: &str) -> String {
     }
     out
 }
+fn embedded_file(path: &str) -> Result<&'static str, String> {
+    fixtures::FILES
+        .iter()
+        .find_map(|&(name, raw)| (name == path).then_some(raw))
+        .ok_or_else(|| format!("missing embedded smoke input {path}"))
+}
 fn identity() -> Value {
     json!({
-        "core_build_id": BUILD_ID, "rustc": BUILD_RUSTC, "profile": BUILD_PROFILE,
-        "opt_level": BUILD_OPT_LEVEL, "debug_assertions": BUILD_DEBUG_ASSERTIONS,
-        "target": BUILD_TARGET,
+        "core_build_id": BUILD.id, "rustc": BUILD.rustc, "profile": BUILD.profile,
+        "opt_level": BUILD.opt_level, "debug_assertions": BUILD.debug_assertions,
+        "target": BUILD.target,
         "smoke_source_sha256": sha256(include_str!("smoke.rs").as_bytes()),
-        "cli_source_sha256": sha256(include_str!("main.rs").as_bytes()),
-        "manifest_sha256": sha256(fixtures::MANIFEST.as_bytes()),
-        "records": fixtures::RECORDS.iter().filter(|(name, _)| SOURCE_NAMES.contains(name)).map(|(name, raw)|
-            json!({"fixture":name,"sha256":sha256(raw.as_bytes())})).collect::<Vec<_>>()
+        "cli_source_sha256": sha256(include_str!("main.rs").as_bytes())
     })
 }
-fn prepare() -> Result<Prepared, String> {
-    // Admission still requires the five-definition historical base pool, even
-    // though this scenario has only three physical cards. Compile all five from
-    // their exact archive-bound sources; never substitute the expected IR.
-    let mut catalog = Catalog {
-        schema_version: mtg_contracts::CURRENT_IR_VERSION,
-        rules_edition: mtg_contracts::RULES_EDITION.into(),
-        rules_sha256: mtg_contracts::RULES_SHA256.into(),
-        definitions: vec![],
-    };
-    for (name, raw) in fixtures::RECORDS
-        .iter()
-        .filter(|(name, _)| SOURCE_NAMES.contains(name))
-    {
-        match compile(fixtures::MANIFEST, raw) {
-            CompileResult::Lowered { definition } => catalog.definitions.push(*definition),
-            other => {
-                return Err(format!(
-                    "source compilation {name}: {}",
-                    short(&format!("{other:?}"))
-                ));
-            }
-        }
-    }
-    catalog
+fn prepare(identity: &mut Value) -> Result<Prepared, String> {
+    // Compile the pinned smoke sources before admitting the scenario.
+    let catalog = mtg_compiler::catalog::embedded_catalog("base")
+        .map_err(|e| format!("base catalog: {}", short(&e.to_string())))?;
+    let expected: std::collections::BTreeSet<_> = SOURCES.into_iter().map(|(_, id)| id).collect();
+    let actual: std::collections::BTreeSet<_> = catalog
         .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
+        .iter()
+        .map(|d| d.oracle_id.as_str())
+        .collect();
+    if actual != expected {
+        return Err("base catalog is not the five smoke sources".into());
+    }
+    let header = &catalog.definitions[0].provenance.archive_manifest_sha256;
+    if catalog
+        .definitions
+        .iter()
+        .any(|d| &d.provenance.archive_manifest_sha256 != header)
+    {
+        return Err("smoke sources come from different archives".into());
+    }
+    let archive = accepted_archives()?
+        .iter()
+        .find(|archive| &archive.manifest_sha256 == header)
+        .ok_or("smoke archive is missing from the registry")?;
+    identity["manifest_sha256"] = sha256(embedded_file(&archive.manifest_file)?.as_bytes()).into();
+    let records = SOURCES
+        .into_iter()
+        .map(|(name, id)| {
+            let raw = embedded_file(&format!("cards/{id}.json"))?;
+            Ok(json!({"fixture": name, "sha256": sha256(raw.as_bytes())}))
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    identity["records"] = records.into();
     Prepared::admit(catalog, ScenarioConfig::land_return())
 }
 fn observe(game: &Game) -> Result<Observation, String> {
@@ -104,12 +115,23 @@ fn advance(game: &mut Game) -> Result<(), String> {
         _ => Err("advance did not reach the expected decision within smoke budget".into()),
     }
 }
-fn submit(game: &mut Game, response: PlayerResponse) -> Result<(), String> {
+fn submit(game: &mut Game, action: Action<Viewer>) -> Result<(), String> {
     let observation = observe(game)?;
-    let Some(PlayerRequest::Priority { ref token, .. }) = observation.decision else {
+    let Some(
+        d @ Decision {
+            reason: Reason::Priority,
+            ..
+        },
+    ) = observation.decision.as_ref()
+    else {
         return Err("expected player 0 public priority request".into());
     };
-    match game.check_player_response(PlayerId(0), token.clone(), response, Budget::new(WORK)) {
+    match game.check_player_response(
+        PlayerId(0),
+        d.id.clone(),
+        d.pick_one(&Candidate::Action { action })?,
+        Budget::new(WORK),
+    ) {
         QueryResult::Complete(QueryValue::Validated(receipt)) => game.submit(receipt),
         _ => Err("public response validation did not complete successfully".into()),
     }
@@ -151,7 +173,7 @@ fn assert_outcome(point: &Checkpoint, index: usize) -> Result<(), String> {
     Ok(())
 }
 fn execute(artifact: &mut Artifact) -> Result<(), String> {
-    let prepared = prepare()?;
+    let prepared = prepare(&mut artifact.identity)?;
     artifact.identity["catalog_sha256"] = prepared.catalog_digest().into();
     artifact.identity["config_sha256"] = digest(prepared.config())?.into();
     let mut game = Game::with_trace(prepared.clone(), TraceMode::Off);
@@ -164,7 +186,7 @@ fn execute(artifact: &mut Artifact) -> Result<(), String> {
         .decision
         .as_ref()
         .ok_or("missing decision")?
-        .token()
+        .id
         .clone();
     let land = observation
         .view
@@ -174,12 +196,9 @@ fn execute(artifact: &mut Artifact) -> Result<(), String> {
         .ok_or("missing Island handle")?
         .handle
         .clone();
-    for (index, response) in [
-        PlayerResponse::ActivateMana { object: land },
-        PlayerResponse::Pass,
-    ]
-    .into_iter()
-    .enumerate()
+    for (index, response) in [Action::ActivateMana { object: land }, Action::Pass]
+        .into_iter()
+        .enumerate()
     {
         submit(&mut game, response)?;
         artifact.journal = game.replay_journal();
@@ -193,7 +212,9 @@ fn execute(artifact: &mut Artifact) -> Result<(), String> {
             game.check_player_response(
                 PlayerId(0),
                 token.clone(),
-                PlayerResponse::Pass,
+                Answer::Pick {
+                    picks: vec![vec![0]]
+                },
                 Budget::new(WORK)
             ),
             QueryResult::Rejected(QueryRejection::InvalidResponse)
@@ -290,116 +311,6 @@ fn compare(saved: &Artifact, current: &Artifact) -> Result<(), Value> {
     }
     Ok(())
 }
-fn read(path: &Path) -> Result<Artifact, String> {
-    let mut bytes = Vec::new();
-    std::fs::File::open(path)
-        .map_err(|e| short(&e.to_string()))?
-        .take((MAX_BYTES + 1) as u64)
-        .read_to_end(&mut bytes)
-        .map_err(|e| short(&e.to_string()))?;
-    if bytes.len() > MAX_BYTES {
-        return Err("artifact exceeds 65536-byte limit".into());
-    }
-    strict_read(std::str::from_utf8(&bytes).map_err(|e| short(&e.to_string()))?)
-        .map_err(|e| short(&e))
-}
-fn write_new(path: &Path, artifact: &Artifact) -> Result<(), String> {
-    let bytes = canonical(artifact)?;
-    if bytes.len() > MAX_BYTES {
-        return Err("artifact exceeds 65536-byte limit".into());
-    }
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(path)
-        .map_err(|e| short(&e.to_string()))?;
-    file.write_all(bytes.as_bytes())
-        .and_then(|()| file.sync_all())
-        .map_err(|e| short(&e.to_string()))
-}
-fn quote(value: &str) -> String {
-    format!("'{}'", value.replace('\'', "'\\''"))
-}
-fn reproduce(args: &[String]) -> Result<String, String> {
-    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
-    let mut command = format!(
-        "cd {} && ",
-        quote(cwd.to_str().ok_or("non-UTF8 working directory")?)
-    );
-    if let Ok(libraries) = std::env::var("LD_LIBRARY_PATH") {
-        command += &format!("env LD_LIBRARY_PATH={} ", quote(&libraries));
-    }
-    command += &quote(exe.to_str().ok_or("non-UTF8 executable path")?);
-    for arg in args {
-        command += &format!(" {}", quote(arg));
-    }
-    if command.len() > 8192 {
-        return Err("reproduction command exceeds 8192-byte limit".into());
-    }
-    Ok(command)
-}
-pub(super) fn cli(args: &[String]) -> Result<(), String> {
-    let start = Instant::now();
-    let mut report = json!({"scenario":SCENARIO,"seed":null,"classification":CLASSIFICATION,
-        "locator_scope":"first recorded input/checkpoint field; digest-only differences do not locate internal state",
-        "core_build_id":BUILD_ID});
-    let result = (|| -> Result<(), String> {
-        report["reproduce"] = reproduce(args)?.into();
-        let (replay, path) = match args {
-            [command] if command == "smoke" => (false, None),
-            [command, flag, path] if command == "smoke" && flag == "--artifact" => {
-                (false, Some(Path::new(path)))
-            }
-            [command, path] if command == "smoke-replay" => (true, Some(Path::new(path))),
-            _ => {
-                return Err(
-                    "usage: mtg-sim smoke [--artifact NEW.json] | smoke-replay FILE".into(),
-                );
-            }
-        };
-        let saved = if replay {
-            Some(read(path.unwrap())?)
-        } else {
-            None
-        };
-        let current = run();
-        report["probe_failure"] = json!(current.failure);
-        report["inputs"] = current.journal.decisions.len().into();
-        report["checkpoints"] = current.checkpoints.len().into();
-        report["final_state_sha256"] = current
-            .checkpoints
-            .last()
-            .map(|p| p.state_sha256.clone())
-            .into();
-        if let Some(saved) = saved {
-            if let Err(difference) = compare(&saved, &current) {
-                report["first_difference"] = difference;
-                return Err("saved smoke evidence differs from current fixed scenario".into());
-            }
-        } else if let Some(path) = path {
-            write_new(path, &current)?;
-            // Once saved, reproduction reads evidence instead of colliding with it.
-            report["reproduce"] = reproduce(&[
-                "smoke-replay".into(),
-                path.to_str().ok_or("non-UTF8 artifact path")?.into(),
-            ])?
-            .into();
-        }
-        if let Some(failure) = current.failure {
-            return Err(failure);
-        }
-        Ok(())
-    })();
-    report["runtime_us"] = json!(start.elapsed().as_micros());
-    report["status"] = if result.is_ok() { "passed" } else { "failed" }.into();
-    if let Err(ref error) = result {
-        report["error"] = short(error).into();
-    }
-    println!("{}", canonical(&report)?);
-    result.map_err(|_| "smoke failed; see bounded JSON diagnostic".into())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -438,35 +349,5 @@ mod tests {
         let mut saved = current.clone();
         saved.failure = Some("retained failure".into());
         assert!(compare(&saved, &current).is_err());
-    }
-    #[test]
-    fn smoke_artifacts_are_bounded_strict_and_never_overwrite() {
-        let dir = std::env::temp_dir().join(format!(
-            "mtg-smoke-test-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        std::fs::create_dir(&dir).unwrap();
-        let path = dir.join("evidence.json");
-        let artifact = run();
-        write_new(&path, &artifact).unwrap();
-        let original = std::fs::read(&path).unwrap();
-        assert!(write_new(&path, &artifact).is_err());
-        assert_eq!(std::fs::read(&path).unwrap(), original);
-        assert!(compare(&read(&path).unwrap(), &artifact).is_ok());
-        let oversized = dir.join("oversized.json");
-        std::fs::write(&oversized, vec![b' '; MAX_BYTES + 1]).unwrap();
-        assert!(read(&oversized).unwrap_err().contains("65536"));
-        let malformed = dir.join("malformed.json");
-        std::fs::write(&malformed, b"{\"format_version\":1").unwrap();
-        assert!(read(&malformed).is_err());
-        let mut unknown = serde_json::to_value(&artifact).unwrap();
-        unknown["unexpected"] = true.into();
-        std::fs::write(&malformed, canonical(&unknown).unwrap()).unwrap();
-        assert!(read(&malformed).is_err());
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }

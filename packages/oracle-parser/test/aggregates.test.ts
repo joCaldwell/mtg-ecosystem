@@ -7,7 +7,6 @@ import { Cursor } from "../src/parser/cursor.ts";
 import { parseAggregateAmount, parseAggregateCount } from "../src/parser/aggregates.ts";
 import { parseAmount, parseCondition, parseObjectRef } from "../src/parser/refs.ts";
 import { parseOracleText } from "../src/parser/index.ts";
-import { analyzeCardBindings } from "../src/semantic/bindings.ts";
 
 // Oracle clauses checked in the frozen corpus: Wandering Stream, Power Armor,
 // Unified Front, Glinting Creeper, Feed the Infection, Atarka Beastbreaker,
@@ -61,8 +60,8 @@ describe("aggregate values retain the measured set and characteristic", () => {
     amount("the total mana value of cards in your graveyard", { amount: "attribute-sum", attribute: "mana-value", among: graveyard });
     condition("creatures you control have total power 8 or greater", { condition: "compare", value: { amount: "attribute-sum", attribute: "power", among: creatures }, comparison: { op: "ge", value: n(8) } });
   });
-  it("binds Call Forth's mana value sum to the caster and excludes the resolving spell", () => {
-    const fixture = new URL("../../game-engine/tests/fixtures/ramos/0623c51a-e829-413f-a3a0-817c0902821e.json", import.meta.url);
+  it("parses Call Forth's mana value sum and its exclusions", () => {
+    const fixture = new URL("./fixtures/ramos/0623c51a-e829-413f-a3a0-817c0902821e.json", import.meta.url);
     const record = JSON.parse(readFileSync(fixture, "utf8"));
     const result = parseOracleText(record.source.oracle_text, record.source.name, {
       includeSourceProvenance: true,
@@ -85,23 +84,9 @@ describe("aggregate values retain the measured set and characteristic", () => {
         to: { to: "object", ref: { ref: "each", filter: { types: ["creature"], control: "opponent" } } },
       }] }],
     });
-    const binding = analyzeCardBindings({
-      identity: record.oracleIdentity,
-      source: record.source,
-      faces: [{ sourceFaceIndex: 0, result }],
-    });
-    assert.equal(binding.fullyBound, true, JSON.stringify(binding.diagnostics));
     const wrongScope = parseOracleText("{T}: You gain life equal to the total mana value of other spells you've cast this turn.",
       "Aggregate Activation", { typeLine: "Artifact", includeSourceProvenance: true });
     assert.ok(wrongScope.ok);
-    const wrongBinding = analyzeCardBindings({
-      identity: "aggregate-activation",
-      source: { name: "Aggregate Activation", layout: "normal", type_line: "Artifact" },
-      faces: [{ sourceFaceIndex: 0, result: wrongScope }],
-    });
-    assert.equal(wrongBinding.fullyBound, false);
-    assert.ok(wrongBinding.diagnostics.some(diagnostic =>
-      diagnostic.code === "unsupported-scope" && diagnostic.path.endsWith("/amount")));
     for (const invalid of ["the total mana value of other spells you've cast this game", "the total power of other spells you've cast this turn"]) {
       const c = new Cursor(lex(invalid));
       assert.ok(!parseAmount(c) || !c.done(), invalid);
@@ -168,14 +153,5 @@ describe("aggregate thresholds and player counters", () => {
     assert.equal(first.kind, "spell");
     if (first.kind !== "spell") return;
     assert.deepEqual(first.effects[0].steps[0], { effect: "draw", amount: n(1), who: { player: "filtered", base: { player: "target-opponent", selectionId: "line:0:0" }, filter: { counterConstraints: [{ counter: { type: "poison" }, comparison: { op: "lt", value: n(9) } }] } } });
-  });
-  it("does not claim payment history or per-player predicate bindings are complete", () => {
-    for (const text of ["You gain life equal to the number of colors of mana spent to cast this spell.", "Each opponent who has three or more poison counters loses 3 life.", "If an opponent has three or more poison counters, draw a card."]) {
-      const result = parseOracleText(text, "Aggregate Test", { includeSourceProvenance: true });
-      assert.ok(result.ok);
-      const binding = analyzeCardBindings({ identity: "aggregate-test", source: { name: "Aggregate Test", layout: "normal", type_line: "Sorcery" }, faces: [{ sourceFaceIndex: 0, result }] });
-      assert.equal(binding.fullyBound, false, text);
-      assert.ok(binding.diagnostics.some(d => d.code === "unsupported-scope"), text);
-    }
   });
 });

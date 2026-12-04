@@ -1,0 +1,2253 @@
+//! Compositional lowering: one ability block at a time.
+//!
+//! The only lowering pipeline: every printed block is lowered independently
+//! from its complete typed AST by small tables (`costs`, `events`,
+//! `keywords`) plus the shared step lowerer, and the resulting definition is
+//! admitted only by `mtg_contracts::composition`.
+//!
+//! Invariants: the exact archived source and AST hashes; the normalized
+//! line/aggregate mirror; complete typed decoding with unknown fields
+//! rejected; and an explicit rejection whenever a clause, operand or
+//! reference is not consumed. Nothing here reads a card
+//! name, an Oracle identity or a profile.
+//!
+//! CR 113.1-113.3, 602.1, 603.1, 608.2 (pinned 2026-09-25).
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+use super::*;
+use vars::VarIds;
+
+mod activation_restrictions;
+mod alternate_spell;
+#[cfg(test)]
+mod antecedent_tests;
+pub(crate) mod attached_player;
+mod block_account;
+pub(crate) mod condition;
+mod conditional_mana;
+pub(crate) mod control;
+pub(crate) mod costs;
+mod events;
+#[cfg(test)]
+mod exiled_read_tests;
+pub(crate) mod keywords;
+pub(crate) mod linked_exile;
+mod modal;
+mod printed;
+mod printed_keywords;
+pub(crate) mod probe;
+#[cfg(test)]
+mod quoted_trigger_tests;
+pub(super) mod resolution_triggers;
+mod sagas;
+#[cfg(test)]
+mod tests;
+mod turn_facts;
+pub(crate) mod vars;
+
+/// Facts about the printed card that block tables may consult. A table never
+/// sees sibling blocks, so a row cannot depend on the rest of the card.
+pub(super) struct Card<'a> {
+    pub kind: CardKind,
+    pub additional_types: &'a [CardKind],
+    pub subtypes: &'a [String],
+}
+impl Card<'_> {
+    /// CR 301.5, 303.4: an Equipment is attached as equipment and an Aura as
+    /// an enchantment; the reviewed host rows name a sole subtype.
+    pub fn attaches_as(&self, kind: ast::ObjectRefVariant29Ref) -> bool {
+        self.subtypes == [attachment_subtype(kind)]
+    }
+    fn has_type(&self, kind: CardKind) -> bool {
+        self.kind == kind || self.additional_types.contains(&kind)
+    }
+}
+
+/// CR 301.5, 303.4: the subtype of a permanent attached as "equipped"
+/// (an Equipment) or "enchanted" (an Aura).
+fn attachment_subtype(kind: ast::ObjectRefVariant29Ref) -> &'static str {
+    match kind {
+        ast::ObjectRefVariant29Ref::Equipped => "Equipment",
+        ast::ObjectRefVariant29Ref::Enchanted => "Aura",
+    }
+}
+
+/// CR 301.5, 303.4: a static's "equipped" names an Equipment's host and
+/// "enchanted" an Aura's. The lowered scope reads only the source's
+/// attachment, so a printed word that names the other kind is rejected.
+fn attachment_words(card: &Card<'_>, ability: &ast::Ability) -> Result<(), Failure> {
+    let mut mismatched = false;
+    ability.visit_operands(|_, node| {
+        if let ast::AbilityNode::Object(ast::ObjectRef::Variant29(host)) = node {
+            mismatched |= !card
+                .subtypes
+                .iter()
+                .any(|s| s == attachment_subtype(host.r#ref));
+        }
+    });
+    if mismatched {
+        return Err(unsupported("static", "static:attachment-kind"));
+    }
+    Ok(())
+}
+
+/// CR 207.2c: an ability word has no rules meaning, but it is printed. An
+/// empty annotation, or one the block does not open with, is an archive
+/// defect rather than something to ignore.
+fn ability_word<'a>(word: &Option<String>, line: &'a str) -> Result<&'a str, Failure> {
+    let Some(word) = word else {
+        return Ok(line);
+    };
+    line.strip_prefix(&format!("{word} \u{2014} "))
+        .filter(|_| !word.trim().is_empty())
+        .ok_or_else(|| unsupported("abilities.abilityWord", "empty or unprinted annotation"))
+}
+
+/// A typed ability can carry additional fields that the block tables do
+/// not consume; keep their rejection at the ability header.
+fn check_block_fields(fields: &[(&str, bool)]) -> Result<(), Failure> {
+    match fields.iter().find(|(_, present)| *present) {
+        Some((field, _)) => Err(unsupported(
+            "compose.block",
+            format!("unread ability field {field}"),
+        )),
+        None => Ok(()),
+    }
+}
+
+/// A trigger executes its printed effects, or exiles its object and creates
+/// an independent reflexive ability from that move.
+enum TriggerBody<'a> {
+    Effects(&'a [ast::Sentence]),
+    ReflexiveAfterOptionalMove(&'a ast::Sentence),
+    ReturnFromLinkedExile,
+}
+
+/// Where a static's quoted abilities lower: the static's block, its
+/// installed tree and printed line, and the block's variable ids.
+struct QuotedSite<'a> {
+    card: &'a Card<'a>,
+    resolution: &'a resolution::Resolution,
+    block: usize,
+    tree: &'a ast::Ability,
+    /// The static's printed (pre-canonical) typed block.
+    typed: &'a ast::Ability,
+    line: &'a SourceLine,
+    vars: &'a VarIds,
+}
+
+/// CR 113.10a: a quoted ability a static grants, lowered inside the quoted
+/// frame (`references::quoted`): its source is the object that has it, and
+/// the card's name in it is the grantor (CR 201.5a).
+/// - A mana ability (CR 605.1a) is a complete mana ability with no
+///   activation instructions or restriction; its "you" and its tap cost name
+///   the recipient, so no card-specific source predicate applies.
+/// - Any other activated ability (CR 602.1) lowers as a printed activation
+///   does, checked against its own quoted text. Sorcery timing is its one
+///   admitted restriction (CR 602.5d); one that needs use rows or a
+///   condition rejects by name.
+///
+/// Any other quoted form rejects by name.
+fn quoted_ability(ability: &ast::Ability, site: &QuotedSite<'_>) -> Result<QuotedAbility, Failure> {
+    crate::references::quoted(|| quoted_frame(ability, site))
+}
+
+fn quoted_frame(ability: &ast::Ability, site: &QuotedSite<'_>) -> Result<QuotedAbility, Failure> {
+    let quoted = || unsupported("static", "static:modifier:grant:quoted");
+    if let ast::Ability::Triggered(triggered) = ability {
+        return quoted_trigger(triggered, ability, site).map(QuotedAbility::Triggered);
+    }
+    let immediate = is_mana_activation(ability)?;
+    let ast::Ability::Activated(activated) = ability else {
+        return Err(quoted());
+    };
+    let ast::AbilityActivated {
+        restriction,
+        ability_word: None,
+        costs,
+        effects,
+        cost_modifications: None,
+        variable_constraints: None,
+        variable_definitions: None,
+        payment_restriction: None,
+        keyword: None,
+        permission: None,
+    } = activated.as_ref()
+    else {
+        return Err(quoted());
+    };
+    if modal::declared(effects) {
+        return Err(quoted());
+    }
+    let peeled = control::peel(effects)?;
+    if !peeled.is_plain() {
+        return Err(quoted());
+    }
+    if immediate {
+        if restriction.is_some() {
+            return Err(quoted());
+        }
+        let mana = lower_mana_ability(costs, &peeled.sentences, None, site.block, None)?
+            .ok_or_else(quoted)?;
+        return Ok(QuotedAbility::Mana(mana));
+    }
+    let restricted = || unsupported("static", "static:modifier:grant:quoted:restriction");
+    let (timing, restriction) =
+        activation_restrictions::lower(restriction.as_deref(), &|_| Err(restricted()))?;
+    if restriction.is_some() {
+        return Err(restricted());
+    }
+    let path = quoted_path(ability, site)?;
+    // A quoted ability records no chosen cost spans; its chosen costs reject
+    // (`kir::statics::granted_activated_supported`).
+    let printed = costs::PrintedCosts {
+        text: quoted_text(path, site)?,
+        recorded_costs: &BTreeMap::new(),
+    };
+    let lowered = activation(
+        costs,
+        &peeled.sentences,
+        timing,
+        site.block,
+        printed,
+        site.vars,
+    )?;
+    site.resolution
+        .quoted_target_slots(site.block, path, ability, &lowered.program.targets)?;
+    let ability = lowered;
+    let mut env = control_env(
+        Context::Activated,
+        ability.functioning_zone,
+        &ability.program.targets,
+        None,
+    );
+    env.granted = true;
+    control::admitted(&peeled, &ability.program.instructions, &env)?;
+    Ok(QuotedAbility::Activated(ability))
+}
+
+/// CR 113.10a, 603.1: a quoted triggered ability lowers as a printed
+/// trigger does, at its path in the static's account, and functions on the
+/// battlefield. What the holder's own trigger cannot represent rejects by
+/// name:
+/// - an ability word, an intervening "if" (CR 603.4), a limit (its use row
+///   is keyed by printed index), a modal body, or a turn window or ordinal;
+/// - an event naming the card (the grantor, CR 201.5a) or its attachment:
+///   the trigger's source is the holder, so neither reads the grantor;
+/// - an event that does not function on the battlefield (a cast of the
+///   source, mana spent).
+fn quoted_trigger(
+    triggered: &ast::AbilityTriggered,
+    ability: &ast::Ability,
+    site: &QuotedSite<'_>,
+) -> Result<TriggeredAbility, Failure> {
+    let reject = |what: &str| {
+        unsupported(
+            "static",
+            format!("static:modifier:grant:quoted:trigger:{what}"),
+        )
+    };
+    let ast::AbilityTriggered {
+        ability_word,
+        condition,
+        trigger: event,
+        effects,
+        limit,
+        variable_constraints,
+        action_limit,
+    } = triggered;
+    if ability_word.is_some() {
+        return Err(reject("ability_word"));
+    }
+    if condition.is_some() {
+        return Err(reject("intervening_if"));
+    }
+    if limit.is_some() {
+        return Err(reject("limit"));
+    }
+    if variable_constraints.is_some() || action_limit.is_some() {
+        return Err(reject("fields"));
+    }
+    if modal::declared(effects) {
+        return Err(reject("modal"));
+    }
+    let taken = event.clone().take_modifiers(false);
+    if taken.during.is_some() || taken.occurrence.is_some() {
+        return Err(reject("event_modifier"));
+    }
+    let path = quoted_path(ability, site)?;
+    let mut named = None;
+    ability.visit_operands(|at, node| {
+        if !(at == "/trigger" || at.starts_with("/trigger/")) {
+            return;
+        }
+        match node {
+            ast::AbilityNode::Object(ast::ObjectRef::SelfObject(_)) => {
+                named.get_or_insert("grantor_subject");
+            }
+            ast::AbilityNode::Object(ast::ObjectRef::Variant29(_)) => {
+                named.get_or_insert("attachment");
+            }
+            _ => {}
+        }
+    });
+    if let Some(what) = named {
+        return Err(reject(what));
+    }
+    let peeled = control::peel_at(effects, path)?;
+    let modifiers = ast::TriggerModifiers::default();
+    let lower = |sentences: &[ast::Sentence]| {
+        trigger(
+            site.card,
+            event,
+            &modifiers,
+            TriggerBody::Effects(sentences),
+            None,
+            site.block,
+            site.vars,
+        )
+    };
+    let mut lowered = lower(&peeled.sentences)?;
+    let pattern = lowered.condition.pattern();
+    if lowered.functioning_zone != FunctioningZone::Battlefield
+        || pattern
+            .alternatives()
+            .any(|event| matches!(event, EventPattern::ManaSpent { .. }))
+    {
+        return Err(reject("functioning_zone"));
+    }
+    // CR 303.4: the holder is never the Aura, so an event reading the
+    // source's attachment checks as a non-attachment source's would.
+    if mtg_contracts::kir::check_event(pattern, false).is_err()
+        || pattern.alternatives().any(|event| {
+            event
+                .object()
+                .is_some_and(|pred| pred.is_ref(Ref::AttachedTo))
+        })
+    {
+        return Err(reject("attachment"));
+    }
+    let control_site = control::Site {
+        resolution: site.resolution,
+        index: site.block,
+        typed: site.typed,
+        context: Context::Triggered,
+        vars: site.vars,
+    };
+    control::apply(
+        &peeled,
+        &control_site,
+        &mut lowered.program.instructions,
+        0,
+        |prefix| Ok(lower(prefix)?.program.instructions),
+    )?;
+    site.resolution
+        .quoted_target_slots(site.block, path, ability, &lowered.program.targets)?;
+    let mut env = control_env(
+        Context::Triggered,
+        lowered.functioning_zone,
+        &lowered.program.targets,
+        Some(&lowered.condition),
+    );
+    env.granted = true;
+    control::admitted(&peeled, &lowered.program.instructions, &env)?;
+    // CR 603.7, 603.12: a delayed or reflexive trigger's creator is read
+    // from a printed ability; a granted creator has no such row.
+    if mtg_contracts::kir::granted_program_creates_trigger(&lowered.program) {
+        return Err(reject("delayed"));
+    }
+    Ok(lowered)
+}
+
+fn quoted_unlocated() -> Failure {
+    unsupported("static", "static:modifier:grant:quoted:unlocated")
+}
+
+/// The path of a quoted ability in the static's installed tree.
+fn quoted_path<'a>(ability: &ast::Ability, site: &QuotedSite<'a>) -> Result<&'a str, Failure> {
+    let paths = crate::resolution::AbilityPaths::new(site.tree);
+    site.line
+        .node_starts
+        .keys()
+        .find(|path| {
+            paths
+                .ability(path)
+                .is_some_and(|found| std::ptr::eq(found, ability))
+        })
+        .map(String::as_str)
+        .ok_or_else(quoted_unlocated)
+}
+
+/// CR 113.10a: a quoted ability's own printed text, between its quotation
+/// marks in the static's line.
+fn quoted_text<'a>(path: &str, site: &QuotedSite<'a>) -> Result<&'a str, Failure> {
+    let unlocated = quoted_unlocated;
+    let start = site
+        .line
+        .node_starts
+        .get(path)
+        .copied()
+        .flatten()
+        .ok_or_else(unlocated)?;
+    let rest = site.line.text.get(start..).ok_or_else(unlocated)?;
+    let rest = rest.strip_prefix('"').unwrap_or(rest);
+    Ok(&rest[..rest.find('"').ok_or_else(unlocated)?])
+}
+
+fn direct_sentences(effects: &[ast::Sentence]) -> Result<(), Failure> {
+    effects
+        .iter()
+        .enumerate()
+        .try_for_each(|(index, sentence)| {
+            // CR 608.2c: the "Otherwise" of the conditional put of a card the
+            // previous sentence revealed lowers with that pair
+            // ([`crate::rules::reveal::tests_revealed`]).
+            let paired = sentence.otherwise.is_some()
+                && index.checked_sub(1).is_some_and(|previous| {
+                    crate::rules::reveal::tests_revealed(&effects[previous], sentence)
+                });
+            if paired {
+                check_steps(&sentence.steps)
+            } else {
+                direct_sentence(sentence)
+            }
+        })
+}
+
+/// A direct sentence has no control positioning, fallback or unresolved scope.
+fn direct_sentence(sentence: &ast::Sentence) -> Result<(), Failure> {
+    let ast::Sentence {
+        condition: _,
+        condition_kind: _,
+        condition_position,
+        steps,
+        otherwise,
+        bindings: _,
+        after_conditional,
+    } = sentence;
+    check_steps(steps)?;
+    let field = if after_conditional.is_some() {
+        "afterConditional"
+    } else if condition_position.is_some() {
+        "conditionPosition"
+    } else if otherwise.is_some() {
+        "otherwise"
+    } else {
+        return Ok(());
+    };
+    Err(unsupported(
+        "compose.step",
+        format!(
+            "unknown field `{field}`, expected one of `condition`, `conditionKind`, `bindings`, `steps`"
+        ),
+    ))
+}
+
+fn check_steps(steps: &[ast::Effect]) -> Result<(), Failure> {
+    if steps.iter().any(|step| {
+        matches!(step, ast::Effect::ChooseObject(choice)
+        if choice.per_permanent_type.as_ref().is_some_and(|each| each.types.is_some()))
+    }) {
+        return Err(unsupported(
+            "compose.step",
+            "per-player choice for listed permanent types needs APNAP selection and complement",
+        ));
+    }
+    Ok(())
+}
+
+fn core_sentence(
+    steps: Vec<ast::Effect>,
+    bindings: Option<Vec<ast::SentenceBindingsItem>>,
+) -> Result<ast::Sentence, Failure> {
+    check_steps(&steps)?;
+    Ok(ast::Sentence {
+        condition: None,
+        condition_kind: None,
+        condition_position: None,
+        steps,
+        otherwise: None,
+        bindings,
+        after_conditional: None,
+    })
+}
+
+/// Sentence conditions have no block table row; the shared step lowerer
+/// would reject them later, but reject here with a stable reason. X
+/// bindings ("where X is ...") lower in the shared step lowerer, as does
+/// the conditional put of a card the previous sentence revealed and its
+/// "Otherwise" ([`crate::rules::reveal::tests_revealed`]).
+fn plain_sentences(effects: &[ast::Sentence]) -> Result<(), Failure> {
+    if effects.iter().enumerate().any(|(index, s)| {
+        (s.condition.is_some() || s.condition_kind.is_some() || s.otherwise.is_some())
+            && !index
+                .checked_sub(1)
+                .is_some_and(|previous| crate::rules::reveal::tests_revealed(&effects[previous], s))
+    }) {
+        return Err(unsupported(
+            "compose.effects",
+            "conditional sentence outside the block tables",
+        ));
+    }
+    Ok(())
+}
+
+/// Lower one block's sentences together, in printed order (CR 608.2c).
+fn append_effects(
+    program: &mut SpellProgram,
+    sentences: &[ast::Sentence],
+    block: usize,
+    slots: &mut BTreeMap<String, u32>,
+    context: Context,
+    scope: impl Into<Scope>,
+    vars: &VarIds,
+) -> Result<(), Failure> {
+    plain_sentences(sentences)?;
+    append_spell_effects(program, sentences, block, slots, scope, context, vars)
+}
+
+fn activation(
+    costs: &[ast::Cost],
+    effects: &[ast::Sentence],
+    timing: SpellTiming,
+    block: usize,
+    printed: costs::PrintedCosts<'_>,
+    vars: &VarIds,
+) -> Result<ActivatedAbility, Failure> {
+    let mut ability = activation_header(costs, timing, printed)?;
+    append_effects(
+        &mut ability.program,
+        effects,
+        block,
+        &mut BTreeMap::new(),
+        Context::Activated,
+        Scope::default(),
+        vars,
+    )?;
+    Ok(ability)
+}
+
+fn activation_header(
+    costs: &[ast::Cost],
+    timing: SpellTiming,
+    printed: costs::PrintedCosts<'_>,
+) -> Result<ActivatedAbility, Failure> {
+    costs::printed(costs, printed)?;
+    let (cost, functioning_zone, hybrid_mana, x_mana_cost) = match costs::exile_source(costs)? {
+        Some((cost, zone)) => (cost, zone, vec![], false),
+        None => {
+            let (cost, hybrid, x) = costs::announced_terms(costs)?;
+            (cost, FunctioningZone::Battlefield, hybrid, x)
+        }
+    };
+    Ok(ActivatedAbility {
+        x_mana_cost,
+        hybrid_mana,
+        modal: None,
+        cost_changes: vec![],
+        functioning_zone,
+        restriction: None,
+        cost,
+        program: SpellProgram::instructions(timing),
+    })
+}
+
+/// CR 603.2: a triggered ability's event, intervening clause and effects.
+/// "[event] during your turn" (CR 102.1, 500.1) lowers the event without
+/// the window, then requires the controller to be the active player. "Your/
+/// their Nth [filtered] spell or card each turn" lowers the event without
+/// the ordinal, then attaches it to the cast, draw, life-gain or cycle
+/// pattern it counts; any other qualified event, period or count rejects by
+/// name.
+fn trigger(
+    card: &Card<'_>,
+    event: &ast::Trigger,
+    modifiers: &ast::TriggerModifiers,
+    body: TriggerBody<'_>,
+    condition: Option<&ast::Condition>,
+    block: usize,
+    vars: &VarIds,
+) -> Result<TriggeredAbility, Failure> {
+    let your_turn = match modifiers.during {
+        None => false,
+        Some(ast::TurnOwner::Your) => true,
+        Some(_) => return Err(unsupported("compose.block", "trigger:window:during")),
+    };
+    let reject =
+        |detail: &str| unsupported("compose.block", format!("trigger:occurrence:{detail}"));
+    let occurrence = modifiers
+        .occurrence
+        .as_deref()
+        .map(|occurrence| -> Result<_, Failure> {
+            let ast::TriggerAnyOfOccurrence {
+                ordinal,
+                period: ast::LitTurn::Turn,
+                per,
+            } = occurrence;
+            let nth = u32::try_from(*ordinal)
+                .ok()
+                .filter(|n| (1..=4).contains(n))
+                .ok_or_else(|| reject("ordinal"))?;
+            Ok((nth, matches!(per, Some(ast::LitPlayer::Player))))
+        })
+        .transpose()?;
+    let mut ability = trigger_event(card, event, body, condition, block, vars)?;
+    let TriggerCondition::Event {
+        your_turn: window, ..
+    } = &mut ability.condition;
+    *window = your_turn;
+    let Some((nth, per_player)) = occurrence else {
+        return Ok(ability);
+    };
+    let TriggerCondition::Event {
+        pattern, match_if, ..
+    } = &mut ability.condition;
+    if match_if.is_some() {
+        return Err(reject("event_gated"));
+    }
+    let cast = matches!(pattern, EventPattern::Cast { .. });
+    let player = match pattern {
+        EventPattern::Cast { caster, .. } => caster,
+        EventPattern::Draws { player }
+        | EventPattern::GainsLife { player }
+        | EventPattern::Discards { player, .. } => player,
+        other => return Err(reject(other.reporting_key())),
+    };
+    // "The Nth spell of a turn" includes every caster. Per-player
+    // wording names the event player, even when a different seat observes.
+    let selection = match player {
+        _ if per_player => kir::HistoryPlayer::EventPlayer,
+        PlayerExpr::EachPlayer if cast => kir::HistoryPlayer::Any,
+        p if p.is_you() => kir::HistoryPlayer::EventPlayer,
+        _ => return Err(reject("player")),
+    };
+    let query = kir::HistoryQuery::event_prefix(pattern, selection)
+        .ok_or_else(|| reject(pattern.reporting_key()))?;
+    *match_if = Some(query.compare(kir::Cmp::Exactly, i64::from(nth).into()));
+    Ok(ability)
+}
+
+/// The base event ([`events::pattern`]), its intervening clause
+/// ([`events::intervening`]) and the ability's effects, lowered once
+/// against that event (CR 603.2, 603.4). A discard of this card triggers
+/// from the graveyard (CR 702.29c).
+fn trigger_event(
+    card: &Card<'_>,
+    trigger: &ast::Trigger,
+    body: TriggerBody<'_>,
+    condition: Option<&ast::Condition>,
+    block: usize,
+    vars: &VarIds,
+) -> Result<TriggeredAbility, Failure> {
+    // CR 603.2: a printed "while" is part of the event, read as it occurs
+    // ([`events::pattern`]). The rules core keeps one condition read at the
+    // event, so a gate never stands beside an intervening "if".
+    let (pattern, match_if) = events::pattern(card, trigger)?;
+    if match_if.is_some() && condition.is_some() {
+        return Err(unsupported(
+            "compose.block",
+            "trigger:event_gated:intervening_if",
+        ));
+    }
+    // CR 603.4: the clause is read against the event; a clause no row reads
+    // rejects after the effects, so an effect rejection names the effect.
+    let intervening = condition
+        .map(|condition| events::intervening(condition, &pattern))
+        .transpose();
+    let mut condition = TriggerCondition::Event {
+        pattern,
+        intervening_if: None,
+        match_if,
+        once_each_turn: false,
+        your_turn: false,
+    };
+    if let Ok(Some(clause)) = &intervening {
+        let TriggerCondition::Event { intervening_if, .. } = &mut condition;
+        *intervening_if = Some(clause.clone());
+    }
+    let mut program = SpellProgram::instructions(SpellTiming::Instant);
+    match body {
+        TriggerBody::ReturnFromLinkedExile => {
+            if !matches!(condition.pattern(), EventPattern::LeavesBattlefield { object, without_dying: false }
+                if *object == kir::Pred::source())
+            {
+                return Err(unsupported(
+                    "compose.block",
+                    "trigger:linked-exile:return-event",
+                ));
+            }
+            program.instructions.push(Instruction::Kernel {
+                node: kir::Node::Do(kir::Verb::ReturnFromLinkedExile),
+                source_block: source_block(block)?,
+            });
+        }
+        TriggerBody::ReflexiveAfterOptionalMove(sentence) => {
+            program
+                .instructions
+                .push(resolution_triggers::lower_exile_reflexive(
+                    sentence,
+                    &condition,
+                    source_block(block)?,
+                )?);
+        }
+        TriggerBody::Effects(effects) => {
+            if let [sentence] = effects
+                && let Some(pump) = events::object_effect(condition.pattern(), sentence, block)?
+            {
+                program.instructions.push(pump);
+            } else {
+                let clause = intervening.as_ref().ok().and_then(Option::as_ref);
+                triggered_effects(&condition, clause, effects, block, &mut program, vars)?;
+            }
+        }
+    }
+    intervening?;
+    let functioning_zone = condition.pattern().functioning_zone().ok_or_else(|| {
+        unsupported(
+            "abilities.trigger",
+            "alternatives differ in functioning zone",
+        )
+    })?;
+    Ok(TriggeredAbility {
+        chapter: None,
+        modal: None,
+        functioning_zone,
+        condition,
+        program,
+    })
+}
+
+/// "This ability triggers only once each turn" (CR 603.2): the one printed
+/// limit, at most one triggering per source incarnation each turn. Other
+/// counts or periods reject by name.
+fn trigger_limit(limit: Option<&ast::TriggerLimit>) -> Result<bool, Failure> {
+    match limit {
+        None => Ok(false),
+        Some(ast::TriggerLimit {
+            maximum: 1,
+            period: ast::TriggerLimitPeriod::Turn,
+        }) => Ok(true),
+        Some(_) => Err(unsupported("compose.block", "trigger:limit:period")),
+    }
+}
+
+/// CR 603.2c: a grouped event capped at once each turn has the same first
+/// occurrence as its per-object form. A condition or an event subject read
+/// can distinguish the occurrences and precludes that fold.
+fn limit_trigger(ability: &mut TriggeredAbility, once: bool, grouped: bool) -> Result<(), Failure> {
+    if grouped
+        && (ability.condition.intervening_if().is_some()
+            || ability.programs().any(kir::reads_event_subject))
+    {
+        return Err(unsupported(
+            "compose.block",
+            "trigger:grouping:event-reference",
+        ));
+    }
+    let TriggerCondition::Event { once_each_turn, .. } = &mut ability.condition;
+    *once_each_turn = once;
+    Ok(())
+}
+
+/// The kernel scope a block's control nodes are attributed under. X is
+/// admitted here; definition admission decides it (CR 107.3).
+fn control_env<'a>(
+    context: Context,
+    source_zone: FunctioningZone,
+    targets: &'a [TargetSpec],
+    event: Option<&'a TriggerCondition>,
+) -> kir::Env<'a> {
+    kir::Env {
+        context,
+        source_zone,
+        targets,
+        event,
+        announced_x: true,
+        single_cost_object: false,
+        granted: false,
+    }
+}
+
+/// What keeps one record out of composition, for the gap report.
+#[derive(Default)]
+pub(super) struct Blockers {
+    /// Every card-wide reference-graph failure, in the order `lower`
+    /// enforces them before any block is inspected.
+    pub bindings: Vec<Failure>,
+    /// The first failure of every printed block that does not lower.
+    pub blocks: Vec<(usize, Failure)>,
+    /// A failure outside the blocks once binding checks are deferred: an
+    /// integrity check before them or a card-wide step after them.
+    pub card: Option<Failure>,
+}
+
+/// The sentinel a deferred composition returns once some block failed.
+const BLOCKS_FAILED: &str = "blocks failed";
+
+pub(super) fn lower(
+    archive: &AcceptedArchive,
+    record: &VerifiedRow,
+) -> Result<Definition, Failure> {
+    compose(archive, record, None)
+}
+
+/// Every blocker the gap report should rank, without changing what lowers:
+/// the card-wide binding checks are recorded instead of returned, so the
+/// first block that also fails is named rather than hidden behind them. The
+/// definition built under deferred checks is discarded; only `lower` admits.
+pub(super) fn blockers(archive: &AcceptedArchive, record: &VerifiedRow) -> Blockers {
+    let mut found = Blockers::default();
+    if let Err(failure) = compose(archive, record, Some(&mut found))
+        && !(failure.path == "compose" && failure.reason == BLOCKS_FAILED)
+    {
+        found.card = Some(failure);
+    }
+    found
+}
+
+/// A card-wide reference-graph check: enforced by `lower`, recorded (every
+/// failure, in the enforced order) by `blockers`.
+fn binding_gate(
+    check: Result<(), Failure>,
+    deferred: &mut Option<&mut Blockers>,
+) -> Result<(), Failure> {
+    match (check, deferred) {
+        (Err(failure), Some(found)) => {
+            found.bindings.push(failure);
+            Ok(())
+        }
+        (check, _) => check,
+    }
+}
+
+fn compose(
+    archive: &AcceptedArchive,
+    record: &VerifiedRow,
+    deferred: Option<&mut Blockers>,
+) -> Result<Definition, Failure> {
+    compose_card(archive, ingest::read_card(record)?, deferred)
+}
+
+/// The blocker probe's entry: the deferred blockers of a card it has already
+/// read (and possibly edited), and the card-wide failure if one stopped it.
+#[cfg(test)]
+pub(crate) fn probe_blockers(
+    archive: &AcceptedArchive,
+    card: ingest::CardSource,
+) -> (Blockers, Option<Failure>) {
+    let mut found = Blockers::default();
+    let failure = compose_card(archive, card, Some(&mut found))
+        .err()
+        .filter(|failure| !(failure.path == "compose" && failure.reason == BLOCKS_FAILED));
+    (found, failure)
+}
+
+fn compose_card(
+    archive: &AcceptedArchive,
+    mut card: ingest::CardSource,
+    mut deferred: Option<&mut Blockers>,
+) -> Result<Definition, Failure> {
+    // The generated AST, the account and the lowering mirror all read an
+    // explicit `null` as an absent term; the archive never prints one, so a
+    // `null` anywhere (an object member or an array element) rejects under
+    // its field's name before any decoder can drop it.
+    for (source, face) in &card.faces {
+        let printed: serde_json::Value = decode(face.abilities.get(), "abilities")?;
+        if let Some(field) = null_field(&printed, "abilities") {
+            return Err(unsupported("operand", format!("operand:ast:null:{field}")));
+        }
+        if !probe::skip_printed_lines() {
+            printed_lines(source, face, card.verified_faces)?;
+        }
+    }
+    // Rust accounts for every reference; a card it cannot account for is
+    // rejected at the shape it declined.
+    let (mut resolution, typed_faces) = block_account::account(&card)?;
+    if resolution.face_count() != card.faces.len() || typed_faces.len() != card.faces.len() {
+        return Err(invalid("resolution", "missing or duplicated resolved face"));
+    }
+    if typed_faces.iter().flatten().any(|ability| {
+        matches!(ability, ast::Ability::Triggered(triggered)
+            if matches!(*triggered.trigger, ast::Trigger::FinalChapterAbility(_)))
+    }) {
+        return Err(unsupported(
+            "compose.block",
+            "trigger:final-chapter-ability",
+        ));
+    }
+    let mut lowered = Vec::new();
+    let faces = std::mem::take(&mut card.faces).into_iter().zip(typed_faces);
+    for (index, (face, typed_blocks)) in faces.enumerate() {
+        resolution.select_face(index)?;
+        let result = compose_face(
+            archive,
+            &card,
+            index,
+            face,
+            typed_blocks,
+            &resolution,
+            deferred.as_deref_mut(),
+        );
+        match result {
+            Ok(face) => lowered.push(face),
+            Err(failure)
+                if deferred.is_some()
+                    && failure.path == "compose"
+                    && failure.reason == BLOCKS_FAILED => {}
+            Err(failure) => return Err(failure),
+        }
+    }
+    if deferred
+        .as_ref()
+        .is_some_and(|found| !found.blocks.is_empty())
+    {
+        return Err(unsupported("compose", BLOCKS_FAILED));
+    }
+    let back = if lowered.len() == 2 {
+        lowered.pop()
+    } else {
+        None
+    };
+    let mut front = lowered
+        .pop()
+        .ok_or_else(|| invalid("faces", "no lowered face"))?;
+    if let Some(mut back) = back {
+        let keywords: Vec<_> = front
+            .keywords
+            .iter()
+            .chain(&back.keywords)
+            .copied()
+            .collect();
+        keywords::printed(&card.source, &keywords)?;
+        match card.layout {
+            // CR 202.3b, 712.8e: the back face's mana value uses the front
+            // face's mana cost.
+            FaceLayout::Transforming => {
+                back.characteristics.front_face_mana_value =
+                    Some(front.characteristics.printed_mana_value());
+            }
+            // CR 202.2: the card's printed colors are its normal part's.
+            FaceLayout::Adventurer => {
+                let printed: BTreeSet<_> = card.printed_colors().into_iter().flatten().collect();
+                if front.characteristics.colors.iter().collect::<BTreeSet<_>>() != printed {
+                    return Err(invalid(
+                        "source.colors",
+                        "adventurer colors disagree with its mana cost",
+                    ));
+                }
+            }
+            FaceLayout::Split => {
+                let colors: BTreeSet<_> = front
+                    .characteristics
+                    .colors
+                    .iter()
+                    .chain(&back.characteristics.colors)
+                    .collect();
+                if colors != card.printed_colors().into_iter().flatten().collect() {
+                    return Err(unsupported(
+                        "source.colors",
+                        "split colors disagree with the combined mana cost",
+                    ));
+                }
+            }
+            FaceLayout::Single | FaceLayout::ModalDoubleFaced => {}
+        }
+        front.layout = card.layout;
+        front.back_face = Some(Box::new(back));
+        front.capabilities = front.requirements();
+    } else {
+        keywords::printed_with_grants(&card.source, &front)?;
+    }
+    front
+        .validate_for_archive(archive)
+        .map_err(|e| unsupported("composition", e))?;
+    Ok(front)
+}
+
+/// The normalized source must be exactly the parsed blocks, and each line
+/// must carry the same AST as the aggregate; nothing may be unaccounted.
+/// Checked before the account reads either.
+fn printed_lines(source: &SourceFace, result: &ParseResult, verified: bool) -> Result<(), Failure> {
+    let normalized = source_lines(&source.oracle_text, &source.name, &source.type_line)?;
+    let parsed: Vec<String> = result
+        .lines
+        .iter()
+        .map(|l| normalization::literal_spelling(&l.text))
+        .collect();
+    if normalized != parsed {
+        // The same printed lines grouped into different blocks (the parser
+        // keeps a rider line such as an ability-word "instead" with the block
+        // it modifies) are accounted for, but outside the block mirror.
+        return Err(if normalized.join("\n") == parsed.join("\n") {
+            unsupported("lines", "parsed block grouping outside the block mirror")
+        } else if normalization::differs_only_in_self_names(
+            &normalized,
+            &parsed,
+            &source.name,
+            &source.type_line,
+        ) {
+            unsupported("lines", "self name spelled differently from the parse")
+        } else {
+            invalid(
+                "lines",
+                "source contains unaccounted or mismatched normalized blocks",
+            )
+        });
+    }
+    if verified {
+        // P6 already proved the aggregate and its blocks are the same AST.
+        if result.lines.iter().any(|line| line.text.is_empty()) {
+            return Err(invalid("lines", "line and aggregate ability disagree"));
+        }
+    } else {
+        let original: Vec<serde_json::Value> = decode(result.abilities.get(), "abilities")?;
+        for (line, ability) in result.lines.iter().zip(&original) {
+            if &line.ability != ability || line.text.is_empty() {
+                return Err(invalid("lines", "line and aggregate ability disagree"));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn compose_face(
+    archive: &AcceptedArchive,
+    card_source: &CardSource,
+    part: usize,
+    (source, result): (SourceFace, ParseResult),
+    // The face's complete typed AST, decoded once by the block account.
+    typed_blocks: Vec<ast::Ability>,
+    resolution: &resolution::Resolution,
+    mut deferred: Option<&mut Blockers>,
+) -> Result<Definition, Failure> {
+    {
+        binding_gate(
+            resolution.references_with_types(&typed_blocks),
+            &mut deferred,
+        )?;
+        // Every unaccounted step is its own binding blocker; `lower`
+        // rejects at the first.
+        match resolution.unaccounted_steps(&typed_blocks) {
+            Err(failure) => binding_gate(Err(failure), &mut deferred)?,
+            Ok(steps) => {
+                for (_, _, effect) in steps {
+                    binding_gate(
+                        Err(unsupported("resolution", format!("step:{effect}"))),
+                        &mut deferred,
+                    )?;
+                }
+            }
+        }
+        binding_gate(resolution.referenced(&typed_blocks), &mut deferred)?;
+        binding_gate(resolution.source_exclusions(&typed_blocks), &mut deferred)?;
+    }
+    let types = type_line::parse(
+        &source.type_line,
+        card_source.layout == FaceLayout::Adventurer && part == 1,
+    )?;
+    let kind = types.kind;
+    let noun = match kind {
+        CardKind::Creature => "creature",
+        CardKind::Planeswalker => "planeswalker",
+        CardKind::Artifact => "artifact",
+        CardKind::Enchantment => "enchantment",
+        CardKind::Land => "land",
+        CardKind::Instant | CardKind::Sorcery => "spell",
+    };
+    let canonical = resolution.canonical_blocks(&typed_blocks, noun)?;
+    if typed_blocks.len() != result.lines.len() {
+        return Err(invalid("lines", "unaccounted archived ability block"));
+    }
+    let block_offset = resolution.block_offset();
+    let spell_kind = matches!(kind, CardKind::Instant | CardKind::Sorcery);
+    let stars = [&source.power, &source.toughness].map(|stat| {
+        stat.as_deref()
+            .and_then(|text| assemble::printed_stat(text).ok())
+            .and_then(|(_, star)| star)
+    });
+    let (mut definition, mut labels) =
+        assemble::shell(archive, card_source, part, source, &result, types)?;
+    let additional_types = definition.characteristics.additional_types.clone();
+    let subtypes = definition.characteristics.subtypes.clone();
+    let card = Card {
+        kind,
+        additional_types: &additional_types,
+        subtypes: &subtypes,
+    };
+    // CR 115.3: each printed block announces its own target occurrences.
+    let mut slots = BTreeMap::new();
+    let exile_pair = linked_exile::pair(&typed_blocks);
+    let mut has_mode_cost = false;
+    for (block, ability) in canonical.into_iter().enumerate() {
+        let refs = resolution.block_refs(block)?;
+        // The block is one ability: one id space for its bound variables.
+        let vars = VarIds::default();
+        // `lower` stops at the first failing block; `blockers` records the
+        // first failure of each block and goes on to the next.
+        let lowered = (|| -> Result<(), Failure> {
+            let label = source_block(block)?;
+            let line = &result.lines[block].text;
+            resolution.spans(block, line, &typed_blocks[block])?;
+            let segments = resolution.segments(block)?;
+            let mut ability = ability;
+            if line.contains("you may have ") || line.contains("You may have ") {
+                let effects = match &mut ability {
+                    ast::Ability::Chapter(ability) => Some(&mut ability.effects),
+                    ast::Ability::Spell(ability) => Some(&mut ability.effects),
+                    ast::Ability::Loyalty(ability) => Some(&mut ability.effects),
+                    ast::Ability::Activated(ability) => Some(&mut ability.effects),
+                    ast::Ability::Triggered(ability) => Some(&mut ability.effects),
+                    _ => None,
+                };
+                if let Some(effects) = effects {
+                    printed::bind_evaluated_choosers(effects, line, &segments);
+                }
+            }
+            // CR 702.21a: ward instances lower whole from the typed AST; every
+            // other keyword instance is admitted by name before a row reads it.
+            if let ast::Ability::Keywords(ability) = &mut ability {
+                for keyword in ability.keywords.iter_mut().filter(|k| k.keyword != "ward") {
+                    keywords::admit(keyword)?;
+                }
+            }
+            // CR 603.2c: a trigger's turn window, ordinal and grouping are
+            // read apart from its event, before the account table borrows
+            // the block.
+            let trigger_modifiers = match &mut ability {
+                ast::Ability::Triggered(ability) if !spell_kind => Some(
+                    trigger_limit(ability.limit.as_deref()).map(|once_each_turn| {
+                        (
+                            once_each_turn,
+                            ability.trigger.take_modifiers(once_each_turn),
+                        )
+                    }),
+                ),
+                _ => None,
+            };
+            // CR 608.2c: the account answers what each of this block's
+            // reference nodes names while it lowers. The table borrows the
+            // block's final tree, so none of its nodes moves or frees while
+            // it answers.
+            let _references = crate::references::install(&ability, refs);
+            let installed = &ability;
+            printed::numbers_printed(line, &typed_blocks[block], &segments)?;
+            printed::amass_printed(line, &typed_blocks[block], &segments)?;
+            let (activated, triggered) = (definition.activated.len(), definition.triggered.len());
+            // A spell's printed blocks share one program; each announces its own
+            // targets after the earlier blocks' (CR 601.2c).
+            let spell_targets = definition.spell.as_ref().map_or(0, |p| p.targets.len());
+            if matches!(ability, ast::Ability::Static(_)) {
+                attachment_words(&card, &ability)?;
+            }
+            match &ability {
+                ast::Ability::Keywords(ability) => {
+                    let ast::AbilityKeywords {
+                        ability_word: word,
+                        keywords: listed,
+                    } = &**ability;
+                    // Every keyword of the block in order, `None` for ward.
+                    let names: Vec<Option<String>> = listed
+                        .iter()
+                        .map(|k| (k.keyword != "ward").then(|| k.keyword.replace('-', " ")))
+                        .collect();
+                    let (wards, keywords): (Vec<_>, Vec<_>) =
+                        listed.iter().cloned().partition(|k| k.keyword == "ward");
+                    let text = &result.lines[block].text;
+                    let rules_text = ability_word(word, text)?;
+                    // CR 702.116a, 702.141a: the whole keyword needs a
+                    // simultaneous cohort with captured incarnations.
+                    if let Some(retired) = keywords
+                        .iter()
+                        .find(|keyword| matches!(keyword.keyword.as_str(), "myriad" | "encore"))
+                    {
+                        return Err(unsupported(
+                            &format!("faces[{part}].result.lines[{block}].ability"),
+                            format!("keyword:{}", retired.keyword),
+                        ));
+                    }
+                    match keywords.as_slice() {
+                        [one] if matches!(one.keyword.as_str(), "entwine" | "escalate") => {
+                            has_mode_cost = true;
+                        }
+                        [one] if one.keyword == mtg_contracts::OVERLOAD_COST => {
+                            if !spell_kind || definition.alternative_cost.is_some() {
+                                return Err(unsupported("keyword", "keyword:overload:source"));
+                            }
+                            definition.alternative_cost =
+                                Some(keywords::overload(one, label, text)?);
+                        }
+                        [one]
+                            if matches!(
+                                one.keyword.as_str(),
+                                mtg_contracts::SPECTACLE_COST | mtg_contracts::DISTURB_COST
+                            ) =>
+                        {
+                            if definition.alternative_cost.is_some()
+                                || (one.keyword == mtg_contracts::DISTURB_COST
+                                    && (card_source.layout != FaceLayout::Transforming
+                                        || part != 0))
+                            {
+                                return Err(unsupported(
+                                    "keyword",
+                                    format!("keyword:{}:source", one.keyword),
+                                ));
+                            }
+                            definition.alternative_cost =
+                                Some(keywords::alternative_mana(one, label, text)?);
+                        }
+                        // CR 702.114a and 604.3: devoid applies in every zone.
+                        // The frozen colors include the CDA. Preserve the mana
+                        // symbols and color identity independently (CR 903.4).
+                        [one] if one.keyword == "devoid" => {
+                            if !wards.is_empty() {
+                                return Err(unsupported("keyword", "keyword:devoid:combined-line"));
+                            }
+                            if !definition.characteristics.colors.is_empty() {
+                                return Err(unsupported("keyword", "keyword:devoid:source-colors"));
+                            }
+                        }
+                        // CR 702.21a: each ward instance is its own
+                        // triggered ability beside the listed keywords.
+                        _ if !wards.is_empty() => {
+                            if word.is_some() || keywords.iter().any(keywords::is_triggered) {
+                                return Err(unsupported("keyword", "keyword:ward:printed"));
+                            }
+                            if !keywords.is_empty() {
+                                definition
+                                    .keywords
+                                    .extend(keywords::lower_triggered_companion(
+                                        card.kind, &keywords,
+                                    )?);
+                            }
+                            keywords::ward_printed(&names, &wards, text)?;
+                            for ward in &wards {
+                                definition
+                                    .triggered
+                                    .push(keywords::ward(&card, ward, label)?);
+                                labels.triggered.push(label);
+                            }
+                        }
+                        [one]
+                            if matches!(
+                                one.keyword.as_str(),
+                                "delve" | "convoke" | "improvise"
+                            ) =>
+                        {
+                            let expected = match one.keyword.as_str() {
+                                "delve" => "Delve",
+                                "convoke" => "Convoke",
+                                _ => "Improvise",
+                            };
+                            if text != expected
+                                || one.cost.is_some()
+                                || one.filter.is_some()
+                                || one.from.is_some()
+                                || one.amount.is_some()
+                            {
+                                return Err(unsupported(
+                                    "keyword",
+                                    format!("keyword:{}:parameters", one.keyword),
+                                ));
+                            }
+                            match expected {
+                                "Delve" => definition.delve = true,
+                                "Convoke" => definition.convoke = true,
+                                _ => definition.improvise = true,
+                            }
+                        }
+                        [one] if one.keyword == "affinity" => {
+                            definition
+                                .static_abilities
+                                .push(keywords::affinity(one, text)?);
+                            labels.statics.push(label);
+                        }
+                        [one] if one.keyword == "split second" => {
+                            if definition.spell.is_none() || text != "Split second" {
+                                return Err(unsupported("keyword", "keyword:split-second:printed"));
+                            }
+                            definition.static_abilities.push(StaticAbility {
+                                functioning_zone: FunctioningZone::Stack,
+                                effect: kir::StaticEffect::Rule {
+                                    rule: kir::StaticRule::RestrictStackActions,
+                                    condition: None,
+                                },
+                            });
+                            labels.statics.push(label);
+                        }
+                        listed
+                            if !listed.is_empty()
+                                && listed.iter().all(|keyword| keyword.keyword == "undaunted") =>
+                        {
+                            for _ in listed {
+                                definition.static_abilities.push(keywords::undaunted());
+                                labels.statics.push(label);
+                            }
+                        }
+                        [one] if one.keyword == "crew" => {
+                            definition
+                                .activated
+                                .push(keywords::crew(&card, one, label, text)?);
+                            labels.activated.push(label);
+                        }
+                        [one] if one.keyword == "equip" => {
+                            definition
+                                .activated
+                                .push(keywords::equip(one, label, rules_text)?);
+                            labels.activated.push(label);
+                        }
+                        [one]
+                            if matches!(
+                                one.keyword.as_str(),
+                                "living weapon" | "for mirrodin!" | "job select"
+                            ) =>
+                        {
+                            definition.triggered.push(keywords::token_equipment(
+                                &card,
+                                one,
+                                label,
+                                text,
+                                &card_source.source,
+                            )?);
+                            labels.triggered.push(label);
+                        }
+                        [one] if one.keyword == "outlast" => {
+                            definition
+                                .activated
+                                .push(keywords::outlast(&card, one, label, text)?);
+                            labels.activated.push(label);
+                        }
+                        [one] if one.keyword == "cycling" => {
+                            definition
+                                .activated
+                                .push(keywords::cycling(one, label, text)?);
+                            labels.activated.push(label);
+                        }
+                        [one] if one.keyword == "typecycling" => {
+                            definition
+                                .activated
+                                .push(keywords::typecycling(one, label, text)?);
+                            labels.activated.push(label);
+                        }
+                        // CR 702.33a/c: both forms announce the same linked
+                        // optional cost. Multikicker allows repeated payment.
+                        [one] if matches!(one.keyword.as_str(), "kicker" | "multikicker") => {
+                            let spell = definition
+                                .spell
+                                .as_mut()
+                                .filter(|s| {
+                                    !s.optional_additional_costs
+                                        .iter()
+                                        .any(|c| c.identity == mtg_contracts::KICKER_COST)
+                                })
+                                .ok_or_else(|| unsupported("keyword", "keyword:kicker:source"))?;
+                            spell
+                                .optional_additional_costs
+                                .push(keywords::kicker(one, label, text)?);
+                        }
+                        // CR 702.27a: buyback uses the same announcement as kicker.
+                        [one] if one.keyword == mtg_contracts::BUYBACK_COST => {
+                            let spell = definition
+                                .spell
+                                .as_mut()
+                                .filter(|s| {
+                                    spell_kind
+                                        && !s
+                                            .optional_additional_costs
+                                            .iter()
+                                            .any(|c| c.identity == mtg_contracts::BUYBACK_COST)
+                                })
+                                .ok_or_else(|| unsupported("keyword", "keyword:buyback:source"))?;
+                            spell
+                                .optional_additional_costs
+                                .push(keywords::buyback(one, label, text)?);
+                        }
+                        // CR 702.74a: evoke is an alternative cost of a
+                        // permanent spell plus the entering sacrifice trigger.
+                        [one] if one.keyword == mtg_contracts::EVOKE_COST => {
+                            if spell_kind
+                                || definition.spell.is_none()
+                                || definition.alternative_cost.is_some()
+                            {
+                                return Err(unsupported("keyword", "keyword:evoke:source"));
+                            }
+                            definition.alternative_cost = Some(keywords::evoke(one, label, text)?);
+                            definition
+                                .triggered
+                                .push(TriggeredAbility::evoke_sacrifice(label));
+                            labels.triggered.push(label);
+                        }
+                        // CR 702.109a: dash is an alternative cost of a
+                        // creature spell with a captured end-step return.
+                        [one] if one.keyword == mtg_contracts::DASH_COST => {
+                            if spell_kind
+                                || definition.spell.is_none()
+                                || definition.alternative_cost.is_some()
+                                || definition.characteristics.kind != CardKind::Creature
+                            {
+                                return Err(unsupported("keyword", "keyword:dash:source"));
+                            }
+                            definition.alternative_cost = Some(keywords::dash(one, label, text)?);
+                        }
+                        // CR 702.84a: unearth is a graveyard ability of a
+                        // permanent card.
+                        [one] if one.keyword == "unearth" => {
+                            if spell_kind || definition.spell.is_none() {
+                                return Err(unsupported("keyword", "keyword:unearth:source"));
+                            }
+                            definition
+                                .activated
+                                .push(keywords::unearth(one, label, text)?);
+                            labels.activated.push(label);
+                        }
+                        // CR 702.30a: echo is a triggered ability of a permanent.
+                        [one] if one.keyword == "echo" => {
+                            if spell_kind || definition.spell.is_none() {
+                                return Err(unsupported("keyword", "keyword:echo:source"));
+                            }
+                            definition.triggered.push(keywords::echo(one, label, text)?);
+                            labels.triggered.push(label);
+                        }
+                        // CR 702.138a: escape casts the card from its owner's
+                        // graveyard for an alternative cost.
+                        [one] if one.keyword == "escape" => {
+                            if definition.spell.is_none() || definition.can_cast_from_graveyard() {
+                                return Err(unsupported("keyword", "keyword:escape:source"));
+                            }
+                            definition.escape = Some(keywords::escape(one, text)?);
+                        }
+                        // CR 702.81a: retrace lets an instant or sorcery be
+                        // cast from its owner's graveyard for a land discard.
+                        [one] if one.keyword == "retrace" => {
+                            if !spell_kind || definition.can_cast_from_graveyard() {
+                                return Err(unsupported("keyword", "keyword:retrace:source"));
+                            }
+                            definition.retrace = true;
+                        }
+                        // CR 702.133a: discard a card as an additional cost
+                        // on the graveyard route; exile it on stack departure.
+                        [one] if one.keyword == "jump-start" => {
+                            if !spell_kind
+                                || definition.can_cast_from_graveyard()
+                                || text != "Jump-start"
+                            {
+                                return Err(unsupported("keyword", "keyword:jump-start:source"));
+                            }
+                            definition.graveyard_costs.push(CostTerm::Object {
+                                cost: ObjectCost::Chosen(ChosenObjectCost {
+                                    action: ChosenCostAction::Discard,
+                                    filter: Pred::default(),
+                                    count: 1,
+                                    minimum_power: None,
+                                    another: false,
+                                }),
+                            });
+                        }
+                        // CR 702.34a: flashback is an instant's or sorcery's
+                        // alternative cost from its owner's graveyard.
+                        [one] if one.keyword == "flashback" => {
+                            if !spell_kind || definition.can_cast_from_graveyard() {
+                                return Err(unsupported("keyword", "keyword:flashback:source"));
+                            }
+                            let (mana, payment) = keywords::flashback(one, text)?;
+                            definition.flashback = Some(mana);
+                            definition.graveyard_costs.extend(payment);
+                        }
+                        // CR 702.37a-b: morph and megamorph let this
+                        // permanent card be cast face down (CR 708.2a).
+                        [one] if matches!(one.keyword.as_str(), "morph" | "megamorph") => {
+                            if spell_kind || definition.face_down.is_some() {
+                                return Err(unsupported("keyword", "keyword:morph:source"));
+                            }
+                            definition.face_down = Some(keywords::face_down(one, text)?);
+                        }
+                        [one] if one.keyword == "enchant" => {
+                            let spell = definition
+                                .spell
+                                .as_mut()
+                                .filter(|s| {
+                                    s.targets.is_empty()
+                                        && definition.characteristics.has_supported_aura_subtypes()
+                                })
+                                .ok_or_else(|| unsupported("keyword", "keyword:enchant:source"))?;
+                            spell.targets.push(keywords::enchant(one, text)?);
+                        }
+                        // CR 702.73a: changeling is a characteristic-defining
+                        // ability, "This object is every creature type"; it
+                        // functions in every zone (CR 604.3).
+                        _ if keywords.iter().any(|k| k.keyword == "changeling") => {
+                            let (changeling, rest): (Vec<_>, Vec<_>) = keywords
+                                .iter()
+                                .cloned()
+                                .partition(|k| k.keyword == "changeling");
+                            if changeling.len() != 1
+                                || !keywords::bare(&changeling[0])
+                                || kind != CardKind::Creature
+                            {
+                                return Err(unsupported("keyword", "keyword:changeling:source"));
+                            }
+                            definition.characteristics.all_creature_types = true;
+                            if !rest.is_empty() {
+                                definition
+                                    .keywords
+                                    .extend(keywords::lower(card.kind, &rest, text)?);
+                            }
+                        }
+                        // CR 702.108a, 702.45a, 702.135a, 702.46a:
+                        // a triggered keyword is the trigger its rule
+                        // defines; each printed instance is its own ability.
+                        _ if keywords.iter().any(keywords::is_triggered) => {
+                            let (triggers, rest): (Vec<_>, Vec<_>) =
+                                keywords.iter().cloned().partition(keywords::is_triggered);
+                            if !rest.is_empty() {
+                                definition
+                                    .keywords
+                                    .extend(keywords::lower_triggered_companion(card.kind, &rest)?);
+                            }
+                            keywords::triggered_printed(&keywords, text, &card_source.source)?;
+                            for keyword in &triggers {
+                                definition
+                                    .triggered
+                                    .push(keywords::triggered(&card, keyword, label)?);
+                                labels.triggered.push(label);
+                                // CR 702.25a: "a creature without flanking"
+                                // reads this marker.
+                                if keyword.keyword == "flanking"
+                                    && !definition.keywords.contains(&KeywordAbility::Flanking)
+                                {
+                                    definition.keywords.push(KeywordAbility::Flanking);
+                                }
+                            }
+                        }
+                        _ => definition
+                            .keywords
+                            .extend(keywords::lower(card.kind, &keywords, text)?),
+                    }
+                }
+                ast::Ability::Static(ability) => {
+                    let ast::AbilityStatic {
+                        ability_word: word,
+                        effect,
+                    } = &**ability;
+                    let text = ability_word(word, &result.lines[block].text)?;
+                    if let Some(rule) = keywords::graveyard_redirect(effect, text) {
+                        definition.static_abilities.push(rule?);
+                        labels.statics.push(label);
+                    } else if let Some(cda) = rules::characteristic_pt(effect) {
+                        definition.static_abilities.push(cda?);
+                        labels.statics.push(label);
+                        return Ok(());
+                    } else if let Some(cda) = rules::every_creature_type_cda(effect) {
+                        cda?;
+                        if kind != CardKind::Creature {
+                            return Err(unsupported("static", "static:cda-types:noncreature"));
+                        }
+                        definition.characteristics.all_creature_types = true;
+                        return Ok(());
+                    } else {
+                        let site = QuotedSite {
+                            card: &card,
+                            resolution,
+                            block,
+                            tree: installed,
+                            typed: &typed_blocks[block],
+                            line: &result.lines[block],
+                            vars: &vars,
+                        };
+                        let quoted = |ability: &ast::Ability| quoted_ability(ability, &site);
+                        let abilities = lower_static(effect, &StaticSite { quoted: &quoted })?;
+                        labels.statics.extend(abilities.iter().map(|_| label));
+                        definition.static_abilities.extend(abilities);
+                    }
+                }
+                ast::Ability::Spell(ability) if spell_kind => {
+                    let ast::AbilitySpell {
+                        ability_word: word,
+                        effects,
+                        variable_constraints,
+                        cleaved,
+                    } = &**ability;
+                    check_block_fields(&[
+                        ("variableConstraints", variable_constraints.is_some()),
+                        ("cleaved", cleaved.is_some()),
+                    ])?;
+                    ability_word(word, &result.lines[block].text)?;
+                    slots.clear();
+                    let site = control::Site {
+                        resolution,
+                        index: block,
+                        typed: &typed_blocks[block],
+                        context: Context::Spell,
+                        vars: &vars,
+                    };
+                    if modal::declared(effects) {
+                        if definition.modal_spell.is_some() {
+                            return Err(unsupported(
+                                "compose.effects",
+                                "multiple modal declarations",
+                            ));
+                        }
+                        let program = definition.spell.as_ref().expect("spell program");
+                        definition.modal_spell = Some(modal::lower(
+                            effects,
+                            program.timing,
+                            &result.lines[block].text,
+                            &site,
+                            keywords::mode_cost(&typed_blocks, &result.lines)?,
+                        )?);
+                        return printed::choices_printed(
+                            &result.lines[block].text,
+                            &typed_blocks[block],
+                            &segments,
+                            &result.lines[block].node_starts,
+                        );
+                    }
+                    let program = definition.spell.as_mut().expect("spell program");
+                    let peeled = control::peel(effects)?;
+                    let (before, before_slots) = (program.clone(), slots.clone());
+                    let lower = |program: &mut SpellProgram,
+                                 slots: &mut BTreeMap<String, u32>,
+                                 sentences: &[ast::Sentence]| {
+                        append_effects(
+                            program,
+                            sentences,
+                            block,
+                            slots,
+                            Context::Spell,
+                            Scope::default(),
+                            &vars,
+                        )
+                    };
+                    lower(program, &mut slots, &peeled.sentences)?;
+                    let base = before.instructions.len();
+                    control::apply(&peeled, &site, &mut program.instructions, base, |prefix| {
+                        let (mut scratch, mut scratch_slots) =
+                            (before.clone(), before_slots.clone());
+                        lower(&mut scratch, &mut scratch_slots, prefix)?;
+                        Ok(scratch.instructions.split_off(base))
+                    })?;
+                    control::admitted(
+                        &peeled,
+                        &program.instructions[base..],
+                        &control_env(
+                            Context::Spell,
+                            FunctioningZone::Stack,
+                            &program.targets,
+                            None,
+                        ),
+                    )?;
+                }
+                ast::Ability::Loyalty(ability) => {
+                    let ast::AbilityLoyalty {
+                        cost,
+                        effects,
+                        restriction,
+                        cost_modifications,
+                        permission,
+                    } = &**ability;
+                    check_block_fields(&[
+                        ("restriction", restriction.is_some()),
+                        ("costModifications", cost_modifications.is_some()),
+                        ("permission", permission.is_some()),
+                    ])?;
+                    // CR 606.4: fixed printed loyalty change is the sole cost.
+                    // CR 107.3a: a [-X] cost announces X on activation, which
+                    // the loyalty payment does not read.
+                    let text = &result.lines[block].text;
+                    let ast::AbilityLoyaltyCost { sign, amount } = &**cost;
+                    let ast::AbilityLoyaltyCostAmount::Number(amount) = **amount else {
+                        return Err(unsupported("compose.cost", "loyalty cost with X"));
+                    };
+                    let sign = match **sign {
+                        ast::AbilityLoyaltyCostSign::N1 => 1,
+                        ast::AbilityLoyaltyCostSign::Minus1 => -1,
+                        ast::AbilityLoyaltyCostSign::N0 => 0,
+                    };
+                    let printed_cost = match (sign, amount) {
+                        (1, amount) if amount > 0 => format!("+{amount}"),
+                        (-1, amount) if amount > 0 => format!("-{amount}"),
+                        (0, 0) => "0".to_owned(),
+                        _ => return Err(unsupported("compose.cost", "unsupported loyalty cost")),
+                    };
+                    if kind != CardKind::Planeswalker
+                        || text.split_once(": ").map(|(cost, _)| cost)
+                            != Some(printed_cost.as_str())
+                    {
+                        return Err(unsupported(
+                            "compose.cost",
+                            "printed loyalty cost differs from the AST",
+                        ));
+                    }
+                    let peeled = control::peel(effects)?;
+                    let lower = |sentences: &[ast::Sentence]| -> Result<SpellProgram, Failure> {
+                        direct_sentences(sentences)?;
+                        let mut program = SpellProgram::instructions(SpellTiming::MainPhase);
+                        append_effects(
+                            &mut program,
+                            sentences,
+                            block,
+                            &mut BTreeMap::new(),
+                            Context::Activated,
+                            Scope::default(),
+                            &vars,
+                        )?;
+                        Ok(program)
+                    };
+                    let mut program = lower(&peeled.sentences)?;
+                    let site = control::Site {
+                        resolution,
+                        index: block,
+                        typed: &typed_blocks[block],
+                        context: Context::Activated,
+                        vars: &vars,
+                    };
+                    control::apply(&peeled, &site, &mut program.instructions, 0, |prefix| {
+                        Ok(lower(prefix)?.instructions)
+                    })?;
+                    control::admitted(
+                        &peeled,
+                        &program.instructions,
+                        &control_env(
+                            Context::Activated,
+                            FunctioningZone::Battlefield,
+                            &program.targets,
+                            None,
+                        ),
+                    )?;
+                    definition.activated.push(ActivatedAbility {
+                        x_mana_cost: false,
+                        hybrid_mana: vec![],
+                        modal: None,
+                        cost_changes: vec![],
+                        functioning_zone: FunctioningZone::Battlefield,
+                        restriction: None,
+                        cost: ActivationCost(vec![CostTerm::Loyalty {
+                            change: Quantity::from(sign * amount),
+                        }]),
+                        program,
+                    });
+                    labels.activated.push(label);
+                }
+                ast::Ability::Activated(ability) => {
+                    let immediate = is_mana_activation(&typed_blocks[block])?;
+                    let ast::AbilityActivated {
+                        ability_word: word,
+                        restriction,
+                        costs,
+                        effects,
+                        cost_modifications,
+                        variable_constraints,
+                        variable_definitions,
+                        payment_restriction,
+                        keyword,
+                        permission,
+                    } = &**ability;
+                    check_block_fields(&[
+                        ("variableConstraints", variable_constraints.is_some()),
+                        ("variableDefinitions", variable_definitions.is_some()),
+                        ("paymentRestriction", payment_restriction.is_some()),
+                        ("keyword", keyword.is_some()),
+                        ("permission", permission.is_some()),
+                    ])?;
+                    ability_word(word, &result.lines[block].text)?;
+                    let cost_changes = cost_modifications
+                        .iter()
+                        .flatten()
+                        .map(activation_cost_change)
+                        .collect::<Result<Vec<_>, _>>()?;
+                    let (timing, restriction) =
+                        activation_restrictions::lower(restriction.as_deref(), &|path| {
+                            resolution.control_player(
+                                block,
+                                &typed_blocks[block],
+                                path,
+                                Context::Activated,
+                            )
+                        })?;
+                    let mana_restriction = restriction
+                        .as_ref()
+                        .filter(|r| r.once_each_turn && r.window.is_none())
+                        .map(|_| ManaActivationRestriction::OnceEachTurn);
+                    // CR 602.2b, 700.2: the stack routes choose modes as
+                    // the ability is activated.
+                    if modal::declared(effects) {
+                        if !cost_changes.is_empty() {
+                            return Err(unsupported(
+                                "compose.block",
+                                "modal activation cost change",
+                            ));
+                        }
+                        let text = &result.lines[block].text;
+                        let site = control::Site {
+                            resolution,
+                            index: block,
+                            typed: &typed_blocks[block],
+                            context: Context::Activated,
+                            vars: &vars,
+                        };
+                        let (mut ability, modal) = modal::lower_ability(
+                            effects,
+                            text,
+                            modal::Header::Activated,
+                            &site,
+                            |sentences| {
+                                direct_sentences(sentences)?;
+                                activation(
+                                    costs,
+                                    sentences,
+                                    timing,
+                                    block,
+                                    (&result.lines[block]).into(),
+                                    &vars,
+                                )
+                            },
+                            |a: &mut ActivatedAbility| &mut a.program,
+                        )?;
+                        if spell_kind {
+                            return Err(unsupported(
+                                "compose.block",
+                                "battlefield activation on a spell card",
+                            ));
+                        }
+                        ability.restriction = restriction;
+                        ability.modal = Some(modal);
+                        labels.activated.push(label);
+                        definition.activated.push(ability);
+                        return printed::choices_printed(
+                            text,
+                            &typed_blocks[block],
+                            &segments,
+                            &result.lines[block].node_starts,
+                        );
+                    }
+                    if immediate
+                        && let Some(mana) =
+                            conditional_mana::lower(effects, costs, block, &|path| {
+                                resolution.control_player(
+                                    block,
+                                    &typed_blocks[block],
+                                    path,
+                                    Context::Activated,
+                                )
+                            })?
+                    {
+                        if spell_kind
+                            || restriction.is_some()
+                            || !cost_changes.is_empty()
+                            || kir::mana_ability_tiers(&mana).is_err()
+                        {
+                            return Err(conditional_mana::reject());
+                        }
+                        labels.mana.push(label);
+                        definition.mana_abilities.push(mana);
+                        return Ok(());
+                    }
+                    let peeled = control::peel(effects)?;
+                    // CR 605.1a, 605.3b: mana abilities use the complete
+                    // typed cost, production and restriction, without
+                    // resolution-time control.
+                    let mana = if immediate {
+                        if !peeled.is_plain() {
+                            return Err(unsupported("mana.activation", "unsupported mana control"));
+                        }
+                        Some(
+                            lower_mana_ability(
+                                costs,
+                                &peeled.sentences,
+                                mana_restriction,
+                                block,
+                                Some(definition.triggered.len() as u32),
+                            )?
+                            .ok_or_else(|| {
+                                unsupported("mana.activation", "unproved mana production")
+                            })?,
+                        )
+                    } else {
+                        None
+                    };
+                    if let Some(mut mana) = mana {
+                        if !cost_changes.is_empty() {
+                            return Err(unsupported("compose.block", "mana ability cost change"));
+                        }
+                        if mana.costs.chosen().is_some() {
+                            costs::printed(costs, (&result.lines[block]).into())?;
+                        }
+                        if spell_kind
+                            || timing != SpellTiming::Instant
+                            || restriction
+                                .as_ref()
+                                .is_some_and(|r| r.window.is_some() || r.times_each_turn.is_some())
+                        {
+                            return Err(unsupported(
+                                "restriction",
+                                "timing restriction on a mana ability",
+                            ));
+                        }
+                        // CR 602.5, 605.3a: "Activate only if" gates the
+                        // mana ability as its activation begins.
+                        mana.condition = restriction.and_then(|r| r.condition);
+                        // CR 603.7a: the rider's delayed trigger is carried
+                        // on the face at the index the spend rule names.
+                        if let Some(rider) = spend_trigger_rider(&peeled.sentences) {
+                            let trigger = crate::rules::lower_spend_trigger(rider, block)?;
+                            labels.triggered.push(label);
+                            definition.triggered.push(trigger);
+                        }
+                        labels.mana.push(label);
+                        definition.mana_abilities.push(mana);
+                    } else {
+                        let lower = |sentences: &[ast::Sentence]| {
+                            activation(
+                                costs,
+                                sentences,
+                                timing,
+                                block,
+                                (&result.lines[block]).into(),
+                                &vars,
+                            )
+                        };
+                        let mut ability = lower(&peeled.sentences)?;
+                        if spell_kind && ability.functioning_zone == FunctioningZone::Battlefield {
+                            return Err(unsupported(
+                                "compose.block",
+                                "battlefield activation on a spell card",
+                            ));
+                        }
+                        ability.restriction = restriction;
+                        ability.cost_changes = cost_changes;
+                        let site = control::Site {
+                            resolution,
+                            index: block,
+                            typed: &typed_blocks[block],
+                            context: Context::Activated,
+                            vars: &vars,
+                        };
+                        control::apply(
+                            &peeled,
+                            &site,
+                            &mut ability.program.instructions,
+                            0,
+                            |prefix| Ok(lower(prefix)?.program.instructions),
+                        )?;
+                        control::admitted(
+                            &peeled,
+                            &ability.program.instructions,
+                            &control_env(
+                                Context::Activated,
+                                ability.functioning_zone,
+                                &ability.program.targets,
+                                None,
+                            ),
+                        )?;
+                        labels.activated.push(label);
+                        definition.activated.push(ability);
+                    }
+                }
+                ast::Ability::AdditionalCost(ability) => {
+                    let ast::AbilityAdditionalCost {
+                        ability_word: word,
+                        costs,
+                        optional,
+                        cost_modifications,
+                        variable_constraints,
+                    } = &**ability;
+                    ability_word(word, &result.lines[block].text)?;
+                    for (field, present) in [
+                        ("optional", optional.is_some()),
+                        ("cost-modifications", cost_modifications.is_some()),
+                        ("variable-constraints", variable_constraints.is_some()),
+                    ] {
+                        if present {
+                            return Err(unsupported(
+                                "additional-cost",
+                                format!("kind:additional-cost:{field}"),
+                            ));
+                        }
+                    }
+                    let spell = definition
+                        .spell
+                        .as_mut()
+                        .ok_or_else(|| unsupported("additional-cost", "source"))?;
+                    costs::spell_additional(costs, &result.lines[block].text, spell)?;
+                }
+                ast::Ability::Chapter(ability) => {
+                    let ast::AbilityChapter {
+                        chapters,
+                        ability_word,
+                        effects,
+                    } = &**ability;
+                    let site = control::Site {
+                        resolution,
+                        index: block,
+                        typed: &typed_blocks[block],
+                        context: Context::Triggered,
+                        vars: &vars,
+                    };
+                    let abilities = sagas::chapters(
+                        &card,
+                        chapters.clone(),
+                        ability_word,
+                        effects,
+                        &result.lines[block].text,
+                        &site,
+                    )?;
+                    labels
+                        .triggered
+                        .extend(std::iter::repeat_n(label, abilities.len()));
+                    definition.triggered.extend(abilities);
+                }
+                ast::Ability::Triggered(ability) if !spell_kind => {
+                    let ast::AbilityTriggered {
+                        ability_word: word,
+                        condition,
+                        trigger: event,
+                        effects,
+                        limit: _,
+                        variable_constraints,
+                        action_limit,
+                    } = &**ability;
+                    check_block_fields(&[
+                        ("variableConstraints", variable_constraints.is_some()),
+                        ("actionLimit", action_limit.is_some()),
+                    ])?;
+                    let (once_each_turn, modifiers) = trigger_modifiers
+                        .ok_or_else(|| invalid("compose.block", "trigger modifiers"))??;
+                    ability_word(word, &result.lines[block].text)?;
+                    printed::intervening_if(
+                        &result.lines[block].text,
+                        &typed_blocks[block],
+                        &segments,
+                    )?;
+                    // CR 603.3c, 700.2: modes are chosen as the trigger is
+                    // put on the stack.
+                    if modal::declared(effects) {
+                        let text = &result.lines[block].text;
+                        let site = control::Site {
+                            resolution,
+                            index: block,
+                            typed: &typed_blocks[block],
+                            context: Context::Triggered,
+                            vars: &vars,
+                        };
+                        let (mut ability, modal) = modal::lower_ability(
+                            effects,
+                            text,
+                            modal::Header::Triggered,
+                            &site,
+                            |sentences| {
+                                direct_sentences(sentences)?;
+                                trigger(
+                                    &card,
+                                    event,
+                                    &modifiers,
+                                    TriggerBody::Effects(sentences),
+                                    condition.as_deref(),
+                                    block,
+                                    &vars,
+                                )
+                            },
+                            |a: &mut TriggeredAbility| &mut a.program,
+                        )?;
+                        ability.modal = Some(modal);
+                        limit_trigger(&mut ability, once_each_turn, modifiers.grouped)?;
+                        labels.triggered.push(label);
+                        definition.triggered.push(ability);
+                        return printed::choices_printed(
+                            text,
+                            &typed_blocks[block],
+                            &segments,
+                            &result.lines[block].node_starts,
+                        );
+                    }
+                    let site = control::Site {
+                        resolution,
+                        index: block,
+                        typed: &typed_blocks[block],
+                        context: Context::Triggered,
+                        vars: &vars,
+                    };
+                    // Read the original payment and body before peeling control.
+                    let ability = if exile_pair.is_some_and(|(_, leave)| leave == block) {
+                        if !line.ends_with(", return the exiled card to the battlefield under its owner's control.")
+                            && !line.ends_with(", return the exiled card to the battlefield under its owner’s control.")
+                        {
+                            return Err(unsupported("compose.block", "trigger:linked-exile:printed-return"));
+                        }
+                        trigger(
+                            &card,
+                            event,
+                            &modifiers,
+                            TriggerBody::ReturnFromLinkedExile,
+                            condition.as_deref(),
+                            block,
+                            &vars,
+                        )?
+                    } else if let Some(body) = resolution_triggers::reflexive_after_exile(
+                        effects,
+                        &site,
+                        &result.lines[block].text,
+                    )? {
+                        trigger(
+                            &card,
+                            event,
+                            &modifiers,
+                            body,
+                            condition.as_deref(),
+                            block,
+                            &vars,
+                        )?
+                    } else {
+                        let peeled = control::peel(effects)?;
+                        let lower = |sentences: &[ast::Sentence]| {
+                            trigger(
+                                &card,
+                                event,
+                                &modifiers,
+                                TriggerBody::Effects(sentences),
+                                condition.as_deref(),
+                                block,
+                                &vars,
+                            )
+                        };
+                        let mut ability = lower(&peeled.sentences)?;
+                        control::apply(
+                            &peeled,
+                            &site,
+                            &mut ability.program.instructions,
+                            0,
+                            |prefix| Ok(lower(prefix)?.program.instructions),
+                        )?;
+                        control::admitted(
+                            &peeled,
+                            &ability.program.instructions,
+                            &control_env(
+                                Context::Triggered,
+                                ability.functioning_zone,
+                                &ability.program.targets,
+                                Some(&ability.condition),
+                            ),
+                        )?;
+                        ability
+                    };
+                    let mut ability = ability;
+                    if exile_pair.is_some_and(|(enter, _)| enter == block) {
+                        linked_exile::mark_exile(&mut ability)?;
+                    }
+                    limit_trigger(&mut ability, once_each_turn, modifiers.grouped)?;
+                    labels.triggered.push(label);
+                    definition.triggered.push(ability);
+                }
+                _ => {
+                    return Err(unsupported(
+                        "compose.kind",
+                        "ability kind outside the block tables",
+                    ));
+                }
+            }
+            // Every block that lowered, keyword blocks included, must also
+            // print exactly the choices, limits and conditions its AST
+            // carries, sentence by sentence (`printed`). Checked once lowering
+            // succeeded, so a block a table cannot lower keeps that blocker.
+            printed::choices_printed(
+                &result.lines[block].text,
+                &typed_blocks[block],
+                &segments,
+                &result.lines[block].node_starts,
+            )?;
+            // CR 601.2c: the block's announced targets are the resolution's
+            // block-relative slots.
+            {
+                let (program, first) = if definition.activated.len() > activated {
+                    (definition.activated.last().map(|a| &a.program), 0)
+                } else if definition.triggered.len() > triggered {
+                    (definition.triggered.last().map(|t| &t.program), 0)
+                } else if spell_kind {
+                    (definition.spell.as_ref(), spell_targets)
+                } else {
+                    (None, 0)
+                };
+                let first = u32::try_from(first).map_err(|_| invalid("targets", "slot range"))?;
+                let targets: Vec<TargetSpec> = program
+                    .map(|p| {
+                        p.targets
+                            .iter()
+                            .filter(|t| t.slot >= first)
+                            .map(|t| TargetSpec {
+                                slot: t.slot - first,
+                                ..t.clone()
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let reflexive = program
+                    .and_then(|p| p.instructions.last())
+                    .and_then(|i| match i {
+                        Instruction::Kernel { node, source_block } if *source_block == label => {
+                            node.resolution_followup().and_then(|(trigger, program)| {
+                                matches!(trigger, kir::Node::Reflexive { .. })
+                                    .then_some(program.targets.as_slice())
+                            })
+                        }
+                        _ => None,
+                    });
+                resolution.target_slots_with_reflexive(
+                    block,
+                    &typed_blocks[block],
+                    &targets,
+                    reflexive,
+                )?;
+            }
+            Ok(())
+        })();
+        if let Err(failure) = lowered {
+            match deferred.as_deref_mut() {
+                Some(found) => found.blocks.push((block_offset + block, failure)),
+                None => return Err(failure),
+            }
+        }
+    }
+    if deferred.as_ref().is_some_and(|found| {
+        found
+            .blocks
+            .last()
+            .is_some_and(|(index, _)| *index >= block_offset)
+    }) {
+        return Err(unsupported("compose", BLOCKS_FAILED));
+    }
+    if has_mode_cost && definition.modal_spell.is_none() {
+        return Err(unsupported(
+            "keyword",
+            "keyword:mode-cost:missing-modal-spell",
+        ));
+    }
+    if definition
+        .alternative_cost
+        .as_ref()
+        .is_some_and(|cost| cost.identity == mtg_contracts::OVERLOAD_COST)
+    {
+        definition.alternative_spell =
+            Some(alternate_spell::replace_target_with_each(&definition)?);
+    }
+    // Checked once every block lowered, so a block that fails keeps its own
+    // first blocker.
+    let lines: Vec<String> = result.lines.iter().map(|l| l.text.clone()).collect();
+    keywords::triggered_instances_printed(&lines, &typed_blocks)?;
+    assemble::stars_defined(&definition.static_abilities, &stars)?;
+    Ok(assemble::finish(definition, labels))
+}
+
+/// The "when that mana is spent" rider of a printed mana ability.
+fn spend_trigger_rider(
+    sentences: &[ast::Sentence],
+) -> Option<&ast::ManaSpendingRiderDelayedTrigger> {
+    sentences
+        .iter()
+        .flat_map(|s| &s.steps)
+        .filter_map(|step| match step {
+            ast::Effect::AddMana(added) => added.riders.as_deref(),
+            _ => None,
+        })
+        .flatten()
+        .find_map(|rider| match rider {
+            ast::ManaSpendingRider::DelayedTrigger(trigger) => Some(&**trigger),
+            _ => None,
+        })
+}

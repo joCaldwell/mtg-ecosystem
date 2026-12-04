@@ -14,6 +14,8 @@
   --game-muted: #b0b0b0;
   --game-disabled: #808080;
   --game-accent: #6aa3ff;
+  --game-good: #4ade80;
+  --game-bad: #f87171;
   --game-selection: rgb(106 163 255 / .08);
   --game-selection-line: rgb(106 163 255 / .4);
   --game-ink: #000;
@@ -35,6 +37,14 @@
   --game-text-title: 1.0625rem;
   --game-header-height: 3rem;
   --game-fast: 120ms;
+  /* Seat colours: each player's seat and the creatures attacking it; 0 is
+     the viewer. */
+  --game-seat-0: #8fb8ff;
+  --game-seat-1: #f5b642;
+  --game-seat-2: #b48cff;
+  --game-seat-3: #3fd1bc;
+  --game-seat-4: #f47fbf;
+  --game-seat-5: #a6d84a;
 }
 
 .surface { font: var(--game-text-body)/1.45 var(--game-sans); color: var(--game-text); color-scheme: dark; font-synthesis: none; text-rendering: optimizeLegibility; min-width: 0; }

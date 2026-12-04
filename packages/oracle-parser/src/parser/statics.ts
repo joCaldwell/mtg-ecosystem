@@ -2,9 +2,10 @@
 
 import { parseTargetChoiceRequirement } from "./target-requirements.ts";
 import { parsePregameDeckReveal } from "./pregame-deck.ts";
-import type { Amount, Color, Condition, ObjectRef, StaticEffect, StaticModifier } from "../ast.ts";
+import type { Amount, Color, Condition, ObjectFilter, ObjectRef, StaticEffect, StaticModifier } from "../ast.ts";
 import { Cursor } from "./cursor.ts";
 import type { Token } from "../lexer.ts";
+import { canonicalSubtypeName } from "../vocab.ts";
 import { bindStaticOtherExclusions } from "./other-exclusion.ts";
 import { parseAbilityRemoval, parseBasePt, parseCantAction, parseGainedAbilities, parsePtModifier, parseSentences } from "./effects.ts";
 import { parseStaticPrevention } from "./prevention.ts";
@@ -49,7 +50,7 @@ import { parsePartySize } from "./quantities.ts";
 import { parseCommanderCastUnit } from "./history-amounts.ts";
 import { withConditionDifference } from "./condition-differences.ts";
 import {
-  isTargetedPlayerRef, parseAmount, parseCondition, parseDuration,
+  isTargetedPlayerRef, parseAmount, parseComparison, parseCondition, parseDuration,
   isPluralPlayerRef, parseCounterSpec, parseEqualTo, parsePooledEachFilter, parseObjectRef, parsePlayerRef,
 } from "./refs.ts";
 import { parseStaticSubjectList } from "./subject-lists.ts";
@@ -97,7 +98,9 @@ function parseStaticModifiers(c: Cursor, what: ObjectRef, allowFreshChoice = fal
 } | null {
   return c.attempt((c) => {
     const modifiers: StaticModifier[] = [];
+    const claims: { modifier: StaticModifier; start: number; end: number; beforeCondition: number }[] = [];
     for (;;) {
+      let start = c.pos;
       let modifier: StaticModifier;
       const characteristics = parseCharacteristicModifiers(c, what, parseGainedAbilities);
       const combat = c.attempt(c => {
@@ -155,12 +158,22 @@ function parseStaticModifiers(c: Cursor, what: ObjectRef, allowFreshChoice = fal
           if (!removal) return null;
           modifier = { modifier: "lose-abilities", removal };
         } else {
-          const pt = verb === "have" || verb === "has" ? parseStaticBasePt(c) ?? parseBasePt(c) : null;
+          const pt = verb === "have" || verb === "has" ? parseStaticBasePt(c) ?? parseBasePt(c) ?? c.attempt(c => {
+            // CR 613.4b: a single base stat setting leaves the other stat alone.
+            if (c.word("base") === null) return null;
+            const stat = c.word("power", "toughness");
+            if (!stat) return null;
+            const value = c.number();
+            if (value === null) return null;
+            const amount = c.mark({ amount: "fixed", value }, c.pos - 1);
+            return stat === "power" ? { power: amount } : { toughness: amount };
+          }) : null;
           if (pt) {
             modifier = { modifier: "base-pt", ...pt,
-              ...(pt.power.amount !== "fixed" || pt.toughness.amount !== "fixed" ? { valueScope: "each-affected-object" as const } : {}) };
+              ...(pt.power && pt.power.amount !== "fixed" || pt.toughness && pt.toughness.amount !== "fixed" ? { valueScope: "each-affected-object" as const } : {}) };
             // "has base power and toughness 5/5 and vigilance": the one verb
             // also grants the listed abilities (CR 613.1f, 613.4b).
+            const statsEnd = c.pos;
             const alsoGranted = c.attempt(c => {
               const comma = c.punct(",");
               if (c.word("and") === null && !comma) return null;
@@ -168,7 +181,8 @@ function parseStaticModifiers(c: Cursor, what: ObjectRef, allowFreshChoice = fal
               return abilities && (allowFreshChoice || !hasFreshProtectionChoice(abilities)) ? abilities : null;
             });
             if (alsoGranted) {
-              modifiers.push(modifier);
+              modifiers.push(c.mark(modifier, start, statsEnd));
+              start = statsEnd;
               modifier = { modifier: "abilities", abilities: alsoGranted };
             }
           } else {
@@ -178,6 +192,7 @@ function parseStaticModifiers(c: Cursor, what: ObjectRef, allowFreshChoice = fal
           }
         }
       }
+      let beforeCondition = c.pos;
       for (;;) {
         if (!modifier.forEach && !modifier.multiplier && c.words("for", "each")) {
           const multiplier = modifier.modifier === "pt" ? parseStaticMultiplier(c) : null;
@@ -188,10 +203,16 @@ function parseStaticModifiers(c: Cursor, what: ObjectRef, allowFreshChoice = fal
           }
           const forEach = parsePooledEachFilter(c);
           if (!forEach || hasCombatHistory(forEach)) return null;
+          // "Each creature gets +1/+1 for each other creature that shares a
+          // creature type with it": "it" is each affected object in turn, so
+          // the count is taken per affected object (CR 611.3a).
+          if ((what.ref === "each" || what.ref === "all") && rebindItToAffected(forEach))
+            modifier.valueScope = "each-affected-object";
           modifier.forEach = forEach;
           continue;
         }
         if (!modifier.condition) {
+          beforeCondition = c.pos;
           if (c.word("if") !== null) {
             const condition = parseCondition(c);
             if (!condition) return null;
@@ -209,10 +230,47 @@ function parseStaticModifiers(c: Cursor, what: ObjectRef, allowFreshChoice = fal
               modifier.conditionScope = "each-affected-object";
             continue;
           }
+          // "~ has hexproof unless it's attacking": the modification applies
+          // exactly as long as the condition is false (CR 611.3a). A payment
+          // is not a continuously checked state, so it is not accepted here.
+          const unless = c.attempt((c): Condition | null => {
+            if (c.word("unless") === null) return null;
+            const condition = parseCondition(c, { purpose: "unless" });
+            // Only a continuously checkable game state, never a payment,
+            // an action outcome, a roll or any event history.
+            if (!condition || !isStatePredicate(condition) || !isAllowlistedUnlessState(condition)) return null;
+            // "it" must provably name the one subject: "this creature …
+            // unless it's attacking". After a group subject ("Creatures you
+            // control …", "Each creature …") it could be each member or the
+            // source, so it is rejected.
+            if (JSON.stringify(condition).includes('"ref":"it"') && what.ref !== "self" && what.ref !== "this") return null;
+            return condition;
+          });
+          if (unless) {
+            modifier.condition = { condition: "not", of: unless };
+            continue;
+          }
         }
         break;
       }
       modifiers.push(modifier);
+      claims.push({ modifier, start, end: c.pos, beforeCondition });
+      // "+1/+1 for each creature you control and +1/+1 for each Aura you
+      // control": the shared verb gives cumulative scaled modifiers (CR 613.4c).
+      for (let scaled = modifier; scaled.modifier === "pt" && scaled.forEach && !scaled.condition;) {
+        const and = c.pos;
+        const more = c.attempt((c): StaticModifier | null => {
+          if (c.word("and") === null) return null;
+          const pt = parsePtModifier(c);
+          if (!pt || !c.words("for", "each")) return null;
+          const forEach = parsePooledEachFilter(c);
+          return forEach && !hasCombatHistory(forEach) ? { modifier: "pt", power: pt.power, toughness: pt.toughness, forEach } : null;
+        });
+        if (!more) break;
+        modifiers.push(more);
+        claims.push({ modifier: more, start: and + 1, end: c.pos, beforeCondition: c.pos });
+        scaled = more;
+      }
       const next = c.attempt((c) => {
         const comma = c.punct(",");
         const and = c.word("and") !== null;
@@ -232,10 +290,48 @@ function parseStaticModifiers(c: Cursor, what: ObjectRef, allowFreshChoice = fal
       const conditionScope = last.conditionScope;
       delete last.condition;
       delete last.conditionScope;
+      for (const claim of claims)
+        c.mark(claim.modifier, claim.start, claim.modifier === last ? claim.beforeCondition : claim.end);
       return { modifiers, condition, ...(conditionScope ? { conditionScope } : {}) };
     }
+    for (const claim of claims) c.mark(claim.modifier, claim.start, claim.end);
     return { modifiers };
   });
+}
+
+/** "As ~ enters, <instructions>. ~ enters with <counters>": the final
+ * sentence states counters for the same entry; it may count what the
+ * instructions did ("removed this way", "revealed this way"). */
+function parseAsEntersWithCounters(c: Cursor, what: ObjectRef): StaticEffect | null {
+  return c.attempt((c): StaticEffect | null => {
+    const start = c.pos;
+    let last = -1;
+    for (let i = c.tokens.length - 2; i > start; i--) {
+      if (c.tokens[i].kind === "punct" && (c.tokens[i] as { value: string }).value === ".") { last = i; break; }
+    }
+    if (last < 0) return null;
+    const body = new Cursor(c.tokens.slice(start, last + 1));
+    const effects = parseSentences(body, { modalOptions: [] });
+    if (!effects || !body.done()) return null;
+    const tail = new Cursor(c.tokens.slice(last + 1));
+    const entersWith = parseStatic(tail);
+    if (entersWith?.static !== "enters-with-counters" || !tail.done() || entersWith.condition
+      || JSON.stringify(entersWith.what) !== JSON.stringify(what)) return null;
+    c.pos = c.tokens.length;
+    return { static: "as-enters", what, effects, entersWith };
+  });
+}
+
+/** Rebinds "it" in a per-object count of an "each"/"all" static to the
+ * affected object (CR 611.3a), in place so printed spans stay attached.
+ * Quoted abilities keep their own "it". Returns whether any ref changed. */
+function rebindItToAffected(node: unknown): boolean {
+  if (Array.isArray(node)) return node.map(rebindItToAffected).some(Boolean);
+  if (!node || typeof node !== "object") return false;
+  const record = node as Record<string, unknown>;
+  if (record.ref === "it" && Object.keys(record).length === 1) { record.ref = "affected-object"; return true; }
+  return Object.entries(record).filter(([key]) => key !== "abilities" && key !== "ability")
+    .map(([, value]) => rebindItToAffected(value)).some(Boolean);
 }
 
 export function parseStatic(c: Cursor): StaticEffect | null {
@@ -378,6 +474,14 @@ function parseStaticUnbound(c: Cursor): StaticEffect | null {
     if (castReplacement) return castReplacement;
     const untapSuppression = parseStaticUntapSuppression(c);
     if (untapSuppression) return untapSuppression;
+    const damageRetention = c.attempt((c): StaticEffect | null => {
+      if (!c.words("damage", "isn't", "removed", "from")) return null;
+      const what = parseObjectRef(c);
+      if (!what || what.ref !== "self" && what.ref !== "this" || !c.words("during", "cleanup", "steps")) return null;
+      c.punct(".");
+      return c.done() ? { static: "retain-damage-during-cleanup", what } : null;
+    });
+    if (damageRetention) return damageRetention;
     const skip = parseStaticSkip(c, { player: parsePlayerRef, condition: parseCondition });
     if (skip) return skip;
     const alternative = parseStaticInsteadAlternative(c, c => parseStaticBase(c) ?? parseStaticGroup(c), (c, what) => parseStaticModifiers(c, what));
@@ -429,7 +533,11 @@ function parseStaticGroup(c: Cursor): StaticEffect | null {
       // tap/choose actions (CR 614.1c-d, 614.12, 616.1).
       const entry = isPeriod && (left.static === "enters-tapped" || left.static === "enters-with-counters") &&
         (subject.ref === "this" || subject.ref === "self");
-      if (!entry && !isUngovernedStaticClause(left)) continue;
+      // A sentence boundary closes a condition's scope: "Equipped creature
+      // gets +1/+1. As long as it's red, it has trample." (Tenza, Godo's
+      // Maul). Only a conjunction leaves a trailing condition ambiguous.
+      const clause = (effect: StaticEffect): boolean => isUngovernedStaticClause(effect) || (isPeriod && isSentenceStaticClause(effect));
+      if (!entry && !clause(left)) continue;
       let tail = tokens.slice(index + 1);
       if (entry && tail[0]?.kind === "word" && tail[0].value === "as" && tail[1]?.kind === "word" && tail[1].value === "it")
         tail = [tail[0], ...subjectTokens, ...tail.slice(2)];
@@ -437,12 +545,29 @@ function parseStaticGroup(c: Cursor): StaticEffect | null {
       if (!remaining) continue;
       const rightCursor = new Cursor(remaining);
       const right = parseStaticUnbound(rightCursor);
-      if (!right || !rightCursor.done() || (entry ? right.static !== "as-enters" : !isUngovernedStaticClause(right))) continue;
+      if (!right || !rightCursor.done() || (entry ? right.static !== "as-enters" : !clause(right))) continue;
+      // A conditional sentence accepted only at the sentence boundary may
+      // name no second singular object: "As long as this Equipment is
+      // tapped, it doesn't untap …" leaves "it" ambiguous.
+      if (!entry && !isUngovernedStaticClause(right) && namesAnotherObject(tail)) continue;
       if (entry && right.static === "as-enters" && JSON.stringify(right.what) !== JSON.stringify(subject)) continue;
       // "..., where X is ..." can bind the preceding instruction as well.
       // Do not assign a final binding solely to the right clause when a left
       // clause also depends on that same free variable.
       if (containsField(right, "variable", "x") && containsField(left, "amount", "x")) continue;
+      // A quoted continuation needs its own enclosure. Keep the inherited
+      // subject at the earlier clause so its tokens cannot overlap the grant.
+      const printedSubject = "what" in left && left.what;
+      if (c.printed && remaining[0] === subjectTokens[0] && printedSubject &&
+        typeof printedSubject === "object" && containsField(right, "gained", "quoted")) {
+        const inherit = (clause: StaticEffect): void => {
+          if (clause.static === "group") clause.effects.forEach(inherit);
+          else if ("what" in clause && clause.what && typeof clause.what === "object" &&
+            JSON.stringify(clause.what) === JSON.stringify(printedSubject))
+            c.realias(clause.what, printedSubject);
+        };
+        inherit(right);
+      }
       c.pos = c.tokens.length;
       return { static: "group", effects: [left, ...(right.static === "group" ? right.effects : [right])] };
     }
@@ -478,6 +603,26 @@ function isUngovernedStaticClause(effect: StaticEffect): boolean {
   return !hasOuterCondition(effect);
 }
 
+/** Unquoted words that introduce or name a singular object other than the
+ * continued subject. */
+function namesAnotherObject(tokens: Token[]): boolean {
+  let quoted = false;
+  return tokens.some(token => {
+    if (token.kind === "punct" && token.value === '"') { quoted = !quoted; return false; }
+    if (quoted) return false;
+    if (token.kind === "selfref") return true;
+    return token.kind === "word" && ["this", "that", "target", "another", "enchanted", "equipped"].includes(token.value);
+  });
+}
+
+/** A complete static sentence whose own condition, leading or trailing,
+ * cannot reach a neighbouring sentence. */
+function isSentenceStaticClause(effect: StaticEffect): boolean {
+  if (effect.static === "group") return effect.effects.every(isSentenceStaticClause);
+  if (effect.static === "conditional") return !effect.otherwise && isSentenceStaticClause(effect.effect);
+  return ["modify", "cant", "combat-rule", "untap-step-suppression", "player-abilities", "prohibit", "cast-limit"].includes(effect.static);
+}
+
 function hasOuterCondition(value: unknown): boolean {
   if (!value || typeof value !== "object") return false;
   if (Array.isArray(value)) return value.some(hasOuterCondition);
@@ -488,6 +633,28 @@ function hasOuterCondition(value: unknown): boolean {
 }
 
 function staticContinuationTokens(tokens: Token[], subject: ObjectRef, subjectTokens: Token[], conjunction: boolean): Token[] | null {
+  const word = (token: Token | undefined, value: string) => token?.kind === "word" && !token.possessive && token.value === value;
+  // "As long as it's legendary, it gets an additional +2/+2.": both
+  // pronouns of a following conditional sentence name the preceding subject.
+  // That one sentence is restated with its condition trailing ("Equipped
+  // creature gets an additional +2/+2 as long as equipped creature is
+  // legendary"), which has the same meaning and keeps the condition inside
+  // its own sentence; any later sentence follows unchanged.
+  if (!conjunction && word(tokens[0], "as") && word(tokens[1], "long") && word(tokens[2], "as")) {
+    const isPunct = (token: Token | undefined, value: string) => token?.kind === "punct" && token.value === value;
+    const comma = tokens.findIndex(token => isPunct(token, ",") || isPunct(token, '"') || isPunct(token, "."));
+    if (comma < 0 || !isPunct(tokens[comma], ",")) return null;
+    let end = tokens.findIndex((token, index) => index > comma && (isPunct(token, ".") || isPunct(token, '"')));
+    if (end < 0) end = tokens.length;
+    else if (!isPunct(tokens[end], ".")) return null;
+    const condition = pronounSubject(tokens.slice(3, comma), subject, subjectTokens) ?? tokens.slice(3, comma);
+    const body = pronounSubject(tokens.slice(comma + 1, end), subject, subjectTokens);
+    if (!body) return null;
+    // "they also have vigilance": "also" only marks the added modification.
+    const also = word(body[subjectTokens.length], "also") ? 1 : 0;
+    return [...body.slice(0, subjectTokens.length), ...body.slice(subjectTokens.length + also),
+      ...tokens.slice(0, 3), ...condition, ...tokens.slice(end)];
+  }
   const first = tokens[0];
   if (!first) return null;
   if (first.kind !== "word" || first.possessive) return tokens;
@@ -509,8 +676,186 @@ function staticContinuationTokens(tokens: Token[], subject: ObjectRef, subjectTo
   return tokens;
 }
 
+/** Current-state predicates a static ability can check continuously (CR
+ * 611.3a). Anything scoped to an event, a roll, a choice or a history is a
+ * resolution outcome, not a state. */
+const STATE_CONDITIONS = new Set(["control", "count", "control-count", "status", "compare", "is-filter", "has-keyword",
+  "cards-in-hand", "not", "any-of", "all-of", "designation", "most-common-color", "life-total", "completed-dungeon",
+  "player-counters", "your-turn", "not-your-turn", "day-night", "full-party", "paired", "opponent-count", "current-phase"]);
+/** Quantities of the current game state, never of an event, payment, choice
+ * or history (e.g. "the amount of mana spent to cast it"). */
+const STATE_AMOUNTS = new Set(["fixed", "count", "attribute", "attribute-extremum", "attribute-sum", "counter-count", "devotion",
+  "distinct-count", "life-total", "life-total-extremum", "opponent-count", "party-size", "player-count", "speed",
+  "starting-life-total", "plus", "minus", "half", "twice", "product", "per-player-extremum", "commander-color-identity-count"]);
+
+function isStatePredicate(condition: Condition): boolean {
+  let state = true;
+  const visit = (value: unknown): void => {
+    if (!state || !value || typeof value !== "object") return;
+    if (Array.isArray(value)) { value.forEach(visit); return; }
+    const node = value as Record<string, unknown>;
+    if (typeof node.condition === "string" && !STATE_CONDITIONS.has(node.condition)) state = false;
+    if (typeof node.amount === "string" && !STATE_AMOUNTS.has(node.amount)) state = false;
+    if ("scope" in node || "roll" in node || "window" in node || "during" in node) state = false;
+    Object.values(node).forEach(visit);
+  };
+  visit(condition);
+  return state;
+}
+
+/** The exact states a static "unless" accepts: the object's own combat or
+ * tap status ("unless it's attacking [or blocking]", Tadeas, Juniper
+ * Ascendant) and the turn or phase ("unless it's your main phase"). */
+function isAllowlistedUnlessState(condition: Condition): boolean {
+  if (condition.condition === "any-of") return condition.conditions.every(isAllowlistedUnlessState);
+  if (condition.condition === "status") {
+    const ref = (condition.what as { ref?: unknown }).ref;
+    return Object.keys(condition).length === 3 && (ref === "it" || ref === "self" || ref === "this") &&
+      ["attacking", "blocking", "tapped", "untapped"].includes(condition.status as string);
+  }
+  return condition.condition === "current-phase" || condition.condition === "your-turn" || condition.condition === "not-your-turn";
+}
+
+/** Replace a leading "it"/"they" (or "it's"/"they're") with the preceding
+ * subject, when its number agrees; null when there is no such pronoun. */
+function pronounSubject(tokens: Token[], subject: ObjectRef, subjectTokens: Token[]): Token[] | null {
+  const first = tokens[0];
+  if (first?.kind !== "word" || first.possessive) return null;
+  const contraction = first.value === "it's" ? "is" : first.value === "they're" ? "are" : null;
+  const singular = first.value === "it" || first.value === "it's";
+  if (!singular && first.value !== "they" && first.value !== "they're") return null;
+  if (subject.ref !== "self" && subject.ref !== "this" && subject.ref !== "enchanted" && subject.ref !== "equipped" &&
+    !(subject.ref === "each" && subjectTokens[0]?.kind === "word" && subjectTokens[0].value !== "each")) return null;
+  if (singular !== (subject.ref !== "each")) return null;
+  const verb: Token[] = contraction ? [{ kind: "word", value: contraction, raw: contraction, possessive: false }] : [];
+  return [...subjectTokens, ...verb, ...tokens.slice(1)];
+}
+
+/** CR 305.6, 611.3a, 702.14a–e: one ability per distinct basic land
+ * subtype in the current source set, including subtypes on nonbasic lands. */
+function parseLandwalkForBasicLandTypes(c: Cursor): StaticEffect | null {
+  return c.attempt(c => {
+    if (!c.words("for", "each", "basic", "land", "type", "among")) return null;
+    const among = parseObjectRef(c);
+    if (among?.ref !== "each" || among.filter.types?.length !== 1 || among.filter.types[0] !== "land" || !c.punct(",")) return null;
+    const what = parseStaticSubject(c);
+    if (!what || (what.ref !== "self" && what.ref !== "this") || !c.words("has", "landwalk", "of", "that", "type")) return null;
+    c.punct(".");
+    return c.done() ? { static: "landwalk-for-basic-land-types", what, among } : null;
+  });
+}
+
+/** CR 702.142a–b: the usual attack prerequisite still applies. Only the
+ * normal per-ability activation count changes, on the source's own turns. */
+function parseBoastLimit(c: Cursor): StaticEffect | null {
+  return c.attempt(c => {
+    const what = parseStaticSubject(c);
+    if (what?.ref !== "each" || what.filter.types?.length !== 1 || what.filter.types[0] !== "creature" ||
+        !c.words("can", "boast", "twice", "during", "each", "of", "your", "turns", "rather", "than", "once")) return null;
+    c.punct(".");
+    return c.done() ? { static: "keyword-activation-limit", what, keyword: "boast", maximum: 2, normally: 1, during: "your-turn" } : null;
+  });
+}
+
+/** The single characteristic predicate applies to a union of subject
+ * domains (CR 109.2, 110.1, 112.1, 611.3a, 613.1). A single object may
+ * qualify via multiple arms, but receives only one copy of the effect. */
+function parseCharacteristicSubjectUnion(c: Cursor): StaticEffect | null {
+  return c.attempt(c => {
+    const generalColorSubject = c.attempt((c): ObjectRef | null => {
+      if (!c.words("all", "cards", "that", "aren't", "on", "the", "battlefield") || !c.punct(",") ||
+          c.word("spells") === null || !c.punct(",") || !c.words("and", "permanents") || !c.isWord("are")) return null;
+      return { ref: "all", filter: { anyOf: [
+        { cls: "card", outsideZone: { zone: "battlefield" } }, { cls: "spell" }, { cls: "permanent" },
+      ] } };
+    });
+    const what = generalColorSubject ?? c.attempt((c): ObjectRef | null => {
+      if (!c.words("each", "non-equipment", "artifact", "and", "non-aura", "enchantment", "you", "control", "with", "mana", "value"))
+        return null;
+      const comparison = parseComparison(c);
+      if (!comparison || !c.isWord("is")) return null;
+      return { ref: "each", filter: { anyOf: [
+        { types: ["artifact"], nonSubtypes: ["Equipment"] },
+        { types: ["enchantment"], nonSubtypes: ["Aura"] },
+      ], control: "you", properties: [{ property: "mana-value", comparison }] } };
+    });
+    if (!what) return null;
+    const group = parseStaticModifiers(c, what);
+    if (!group || group.condition || group.conditionScope) return null;
+    c.punct(".");
+    return c.done() ? { static: "modify", what, modifiers: group.modifiers } : null;
+  });
+}
+
+/** "You may look at cards exiled with this creature[, and you may play lands
+ * and cast spells from among those cards]." A static ability's permission is
+ * continuous, so the printed text needs no "any time" (CR 406.3, 611.3a).
+ * The cards are this object's linked exiled cards (CR 607.2a); "those
+ * cards" in the coordinated play permission are exactly those cards. */
+function parseLinkedExileLook(c: Cursor): StaticEffect | null {
+  return c.attempt((c): StaticEffect | null => {
+    if (!c.words("you", "may", "look", "at")) return null;
+    c.word("the");
+    const what = parseObjectRef(c);
+    if (what?.ref !== "related" || what.number !== "plural" || what.relation.relation !== "linked-exile" ||
+      (what.relation.source.ref !== "self" && what.relation.source.ref !== "this") ||
+      JSON.stringify(what.filter) !== '{"cls":"card"}' || Object.keys(what.relation).length !== 2) return null;
+    const look: StaticEffect = { static: "look-permission", permission: { who: { player: "you" }, what: [what], timing: "any-time" } };
+    const play = c.attempt((c): StaticEffect | null => {
+      if (!c.punct(",") || c.word("and") === null) return null;
+      const play = parsePlayPermissionStatic(c);
+      if (!play) return null;
+      const permissions = play.static === "group" ? play.effects : [play];
+      for (const permission of permissions) {
+        if (permission.static !== "play-permission" || permission.permission.who.player !== "you") return null;
+        const from = permission.permission.fromAmong;
+        if (from?.ref !== "that" || !from.plural || JSON.stringify(from.filter) !== '{"cls":"card"}') return null;
+        permission.permission.fromAmong = what;
+      }
+      return play;
+    });
+    c.punct(".");
+    if (!c.done()) return null;
+    return play ? { static: "group", effects: [look, play] } : look;
+  });
+}
+
+/** CR 607.2a, 613.1d, 613.4b: take only the stated characteristics
+ * from the most recently exiled matching card. The final sentence retains
+ * a subtype of the affected permanent in the same continuous effect. */
+function parseLinkedCreatureCharacteristics(c: Cursor): StaticEffect | null {
+  return c.attempt(c => {
+    const what = parseObjectRef(c);
+    if (!what || !(what.ref === "self" || (what.ref === "this" && what.noun === "creature"))
+        || !c.words("has", "the")) return null;
+    const attributes = c.attempt(c => {
+      return c.words("power") && c.punct(",") && c.words("toughness") && c.punct(",") &&
+        c.words("and", "creature", "types") ? { power: true, toughness: true, creatureTypes: true } as const : null;
+    });
+    if (!attributes || c.word("of") === null) return null;
+    const from = c.attempt(c => {
+      if (!c.words("the", "last")) return null;
+      const start = c.pos;
+      if (!c.words("creature", "card")) return null;
+      const filter = c.mark<ObjectFilter>({ cls: "card", types: ["creature"] }, start);
+      if (!c.words("exiled", "with")) return null;
+      const linkedTo = parseObjectRef(c);
+      return linkedTo?.ref === "it" ? { order: "last" as const, filter, linkedTo } : null;
+    });
+    if (!from || !c.punct(".") || !c.words("it's", "still") || c.word("a", "an") === null) return null;
+    const subtype = c.peek();
+    const retainSubtype = subtype?.kind === "word" && !subtype.possessive ? canonicalSubtypeName(subtype.raw) : null;
+    if (!retainSubtype) return null;
+    c.pos++;
+    if (!c.punct(".") || !c.done()) return null;
+    return { static: "linked-creature-characteristics", what, attributes, from, retainSubtype };
+  });
+}
+
 function parseStaticBase(c: Cursor): StaticEffect | null {
   return c.attempt((c): StaticEffect | null => {
+    const linked = parseLinkedExileLook(c) ?? parseLinkedCreatureCharacteristics(c);
+    if (linked) return linked;
     const entryCopy = parseEntryCopy(c, parseGainedAbilities);
     if (entryCopy) return entryCopy;
     const persistent = parsePersistentRule(c) ?? parsePregameRule(c, body => parseSentences(body, { modalOptions: [] }));
@@ -591,8 +936,11 @@ function parseStaticBase(c: Cursor): StaticEffect | null {
       if (!what || c.word("enters", "enter") === null) return null;
       c.words("the", "battlefield");
       if (!c.punct(",")) return null;
+      const bodyAt = c.pos;
       const effects = parseSentences(c, { modalOptions: [] });
-      return effects && c.done() ? { static: "as-enters", what, effects } : null;
+      if (effects && c.done()) return { static: "as-enters", what, effects };
+      c.pos = bodyAt;
+      return parseAsEntersWithCounters(c, what);
     });
     if (asEnters) return asEnters;
 
@@ -725,17 +1073,6 @@ function parseStaticBase(c: Cursor): StaticEffect | null {
     });
     if (cant) return cant;
 
-    // "<subject> attacks each combat if able."
-    const mustAttack = c.attempt((c): StaticEffect | null => {
-      const what = parseStaticSubject(c);
-      if (!what) return null;
-      if (!c.words("attacks", "each", "combat", "if", "able")) return null;
-      c.punct(".");
-      if (!c.done() && !c.isWord("otherwise")) return null;
-      return { static: "must-attack", what };
-    });
-    if (mustAttack) return mustAttack;
-
     // Anthem: "<subject> get(s)/have/gain(s) <modifiers> (as long as …)?"
     // A targeted subject or a one-shot duration ("until end of turn") means this
     // is resolution text, not a continuous ability — reject and let the spell
@@ -752,8 +1089,9 @@ function parseStaticBase(c: Cursor): StaticEffect | null {
       });
       const protectionModifiers = parseProtectionAttachmentException(c, what, group.modifiers);
       // "…has flashback. The flashback cost is equal to its mana cost."
+      const costAt = c.pos;
       const costDefinition = c.attempt(c => c.punct(".") ? parseKeywordCostDefinition(c) : null);
-      if (costDefinition && !attachKeywordCostDefinition(group.modifiers, costDefinition)) return c.fail("one preceding grant of that cost keyword");
+      if (costDefinition && !attachKeywordCostDefinition(c, costAt, group.modifiers, costDefinition)) return c.fail("one preceding grant of that cost keyword");
       c.punct(".");
       const sameIsTrue = !group.condition && !binding && !protectionModifiers ? parseSameIsTrueSubjects(c, what, group.modifiers) : null;
       if (sameIsTrue) {
@@ -768,6 +1106,8 @@ function parseStaticBase(c: Cursor): StaticEffect | null {
         ...(binding ? { bindings: [{ variable: "x" as const, value: binding }] } : {}) });
     });
     if (modify) return modify;
+    const supportedScope = parseLandwalkForBasicLandTypes(c) ?? parseBoastLimit(c) ?? parseCharacteristicSubjectUnion(c);
+    if (supportedScope) return supportedScope;
 
     return c.fail("static ability");
   });
@@ -783,7 +1123,7 @@ function parseAlternativeCost(c: Cursor): StaticEffect | null {
     else if (c.words("once", "each", "turn")) useLimit = { maximum: 1, period: "turn", during: "any" };
     if (useLimit && !c.punct(",")) return null;
     const conditional = c.word("if") !== null;
-    const condition = conditional ? parseCondition(c) : null;
+    let condition = conditional ? parseCondition(c) : null;
     if (conditional && (!condition || !c.punct(","))) return null;
     // "rather than pay this spell's mana cost, you may have an opponent gain
     // 3 life": the same choice with the cost stated last (Invigorate).
@@ -813,6 +1153,19 @@ function parseAlternativeCost(c: Cursor): StaticEffect | null {
     } else if (c.selfrefPossessive() && c.words("mana", "cost")) {
       spells = { ref: "self" };
     } else return null;
+    if (c.word("if") !== null) {
+      if (conditional) return null;
+      condition = parseCondition(c);
+      if (!condition) return null;
+    }
+    const bindings = c.attempt(c => {
+      if (!useLimit || spells.ref !== "filter" || !spells.filter.properties?.some(
+        property => property.property === "mana-value" && property.comparison.value.amount === "x")
+        || costs.some(cost => cost.cost === "mana" && cost.symbols.includes("X"))
+        || !c.punct(",") || !c.words("where", "x", "is")) return null;
+      const value = parseAmount(c);
+      return value?.amount === "counter-count" ? [{ variable: "x" as const, value }] : null;
+    });
     c.punct(".");
     // "Spend only mana produced by Treasures to cast it this way."
     const paymentRestriction = !c.done() && (spells.ref === "this" || spells.ref === "self") ? parsePaymentRestriction(c, "cast-it-this-way") : null;
@@ -820,6 +1173,6 @@ function parseAlternativeCost(c: Cursor): StaticEffect | null {
     // A per-turn limit counts uses among a class of spells, not one spell.
     if (useLimit && (spells.ref === "this" || spells.ref === "self")) return null;
     return { static: "alternative-cost", who: { player: "you" }, spells, costs, ...(condition ? { condition } : {}), ...(useLimit ? { useLimit } : {}),
-      ...(paymentRestriction ? { paymentRestriction } : {}) };
+      ...(paymentRestriction ? { paymentRestriction } : {}), ...(bindings ? { bindings } : {}) };
   });
 }

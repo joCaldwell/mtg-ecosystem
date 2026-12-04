@@ -8,7 +8,7 @@ import { completeResponse, verifyInputs, startHostedFixture, repository, fileHas
 test("acceptance compares complete responses including FinishMana reversal and rejects frozen qualification before native I/O", () => {
   completeResponse({ response: "finish_mana", undo_mana: true }, { response: "finish_mana", undo_mana: true });
   assert.throws(() => completeResponse({ response: "finish_mana", undo_mana: false }, { response: "finish_mana", undo_mana: true }), /complete_response/);
-  assert.throws(() => completeResponse({ response: "activate_ability", object: "fixture", ability: 3 }, { response: "activate_ability", object: "fixture", ability: 2 }), /complete_response/);
+  assert.throws(() => completeResponse({ response: "activate_ability", object: "fixture", ability: { ability: "printed", index: 3 } }, { response: "activate_ability", object: "fixture", ability: { ability: "printed", index: 2 } }), /complete_response/);
   const directory = mkdtempSync(join(tmpdir(), "product-frozen-qualification-"));
   const qualification = join(directory, "pins.json");
   writeFileSync(qualification, JSON.stringify({ native_source: "565a1204d6e4b14443b9f49dda2ecbc6b46ee85a", sdk_source: "565a1204d6e4b14443b9f49dda2ecbc6b46ee85a" }), { mode: 0o600 });
@@ -41,7 +41,7 @@ test("disposable public hosted factory verifies real signed BetterAuth cookies a
 test("coqualified native/SDK inputs verify the compiled closure and reject stale source/build/receipt pins before native I/O", {
   skip: process.env.MULTIVERSE_TEST_BROWSER_QUALIFICATION !== "1",
 }, () => {
-  const qualification = join(repository, "packages/game/sdk-qualification.json");
+  const qualification = join(repository, "packages/game/fixtures/native21-hosted-qualification.json");
   const pins = JSON.parse(readFileSync(qualification, "utf8"));
   const inputs = { qualification, nativeRoot: join(pins.evidence_root, "native"), sdkRoot: join(pins.sdk_evidence_root, "sdk"),
     // This gate hashes an opaque input; it does not ingest cards or start a host.

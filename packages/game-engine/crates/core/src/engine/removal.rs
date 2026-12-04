@@ -3,589 +3,450 @@
 //! 903.9a and 903.10a:
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
-use mtg_contracts::{
-    CreaturePowerFilter, EffectRecipient, PermanentFilter, TargetAmount, TargetAttribute,
-};
 
-// See docs/game-engine-mechanics.md#movement-sacrifice-and-board-wide-effects.
+// See docs/game-engine-architecture.md#runtime-invariants.
 // Historical derivations remain linked from docs/game-engine-evidence.md.
 
 /// Current facts refresh while the exact target remains in its expected public
 /// zone, then survive as its last appearance. A successor never supplies them.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct TargetFacts {
+pub struct TargetFacts {
     controller: PlayerId,
     power: Option<Quantity>,
     mana_value: Quantity,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    toughness: Option<Quantity>,
+    /// CR 122.1, 608.2h: the exact target incarnation's counters.
+    #[serde(default, skip_serializing_if = "tokens::quantity_is_zero")]
+    plus_one_counters: Quantity,
+    #[serde(default, skip_serializing_if = "tokens::quantity_is_zero")]
+    loyalty_counters: Quantity,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    counters: Vec<state::CounterStack>,
+    /// CR 608.2h: the exact object target as last captured, which a
+    /// resolving condition reads once the target has left. A stack target
+    /// has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    object: Option<Box<ObjectBefore>>,
 }
-impl Game {
-    fn target_information_frame(frame: &mut Frame) -> Option<&mut Resolving> {
-        match frame {
-            Frame::RevealAndCast { progress } => Some(&mut progress.frame),
-            Frame::HandCast { frame, .. } => Some(frame.as_mut()),
-            Frame::Cascade { progress }
-            | Frame::LandEntry {
-                origin: EntryOrigin::Cascade { progress },
-                ..
-            } => Some(&mut progress.frame),
-            Frame::LandEntry {
-                origin: EntryOrigin::Search { frame } | EntryOrigin::Copy { frame, .. },
-                ..
-            }
-            | Frame::Resolve { frame }
-            | Frame::ResolutionChoice { frame, .. }
-            | Frame::ForcedSacrifice { frame, .. }
-            | Frame::OptionalDamage { frame } => Some(frame),
-            Frame::GraveyardGroup { tx } => tx.finish.frame_mut(),
-            Frame::GraveyardReplacement { transaction } => Some(&mut transaction.frame),
-            Frame::CounterPlacement { transaction } => Some(&mut transaction.frame),
-            Frame::DamageEffects { transaction } | Frame::DamageAllocation { transaction, .. } => {
-                match transaction.continuation.as_mut() {
-                    DamageContinuation::Instruction { frame } => Some(frame),
-                    DamageContinuation::Combat | DamageContinuation::Mana { .. } => None,
-                }
-            }
-            Frame::Stabilize { resume, .. } | Frame::LegendRule { resume, .. } => {
-                Self::target_information_frame(resume)
-            }
-            Frame::CommanderReturn { continuation, .. } => match continuation.as_mut() {
-                CommanderContinuation::GraveyardShuffle { frame, .. }
-                | CommanderContinuation::HandReturn { frame, .. }
-                | CommanderContinuation::LookTopMana { frame, .. }
-                | CommanderContinuation::LibrarySelect { frame, .. }
-                | CommanderContinuation::BoardReturn { frame, .. }
-                | CommanderContinuation::SpellMove { frame, .. }
-                | CommanderContinuation::ResolutionDraw { frame, .. } => Some(frame),
-                CommanderContinuation::StateBased { resume }
-                | CommanderContinuation::StateBasedBatch { resume, .. } => {
-                    Self::target_information_frame(resume)
-                }
-                CommanderContinuation::CascadeBottom { progress } => Some(&mut progress.frame),
-                CommanderContinuation::Draw { .. } => None,
-            },
-            _ => None,
-        }
+impl TargetFacts {
+    pub(in crate::engine) fn object(&self) -> Option<&ObjectBefore> {
+        self.object.as_deref()
     }
+
+    pub(in crate::engine) fn controller(&self) -> PlayerId {
+        self.controller
+    }
+
+    pub(in crate::engine) fn mana_value(&self) -> &Quantity {
+        &self.mana_value
+    }
+
+    pub(in crate::engine) fn toughness(&self) -> Option<&Quantity> {
+        self.toughness.as_ref()
+    }
+
+    pub(in crate::engine) fn power(&self) -> Option<&Quantity> {
+        self.power.as_ref()
+    }
+
+    pub(in crate::engine) fn counter_balance(
+        &self,
+        kind: Option<&mtg_contracts::kir::CounterKind>,
+    ) -> Quantity {
+        crate::query::counter_balance(
+            kind,
+            &self.plus_one_counters,
+            &self.loyalty_counters,
+            self.counters
+                .iter()
+                .map(|stack| (&stack.kind, &stack.count)),
+        )
+    }
+}
+impl RulesTxn {
+    #[inline]
+    fn tracks_stack_target_facts(domain: &TargetDomain) -> bool {
+        tracks_stack_target_facts(domain)
+    }
+
+    #[inline]
+    fn tracks_target_slot(domain: &TargetDomain) -> bool {
+        tracks_target_slot(domain)
+    }
+
+    #[inline]
+    fn tracks_target_facts(program: &SpellProgram) -> bool {
+        tracks_target_facts(program)
+    }
+
+    #[inline]
+    fn target_information_frame(&mut self) -> Option<&mut Resolving> {
+        target_information_frame(self)
+    }
+
     /// CR608.2h: read current information when an effect applies, retaining the
     /// last expected-zone appearance before a move/departure. Refresh on every
     /// atomic step, including concessions between instructions. This never
     /// repeats the resolution-start target legality check (CR608.2b).
+    #[inline]
     pub(super) fn refresh_removal_target_facts(&mut self) -> Result<(), String> {
-        let (entry, legal) = match Self::target_information_frame(&mut self.state.rules.frame) {
-            Some(frame) if !frame.target_facts.is_empty() => {
-                (frame.spell.clone(), frame.legal_targets.clone())
-            }
-            _ => return Ok(()),
-        };
-        let current = self
-            .program_for(&entry)?
-            .targets
-            .iter()
-            .enumerate()
-            .map(|(slot, spec)| {
-                legal.get(slot) == Some(&true)
-                    && if spec.domain == TargetDomain::StackSpell {
-                        self.bound_stack_target(&entry, slot).is_some_and(|id| {
-                            self.state.rules.stack.iter().any(|entry| entry.id == *id)
-                        })
-                    } else {
-                        self.bound_object_target(&entry, slot).is_some_and(|id| {
-                            self.current(*id)
-                                .is_ok_and(|object| object.present_on_battlefield())
-                        })
-                    }
-            })
-            .collect::<Vec<_>>();
-        let fresh = self.capture_target_facts(&entry, &current)?;
-        let frame = Self::target_information_frame(&mut self.state.rules.frame)
-            .ok_or("missing target information frame")?;
-        for (slot, fact) in fresh.into_iter().enumerate() {
-            if fact.is_some() {
-                *frame
-                    .target_facts
-                    .get_mut(slot)
-                    .ok_or("missing target information slot")? = fact;
-            }
-        }
-        Ok(())
+        refresh_removal_target_facts(self)
     }
-    fn matches_permanent_filter(
+
+    /// CR 109.2, 201.5, 601.2c, 608.2b: a battlefield target's criteria for
+    /// `controller`. "Another" (`IsNot` the source) excludes `source`, the
+    /// targeting object's own identity; `source_power` is its power, current
+    /// or last known (CR 702.134a).
+    #[inline]
+    pub(crate) fn permanent_target_legal(
         &self,
         object: ObjectId,
         controller: PlayerId,
-        f: &PermanentFilter,
-    ) -> bool {
-        self.current(object).is_ok_and(|o| {
-            o.present_on_battlefield()
-                && (!f.opponent || o.controller != controller)
-                && (!f.tapped || o.tapped)
-        }) && self.color_layer(object).is_ok_and(|c| {
-            !matches!(c.kind, CardKind::Instant | CardKind::Sorcery)
-                && (f.types.is_empty() || f.types.iter().any(|k| c.has_type(*k)))
-                && !f.non_types.iter().any(|k| c.has_type(*k))
-                && !c.colors.iter().any(|c| f.non_colors.contains(c))
-        }) && f.power.as_ref().is_none_or(|bound| {
-            self.characteristics(object).is_ok_and(|c| {
-                c.has_type(CardKind::Creature)
-                    && c.power.as_ref().is_some_and(|power| match bound {
-                        CreaturePowerFilter::AtLeast { value } => power >= value,
-                        CreaturePowerFilter::AtMost { value } => power <= value,
-                    })
-            })
-        })
-    }
-    pub(super) fn permanent_target_legal(
-        &self,
-        object: ObjectId,
-        controller: PlayerId,
+        source: Option<ObjectId>,
+        source_power: Option<&Quantity>,
         spec: &TargetSpec,
-    ) -> bool {
-        self.targetable_by(object, controller)
-            && (spec.domain != TargetDomain::ControlledBattlefieldPermanent
-                || self
-                    .current(object)
-                    .is_ok_and(|o| o.controller == controller))
-            && spec
-                .filter
-                .as_ref()
-                .is_some_and(|f| self.matches_permanent_filter(object, controller, f))
+    ) -> Result<bool, String> {
+        permanent_target_legal(self, object, controller, source, source_power, spec)
     }
-    pub(super) fn eligible_stack_targets_for(
+
+    /// CR 115.1, 303.4a/c, 601.2c, 608.2b: whether `object` meets the
+    /// battlefield domain and criteria of `spec` for `controller` ("you"),
+    /// apart from targetability. A target and an Aura's enchant restriction
+    /// read the same criteria.
+    #[inline]
+    pub(crate) fn permanent_spec_matches(
+        &self,
+        object: ObjectId,
+        controller: PlayerId,
+        source: Option<ObjectId>,
+        source_power: Option<&Quantity>,
+        spec: &TargetSpec,
+    ) -> Result<crate::query::Tri, String> {
+        permanent_spec_matches(self, object, controller, source, source_power, spec)
+    }
+
+    #[inline]
+    pub(crate) fn eligible_stack_targets_for(
         &self,
         spec: &TargetSpec,
         controller: PlayerId,
         exclude: Option<StackId>,
     ) -> Vec<StackId> {
-        let controlled_creature = spec.domain == TargetDomain::ControlledCreatureSpell;
-        let domain = if controlled_creature {
-            TargetDomain::StackSpell
-        } else {
-            spec.domain
-        };
-        self.eligible_stack_targets(domain, exclude)
-            .into_iter()
-            .filter(|id| {
-                if !controlled_creature && spec.filter.is_none() {
-                    return true;
-                }
-                self.state
-                    .rules
-                    .stack
-                    .iter()
-                    .find(|e| e.id == *id)
-                    .is_some_and(|entry| {
-                        self.targeting_characteristics(entry).is_ok_and(|c| {
-                            (!controlled_creature
-                                || (entry.controller == controller
-                                    && c.has_type(CardKind::Creature)))
-                                && spec
-                                    .filter
-                                    .as_ref()
-                                    .is_none_or(|f| f.types.iter().any(|k| c.has_type(*k)))
-                        })
-                    })
-            })
-            .collect()
-    }
-    fn needs_target_facts(entry: &StackInstance, target: &TargetSpec, legal: bool) -> bool {
-        legal && (entry.mode_subset.is_none() || target.filter.is_some())
+        eligible_stack_targets_for(self, spec, controller, exclude)
     }
 
+    /// CR 115.1, 601.2c, 605.3b, 608.2b: only complete on-stack
+    /// invocations satisfy a stack domain. Spell predicates do not read abilities.
+    #[inline]
+    pub(super) fn stack_target_legal(
+        &self,
+        entry: &StackInstance,
+        chooser: PlayerId,
+        domain: &TargetDomain,
+    ) -> bool {
+        stack_target_legal(self, entry, chooser, domain)
+    }
+
+    #[inline]
     pub(super) fn capture_target_facts(
         &self,
         entry: &StackInstance,
         legal: &[bool],
     ) -> Result<Vec<Option<TargetFacts>>, String> {
-        let p = self.program_for(entry)?;
-        if !p.targets.iter().any(|t| t.filter.is_some()) {
-            return Ok(vec![]);
-        }
-        p.targets
-            .iter()
-            .enumerate()
-            .map(|(slot, t)| {
-                if !Self::needs_target_facts(entry, t, legal.get(slot) == Some(&true)) {
-                    return Ok(None);
-                }
-                let (controller, c) = if t.domain == TargetDomain::StackSpell {
-                    let e = self
-                        .state
-                        .rules
-                        .stack
-                        .iter()
-                        .find(|e| Some(&e.id) == self.bound_stack_target(entry, slot))
-                        .ok_or("missing LKI stack target")?;
-                    (
-                        e.controller,
-                        self.targeting_characteristics(e)?.into_owned(),
-                    )
-                } else {
-                    let object = *self
-                        .bound_object_target(entry, slot)
-                        .ok_or("missing LKI permanent target")?;
-                    (
-                        self.current(object)?.controller,
-                        self.characteristics(object)?,
-                    )
-                };
-                let mut mana_value = c.printed_mana_value();
-                if t.domain == TargetDomain::StackSpell {
-                    let entry = self
-                        .state
-                        .rules
-                        .stack
-                        .iter()
-                        .find(|e| Some(&e.id) == self.bound_stack_target(entry, slot))
-                        .ok_or("missing stack mana value")?;
-                    mana_value = self.stack_mana_value(entry)?;
-                }
-                Ok(Some(TargetFacts {
-                    controller,
-                    power: c.power,
-                    mana_value,
-                }))
-            })
-            .collect()
+        capture_target_facts(self, entry, legal)
     }
+
+    #[inline]
     pub(super) fn validate_target_facts(&self, frame: &Resolving) -> Result<(), String> {
-        let program = self.program_for(&frame.spell)?;
-        let expected = program.targets.iter().any(|t| t.filter.is_some());
-        if (!expected && !frame.target_facts.is_empty())
-            || (expected
-                && (frame.target_facts.len() != program.targets.len()
-                    || program
-                        .targets
-                        .iter()
-                        .zip(&frame.target_facts)
-                        .enumerate()
-                        .any(|(slot, (target, fact))| {
-                            let legal = frame.legal_targets.get(slot) == Some(&true);
-                            fact.is_some() != Self::needs_target_facts(&frame.spell, target, legal)
-                                || fact.as_ref().is_some_and(|f| {
-                                    f.controller.0 >= 4 || f.mana_value.is_negative()
-                                })
-                        })))
-        {
-            return Err("snapshot removal target facts invariant".into());
-        }
-        Ok(())
+        validate_target_facts(self, frame)
     }
-    pub(super) fn removal_target_controller(
-        &self,
-        frame: &Resolving,
-        slot: u32,
-    ) -> Result<PlayerId, String> {
-        Ok(self.target_facts(frame, slot)?.controller)
+}
+
+fn tracks_stack_target_facts(domain: &TargetDomain) -> bool {
+    domain.stack_allows(mtg_contracts::StackTargetClass::Spell)
+}
+fn tracks_target_slot(domain: &TargetDomain) -> bool {
+    RulesTxn::tracks_stack_target_facts(domain)
+        || matches!(
+            domain,
+            TargetDomain::BattlefieldPermanent
+                | TargetDomain::ControlledBattlefieldPermanent
+                | TargetDomain::GraveyardCard { .. }
+                | TargetDomain::OwnGraveyardCard
+                | TargetDomain::OwnGraveyardCreatureCard
+        )
+}
+fn tracks_target_facts(program: &SpellProgram) -> bool {
+    program
+        .targets
+        .iter()
+        .any(|spec| RulesTxn::tracks_target_slot(&spec.domain))
+}
+fn target_information_frame(txn: &mut RulesTxn) -> Option<&mut Resolving> {
+    let rules = txn.rules_mut();
+    let mut frame = &mut rules.frame;
+    let mut frames = rules.frames.as_mut_slice();
+    while let Frame::Stabilize { resume, .. }
+    | Frame::LegendRule { resume, .. }
+    | Frame::CommanderReturn {
+        continuation:
+            CommanderContinuation::StateBased { resume }
+            | CommanderContinuation::StateBasedBatch { resume, .. },
+        ..
+    } = frame
+    {
+        let (rest, top) = frames.split_at_mut(resume.0);
+        frame = &mut top[0];
+        frames = rest;
     }
-    fn effect_recipient(&self, frame: &Resolving, r: &EffectRecipient) -> Result<PlayerId, String> {
-        match r {
-            EffectRecipient::Controller => Ok(frame.spell.controller),
-            EffectRecipient::TargetController { target_slot } => {
-                Ok(self.target_facts(frame, *target_slot)?.controller)
-            }
-        }
-    }
-    fn target_facts<'a>(&self, frame: &'a Resolving, slot: u32) -> Result<&'a TargetFacts, String> {
-        frame
-            .target_facts
-            .get(slot as usize)
-            .and_then(Option::as_ref)
-            .ok_or_else(|| "missing legal target LKI".into())
-    }
-    fn removal_cause(frame: &Resolving, block: u32) -> BatchCause {
-        BatchCause::Instruction {
-            stack_id: frame.spell.id,
-            player: frame.spell.controller,
-            source: frame.spell.source,
-            cursor: frame.cursor,
-            source_block: block,
-        }
-    }
-    pub(super) fn execute_removal_instruction(
-        &mut self,
-        frame: Resolving,
-        instruction: Instruction,
-    ) -> Result<(), String> {
-        let (event, block) = match instruction {
-            Instruction::UntapPermanent {
-                target_slot,
-                source_block,
-            }
-            | Instruction::TapPermanent {
-                target_slot,
-                source_block,
-            } => {
-                let tap = matches!(instruction, Instruction::TapPermanent { .. });
-                let target = frame.spell.targets[target_slot as usize];
-                // CR608.2b checks targeting once as resolution starts. The
-                // instruction still needs that same battlefield incarnation;
-                // no later incarnation or new targetability check replaces it.
-                if frame.legal_targets.get(target_slot as usize) != Some(&true) {
-                    return self
-                        .finish_instruction(frame, InstructionOutcome::IllegalTarget { target });
-                }
-                let Ok(object) = self.current(target) else {
-                    return self.finish_instruction(
-                        frame,
-                        InstructionOutcome::ObjectNoLongerPresent { target },
-                    );
-                };
-                if object.zone != Zone::Battlefield {
-                    return self.finish_instruction(
-                        frame,
-                        InstructionOutcome::ObjectNoLongerPresent { target },
-                    );
-                }
-                // CR701.26a/b,609.3: a permanent already in the desired
-                // state is a legal target, but cannot be tapped/untapped
-                // again. Preserve the strict event guards and record no change.
-                if object.tapped == tap {
-                    return self
-                        .finish_instruction(frame, InstructionOutcome::Effect { actual: None });
-                }
-                (
-                    if tap {
-                        ProposedEvent::Tap { object: target }
-                    } else {
-                        ProposedEvent::Untap { object: target }
-                    },
-                    source_block,
-                )
-            }
-            Instruction::ReturnEntryTargetCreature {
-                target_slot,
-                optional,
-                source_block,
-            } => {
-                let target = frame.spell.targets[target_slot as usize];
-                if frame.legal_targets.get(target_slot as usize) != Some(&true) {
-                    return self
-                        .finish_instruction(frame, InstructionOutcome::IllegalTarget { target });
-                }
-                // CR608.2b: legality was checked as resolution began. A later
-                // departure can remove that incarnation, but cannot rebind it.
-                if self.current(target).is_err() {
-                    return self.finish_instruction(
-                        frame,
-                        InstructionOutcome::ObjectNoLongerPresent { target },
-                    );
-                }
-                if optional {
-                    return self.offer_optional_target_effect(frame, target, source_block);
-                }
-                return self.return_target_to_owner_hand(frame, target, source_block);
-            }
-            Instruction::DestroyPermanent {
-                target_slot,
-                source_block,
+
+    if matches!(
+        frame,
+        Frame::Kernel { .. }
+            | Frame::CommanderReturn {
+                continuation: CommanderContinuation::ResolutionDraw { .. },
                 ..
             }
-            | Instruction::ExilePermanent {
-                target_slot,
-                source_block,
-            } => {
-                let target = *self
-                    .bound_object_target(&frame.spell, target_slot as usize)
-                    .ok_or("missing removal target")?;
-                if frame.legal_targets.get(target_slot as usize) != Some(&true)
-                    || !self.object_target_legal_for(
-                        &frame.spell,
-                        target,
-                        self.program_for(&frame.spell)?
-                            .targets
-                            .get(target_slot as usize),
-                    )
-                {
-                    return self
-                        .finish_instruction(frame, InstructionOutcome::IllegalTarget { target });
-                }
-                if matches!(
-                    instruction,
-                    Instruction::DestroyPermanent { optional: true, .. }
-                ) {
-                    return self.offer_optional_target_effect(frame, target, source_block);
-                }
-                (
-                    if matches!(instruction, Instruction::ExilePermanent { .. }) {
-                        ProposedEvent::Move {
-                            object: target,
-                            destination: Zone::Exile,
-                        }
-                    } else {
-                        ProposedEvent::DestroyPermanent { object: target }
-                    },
-                    source_block,
-                )
-            }
-            Instruction::ChangeLifeFromTarget {
-                recipient,
-                amount,
-                gain,
-                source_block,
-            } => {
-                let player = self.effect_recipient(&frame, &recipient)?;
-                let amount = match amount {
-                    TargetAmount::Fixed { amount } => amount,
-                    TargetAmount::Attribute {
-                        target_slot,
-                        attribute,
-                    } => {
-                        let f = self.target_facts(&frame, target_slot)?;
-                        match attribute {
-                            TargetAttribute::Power => f.power.clone().ok_or("missing LKI power")?,
-                            TargetAttribute::ManaValue => f.mana_value.clone(),
-                        }
-                    }
-                };
-                // CR107.1b: a negative quantity is zero for an effect's result.
-                if !self.is_live(player) || amount <= Quantity::zero() {
-                    return self
-                        .finish_instruction(frame, InstructionOutcome::Life { actual: None });
-                }
-                (
-                    if gain {
-                        ProposedEvent::GainLife { player, amount }
-                    } else {
-                        ProposedEvent::LoseLife { player, amount }
-                    },
-                    source_block,
-                )
-            }
-            Instruction::CreateTokensFor {
-                recipient,
-                count,
-                token,
-                source_block,
-            } => {
-                let controller = self.effect_recipient(&frame, &recipient)?;
-                if !self.is_live(controller) {
-                    return self
-                        .finish_instruction(frame, InstructionOutcome::Effect { actual: None });
-                }
-                (
-                    ProposedEvent::CreateCreatureTokens {
-                        controller,
-                        source: frame.spell.source,
-                        count,
-                        token: Box::new(token),
-                    },
-                    source_block,
-                )
-            }
-            Instruction::DamageTargetController {
-                target_slot,
-                amount,
-                source_block,
-            } => {
-                let player = self.target_facts(&frame, target_slot)?.controller;
-                if !self.is_live(player) {
-                    return self
-                        .finish_instruction(frame, InstructionOutcome::Damage { actual: None });
-                }
-                let damage = NoncombatDamageOccurrence {
-                    source: self.source_facts(&frame.spell)?,
-                    controller: frame.spell.controller,
-                    recipient: DamageRecipient::Player { player },
-                    amount,
-                };
-                return self.prepare_noncombat_damage(frame, damage, source_block);
-            }
-            _ => return Err("not removal instruction".into()),
+    ) || matches!(frame, Frame::SettleBatch { batch } if matches!(batch.completion, BatchCompletion::Evaluated { .. }))
+        || matches!(frame, Frame::CounterPlacement { transaction } if transaction.kernel.is_some())
+    {
+        return match frames.first_mut() {
+            Some(Frame::Resolve { frame }) => Some(frame),
+            _ => None,
         };
-        if matches!(&event, ProposedEvent::DestroyPermanent { .. }) {
-            return self.complete_graveyard_group(
-                Self::removal_cause(&frame, block),
-                EventGroup::Occurrence { proposed: event },
-                GroupFinish::Instruction {
-                    frame,
-                    result: GroupResult::ActualEffect,
-                },
-            );
-        }
-        let actual = self.commit(event, Self::removal_cause(&frame, block))?;
-        self.finish_instruction(
-            frame,
-            InstructionOutcome::Effect {
-                actual: Some(actual),
-            },
-        )
     }
-    fn offer_optional_target_effect(
-        &mut self,
-        frame: Resolving,
-        target: ObjectId,
-        source_block: u32,
-    ) -> Result<(), String> {
-        // CR603.5/800.4a: the invocation's controller decides during resolution.
-        let player = frame.spell.controller;
-        if !self.is_live(player) {
-            return self
-                .finish_instruction(frame, InstructionOutcome::PlayerActionSkipped { player });
-        }
-        self.state.rules.frame = Frame::ResolutionChoice {
-            choice: ResolutionChoice::OptionalEffect {
-                player,
-                target,
-                source_block,
-            },
-            frame,
-        };
-        Ok(())
+
+    match frame {
+        Frame::Resolve { frame } | Frame::ResolutionChoice { frame, .. } => Some(frame),
+        Frame::SettleBatch { batch } => batch.completion.frame_mut(),
+        Frame::CounterPlacement { transaction } => Some(&mut transaction.frame),
+        _ => None,
     }
-    pub(super) fn removal_choice_step(
-        &mut self,
-        frame: Resolving,
-        player: PlayerId,
-        target: ObjectId,
-        block: u32,
-    ) -> Result<(), String> {
-        if !self.is_live(player) {
-            self.state.rules.pending = None;
-            return self
-                .finish_instruction(frame, InstructionOutcome::PlayerActionSkipped { player });
+}
+fn refresh_removal_target_facts(txn: &mut RulesTxn) -> Result<(), String> {
+    let (id, legal) = match txn.target_information_frame() {
+        Some(frame) if !frame.target_facts.is_empty() => {
+            (frame.stack_id, frame.legal_targets.clone())
         }
-        let input = self
-            .state
-            .rules
-            .pending
-            .take()
-            .ok_or("missing optional effect answer")?;
-        let Response::OptionalEffect { perform } = input.response else {
-            return Err("invalid optional effect answer".into());
-        };
-        if input.player != player {
-            return Err("wrong optional effect player".into());
-        }
-        if !perform {
-            return self.finish_instruction(frame, InstructionOutcome::Effect { actual: None });
-        }
-        let actual = match self
-            .program_for(&frame.spell)?
-            .instructions
-            .get(frame.cursor as usize)
-        {
-            Some(Instruction::ReturnEntryTargetCreature { optional: true, .. }) => {
-                return self.return_target_to_owner_hand(frame, target, block);
-            }
-            Some(Instruction::DestroyPermanent { optional: true, .. }) => {
-                if self.object_target_legal(&frame.spell, target) {
-                    return self.complete_graveyard_group(
-                        Self::removal_cause(&frame, block),
-                        EventGroup::Occurrence {
-                            proposed: ProposedEvent::DestroyPermanent { object: target },
-                        },
-                        GroupFinish::Instruction {
-                            frame,
-                            result: GroupResult::ActualEffect,
-                        },
-                    );
+        _ => return Ok(()),
+    };
+    let entry = txn.entry(id)?;
+    let current = txn
+        .program_for(entry)?
+        .targets
+        .iter()
+        .enumerate()
+        .map(|(slot, spec)| {
+            legal.get(slot) == Some(&true)
+                && if RulesTxn::tracks_stack_target_facts(&spec.domain) {
+                    txn.bound_stack_target(entry, slot)
+                        .is_some_and(|id| txn.state.rules.stack.iter().any(|entry| entry.id == *id))
                 } else {
-                    None
+                    txn.bound_object_target(entry, slot).is_some_and(|id| {
+                        txn.current(*id)
+                            .is_ok_and(|object| object.present_on_battlefield())
+                    })
                 }
-            }
-            _ => return Err("optional target instruction invariant".into()),
-        };
-        self.finish_instruction(frame, InstructionOutcome::Effect { actual })
+        })
+        .collect::<Vec<_>>();
+    let fresh = txn.capture_target_facts(entry, &current)?;
+    let frame = txn
+        .target_information_frame()
+        .ok_or("missing target information frame")?;
+    for (slot, fact) in fresh.into_iter().enumerate() {
+        if fact.is_some() {
+            *frame
+                .target_facts
+                .get_mut(slot)
+                .ok_or("missing target information slot")? = fact;
+        }
     }
+    Ok(())
+}
+fn permanent_target_legal(
+    txn: &RulesTxn,
+    object: ObjectId,
+    controller: PlayerId,
+    source: Option<ObjectId>,
+    source_power: Option<&Quantity>,
+    spec: &TargetSpec,
+) -> Result<bool, String> {
+    Ok(txn.targetable_by(object, controller)?
+        && txn
+            .permanent_spec_matches(object, controller, source, source_power, spec)?
+            .is_yes())
+}
+fn permanent_spec_matches(
+    txn: &RulesTxn,
+    object: ObjectId,
+    controller: PlayerId,
+    source: Option<ObjectId>,
+    source_power: Option<&Quantity>,
+    spec: &TargetSpec,
+) -> Result<crate::query::Tri, String> {
+    use crate::query::Tri;
+    let (Some(filter), Ok(current)) = (&spec.filter, txn.current(object)) else {
+        return Ok(Tri::No);
+    };
+    if spec.domain == TargetDomain::ControlledBattlefieldPermanent
+        && current.controller != controller
+    {
+        return Ok(Tri::No);
+    }
+    crate::query::matches_permanent_filter_with_source(
+        &txn.object_facts(current),
+        controller,
+        filter,
+        Some(crate::query::TargetSource {
+            is_source: source == Some(object),
+            power: source_power,
+        }),
+        |query, cmp, value| {
+            let observed = txn.read_history(
+                query,
+                history_query::HistoryContext {
+                    candidate: Some(object),
+                    source,
+                    ..history_query::HistoryContext::for_controller(controller)
+                },
+            )?;
+            Ok::<_, String>(condition::compare(&observed, cmp, value).into())
+        },
+    )
+}
+fn eligible_stack_targets_for(
+    txn: &RulesTxn,
+    spec: &TargetSpec,
+    controller: PlayerId,
+    exclude: Option<StackId>,
+) -> Vec<StackId> {
+    txn.state
+        .rules
+        .stack
+        .iter()
+        .filter(|entry| {
+            Some(entry.id) != exclude && txn.stack_target_legal(entry, controller, &spec.domain)
+        })
+        .map(|entry| entry.id)
+        .collect()
+}
+fn stack_target_legal(
+    txn: &RulesTxn,
+    entry: &StackInstance,
+    chooser: PlayerId,
+    domain: &TargetDomain,
+) -> bool {
+    let TargetDomain::Stack { classes, predicate } = domain else {
+        return false;
+    };
+    txn.stack_entry_complete(entry)
+        && classes.contains(&entry.kind.target_class())
+        && (!entry.kind.is_spell()
+            || predicate.as_ref().is_none_or(|predicate| {
+                txn.targeting_characteristics(entry).is_ok_and(|spell| {
+                    txn.stack_mana_value(entry).is_ok_and(|mana_value| {
+                        crate::query::spell_matches_predicate(
+                            &spell,
+                            &mana_value,
+                            entry.controller,
+                            chooser,
+                            predicate,
+                        )
+                    })
+                })
+            }))
+}
+fn capture_target_facts(
+    txn: &RulesTxn,
+    entry: &StackInstance,
+    legal: &[bool],
+) -> Result<Vec<Option<TargetFacts>>, String> {
+    let p = txn.program_for(entry)?;
+    if !RulesTxn::tracks_target_facts(p) {
+        return Ok(vec![]);
+    }
+    p.targets
+        .iter()
+        .enumerate()
+        .map(|(slot, t)| {
+            if legal.get(slot) != Some(&true) || !RulesTxn::tracks_target_slot(&t.domain) {
+                return Ok(None);
+            }
+            if RulesTxn::tracks_stack_target_facts(&t.domain) {
+                let e = txn
+                    .state
+                    .rules
+                    .stack
+                    .iter()
+                    .find(|e| Some(&e.id) == txn.bound_stack_target(entry, slot))
+                    .ok_or("missing LKI stack target")?;
+                // CR 604.3, 613.4a: a creature spell's CDA defines its
+                // power on the stack. An ability supplies its controller.
+                let (power, mana_value) = if e.kind.is_spell() {
+                    let mut c = txn.targeting_characteristics(e)?.into_owned();
+                    txn.characteristic_power_toughness(e.source_id()?, &mut c)?;
+                    (c.power, txn.stack_mana_value(e)?)
+                } else {
+                    (None, Quantity::zero())
+                };
+                Ok(Some(TargetFacts {
+                    controller: e.controller,
+                    power,
+                    mana_value,
+                    toughness: None,
+                    plus_one_counters: Quantity::zero(),
+                    loyalty_counters: Quantity::zero(),
+                    counters: vec![],
+                    object: None,
+                }))
+            } else {
+                let object = *txn
+                    .bound_object_target(entry, slot)
+                    .ok_or("missing LKI permanent target")?;
+                let before = txn.object_before(object)?;
+                let c = &before.characteristics;
+                Ok(Some(TargetFacts {
+                    controller: before.controller,
+                    mana_value: c.printed_mana_value(),
+                    power: c.power.clone(),
+                    toughness: c.toughness.clone(),
+                    plus_one_counters: before.plus_one_counters.clone(),
+                    loyalty_counters: before.loyalty_counters.clone(),
+                    counters: before.counters.clone(),
+                    object: Some(Box::new(before)),
+                }))
+            }
+        })
+        .collect()
+}
+fn validate_target_facts(txn: &RulesTxn, frame: &Resolving) -> Result<(), String> {
+    let entry = txn.entry(frame.stack_id)?;
+    let program = txn.program_for(entry)?;
+    let expected = RulesTxn::tracks_target_facts(program);
+    if (!expected && !frame.target_facts.is_empty())
+        || (expected
+            && (frame.target_facts.len() != program.targets.len()
+                || frame.target_facts.iter().enumerate().any(|(slot, fact)| {
+                    let legal = frame.legal_targets.get(slot) == Some(&true)
+                        && RulesTxn::tracks_target_slot(&program.targets[slot].domain);
+                    fact.is_some() != legal
+                        || fact.as_ref().is_some_and(|f| {
+                            f.object.is_some()
+                                == RulesTxn::tracks_stack_target_facts(
+                                    &program.targets[slot].domain,
+                                )
+                                || f.controller.0 >= 4
+                                || f.mana_value.is_negative()
+                                || f.plus_one_counters.is_negative()
+                                || f.loyalty_counters.is_negative()
+                                || !tokens::counter_kinds_admitted(&f.counters)
+                                || !tokens::counter_stacks_valid(&f.counters)
+                        })
+                })))
+    {
+        return Err("snapshot removal target facts invariant".into());
+    }
+    Ok(())
 }

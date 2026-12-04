@@ -1,0 +1,396 @@
+//! Predicates, zones and object sets (CR 608.2h).
+use super::*;
+
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum Cmp {
+    AtLeast,
+    AtMost,
+    Exactly,
+}
+
+/// One conjunct of an object predicate. Card types, supertypes and subtypes
+/// are the object's current ones (CR 205, 613.1d); colors are current colors
+/// (CR 105, 613.1e); power, toughness and keywords are fully derived
+/// (CR 613.4, 613.1f).
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "atom", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Atom {
+    History {
+        query: Box<HistoryQuery>,
+        cmp: Cmp,
+        value: Quantity,
+    },
+    Type {
+        kind: CardKind,
+    },
+    NotType {
+        kind: CardKind,
+    },
+    /// Has at least one of the listed card types.
+    AnyType {
+        kinds: Vec<CardKind>,
+    },
+    Subtype {
+        subtype: String,
+    },
+    NotSubtype {
+        subtype: String,
+    },
+    #[serde(deserialize_with = "no_operands")]
+    Legendary,
+    #[serde(deserialize_with = "no_operands")]
+    NotLegendary,
+    #[serde(deserialize_with = "no_operands")]
+    Basic,
+    #[serde(deserialize_with = "no_operands")]
+    NotBasic,
+    Color {
+        color: Color,
+    },
+    NotColor {
+        color: Color,
+    },
+    /// CR 607.2d: read the source's linked choice in a continuous scope.
+    SourceChosenColor {},
+    SourceChosenCreatureType {},
+    /// CR 608.2c-d: has the value the enclosing [`Node::Choose`] bound as
+    /// `var` ([`ChosenValue::atom`]).
+    ChosenValue {
+        var: u32,
+    },
+    /// CR 109.5: controlled by one of the denoted players.
+    ControlledBy {
+        player: PlayerExpr,
+    },
+    OwnedBy {
+        player: PlayerExpr,
+    },
+    /// CR 903.3: designation is an attribute of the card across zones and
+    /// does not depend on its current characteristics or controller.
+    CommanderOf {
+        player: PlayerExpr,
+    },
+    /// CR 205.3d, 205.3m: at least one member shares a creature subtype
+    /// with the object being tested.
+    SharesCreatureTypeWith {
+        set: SetExpr,
+    },
+    #[serde(deserialize_with = "no_operands")]
+    Tapped,
+    #[serde(deserialize_with = "no_operands")]
+    Untapped,
+    /// CR 506.4: an attacking creature.
+    #[serde(deserialize_with = "no_operands")]
+    Attacking,
+    #[serde(deserialize_with = "no_operands")]
+    Blocking,
+    #[serde(deserialize_with = "no_operands")]
+    Token,
+    #[serde(deserialize_with = "no_operands")]
+    NotToken,
+    Keyword {
+        keyword: KeywordAbility,
+    },
+    NotKeyword {
+        keyword: KeywordAbility,
+    },
+    Power {
+        cmp: Cmp,
+        value: Amount,
+    },
+    Toughness {
+        cmp: Cmp,
+        value: Amount,
+    },
+    ManaValue {
+        cmp: Cmp,
+        value: Amount,
+    },
+    /// CR 122.1: compare the current count of one kind, or of all counters.
+    Counters {
+        counter: Option<CounterKind>,
+        cmp: Cmp,
+        value: Quantity,
+    },
+    /// CR 201.5: the referenced object itself. Only an event pattern
+    /// compares its object with a reference this way.
+    Is {
+        object: Ref,
+    },
+    /// "Other", "another": not the referenced object.
+    IsNot {
+        object: Ref,
+    },
+    /// CR 301.5, 303.4b: attached to the referenced permanent, read from
+    /// the attachment's own record, the relation `Is { AttachedTo }` reads
+    /// from the other end. "Enchanted" pairs it with `Subtype Aura`.
+    AttachedTo {
+        host: Ref,
+    },
+    /// Satisfies at least one alternative.
+    AnyOf {
+        alternatives: Vec<Pred>,
+    },
+}
+
+impl Atom {
+    /// CR 110.4a: "a permanent card" is an artifact, battle, creature,
+    /// enchantment, land, or planeswalker card. Battle cards are rejected at
+    /// admission (see [`crate::CardKind`]), so these five are complete. Every
+    /// printed "permanent card" filter lowers through this one atom.
+    /// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+    pub fn permanent_card() -> Self {
+        use crate::CardKind;
+        Self::AnyType {
+            kinds: vec![
+                CardKind::Artifact,
+                CardKind::Creature,
+                CardKind::Enchantment,
+                CardKind::Land,
+                CardKind::Planeswalker,
+            ],
+        }
+    }
+
+    /// Evaluates the characteristic-only atoms shared by object queries and mana payment.
+    pub fn matches_characteristics(&self, c: &crate::Characteristics) -> Option<bool> {
+        Some(match self {
+            Self::Type { kind } => c.has_type(*kind),
+            Self::NotType { kind } => !c.has_type(*kind),
+            Self::AnyType { kinds } => kinds.iter().any(|kind| c.has_type(*kind)),
+            Self::Subtype { subtype } => c.has_subtype(subtype),
+            Self::NotSubtype { subtype } => !c.has_subtype(subtype),
+            Self::Legendary => c.legendary,
+            Self::NotLegendary => !c.legendary,
+            Self::Basic => c.basic,
+            Self::NotBasic => !c.basic,
+            Self::Color { color } => c.colors.contains(color),
+            Self::NotColor { color } => !c.colors.contains(color),
+            _ => return None,
+        })
+    }
+}
+
+/// A conjunction of atoms. The empty predicate admits every object of the
+/// zone it is evaluated in.
+#[derive(
+    Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(transparent)]
+pub struct Pred(pub Vec<Atom>);
+
+impl Pred {
+    /// True when the predicate has no atoms and admits every object.
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "zone", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ZoneExpr {
+    /// No zone restriction. Readers must separately audit hidden-zone access (CR 400.2).
+    #[serde(deserialize_with = "no_operands")]
+    Anywhere,
+    /// CR 110.1, 702.26b: phased-in permanents.
+    #[serde(deserialize_with = "no_operands")]
+    Battlefield,
+    /// Every graveyard (CR 404).
+    #[serde(deserialize_with = "no_operands")]
+    Graveyards,
+    Graveyard {
+        of: PlayerExpr,
+    },
+    Hand {
+        of: PlayerExpr,
+    },
+    Library {
+        of: PlayerExpr,
+    },
+    #[serde(deserialize_with = "no_operands")]
+    Exile,
+    #[serde(deserialize_with = "no_operands")]
+    Stack,
+}
+
+impl ZoneExpr {
+    /// CR 400.2: hands and libraries are hidden zones.
+    pub fn hidden(&self) -> bool {
+        matches!(self, Self::Hand { .. } | Self::Library { .. })
+    }
+}
+
+/// The public destination whose exact successor a later instruction names.
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum ResultZone {
+    Battlefield,
+    Exile,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "set", rename_all = "snake_case", deny_unknown_fields)]
+pub enum SetExpr {
+    /// The single object a reference denotes.
+    One { object: Ref },
+    /// CR 608.2h: every object of `zone` that satisfies `filter` at the
+    /// moment the verb is performed.
+    Matching { zone: ZoneExpr, filter: Pred },
+    /// The cards of a linked pool.
+    Pool { pool: Ref },
+    /// CR 115.3, 608.2b: the still-legal announced objects, acted on
+    /// together. A variable occurrence's sole slot supplies every member.
+    Targets { slots: Vec<u32> },
+    /// CR 400.7, 603.7c: the incarnations captured when this ability was
+    /// created, restricted to members still in the producer's expected zone.
+    Captured {},
+    /// CR 400.7j: live successors that reached this public destination,
+    /// and that match `filter` as the verb is performed (CR 608.2h).
+    LiveResult {
+        step: u32,
+        zone: ResultZone,
+        #[serde(default, skip_serializing_if = "Pred::is_empty")]
+        filter: Pred,
+    },
+    /// A public reveal's exact library incarnations, or a choice from them.
+    Revealed {
+        var: u32,
+        filter: Pred,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        except: Option<u32>,
+    },
+    /// Characteristic reads of the actual publicly moved cards (CR 608.2h).
+    /// Only count and existence readers accept this set.
+    Result {
+        step: u32,
+        filter: Pred,
+        /// The destination recorded by the action, even if the object later left it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        destination: Option<ZoneExpr>,
+    },
+}
+
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum Stat {
+    Power,
+    Toughness,
+    ManaValue,
+}
+
+impl Pred {
+    /// "Lands you control" (CR 205.2a, 109.5).
+    pub fn lands_you_control(context: Context) -> Self {
+        Self(vec![
+            Atom::Type {
+                kind: CardKind::Land,
+            },
+            Atom::ControlledBy {
+                player: PlayerExpr::you(context),
+            },
+        ])
+    }
+    /// "Creatures" (CR 205.2a).
+    pub fn creatures() -> Self {
+        Self(vec![Atom::Type {
+            kind: CardKind::Creature,
+        }])
+    }
+    /// Whether every object this filter admits is a creature: it names the
+    /// creature type or a creature subtype, or each alternative of a printed
+    /// union does ("Skeletons you control and other Zombies you control").
+    pub fn only_creatures(&self) -> bool {
+        self.0.iter().any(|atom| match atom {
+            Atom::Type { kind } => *kind == CardKind::Creature,
+            // CR 205.3d,m: admitted definitions have no kindred card type.
+            Atom::Subtype { subtype } => is_creature_subtype(subtype),
+            Atom::AnyOf { alternatives } => {
+                !alternatives.is_empty() && alternatives.iter().all(Self::only_creatures)
+            }
+            _ => false,
+        })
+    }
+    /// "Nonland permanent" (CR 110.1, 205.2a).
+    pub fn nonland_permanents() -> Self {
+        Self(vec![Atom::NotType {
+            kind: CardKind::Land,
+        }])
+    }
+    /// True when some conjunct names the invocation's controller.
+    pub fn names_you(&self) -> bool {
+        self.0.iter().any(|atom| match atom {
+            Atom::ControlledBy { player } | Atom::OwnedBy { player } => player.is_you(),
+            Atom::AnyOf { alternatives } => alternatives.iter().any(Self::names_you),
+            _ => false,
+        })
+    }
+}
+
+impl SetExpr {
+    /// CR 701.26b: the lands "you" in `context` control, on the battlefield.
+    pub fn lands_you_control(context: Context) -> Self {
+        Self::battlefield(Pred::lands_you_control(context))
+    }
+    /// Every card in one player's graveyard (CR 404.1).
+    pub fn graveyard_of(player: PlayerExpr) -> Self {
+        Self::Matching {
+            zone: ZoneExpr::Graveyard { of: player },
+            filter: Pred::default(),
+        }
+    }
+    /// Every card in every graveyard (CR 404).
+    pub fn graveyards() -> Self {
+        Self::Matching {
+            zone: ZoneExpr::Graveyards,
+            filter: Pred::default(),
+        }
+    }
+    /// The filter of a board-wide or graveyard-wide set.
+    pub fn filter(&self) -> Option<&Pred> {
+        match self {
+            Self::Matching { filter, .. } => Some(filter),
+            _ => None,
+        }
+    }
+    pub fn target(slot: u32) -> Self {
+        Self::One {
+            object: Ref::Target { slot },
+        }
+    }
+    pub fn source() -> Self {
+        Self::One {
+            object: Ref::Source,
+        }
+    }
+    pub fn battlefield(filter: Pred) -> Self {
+        Self::Matching {
+            zone: ZoneExpr::Battlefield,
+            filter,
+        }
+    }
+    pub fn target_slot(&self) -> Option<u32> {
+        match self {
+            Self::One {
+                object: Ref::Target { slot },
+            } => Some(*slot),
+            _ => None,
+        }
+    }
+}
+
+/// CR 601.2b-c: the invocation's X binds this top-level target term.
+pub fn mana_value_at_most_announced_x(atom: &Atom) -> bool {
+    matches!(atom, Atom::ManaValue { cmp: Cmp::AtMost, value } if value.is_announced_x())
+}
+
+/// CR 107.3, 202.3: a battlefield mana-value filter reads the invocation's X.
+pub fn mana_value_compares_to_announced_x(atom: &Atom) -> bool {
+    matches!(atom, Atom::ManaValue { cmp: Cmp::AtMost | Cmp::Exactly, value } if value.is_announced_x())
+}

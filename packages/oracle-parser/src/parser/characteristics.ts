@@ -106,6 +106,7 @@ export function parseSameIsTrueSubjects(c: Cursor, what: ObjectRef, modifiers: S
 
 export function parseCharacteristicModifiers(c: Cursor, _what: ObjectRef, parseAbilities: AbilityParser): StaticModifier[] | null {
   return c.attempt(c => {
+    const start = c.pos;
     // A pronoun subject can carry its verb: "it's a creature in addition ...".
     const verb = c.word("isn't", "aren't", 'is', 'are') ?? (_what.ref === 'it' ? c.word("it's") && 'is'
       : _what.ref === 'them' ? c.word("they're") && 'are' : null);
@@ -125,7 +126,10 @@ export function parseCharacteristicModifiers(c: Cursor, _what: ObjectRef, parseA
       const power = c.number();
       if (power === null || !c.punct('/')) return null;
       const toughness = c.number();
-      return toughness === null ? null : { power: { amount: 'fixed' as const, value: power }, toughness: { amount: 'fixed' as const, value: toughness } };
+      return toughness === null ? null : {
+        power: c.mark({ amount: 'fixed', value: power }, c.pos - 3, c.pos - 2),
+        toughness: c.mark({ amount: 'fixed', value: toughness }, c.pos - 1),
+      };
     });
     if (earlyStats) stats = earlyStats;
     if (c.words('all', 'colors')) colors = ['white', 'blue', 'black', 'red', 'green'];
@@ -178,8 +182,10 @@ export function parseCharacteristicModifiers(c: Cursor, _what: ObjectRef, parseA
     }
     if (c.word('with') !== null) {
       const pt = parseStaticBasePt(c);
-      if (pt) stats = pt;
-      else {
+      if (pt) {
+        stats = pt;
+        abilities = c.attempt(c => c.words('and', 'has') ? parseAbilities(c) : null) ?? undefined;
+      } else {
         abilities = parseAbilities(c) ?? undefined;
         if (!abilities) return null;
       }
@@ -204,16 +210,21 @@ export function parseCharacteristicModifiers(c: Cursor, _what: ObjectRef, parseA
     // stated card type replaces the others, which is what setting means; it
     // contradicts a retained type (205.1b). "…and abilities" additionally
     // removes every ability this effect doesn't itself grant (613.1f).
+    const removalAt = c.pos;
     const othersLost = c.attempt(c => {
       c.punct(',');
       if (c.word('and') === null) return null;
       c.word('it', 'they');
-      if (c.word('loses', 'lose') === null || !c.words('all', 'other', 'card', 'types')) return null;
-      return { abilities: c.words('and', 'abilities') };
+      if (c.word('loses', 'lose') === null || !c.words('all', 'other')) return null;
+      return c.attempt(c => c.word('abilities') !== null && c.punct(',') && c.words('card', 'types') && c.punct(',')
+        && c.words('and', 'creature', 'types') ? { abilities: true, creatureTypes: true } : null)
+        ?? (c.words('card', 'types') ? { abilities: c.words('and', 'abilities'), creatureTypes: false } : null);
     });
+    const removalEnd = c.pos;
     if (retainedTypes(c, verb === 'are' || verb === "aren't")) addTypes = true;
     if (othersLost && (!cardTypes.length || addTypes || also || negative || noLonger
-      || cardTypes.includes('artifact') && cardTypes.includes('creature') || othersLost.abilities && !abilities)) return null;
+      || cardTypes.includes('artifact') && cardTypes.includes('creature') && !othersLost.creatureTypes
+      || othersLost.abilities && !abilities || othersLost.creatureTypes && !subtypes.has('creature'))) return null;
     // "Also" is currently represented only for types. It must not silently
     // turn an additional color into a color replacement.
     if (also && colors) return null;
@@ -223,7 +234,7 @@ export function parseCharacteristicModifiers(c: Cursor, _what: ObjectRef, parseA
     // artifact creature" retains its other types, subtypes and supertypes.
     const artifactCreature = cardTypes.includes('artifact') && cardTypes.includes('creature');
     const change: TypeChange = {};
-    if (cardTypes.length) change.cardTypes = { operation: removing ? 'remove' : addTypes || artifactCreature ? 'add' : 'set', types: cardTypes };
+    if (cardTypes.length) change.cardTypes = { operation: removing ? 'remove' : (addTypes || artifactCreature && !othersLost) ? 'add' : 'set', types: cardTypes };
     if (supertypes.length) change.supertypes = { operation: removing ? 'remove' : 'add', types: supertypes };
     if (subtypes.size) change.subtypes = [...subtypes].map(([family, types]) => ({ family,
       operation: removing ? 'remove' : addTypes || artifactCreature && family !== 'creature' ? 'add' : 'set', types }));
@@ -241,7 +252,10 @@ export function parseCharacteristicModifiers(c: Cursor, _what: ObjectRef, parseA
     if (stats) modifiers.push({ modifier: 'base-pt', ...stats,
       ...(stats.power.amount !== 'fixed' || stats.toughness.amount !== 'fixed' ? { valueScope: 'each-affected-object' as const } : {}) });
     if (abilities) modifiers.push({ modifier: 'abilities', abilities });
-    if (othersLost?.abilities) modifiers.push({ modifier: 'lose-abilities', removal: { removal: 'all-other', than: 'abilities-granted-by-this-effect' } });
+    if (othersLost?.abilities) modifiers.push(c.mark({
+      modifier: 'lose-abilities', removal: { removal: 'all-other', than: 'abilities-granted-by-this-effect' },
+    }, removalAt, removalEnd));
+    if (modifiers.length === 1) c.mark(modifiers[0], start);
     return modifiers.length ? modifiers : null;
   });
 }

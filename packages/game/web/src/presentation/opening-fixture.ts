@@ -1,42 +1,30 @@
-import type { Observation, PlayerRequest, SeatResume } from '@multiverse/game-server-sdk';
+import type { Observation, Decision, SeatResume } from '@multiverse/game-server-sdk';
 import type { PresentationArtifact } from '../../../generated/presentation.d.ts';
 import type { CardView, TableView } from '@multiverse/game-ui';
 
 type VisibleObject = Observation['view']['objects'][number];
 
-export function inspectDecision(request: PlayerRequest | null): TableView['decision'] {
+export function inspectDecision(request: Decision | null): TableView['decision'] {
   if (!request) return null;
-  switch (request.request) {
-    case 'mulligan': return {
-      title: 'Opening hand',
-      description: '',
-      details: [`Mulligans taken: ${request.mulligans_taken}`, `Mulligan available: ${request.can_mulligan ? 'yes' : 'no'}`, `Cards to bottom if taking this mulligan: ${request.bottom_if_mulligan}`],
-    };
-    case 'priority': return { title: 'Priority', description: '', details: [] };
-    case 'mana': return { title: 'Mana', description: '', details: [] };
-    case 'legend_rule': case 'announce_x': case 'sacrifice_cost': case 'forced_sacrifice':
-    case 'mana_color': case 'search_lands': case 'optional_effect': case 'optional_recursion':
-    case 'bottom_opening': case 'damage_allocation': case 'modes': case 'damage_effect':
-    case 'order_triggers': case 'entity_targets': case 'stack_targets': case 'player_targets':
-    case 'sacrifice': case 'resolve_discard': case 'spend_mana': case 'commander_return':
-    case 'attackers': case 'blockers': case 'damage': case 'discard':
-    case 'targets': return {
-      title: 'Game decision',
-      description: '',
-      details: [`Request: ${request.request}`],
-    };
-    default: {
-      const exhaustive: never = request;
-      return exhaustive;
-    }
-  }
+  const reason = request.reason;
+  if(reason.reason === 'opening_hand') return {title:'Opening hand',description:'',details:[
+    `Mulligans taken: ${reason.mulligans_taken}`,
+    `Cards to bottom after a mulligan: ${reason.bottom_if_mulligan}`,
+  ]};
+  const title=reason.reason.replaceAll('_',' ');
+  return {title:title[0]!.toUpperCase()+title.slice(1),description:'',details:[]};
 }
 
 export function cardView(object: VisibleObject, metadata: PresentationArtifact | null, showPrint = false): CardView {
   const printed = metadata?.cards.find(card => card.oracle_id === object.oracle_id);
-  // Multi-face active identity is a separate producer/core mapping gate. Do not
-  // guess the active face from Oracle text or array ordering.
-  const face = printed?.faces.length === 1 ? printed.faces[0] : undefined;
+  // Core names the active face of a double-faced or adventurer card (CR 712.8,
+  // 715.3b); match producer faces only by that exact name. Never guess the
+  // active face from Oracle text or array ordering.
+  const faces = object.faces ?? null;
+  const activeName = faces ? (faces.active_face === 'back' ? faces.back_name : faces.front_name) : null;
+  const face = activeName === null
+    ? (printed?.faces.length === 1 ? printed.faces[0] : undefined)
+    : printed?.faces.find(candidate => candidate.name === activeName);
   const current = object.characteristics;
   const currentFacts: { label: string; value: string }[] = [
     { label: 'Owner', value: `Seat ${object.owner + 1}` },
@@ -48,15 +36,22 @@ export function cardView(object: VisibleObject, metadata: PresentationArtifact |
   ];
   if (current) {
     currentFacts.push({ label: 'Types', value: [current.kind, ...(current.additional_types ?? [])].join(' · ') });
+    // CR 604.3, 613.1d: changeling-style "every creature type" is a flag, not a list.
+    if (current.all_creature_types) currentFacts.push({ label: 'Creature types', value: 'All creature types' });
     if (current.subtypes.length) currentFacts.push({ label: 'Subtypes', value: current.subtypes.join(' · ') });
     if (current.power !== null) currentFacts.push({ label: 'Power', value: current.power });
     if (current.toughness !== null) currentFacts.push({ label: 'Toughness', value: current.toughness });
   }
+  if (faces) {
+    currentFacts.push({ label: 'Active face', value: `${faces.active_face === 'back' ? 'Back' : 'Front'} · ${activeName}` });
+    if (faces.on_adventure) currentFacts.push({ label: 'On an adventure', value: 'Yes' });
+  }
   if (object.attached_to) currentFacts.push({ label: 'Attached to', value: object.attached_to });
+  if (object.attached_player != null) currentFacts.push({ label: 'Attached to', value: `Seat ${object.attached_player + 1}` });
   if (object.attachments?.length) currentFacts.push({ label: 'Attachments', value: object.attachments.join(' · ') });
   if (object.plus_one_counters !== undefined) currentFacts.push({ label: '+1/+1 counters', value: object.plus_one_counters });
   return {
-    inspectionId: object.handle, name: object.token?.name ?? face?.name ?? null,
+    inspectionId: object.handle, name: object.token?.name ?? face?.name ?? activeName,
     printedType: face?.type_line ?? null, printedMana: face?.mana_cost ?? null,
     oracleText: face?.oracle_text ?? null,
     ...(showPrint && !object.token && face?.image_url ? { printImage: face.image_url } : {}),

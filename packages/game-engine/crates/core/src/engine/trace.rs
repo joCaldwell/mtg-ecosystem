@@ -1,3 +1,6 @@
+//! Trusted trace evidence consists of committed batches and diagnostic events.
+//! A batch carries its full occurrence lineage. Detailed retains these
+//! records, Stream drains them, Compact verifies them and Off discards them.
 use super::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -5,6 +8,7 @@ use super::*;
 pub enum TraceMode {
     Off,
     Compact,
+    Stream,
     Detailed,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -35,91 +39,161 @@ pub struct TraceEvidence {
     pub mode: TraceMode,
     pub verification: Option<TraceVerification>,
     pub records: History<TraceRecord>,
-    pub events: History<Event>,
 }
 impl TraceEvidence {
-    fn new(mode: TraceMode) -> Self {
+    /// Borrow diagnostic records in publication order. Detailed traces retain
+    /// records here; Stream callers receive the same records through the drain.
+    pub fn diagnostics(&self) -> impl DoubleEndedIterator<Item = &Event> {
+        self.records
+            .iter()
+            .filter_map(|record| match &record.record {
+                EvidenceRecord::Event { event } => Some(event.as_ref()),
+                EvidenceRecord::Batch { .. } => None,
+            })
+    }
+
+    /// Borrow committed batches in publication order.
+    pub fn batches(&self) -> impl DoubleEndedIterator<Item = &CommittedBatch> {
+        self.records
+            .iter()
+            .filter_map(|record| match &record.record {
+                EvidenceRecord::Batch { batch } => Some(batch.as_ref()),
+                EvidenceRecord::Event { .. } => None,
+            })
+    }
+
+    /// Borrow the outcomes of each whole committed batch.
+    pub fn occurrences(&self) -> impl DoubleEndedIterator<Item = &OccurrenceResult> {
+        self.batches().flat_map(|batch| batch.occurrences.iter())
+    }
+
+    pub(super) fn new(mode: TraceMode) -> Self {
         Self {
             mode,
             verification: (mode != TraceMode::Off).then(|| TraceVerification {
                 records: 0,
-                sha256: sha256(b"mtg-event-trace-v1"),
+                sha256: sha256(b"mtg-event-trace-v2"),
             }),
             records: History::default(),
-            events: History::default(),
         }
     }
 }
-impl Game {
-    pub fn with_trace(prepared: Prepared, mode: TraceMode) -> Self {
-        let mut game = Self::new(prepared);
-        game.trace = TraceEvidence::new(mode);
-        game
+impl RulesTxn {
+    #[inline]
+    pub(in crate::engine) fn with_trace(prepared: Prepared, mode: TraceMode) -> Self {
+        with_trace(prepared, mode)
     }
+
+    #[inline]
     pub fn trace(&self) -> &TraceEvidence {
-        &self.trace
+        trace(self)
     }
+
+    #[inline]
     pub(super) fn initial_trace() -> TraceEvidence {
-        TraceEvidence::new(TraceMode::Detailed)
+        initial_trace()
     }
+
+    #[inline]
     pub(super) fn record_event(&mut self, event: Event) -> Result<(), String> {
-        self.record_evidence(EvidenceRecord::Event {
-            event: Box::new(event),
-        })
+        record_event(self, event)
     }
+
+    #[inline]
     pub(super) fn record_evidence(&mut self, record: EvidenceRecord) -> Result<(), String> {
-        let sequence = self.state.rules.next_event_sequence;
-        self.state.rules.next_event_sequence = sequence
-            .checked_add(1)
-            .ok_or("event sequence resource limit")?;
-        let entry = TraceRecord {
-            sequence,
-            boundary: self.state.rules.rule_steps,
-            decisions_seen: u64::try_from(self.state.audit.journal.len())
-                .map_err(|_| "trace input count resource limit")?,
-            concessions_seen: u64::try_from(self.state.audit.external_inputs.len())
-                .map_err(|_| "trace input count resource limit")?,
-            record,
-        };
-        // Reserve exactly Detailed's retained payload in every trace mode so
-        // trace configuration cannot move the deterministic fault boundary.
-        let duplicate = match &entry.record {
-            EvidenceRecord::Event { event } => stored_history::payload_charge(event),
-            EvidenceRecord::Batch { .. } => 0,
-        };
-        self.state.rules.retained_auxiliary_charge = self
-            .state
-            .rules
-            .retained_auxiliary_charge
-            .saturating_add(stored_history::payload_charge(&entry))
-            .saturating_add(duplicate);
-        self.check_history_capacity()?;
-        if self.trace.mode == TraceMode::Off {
-            return Ok(());
-        }
-        let verification = self
+        record_evidence(self, record)
+    }
+}
+
+fn with_trace(prepared: Prepared, mode: TraceMode) -> RulesTxn {
+    let mut game = RulesTxn::new(prepared);
+    game.trace = TraceEvidence::new(mode);
+    game
+}
+fn trace(txn: &RulesTxn) -> &TraceEvidence {
+    &txn.trace
+}
+fn initial_trace() -> TraceEvidence {
+    TraceEvidence::new(TraceMode::Detailed)
+}
+fn record_event(txn: &mut RulesTxn, event: Event) -> Result<(), String> {
+    let reversed = matches!(event, Event::CastReversed { .. });
+    txn.record_evidence(EvidenceRecord::Event {
+        event: Box::new(event),
+    })?;
+    if reversed {
+        txn.cast_reversals = txn.cast_reversals.saturating_add(1);
+    }
+    Ok(())
+}
+fn record_evidence(txn: &mut RulesTxn, record: EvidenceRecord) -> Result<(), String> {
+    let sequence = txn.state.rules.next_event_sequence;
+    txn.rules_mut().next_event_sequence = sequence
+        .checked_add(1)
+        .ok_or("event sequence resource limit")?;
+    let entry = TraceRecord {
+        sequence,
+        boundary: txn.state.rules.rule_steps,
+        decisions_seen: u64::try_from(txn.state.audit.journal.len())
+            .map_err(|_| "trace input count resource limit")?,
+        concessions_seen: u64::try_from(txn.state.audit.external_inputs.len())
+            .map_err(|_| "trace input count resource limit")?,
+        record,
+    };
+    // Charge Detailed's retained payload in every trace mode so trace
+    // configuration cannot move the deterministic fault boundary.
+    // Trace v2 hashes the compact, typed serde encoding. Struct field
+    // order belongs to this build and all map keys are deterministic.
+    // Use the same encoding for the charge and the chain, without
+    // constructing a JSON Value or serializing the full record twice.
+    let charge = if txn.trace.mode == TraceMode::Off {
+        stored_history::payload_charge(&entry)
+    } else {
+        let verification = txn
             .trace
             .verification
             .as_mut()
             .ok_or("trace verification invariant")?;
-        let mut bytes = verification.sha256.as_bytes().to_vec();
+        let mut bytes = std::mem::take(&mut verification.sha256).into_bytes();
         bytes.push(0);
-        bytes.extend_from_slice(canonical(&entry)?.as_bytes());
+        let start = bytes.len();
+        serde_json::to_writer(&mut bytes, &entry).map_err(|e| e.to_string())?;
         verification.sha256 = sha256(&bytes);
-        verification.records = self.state.rules.next_event_sequence;
-        if self.trace.mode == TraceMode::Detailed {
-            if let EvidenceRecord::Event { event } = &entry.record {
-                self.trace.events.push((**event).clone());
-            }
-            self.trace.records.push(entry);
-        }
-        Ok(())
+        verification.records = txn.state.rules.next_event_sequence;
+        bytes.len() - start
+    };
+    txn.rules_mut().retained_auxiliary_charge = txn
+        .state
+        .rules
+        .retained_auxiliary_charge
+        .saturating_add(charge);
+    txn.check_history_capacity()?;
+    if txn.trace.mode == TraceMode::Stream {
+        txn.stream_buffer.push(entry);
+    } else if txn.trace.mode == TraceMode::Detailed {
+        txn.trace.records.push(entry);
     }
+    Ok(())
+}
+
+impl Game {
     pub fn replay_with_trace(
         prepared: Prepared,
         journal: &ReplayJournal,
         mode: TraceMode,
     ) -> Result<Self, String> {
         Self::replay_to(prepared, journal, None, mode)
+    }
+    /// Replay accepted inputs without crossing a recorded successful-step
+    /// boundary, as snapshot recovery does. A failed rules attempt at that
+    /// boundary is not made: the caller reproduces and classifies the recorded
+    /// end. `replay_with_trace` keeps rejecting a journal that faults.
+    pub fn replay_to_boundary(
+        prepared: Prepared,
+        journal: &ReplayJournal,
+        boundary: u64,
+        mode: TraceMode,
+    ) -> Result<Self, String> {
+        Self::replay_to(prepared, journal, Some(boundary), mode)
     }
 }

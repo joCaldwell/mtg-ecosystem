@@ -5,7 +5,6 @@ import { lex } from "../src/lexer.ts";
 import { Cursor } from "../src/parser/cursor.ts";
 import { parseCondition } from "../src/parser/refs.ts";
 import { parseOracleText } from "../src/parser/index.ts";
-import { analyzeCardBindings } from "../src/semantic/bindings.ts";
 
 // Actual clauses checked in cached Scryfall corpus SHA256
 // 5e97d5c4b94e8a080ec4615bbee6cc4528333ed921e47dd1d16990a28870ff60.
@@ -231,7 +230,7 @@ describe("zone-change history", () => {
   });
 });
 
-describe("historical limits and binding honesty", () => {
+describe("historical limits and grammar rejection", () => {
   it("rejects unsupported quantities, lookback windows, and paid-cost methods", () => {
     for (const text of [
       "it attacked or blocked since your last upkeep",
@@ -272,23 +271,6 @@ describe("historical limits and binding honesty", () => {
       const c = new Cursor(lex(text));
       assert.equal(parseCondition(c), null, text);
       assert.equal(c.pos, 0, text);
-    }
-  });
-
-  it("binds the references of history conditions but certifies them only with the engine's event history", () => {
-    for (const text of [
-      "When this creature enters, if you attacked this turn, draw a card.",
-      "When this creature enters, if you cast it, draw a card.",
-      "At end of combat, if this creature attacked this combat, draw a card.",
-      "When this creature enters, if a creature died this turn, draw a card.",
-    ]) {
-      const parsed = parseOracleText(text, "History fixture", { includeSourceProvenance: true });
-      assert.equal(parsed.ok, true, text);
-      const graph = analyzeCardBindings({ identity: "history", source: { name: "History fixture", layout: "normal" },
-        faces: [{ sourceFaceIndex: 0, result: parsed }] });
-      assert.equal(graph.fullyBound, false, text);
-      assert.equal(graph.referencesBound, true, text + JSON.stringify(graph.diagnostics));
-      assert.ok(graph.engineFeatures.some(need => need.feature === "event-history"), text);
     }
   });
 });

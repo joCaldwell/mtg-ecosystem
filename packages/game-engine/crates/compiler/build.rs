@@ -1,34 +1,9 @@
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeSet,
     env, fs,
     path::{Component, Path, PathBuf},
 };
 
-// Legacy evidence/mutation-test adapters only. Their contents and lengths come
-// from record-groups.json; they never determine executable catalog membership.
-const GROUPS: &[&str] = &[
-    "WIPES_RECORDS",
-    "SACRIFICE_RECORDS",
-    "REMOVAL_RECORDS",
-    "ATTACHMENT_RECORDS",
-    "FOUR_COLORS_RECORDS",
-    "MANA_RECORDS",
-    "STAPLES_RECORDS",
-    "RECORDS",
-    "COMMANDER_RECORDS",
-    "LIBRARY_RECORDS",
-    "DAMAGE_RECORDS",
-    "ACTION_RECORDS",
-    "STACK_RECORDS",
-    "DAMAGE_LIFE_RECORDS",
-    "TRIGGER_RECORDS",
-    "EFFECT_RECORDS",
-    "CHOICE_RECORDS",
-    "MATCH_RECORDS",
-    "TOKEN_RECORDS",
-    "COMBAT_KEYWORD_RECORDS",
-    "KEYWORD_RECORDS",
-];
 fn relative(base: &Path, name: &str) -> PathBuf {
     let mut out = PathBuf::new();
     for c in base.join(name).components() {
@@ -52,15 +27,10 @@ fn main() {
     // paths so repairing an input retriggers the build.
     // https://doc.rust-lang.org/cargo/reference/build-scripts.html#rerun-if-changed
     println!("cargo:rerun-if-changed={}", root.join("catalogs").display());
-    let mut files: BTreeSet<PathBuf> = [
-        "accepted-archives.json",
-        "record-groups.json",
-        "provenance.json",
-        "archive-manifest.json",
-    ]
-    .into_iter()
-    .map(PathBuf::from)
-    .collect();
+    let mut files: BTreeSet<PathBuf> = ["accepted-archives.json", "provenance.json"]
+        .into_iter()
+        .map(PathBuf::from)
+        .collect();
     let mut provenances = BTreeSet::from([PathBuf::from("provenance.json")]);
     if let Ok(entries) = fs::read_dir(root.join("catalogs")) {
         for entry in entries.flatten() {
@@ -94,57 +64,37 @@ fn main() {
             }
         }
     }
-    let groups: Result<BTreeMap<String, Vec<String>>, String> =
-        fs::read(root.join("record-groups.json"))
-            .map_err(|e| e.to_string())
-            .and_then(|raw| serde_json::from_slice(&raw).map_err(|e| e.to_string()));
-    let mut errors = vec![];
-    let groups = groups.unwrap_or_else(|e| {
-        errors.push(e);
-        BTreeMap::new()
-    });
-    for name in groups.keys() {
-        if !GROUPS.contains(&name.as_str()) {
-            errors.push(format!("unknown evidence record group {name}"));
-        }
-    }
-    let mut generated = String::new();
-    for name in GROUPS {
-        let records = groups.get(*name).cloned().unwrap_or_else(|| {
-            errors.push(format!("missing evidence record group {name}"));
-            vec![]
-        });
-        generated += &format!("pub const {name}: [(&str, &str); {}] = [\n", records.len());
-        for record in records {
-            files.insert(PathBuf::from(&record));
-            let raw = fs::read_to_string(root.join(&record)).unwrap_or_else(|e| {
-                errors.push(format!("{record}: {e}"));
-                String::new()
-            });
-            generated += &format!("({:?}, {raw:?}),\n", record.trim_end_matches(".json"));
-        }
-        generated += "];\n";
-    }
-    generated += &format!(
-        "pub const RECORD_GROUP_ERROR: Option<&str> = {:?};\n",
-        if errors.is_empty() {
-            None
-        } else {
-            Some(errors.join("; "))
-        }
+    let registry = json(&root, Path::new("accepted-archives.json")).expect("read archive registry");
+    let [current] = registry
+        .as_array()
+        .expect("archive registry array")
+        .as_slice()
+    else {
+        panic!("archive registry must contain one current registration");
+    };
+    let header_file = current["manifest_file"]
+        .as_str()
+        .expect("current archive header name");
+    assert!(
+        header_file.ends_with(".json")
+            && header_file
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
+    );
+    let header = fs::read_to_string(root.join(header_file)).expect("read current archive header");
+    files.insert(PathBuf::from(header_file));
+    let mut generated = format!(
+        "pub const CURRENT_HEADER_FILE: &str = {header_file:?};\npub const CURRENT_HEADER: &str = {header:?};\n",
     );
     generated += "pub const FILES: &[(&str, &str)] = &[\n";
-    // Embed source inputs only. Expected IR, policy copies and other evidence
-    // remain on disk; they are not needed for lowering or runtime diagnostics.
-    for name in files {
-        println!("cargo:rerun-if-changed={}", root.join(&name).display());
-        if let Ok(raw) = fs::read_to_string(root.join(&name)) {
+    // Embed the exact inputs needed to lower each reviewed manifest.
+    for name in &files {
+        println!("cargo:rerun-if-changed={}", root.join(name).display());
+        if let Ok(raw) = fs::read_to_string(root.join(name)) {
             generated += &format!("({:?}, {raw:?}),\n", name.to_str().unwrap());
         }
     }
     generated += "];\n";
-    let header = fs::read_to_string(root.join("archive-manifest.json")).unwrap_or_default();
-    generated += &format!("pub const MANIFEST: &str = {header:?};\n");
     fs::write(
         PathBuf::from(env::var("OUT_DIR").unwrap()).join("fixtures.rs"),
         generated,

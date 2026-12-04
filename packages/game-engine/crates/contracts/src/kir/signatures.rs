@@ -1,0 +1,1255 @@
+//! Checked slots for the verbs using the resolving evaluator.
+use super::*;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EvaluatedVerb {
+    Draw,
+    GainLife,
+    LoseLife,
+    Damage,
+    PutCounters,
+    /// CR 701.34a: another counter of each kind already there.
+    AddExistingCounters,
+    Sacrifice,
+    Discard,
+    Mill,
+    /// CR 401.2, 406.3: the top cards of a library move to exile face up.
+    ExileLibraryTop,
+    /// CR 611.2a-b: a permission to play exact exiled cards.
+    GrantPlay,
+    /// CR 608.2g: cast or play exact cards during resolution.
+    Play,
+    CreateTokens,
+    /// CR 400.3, 400.7: a zone change.
+    Move,
+    AdditionalLandPlays,
+    TapStatus,
+    Counter,
+    Destroy,
+    ChangeFace,
+    Search,
+    Shuffle,
+    PartitionLibrary,
+    CapturedPrefix,
+    /// CR 611.2c: a resolved continuous effect. Its step result is the set
+    /// it captured; the evaluator does not perform it.
+    Continuous,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OperandClass {
+    Source,
+    /// CR 201.5a: the object whose static grants the ability.
+    Grantor,
+    /// CR 301.5f, 303.4m: the object the source is attached to.
+    Attached,
+    Controller,
+    Target,
+    TargetRelation,
+    EventPlayer,
+    EventObject,
+    EventStackObject,
+    /// CR 603.2, 608.2h: the number the triggering event carried ("that much").
+    EventAmount,
+    ObjectRelation,
+    Bound,
+    PlayerDomain,
+    Fixed,
+    AnnouncedX,
+    Measure,
+    StepResult,
+    CostResult,
+}
+
+impl OperandClass {
+    pub fn reference(reference: &Ref) -> Option<Self> {
+        Some(match reference {
+            Ref::Source => Self::Source,
+            Ref::Grantor => Self::Grantor,
+            Ref::AttachedTo => Self::Attached,
+            Ref::Controller { .. } => Self::Controller,
+            Ref::ActivePlayer => return None,
+            Ref::Target { .. } => Self::Target,
+            Ref::EventPlayer { .. } => Self::EventPlayer,
+            Ref::EventObject { .. } => Self::EventObject,
+            Ref::EventStackObject => Self::EventStackObject,
+            Ref::EventAmount => Self::EventAmount,
+            Ref::BoundVar { .. } => Self::Bound,
+            Ref::AnnouncedX => Self::AnnouncedX,
+            Ref::StepResult { .. } => Self::StepResult,
+            Ref::CostResult { .. } => Self::CostResult,
+        })
+    }
+
+    pub fn player(player: &PlayerExpr) -> Option<Self> {
+        match player {
+            player if player.is_group() => Some(Self::PlayerDomain),
+            PlayerExpr::Is { who } => Self::reference(who),
+            PlayerExpr::ControllerOf { object } | PlayerExpr::OwnerOf { object } => {
+                Self::reference(object).map(|class| match class {
+                    Self::Target => Self::TargetRelation,
+                    _ => Self::ObjectRelation,
+                })
+            }
+            PlayerExpr::Where { players, .. } => Self::player(players),
+            PlayerExpr::Union { members } => match members.as_slice() {
+                [player] => Self::player(player),
+                _ => Some(Self::PlayerDomain),
+            },
+            PlayerExpr::EachPlayer | PlayerExpr::OpponentsOf { .. } => Some(Self::PlayerDomain),
+        }
+    }
+
+    pub fn amount(amount: &Amount) -> Option<Self> {
+        match amount {
+            Amount::Fixed { .. } => Some(Self::Fixed),
+            Amount::Var { of } => Self::reference(of),
+            _ => Some(Self::Measure),
+        }
+    }
+
+    /// A set of objects: one referenced object, or a set computed when the
+    /// step is performed (CR 608.2h).
+    pub fn set(set: &SetExpr) -> Option<Self> {
+        match set {
+            SetExpr::One { object } => Self::reference(object),
+            SetExpr::Matching { .. } => Some(Self::Measure),
+            SetExpr::Pool { pool } => Self::reference(pool),
+            SetExpr::Targets { .. } => Some(Self::Target),
+            SetExpr::Result { .. } | SetExpr::LiveResult { .. } | SetExpr::Captured {} => {
+                Some(Self::StepResult)
+            }
+            SetExpr::Revealed { .. } => Some(Self::Bound),
+        }
+    }
+
+    /// Every recipient part of a damage step (CR 120.2).
+    pub fn recipients(to: &DamageTo) -> Vec<Option<Self>> {
+        match to {
+            DamageTo::Ref { who } => vec![Self::reference(who)],
+            DamageTo::Players { players } => vec![Self::player(players)],
+            DamageTo::Objects { set } => vec![Self::set(set)],
+            DamageTo::All { parts } => parts.iter().flat_map(Self::recipients).collect(),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum QuantityDomain {
+    NonNegative,
+    Positive,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ObjectUse {
+    ActOnLiveIncarnation,
+    ReadCurrentOrLastKnown,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Absent {
+    SkipMember,
+    SkipVerb,
+    Reject,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AbsentReason {
+    IllegalTarget,
+    NotChosen,
+    DepartedPlayer,
+    /// The expression is defined and its condition selected no player.
+    NoMatchingPlayer,
+    NoEventMember,
+    NotPerformed,
+    /// CR 301.5f, 303.4m: the source is attached to no object.
+    Unattached,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Resolved<T> {
+    Present(T),
+    Absent(AbsentReason),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Distribution {
+    Single,
+    EachSequential,
+    EachSimultaneous,
+    CollectThenSimultaneous,
+}
+
+pub struct OperandSlot {
+    pub field: &'static str,
+    pub accepts: &'static [OperandClass],
+    pub quantity: Option<QuantityDomain>,
+    pub absent: Absent,
+}
+
+impl OperandSlot {
+    pub(super) fn check_class(&self, class: Option<OperandClass>) -> Result<(), KirError> {
+        if class.is_some_and(|class| self.accepts.contains(&class)) {
+            Ok(())
+        } else {
+            Err(KirError::Unaudited(format!(
+                "unsupported {} operand",
+                self.field
+            )))
+        }
+    }
+}
+
+/// CR 701.26, 608.2b, 608.2h: tap and untap consume the same set of live
+/// permanents. The executor reads either a singleton, simultaneous targets
+/// or a battlefield query, with the same availability rules for both verbs.
+const BATTLEFIELD_SUBJECTS: OperandSlot = OperandSlot {
+    field: "what",
+    accepts: &[
+        OperandClass::Source,
+        OperandClass::Attached,
+        OperandClass::Target,
+        OperandClass::EventObject,
+        OperandClass::Measure,
+    ],
+    quantity: None,
+    absent: Absent::SkipMember,
+};
+
+/// CR 608.2c, 611.2c: tap and untap also read the set the immediately
+/// preceding continuous step captured ("untap them").
+const TAP_SUBJECTS: OperandSlot = OperandSlot {
+    accepts: &[
+        OperandClass::Source,
+        OperandClass::Attached,
+        OperandClass::Target,
+        OperandClass::Measure,
+        OperandClass::StepResult,
+    ],
+    ..BATTLEFIELD_SUBJECTS
+};
+
+pub struct VerbSignature {
+    pub verb: EvaluatedVerb,
+    pub slots: &'static [OperandSlot],
+    pub distribution: Distribution,
+    pub object_result_read: ObjectUse,
+    pub projections: &'static [StepRole],
+}
+
+const PLAYER_CLASSES: &[OperandClass] = &[
+    OperandClass::Controller,
+    OperandClass::Target,
+    OperandClass::TargetRelation,
+    OperandClass::EventPlayer,
+    OperandClass::ObjectRelation,
+    OperandClass::Bound,
+    OperandClass::PlayerDomain,
+    OperandClass::StepResult,
+    OperandClass::CostResult,
+];
+
+const QUANTITY_CLASSES: &[OperandClass] = &[
+    OperandClass::Fixed,
+    OperandClass::AnnouncedX,
+    OperandClass::Measure,
+    OperandClass::StepResult,
+    OperandClass::CostResult,
+    OperandClass::EventAmount,
+];
+
+const fn quantity(domain: QuantityDomain) -> OperandSlot {
+    OperandSlot {
+        field: "amount",
+        accepts: QUANTITY_CLASSES,
+        quantity: Some(domain),
+        absent: Absent::SkipVerb,
+    }
+}
+
+const PLAYER_AMOUNT: &[OperandSlot] = &[
+    OperandSlot {
+        field: "player",
+        accepts: PLAYER_CLASSES,
+        quantity: None,
+        absent: Absent::SkipVerb,
+    },
+    quantity(QuantityDomain::NonNegative),
+];
+
+/// CR 120.1-120.3, 608.2h: the object that deals the damage, its recipients
+/// and the amount. A source that left reads last-known information.
+const DAMAGE_SLOTS: &[OperandSlot] = &[
+    OperandSlot {
+        field: "source",
+        accepts: &[
+            OperandClass::Source,
+            OperandClass::Target,
+            OperandClass::EventObject,
+            OperandClass::Bound,
+        ],
+        quantity: None,
+        absent: Absent::SkipVerb,
+    },
+    OperandSlot {
+        field: "to",
+        accepts: &[
+            OperandClass::Source,
+            OperandClass::Attached,
+            OperandClass::Controller,
+            OperandClass::Target,
+            OperandClass::TargetRelation,
+            OperandClass::EventPlayer,
+            OperandClass::EventObject,
+            OperandClass::ObjectRelation,
+            OperandClass::Bound,
+            OperandClass::PlayerDomain,
+            OperandClass::Measure,
+            OperandClass::StepResult,
+            OperandClass::CostResult,
+        ],
+        quantity: None,
+        absent: Absent::SkipMember,
+    },
+    quantity(QuantityDomain::Positive),
+];
+
+/// CR 122.1, 122.6: the permanents that receive counters and how many each.
+const COUNTER_SLOTS: &[OperandSlot] = &[
+    OperandSlot {
+        field: "on",
+        accepts: &[
+            OperandClass::Source,
+            OperandClass::Attached,
+            OperandClass::Target,
+            OperandClass::EventObject,
+            OperandClass::Bound,
+            OperandClass::Measure,
+            OperandClass::StepResult,
+            OperandClass::CostResult,
+        ],
+        quantity: None,
+        absent: Absent::SkipMember,
+    },
+    quantity(QuantityDomain::Positive),
+];
+
+/// CR 701.34a, 122.1: the permanents and the players that get another
+/// counter of each kind they already have, and how many more of each.
+const EXISTING_COUNTER_SLOTS: &[OperandSlot] = &[
+    OperandSlot {
+        field: "on",
+        accepts: &[OperandClass::Bound],
+        quantity: None,
+        absent: Absent::SkipMember,
+    },
+    OperandSlot {
+        field: "players",
+        accepts: &[OperandClass::Bound],
+        quantity: None,
+        absent: Absent::SkipMember,
+    },
+    quantity(QuantityDomain::Positive),
+];
+
+/// CR 701.21a, 609.3: who sacrifices, how many and which permanents: one
+/// designated permanent ("sacrifice it") or a choice among the permanents
+/// that player controls.
+const SACRIFICE_SLOTS: &[OperandSlot] = &[
+    OperandSlot {
+        field: "player",
+        accepts: PLAYER_CLASSES,
+        quantity: None,
+        absent: Absent::SkipVerb,
+    },
+    quantity(QuantityDomain::Positive),
+    OperandSlot {
+        field: "what",
+        accepts: &[
+            OperandClass::Source,
+            OperandClass::Grantor,
+            OperandClass::EventObject,
+            OperandClass::Measure,
+            OperandClass::StepResult,
+        ],
+        quantity: None,
+        absent: Absent::SkipMember,
+    },
+];
+
+/// CR 400.3, 400.7, 608.2b-c: the objects that change zones and, for
+/// battlefield entry, the player under whose control they enter (CR 110.2a).
+/// Each object goes to its owner's zone; a new incarnation is never moved.
+const MOVE_SLOTS: &[OperandSlot] = &[
+    OperandSlot {
+        field: "what",
+        accepts: &[
+            OperandClass::Source,
+            OperandClass::Attached,
+            OperandClass::Target,
+            OperandClass::EventObject,
+            OperandClass::Measure,
+            OperandClass::StepResult,
+            OperandClass::Bound,
+        ],
+        quantity: None,
+        absent: Absent::SkipMember,
+    },
+    OperandSlot {
+        field: "controller",
+        accepts: &[
+            OperandClass::Controller,
+            OperandClass::TargetRelation,
+            OperandClass::ObjectRelation,
+        ],
+        quantity: None,
+        absent: Absent::SkipVerb,
+    },
+];
+
+const DRAW: VerbSignature = VerbSignature {
+    verb: EvaluatedVerb::Draw,
+    slots: PLAYER_AMOUNT,
+    distribution: Distribution::EachSequential,
+    object_result_read: ObjectUse::ActOnLiveIncarnation,
+    projections: &[StepRole::Amount, StepRole::Objects, StepRole::Player],
+};
+const GAIN: VerbSignature = VerbSignature {
+    verb: EvaluatedVerb::GainLife,
+    slots: PLAYER_AMOUNT,
+    distribution: Distribution::EachSimultaneous,
+    object_result_read: ObjectUse::ActOnLiveIncarnation,
+    projections: &[StepRole::Amount, StepRole::Player],
+};
+const LOSS: VerbSignature = VerbSignature {
+    verb: EvaluatedVerb::LoseLife,
+    ..GAIN
+};
+const DAMAGE: VerbSignature = VerbSignature {
+    verb: EvaluatedVerb::Damage,
+    slots: DAMAGE_SLOTS,
+    distribution: Distribution::EachSimultaneous,
+    object_result_read: ObjectUse::ActOnLiveIncarnation,
+    projections: &[StepRole::Amount, StepRole::Objects, StepRole::Player],
+};
+const COUNTERS: VerbSignature = VerbSignature {
+    verb: EvaluatedVerb::PutCounters,
+    slots: COUNTER_SLOTS,
+    distribution: Distribution::EachSimultaneous,
+    object_result_read: ObjectUse::ActOnLiveIncarnation,
+    projections: &[StepRole::Amount, StepRole::Objects],
+};
+/// CR 701.34a: one simultaneous placement over every chosen permanent and
+/// player; a later step reads no result of it.
+const EXISTING_COUNTERS: VerbSignature = VerbSignature {
+    verb: EvaluatedVerb::AddExistingCounters,
+    slots: EXISTING_COUNTER_SLOTS,
+    distribution: Distribution::EachSimultaneous,
+    object_result_read: ObjectUse::ActOnLiveIncarnation,
+    projections: &[],
+};
+const MILL: VerbSignature = VerbSignature {
+    verb: EvaluatedVerb::Mill,
+    slots: PLAYER_AMOUNT,
+    distribution: Distribution::EachSimultaneous,
+    object_result_read: ObjectUse::ReadCurrentOrLastKnown,
+    projections: &[StepRole::Amount, StepRole::Objects, StepRole::Player],
+};
+/// CR 401.2, 406.3, 400.7: the library prefix moves to exile together; the
+/// public successors are the step's result.
+const EXILE_LIBRARY_TOP: VerbSignature = VerbSignature {
+    verb: EvaluatedVerb::ExileLibraryTop,
+    ..MILL
+};
+/// CR 608.2g, 400.7: the live cards the controller may cast or play now.
+const PLAY: VerbSignature = VerbSignature {
+    verb: EvaluatedVerb::Play,
+    slots: &[OperandSlot {
+        field: "what",
+        accepts: &[
+            OperandClass::StepResult,
+            OperandClass::Target,
+            OperandClass::Measure,
+            OperandClass::ObjectRelation,
+        ],
+        quantity: None,
+        absent: Absent::SkipVerb,
+    }],
+    distribution: Distribution::Single,
+    object_result_read: ObjectUse::ActOnLiveIncarnation,
+    projections: &[],
+};
+/// CR 611.2a-b, 400.7: the exact live exiled successors a prior step of the
+/// same instruction sequence produced. The controller is the permitted player.
+const GRANT_PLAY: VerbSignature = VerbSignature {
+    verb: EvaluatedVerb::GrantPlay,
+    slots: &[OperandSlot {
+        field: "what",
+        accepts: &[
+            OperandClass::StepResult,
+            OperandClass::Target,
+            OperandClass::Measure,
+        ],
+        quantity: None,
+        absent: Absent::SkipVerb,
+    }],
+    distribution: Distribution::Single,
+    object_result_read: ObjectUse::ActOnLiveIncarnation,
+    projections: &[],
+};
+const DISCARD: VerbSignature = VerbSignature {
+    verb: EvaluatedVerb::Discard,
+    distribution: Distribution::CollectThenSimultaneous,
+    ..MILL
+};
+/// CR 400.7, 608.2c: the moved objects and their number. Characteristics of
+/// a moved card are its public successor's or its last-known ones.
+const MOVE: VerbSignature = VerbSignature {
+    verb: EvaluatedVerb::Move,
+    slots: MOVE_SLOTS,
+    distribution: Distribution::EachSimultaneous,
+    object_result_read: ObjectUse::ReadCurrentOrLastKnown,
+    projections: &[StepRole::Amount, StepRole::Objects],
+};
+const TAP_STATUS: VerbSignature = VerbSignature {
+    verb: EvaluatedVerb::TapStatus,
+    slots: &[TAP_SUBJECTS],
+    distribution: Distribution::EachSimultaneous,
+    object_result_read: ObjectUse::ActOnLiveIncarnation,
+    projections: &[],
+};
+const DESTROY: VerbSignature = VerbSignature {
+    verb: EvaluatedVerb::Destroy,
+    slots: &[BATTLEFIELD_SUBJECTS],
+    ..TAP_STATUS
+};
+/// CR 608.2c, 611.2c: a continuous step's objects are the battlefield
+/// incarnations its effect captured, phased-out permanents excluded
+/// (CR 702.26e). It has no evaluated operands.
+const CONTINUOUS: VerbSignature = VerbSignature {
+    verb: EvaluatedVerb::Continuous,
+    slots: &[],
+    distribution: Distribution::EachSimultaneous,
+    object_result_read: ObjectUse::ActOnLiveIncarnation,
+    projections: &[StepRole::Objects],
+};
+const CHANGE_FACE: VerbSignature = VerbSignature {
+    verb: EvaluatedVerb::ChangeFace,
+    slots: &[OperandSlot {
+        accepts: &[OperandClass::Source],
+        ..BATTLEFIELD_SUBJECTS
+    }],
+    distribution: Distribution::Single,
+    ..TAP_STATUS
+};
+const COUNTER: VerbSignature = VerbSignature {
+    verb: EvaluatedVerb::Counter,
+    slots: &[OperandSlot {
+        accepts: &[OperandClass::Target, OperandClass::EventStackObject],
+        ..BATTLEFIELD_SUBJECTS
+    }],
+    ..CHANGE_FACE
+};
+const LIBRARY_ACTOR: OperandSlot = OperandSlot {
+    accepts: &[OperandClass::Controller, OperandClass::TargetRelation],
+    ..PLAYER_AMOUNT[0]
+};
+const SHUFFLE: VerbSignature = VerbSignature {
+    verb: EvaluatedVerb::Shuffle,
+    slots: &[LIBRARY_ACTOR],
+    ..CHANGE_FACE
+};
+const SEARCH: VerbSignature = VerbSignature {
+    verb: EvaluatedVerb::Search,
+    slots: &[LIBRARY_ACTOR, quantity(QuantityDomain::Positive)],
+    distribution: Distribution::CollectThenSimultaneous,
+    ..SHUFFLE
+};
+const PARTITION_LIBRARY: VerbSignature = VerbSignature {
+    verb: EvaluatedVerb::PartitionLibrary,
+    slots: SEARCH.slots,
+    ..SEARCH
+};
+const CAPTURED_PREFIX: VerbSignature = VerbSignature {
+    verb: EvaluatedVerb::CapturedPrefix,
+    slots: &[LIBRARY_ACTOR, quantity(QuantityDomain::Positive)],
+    ..SHUFFLE
+};
+const LAND_PLAYS: VerbSignature = VerbSignature {
+    verb: EvaluatedVerb::AdditionalLandPlays,
+    slots: &[
+        OperandSlot {
+            accepts: &[OperandClass::Controller],
+            ..PLAYER_AMOUNT[0]
+        },
+        OperandSlot {
+            accepts: &[OperandClass::Fixed],
+            ..quantity(QuantityDomain::Positive)
+        },
+    ],
+    distribution: Distribution::Single,
+    object_result_read: ObjectUse::ActOnLiveIncarnation,
+    projections: &[],
+};
+const SACRIFICE: VerbSignature = VerbSignature {
+    verb: EvaluatedVerb::Sacrifice,
+    slots: SACRIFICE_SLOTS,
+    distribution: Distribution::CollectThenSimultaneous,
+    object_result_read: ObjectUse::ActOnLiveIncarnation,
+    projections: &[StepRole::Amount, StepRole::Objects, StepRole::Player],
+};
+
+/// CR 111.1-111.2, 608.2h: who creates the tokens and how many, read as the
+/// step is performed. The creating player is the ability's controller, the
+/// event's player, or the current or last-known controller of an announced
+/// target or of the event's object.
+const TOKEN_SLOTS: &[OperandSlot] = &[
+    OperandSlot {
+        field: "controller",
+        accepts: &[
+            OperandClass::Controller,
+            OperandClass::Target,
+            OperandClass::TargetRelation,
+            OperandClass::EventPlayer,
+            OperandClass::ObjectRelation,
+            OperandClass::Bound,
+            OperandClass::PlayerDomain,
+        ],
+        quantity: None,
+        absent: Absent::SkipVerb,
+    },
+    quantity(QuantityDomain::NonNegative),
+];
+
+/// CR 111.1, 614.1: the tokens the step created, however many a
+/// replacement made.
+const TOKENS: VerbSignature = VerbSignature {
+    verb: EvaluatedVerb::CreateTokens,
+    slots: TOKEN_SLOTS,
+    distribution: Distribution::EachSimultaneous,
+    object_result_read: ObjectUse::ActOnLiveIncarnation,
+    projections: &[StepRole::Objects],
+};
+
+/// The operands of an evaluated verb, in signature slot order.
+#[derive(Clone, Copy, Debug)]
+pub enum Evaluated<'a> {
+    PlayerAmount {
+        player: &'a PlayerExpr,
+        amount: &'a Amount,
+    },
+    Damage {
+        source: &'a Ref,
+        to: &'a DamageTo,
+        amount: &'a Amount,
+    },
+    Counters {
+        on: &'a SetExpr,
+        counter: &'a CounterKind,
+        amount: &'a Amount,
+    },
+    ExistingCounters {
+        on: &'a SetExpr,
+        players: &'a PlayerExpr,
+        amount: &'a Amount,
+    },
+    Discard {
+        player: &'a PlayerExpr,
+        amount: Option<&'a Amount>,
+        random: bool,
+    },
+    Sacrifice {
+        player: &'a PlayerExpr,
+        /// `None`: every qualifying permanent, without a choice.
+        count: Option<&'a Amount>,
+        what: &'a SetExpr,
+        greatest_power: bool,
+    },
+    Tokens {
+        controller: &'a PlayerExpr,
+        count: &'a Amount,
+        token: &'a TokenSpec,
+        tapped: bool,
+    },
+    Move {
+        what: &'a SetExpr,
+        to: &'a Destination,
+    },
+    TapStatus {
+        what: &'a SetExpr,
+        tap: bool,
+    },
+    Destroy {
+        what: &'a SetExpr,
+        regeneration_forbidden: bool,
+    },
+    ChangeFace {
+        what: &'a Ref,
+        change: FaceChange,
+    },
+    Counter {
+        what: &'a Ref,
+    },
+    Shuffle {
+        player: &'a PlayerExpr,
+    },
+    Search {
+        player: &'a PlayerExpr,
+        search: &'a SearchSpec,
+    },
+    PartitionLibrary {
+        player: &'a PlayerExpr,
+        amount: &'a Amount,
+        destination: LibraryPartitionDestination,
+    },
+    CapturedPrefix {
+        player: &'a PlayerExpr,
+        amount: &'a Amount,
+        selection: Option<&'a LookSelection>,
+    },
+    GrantPlay {
+        what: &'a SetExpr,
+        action: PlayAction,
+        until: &'a Until,
+    },
+    Play {
+        what: &'a SetExpr,
+        action: PlayAction,
+        without_mana_cost: bool,
+        any_number: bool,
+    },
+}
+
+impl<'a> Evaluated<'a> {
+    /// The quantity read at step start, when the verb names one.
+    pub fn amount(&self) -> Option<&'a Amount> {
+        match *self {
+            Self::PlayerAmount { amount, .. }
+            | Self::Damage { amount, .. }
+            | Self::Counters { amount, .. }
+            | Self::ExistingCounters { amount, .. }
+            | Self::Tokens { count: amount, .. }
+            | Self::PartitionLibrary { amount, .. }
+            | Self::CapturedPrefix { amount, .. } => Some(amount),
+            Self::Discard { amount, .. } | Self::Sacrifice { count: amount, .. } => amount,
+            Self::Search { search, .. } => Some(&search.maximum),
+            Self::Move { .. }
+            | Self::TapStatus { .. }
+            | Self::Destroy { .. }
+            | Self::ChangeFace { .. }
+            | Self::Counter { .. }
+            | Self::Shuffle { .. }
+            | Self::GrantPlay { .. }
+            | Self::Play { .. } => None,
+        }
+    }
+
+    /// CR 701.21a: "sacrifice it" names one exact permanent instead of a
+    /// choice among the player's permanents.
+    pub fn designated(&self) -> Option<&'a Ref> {
+        match *self {
+            Self::Sacrifice {
+                what: SetExpr::One { object },
+                ..
+            } => Some(object),
+            _ => None,
+        }
+    }
+
+    /// Each slot with the classes of the operands it holds, in slot order.
+    pub fn classes(
+        &self,
+        signature: &'static VerbSignature,
+    ) -> Vec<(&'static OperandSlot, Option<OperandClass>)> {
+        let slot = |index: usize| &signature.slots[index];
+        match *self {
+            Self::PlayerAmount { player, amount }
+            | Self::PartitionLibrary { player, amount, .. }
+            | Self::CapturedPrefix { player, amount, .. }
+            | Self::Search {
+                player,
+                search: SearchSpec {
+                    maximum: amount, ..
+                },
+            } => vec![
+                (slot(0), OperandClass::player(player)),
+                (slot(1), OperandClass::amount(amount)),
+            ],
+            Self::Shuffle { player } => vec![(slot(0), OperandClass::player(player))],
+            Self::TapStatus { what, .. }
+            | Self::Destroy { what, .. }
+            | Self::GrantPlay { what, .. }
+            | Self::Play { what, .. } => vec![(slot(0), OperandClass::set(what))],
+            Self::ChangeFace { what, .. } | Self::Counter { what } => {
+                vec![(slot(0), OperandClass::reference(what))]
+            }
+            Self::Discard { player, amount, .. } => {
+                let mut out = vec![(slot(0), OperandClass::player(player))];
+                if let Some(amount) = amount {
+                    out.push((slot(1), OperandClass::amount(amount)));
+                }
+                out
+            }
+            Self::Damage { source, to, amount } => {
+                let mut out = vec![(slot(0), OperandClass::reference(source))];
+                out.extend(
+                    OperandClass::recipients(to)
+                        .into_iter()
+                        .map(|c| (slot(1), c)),
+                );
+                out.push((slot(2), OperandClass::amount(amount)));
+                out
+            }
+            Self::Counters { on, amount, .. } => vec![
+                (slot(0), OperandClass::set(on)),
+                (slot(1), OperandClass::amount(amount)),
+            ],
+            Self::ExistingCounters {
+                on,
+                players,
+                amount,
+            } => vec![
+                (slot(0), OperandClass::set(on)),
+                (slot(1), OperandClass::player(players)),
+                (slot(2), OperandClass::amount(amount)),
+            ],
+            Self::Tokens {
+                controller, count, ..
+            } => vec![
+                (slot(0), OperandClass::player(controller)),
+                (slot(1), OperandClass::amount(count)),
+            ],
+            Self::Move { what, to } => {
+                let mut out = vec![(slot(0), OperandClass::set(what))];
+                if let Destination::Battlefield { controller, .. } = to {
+                    out.push((slot(1), OperandClass::player(controller)));
+                }
+                out
+            }
+            Self::Sacrifice {
+                player,
+                count,
+                what,
+                ..
+            } => [
+                Some((slot(0), OperandClass::player(player))),
+                count.map(|count| (slot(1), OperandClass::amount(count))),
+                Some((slot(2), OperandClass::set(what))),
+            ]
+            .into_iter()
+            .flatten()
+            .collect(),
+        }
+    }
+}
+
+impl Verb {
+    /// The signature and operands of a verb the resolving evaluator performs.
+    pub fn evaluated(&self) -> Option<(&'static VerbSignature, Evaluated<'_>)> {
+        match self {
+            Self::AdditionalLandPlays { player, amount } => {
+                Some((&LAND_PLAYS, Evaluated::PlayerAmount { player, amount }))
+            }
+            Self::Tap { what } | Self::Untap { what } => Some((
+                &TAP_STATUS,
+                Evaluated::TapStatus {
+                    what,
+                    tap: matches!(self, Self::Tap { .. }),
+                },
+            )),
+            Self::Destroy {
+                what,
+                regeneration_forbidden,
+            } => Some((
+                &DESTROY,
+                Evaluated::Destroy {
+                    what,
+                    regeneration_forbidden: *regeneration_forbidden,
+                },
+            )),
+            Self::ChangeFace { what, change } => Some((
+                &CHANGE_FACE,
+                Evaluated::ChangeFace {
+                    what,
+                    change: *change,
+                },
+            )),
+            Self::Counter { what } => Some((&COUNTER, Evaluated::Counter { what })),
+            Self::Shuffle { player } => Some((&SHUFFLE, Evaluated::Shuffle { player })),
+            Self::Search { player, search } => {
+                Some((&SEARCH, Evaluated::Search { player, search }))
+            }
+            Self::ReorderLibraryTop { player, amount } => Some((
+                &CAPTURED_PREFIX,
+                Evaluated::CapturedPrefix {
+                    player,
+                    amount,
+                    selection: None,
+                },
+            )),
+            Self::LookChooseHand {
+                player,
+                amount,
+                selection,
+            } => Some((
+                &CAPTURED_PREFIX,
+                Evaluated::CapturedPrefix {
+                    player,
+                    amount,
+                    selection: Some(selection),
+                },
+            )),
+            Self::PartitionLibraryTop {
+                player,
+                amount,
+                destination,
+            } => Some((
+                &PARTITION_LIBRARY,
+                Evaluated::PartitionLibrary {
+                    player,
+                    amount,
+                    destination: *destination,
+                },
+            )),
+            Self::Mill { player, amount } => {
+                Some((&MILL, Evaluated::PlayerAmount { player, amount }))
+            }
+            Self::ExileLibraryTop { player, amount, .. } => Some((
+                &EXILE_LIBRARY_TOP,
+                Evaluated::PlayerAmount { player, amount },
+            )),
+            Self::Play {
+                what,
+                action,
+                without_mana_cost,
+                any_number,
+                ..
+            } => Some((
+                &PLAY,
+                Evaluated::Play {
+                    what,
+                    action: *action,
+                    without_mana_cost: *without_mana_cost,
+                    any_number: *any_number,
+                },
+            )),
+            Self::GrantPlay {
+                what,
+                action,
+                until,
+            } => Some((
+                &GRANT_PLAY,
+                Evaluated::GrantPlay {
+                    what,
+                    action: *action,
+                    until,
+                },
+            )),
+            // CR 608.2n: a resolving spell shuffling itself is its own
+            // departure from the stack, part of its resolution.
+            Self::Move {
+                what: SetExpr::One {
+                    object: Ref::Source,
+                },
+                to: Destination::OwnerLibraryShuffled | Destination::BattlefieldWithEffects { .. },
+            } => None,
+            Self::Move { what, to } => Some((&MOVE, Evaluated::Move { what, to })),
+            Self::Discard {
+                player,
+                amount,
+                random,
+            } => Some((
+                &DISCARD,
+                Evaluated::Discard {
+                    player,
+                    amount: amount.as_ref(),
+                    random: *random,
+                },
+            )),
+            Self::Draw { player, amount } => {
+                Some((&DRAW, Evaluated::PlayerAmount { player, amount }))
+            }
+            Self::GainLife { player, amount } => {
+                Some((&GAIN, Evaluated::PlayerAmount { player, amount }))
+            }
+            Self::LoseLife { player, amount } => {
+                Some((&LOSS, Evaluated::PlayerAmount { player, amount }))
+            }
+            Self::Damage { source, to, amount } => {
+                Some((&DAMAGE, Evaluated::Damage { source, to, amount }))
+            }
+            Self::PutCounters {
+                on,
+                counter,
+                amount,
+            } => Some((
+                &COUNTERS,
+                Evaluated::Counters {
+                    on,
+                    counter,
+                    amount,
+                },
+            )),
+            Self::AddExistingCounters {
+                on,
+                players,
+                amount,
+            } => Some((
+                &EXISTING_COUNTERS,
+                Evaluated::ExistingCounters {
+                    on,
+                    players,
+                    amount,
+                },
+            )),
+            Self::Sacrifice {
+                player,
+                count,
+                what,
+                greatest_power,
+            } => Some((
+                &SACRIFICE,
+                Evaluated::Sacrifice {
+                    player,
+                    count: count.as_ref(),
+                    what,
+                    greatest_power: *greatest_power,
+                },
+            )),
+            Self::CreateTokens {
+                controller,
+                count,
+                token,
+                tapped,
+            } => Some((
+                &TOKENS,
+                Evaluated::Tokens {
+                    controller,
+                    count,
+                    token,
+                    tapped: *tapped,
+                },
+            )),
+            _ => None,
+        }
+    }
+
+    pub fn is_evaluated(&self) -> bool {
+        self.evaluated().is_some()
+    }
+}
+
+/// The leaf that supplies one unambiguous projection within a Seq sibling.
+/// Stage 1 allows a direct action or a single guarded body.
+pub fn step_producer(node: &Node) -> Option<(&'static VerbSignature, Option<u32>)> {
+    let (verb, child) = step_producer_verb(node)?;
+    Some((producer_signature(verb)?, child))
+}
+
+/// CR 609.3, 701.9, 701.21: these group actions settle a player
+/// projection even when nobody can act. An admitted destination redirect
+/// preserves the discard or sacrifice action (CR 614.6).
+pub fn group_movement_player(verb: &Verb) -> Option<&PlayerExpr> {
+    let (player, amount) = match verb {
+        Verb::Discard {
+            player,
+            amount,
+            random: false,
+        } => (player, amount),
+        Verb::Sacrifice {
+            player,
+            count,
+            what:
+                SetExpr::Matching {
+                    zone: ZoneExpr::Battlefield,
+                    ..
+                },
+            greatest_power: false,
+        } => (player, count),
+        _ => return None,
+    };
+    (amount.as_ref().and_then(Amount::as_fixed) == Some(&Quantity::from(1))
+        && (*player == PlayerExpr::EachPlayer || player.is_opponents_of_you()))
+    .then_some(player)
+}
+
+/// CR 608.2e–f: the straight-line player bodies the executor can perform
+/// one action at a time, across all members. Draws whose quantities are
+/// already settled read them in APNAP order (CR 121.2c).
+pub fn distributes_player_actions(var: u32, body: &Node) -> bool {
+    let member = |player: &PlayerExpr| matches!(player, PlayerExpr::Is { who: Ref::BoundVar { id } } if *id == var);
+    let steps = match body {
+        Node::Seq(steps) => steps.as_slice(),
+        body => std::slice::from_ref(body),
+    };
+    !steps.is_empty()
+        && steps.iter().all(|step| {
+            let Node::Do(verb) = step else { return false };
+            match verb {
+                Verb::CreateTokens {
+                    controller,
+                    token: TokenSpec::Creature { .. } | TokenSpec::Predefined { .. },
+                    ..
+                } => member(controller),
+                Verb::Draw { player, amount } => member(player) && settled_player_quantity(amount),
+                Verb::Discard { player, amount, .. }
+                | Verb::Sacrifice {
+                    player,
+                    count: amount,
+                    ..
+                } => {
+                    member(player)
+                        && amount
+                            .as_ref()
+                            .is_none_or(|amount| amount.as_fixed().is_some())
+                }
+                Verb::Damage { amount, .. } => amount.as_fixed().is_some(),
+                Verb::GainLife { player, amount }
+                | Verb::LoseLife { player, amount }
+                | Verb::Mill { player, amount, .. } => {
+                    member(player) && amount.as_fixed().is_some()
+                }
+                _ => false,
+            }
+        })
+        && steps
+            .iter()
+            .filter(|step| matches!(step, Node::Do(Verb::CreateTokens { .. })))
+            .count()
+            <= 1
+}
+
+fn settled_player_quantity(amount: &Amount) -> bool {
+    match amount {
+        Amount::Fixed { .. }
+        | Amount::Var {
+            of:
+                Ref::StepResult {
+                    role: StepRole::Amount,
+                    ..
+                },
+        } => true,
+        Amount::Difference {
+            minuend,
+            subtrahend,
+        } => settled_player_quantity(minuend) && settled_player_quantity(subtrahend),
+        _ => false,
+    }
+}
+
+/// The signature whose projections a step of `verb` records: an evaluated
+/// verb's, or a continuous effect's captured set.
+pub fn producer_signature(verb: &Verb) -> Option<&'static VerbSignature> {
+    match verb {
+        Verb::Continuous { .. } => Some(&CONTINUOUS),
+        verb => Some(verb.evaluated()?.0),
+    }
+}
+
+pub fn step_producer_verb(node: &Node) -> Option<(&Verb, Option<u32>)> {
+    match node {
+        Node::Do(verb) => Some((verb, None)),
+        Node::Optional { node, .. }
+        | Node::IfPays { node, .. }
+        | Node::If {
+            then: node,
+            otherwise: None,
+            ..
+        } => Some((node.verb()?, Some(0))),
+        _ => None,
+    }
+}
+
+/// CR 118.3, 608.2d, 701.26a: whether the resolving continuation decides,
+/// before it offers "[a player] may [do something]", that `node` can be
+/// started now. A player can't choose an impossible action, and an action
+/// that can't be started records "can't" (CR 118.12). The one rule for the
+/// compiler, the kernel checker and the core continuation (`performable`).
+///
+/// * A live player can draw from an empty library (CR 121.3), gain or lose
+///   life (CR 119.3), and search, shuffle or look at a library (CR 701.23g,
+///   701.24a, 701.22a). Mill needs the whole amount (CR 701.17b); discard
+///   needs that many cards in hand (CR 118.3).
+/// * Object verbs read their live operands: a target still legal
+///   (CR 608.2b), an incarnation that still exists (CR 400.7), a permanent
+///   that can change state (CR 701.26a-b, 122.1), a damage source and a
+///   recipient (CR 120.1). An optional sacrifice is a resolution payment
+///   ([`Node::IfPays`]), whose payer chooses among the candidates.
+/// * The source transforms only if it can (CR 701.27c-f).
+/// * Tokens: only the controller's own fixed recipe ([`super::check`]
+///   admits no other optional creation).
+/// * A hidden-zone search is its own selection, not a separate yes/no
+///   question that would reveal whether a hidden card matched (CR 402.3).
+/// * A later step that moves an earlier step's result is decided once that
+///   step is.
+pub fn optional_feasible(node: &Node) -> bool {
+    match node {
+        Node::Seq(nodes) => nodes.iter().enumerate().all(|(index, node)| {
+            optional_feasible(node)
+                || matches!(node, Node::Do(Verb::Move {
+                    what: SetExpr::LiveResult { step, .. }, ..
+                }) if (*step as usize) < index
+                    && nodes.get(*step as usize).is_some_and(optional_feasible))
+        }),
+        // CR 707.10: the copier is live and the copied object is present.
+        Node::Do(Verb::CopySpell { .. }) => true,
+        // CR 608.2d: a value is chosen from a domain the checker keeps
+        // nonempty, so the choice is always possible.
+        Node::Choose {
+            domain: ChoiceDomain::Value { .. },
+            ..
+        } => true,
+        // CR 608.2d: an instruction choice is possible when one of its
+        // options is, so each option's possibility must be readable.
+        Node::Choose {
+            domain: ChoiceDomain::Instructions { options },
+            ..
+        } => options.iter().all(optional_feasible),
+        Node::Do(verb) => verb.evaluated().is_some_and(|(signature, operands)| {
+            use EvaluatedVerb as V;
+            match (signature.verb, operands) {
+                (V::Search, Evaluated::Search { search, .. }) => {
+                    search.from == SelectionZone::Library
+                }
+                (
+                    V::CreateTokens,
+                    Evaluated::Tokens {
+                        controller, count, ..
+                    },
+                ) => controller.is_you() && count.as_fixed().is_some(),
+                (V::ChangeFace, Evaluated::ChangeFace { what, change }) => {
+                    *what == Ref::Source && change == FaceChange::OtherPrintedFace
+                }
+                (
+                    V::Draw
+                    | V::GainLife
+                    | V::LoseLife
+                    | V::Mill
+                    | V::Discard
+                    | V::Damage
+                    | V::PutCounters
+                    | V::Move
+                    | V::TapStatus
+                    | V::Destroy
+                    | V::Shuffle
+                    | V::PartitionLibrary,
+                    _,
+                ) => true,
+                _ => false,
+            }
+        }),
+        _ => false,
+    }
+}
+
+/// CR 118.12: a step whose decision a later sibling may read as "if you do /
+/// don't / can't": one player's optional action, or a resolution payment.
+/// A choice made by each of several players is not one decision.
+pub fn records_decision(node: &Node) -> bool {
+    match node {
+        Node::Optional { chooser, .. } => !chooser.is_group(),
+        Node::IfPays { .. } | Node::UnlessPays { .. } => true,
+        _ => false,
+    }
+}

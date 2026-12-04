@@ -1,132 +1,760 @@
-use super::successor_tuck::self_graveyard_successor;
+//! Event witnesses identify what happened. The trigger invocation's event
+//! binding owns the captured objects, their frozen facts and their seat handles.
 use super::*;
+mod collect;
+mod invariants;
+mod placement;
+mod witness;
+use crate::query::{self, ObjectFacts, Tri};
+use history_query::{HistoryFact, HistoryId};
+use mtg_contracts::kir::{
+    self, Atom, EventAmountRole, EventObjectRole, EventPattern, PlayerExpr, Pred, Ref,
+};
+use std::borrow::Cow;
+
+mod grouping;
+mod targeting;
+pub(super) use targeting::TargetTriggerDraft;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct TriggerId(pub u64);
-pub(super) fn is_zero(value: &u64) -> bool {
+pub fn is_zero(value: &u64) -> bool {
     *value == 0
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct PendingTrigger {
+pub struct PendingTrigger {
+    /// CR 113.7a, 712.18: the face whose ability triggered.
+    #[serde(default, skip_serializing_if = "CardFace::is_front")]
+    pub source_face: CardFace,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     death_controller: Option<PlayerId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) match_condition: Option<InterveningCheck>,
-    pub(super) id: TriggerId,
-    pub(super) source: ObjectId,
-    pub(super) controller: PlayerId,
-    pub(super) ability: EffectiveTriggerAbility,
+    pub match_condition: Option<ConditionEvidence>,
+    pub id: TriggerId,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) grant: Option<CascadeGrantProvenance>,
-    pub(super) source_facts: ObjectBefore,
-    pub(super) source_handles: Vec<ObjectHandle>,
+    pub source: Option<ObjectId>,
+    pub controller: PlayerId,
+    pub ability: EffectiveTriggerAbility,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_facts: Option<ObjectBefore>,
+    pub(super) source_handles: Vec<publish::StoredObjectHandle>,
     event: TriggerOccurrenceId,
-    pub(super) witness: TriggerEventWitness,
+    pub witness: TriggerEventWitness,
+    pub(super) binding: EventBinding,
+    /// CR 113.7a, 608.2h: a granted trigger's grantor as the ability
+    /// triggered, last known once it leaves.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) grantor: Option<Box<actions::GrantorFacts>>,
 }
-enum MatchedCascadeGrant {
-    Static(ObjectBefore),
-    Temporary(CascadeGrantProvenance),
+impl PendingTrigger {
+    /// The pending ability's intervening-condition bindings (CR 603.4).
+    fn instance(&self) -> TriggerInstance<'_> {
+        TriggerInstance {
+            ability: self.ability,
+            source: self.source,
+            face: self.source_face,
+            controller: self.controller,
+            source_facts: self.source_facts.as_ref(),
+            witness: &self.witness,
+        }
+    }
+    fn source_id(&self) -> Result<ObjectId, String> {
+        self.source
+            .ok_or_else(|| "this trigger has no object source".into())
+    }
+
+    /// CR 733.1: whether this trigger came from one of these members'
+    /// occurrences; a reversed cost reverses every member of each.
+    pub(super) fn caused_by_any(&self, events: &[EventId]) -> bool {
+        events.iter().any(|event| self.caused_by(&event.occurrence))
+    }
+    pub(super) fn caused_by(&self, occurrence: &OccurrenceId) -> bool {
+        matches!(&self.event, TriggerOccurrenceId::Batch(id) if id == occurrence)
+    }
 }
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct TriggerPlacement {
-    resume: Box<Frame>,
+pub struct TriggerPlacement {
+    pub(super) resume: FrameLink,
     cleanup: bool,
     changed: bool,
     remaining: Vec<PlayerId>,
+    before: u64,
     order: Vec<TriggerId>,
 }
 /// Batch occurrences and completed casts have independent identity domains.
 /// The untagged batch alternative preserves the existing {batch,path} bytes;
 /// cast IDs name the real SpellCast event, not an invented event-group slot.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum TriggerOccurrenceId {
     Batch(OccurrenceId),
     Cast(CastOccurrenceId),
+    Target(TargetOccurrenceId),
+    /// CR 603.7a: one unit of a cast's mana; each carries its own delayed
+    /// trigger, so the spent units are counted apart.
+    ManaSpent(ManaSpentOccurrenceId),
 }
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ManaSpentOccurrenceId {
+    pub cast: StackId,
+    pub unit: u32,
+}
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CastOccurrenceId {
     pub cast: StackId,
 }
-/// Semantic successful-cast ledger, independent of observers and tracing.
-/// Original physical seats never compact on departure (CR 601.2i/800.4).
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TargetOccurrenceId {
+    pub targeting: StackId,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum TriggerMovement {
+    Entry,
+    Death,
+}
+
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+struct TriggerMember<'a> {
+    source: Option<ObjectId>,
+    face: CardFace,
+    ability: EffectiveTriggerAbility,
+    event: &'a TriggerOccurrenceId,
+    subject: Option<ObjectId>,
+    damage: Option<DamageId>,
+    group_player: Option<PlayerId>,
+    group_source: Option<ObjectId>,
+    attack_defender: Option<AttackDefenderKey>,
+}
+
+#[derive(Default)]
+struct TriggerOccurrences<'a> {
+    members: BTreeSet<TriggerMember<'a>>,
+    movements: BTreeSet<(
+        ObjectId,
+        CardFace,
+        EffectiveTriggerAbility,
+        ObjectId,
+        TriggerMovement,
+    )>,
+}
+
+/// Semantic per-turn player ledger, independent of observers and tracing:
+/// successful casts, draws, life gains, attacks and departures this turn, whether
+/// or not any observer was on the battlefield (CR 603.2). Original physical
+/// seats never compact on departure (CR 601.2i/800.4).
+/// CR 400.7: "This ability triggers only once each turn" was used this turn
+/// by this incarnation's intrinsic ability on this face.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TriggerUse {
+    pub source: ObjectId,
+    #[serde(default, skip_serializing_if = "CardFace::is_front")]
+    pub face: CardFace,
+    pub ability: u32,
+}
+testkit_fields! {
+    /// Frozen CR 601.2i event facts. The caster is not the active player.
+    #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+    #[serde(deny_unknown_fields)]
+    pub struct CastOccurrence {
+        pub x: Option<Quantity>,
+        pub stack_id: StackId,
+        pub caster: PlayerId,
+        pub cast_from: Zone,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        pub(crate) priority_paid_exile: bool,
+        pub spell: ObjectBefore,
+        /// CR 707.10c: the exact target and its handles survive removal
+        /// of the original spell, and even removal of the target.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub(super) announcement: Option<spell_copy::SpellAnnouncement>,
+        /// CR 601.2c: the permanents the spell targets as it becomes cast.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pub targets: Vec<ObjectId>,
+        /// Those permanents' facts as the spell became cast, recorded only
+        /// for an observer whose pattern reads them.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pub(crate) target_facts: Vec<ObjectBefore>,
+        /// CR 903.3: the caster's commanders' creature types as the spell
+        /// became cast, recorded only for an observer whose pattern compares
+        /// the spell with them.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pub(crate) comparison_types: Vec<CreatureTypeSet>,
+    }
+}
+
+/// CR 205.3m, 903.3: the creature types a player's commanders have. Only a
+/// creature has creature types (kindred is not an admitted card type); one
+/// that is every creature type has each of them (CR 702.73a).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct TurnCastHistory {
-    pub(super) any_cast: bool,
-    pub(super) exile_cast: bool,
-    pub(super) mana_value: Quantity,
+pub struct CreatureTypeSet {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub every: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub types: Vec<String>,
 }
+
+impl CreatureTypeSet {
+    pub(crate) fn add(&mut self, c: &Characteristics) {
+        if !c.has_type(CardKind::Creature) {
+            return;
+        }
+        self.every |= c.all_creature_types;
+        for subtype in c.subtypes.iter().filter(|s| kir::is_creature_subtype(s)) {
+            if let Err(at) = self.types.binary_search(subtype) {
+                self.types.insert(at, subtype.clone());
+            }
+        }
+    }
+    /// Whether the object shares at least one creature type with the set.
+    pub(crate) fn shared_by(&self, c: &Characteristics) -> bool {
+        let mut own = CreatureTypeSet::default();
+        own.add(c);
+        (own.every && (self.every || !self.types.is_empty()))
+            || (self.every && !own.types.is_empty())
+            || own
+                .types
+                .iter()
+                .any(|t| self.types.binary_search(t).is_ok())
+    }
+    fn valid(&self) -> bool {
+        self.types.windows(2).all(|pair| pair[0] < pair[1])
+            && self.types.iter().all(|t| kir::is_creature_subtype(t))
+    }
+}
+
+/// CR 106.6, 903.3: whether a mana-spent trigger's spell predicate holds of
+/// the cast spell. Set comparisons read the witness; every other
+/// atom reads the spell's frozen facts on the stack (CR 601.2i).
+fn spent_on(spell: &Pred, cast: &CastOccurrence, you: PlayerId) -> bool {
+    let facts = Frozen {
+        facts: &cast.spell,
+        token: false,
+        commander: None,
+        live: true,
+    };
+    let identity = |_: &Ref| None;
+    let mut comparisons = cast.comparison_types.iter();
+    spell.0.iter().all(|atom| match atom {
+        Atom::SharesCreatureTypeWith { .. } => comparisons
+            .next()
+            .is_some_and(|types| types.shared_by(&cast.spell.characteristics)),
+        atom => holds(
+            &Pred(vec![atom.clone()]),
+            Some(&facts),
+            you,
+            cast.spell.object,
+            &identity,
+        ),
+    })
+}
+
+/// CR 603.7e: the producer a unit's delayed trigger names.
+pub(crate) fn mana_origin(object: ObjectId) -> mtg_contracts::ManaOrigin {
+    mtg_contracts::ManaOrigin {
+        card: object.card.0,
+        incarnation: object.incarnation,
+        face: object.face,
+    }
+}
+
+/// Whether some pool holds a unit whose delayed trigger names `object`.
+pub(crate) fn pools_mana_from(rules: &state::RulesTables, object: ObjectId) -> bool {
+    let origin = mana_origin(object);
+    rules.players.iter().any(|p| {
+        p.restricted_mana.iter().any(|unit| {
+            unit.restriction
+                .spend_trigger()
+                .is_some_and(|(_, o)| o == origin)
+        })
+    })
+}
+
+/// CR 106.4: emptied mana takes its delayed triggers with it.
+pub(crate) fn forget_spent_origins(rules: &mut state::RulesTables) {
+    let mut ledger = std::mem::take(&mut rules.mana_origin_facts);
+    ledger.retain(|fact| pools_mana_from(rules, fact.object));
+    rules.mana_origin_facts = ledger;
+}
+
+fn type_comparison_sets(spell: &Pred) -> impl Iterator<Item = &kir::SetExpr> {
+    spell.0.iter().filter_map(|atom| match atom {
+        Atom::SharesCreatureTypeWith { set } => Some(set),
+        _ => None,
+    })
+}
+/// The occurrence's roles as the ability triggered.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EventBinding {
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    players: BTreeMap<kir::EventPlayerRole, PlayerId>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    objects: BTreeMap<EventObjectRole, EventObjectBinding>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    amounts: BTreeMap<EventAmountRole, Quantity>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct CastHistoryFacts {
-    pub turn_number: u64,
-    pub first_overall: bool,
-    pub first_from_exile: bool,
+struct EventObjectBinding {
+    facts: Box<ObjectBefore>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    last_known: Option<Box<ObjectBefore>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    handles: Vec<publish::StoredObjectHandle>,
 }
-/// Frozen CR 601.2i event facts. The caster is not the active player.
+
+struct EventObjectEvidence<'a> {
+    id: ObjectId,
+    zone: Zone,
+    facts: Option<&'a ObjectBefore>,
+}
+
+impl<'a> From<&'a ObjectBefore> for EventObjectEvidence<'a> {
+    fn from(facts: &'a ObjectBefore) -> Self {
+        Self {
+            id: facts.object,
+            zone: facts.zone,
+            facts: Some(facts),
+        }
+    }
+}
+
+impl EventBinding {
+    fn from_witness(
+        witness: &TriggerEventWitness,
+        observers: &RulesTxn,
+        after: &RulesTxn,
+    ) -> Result<Self, String> {
+        let mut binding = Self::default();
+        for role in EventObjectRole::ALL {
+            let Some(evidence) = witness.object_evidence(role) else {
+                continue;
+            };
+            let facts = match evidence.facts {
+                Some(facts) => facts.clone(),
+                None if role == EventObjectRole::ZoneChangeSuccessor => {
+                    after.object_before(evidence.id)?
+                }
+                None => observers.object_before(evidence.id)?,
+            };
+            binding.objects.insert(
+                role,
+                EventObjectBinding {
+                    facts: Box::new(facts),
+                    last_known: None,
+                    handles: Vec::new(),
+                },
+            );
+        }
+        binding.players = witness.player_bindings(binding.frozen_controller(witness));
+        binding.amounts = witness.amount_bindings();
+        Ok(binding)
+    }
+
+    /// CR 603.2: a relation printed in the trigger freezes its player.
+    fn frozen_controller(&self, witness: &TriggerEventWitness) -> Option<PlayerId> {
+        use EventObjectRole as Role;
+        let role = match witness {
+            TriggerEventWitness::ZoneChange { .. } if witness.dies() => Role::Died,
+            TriggerEventWitness::ZoneChange { .. } if witness.leaves() => Role::LeftBattlefield,
+            TriggerEventWitness::ZoneChange { .. } | TriggerEventWitness::TokenEntered { .. } => {
+                Role::Entered
+            }
+            TriggerEventWitness::PermanentLeftGame { .. } => Role::LeftBattlefield,
+            TriggerEventWitness::ManaProduced { .. } => Role::ManaProducer,
+            _ => return witness.bound_facts().map(|facts| facts.controller),
+        };
+        self.objects.get(&role).map(|row| row.facts.controller)
+    }
+
+    pub(super) fn role_player(&self, role: kir::EventPlayerRole) -> Option<PlayerId> {
+        self.players.get(&role).copied()
+    }
+
+    pub(super) fn role_amount(&self, role: EventAmountRole) -> Option<&Quantity> {
+        self.amounts.get(&role)
+    }
+
+    /// CR 608.2h: information refers to the object in its expected zone,
+    /// then to its last-known facts when that incarnation has left.
+    pub(super) fn measured_object(
+        &self,
+        txn: &RulesTxn,
+        role: EventObjectRole,
+    ) -> Option<ObjectBefore> {
+        let row = self.objects.get(&role)?;
+        Some(
+            txn.current_source_facts(row.facts.object)
+                .ok()
+                .filter(|facts| facts.zone == row.facts.zone)
+                .unwrap_or_else(|| row.last_known.as_deref().unwrap_or(&row.facts).clone()),
+        )
+    }
+
+    /// CR 400.7: acting on an event object requires the same incarnation
+    /// in its expected zone, even when the card has since returned.
+    pub(super) fn live_object(&self, txn: &RulesTxn, role: EventObjectRole) -> Option<ObjectId> {
+        let facts = &self.objects.get(&role)?.facts;
+        txn.current(facts.object)
+            .ok()
+            .filter(|current| current.zone == facts.zone && current.phased_out.is_none())
+            .map(|current| current.id)
+    }
+
+    pub(super) fn handles(&self, object: ObjectId) -> Option<&[publish::StoredObjectHandle]> {
+        self.objects
+            .values()
+            .find(|row| row.facts.object == object && !row.handles.is_empty())
+            .map(|row| row.handles.as_slice())
+    }
+
+    fn handle_roles(&self) -> BTreeSet<EventObjectRole> {
+        self.objects
+            .iter()
+            .filter_map(|(role, row)| (!row.handles.is_empty()).then_some(*role))
+            .collect()
+    }
+
+    pub(super) fn reads_departure(
+        &self,
+        witness: &TriggerEventWitness,
+        facts: &ObjectBefore,
+    ) -> bool {
+        self.objects
+            .iter()
+            .any(|(role, row)| Self::tracks_departure(witness, *role, row, facts))
+    }
+
+    fn tracks_departure(
+        witness: &TriggerEventWitness,
+        role: EventObjectRole,
+        row: &EventObjectBinding,
+        facts: &ObjectBefore,
+    ) -> bool {
+        row.facts.object == facts.object
+            && row.facts.zone == Zone::Battlefield
+            && (!witness.looks_back() || role == EventObjectRole::ZoneChangeSuccessor)
+    }
+
+    pub(super) fn refresh(&mut self, witness: &TriggerEventWitness, facts: &ObjectBefore) {
+        for (role, row) in &mut self.objects {
+            if Self::tracks_departure(witness, *role, row, facts) {
+                row.last_known = Some(Box::new(facts.clone()));
+            }
+        }
+    }
+
+    fn validate(&self, game: &RulesTxn, witness: &TriggerEventWitness) -> Result<(), String> {
+        if self.players != witness.player_bindings(self.frozen_controller(witness))
+            || self.amounts != witness.amount_bindings()
+            || self
+                .players
+                .values()
+                .any(|player| !game.state.rules.original_seating.contains(player))
+        {
+            return Err("invalid triggered event binding".into());
+        }
+        for role in EventObjectRole::ALL {
+            let (row, evidence) = (self.objects.get(&role), witness.object_evidence(role));
+            let (row, evidence) = match (row, evidence) {
+                (None, None) => continue,
+                (Some(row), Some(evidence)) => (row, evidence),
+                _ => return Err("invalid triggered event object roles".into()),
+            };
+            let facts = &row.facts;
+            game.validate_fact_identity(facts)?;
+            if facts.object != evidence.id
+                || facts.zone != evidence.zone
+                || evidence
+                    .facts
+                    .is_some_and(|expected| expected != facts.as_ref())
+                || game
+                    .state
+                    .rules
+                    .cards
+                    .get(&facts.object.card)
+                    .is_none_or(|card| card.owner != facts.owner)
+                || !game
+                    .state
+                    .rules
+                    .original_seating
+                    .contains(&facts.controller)
+                || !game
+                    .state
+                    .rules
+                    .original_seating
+                    .contains(&facts.default_controller)
+            {
+                return Err("invalid triggered event object facts".into());
+            }
+            if let Some(last) = &row.last_known {
+                if !Self::tracks_departure(witness, role, row, last)
+                    || last.zone != Zone::Battlefield
+                    || last.owner != facts.owner
+                    || last.default_controller != facts.default_controller
+                {
+                    return Err("invalid event object last-known facts".into());
+                }
+                game.validate_fact_identity(last)?;
+            }
+            if !row.handles.is_empty()
+                && (row.handles.len() != 4
+                    || facts.zone != Zone::Battlefield
+                    || row
+                        .handles
+                        .iter()
+                        .zip(&game.state.knowledge.visibility)
+                        .any(|(handle, visibility)| {
+                            visibility
+                                .handles
+                                .entries
+                                .get(handle)
+                                .is_some_and(|object| *object != facts.object)
+                        }))
+            {
+                return Err("invalid event object handles".into());
+            }
+        }
+        Ok(())
+    }
+}
+
+/// The payment a resolving `IfPays` made, read from its committed occurrence
+/// (CR 118.12): the mana paid, the life paid, or the object acted on.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct CastOccurrence {
-    pub history: CastHistoryFacts,
-    pub x: Option<Quantity>,
-    pub stack_id: StackId,
-    pub caster: PlayerId,
-    pub cast_from: Zone,
-    pub spell: ObjectBefore,
+#[serde(tag = "paid", rename_all = "snake_case", deny_unknown_fields)]
+pub enum PaidResolutionCost {
+    Mana {
+        cost: ManaCost,
+    },
+    Life {
+        amount: Quantity,
+    },
+    Object {
+        action: mtg_contracts::ChosenCostAction,
+        object: ObjectId,
+    },
 }
-/// One positive actual damage member and its separate ordinary trigger-time
-/// battlefield appearance. Assigned source LKI is never replaced by this fact.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct GroupedDamageMember {
-    pub damage: ActualDamage,
-    pub match_source: ObjectBefore,
+
+impl PaidResolutionCost {
+    /// The payment `payer` made by `occurrence`, if it is one.
+    pub(in crate::engine) fn of(payer: PlayerId, occurrence: &OccurrenceResult) -> Option<Self> {
+        use mtg_contracts::ChosenCostAction::{Discard, Sacrifice};
+        Some(match (&occurrence.proposed, &occurrence.actual) {
+            (
+                ProposedEvent::PayManaSelected { player, .. },
+                EventFacts {
+                    player: Some(paid),
+                    mana:
+                        Some(ManaChange {
+                            cost: Some(cost), ..
+                        }),
+                    ..
+                },
+            ) if *player == payer && *paid == payer => Self::Mana { cost: cost.clone() },
+            (ProposedEvent::LoseLife { player, amount }, _) if *player == payer => Self::Life {
+                amount: amount.clone(),
+            },
+            (ProposedEvent::Sacrifice { object, player }, _) if *player == payer => Self::Object {
+                action: Sacrifice,
+                object: *object,
+            },
+            (ProposedEvent::DiscardCard { object, player }, _) if *player == payer => {
+                Self::Object {
+                    action: Discard,
+                    object: *object,
+                }
+            }
+            _ => return None,
+        })
+    }
+
+    /// Whether this pays `cost` in full (CR 118.3): the fixed mana or life
+    /// a reflexive payment's checker admits, or an object by its action.
+    /// An object's filter and controller are not re-read here: restore
+    /// replays the accepted inputs, which refuses a witness naming any
+    /// other object.
+    pub(in crate::engine) fn pays(&self, cost: &kir::ResolutionCost) -> bool {
+        use mtg_contracts::{CostTerm, ObjectCost};
+        match (self, cost) {
+            (Self::Mana { cost: paid }, CostTerm::Mana { cost }) => {
+                cost.fixed_cost().as_ref() == Some(paid)
+            }
+            (Self::Life { amount: paid }, CostTerm::PayLife { amount }) => {
+                amount.as_fixed() == Some(paid)
+            }
+            (
+                Self::Object { action: paid, .. },
+                CostTerm::Object {
+                    cost: ObjectCost::Chosen(cost),
+                },
+            ) => *paid == cost.action,
+            _ => false,
+        }
+    }
 }
+
 /// Actual trigger-event evidence, independent of whether the event has an object.
 /// Source/controller facts are frozen separately at collection (CR 603.3a).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "event", rename_all = "snake_case", deny_unknown_fields)]
 pub enum TriggerEventWitness {
-    DelayedCreatureEntered {
-        registration: Box<DelayedChapterRegistration>,
+    /// CR 603.2c: the qualifying members of one committed group, in actual order.
+    Grouped {
+        player: Option<PlayerId>,
+        members: Vec<GroupMember>,
+    },
+    /// CR 122.6–7: settled balances and the holder's appearance after the change.
+    CounterChanged {
+        member: EventId,
+        change: Box<CounterChange>,
+        holder: Box<ObjectBefore>,
+    },
+    /// CR 603.6a, 603.10: an entry whose pattern read the entering
+    /// permanent's characteristics, with the facts it was matched on.
+    Entered {
         movement: Option<MoveOutcome>,
         entrant: Box<ObjectBefore>,
     },
-    LoreAdded {
-        change: LoreChange,
-    },
     /// Immutable damage-time facts, independent of departure-refreshed source
-    /// LKI. None identifies the genuine legacy CombatDamage leaf; Some names
-    /// the original frozen transaction, never the current combat state.
+    /// LKI. The transaction identifies the original frozen damage group.
     DamageDealt {
         kind: DamageKind,
-        transaction: Option<DamageTransactionId>,
+        transaction: DamageTransactionId,
         damage: Box<ActualDamage>,
         /// CR 109.2/603.10: creature filters inspect the exact permanent at
         /// the damage event, separately from assigned damage-source LKI.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         match_source: Option<Box<ObjectBefore>>,
+        /// CR 603.10: the damaged permanent before state-based actions.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        match_recipient: Option<Box<ObjectBefore>>,
     },
-    GroupedDamageDealt {
-        kind: DamageKind,
-        transaction: Option<DamageTransactionId>,
+    /// CR 106.12a: one positive production from a permanent's own tap cost.
+    ManaProduced {
+        member: EventId,
         recipient: PlayerId,
-        members: Vec<GroupedDamageMember>,
+        production: Box<ManaProductionFacts>,
     },
     CreatureAttacked {
         attacker: Box<ObjectBefore>,
-        defender_player_id: PlayerId,
+        defender: AttackDestination,
+        /// CR 506.5: the only creature declared as an attacker.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        alone: bool,
+        /// CR 702.149a: another creature of greater power was declared too.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        outpowered: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        attached_player: Option<PlayerId>,
+    },
+    AttackDeclared {
+        player: PlayerId,
+        attackers: Vec<DeclaredAttacker>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        per_defender: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        attached_player: Option<PlayerId>,
+    },
+    AttackerUnblocked {
+        attacker: Box<ObjectBefore>,
+        defender: PlayerId,
+        controller_at_match: PlayerId,
+    },
+    BecameTarget {
+        target: Box<ObjectBefore>,
+        target_controller_live: bool,
+        actor: PlayerId,
+        is_spell: bool,
+        controller_at_match: PlayerId,
+    },
+    CardDrawn {
+        player: PlayerId,
+        controller_at_match: PlayerId,
+        /// The draw's count this turn, recorded for a turn-ordinal observer.
+        member: EventId,
+    },
+    /// CR 119.9: one source's positive life gain for one player.
+    LifeGained {
+        player: PlayerId,
+        amount: Quantity,
+        controller_at_match: PlayerId,
+        member: EventId,
+    },
+    /// CR 701.9a: a completed discard from hand to graveyard.
+    Discarded {
+        player: PlayerId,
+        movement: MoveOutcome,
+        controller_at_match: PlayerId,
+        /// CR 702.29a, 702.29f: discarded to pay its own cycling or
+        /// typecycling cost.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        cycled: bool,
+        /// CR 603.10: the discarded card where it was put, retained only
+        /// when the pattern read its characteristics.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        card: Option<Box<ObjectBefore>>,
+        /// The cycle's count this turn, recorded for a turn-ordinal observer.
+        member: EventId,
+    },
+    /// CR 509.3a: a declared blocker, as it was before the declaration.
+    Blocked {
+        blocker: Box<ObjectBefore>,
+        controller_at_match: PlayerId,
+    },
+    /// CR 509.3c: an attacker that became blocked, as it was before.
+    BecameBlocked {
+        attacker: Box<ObjectBefore>,
+        controller_at_match: PlayerId,
+        /// CR 506.2, 702.130a: the player it was attacking.
+        defender: PlayerId,
+    },
+    /// CR 509.3b, 509.3f: one declared blocking pair, both as they were
+    /// before the declaration, observed from the blocker's side.
+    BlockedCreature {
+        blocker: Box<ObjectBefore>,
+        attacker: Box<ObjectBefore>,
+        controller_at_match: PlayerId,
+    },
+    /// CR 509.3d, 509.3f: the same pair observed from the attacker's side.
+    BlockedByCreature {
+        attacker: Box<ObjectBefore>,
+        blocker: Box<ObjectBefore>,
+        controller_at_match: PlayerId,
+    },
+    /// CR 120.3, 603.2c: a permanent dealt positive damage by one
+    /// simultaneous damage event, as it was when the damage was dealt.
+    PermanentDamaged {
+        kind: DamageKind,
+        recipient: Box<ObjectBefore>,
+        controller_at_match: PlayerId,
+        /// CR 120.3, 603.2c: the total damage this event dealt to it.
+        amount: Quantity,
+    },
+    /// CR 701.21a, 603.10a: a sacrificed permanent, with its battlefield
+    /// facts immediately before the move.
+    Sacrificed {
+        player: PlayerId,
+        object: Box<ObjectBefore>,
+        controller_at_match: PlayerId,
     },
     SpellCast {
         cast: Box<CastOccurrence>,
     },
-    Moved {
-        movement: MoveOutcome,
+    ZoneChange {
+        member: EventId,
+        change: MoveOutcome,
     },
     TokenEntered {
         object: ObjectId,
@@ -135,13 +763,22 @@ pub enum TriggerEventWitness {
         object: ObjectId,
         controller: PlayerId,
     },
-    /// CR 603.6a/603.10: the entrant as it appeared after the whole event.
-    /// A move names its actual successor; a created token starts at incarnation 0.
-    CreatureEnteredWithPower {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        last_appearance: Option<Box<ObjectBefore>>,
-        entrant: Box<ObjectBefore>,
-        movement: Option<MoveOutcome>,
+    /// CR 702.37e, 708.8: the source was turned face up under `controller`.
+    TurnedFaceUp {
+        object: ObjectId,
+        controller: PlayerId,
+    },
+    PermanentLeftGame {
+        object: ObjectId,
+        owner: PlayerId,
+    },
+    /// CR 118.12, 603.12: the resolution payment an `IfPays` decision made.
+    ResolutionPaid {
+        player: PlayerId,
+        payment: PaidResolutionCost,
+    },
+    ResolutionMoved {
+        movement: MoveOutcome,
     },
     StepBegan {
         turn: TurnState,
@@ -149,46 +786,653 @@ pub enum TriggerEventWitness {
         active: Option<PlayerId>,
     },
 }
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GroupMember {
+    pub id: EventId,
+    pub witness: TriggerEventWitness,
+}
+
+/// The choice made at CR 508.1b for one committed attacker. CR 508.5
+/// identifies the defending player even when the attack names a planeswalker.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum AttackDestination {
+    Player {
+        player: PlayerId,
+        /// CR 702.105a: a tie for most life qualifies.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        most_life: bool,
+    },
+    Planeswalker {
+        object: ObjectId,
+        controller: PlayerId,
+    },
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum AttackDefenderKey {
+    Player(PlayerId),
+    Planeswalker(ObjectId),
+}
+
+impl AttackDestination {
+    fn key(self) -> AttackDefenderKey {
+        match self {
+            Self::Player { player, .. } => AttackDefenderKey::Player(player),
+            Self::Planeswalker { object, .. } => AttackDefenderKey::Planeswalker(object),
+        }
+    }
+
+    fn defending_player(self) -> PlayerId {
+        match self {
+            Self::Player { player, .. } => player,
+            Self::Planeswalker { controller, .. } => controller,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DeclaredAttacker {
+    pub attacker: ObjectBefore,
+    pub defender: AttackDestination,
+}
+
+/// Multiple witness views can describe one committed occurrence (CR 603.2c).
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+enum WitnessMember {
+    Actual(EventId),
+    BlockPair {
+        blocker: ObjectId,
+        attacker: ObjectId,
+    },
+}
+
+struct ActualTriggerContext<'a> {
+    prior: &'a RulesTxn,
+    members: &'a [Actual],
+    all: &'a [Vec<Actual>],
+    member: Option<WitnessMember>,
+    seen: &'a mut BTreeSet<(WitnessMember, ObjectId, EffectiveTriggerAbility)>,
+}
+
 impl TriggerEventWitness {
+    fn attack_defender_key(&self) -> Option<AttackDefenderKey> {
+        match self {
+            Self::AttackDeclared {
+                attackers,
+                per_defender: true,
+                ..
+            } => attackers.first().map(|row| row.defender.key()),
+            _ => None,
+        }
+    }
+
+    pub(super) fn history_id(&self) -> Option<HistoryId> {
+        match self {
+            Self::SpellCast { cast } => Some(HistoryId::Cast(cast.stack_id)),
+            Self::CardDrawn { member, .. }
+            | Self::LifeGained { member, .. }
+            | Self::Discarded { member, .. } => Some(HistoryId::Actual(member.clone())),
+            _ => None,
+        }
+    }
+
+    fn committed_member(&self, members: &[Actual]) -> Option<WitnessMember> {
+        match self {
+            Self::CounterChanged { member, change, .. } => {
+                Some(WitnessMember::Actual(
+                    change.with_entry.as_ref().unwrap_or(member).clone(),
+                ))
+            }
+            Self::ZoneChange { member, .. } | Self::ManaProduced { member, .. } => {
+                Some(WitnessMember::Actual(member.clone()))
+            }
+            Self::Sacrificed { object, .. } => members
+                .iter()
+                .find(|member| {
+                    matches!(
+                        member.facet(FacetKind::ZoneAction),
+                        Some(Facet::ZoneAction(ZoneAction::Sacrifice { .. }))
+                    ) && member
+                        .departure()
+                        .is_some_and(|(prior, _)| prior.object == object.object)
+                })
+                .map(|member| WitnessMember::Actual(member.id.clone())),
+            Self::Discarded { movement, .. } => members
+                .iter()
+                .find(|member| member.zone_change() == Some(movement))
+                .map(|member| WitnessMember::Actual(member.id.clone())),
+            Self::DamageDealt { damage, .. } => members
+                .iter()
+                .find(|member| matches!(member.facet(FacetKind::Damage), Some(Facet::Damage { hit, .. }) if hit.id == damage.id))
+                .map(|member| WitnessMember::Actual(member.id.clone())),
+            Self::TokenEntered { object } => members
+                .iter()
+                .find(|member| member.entrant() == Some(*object))
+                .map(|member| WitnessMember::Actual(member.id.clone())),
+            Self::BlockedCreature {
+                blocker, attacker, ..
+            }
+            | Self::BlockedByCreature {
+                blocker, attacker, ..
+            } => Some(WitnessMember::BlockPair {
+                blocker: blocker.object,
+                attacker: attacker.object,
+            }),
+            _ => None,
+        }
+    }
+
     pub fn subject(&self) -> Option<ObjectId> {
         match self {
-            Self::DelayedCreatureEntered { entrant, .. } => Some(entrant.object),
-            Self::LoreAdded { change } => Some(change.object),
-            Self::Moved { movement: m } => Some(if m.destination == Zone::Battlefield {
+            Self::CounterChanged { holder, .. } => Some(holder.object),
+            Self::ManaProduced { production, .. } => Some(production.source),
+            Self::Entered { entrant, .. } => Some(entrant.object),
+            Self::BecameTarget { target, .. } => Some(target.object),
+            Self::ZoneChange { change: m, .. } => Some(if m.destination == Zone::Battlefield {
                 m.successor
             } else {
                 m.previous
             }),
-            Self::TokenEntered { object } | Self::Tapped { object, .. } => Some(*object),
-            Self::CreatureEnteredWithPower { entrant, .. } => Some(entrant.object),
-            Self::CreatureAttacked { attacker, .. } => Some(attacker.object),
-            Self::DamageDealt { damage, .. } => Some(damage.source.object),
-            Self::StepBegan { .. } | Self::SpellCast { .. } | Self::GroupedDamageDealt { .. } => {
-                None
+            Self::TokenEntered { object }
+            | Self::Tapped { object, .. }
+            | Self::TurnedFaceUp { object, .. }
+            | Self::PermanentLeftGame { object, .. } => Some(*object),
+            Self::CreatureAttacked { attacker, .. } | Self::AttackerUnblocked { attacker, .. } => {
+                Some(attacker.object)
             }
+            Self::DamageDealt { damage, .. } => Some(damage.source.object),
+            Self::Sacrificed { object, .. } => Some(object.object),
+            // CR 509.3b, 509.3d: a pair's subject is the other creature,
+            // so each pair is a distinct occurrence member for the source.
+            Self::Blocked { blocker: o, .. }
+            | Self::BecameBlocked { attacker: o, .. }
+            | Self::BlockedCreature { attacker: o, .. }
+            | Self::BlockedByCreature { blocker: o, .. }
+            | Self::PermanentDamaged { recipient: o, .. } => Some(o.object),
+            Self::Discarded { movement, .. } => Some(movement.previous),
+            Self::LifeGained { .. }
+            | Self::Grouped { .. }
+            | Self::AttackDeclared { .. }
+            | Self::StepBegan { .. }
+            | Self::SpellCast { .. }
+            | Self::CardDrawn { .. }
+            | Self::ResolutionPaid { .. }
+            | Self::ResolutionMoved { .. } => None,
         }
     }
+    fn object_evidence(&self, role: EventObjectRole) -> Option<EventObjectEvidence<'_>> {
+        use EventObjectRole as Role;
+        let appearance = |id, zone| EventObjectEvidence {
+            id,
+            zone,
+            facts: None,
+        };
+        let facts: &ObjectBefore = match (self, role) {
+            (Self::Entered { entrant, .. }, Role::Entered) => entrant,
+            (Self::TokenEntered { object }, Role::Entered) => {
+                return Some(appearance(*object, Zone::Battlefield));
+            }
+            (Self::ZoneChange { change, .. }, Role::Entered) if self.enters() => {
+                return Some(appearance(change.successor, Zone::Battlefield));
+            }
+            (Self::ZoneChange { change, .. }, Role::Died) if self.dies() => {
+                return Some(appearance(change.previous, Zone::Battlefield));
+            }
+            (Self::ZoneChange { change, .. }, Role::LeftBattlefield) if self.leaves() => {
+                return Some(appearance(change.previous, Zone::Battlefield));
+            }
+            (Self::PermanentLeftGame { object, .. }, Role::LeftBattlefield) => {
+                return Some(appearance(*object, Zone::Battlefield));
+            }
+            (Self::ZoneChange { change, .. }, Role::ZoneChangeSuccessor)
+                if self.enters() || self.dies() =>
+            {
+                return Some(appearance(change.successor, change.destination));
+            }
+            (
+                Self::Entered {
+                    entrant,
+                    movement: Some(_),
+                },
+                Role::ZoneChangeSuccessor,
+            ) => entrant,
+            (Self::SpellCast { cast }, Role::CastSpell) => &cast.spell,
+            (Self::ManaProduced { production, .. }, Role::ManaProducer) => {
+                production.producer_at_tap.as_deref()?
+            }
+            (Self::Sacrificed { object, .. }, Role::Sacrificed) => object,
+            (Self::CreatureAttacked { attacker, .. }, Role::Attacked) => attacker,
+            (Self::BlockedCreature { attacker, .. }, Role::CombatCounterpart) => attacker,
+            (Self::BlockedByCreature { blocker, .. }, Role::CombatCounterpart) => blocker,
+            (
+                Self::DamageDealt {
+                    damage,
+                    match_source,
+                    ..
+                },
+                Role::DealtDamage,
+            ) => match_source.as_deref().unwrap_or(&damage.source),
+            (
+                Self::DamageDealt {
+                    match_recipient: Some(recipient),
+                    ..
+                },
+                Role::Damaged,
+            )
+            | (Self::PermanentDamaged { recipient, .. }, Role::Damaged) => recipient,
+            _ => return None,
+        };
+        Some(facts.into())
+    }
+
+    fn bound_facts(&self) -> Option<&ObjectBefore> {
+        match self {
+            Self::CounterChanged { holder, .. } => Some(holder),
+            Self::ManaProduced { .. } => self.object_evidence(EventObjectRole::ManaProducer)?.facts,
+            Self::Entered { entrant, .. } => Some(entrant),
+            Self::CreatureAttacked { attacker, .. }
+            | Self::AttackerUnblocked { attacker, .. }
+            | Self::BecameBlocked { attacker, .. }
+            | Self::BlockedCreature { attacker, .. } => Some(attacker),
+            Self::Blocked { blocker, .. } | Self::BlockedByCreature { blocker, .. } => {
+                Some(blocker)
+            }
+            Self::BecameTarget { target, .. } => Some(target),
+            Self::PermanentDamaged { recipient, .. } => Some(recipient),
+            Self::Sacrificed { object, .. } => Some(object),
+            Self::SpellCast { cast } => Some(&cast.spell),
+            Self::DamageDealt {
+                damage,
+                match_source,
+                ..
+            } => Some(match_source.as_deref().unwrap_or(&damage.source)),
+            _ => None,
+        }
+    }
+
+    fn player_bindings(
+        &self,
+        frozen_controller: Option<PlayerId>,
+    ) -> BTreeMap<kir::EventPlayerRole, PlayerId> {
+        kir::EventPlayerRole::ALL
+            .into_iter()
+            .filter_map(|role| {
+                self.player_for_role(role, frozen_controller)
+                    .map(|player| (role, player))
+            })
+            .collect()
+    }
+
+    /// CR 603.2: bind distinct roles from the committed witness. In a
+    /// creature attack the declaring player and defending player are
+    /// independent facts (CR 508.1a–b, 508.5).
+    fn player_for_role(
+        &self,
+        role: kir::EventPlayerRole,
+        frozen_controller: Option<PlayerId>,
+    ) -> Option<PlayerId> {
+        use kir::EventPlayerRole as Role;
+        match (self, role) {
+            (_, Role::ControllerOfEventObject) => frozen_controller,
+            (Self::StepBegan { active, .. }, Role::ActivePlayer) => *active,
+            (Self::SpellCast { cast }, Role::Caster) => Some(cast.caster),
+            (Self::CardDrawn { player, .. }, Role::DrawingPlayer) => Some(*player),
+            (Self::CreatureAttacked { attacker, .. }, Role::AttackingPlayer) => {
+                Some(attacker.controller)
+            }
+            (Self::CreatureAttacked { defender, .. }, Role::DefendingPlayer) => {
+                Some(defender.defending_player())
+            }
+            (
+                Self::AttackerUnblocked { defender, .. } | Self::BecameBlocked { defender, .. },
+                Role::DefendingPlayer,
+            ) => Some(*defender),
+            (
+                Self::AttackDeclared { player, .. },
+                Role::AttackingPlayer | Role::AttackingOpponent,
+            ) => Some(*player),
+            (Self::ManaProduced { production, .. }, Role::ActivatingPlayer) => production
+                .activation
+                .as_ref()
+                .map(|evidence| evidence.activator),
+            (Self::Grouped { player, .. }, Role::DamagedPlayer) => *player,
+            (Self::DamageDealt { damage, .. }, Role::DamagedPlayer) => match damage.recipient {
+                DamageRecipient::Player { player } => Some(player),
+                DamageRecipient::Permanent { .. } => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// CR 603.2, 608.2h: the number the event carried ("that much").
+    fn amount_bindings(&self) -> BTreeMap<EventAmountRole, Quantity> {
+        self.occurrence_amount()
+            .map(|amount| (EventAmountRole::Occurrence, amount))
+            .into_iter()
+            .collect()
+    }
+
+    fn occurrence_amount(&self) -> Option<Quantity> {
+        match self {
+            Self::DamageDealt { damage, .. } => Some(damage.amount.clone()),
+            Self::CounterChanged { change, .. } if change.current > change.previous => {
+                Some(change.delta())
+            }
+            Self::PermanentDamaged { amount, .. } | Self::LifeGained { amount, .. } => {
+                Some(amount.clone())
+            }
+            // CR 120.9: sum the positive damage the occurrence grouped.
+            Self::Grouped { members, .. } => {
+                members
+                    .iter()
+                    .try_fold(Quantity::zero(), |mut total, member| {
+                        let Self::DamageDealt { damage, .. } = &member.witness else {
+                            return None;
+                        };
+                        total.add(&damage.amount);
+                        Some(total)
+                    })
+            }
+            _ => None,
+        }
+    }
+
     pub(super) fn event_player(&self) -> Option<PlayerId> {
         match self {
             Self::StepBegan { active, .. } => *active,
+            Self::CardDrawn { player, .. }
+            | Self::LifeGained { player, .. }
+            | Self::Discarded { player, .. }
+            | Self::Sacrificed { player, .. } => Some(*player),
+            // CR 508.5: the defending player for this attack occurrence.
+            Self::CreatureAttacked { defender, .. } => Some(defender.defending_player()),
+            Self::AttackerUnblocked { defender, .. } | Self::BecameBlocked { defender, .. } => {
+                Some(*defender)
+            }
+            Self::AttackDeclared { player, .. } => Some(*player),
             Self::SpellCast { cast } => Some(cast.caster),
             _ => None,
         }
     }
+    /// CR 603.10a: leaves-the-battlefield events look back in time.
+    fn looks_back(&self) -> bool {
+        self.leaves() || matches!(self, Self::Sacrificed { .. })
+    }
+    /// CR 603.6c: a zone change or a phased-in permanent leaving the game.
+    fn leaves(&self) -> bool {
+        matches!(self, Self::PermanentLeftGame { .. })
+            || matches!(self, Self::ZoneChange { change: m, .. } if m.from == Zone::Battlefield && m.destination != Zone::Battlefield)
+    }
     fn dies(&self) -> bool {
-        matches!(self, Self::Moved { movement: m } if m.from == Zone::Battlefield && matches!(m.destination, Zone::Graveyard { .. }))
+        matches!(self, Self::ZoneChange { change: m, .. } if m.from == Zone::Battlefield && matches!(m.destination, Zone::Graveyard { .. }))
     }
     fn enters(&self) -> bool {
-        matches!(self, Self::TokenEntered { .. })
-            || matches!(self, Self::Moved { movement: m } if m.destination == Zone::Battlefield && m.from != Zone::Battlefield)
+        matches!(self, Self::TokenEntered { .. } | Self::Entered { .. })
+            || matches!(self, Self::ZoneChange { change: m, .. } if m.destination == Zone::Battlefield && m.from != Zone::Battlefield)
     }
 }
+/// CR 603.10: the facts an event froze for its object, read as the object
+/// was at that moment: the entering permanent, the declared attacker, the
+/// cast spell or the damage source's battlefield appearance.
+pub(super) struct Frozen<'a> {
+    pub(super) facts: &'a ObjectBefore,
+    pub(super) token: bool,
+    pub(super) live: bool,
+    pub(super) commander: Option<PlayerId>,
+}
+
+impl ObjectFacts for Frozen<'_> {
+    fn zone(&self) -> Zone {
+        self.facts.zone
+    }
+    fn owner(&self) -> Option<PlayerId> {
+        Some(self.facts.owner)
+    }
+    fn commander_for(&self, player: Option<PlayerId>) -> Tri {
+        self.commander
+            .is_some_and(|owner| player.is_none_or(|player| owner == player))
+            .into()
+    }
+    fn controller(&self) -> PlayerId {
+        self.facts.controller
+    }
+    fn phased_out(&self) -> bool {
+        false
+    }
+    fn tapped(&self) -> bool {
+        self.facts.tapped
+    }
+    fn is_token(&self) -> bool {
+        self.token
+    }
+    fn copiable(&self) -> Option<Cow<'_, Characteristics>> {
+        Some(Cow::Borrowed(&self.facts.characteristics))
+    }
+    fn structural(&self) -> Option<Cow<'_, Characteristics>> {
+        Some(Cow::Borrowed(&self.facts.characteristics))
+    }
+    fn current(&self) -> Option<Cow<'_, Characteristics>> {
+        Some(Cow::Borrowed(&self.facts.characteristics))
+    }
+    fn derived(&self) -> Option<Cow<'_, Characteristics>> {
+        Some(Cow::Borrowed(&self.facts.characteristics))
+    }
+    fn has_keyword(&self, keyword: KeywordAbility) -> Tri {
+        self.facts.keywords.contains(&keyword).into()
+    }
+    fn controller_is_live(&self) -> Tri {
+        self.live.into()
+    }
+    fn attacking(&self) -> Tri {
+        Tri::Unknown
+    }
+    fn blocking(&self) -> Tri {
+        Tri::Unknown
+    }
+}
+
+/// CR 603.2: whether an event's object `subject` satisfies an event
+/// predicate for an ability controlled by `you`. `identity` resolves the
+/// source and its host; `facts` are the object's facts at the event, absent
+/// when only identity is compared.
+pub(super) fn holds<F: ObjectFacts>(
+    pred: &Pred,
+    facts: Option<&F>,
+    you: PlayerId,
+    subject: ObjectId,
+    identity: &impl Fn(&Ref) -> Option<ObjectId>,
+) -> bool {
+    predicate_holds(pred, Some(subject), identity, &|atom| {
+        facts.is_some_and(|f| query::matches_atom(f, you, atom) == Tri::Yes)
+    })
+}
+
+/// CR 122.6, 603.2c, 614.6: the settled placement has its own actor and
+/// quantity. A threshold checks the old and new balances of the same member.
+fn counter_pattern_holds(
+    pattern: &EventPattern,
+    change: &CounterChange,
+    facts: &Frozen<'_>,
+    you: PlayerId,
+    identity: &impl Fn(&Ref) -> Option<ObjectId>,
+) -> bool {
+    let (pred, counter) = match pattern {
+        EventPattern::CounterThreshold {
+            object,
+            counter,
+            threshold,
+            increasing,
+        } if change.crosses(*threshold, *increasing) => (object, counter),
+        EventPattern::CountersPlaced {
+            object,
+            counter,
+            placer,
+        } if change.current > change.previous
+            && change.placed_by.is_some_and(|player| {
+                placer
+                    .as_ref()
+                    .is_none_or(|who| player_in(who, Some(player), you))
+            }) =>
+        {
+            (object, counter)
+        }
+        _ => return false,
+    };
+    change.counter == *counter && holds(pred, Some(facts), you, facts.facts.object, identity)
+}
+
+pub(super) fn predicate_holds(
+    pred: &Pred,
+    subject: Option<ObjectId>,
+    identity: &impl Fn(&Ref) -> Option<ObjectId>,
+    evaluates: &impl Fn(&Atom) -> bool,
+) -> bool {
+    pred.0.iter().all(|atom| match atom {
+        Atom::Is { object } => subject.is_some_and(|id| identity(object) == Some(id)),
+        // A sampled appearance without a handle cannot be a visible source incarnation.
+        Atom::IsNot { object } => !subject.is_some_and(|id| identity(object) == Some(id)),
+        Atom::AnyOf { alternatives } => alternatives
+            .iter()
+            .any(|p| predicate_holds(p, subject, identity, evaluates)),
+        _ => evaluates(atom),
+    })
+}
+
+/// The identity atoms alone: what a snapshot can recheck for an event that
+/// retained no facts for its object.
+fn identity_holds(
+    pred: &Pred,
+    subject: ObjectId,
+    identity: &impl Fn(&Ref) -> Option<ObjectId>,
+) -> bool {
+    pred.0.iter().all(|atom| match atom {
+        Atom::Is { object } => identity(object) == Some(subject),
+        Atom::IsNot { object } => identity(object) != Some(subject),
+        Atom::AnyOf { alternatives } => alternatives
+            .iter()
+            .any(|p| identity_holds(p, subject, identity)),
+        _ => true,
+    })
+}
+
+/// CR 109.5, 102.3, 800.4j: whether the event's player is in an event
+/// player expression. Each player also matches a turn without an active
+/// player; "you" and "an opponent" need that player.
+fn player_in(expr: &PlayerExpr, player: Option<PlayerId>, you: PlayerId) -> bool {
+    match expr {
+        PlayerExpr::EachPlayer => true,
+        expr if expr.is_opponents_of_you() => player.is_some_and(|p| p != you),
+        PlayerExpr::Is {
+            who: Ref::Controller { .. },
+        } => player == Some(you),
+        _ => false,
+    }
+}
+
+fn attack_defender_holds(
+    test: Option<&kir::AttackDefenderTest>,
+    defender: AttackDestination,
+    you: PlayerId,
+    attached_player: Option<PlayerId>,
+) -> bool {
+    let Some(test) = test else {
+        return true;
+    };
+    match defender {
+        AttackDestination::Player { player, most_life } => match &test.player {
+            Some(kir::AttackPlayerTest::Player { who }) => player_in(who, Some(player), you),
+            Some(kir::AttackPlayerTest::AttachedPlayer) => attached_player == Some(player),
+            Some(kir::AttackPlayerTest::MostLife) => most_life,
+            None => false,
+        },
+        AttackDestination::Planeswalker { controller, .. } => test
+            .planeswalker_controller
+            .as_ref()
+            .is_some_and(|who| player_in(who, Some(controller), you)),
+    }
+}
+
+/// CR 508.3c–d: evaluate the whole declaration, independently of how many
+/// separate attackers also cause ordinary attack triggers.
+fn attack_declaration_holds<'a>(
+    pattern: &EventPattern,
+    witness: &'a TriggerEventWitness,
+    you: PlayerId,
+    attached_player: Option<PlayerId>,
+    facts: impl Fn(&'a ObjectBefore, &Pred) -> bool,
+) -> bool {
+    let EventPattern::AttackDeclaration {
+        player,
+        attackers: pred,
+        cmp,
+        count,
+        defender,
+        per_defender,
+    } = pattern
+    else {
+        return false;
+    };
+    let TriggerEventWitness::AttackDeclared {
+        player: active,
+        attackers,
+        per_defender: grouped,
+        ..
+    } = witness
+    else {
+        return false;
+    };
+    if per_defender != grouped || !player_in(player, Some(*active), you) {
+        return false;
+    }
+    let matches = attackers
+        .iter()
+        .filter(|row| {
+            attack_defender_holds(defender.as_ref(), row.defender, you, attached_player)
+                && facts(&row.attacker, pred)
+        })
+        .count();
+    match cmp {
+        mtg_contracts::kir::Cmp::AtLeast => matches >= *count as usize,
+        mtg_contracts::kir::Cmp::Exactly => matches == *count as usize,
+        mtg_contracts::kir::Cmp::AtMost => false,
+    }
+}
+
+pub(super) fn beginning_step(step: BeginningStep) -> TurnStep {
+    match step {
+        BeginningStep::Upkeep => TurnStep::Upkeep,
+        BeginningStep::Draw => TurnStep::Draw,
+        BeginningStep::PrecombatMain => TurnStep::PrecombatMain,
+        BeginningStep::End => TurnStep::End,
+        BeginningStep::BeginningOfCombat => TurnStep::BeginningCombat,
+        BeginningStep::EndOfCombat => TurnStep::EndCombat,
+        BeginningStep::PostcombatMain => TurnStep::PostcombatMain,
+    }
+}
+
+pub(super) fn step_pattern_holds(
+    pattern: &EventPattern,
+    witness: &TriggerEventWitness,
+    controller: PlayerId,
+) -> bool {
+    matches!((pattern, witness), (
+        EventPattern::StepBegins { step, active: player },
+        TriggerEventWitness::StepBegan { turn, active, .. },
+    ) if beginning_step(*step) == turn.step && player_in(player, *active, controller))
+}
+
 // CR 109.5/603.3a/603.10: an ordinary trigger observes its source's
 // controller at the occurrence, independently of the controller of the damage
-// invocation and of assignment-time source facts. Restore uses that frozen
-// trigger controller, never a later controller or current recipient liveness.
+// invocation and of assignment-time source facts. A pattern that reads the
+// source's characteristics reads its live, nontoken battlefield appearance;
+// one that only compares identity reads the actual damage source.
 // https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
-pub(super) fn damage_matches(
+#[cfg(feature = "testkit")]
+pub fn damage_matches(
     condition: &TriggerCondition,
     source: ObjectId,
     controller: PlayerId,
@@ -196,2156 +1440,137 @@ pub(super) fn damage_matches(
     damage: &ActualDamage,
     match_source: Option<&ObjectBefore>,
 ) -> bool {
-    let TriggerCondition::DamageDealt {
-        source: subject,
-        kind: required_kind,
-        recipient,
-    } = condition
-    else {
-        return false;
-    };
-    let subject_matches = match subject {
-        DamageTriggerSource::Source {} => match_source.is_none() && damage.source.object == source,
-        DamageTriggerSource::CreatureFilter {
-            controller: relation,
-            types,
-        } => {
-            // CR 109.2/109.5/603.10: "creature" describes a permanent at
-            // matching, not an absent assigned source or its earlier grants.
-            // This appearance freezes once collected, independently of later
-            // departures and of the damage invocation's controller.
-            match_source.is_some_and(|appearance| {
-                appearance.object == damage.source.object
-                    && appearance.zone == Zone::Battlefield
-                    && appearance.characteristics.has_type(CardKind::Creature)
-                    && types.matches(&appearance.characteristics)
-                    && match relation {
-                        DamageSourceRelation::Controller => appearance.controller == controller,
-                    }
-            })
-        }
-    };
-    subject_matches
-        && damage.amount > Quantity::zero()
-        && matches!(
-            (required_kind, kind),
-            (TriggerDamageKind::Any, _) | (TriggerDamageKind::Combat, DamageKind::Combat)
-        )
-        && matches!(damage.recipient, DamageRecipient::Player { player }
-        if match recipient {
-            DamageTriggerRecipient::Player => true,
-            DamageTriggerRecipient::OpponentPlayer => player != controller,
-        })
-}
-fn step_matches(step: BeginningStep, turn: &TurnState) -> bool {
-    matches!(
-        (step, turn.step),
-        (BeginningStep::Upkeep, TurnStep::Upkeep)
-            | (BeginningStep::Draw, TurnStep::Draw)
-            | (BeginningStep::PrecombatMain, TurnStep::PrecombatMain)
-            | (BeginningStep::End, TurnStep::End)
-    )
-}
-fn relation_matches(
-    relation: TurnRelation,
-    active: Option<PlayerId>,
-    controller: PlayerId,
-) -> bool {
-    // CR 800.4j: the turn continues without an active player. Unqualified
-    // "each upkeep" still matches; "your" and "opponent's" need that player.
-    match relation {
-        TurnRelation::AnyPlayer => true,
-        TurnRelation::Controller => active == Some(controller),
-        TurnRelation::Opponent => active.is_some_and(|p| p != controller),
-    }
-}
-fn caster_matches(relation: CasterRelation, caster: PlayerId, controller: PlayerId) -> bool {
-    match relation {
-        CasterRelation::AnyPlayer => true,
-        CasterRelation::Controller => caster == controller,
-        CasterRelation::Opponent => caster != controller,
-    }
-}
-fn cast_matches(
-    condition: &TriggerCondition,
-    cast: &CastOccurrence,
-    source: ObjectId,
-    controller: PlayerId,
-) -> bool {
-    match condition {
-        TriggerCondition::SelfSpellCast => cast.spell.object == source && cast.caster == controller,
-        TriggerCondition::SpellCast { caster, spell } => {
-            caster_matches(*caster, cast.caster, controller)
-                && spell.matches(&cast.spell.characteristics)
-        }
-        TriggerCondition::SpellCastWithOrigin {
-            caster,
-            spell,
-            origin,
-        } => {
-            // CR 601.2a/i, 603.3a: use the completed cast's origin and the
-            // source controller at the event, including when replaying LKI.
-            // https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
-            let CastOriginPredicate::Outside { zone } = origin;
-            let excluded = match zone {
-                CastOriginZone::ControllerHand => Zone::Hand { owner: controller },
-            };
-            cast.cast_from != excluded
-                && caster_matches(*caster, cast.caster, controller)
-                && spell.matches(&cast.spell.characteristics)
-        }
-        _ => false,
-    }
-}
-fn attack_matches(
-    predicate: &AttackSubject,
-    source: ObjectId,
-    controller: PlayerId,
-    attacker: &ObjectBefore,
-) -> bool {
-    if !attacker.characteristics.has_type(CardKind::Creature) {
-        return false;
-    }
-    match predicate {
-        AttackSubject::Source {} => attacker.object == source,
-        AttackSubject::Filter {
-            controller: relation,
-            types,
-        } => {
-            (match relation {
-                AttackerRelation::AnyPlayer => true,
-                AttackerRelation::Controller => attacker.controller == controller,
-                AttackerRelation::Opponent => attacker.controller != controller,
-            }) && types.matches(&attacker.characteristics)
-        }
-    }
-}
-fn power_entry_matches(
-    minimum_power: &Quantity,
-    other: bool,
-    source: ObjectId,
-    controller: PlayerId,
-    entrant: &ObjectBefore,
-) -> bool {
-    entrant.zone == Zone::Battlefield
-        && entrant.controller == controller
-        && (!other || entrant.object != source)
-        && entrant.characteristics.has_type(CardKind::Creature)
-        && entrant
-            .characteristics
-            .power
-            .as_ref()
-            .is_some_and(|power| power >= minimum_power)
-}
-fn movement(outcome: &EventOutcome) -> Option<&MoveOutcome> {
-    match outcome {
-        EventOutcome::HiddenAway { movement, .. }
-        | EventOutcome::EnteredAttached { movement, .. }
-        | EventOutcome::Moved { movement }
-        | EventOutcome::Sacrificed { movement, .. }
-        | EventOutcome::CardDiscarded { movement, .. }
-        | EventOutcome::StateBasedMoved { movement, .. }
-        | EventOutcome::LibraryTopMoved { movement, .. } => Some(movement),
-        EventOutcome::StackObjectCountered { movement, .. } => movement.as_ref(),
-        _ => None,
-    }
-}
-impl Game {
-    fn grouped_damage_member_matches(
-        &self,
-        condition: &TriggerCondition,
-        controller: PlayerId,
-        kind: DamageKind,
-        member: &GroupedDamageMember,
-    ) -> Result<bool, String> {
-        let TriggerCondition::GroupedDamageDealt {
-            source:
-                DamageTriggerSource::CreatureFilter {
-                    controller: DamageSourceRelation::Controller,
-                    types,
-                },
-            kind: TriggerDamageKind::Combat,
-            recipient: DamageTriggerRecipient::Player,
-            source_power: DamageSourcePowerPredicate::GreaterThanBase,
-        } = condition
-        else {
-            return Ok(false);
-        };
-        let appearance = &member.match_source;
-        // CR 208.4b/613.4: all currently admitted P/T changes are additive.
-        // Base power is therefore this exact object's immutable definition's
-        // power, including a token's retained generated definition. Future
-        // setting/CDA/swap families must extend the base-stat evaluator.
-        let base = self
-            .copiable_definition(appearance.object)?
-            .characteristics
-            .power
-            .as_ref();
-        Ok(kind == DamageKind::Combat
-            && member.damage.amount > Quantity::zero()
-            && matches!(member.damage.recipient, DamageRecipient::Player { .. })
-            && appearance.object == member.damage.source.object
-            && appearance.zone == Zone::Battlefield
-            && appearance.characteristics.has_type(CardKind::Creature)
-            && types.matches(&appearance.characteristics)
-            && appearance.controller == controller
-            && matches!((&appearance.characteristics.power, base), (Some(power), Some(base)) if power > base))
-    }
-    pub(super) fn stack_limit(&self) -> usize {
-        capacities::STACK_LIMIT
-    }
-    // CR 603.2c/603.10/701.26a: observe the source after a committed tap.
-    // Entry tapped, an attempted tap of a tapped object, and mana reversal
-    // have no tap occurrence. The player who caused the tap is irrelevant.
-    // https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
-    fn source_tap_witness(&self, object: ObjectId) -> Result<Option<TriggerEventWitness>, String> {
-        let current = self.current(object)?;
-        Ok((current.present_on_battlefield()
-            && current.tapped
-            && self
-                .copiable_definition(object)?
-                .triggered
-                .iter()
-                .any(|ability| ability.condition == TriggerCondition::SelfBecomesTapped))
-        .then_some(TriggerEventWitness::Tapped {
-            object,
-            controller: current.controller,
-        }))
-    }
-
-    // CR 603.2c/603.3a/603.10a: one match per actual occurrence, with
-    // pre-event lookback for dies and post-event observers for enters. An
-    // atomic simultaneous group shares one observer view, including sources
-    // that die together. LeaveGame/exile/replaced command moves are not dies.
-    // https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
-    pub(super) fn collect_triggers(
-        &mut self,
-        cause: &BatchCause,
-        before: &Game,
-        occurrences: &[OccurrenceResult],
-    ) -> Result<(), String> {
-        for occurrence in occurrences {
-            let mut witnesses = match &occurrence.actual {
-                // CR 120.4b/120.8, 510.2, 603.2c/g, 615.6: match actual
-                // positive members against their frozen pre-commit transaction.
-                // Aggregate life results are not damage occurrences. The combat
-                // source/player uniqueness invariant is enforced at preparation,
-                // restore validation and the legacy leaf before any writes.
-                // https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
-                EventOutcome::DamageCommitted {
-                    transaction,
-                    actual,
-                    ..
-                } => {
-                    let tx = before.damage_transaction()?;
-                    if tx.id != *transaction {
-                        return Err("damage trigger transaction identity invariant".into());
-                    }
-                    let mut ids = BTreeSet::new();
-                    let mut witnesses = vec![];
-                    for d in actual {
-                        let entry = tx
-                            .entries
-                            .get(d.id.0 as usize)
-                            .filter(|e| e.id == d.id)
-                            .ok_or("damage trigger missing actual member")?;
-                        if !ids.insert(d.id)
-                            || d.amount <= Quantity::zero()
-                            || entry.source != d.source
-                            || entry.controller != d.controller
-                            || entry.recipient != d.recipient
-                            || entry.amount != d.amount
-                        {
-                            return Err("damage trigger actual member invariant".into());
-                        }
-                        if matches!(d.recipient, DamageRecipient::Player { .. }) {
-                            witnesses.push(TriggerEventWitness::DamageDealt {
-                                kind: tx.kind,
-                                transaction: Some(tx.id),
-                                damage: Box::new(d.clone()),
-                                match_source: None,
-                            });
-                        }
-                    }
-                    witnesses
-                }
-                // The genuine legacy noncombat leaf carries the consumed
-                // source facts and invocation controller separately. Its typed
-                // occurrence, not its life-total result, supplies the witness.
-                EventOutcome::NoncombatDamageDealt { damage, .. }
-                    if matches!(damage.recipient, DamageRecipient::Player { .. }) =>
-                {
-                    vec![TriggerEventWitness::DamageDealt {
-                        kind: DamageKind::Noncombat,
-                        transaction: None,
-                        match_source: None,
-                        damage: Box::new(ActualDamage {
-                            id: DamageId(0),
-                            source: damage.source.clone(),
-                            controller: damage.controller,
-                            recipient: damage.recipient.clone(),
-                            amount: damage.amount.clone(),
-                        }),
-                    }]
-                }
-                // A genuine legacy CombatDamage leaf has no transaction ID.
-                // Its typed vector supplies source, recipient and amount; freeze
-                // pre-event source facts, never infer from its life-total result.
-                EventOutcome::DamageDealt { damage, .. } => damage
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, d)| matches!(d.recipient, DamageRecipient::Player { .. }))
-                    .map(|(i, d)| {
-                        Ok(TriggerEventWitness::DamageDealt {
-                            kind: DamageKind::Combat,
-                            transaction: None,
-                            match_source: None,
-                            damage: Box::new(ActualDamage {
-                                id: DamageId(
-                                    u32::try_from(i).map_err(|_| "damage member identity limit")?,
-                                ),
-                                source: before.object_before(d.source)?,
-                                controller: d.controller,
-                                recipient: d.recipient.clone(),
-                                amount: d.amount.clone(),
-                            }),
-                        })
-                    })
-                    .collect::<Result<Vec<_>, String>>()?,
-                // CR 508.1f-m/508.2a-b/508.3a/508.4, 603.2c/g: only
-                // the completed, validated declaration is an attack event.
-                // Each member shares the real batch occurrence but freezes its
-                // own exact attacker/defender. Taps, combat flags and entry
-                // attacking never fabricate occurrences. Capture pre-event
-                // attacker facts, not mutable later combat membership.
-                // https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
-                EventOutcome::AttackersDeclared { attacks } => {
-                    let mut witnesses = Vec::new();
-                    for (attacker, defender) in attacks {
-                        let prior = before.object_before(*attacker)?;
-                        // The declaration leaf applies its taps internally
-                        // (508.1f). Vigilance leaves the source untapped.
-                        if !prior.tapped
-                            && let Some(tap) = self.source_tap_witness(*attacker)?
-                        {
-                            witnesses.push(tap);
-                        }
-                        witnesses.push(TriggerEventWitness::CreatureAttacked {
-                            attacker: Box::new(prior),
-                            defender_player_id: *defender,
-                        });
-                    }
-                    witnesses
-                }
-                EventOutcome::Tapped { object }
-                | EventOutcome::Regenerated {
-                    object,
-                    tapped: true,
-                    ..
-                } => self.source_tap_witness(*object)?.into_iter().collect(),
-                EventOutcome::TokensCreated { objects, .. } => objects
-                    .iter()
-                    .map(|object| TriggerEventWitness::TokenEntered { object: *object })
-                    .collect(),
-                // CR 603.2b/503.1a/504.1/117.5: collect at the actual
-                // boundary; EnterStep still owns the normal draw/replacement.
-                // Stabilization/APNAP placement follows those entry actions.
-                EventOutcome::TurnTransitioned { current, owner, .. } => {
-                    vec![TriggerEventWitness::StepBegan {
-                        turn: current.clone(),
-                        owner: *owner,
-                        active: self.state.rules.active,
-                    }]
-                }
-                EventOutcome::LibrarySelected {
-                    hand, graveyard, ..
-                } => hand
-                    .iter()
-                    .chain(graveyard)
-                    .map(|movement| TriggerEventWitness::Moved {
-                        movement: movement.clone(),
-                    })
-                    .collect(),
-                EventOutcome::HandReturned { movements, .. }
-                | EventOutcome::Surveilled { movements, .. }
-                | EventOutcome::Milled { movements, .. } => movements
-                    .iter()
-                    .map(|movement| TriggerEventWitness::Moved {
-                        movement: movement.clone(),
-                    })
-                    .collect(),
-                actual => movement(actual)
-                    .map(|m| {
-                        vec![TriggerEventWitness::Moved {
-                            movement: m.clone(),
-                        }]
-                    })
-                    .unwrap_or_default(),
-            };
-            let mut lore = vec![];
-            if let EventOutcome::TurnTransitioned { lore: changes, .. } = &occurrence.actual {
-                lore.extend(changes.iter().cloned());
-            }
-            for witness in &witnesses {
-                if let TriggerEventWitness::Moved { movement } = witness
-                    && movement.destination == Zone::Battlefield
-                    && self.saga_final_chapter(movement.successor)?.is_some()
-                    && let Ok(entered) = self.current(movement.successor)
-                {
-                    lore.push(LoreChange {
-                        object: movement.successor,
-                        controller: entered.controller,
-                        before: Quantity::zero(),
-                        after: Quantity::from(1),
-                    });
-                }
-            }
-            witnesses.extend(
-                lore.into_iter()
-                    .map(|change| TriggerEventWitness::LoreAdded { change }),
-            );
-            // CR 510.2/603.2c/700.1: "one or more ... to a player" groups
-            // qualifying members of this actual occurrence by damaged player.
-            // Ordered leaves, separate damage steps and separate transactions
-            // never share a group. Per-observer qualification follows below.
-            let mut damage_groups: BTreeMap<PlayerId, Vec<GroupedDamageMember>> = BTreeMap::new();
-            let mut group_transaction = None;
-            for witness in &witnesses {
-                if let TriggerEventWitness::DamageDealt {
-                    kind: DamageKind::Combat,
-                    transaction,
-                    damage,
-                    ..
-                } = witness
-                    && let DamageRecipient::Player { player } = damage.recipient
-                    && self
-                        .current(damage.source.object)
-                        .is_ok_and(|o| o.present_on_battlefield())
-                {
-                    group_transaction = *transaction;
-                    damage_groups
-                        .entry(player)
-                        .or_default()
-                        .push(GroupedDamageMember {
-                            damage: damage.as_ref().clone(),
-                            match_source: self.object_before(damage.source.object)?,
-                        });
-                }
-            }
-            for (recipient, mut members) in damage_groups {
-                members.sort_by_key(|m| m.damage.id);
-                self.collect_trigger_witness(
-                    Some((before, cause)),
-                    TriggerOccurrenceId::Batch(occurrence.id.clone()),
-                    TriggerEventWitness::GroupedDamageDealt {
-                        kind: DamageKind::Combat,
-                        transaction: group_transaction,
-                        recipient,
-                        members,
-                    },
-                )?;
-            }
-            for witness in witnesses {
-                if witness.dies()
-                    || witness.enters()
-                    || matches!(
-                        witness,
-                        TriggerEventWitness::LoreAdded { .. }
-                            | TriggerEventWitness::StepBegan { .. }
-                            | TriggerEventWitness::CreatureAttacked { .. }
-                            | TriggerEventWitness::DamageDealt { .. }
-                            | TriggerEventWitness::Tapped { .. }
-                    )
-                {
-                    self.collect_trigger_witness(
-                        Some((before, cause)),
-                        TriggerOccurrenceId::Batch(occurrence.id.clone()),
-                        witness,
-                    )?;
-                }
-            }
-        }
-        Ok(())
-    }
-    // CR 601.2i/603.2g/603.3: only the complete successful casting path calls
-    // this, after every cost and the real SpellCast event, before priority/SBAs.
-    // https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
-    pub(super) fn collect_cast_triggers(&mut self, entry: &StackInstance) -> Result<(), String> {
-        let completed = self.top()?;
-        if completed.id != entry.id || !completed.kind.is_spell() || completed.paid.is_none() {
-            return Err("cast occurrence requires a completed paid spell".into());
-        }
-        let prior = self
-            .state
-            .rules
-            .cast_history
-            .get(entry.controller.0 as usize)
-            .ok_or("invalid cast history seat")?;
-        let witness = TriggerEventWitness::SpellCast {
-            cast: Box::new(CastOccurrence {
-                history: CastHistoryFacts {
-                    turn_number: self.state.rules.turn.number,
-                    first_overall: !prior.any_cast,
-                    first_from_exile: entry.cast_from == Zone::Exile && !prior.exile_cast,
-                },
-                x: entry.x.clone(),
-                stack_id: entry.id,
-                caster: entry.controller,
-                cast_from: entry.cast_from,
-                spell: self.object_before(entry.source)?,
-            }),
-        };
-        self.collect_trigger_witness(
-            None,
-            TriggerOccurrenceId::Cast(CastOccurrenceId { cast: entry.id }),
-            witness,
-        )
-    }
-    fn collect_trigger_witness(
-        &mut self,
-        before: Option<(&Game, &BatchCause)>,
-        event: TriggerOccurrenceId,
-        witness: TriggerEventWitness,
-    ) -> Result<(), String> {
-        // Prepare the complete payload/history transaction off-state as well.
-        // Even a direct collector failure publishes no sibling, handle or trace.
-        let mut staged = self.fork();
-        staged.in_rule_step = self.in_rule_step;
-        match staged.collect_trigger_witness_staged(before, event, witness) {
-            Ok(()) => {
-                self.state = staged.state;
-                self.trace = staged.trace;
-                Ok(())
-            }
-            Err(reason) => {
-                self.state.rules.typed_fault = staged.state.rules.typed_fault;
-                Err(reason)
-            }
-        }
-    }
-    fn collect_trigger_witness_staged(
-        &mut self,
-        before: Option<(&Game, &BatchCause)>,
-        event: TriggerOccurrenceId,
-        witness: TriggerEventWitness,
-    ) -> Result<(), String> {
-        // Inside the full collector transaction, including the zero-match case.
-        // Never consume on proposal, failed payment or a failed sibling batch.
-        if let TriggerEventWitness::SpellCast { cast } = &witness {
-            // CR 202.3e, 608.2i: measure mana value on the stack with paid X,
-            // independently of costs and the card's later zone.
-            let mana_value = self.stack_mana_value(self.top()?)?;
-            let row = self
-                .state
-                .rules
-                .cast_history
-                .get_mut(cast.caster.0 as usize)
-                .ok_or("invalid cast history seat")?;
-            row.any_cast = true;
-            row.exile_cast |= cast.cast_from == Zone::Exile;
-            row.mana_value.add(&mana_value);
-        }
-        let dies = witness.dies();
-        let enters = witness.enters();
-
-        let subject = witness.subject();
-        let observers = if dies {
-            before
-                .ok_or("death trigger requires actual pre-event lookback")?
-                .0
-        } else {
-            &*self
-        };
-        let creature = subject.is_some_and(|o| observers.target_is_creature(o));
-        // Capture from the actual event's resulting game, including genuine
-        // legacy leaves. Prepared damage retains assignment-time facts, while
-        // a creature filter requires this exact incarnation still on the
-        // battlefield under the continuous effects that exist now (603.10).
-        let damage_match_source = match &witness {
-            TriggerEventWitness::DamageDealt { damage, .. }
-                if observers
-                    .current(damage.source.object)
-                    .is_ok_and(|o| o.present_on_battlefield()) =>
-            {
-                Some(Box::new(observers.object_before(damage.source.object)?))
-            }
-            _ => None,
-        };
-        let mut matched = vec![];
-        // Filled once per actual entry, only if a power-filtered observer exists.
-        let mut entry_facts = None;
-        for object in observers
-            .state
-            .rules
-            .objects
-            .values()
-            .filter(|o| o.present_on_battlefield() || matches!(&witness, TriggerEventWitness::SpellCast {cast} if o.zone == Zone::Stack && o.id == cast.spell.object))
-            .filter(|o| !matches!(&witness, TriggerEventWitness::Tapped { object, .. } if o.id != *object))
-        {
-            for (ability, definition) in observers
-                .copiable_definition(object.id)?
-                .triggered
-                .iter()
-                .enumerate()
-            {
-                let mut grouped_members = None;
-                let mut power_entry = None;
-                let matches = match &definition.condition {
-                    TriggerCondition::DelayedControllerCreatureEntry => false,
-                    TriggerCondition::SagaChapter {number} => matches!(&witness, TriggerEventWitness::LoreAdded{change} if change.object==object.id && change.controller==object.controller && change.crosses(*number)),
-                    TriggerCondition::ControlledCreatureEntersWithPower {
-                        minimum_power,
-                        other,
-                    } => {
-                        if enters && entry_facts.is_none() {
-                            entry_facts =
-                                Some(observers.object_before(
-                                    subject.ok_or("missing entry trigger subject")?,
-                                )?);
-                        }
-                        if let Some(entrant) = &entry_facts
-                            && power_entry_matches(
-                                minimum_power,
-                                *other,
-                                object.id,
-                                object.controller,
-                                entrant,
-                            )
-                        {
-                            power_entry = Some(TriggerEventWitness::CreatureEnteredWithPower {
-                                last_appearance:None,
-                                entrant: Box::new(entrant.clone()),
-                                movement: match &witness {
-                                    TriggerEventWitness::Moved { movement } => {
-                                        Some(movement.clone())
-                                    }
-                                    TriggerEventWitness::TokenEntered { .. } => None,
-                                    _ => return Err("missing actual entry authority".into()),
-                                },
-                            });
-                            true
-                        } else {
-                            false
-                        }
-                    }
-                    TriggerCondition::GroupedDamageDealt { .. } => {
-                        if let TriggerEventWitness::GroupedDamageDealt { kind, members, .. } =
-                            &witness
-                        {
-                            let mut qualifying = vec![];
-                            for member in members {
-                                if observers.grouped_damage_member_matches(
-                                    &definition.condition,
-                                    object.controller,
-                                    *kind,
-                                    member,
-                                )? {
-                                    qualifying.push(member.clone());
-                                }
-                            }
-                            let matches = !qualifying.is_empty();
-                            grouped_members = Some(qualifying);
-                            matches
-                        } else {
-                            false
-                        }
-                    }
-                    TriggerCondition::DamageDealt { source, .. } => {
-                        let appearance = match source {
-                            DamageTriggerSource::Source {} => None,
-                            DamageTriggerSource::CreatureFilter { .. } => {
-                                damage_match_source.as_deref()
-                            }
-                        };
-                        matches!(&witness, TriggerEventWitness::DamageDealt { kind, damage, .. }
-                            if damage_matches(&definition.condition, object.id, object.controller, *kind, damage, appearance))
-                    }
-                    TriggerCondition::CreatureAttacked {
-                        attacker: predicate,
-                    } => {
-                        matches!(&witness, TriggerEventWitness::CreatureAttacked { attacker, .. }
-                            if attack_matches(predicate, object.id, object.controller, attacker))
-                    }
-                    TriggerCondition::SelfSpellCast
-                    | TriggerCondition::SpellCast { .. }
-                    | TriggerCondition::SpellCastWithOrigin { .. } => {
-                        matches!(&witness, TriggerEventWitness::SpellCast { cast }
-                            if cast_matches(&definition.condition, cast, object.id, object.controller))
-                    }
-                    TriggerCondition::StepBegan {
-                        step,
-                        turn_relation,
-                    } => {
-                        matches!(&witness, TriggerEventWitness::StepBegan { turn, active, .. } if step_matches(*step, turn) && relation_matches(*turn_relation, *active, object.controller))
-                    }
-                    TriggerCondition::OpponentCreatureDies => {
-                        creature
-                            && dies
-                            && observers
-                                .current(subject.ok_or("missing object trigger subject")?)
-                                .is_ok_and(|s| s.controller != object.controller)
-                    }
-                    TriggerCondition::SelfDies => creature && dies && Some(object.id) == subject,
-                    TriggerCondition::SelfBecomesTapped => {
-                        matches!(&witness, TriggerEventWitness::Tapped { object: tapped, .. } if *tapped == object.id)
-                    }
-                    TriggerCondition::SelfMoved { .. } => {
-                        self_graveyard_successor(&witness, object.id, object.controller).is_some()
-                            && creature
-                    }
-                    TriggerCondition::SelfAuraToGraveyard => dies && Some(object.id) == subject,
-                    TriggerCondition::AnyCreatureDies => creature && dies,
-                    TriggerCondition::SelfEntersBattlefield => enters && Some(object.id) == subject,
-                    TriggerCondition::OtherCreatureEntersBattlefield => {
-                        let matched=creature && enters && Some(object.id)!=subject;
-                        if matched && matches!(definition.program.instructions.as_slice(),[Instruction::OptionalDrawForSoleGreatestEntrant{..}]) {
-                            let entrant=observers.object_before(subject.ok_or("missing entrant identity")?)?;
-                            power_entry=Some(TriggerEventWitness::CreatureEnteredWithPower{entrant:Box::new(entrant.clone()),last_appearance:Some(Box::new(entrant)),movement:match &witness{TriggerEventWitness::Moved{movement}=>Some(movement.clone()),TriggerEventWitness::TokenEntered{..}=>None,_=>return Err("missing actual entry movement".into())}});
-                        }
-                        matched
-                    }
-                };
-                let matches = matches
-                    && definition.death_filter.as_ref().is_none_or(|f| {
-                        let Some(subject) = subject else {
-                            return false;
-                        };
-                        let Ok(dying) = observers.current(subject) else {
-                            return false;
-                        };
-                        let Ok(d) = observers.copiable_definition(subject) else {
-                            return false;
-                        };
-                        (!f.controlled || dying.controller == object.controller)
-                            && (!f.other || subject != object.id)
-                            && (!f.non_token
-                                || !observers.state.rules.tokens.contains_key(&subject.card))
-                            && !d
-                                .characteristics
-                                .subtypes
-                                .iter()
-                                .any(|s| f.non_subtypes.contains(s))
-                    });
-                if matches
-                    && matches!((definition.functioning_zone, object.zone), (FunctioningZone::Battlefield, Zone::Battlefield) | (FunctioningZone::Stack, Zone::Stack))
-                    && observers.is_live(object.controller)
-                {
-                    let mut matched_witness = power_entry.unwrap_or_else(|| witness.clone());
-                    if let TriggerEventWitness::GroupedDamageDealt { members, .. } =
-                        &mut matched_witness
-                    {
-                        *members = grouped_members.ok_or("missing grouped damage qualification")?;
-                    }
-                    if let TriggerEventWitness::DamageDealt { match_source, .. } =
-                        &mut matched_witness
-                    {
-                        *match_source = if matches!(
-                            definition.condition,
-                            TriggerCondition::DamageDealt {
-                                source: DamageTriggerSource::CreatureFilter { .. },
-                                ..
-                            }
-                        ) {
-                            damage_match_source.clone()
-                        } else {
-                            None
-                        };
-                    }
-                    matched.push((
-                        if definition.condition == TriggerCondition::OpponentCreatureDies {
-                            Some(
-                                observers
-                                    .current(subject.ok_or("missing object trigger subject")?)?
-                                    .controller,
-                            )
-                        } else {
-                            None
-                        },
-                        observers.object_before(object.id)?,
-                        EffectiveTriggerAbility::Intrinsic { index: u32::try_from(ability).map_err(|_| "trigger ability index limit")? },
-                        definition
-                            .intervening_if
-                            .as_ref()
-                            .map(|condition| {
-                                observers.check_intervening(
-                                    condition,
-                                    object.controller,
-                                    object.id,
-                                    &observers.object_before(object.id)?,
-                                    if *condition == InterveningCondition::SourceCastByController {
-                                        before.and_then(|(prior, cause)| prior.completed_entry_cast(cause, &witness))
-                                    } else {
-                                        None
-                                    },
-                                )
-                            })
-                            .transpose()?,
-                        matched_witness,
-                        None,
-                    ));
-                }
-            }
-        }
-        if let TriggerEventWitness::SpellCast { cast } = &witness {
-            let spell = observers
-                .state
-                .rules
-                .stack
-                .iter()
-                .find(|s| s.id == cast.stack_id)
-                .ok_or("missing completed cast for grants")?;
-            let mana_value = observers.stack_mana_value(spell)?;
-            for object in observers
-                .state
-                .rules
-                .objects
-                .values()
-                .filter(|o| o.present_on_battlefield())
-            {
-                let fact = observers.object_before(object.id)?;
-                if fact.controller != cast.caster || !observers.is_live(cast.caster) {
-                    continue;
-                }
-                for (index, descriptor) in observers
-                    .copiable_definition(object.id)?
-                    .static_abilities
-                    .iter()
-                    .enumerate()
-                {
-                    if let StaticEffect::GrantSpellCascade { eligibility, .. } = &descriptor.effect
-                        && descriptor.functioning_zone == FunctioningZone::Battlefield
-                        && spell_cascade_grants::eligible(eligibility, &mana_value, cast)
-                    {
-                        matched.push((
-                            None,
-                            cast.spell.clone(),
-                            EffectiveTriggerAbility::Granted {
-                                grant_source: object.id,
-                                static_ability_index: u32::try_from(index)
-                                    .map_err(|_| "static ability index limit")?,
-                            },
-                            None,
-                            witness.clone(),
-                            Some(MatchedCascadeGrant::Static(fact.clone())),
-                        ));
-                    }
-                }
-            }
-            // CR 611.2f/702.85c: each resolved effect independently grants
-            // one ability to a later spell put on the stack from this hand.
-            // Only this successful-cast collector creates its trigger.
-            for effect in &observers.state.rules.effects {
-                let ResolvedEffectKind::GrantHandCastCascade {
-                    triggered_ability_index,
-                    source_facts,
-                } = &effect.kind
-                else {
-                    continue;
-                };
-                let turn = effect.expires_in_cleanup_of_turn;
-                if spell_cascade_grants::hand_cast_eligible(effect.origin.controller, turn, cast) {
-                    matched.push((
-                        None,
-                        cast.spell.clone(),
-                        EffectiveTriggerAbility::TemporaryGrant {
-                            effect: effect.id,
-                            grant_source: effect.origin.source,
-                            triggered_ability_index: *triggered_ability_index,
-                            grant_stack_id: effect.origin.stack_id,
-                            turn,
-                        },
-                        None,
-                        witness.clone(),
-                        Some(MatchedCascadeGrant::Temporary(CascadeGrantProvenance {
-                            source_facts: source_facts.as_ref().clone(),
-                            source_handles: effect.origin.source_handles.clone(),
-                        })),
-                    ));
-                }
-            }
-        }
-        if witness.enters()
-            && let Some(entrant) = witness.subject()
-            && self.is_battlefield_creature(entrant)
-        {
-            let entrant = self.object_before(entrant)?;
-            for registration in &self.state.rules.delayed_chapters {
-                let issuer = &registration.issuer;
-                if issuer.controller != entrant.controller || !self.is_live(issuer.controller) {
-                    continue;
-                }
-                let facts = issuer
-                    .source_facts
-                    .clone()
-                    .ok_or("missing delayed source facts")?;
-                let chapter = registration.chapter()?;
-                matched.push((
-                    None,
-                    facts,
-                    EffectiveTriggerAbility::DelayedChapter {
-                        chapter,
-                        issuer: issuer.id,
-                    },
-                    None,
-                    TriggerEventWitness::DelayedCreatureEntered {
-                        registration: Box::new(registration.clone()),
-                        movement: match &witness {
-                            TriggerEventWitness::Moved { movement } => Some(movement.clone()),
-                            _ => None,
-                        },
-                        entrant: Box::new(entrant.clone()),
-                    },
-                    None,
-                ));
-            }
-        }
-        // Preflight the COMPLETE effective emission before diagnostics, handles,
-        // IDs or pending rows publish. Failed intervening checks still retain
-        // their ordinary diagnostic below, but consume no trigger capacity.
-        let emission = matched
-            .iter()
-            .filter(|(_, _, _, condition, _, _)| condition.as_ref().is_none_or(|c| c.passed()))
-            .count();
-        self.preflight_trigger_emission(emission)?;
-        for (death_controller, source_facts, ability, match_condition, witness, grant_fact) in
-            matched
-        {
-            if let Some(check) = &match_condition {
-                self.record_event(Event::TriggerConditionChecked {
-                    source: source_facts.object,
-                    controller: source_facts.controller,
-                    ability,
-                    stage: InterveningStage::Match {
-                        occurrence: event.clone(),
-                    },
-                    check: check.clone(),
-                })?;
-                if !check.passed() {
-                    continue;
-                }
-            }
-            self.check_stack_capacity(1)?;
-            let id = TriggerId(self.state.rules.next_trigger_id);
-            self.state.rules.next_trigger_id = self
-                .state
-                .rules
-                .next_trigger_id
-                .checked_add(1)
-                .ok_or("trigger ID resource limit")?;
-            let source = source_facts.object;
-            let controller = match &witness {
-                TriggerEventWitness::DelayedCreatureEntered { registration, .. } => {
-                    registration.issuer.controller
-                }
-                _ => source_facts.controller,
-            };
-            let consumed = source_facts.clone();
-            let source_handles = match &witness {
-                TriggerEventWitness::DelayedCreatureEntered { registration, .. } => {
-                    registration.source_handles()?.to_vec()
-                }
-                _ => self.capture_trigger_source_handles(source)?,
-            };
-            let grant = match grant_fact {
-                Some(MatchedCascadeGrant::Static(fact)) => Some(CascadeGrantProvenance {
-                    source_handles: self.capture_trigger_source_handles(fact.object)?,
-                    source_facts: fact,
-                }),
-                Some(MatchedCascadeGrant::Temporary(grant)) => Some(grant),
-                None => None,
-            };
-            self.state.rules.pending_triggers.push(PendingTrigger {
-                death_controller,
-                match_condition,
-                id,
-                source,
-                controller,
-                ability,
-                grant: grant.clone(),
-                source_facts,
-                source_handles,
-                event: event.clone(),
-                witness: witness.clone(),
-            });
-            self.record_event(Event::TriggerCollected {
-                trigger_id: id,
-                source,
-                player: controller,
-                ability,
-                grant,
-                occurrence: event.clone(),
-                witness: witness.clone(),
-                source_facts: Box::new(consumed),
-            })?;
-        }
-        self.check_history_capacity()?;
-        Ok(())
-    }
-    pub(super) fn preflight_trigger_emission(&mut self, additional: usize) -> Result<(), String> {
-        self.check_stack_capacity(additional)?;
-        let additional = u64::try_from(additional).map_err(|_| "trigger ID resource limit")?;
-        if self
-            .state
-            .rules
-            .next_trigger_id
-            .checked_add(additional)
-            .is_none()
-        {
-            return Err(self.capacity_error(RuleFault::TriggerIdCapacityExceeded {
-                next: self.state.rules.next_trigger_id,
-                additional,
-            }));
-        }
-        self.preflight_stack_ids(additional)
-    }
-    pub(super) fn preflight_stack_ids(&mut self, additional: u64) -> Result<(), String> {
-        // One stack ID per pending trigger, plus any new entries.
-        let pending = u64::try_from(self.state.rules.pending_triggers.len())
-            .map_err(|_| "stack ID resource limit")?;
-        let requested = pending
-            .checked_add(additional)
-            .ok_or("stack ID resource limit")?;
-        if u64::from(self.state.rules.next_stack_id)
-            .checked_add(requested)
-            .is_none_or(|end| end > u64::from(u32::MAX))
-        {
-            return Err(self.capacity_error(RuleFault::StackIdCapacityExceeded {
-                next: self.state.rules.next_stack_id,
-                additional: requested,
-            }));
-        }
-        Ok(())
-    }
-    pub(super) fn apnap_seats(&self) -> impl Iterator<Item = PlayerId> {
-        let anchor = self.state.rules.turn_owner.0;
-        (0..4).map(move |offset| PlayerId((anchor + offset) % 4))
-    }
-    pub(super) fn apnap_players(&self) -> Vec<PlayerId> {
-        self.apnap_seats().filter(|p| self.is_live(*p)).collect()
-    }
-    pub(super) fn begin_trigger_placement(
-        &mut self,
-        resume: Frame,
-        cleanup: bool,
-        changed: bool,
-    ) -> Result<bool, String> {
-        if self.state.rules.pending_triggers.is_empty() {
-            return Ok(false);
-        }
-        let live = self.live_players();
-        self.state
-            .rules
-            .pending_triggers
-            .retain(|t| live.contains(&t.controller));
-        if self.state.rules.pending_triggers.is_empty() {
-            return Ok(false);
-        }
-        self.state.rules.frame = Frame::TriggerOrder {
-            placement: TriggerPlacement {
-                resume: Box::new(resume),
-                cleanup,
-                changed,
-                remaining: self.apnap_players(),
-                order: vec![],
-            },
-        };
-        Ok(true)
-    }
-    fn group_ids(&self, placement: &TriggerPlacement) -> Vec<TriggerId> {
-        let Some(player) = placement.remaining.first() else {
-            return vec![];
-        };
-        self.state
-            .rules
-            .pending_triggers
-            .iter()
-            .filter(|t| t.controller == *player)
-            .map(|t| t.id)
-            .collect()
-    }
-    pub(super) fn trigger_order_ids(&self) -> Vec<TriggerId> {
-        if let Frame::TriggerOrder { placement } = &self.state.rules.frame {
-            if placement.order.is_empty() {
-                self.group_ids(placement)
-            } else {
-                vec![]
-            }
-        } else {
-            vec![]
-        }
-    }
-    pub(super) fn trigger_request(&self) -> Result<Option<Request>, String> {
-        let Frame::TriggerOrder { placement } = &self.state.rules.frame else {
-            return Ok(None);
-        };
-        let candidates = self.trigger_order_ids();
-        if candidates.len() > 1 {
-            Ok(Some(Request::OrderTriggers {
-                decision_id: self.state.rules.revision,
-                player: *placement
-                    .remaining
-                    .first()
-                    .ok_or("missing trigger controller")?,
-                candidates,
-            }))
-        } else {
-            Ok(None)
-        }
-    }
-    pub(super) fn validate_trigger_response(
-        &self,
-        player: PlayerId,
-        response: &Response,
-    ) -> Option<Result<(), String>> {
-        let (Frame::TriggerOrder { .. }, Response::OrderTriggers { order }) =
-            (&self.state.rules.frame, response)
-        else {
-            return None;
-        };
-        Some((|| {
-            let Some(Request::OrderTriggers {
-                player: expected,
-                candidates,
-                ..
-            }) = self.trigger_request()?
-            else {
-                return Err("no trigger order decision".into());
-            };
-            if player != expected
-                || order.len() != candidates.len()
-                || order.iter().copied().collect::<BTreeSet<_>>()
-                    != candidates.into_iter().collect()
-            {
-                return Err("invalid trigger ordering".into());
-            }
-            Ok(())
-        })())
-    }
-    fn finish_trigger_placement(&mut self, placement: TriggerPlacement) -> Result<(), String> {
-        self.state.rules.frame = Frame::Stabilize {
-            resume: placement.resume,
-            cleanup: placement.cleanup,
-            changed: placement.changed,
-        };
-        Ok(())
-    }
-    // CR 117.5/603.3b-d: finish all SBAs first; place each controller's
-    // triggers in their chosen bottom-to-top order, active player first.
-    // Targets are chosen as each invocation is placed, with no priority or
-    // mana window between placements. Then check SBAs/pending triggers again.
-    pub(super) fn trigger_step(&mut self) -> Result<(), String> {
-        match self.state.rules.frame.clone() {
-            Frame::TriggerOrder { mut placement } => {
-                if !placement.order.is_empty() {
-                    let id = placement.order.remove(0);
-                    let index = self
-                        .state
-                        .rules
-                        .pending_triggers
-                        .iter()
-                        .position(|t| t.id == id)
-                        .ok_or("missing ordered trigger")?;
-                    let trigger = self.state.rules.pending_triggers.remove(index);
-                    self.validate_match_condition(
-                        trigger.source,
-                        trigger.ability,
-                        trigger.controller,
-                        trigger.match_condition.as_ref(),
-                        &trigger.witness,
-                    )?;
-                    if !self.is_live(trigger.controller) {
-                        self.state.rules.frame = Frame::TriggerOrder { placement };
-                        return Ok(());
-                    }
-                    let stack_id = StackId(self.state.rules.next_stack_id);
-                    self.state.rules.next_stack_id = self
-                        .state
-                        .rules
-                        .next_stack_id
-                        .checked_add(1)
-                        .ok_or("stack ID resource limit")?;
-                    let targeted = !self
-                        .effective_trigger(trigger.source, trigger.ability)?
-                        .program
-                        .targets
-                        .is_empty();
-                    let zero = ManaCost {
-                        generic: Quantity::zero(),
-                        colored: vec![],
-                    };
-                    self.state.rules.stack.push(StackInstance {
-                        hybrid_colors: vec![],
-                        cost_lock: None,
-                        selected_additional_costs: None,
-                        alternative_cost: None,
-                        hand_cast_permission: None,
-                        x: None,
-                        death_controller: trigger.death_controller,
-                        sacrificed: None,
-                        sacrificed_set: vec![],
-                        mode_subset: None,
-                        mode: None,
-                        effect_source_handles: vec![],
-                        source_facts: Some(trigger.source_facts.clone()),
-                        entity_targets: vec![],
-                        announced_entity_targets: vec![],
-                        stack_targets: vec![],
-                        announced_stack_targets: vec![],
-                        kind: StackKind::Triggered {
-                            match_condition: trigger.match_condition,
-                            ability: trigger.ability,
-                            grant: trigger.grant,
-                            source_handles: trigger.source_handles,
-                            trigger_id: id,
-                            event: trigger.event,
-                            witness: trigger.witness,
-                        },
-                        player_targets: vec![],
-                        id: stack_id,
-                        source: trigger.source,
-                        controller: trigger.controller,
-                        targets: vec![],
-                        announced_targets: vec![vec![]; 4],
-                        paid: (!targeted).then_some(zero.clone()),
-                        total_cost: zero,
-                        cast_from: trigger.source_facts.zone,
-                    });
-                    placement.changed |= placement.cleanup;
-                    self.state.rules.passes.clear();
-                    if targeted {
-                        self.state.rules.frame = Frame::TriggerTargets {
-                            placement,
-                            stack_id,
-                        };
-                    } else {
-                        self.record_event(Event::TriggerPlaced {
-                            trigger_id: id,
-                            stack_id,
-                            player: trigger.controller,
-                        })?;
-                        self.state.rules.frame = Frame::TriggerOrder { placement };
-                    }
-                } else if self.trigger_request()?.is_some() {
-                    let input = self
-                        .state
-                        .rules
-                        .pending
-                        .take()
-                        .ok_or("missing trigger ordering input")?;
-                    self.validate_trigger_response(input.player, &input.response)
-                        .ok_or("trigger order response mismatch")??;
-                    let Response::OrderTriggers { order } = input.response else {
-                        return Err("trigger order response invariant".into());
-                    };
-                    self.record_event(Event::TriggersOrdered {
-                        player: input.player,
-                        order: order.clone(),
-                    })?;
-                    placement.order = order;
-                    self.state.rules.frame = Frame::TriggerOrder { placement };
-                } else if placement.remaining.is_empty() {
-                    self.finish_trigger_placement(placement)?;
-                } else {
-                    let candidates = self.group_ids(&placement);
-                    if candidates.is_empty() {
-                        placement.remaining.remove(0);
-                    } else {
-                        placement.order = candidates;
-                    }
-                    self.state.rules.frame = Frame::TriggerOrder { placement };
-                }
-            }
-            Frame::TriggerTargets {
-                placement,
-                stack_id,
-            } => {
-                if !self.top_has_target_domain()? {
-                    self.state.rules.pending = None;
-                    let top = self
-                        .state
-                        .rules
-                        .stack
-                        .pop()
-                        .ok_or("missing impossible targeted trigger")?;
-                    let StackKind::Triggered { trigger_id, .. } = top.kind else {
-                        return Err("impossible trigger kind".into());
-                    };
-                    self.record_event(Event::TriggeredAbilityNotPlaced {
-                        trigger_id,
-                        stack_id,
-                        reason: TriggerPlacementFailure::NoLegalTargets,
-                    })?;
-                    self.state.rules.frame = Frame::TriggerOrder { placement };
-                    return Ok(());
-                }
-                if self.program()?.targets.first().is_some_and(|t| {
-                    matches!(
-                        t.domain,
-                        TargetDomain::BattlefieldPermanent
-                            | TargetDomain::BattlefieldCreature
-                            | TargetDomain::OwnGraveyardCreatureCard
-                            | TargetDomain::OwnGraveyardCard
-                    )
-                }) {
-                    return self.bind_trigger_object_targets(placement, stack_id);
-                }
-                if self
-                    .program()?
-                    .targets
-                    .first()
-                    .is_some_and(|t| t.domain == TargetDomain::AnyDamageTarget)
-                {
-                    return self.bind_trigger_entity_targets(placement, stack_id);
-                }
-                let input = self
-                    .state
-                    .rules
-                    .pending
-                    .take()
-                    .ok_or("missing trigger target input")?;
-                let Response::PlayerTargets { players } = input.response else {
-                    return Err("trigger target response invariant".into());
-                };
-                self.validate_actions_response(
-                    input.player,
-                    &Response::PlayerTargets {
-                        players: players.clone(),
-                    },
-                )
-                .ok_or("missing trigger target validation")??;
-                let top = self
-                    .state
-                    .rules
-                    .stack
-                    .last_mut()
-                    .ok_or("missing targeted trigger")?;
-                if top.id != stack_id {
-                    return Err("targeted trigger identity invariant".into());
-                }
-                let StackKind::Triggered { trigger_id, .. } = top.kind else {
-                    return Err("targeted trigger kind invariant".into());
-                };
-                top.player_targets = players;
-                top.paid = Some(top.total_cost.clone());
-                let controller = top.controller;
-                self.record_event(Event::TriggerPlaced {
-                    trigger_id,
-                    stack_id,
-                    player: controller,
-                })?;
-                self.state.rules.frame = Frame::TriggerOrder { placement };
-            }
-            _ => return Err("trigger placement frame invariant".into()),
-        }
-        Ok(())
-    }
-    pub(super) fn revalidate_trigger_departure(&mut self) -> Result<(), String> {
-        let live = self.live_players();
-        self.state
-            .rules
-            .pending_triggers
-            .retain(|t| live.contains(&t.controller));
-        let revalidate = |mut placement: TriggerPlacement, game: &Game| {
-            placement.remaining.retain(|p| game.is_live(*p));
-            placement.order.retain(|id| {
-                game.state
-                    .rules
-                    .pending_triggers
-                    .iter()
-                    .any(|t| t.id == *id)
-            });
-            placement
-        };
-        match self.state.rules.frame.clone() {
-            Frame::TriggerOrder { placement } => {
-                self.state.rules.frame = Frame::TriggerOrder {
-                    placement: revalidate(placement, self),
-                };
-                if self
-                    .state
-                    .rules
-                    .pending
-                    .as_ref()
-                    .is_some_and(|p| self.validate_response(p.player, &p.response).is_err())
-                {
-                    self.state.rules.pending = None;
-                }
-            }
-            Frame::TriggerTargets {
-                placement,
-                stack_id,
-            } => {
-                let placement = revalidate(placement, self);
-                if !self.state.rules.stack.iter().any(|s| s.id == stack_id) {
-                    self.state.rules.pending = None;
-                    self.state.rules.frame = Frame::TriggerOrder { placement };
-                } else {
-                    self.state.rules.frame = Frame::TriggerTargets {
-                        placement,
-                        stack_id,
-                    };
-                    if self
-                        .state
-                        .rules
-                        .pending
-                        .as_ref()
-                        .is_some_and(|p| self.validate_response(p.player, &p.response).is_err())
-                    {
-                        self.state.rules.pending = None;
-                    }
-                }
-            }
-            _ => {}
-        }
-        Ok(())
-    }
-    fn validate_trigger_source(
-        &self,
-        source: ObjectId,
-        ability: EffectiveTriggerAbility,
-        controller: PlayerId,
-        fact: &ObjectBefore,
-        handles: &[ObjectHandle],
-    ) -> Result<(), String> {
-        let definition = self.effective_trigger(source, ability)?;
-        // A hideaway invocation keeps its entry-time chooser even if a later
-        // controller is retained in the permanent's departure LKI (113.7a).
-        let departed_hideaway = self.current(source).is_err()
-            && matches!(
-                definition.program.instructions.as_slice(),
-                [Instruction::Hideaway { .. }]
-            );
-        if controller.0 >= 4
-            || fact.object != source
-            || fact.owner
-                != self
-                    .state
-                    .rules
-                    .cards
-                    .get(&source.card)
-                    .ok_or("snapshot unknown trigger source")?
-                    .owner
-            || fact.controller.0 >= 4
-            || fact.default_controller.0 >= 4
-            || !matches!(
-                (
-                    definition.functioning_zone,
-                    fact.zone,
-                    &definition.condition
-                ),
-                (FunctioningZone::Battlefield, Zone::Battlefield, _)
-                    | (
-                        FunctioningZone::Stack,
-                        Zone::Stack,
-                        TriggerCondition::SelfSpellCast
-                    )
-            )
-            || (matches!(definition.condition, TriggerCondition::SelfMoved { .. })
-                && (fact.controller != controller || fact.owner != controller))
-            || (matches!(
-                definition.condition,
-                TriggerCondition::SelfEntersBattlefield
-                    | TriggerCondition::SagaChapter { .. }
-                    | TriggerCondition::SpellCastWithOrigin { .. }
-            ) && fact.controller != controller
-                && !departed_hideaway)
-            || handles.len() != 4
-        {
-            return Err("snapshot trigger source invariant".into());
-        }
-        {
-            self.validate_characteristic_identity(source, fact.zone, &fact.characteristics)?;
-        }
-        Ok(())
-    }
-    fn valid_creature_entry(
-        &self,
-        entrant: &ObjectBefore,
-        movement: Option<&MoveOutcome>,
-    ) -> Result<bool, String> {
-        self.validate_characteristic_identity(
-            entrant.object,
-            entrant.zone,
-            &entrant.characteristics,
-        )?;
-        let token = self.state.rules.tokens.get(&entrant.object.card);
-        let actual_entry = match movement {
-            Some(m) => {
-                token.is_none_or(|t| {
-                    t.is_copy() && m.from == Zone::Stack && m.previous.incarnation == 0
-                }) && m.destination == Zone::Battlefield
-                    && match m.from {
-                        Zone::Battlefield => false,
-                        Zone::Stack | Zone::Exile => true,
-                        Zone::Hand { owner }
-                        | Zone::Library { owner }
-                        | Zone::Command { owner }
-                        | Zone::Graveyard { owner } => owner == entrant.owner,
-                    }
-                    && m.successor == entrant.object
-                    && m.previous.card == m.successor.card
-                    && m.previous.incarnation.checked_add(1) == Some(m.successor.incarnation)
-            }
-            None => {
-                token.is_some_and(|t| !t.is_copy())
-                    && entrant.object.incarnation == 0
-                    && entrant.default_controller == entrant.owner
-            }
-        };
-        Ok(actual_entry
-            && entrant.default_controller.0 < 4
-            && entrant.marked_damage == Quantity::zero()
-            && !entrant.deathtouch_damage
-            && !entrant.attack_ready
-            && self
-                .state
-                .rules
-                .cards
-                .get(&entrant.object.card)
-                .is_some_and(|c| c.owner == entrant.owner))
-    }
-    fn validate_trigger_witness(
-        &self,
-        source: ObjectId,
-        ability: EffectiveTriggerAbility,
-        controller: PlayerId,
-        death_controller: Option<PlayerId>,
-        facts: &ObjectBefore,
-        handles: &[ObjectHandle],
-        witness: &TriggerEventWitness,
-    ) -> Result<(), String> {
-        let definition = self.effective_trigger(source, ability)?;
-        if matches!(
-            definition.program.instructions.as_slice(),
-            [Instruction::OptionalDrawForSoleGreatestEntrant { .. }]
-        ) && !matches!(
-            witness,
-            TriggerEventWitness::CreatureEnteredWithPower {
-                last_appearance: Some(_),
-                ..
-            }
-        ) {
-            return Err("missing greatest-power entrant evidence".into());
-        }
-        let condition = &definition.condition;
-        let valid = match witness {
-            TriggerEventWitness::DelayedCreatureEntered {
-                registration,
-                movement,
-                entrant,
-            } => {
-                self.validate_delayed_registration(registration)?;
-                let issuer = &registration.issuer;
-                self.validate_characteristic_identity(
-                    entrant.object,
-                    entrant.zone,
-                    &entrant.characteristics,
-                )?;
-                matches!(ability,EffectiveTriggerAbility::DelayedChapter {chapter,issuer:id} if id==issuer.id && chapter==registration.chapter()?)
-                    && issuer.source_facts.as_ref() == Some(facts)
-                    && registration.source_handles()? == handles
-                    && source == issuer.source
-                    && controller == issuer.controller
-                    && self.valid_creature_entry(entrant, movement.as_ref())?
-                    && entrant.controller == controller
-                    && entrant.zone == Zone::Battlefield
-                    && entrant.characteristics.has_type(CardKind::Creature)
-                    && death_controller.is_none()
-            }
-            TriggerEventWitness::LoreAdded { change } => {
-                matches!(condition, TriggerCondition::SagaChapter {number} if change.object==source && change.controller==controller && change.crosses(*number) && {let mut after=change.before.clone();after.add(&Quantity::from(1));after==change.after})
-            }
-            TriggerEventWitness::GroupedDamageDealt {
+    let identity = |r: &Ref| (*r == Ref::Source).then_some(source);
+    condition.pattern().alternatives().any(|pattern| {
+        let appearance = match_source.map(|facts| Frozen {
+            facts,
+            token: false,
+            commander: None,
+            live: true,
+        });
+        pattern.object().is_some_and(Pred::reads_characteristics) == appearance.is_some()
+            && grouping::damage_holds(
+                pattern,
                 kind,
-                transaction,
-                recipient,
-                members,
-            } => {
-                if members.is_empty()
-                    || members.len() > self.damage_limit()
-                    || recipient.0 >= 4
-                    || controller.0 >= 4
-                    || death_controller.is_some()
-                    || transaction
-                        .is_some_and(|id| id.0 >= self.state.rules.next_damage_transaction_id)
-                    || members
-                        .windows(2)
-                        .any(|pair| pair[0].damage.id >= pair[1].damage.id)
-                {
-                    return Err("snapshot grouped damage shape invariant".into());
-                }
-                let mut sources = BTreeSet::new();
-                for member in members {
-                    let damage = &member.damage;
-                    let fact = &damage.source;
-                    let appearance = &member.match_source;
-                    self.validate_characteristic_identity(
-                        fact.object,
-                        fact.zone,
-                        &fact.characteristics,
-                    )?;
-                    self.validate_characteristic_identity(
-                        appearance.object,
-                        appearance.zone,
-                        &appearance.characteristics,
-                    )?;
-                    if (damage.id.0 as usize) >= self.damage_limit()
-                        || !sources.insert(fact.object)
-                        || damage.amount <= Quantity::zero()
-                        || fact.zone != Zone::Battlefield
-                        || !fact.characteristics.has_type(CardKind::Creature)
-                        || fact.controller != damage.controller
-                        || fact.controller.0 >= 4
-                        || fact.default_controller.0 >= 4
-                        || appearance.object != fact.object
-                        || appearance.owner != fact.owner
-                        || appearance.default_controller != fact.default_controller
-                        || appearance.controller.0 >= 4
-                        || appearance.marked_damage.is_negative()
-                        || self
-                            .state
-                            .rules
-                            .cards
-                            .get(&fact.object.card)
-                            .is_none_or(|c| c.owner != fact.owner)
-                        || damage.recipient != (DamageRecipient::Player { player: *recipient })
-                        || !self
-                            .grouped_damage_member_matches(condition, controller, *kind, member)?
-                    {
-                        return Err("snapshot grouped damage member invariant".into());
-                    }
-                }
-                // No current-object/recipient-liveness check: the complete
-                // matching set and its controller freeze at collection. Replay
-                // proves completeness and rejects coherent subset/fact lies.
-                true
-            }
-            TriggerEventWitness::DamageDealt {
-                kind,
-                transaction,
                 damage,
-                match_source,
-            } => {
-                let fact = &damage.source;
-                self.validate_characteristic_identity(
-                    fact.object,
-                    fact.zone,
-                    &fact.characteristics,
-                )?;
-                if let Some(appearance) = match_source {
-                    self.validate_characteristic_identity(
-                        appearance.object,
-                        appearance.zone,
-                        &appearance.characteristics,
-                    )?;
-                    if appearance.object != fact.object
-                        || appearance.owner != fact.owner
-                        || appearance.default_controller != fact.default_controller
-                        || appearance.controller.0 >= 4
-                        || appearance.default_controller.0 >= 4
-                        || appearance.marked_damage.is_negative()
-                    {
-                        return Err("snapshot damage match appearance invariant".into());
-                    }
-                }
-                transaction.is_none_or(|id| id.0 < self.state.rules.next_damage_transaction_id)
-                    && (damage.id.0 as usize) < self.damage_limit()
-                    && damage.amount > Quantity::zero()
-                    && fact.zone == Zone::Battlefield
-                    && fact.characteristics.has_type(CardKind::Creature)
-                    && (*kind != DamageKind::Combat || fact.controller == damage.controller)
-                    && fact.controller.0 < 4
-                    && damage.controller.0 < 4
-                    && controller.0 < 4
-                    && fact.default_controller.0 < 4
-                    && self
-                        .state
-                        .rules
-                        .cards
-                        .get(&fact.object.card)
-                        .is_some_and(|c| c.owner == fact.owner)
-                    && matches!(damage.recipient, DamageRecipient::Player { player } if player.0 < 4)
-                    && damage_matches(
-                        condition,
-                        source,
-                        controller,
-                        *kind,
-                        damage,
-                        match_source.as_deref(),
-                    )
-                    && death_controller.is_none()
-                // No live source/recipient or current combat requirement. CR
-                // 113.7a/800.4 preserve a surviving controller's invocation.
-                // Accepted-input replay proves actual member/kind/final amount
-                // and the separately frozen match appearance, including coherent
-                // rehashed lies that satisfy these guards.
-            }
-            TriggerEventWitness::CreatureAttacked {
-                attacker,
-                defender_player_id,
-            } => {
-                self.validate_characteristic_identity(
-                    attacker.object,
-                    attacker.zone,
-                    &attacker.characteristics,
-                )?;
-                attacker.zone == Zone::Battlefield
-                    && !attacker.tapped
-                    && (attacker.attack_ready || attacker.keywords.contains(&KeywordAbility::Haste))
-                    && !attacker.keywords.contains(&KeywordAbility::Defender)
-                    && attacker.controller.0 < 4
-                    && attacker.default_controller.0 < 4
-                    && defender_player_id.0 < 4
-                    && *defender_player_id != attacker.controller
-                    && self
-                        .state
-                        .rules
-                        .cards
-                        .get(&attacker.object.card)
-                        .is_some_and(|c| c.owner == attacker.owner)
-                    && matches!(condition, TriggerCondition::CreatureAttacked { attacker: predicate }
-                        if attack_matches(predicate, source, controller, attacker))
-                    && death_controller.is_none()
-                // Deliberately no current combat/player-liveness requirement:
-                // CR 113.7a/800.4 preserve a surviving controller's invocation.
-                // Accepted-input replay proves the actual declaration/facts.
-            }
-            TriggerEventWitness::SpellCast { cast } => {
-                self.validate_characteristic_identity(
-                    cast.spell.object,
-                    cast.spell.zone,
-                    &cast.spell.characteristics,
-                )?;
-                cast.history.turn_number > 0
-                    && cast.history.turn_number <= self.state.rules.turn.number
-                    && (!cast.history.first_from_exile || cast.cast_from == Zone::Exile)
-                    && (!cast.history.first_overall
-                        || cast.cast_from != Zone::Exile
-                        || cast.history.first_from_exile)
-                    && cast.stack_id.0 < self.state.rules.next_stack_id
-                    && cast.caster.0 < 4
-                    && cast.spell.controller == cast.caster
-                    && cast.spell.default_controller.0 < 4
-                    && cast.spell.zone == Zone::Stack
-                    && !self
-                        .state
-                        .rules
-                        .tokens
-                        .contains_key(&cast.spell.object.card)
-                    && !cast.spell.characteristics.has_type(CardKind::Land)
-                    && self
-                        .state
-                        .rules
-                        .cards
-                        .get(&cast.spell.object.card)
-                        .is_some_and(|c| c.owner == cast.spell.owner)
-                    && (matches!(cast.cast_from, Zone::Hand { owner } | Zone::Command { owner } if owner == cast.spell.owner)
-                        || cast.cast_from == Zone::Exile)
-                    && cast.x.as_ref().is_none_or(|x| !x.is_negative())
-                    && cast_matches(condition, cast, source, controller)
-                    && death_controller.is_none()
-            }
+                (appearance, None),
+                controller,
+                &identity,
+            )
+    })
+}
 
-            TriggerEventWitness::StepBegan {
-                turn,
-                owner,
-                active,
-            } => {
-                turn.number > 0
-                    && turn.number <= self.state.rules.turn.number
-                    && owner.0 < 4
-                    && active.is_none_or(|p| p == *owner)
-                    && matches!(condition, TriggerCondition::StepBegan { step, turn_relation } if step_matches(*step, turn) && relation_matches(*turn_relation, *active, controller))
-                    && death_controller.is_none()
-            }
-            TriggerEventWitness::TokenEntered { object } => {
-                self.state
-                    .rules
-                    .tokens
-                    .get(&object.card)
-                    .is_some_and(|t| !t.is_copy())
-                    && object.incarnation == 0
-                    && *condition == TriggerCondition::OtherCreatureEntersBattlefield
-                    && *object != source
-            }
-            TriggerEventWitness::Tapped {
-                object,
-                controller: at_tap,
-            } => {
-                *condition == TriggerCondition::SelfBecomesTapped
-                    && *object == source
-                    && *at_tap == controller
-                    && death_controller.is_none()
-            }
-            TriggerEventWitness::CreatureEnteredWithPower {
-                entrant,
-                movement,
-                last_appearance,
-            } => {
-                let special = matches!(
-                    definition.program.instructions.as_slice(),
-                    [Instruction::OptionalDrawForSoleGreatestEntrant { .. }]
-                );
-                if let Some(last) = last_appearance {
-                    self.validate_characteristic_identity(
-                        last.object,
-                        last.zone,
-                        &last.characteristics,
-                    )?;
-                    if last.object != entrant.object
-                        || last.owner != entrant.owner
-                        || last.zone != Zone::Battlefield
-                        || last.controller.0 >= 4
-                    {
-                        return Err("invalid entrant appearance".into());
-                    }
-                }
-                self.valid_creature_entry(entrant, movement.as_ref())?
-                    && special == last_appearance.is_some()
-                    && death_controller.is_none()
-                    && ((special
-                        && *condition == TriggerCondition::OtherCreatureEntersBattlefield
-                        && entrant.object != source
-                        && entrant.characteristics.has_type(CardKind::Creature))
-                        || matches!(condition, TriggerCondition::ControlledCreatureEntersWithPower { minimum_power, other }
-                        if power_entry_matches(minimum_power, *other, source, controller, entrant)))
-            }
-            TriggerEventWitness::Moved { movement: m } => {
-                self.state.rules.cards.contains_key(&m.previous.card)
-                    && m.successor.card == m.previous.card
-                    && m.previous.incarnation.checked_add(1) == Some(m.successor.incarnation)
-                    && (match condition {
-                        TriggerCondition::SelfSpellCast
-                        | TriggerCondition::DelayedControllerCreatureEntry
-                        | TriggerCondition::SagaChapter { .. }
-                        | TriggerCondition::StepBegan { .. }
-                        | TriggerCondition::SpellCast { .. }
-                        | TriggerCondition::SpellCastWithOrigin { .. }
-                        | TriggerCondition::CreatureAttacked { .. }
-                        | TriggerCondition::DamageDealt { .. }
-                        | TriggerCondition::SelfBecomesTapped
-                        | TriggerCondition::GroupedDamageDealt { .. }
-                        | TriggerCondition::ControlledCreatureEntersWithPower { .. } => false,
-                        TriggerCondition::SelfMoved { .. } => {
-                            death_controller.is_none()
-                                && self_graveyard_successor(witness, source, controller).is_some()
-                        }
-                        TriggerCondition::SelfDies | TriggerCondition::SelfAuraToGraveyard => {
-                            witness.dies() && m.previous == source
-                        }
-                        TriggerCondition::OpponentCreatureDies => {
-                            witness.dies()
-                                && death_controller.is_some_and(|p| p.0 < 4 && p != controller)
-                        }
-                        TriggerCondition::AnyCreatureDies => witness.dies(),
-                        TriggerCondition::SelfEntersBattlefield => {
-                            witness.enters() && m.successor == source
-                        }
-                        TriggerCondition::OtherCreatureEntersBattlefield => {
-                            witness.enters() && m.successor != source
-                        }
-                    })
-                    && (matches!(
-                        condition,
-                        TriggerCondition::SelfAuraToGraveyard
-                            | TriggerCondition::SelfEntersBattlefield
-                    ) || self
-                        .copiable_definition(if witness.enters() {
-                            m.successor
-                        } else {
-                            m.previous
-                        })?
-                        .characteristics
-                        .kind
-                        == CardKind::Creature)
-            }
-        };
-        if !valid {
-            return Err("snapshot trigger event witness invariant".into());
-        }
-        Ok(())
-    }
-    fn valid_trigger_occurrence(
-        &self,
-        event: &TriggerOccurrenceId,
-        witness: &TriggerEventWitness,
-    ) -> bool {
-        match (event, witness) {
-            (TriggerOccurrenceId::Cast(id), TriggerEventWitness::SpellCast { cast }) => {
-                id.cast == cast.stack_id && id.cast.0 < self.state.rules.next_stack_id
-            }
-            (
-                TriggerOccurrenceId::Batch(id),
-                TriggerEventWitness::DelayedCreatureEntered { registration, .. },
-            ) => {
-                matches!(&registration.issuer.kind, StackKind::Triggered {event:TriggerOccurrenceId::Batch(origin),..} if origin.batch < id.batch && id.batch < self.state.rules.next_batch_id)
-            }
-            (TriggerOccurrenceId::Batch(id), w) => {
-                !matches!(w, TriggerEventWitness::SpellCast { .. })
-                    && id.batch < self.state.rules.next_batch_id
-            }
-            _ => false,
-        }
-    }
-    pub(super) fn validate_trigger_entry(
-        &self,
-        entry: &StackInstance,
-    ) -> Result<Option<TriggerId>, String> {
-        let StackKind::Triggered {
-            ability,
-            grant,
-            source_handles,
-            trigger_id,
-            event,
-            witness,
-            match_condition,
-        } = &entry.kind
-        else {
-            return Ok(None);
-        };
-        self.validate_cascade_grant(*ability, entry.controller, witness, grant.as_ref())?;
-        self.validate_trigger_source(
-            entry.source,
-            *ability,
-            entry.controller,
-            entry
-                .source_facts
-                .as_ref()
-                .ok_or("snapshot missing triggered source facts")?,
-            source_handles,
-        )?;
-        self.validate_match_condition(
-            entry.source,
-            *ability,
-            entry.controller,
-            match_condition.as_ref(),
-            witness,
-        )?;
-        self.validate_trigger_witness(
-            entry.source,
-            *ability,
-            entry.controller,
-            entry.death_controller,
-            entry.source_facts.as_ref().ok_or("missing trigger facts")?,
-            source_handles,
-            witness,
-        )?;
-        if trigger_id.0 >= self.state.rules.next_trigger_id
-            || !self.valid_trigger_occurrence(event, witness)
-            || entry.cast_from
-                != if self.effective_trigger(entry.source, *ability)?.condition
-                    == TriggerCondition::SelfSpellCast
-                {
-                    Zone::Stack
-                } else {
-                    Zone::Battlefield
-                }
-            || (!entry.targets.is_empty()
-                && self.program_for(entry)?.targets.first().is_none_or(|t| {
-                    !matches!(
-                        t.domain,
-                        TargetDomain::BattlefieldPermanent
-                            | TargetDomain::BattlefieldCreature
-                            | TargetDomain::OwnGraveyardCreatureCard
-                            | TargetDomain::OwnGraveyardCard
-                    )
-                }))
-            || !entry.stack_targets.is_empty()
-            || entry.total_cost
-                != (ManaCost {
-                    generic: Quantity::zero(),
-                    colored: vec![],
+/// CR 603.10a: a trigger on an opponent's creature dying freezes that
+/// creature's last controller with the invocation.
+pub(crate) fn binds_death_controller(ability: &TriggeredAbility) -> bool {
+    *ability.condition.pattern() == EventPattern::opponent_creature_dies()
+}
+
+/// A resolving modifier can name a public object from the event (CR 603.10).
+fn event_object_handle_roles(ability: &TriggeredAbility) -> BTreeSet<EventObjectRole> {
+    ability
+        .programs()
+        .flat_map(|program| {
+            program
+                .instructions
+                .iter()
+                .filter_map(|instruction| match instruction.verb() {
+                    Some(kir::Verb::Continuous {
+                        what:
+                            kir::SetExpr::One {
+                                object: Ref::EventObject { role },
+                            },
+                        ..
+                    }) => Some(*role),
+                    _ => None,
                 })
-        {
-            return Err("snapshot triggered invocation invariant".into());
-        }
-        Ok(Some(*trigger_id))
-    }
-    pub(super) fn validate_trigger_state(&self) -> Result<(), String> {
-        self.validate_delayed_chapters()?;
-        if self.state.rules.pending_triggers.len() + self.state.rules.stack.len()
-            > self.stack_limit()
-        {
-            return Err("snapshot trigger/stack resource bound".into());
-        }
-        let mut ids = BTreeSet::new();
-        for trigger in &self.state.rules.pending_triggers {
-            self.validate_cascade_grant(
-                trigger.ability,
-                trigger.controller,
-                &trigger.witness,
-                trigger.grant.as_ref(),
-            )?;
-            self.validate_trigger_source(
-                trigger.source,
-                trigger.ability,
-                trigger.controller,
-                &trigger.source_facts,
-                &trigger.source_handles,
-            )?;
-            self.validate_match_condition(
-                trigger.source,
-                trigger.ability,
-                trigger.controller,
-                trigger.match_condition.as_ref(),
-                &trigger.witness,
-            )?;
-            if !self.is_live(trigger.controller)
-                || trigger.id.0 >= self.state.rules.next_trigger_id
-                || !ids.insert(trigger.id)
-                || !self.valid_trigger_occurrence(&trigger.event, &trigger.witness)
-            {
-                return Err("snapshot pending trigger identity invariant".into());
-            }
-            self.validate_trigger_witness(
-                trigger.source,
-                trigger.ability,
-                trigger.controller,
-                trigger.death_controller,
-                &trigger.source_facts,
-                &trigger.source_handles,
-                &trigger.witness,
-            )?;
-        }
-        for entry in &self.state.rules.stack {
-            if let Some(id) = self.validate_trigger_entry(entry)?
-                && !ids.insert(id)
-            {
-                return Err("snapshot duplicate trigger identity".into());
-            }
-        }
-        if let Frame::TriggerOrder { placement } | Frame::TriggerTargets { placement, .. } =
-            &self.state.rules.frame
-        {
-            if placement.remaining.iter().any(|p| !self.is_live(*p))
-                || placement.remaining.iter().collect::<BTreeSet<_>>().len()
-                    != placement.remaining.len()
-                || placement.order.iter().collect::<BTreeSet<_>>().len() != placement.order.len()
-                || placement.order.iter().any(|id| {
-                    !self
-                        .state
-                        .rules
-                        .pending_triggers
-                        .iter()
-                        .any(|t| t.id == *id && Some(&t.controller) == placement.remaining.first())
-                })
-            {
-                return Err("snapshot APNAP placement invariant".into());
-            }
-            if let Frame::TriggerTargets { stack_id, .. } = &self.state.rules.frame {
-                let top = self.top()?;
-                if top.id != *stack_id
-                    || !matches!(top.kind, StackKind::Triggered { .. })
-                    || top.paid.is_some()
-                    || self.bound_target_count(top) != 0
-                    || Some(&top.controller) != placement.remaining.first()
-                {
-                    return Err("snapshot triggered target frame invariant".into());
-                }
-            }
-        }
-        Ok(())
+        })
+        .collect()
+}
+
+impl TriggerEventWitness {
+    pub(super) fn comparison_player(&self, role: kir::EventPlayerRole) -> Option<PlayerId> {
+        self.player_for_role(role, self.bound_facts().map(|facts| facts.controller))
     }
 }
 
-impl Game {
-    fn bind_trigger_entity_targets(
-        &mut self,
-        placement: TriggerPlacement,
-        stack_id: StackId,
-    ) -> Result<(), String> {
-        let input = self
-            .state
-            .rules
-            .pending
-            .take()
-            .ok_or("missing trigger entity targets")?;
-        let Response::EntityTargets { entities } = input.response else {
-            return Err("trigger entity response".into());
-        };
-        self.validate_entity_targets(input.player, &entities)?;
-        let announced = (0..4)
-            .map(|v| {
-                entities
-                    .iter()
-                    .map(|t| match t {
-                        TargetEntity::Player { .. } => Ok(None),
-                        TargetEntity::Object { object } => {
-                            self.handle_for(PlayerId(v), *object).map(Some)
-                        }
-                    })
-                    .collect::<Result<Vec<_>, String>>()
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        let top = self
-            .state
-            .rules
-            .stack
-            .last_mut()
-            .ok_or("missing triggered invocation")?;
-        if top.id != stack_id {
-            return Err("trigger identity".into());
+impl StackKind {
+    /// CR 202.3e: the triggering spell's mana value on the stack, its
+    /// announced X included, as recorded when it became cast. That record
+    /// is also its last known value once the spell has left the stack.
+    pub(super) fn cast_mana_value(&self) -> Result<Quantity, String> {
+        match self {
+            Self::Triggered {
+                witness: TriggerEventWitness::SpellCast { cast },
+                ..
+            } => {
+                let mut value = cast.spell.characteristics.printed_mana_value();
+                if let Some(x) = &cast.x {
+                    value.add(x);
+                }
+                Ok(value)
+            }
+            _ => Err("cast mana value outside a spell-cast trigger".into()),
         }
-        let StackKind::Triggered { trigger_id, .. } = top.kind else {
-            return Err("trigger kind".into());
-        };
-        top.entity_targets = entities;
-        top.announced_entity_targets = announced;
-        top.paid = Some(top.total_cost.clone());
-        let player = top.controller;
-        self.record_event(Event::TriggerPlaced {
-            trigger_id,
-            stack_id,
-            player,
-        })?;
-        self.state.rules.frame = Frame::TriggerOrder { placement };
-        Ok(())
     }
-    pub(super) fn bind_trigger_object_targets(
-        &mut self,
-        placement: TriggerPlacement,
-        stack_id: StackId,
-    ) -> Result<(), String> {
-        let input = self
-            .state
-            .rules
-            .pending
-            .take()
-            .ok_or("missing creature-trigger targets")?;
-        self.validate_response(input.player, &input.response)?;
-        let Response::Targets { objects } = input.response else {
-            return Err("creature-trigger response invariant".into());
-        };
-        let announced = (0..4)
-            .map(|v| {
-                objects
-                    .iter()
-                    .map(|o| self.handle_for(PlayerId(v), *o))
-                    .collect::<Result<Vec<_>, _>>()
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        let top = self
-            .state
-            .rules
-            .stack
-            .last_mut()
-            .ok_or("missing targeted creature trigger")?;
-        if top.id != stack_id {
-            return Err("wrong targeted creature trigger".into());
+
+    pub(super) fn event_binding(&self) -> Result<&EventBinding, String> {
+        match self {
+            Self::Triggered { binding, .. } => Ok(binding),
+            _ => Err("event binding outside a triggered invocation".into()),
         }
-        let StackKind::Triggered { trigger_id, .. } = top.kind else {
-            return Err("wrong creature trigger kind".into());
-        };
-        top.targets = objects;
-        top.announced_targets = announced;
-        top.paid = Some(top.total_cost.clone());
-        let player = top.controller;
-        self.record_event(Event::TriggerPlaced {
-            trigger_id,
-            stack_id,
-            player,
-        })?;
-        self.state.rules.frame = Frame::TriggerOrder { placement };
-        Ok(())
+    }
+}
+
+fn entry_witness(
+    entrant: &ObjectBefore,
+    witness: &TriggerEventWitness,
+) -> Result<TriggerEventWitness, String> {
+    let movement = match witness {
+        TriggerEventWitness::ZoneChange { change, .. } => Some(change.clone()),
+        TriggerEventWitness::TokenEntered { .. } => None,
+        _ => return Err("missing actual entry movement".into()),
+    };
+    Ok(TriggerEventWitness::Entered {
+        movement,
+        entrant: Box::new(entrant.clone()),
+    })
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(tag = "origin", rename_all = "snake_case", deny_unknown_fields)]
+pub enum EffectiveTriggerAbility {
+    Intrinsic {
+        index: u32,
+    },
+    Followup {
+        creator: StackId,
+    },
+    Rule {
+        ability: RuleTriggeredAbility,
+    },
+    /// CR 113.10a, 613.1f: a triggered ability a static grants to the
+    /// source, read from the grantor's face as it was when the ability
+    /// triggered (CR 113.7a, 712.18).
+    Granted {
+        grant: ability_layers::GrantKey,
+        #[serde(default, skip_serializing_if = "CardFace::is_front")]
+        face: CardFace,
+    },
+}
+impl EffectiveTriggerAbility {
+    /// The grant a granted trigger names (CR 113.10a).
+    pub(in crate::engine) fn granted(self) -> Option<ability_layers::GrantKey> {
+        match self {
+            Self::Granted { grant, .. } => Some(grant),
+            Self::Intrinsic { .. } | Self::Followup { .. } | Self::Rule { .. } => None,
+        }
+    }
+}
+
+pub fn entry_history_charge(entry: &StackInstance) -> usize {
+    match &entry.kind {
+        StackKind::Triggered { binding, .. } => stored_history::payload_charge(binding),
+        _ => 0,
     }
 }

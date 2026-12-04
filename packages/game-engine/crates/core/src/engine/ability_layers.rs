@@ -1,0 +1,717 @@
+//! Layer-4 type replacement and layer-6 ability removal (CR 205.1a, 305.6–7,
+//! 613.1d, 613.1f, 613.6–613.8).
+//!
+//! Layer 4 is resolved per object: resolved animations and self statics have
+//! fixed recipients, while an Aura's noun and a global filter read card types
+//! another layer-4 effect can change, so such an effect waits until every
+//! effect that would change whether it applies has applied (CR 613.8a–c). An
+//! effect exists while its source keeps the abilities its rules text
+//! generates: a basic land type set on a land source removes them (CR 305.7),
+//! except for the effect doing so (an effect never depends on itself).
+//!
+//! Layer 6 removes abilities in timestamp order with grants (CR 613.7), but an
+//! effect whose source loses its abilities depends on the removal (CR 613.8a),
+//! so a removal applies before the grants and removals its recipients' own
+//! abilities generate. Effects that started in an earlier layer continue
+//! (CR 613.6). Printed abilities are always earlier than any removal.
+//!
+//! Battlefield statics use KIR scopes, predicates, conditions and
+//! characteristic changes. The first applicable layer selects recipients
+//! for the effect's later layers (CR 611.3, 613.6). Additive layer-4
+//! effects support artifact and enchantment types and creature subtypes.
+//! Layer 5 sets colors, layer 6 grants supported keywords and mana
+//! abilities, and layer 7 applies base setters, anthems and counters.
+//! A filter can exclude the source or read live controller and subtype
+//! facts. Layer-4 subtype filters and layer-5 color filters reject.
+//! Creature-subtype additions may depend on an earlier resolved animation.
+//!
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+use super::*;
+use mtg_contracts::kir::{Change, GrantedAbility, Layer, Scope, SubtypeFamily, SubtypeOp};
+
+/// One battlefield static ability of one incarnation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::engine) struct StaticKey {
+    pub source: ObjectId,
+    pub index: u32,
+}
+impl StaticKey {
+    /// The grant this static's `change`th change makes.
+    pub(in crate::engine) fn grant(self, change: u32) -> GrantKey {
+        GrantKey {
+            grantor: self.source,
+            static_ability: self.index,
+            change,
+        }
+    }
+}
+
+/// CR 113.10a, 613.1f: a granted ability, named by its granting
+/// incarnation, static ability and change, never by a position in the
+/// recipient's current list.
+pub(crate) type GrantKey = mtg_view::GrantedAbilityId<ObjectId>;
+
+/// CR 602.1, 113.10a: an activated ability of an object, printed or
+/// granted, with the grantor named by its incarnation.
+pub(crate) type ActivatedKey = mtg_view::ActivatedAbilityIdentity<ObjectId>;
+
+/// A static all-ability removal that exists after layer-6 ordering.
+#[derive(Clone, Copy)]
+pub(in crate::engine) struct Removal<'a> {
+    pub key: StaticKey,
+    pub source: &'a Object,
+    affects: &'a Scope,
+    first: Layer,
+    time: u64,
+    rank: u8,
+}
+
+/// One layer-6 change to an object's abilities (CR 613.1f).
+pub(in crate::engine) enum AbilityRow<'a> {
+    Grant(&'a [KeywordAbility]),
+    Remove(&'a [KeywordAbility]),
+    RemoveAll,
+    /// A quoted ability and its grant (CR 113.10a).
+    GrantAbility(GrantKey, &'a GrantedAbility),
+}
+
+pub(in crate::engine) fn first_layer(changes: &[Change]) -> Option<Layer> {
+    changes.iter().map(Change::layer).min()
+}
+
+impl RulesTxn {
+    /// Every battlefield-functioning static of every battlefield source, with
+    /// its index, before any existence check.
+    #[inline]
+    pub(in crate::engine) fn indexed_battlefield_statics<'a>(
+        &'a self,
+        sources: Option<&'a [CardId]>,
+    ) -> impl Iterator<Item = (&'a Object, StaticKey, &'a StaticEffect)> + 'a {
+        indexed_battlefield_statics(self, sources)
+    }
+
+    #[inline]
+    pub(in crate::engine) fn any_static_change(
+        &self,
+        sources: Option<&[CardId]>,
+        pred: impl Fn(&Change) -> bool,
+    ) -> bool {
+        any_static_change(self, sources, pred)
+    }
+
+    /// CR 305.7: whether any static could remove rules-text abilities.
+    #[inline]
+    pub(in crate::engine) fn land_type_setters(&self, sources: Option<&[CardId]>) -> bool {
+        land_type_setters(self, sources)
+    }
+
+    /// Whether any static removes every ability of its recipients.
+    #[inline]
+    pub(in crate::engine) fn ability_removers(&self, sources: Option<&[CardId]>) -> bool {
+        ability_removers(self, sources)
+    }
+
+    /// CR 613.7m: the active player's objects first, then turn order, as of
+    /// the moment the timestamp is assigned (`Object::keyword_rank`).
+    #[inline]
+    pub(in crate::engine) fn apnap_rank(&self, player: PlayerId) -> u8 {
+        apnap_rank(self, player)
+    }
+
+    /// Whether the layer-6 removal `r` applies to `target`, read in the
+    /// removal's first layer (CR 613.6).
+    #[inline]
+    pub(in crate::engine) fn removal_applies(
+        &self,
+        r: &Removal<'_>,
+        target: &Object,
+    ) -> Result<bool, String> {
+        removal_applies(self, r, target)
+    }
+
+    /// The all-ability removals that exist once layer-6 dependency is
+    /// ordered (CR 613.8). A removal that started in an earlier layer
+    /// continues (CR 613.6); a layer-6 one that another existing removal
+    /// strips from its source never applies; a loop goes by timestamp.
+    #[inline]
+    pub(in crate::engine) fn alive_removals<'a>(
+        &'a self,
+        sources: Option<&'a [CardId]>,
+    ) -> Result<Vec<Removal<'a>>, String> {
+        alive_removals(self, sources)
+    }
+
+    /// [`Self::alive_removals`], and whether a loop's timestamp order fell
+    /// to one controller's simultaneous removals (CR 613.7m).
+    #[inline]
+    pub(in crate::engine) fn alive_removals_ordered<'a>(
+        &'a self,
+        sources: Option<&'a [CardId]>,
+    ) -> Result<(Vec<Removal<'a>>, bool), String> {
+        alive_removals_ordered(self, sources)
+    }
+
+    /// The alive removals that apply to `object`, with their timestamps.
+    #[inline]
+    pub(in crate::engine) fn removals_on<'a>(
+        &'a self,
+        alive: &[Removal<'a>],
+        object: ObjectId,
+    ) -> Result<Vec<(u64, StaticKey)>, String> {
+        removals_on(self, alive, object)
+    }
+
+    /// CR 113.10, 305.7, 613.1f: the object no longer has the abilities of
+    /// its card (printed keywords, triggered, activated, mana and static
+    /// abilities, and characteristic-defining abilities).
+    #[inline]
+    pub(crate) fn printed_abilities_lost(&self, object: ObjectId) -> Result<bool, String> {
+        printed_abilities_lost(self, object)
+    }
+
+    #[inline]
+    pub(in crate::engine) fn printed_abilities_lost_with_sources(
+        &self,
+        object: ObjectId,
+        sources: Option<&[CardId]>,
+    ) -> Result<bool, String> {
+        printed_abilities_lost_with_sources(self, object, sources)
+    }
+
+    /// CR 305.6, 613.1f: intrinsic land mana abilities come from the layer-4
+    /// types, so only a layer-6 removal takes them away.
+    #[inline]
+    pub(in crate::engine) fn intrinsic_mana_lost(&self, object: ObjectId) -> Result<bool, String> {
+        intrinsic_mana_lost(self, object)
+    }
+
+    /// CR 611.2c, 613.1f: whether a resolved effect removes every ability
+    /// of the captured incarnation `object`. Grants with a later timestamp,
+    /// its own included, still apply (CR 613.7).
+    #[inline]
+    pub(in crate::engine) fn resolved_removal(&self, object: ObjectId) -> bool {
+        resolved_removal(self, object)
+    }
+
+    /// CR 613.1f, 613.7: every layer-6 change to `object` in the order it
+    /// applies, and the keywords it can't have. Battlefield statics, keyword
+    /// counters, granted entry haste and resolved effects share one
+    /// timestamp order. At one timestamp statics go first, in APNAP order
+    /// (CR 613.7m); a static's removal precedes its grants, so a "loses all
+    /// other abilities" effect keeps its own; resolved effects follow in
+    /// creation order and in change order. Every reader of the object's
+    /// abilities after layer 6 folds these rows.
+    #[inline]
+    pub(in crate::engine) fn ability_rows<'a>(
+        &'a self,
+        object: ObjectId,
+        sources: Option<&'a [CardId]>,
+    ) -> Result<(Vec<AbilityRow<'a>>, Vec<KeywordAbility>), String> {
+        ability_rows(self, object, sources)
+    }
+
+    /// CR 113.10a, 613.1f: the activated abilities battlefield statics
+    /// grant `object` now that no later removal took, with each grant, in
+    /// timestamp order. They fold the same rows as granted mana abilities.
+    #[inline]
+    pub(crate) fn granted_activated_abilities(
+        &self,
+        object: ObjectId,
+    ) -> Result<Vec<(GrantKey, &ActivatedAbility)>, String> {
+        granted_activated_abilities(self, object)
+    }
+
+    /// CR 113.10a, 603.1, 613.1f: the triggered abilities `object` has as
+    /// this transaction reads it: its printed ones unless an effect
+    /// removed them (CR 113.10, 603.10), then each one a battlefield static
+    /// grants it that no later removal took, named by its grant and the
+    /// grantor's face (CR 712.18). Every trigger collector reads this list.
+    #[inline]
+    pub(in crate::engine) fn object_triggered_abilities(
+        &self,
+        object: ObjectId,
+    ) -> Result<Vec<(EffectiveTriggerAbility, &mtg_contracts::TriggeredAbility)>, String> {
+        object_triggered_abilities(self, object)
+    }
+
+    /// CR 113.10a, 613.7: every ability statics grant `object` now, of any
+    /// kind, with each grant in timestamp order; `sources` narrows the
+    /// statics read as for `ability_rows`.
+    #[inline]
+    pub(in crate::engine) fn granted_abilities<'a>(
+        &'a self,
+        object: ObjectId,
+        sources: Option<&'a [CardId]>,
+    ) -> Result<Vec<(GrantKey, &'a GrantedAbility)>, String> {
+        granted_abilities(self, object, sources)
+    }
+
+    /// Whether the static `key` of `source`, whose effect starts in `first`
+    /// (`None` for a rule), still exists (CR 305.7, 613.6, 613.8a).
+    #[inline]
+    pub(in crate::engine) fn static_exists(
+        &self,
+        source: &Object,
+        key: StaticKey,
+        first: Option<Layer>,
+        alive: &[Removal<'_>],
+        setters: bool,
+    ) -> Result<bool, String> {
+        static_exists(self, source, key, first, alive, setters)
+    }
+}
+
+fn indexed_battlefield_statics<'a>(
+    txn: &'a RulesTxn,
+    sources: Option<&'a [CardId]>,
+) -> impl Iterator<Item = (&'a Object, StaticKey, &'a StaticEffect)> + 'a {
+    txn.battlefield_static_sources(sources)
+        .flat_map(move |source| {
+            txn.copiable_definition(source.id)
+                .into_iter()
+                .flat_map(|d| d.static_abilities.iter().enumerate())
+                .filter(|(_, a)| a.functioning_zone == FunctioningZone::Battlefield)
+                .map(move |(index, a)| {
+                    (
+                        source,
+                        StaticKey {
+                            source: source.id,
+                            index: index as u32,
+                        },
+                        &a.effect,
+                    )
+                })
+        })
+}
+fn any_static_change(
+    txn: &RulesTxn,
+    sources: Option<&[CardId]>,
+    pred: impl Fn(&Change) -> bool,
+) -> bool {
+    txn.indexed_battlefield_statics(sources).any(|(_, _, e)| {
+            matches!(e, StaticEffect::Continuous { changes, .. } if changes.iter().any(&pred))
+        })
+}
+fn land_type_setters(txn: &RulesTxn, sources: Option<&[CardId]>) -> bool {
+    txn.any_static_change(sources, |c| {
+        matches!(
+            c,
+            Change::Subtypes {
+                op: SubtypeOp::Set,
+                family: SubtypeFamily::Land,
+                ..
+            }
+        )
+    })
+}
+fn ability_removers(txn: &RulesTxn, sources: Option<&[CardId]>) -> bool {
+    txn.any_static_change(sources, |c| matches!(c, Change::RemoveAllAbilities { .. }))
+}
+fn apnap_rank(txn: &RulesTxn, player: PlayerId) -> u8 {
+    let seats = u8::try_from(txn.state.rules.players.len().max(1)).unwrap_or(u8::MAX);
+    let active = txn.state.rules.active.map_or(0, |p| p.0) % seats;
+    (player.0 % seats + seats - active) % seats
+}
+fn removal_applies(txn: &RulesTxn, r: &Removal<'_>, target: &Object) -> Result<bool, String> {
+    if !target.present_on_battlefield() {
+        return Ok(false);
+    }
+    Ok(match r.first {
+        // KIR admits a control change only as a static's sole change.
+        Layer::Control => return Err("layer-2 ability removal".into()),
+        Layer::Type => txn.type_layer(target.id)?.applied.contains(&r.key),
+        Layer::Color => {
+            let facts = txn.structural_characteristics(target.id)?;
+            txn.static_matches(r.affects, r.source, target, &facts, target.controller)
+        }
+        _ => {
+            let facts = txn.color_layer(target.id)?;
+            txn.static_matches(r.affects, r.source, target, &facts, target.controller)
+        }
+    })
+}
+fn alive_removals<'a>(
+    txn: &'a RulesTxn,
+    sources: Option<&'a [CardId]>,
+) -> Result<Vec<Removal<'a>>, String> {
+    Ok(txn.alive_removals_ordered(sources)?.0)
+}
+fn alive_removals_ordered<'a>(
+    txn: &'a RulesTxn,
+    sources: Option<&'a [CardId]>,
+) -> Result<(Vec<Removal<'a>>, bool), String> {
+    let mut ambiguous = false;
+    if !txn.ability_removers(sources) {
+        return Ok((vec![], false));
+    }
+    let setters = txn.land_type_setters(sources);
+    let mut alive = vec![];
+    let mut pending = vec![];
+    for (source, key, effect) in txn.indexed_battlefield_statics(sources) {
+        let StaticEffect::Continuous {
+            affects, changes, ..
+        } = effect
+        else {
+            continue;
+        };
+        if !changes
+            .iter()
+            .any(|c| matches!(c, Change::RemoveAllAbilities { .. }))
+        {
+            continue;
+        }
+        let first = first_layer(changes).ok_or("empty continuous static")?;
+        let removal = Removal {
+            key,
+            source,
+            affects,
+            first,
+            time: source.keyword_timestamp.unwrap_or(0),
+            rank: source.keyword_rank,
+        };
+        if first == Layer::Type {
+            // Its existence and recipients are fixed in layer 4.
+            alive.push(removal);
+        } else if !setters || txn.keeps_rules_text(source.id)? {
+            if first < Layer::Ability {
+                alive.push(removal);
+            } else if !txn.resolved_removal(source.id) {
+                // CR 613.6, 613.8a: a resolved removal on its source
+                // applies first and ends a removal that starts in layer 6.
+                pending.push(removal);
+            }
+        }
+    }
+    pending.sort_by_key(|r| (r.time, r.rank));
+    loop {
+        let mut kept = vec![];
+        for p in pending {
+            let mut killed = false;
+            for a in &alive {
+                if a.key != p.key && txn.removal_applies(a, p.source)? {
+                    killed = true;
+                    break;
+                }
+            }
+            if !killed {
+                kept.push(p);
+            }
+        }
+        pending = kept;
+        if pending.is_empty() {
+            return Ok((alive, ambiguous));
+        }
+        let mut pick = None;
+        'candidates: for i in 0..pending.len() {
+            for (j, q) in pending.iter().enumerate() {
+                if j != i && txn.removal_applies(q, pending[i].source)? {
+                    continue 'candidates;
+                }
+            }
+            pick = Some(i);
+            break;
+        }
+        // CR 613.8b: a loop applies in timestamp order (APNAP for ties).
+        let pick = pick.unwrap_or_else(|| {
+            ambiguous |= pending.len() > 1
+                && (pending[0].time, pending[0].rank) == (pending[1].time, pending[1].rank)
+                && pending[0].source.id != pending[1].source.id;
+            0
+        });
+        alive.push(pending.remove(pick));
+    }
+}
+fn removals_on<'a>(
+    txn: &'a RulesTxn,
+    alive: &[Removal<'a>],
+    object: ObjectId,
+) -> Result<Vec<(u64, StaticKey)>, String> {
+    let Ok(target) = txn.current(object) else {
+        return Ok(vec![]);
+    };
+    let mut out = vec![];
+    for r in alive {
+        if txn.removal_applies(r, target)? {
+            out.push((r.time, r.key));
+        }
+    }
+    Ok(out)
+}
+fn printed_abilities_lost(txn: &RulesTxn, object: ObjectId) -> Result<bool, String> {
+    txn.printed_abilities_lost_with_sources(object, None)
+}
+fn printed_abilities_lost_with_sources(
+    txn: &RulesTxn,
+    object: ObjectId,
+    sources: Option<&[CardId]>,
+) -> Result<bool, String> {
+    if !txn
+        .current(object)
+        .is_ok_and(|o| o.present_on_battlefield())
+    {
+        return Ok(false);
+    }
+    if txn.resolved_removal(object)
+        || (txn.land_type_setters(sources) && txn.type_layer(object)?.rules_text_removed)
+    {
+        return Ok(true);
+    }
+    let alive = txn.alive_removals(sources)?;
+    Ok(!txn.removals_on(&alive, object)?.is_empty())
+}
+fn intrinsic_mana_lost(txn: &RulesTxn, object: ObjectId) -> Result<bool, String> {
+    if txn.resolved_removal(object) {
+        return Ok(true);
+    }
+    let alive = txn.alive_removals(None)?;
+    Ok(!txn.removals_on(&alive, object)?.is_empty())
+}
+fn resolved_removal(txn: &RulesTxn, object: ObjectId) -> bool {
+    txn.resolved_changes(object)
+        .any(|(_, change)| matches!(change, ResolvedChange::RemoveAllAbilities { .. }))
+}
+fn granted_activated_abilities(
+    txn: &RulesTxn,
+    object: ObjectId,
+) -> Result<Vec<(GrantKey, &ActivatedAbility)>, String> {
+    Ok(txn
+        .granted_abilities(object, None)?
+        .into_iter()
+        .filter_map(|(grant, ability)| match ability {
+            GrantedAbility::Activated(ability) => Some((grant, ability)),
+            GrantedAbility::Mana(_) | GrantedAbility::Triggered(_) => None,
+        })
+        .collect())
+}
+fn object_triggered_abilities(
+    txn: &RulesTxn,
+    object: ObjectId,
+) -> Result<Vec<(EffectiveTriggerAbility, &mtg_contracts::TriggeredAbility)>, String> {
+    let mut abilities = vec![];
+    if !txn.printed_abilities_lost(object)? {
+        for (index, ability) in txn
+            .copiable_definition(object)?
+            .triggered
+            .iter()
+            .enumerate()
+        {
+            let index = u32::try_from(index).map_err(|_| "trigger ability index limit")?;
+            abilities.push((EffectiveTriggerAbility::Intrinsic { index }, ability));
+        }
+    }
+    for (grant, ability) in txn.granted_abilities(object, None)? {
+        if let GrantedAbility::Triggered(ability) = ability {
+            let face = txn.current(grant.grantor)?.face();
+            abilities.push((EffectiveTriggerAbility::Granted { grant, face }, ability));
+        }
+    }
+    Ok(abilities)
+}
+fn granted_abilities<'a>(
+    txn: &'a RulesTxn,
+    object: ObjectId,
+    sources: Option<&'a [CardId]>,
+) -> Result<Vec<(GrantKey, &'a GrantedAbility)>, String> {
+    if txn.current(object).is_ok_and(|o| o.hideaway.is_some()) {
+        return Ok(vec![]);
+    }
+    // CR 613.7: a later removal of every ability, static or resolved,
+    // takes an earlier grant (the order is `ability_rows`'s).
+    let mut granted = vec![];
+    for row in txn.ability_rows(object, sources)?.0 {
+        match row {
+            AbilityRow::GrantAbility(grant, ability) => granted.push((grant, ability)),
+            AbilityRow::RemoveAll => granted.clear(),
+            _ => {}
+        }
+    }
+    Ok(granted)
+}
+
+/// CR 113.7a, 113.10a: the activated ability `grant` names in the
+/// grantor's face `definition`, read from the grant itself, so it exists
+/// after the grantor or its recipient leaves.
+pub(in crate::engine) fn granted_activated(
+    definition: &Definition,
+    grant: GrantKey,
+) -> Result<&ActivatedAbility, String> {
+    let change = match &definition
+        .static_abilities
+        .get(grant.static_ability as usize)
+        .ok_or("missing granting static")?
+        .effect
+    {
+        mtg_contracts::kir::StaticEffect::Continuous { changes, .. } => {
+            changes.get(grant.change as usize)
+        }
+        _ => None,
+    };
+    match change {
+        Some(Change::GrantAbility {
+            ability: GrantedAbility::Activated(ability),
+        }) => Ok(ability),
+        _ => Err("grant names no activated ability".into()),
+    }
+}
+
+/// CR 113.10a: the programs of the ability `grant` names, of any kind
+/// that has one.
+pub(in crate::engine) fn granted_programs(
+    definition: &Definition,
+    grant: GrantKey,
+) -> Result<Vec<&SpellProgram>, String> {
+    if let Ok(ability) = granted_activated(definition, grant) {
+        return Ok(ability.programs().collect());
+    }
+    Ok(granted_triggered(definition, grant)?.programs().collect())
+}
+
+/// CR 113.7a, 113.10a: the triggered ability `grant` names in the
+/// grantor's face `definition`, as `granted_activated` reads an activation.
+pub(in crate::engine) fn granted_triggered(
+    definition: &Definition,
+    grant: GrantKey,
+) -> Result<&mtg_contracts::TriggeredAbility, String> {
+    let change = match &definition
+        .static_abilities
+        .get(grant.static_ability as usize)
+        .ok_or("missing granting static")?
+        .effect
+    {
+        mtg_contracts::kir::StaticEffect::Continuous { changes, .. } => {
+            changes.get(grant.change as usize)
+        }
+        _ => None,
+    };
+    match change {
+        Some(Change::GrantAbility {
+            ability: GrantedAbility::Triggered(ability),
+        }) => Ok(ability),
+        _ => Err("grant names no triggered ability".into()),
+    }
+}
+
+fn ability_rows<'a>(
+    txn: &'a RulesTxn,
+    object: ObjectId,
+    sources: Option<&'a [CardId]>,
+) -> Result<(Vec<AbilityRow<'a>>, Vec<KeywordAbility>), String> {
+    // (timestamp, static before resolved, then a static removal before
+    // a static grant and resolved effects in creation order).
+    let mut rows: Vec<((u64, u8, u64), AbilityRow<'a>)> = vec![];
+    let mut forbidden: Vec<KeywordAbility> = vec![];
+    for (timestamp, key, change_index, change) in
+        txn.static_changes_keyed(object, Layer::Ability, sources)?
+    {
+        // CR 613.7m: simultaneous sources go in APNAP order (one
+        // controller's ties are rejected at stabilization).
+        let rank = u64::from(txn.current(key.source).map_or(0, |o| o.keyword_rank)) << 1;
+        match change {
+            Change::AddKeywords { keywords } => {
+                rows.push(((timestamp, 0, rank | 1), AbilityRow::Grant(keywords)))
+            }
+            Change::GrantAbility { ability } => rows.push((
+                (timestamp, 0, rank | 1),
+                AbilityRow::GrantAbility(key.grant(change_index), ability),
+            )),
+            Change::RemoveKeywords { keywords } => {
+                rows.push(((timestamp, 0, rank), AbilityRow::Remove(keywords)))
+            }
+            Change::RemoveAllAbilities { .. } => {
+                rows.push(((timestamp, 0, rank), AbilityRow::RemoveAll))
+            }
+            Change::ForbidKeywords { keywords } => forbidden.extend(keywords.iter().copied()),
+            _ => {}
+        }
+    }
+    let current = txn.current(object).ok();
+    // CR 122.1b, 613.1f, 613.7c: a keyword counter grants its keyword in
+    // layer 6 at the timestamp its kind last received.
+    for stack in current.iter().flat_map(|o| &o.counters) {
+        if let mtg_contracts::kir::CounterKind::Keyword { keyword } = &stack.kind {
+            rows.push((
+                (stack.timestamp, 1, 0),
+                AbilityRow::Grant(std::slice::from_ref(keyword)),
+            ));
+        }
+    }
+    // CR 702.84a, 611.2c: the granted haste applies for as
+    // long as it remains that object, from the moment it entered.
+    // CR 702.109a: a spell can also grant haste on completion.
+    if let Some(o) = current
+        && o.id == object
+        && o.zone == Zone::Battlefield
+        && o.entry_haste
+    {
+        const HASTE: &[KeywordAbility] = &[KeywordAbility::Haste];
+        let timestamp = o
+            .battlefield_entry_timestamp
+            .ok_or("missing haste grant timestamp")?;
+        rows.push(((timestamp, 1, 0), AbilityRow::Grant(HASTE)));
+    }
+    // CR 611.2c/613.1f/400.7: resolved effects affect only the captured
+    // incarnation; source departure does not end an already resolved
+    // EOT grant. In change order, so "loses all abilities and gains
+    // flying" keeps its own grant (CR 613.7).
+    for (timestamp, change) in txn.resolved_changes(object) {
+        let order = (timestamp, 1, 0);
+        match change {
+            ResolvedChange::AddKeywords { keywords } => {
+                rows.push((order, AbilityRow::Grant(keywords)))
+            }
+            // `except_own_grants` needs no reading here: the effect's
+            // own grants follow its removal in change order.
+            ResolvedChange::RemoveAllAbilities { .. } => rows.push((order, AbilityRow::RemoveAll)),
+            _ => {}
+        }
+    }
+    rows.sort_by_key(|(order, _)| *order);
+    Ok((rows.into_iter().map(|(_, row)| row).collect(), forbidden))
+}
+fn static_exists(
+    txn: &RulesTxn,
+    source: &Object,
+    key: StaticKey,
+    first: Option<Layer>,
+    alive: &[Removal<'_>],
+    setters: bool,
+) -> Result<bool, String> {
+    match first {
+        // Decided with its recipients in layer 4.
+        Some(Layer::Type) => return Ok(true),
+        // CR 613.6: it starts in layer 2, before any layer-4 rules-text
+        // loss or layer-6 removal of its source.
+        Some(Layer::Control) => return Ok(true),
+        _ => {}
+    }
+    if setters && !txn.keeps_rules_text(source.id)? {
+        return Ok(false);
+    }
+    // CR 613.6: a removal ends a static whose effect starts in layer 6
+    // or later; one that started earlier continues.
+    if first.is_none_or(|layer| layer >= Layer::Ability) && txn.resolved_removal(source.id) {
+        return Ok(false);
+    }
+    match first {
+        Some(layer) if layer < Layer::Ability => Ok(true),
+        Some(Layer::Ability) => {
+            if alive.iter().any(|r| r.key == key) {
+                return Ok(true);
+            }
+            for r in alive {
+                if r.key != key && txn.removal_applies(r, source)? {
+                    return Ok(false);
+                }
+            }
+            Ok(true)
+        }
+        _ => {
+            for r in alive {
+                if txn.removal_applies(r, source)? {
+                    return Ok(false);
+                }
+            }
+            Ok(true)
+        }
+    }
+}

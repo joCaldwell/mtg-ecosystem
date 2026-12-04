@@ -1,0 +1,295 @@
+//! Each cost term lowers in its printed position. CR 601.2h governs the
+//! order in which the player pays the completed, locked cost.
+//!
+//! CR 602.1a (cost before the colon), 118.1-118.3 (costs are paid in full),
+//! 701.21a (sacrifice), 106.1/107.4 (mana symbols), 119.4 (paying life) -
+//! pinned 2026-09-25.
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+use super::*;
+
+pub(crate) mod chosen;
+
+fn duplicate() -> Failure {
+    unsupported("compose.cost", "repeated cost term")
+}
+
+/// "N [filter]": a fixed positive number of chosen objects, with no "up
+/// to", group constraint or random choice (CR 107.1a, 701.21a).
+pub(super) fn chosen_objects(what: &ast::ObjectRef) -> Option<(&ast::ObjectFilter, u32)> {
+    let ast::ObjectRef::Filter(what) = what else {
+        return None;
+    };
+    let ast::ObjectRefFilter {
+        filter,
+        count,
+        up_to: None,
+        group_constraints: None,
+        random: None,
+    } = &**what
+    else {
+        return None;
+    };
+    Some((filter, fixed_count(count).filter(|n| *n > 0)?))
+}
+
+/// "your graveyard" (CR 404.1), with no position or depth.
+pub(super) fn your_graveyard(zone: &ast::ZoneRef) -> bool {
+    matches!(zone, ast::ZoneRef {
+        zone: ast::Zone::Graveyard,
+        position: None,
+        depth: None,
+        owner: Some(owner),
+    } if matches!(**owner, ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner::Your))
+}
+
+/// The symbols of an unmultiplied mana term. "{1} for each ..." has no
+/// fixed form here.
+fn unmultiplied(mana: &ast::CostMana) -> Result<&[String], Failure> {
+    match mana.multiplier {
+        None => Ok(&mana.symbols),
+        Some(_) => Err(multiplied()),
+    }
+}
+
+fn multiplied() -> Failure {
+    unsupported("compose.cost", "cost:multiplied")
+}
+
+/// A cost term outside the ones the cost table reads.
+fn unread(cost: &ast::Cost) -> Failure {
+    unsupported("compose.cost", format!("cost:{}", variant(cost)))
+}
+
+/// CR 602.1a: the printed text an activated ability's cost terms are checked
+/// against, and the recorded P6 spans of its chosen terms by cost index.
+#[derive(Clone, Copy)]
+pub(super) struct PrintedCosts<'a> {
+    pub(super) text: &'a str,
+    pub(super) recorded_costs: &'a BTreeMap<usize, std::ops::Range<usize>>,
+}
+
+impl<'a> From<&'a SourceLine> for PrintedCosts<'a> {
+    fn from(line: &'a SourceLine) -> Self {
+        Self {
+            text: &line.text,
+            recorded_costs: &line.recorded_costs,
+        }
+    }
+}
+
+/// CR 602.1a: an activated ability is printed "[cost]: [effect]", its cost a
+/// comma-separated list. Each AST term must be the printed term at the same
+/// position: `{T}` for tapping, the same mana symbols for mana, and a
+/// "Sacrifice" phrase for a sacrifice. Chosen terms must instead occupy
+/// their full recorded P6 span in the pinned source.
+pub(super) fn printed(costs: &[ast::Cost], line: PrintedCosts<'_>) -> Result<(), Failure> {
+    let mismatch = || unsupported("compose.cost", "printed cost differs from the AST");
+    let (text, _) = line.text.split_once(": ").ok_or_else(mismatch)?;
+    let end = text.len();
+    if costs.is_empty() {
+        return Err(mismatch());
+    }
+    // An ability word and its dash precede the cost (CR 207.2c).
+    let text = text
+        .rsplit_once(" \u{2014} ")
+        .map_or(text, |(_, rest)| rest);
+    let mut start = end - text.len();
+    for (index, cost) in costs.iter().enumerate() {
+        let chosen = matches!(cost, ast::Cost::Discard(_) | ast::Cost::TapObjects(_))
+            || matches!(cost, ast::Cost::Exile(exile) if !matches!(*exile.what, ast::ObjectRef::This(_)));
+        let rest = line.text.get(start..end).ok_or_else(mismatch)?;
+        let term_end = if chosen {
+            let span = line.recorded_costs.get(&index).ok_or_else(mismatch)?;
+            if span.start != start || span.end <= span.start || span.end > end {
+                return Err(mismatch());
+            }
+            span.end
+        } else {
+            start + rest.find(", ").unwrap_or(rest.len())
+        };
+        let term = line.text.get(start..term_end).ok_or_else(mismatch)?;
+        let same = match cost {
+            ast::Cost::TapSelf(_) => term == "{T}",
+            ast::Cost::Mana(mana) => {
+                term == unmultiplied(mana)?
+                    .iter()
+                    .map(|s| format!("{{{s}}}"))
+                    .collect::<String>()
+            }
+            ast::Cost::Sacrifice(_) => term.starts_with("Sacrifice "),
+            ast::Cost::PayLife(_) => term.starts_with("Pay "),
+            ast::Cost::RemoveCounters(_) => term.starts_with("Remove "),
+            ast::Cost::Exile(exile) if matches!(*exile.what, ast::ObjectRef::This(_)) => {
+                exile.from.as_deref().is_some_and(your_graveyard)
+                    && term == "Exile this card from your graveyard"
+            }
+            ast::Cost::Discard(_) | ast::Cost::TapObjects(_) | ast::Cost::Exile(_) => chosen,
+            other => return Err(unread(other)),
+        };
+        if !same {
+            return Err(mismatch());
+        }
+        if index + 1 == costs.len() {
+            if term_end != end {
+                return Err(mismatch());
+            }
+        } else if line
+            .text
+            .get(term_end..end)
+            .is_some_and(|rest| rest.starts_with(", "))
+        {
+            start = term_end + 2;
+        } else {
+            return Err(mismatch());
+        }
+    }
+    Ok(())
+}
+
+fn exile_gap() -> Failure {
+    unsupported(
+        "compose.cost",
+        "activation exile cost outside the block tables",
+    )
+}
+
+/// CR 113.6j, 602.2a-b, 701.13a: the cost defines which zone this
+/// activation comes from. Only one fixed mana term and the exact source
+/// card in its owner's graveyard are admitted; a hand exile cost rejects.
+pub(super) fn exile_source(
+    costs: &[ast::Cost],
+) -> Result<Option<(ActivationCost, FunctioningZone)>, Failure> {
+    if !costs.iter().any(|term| {
+        matches!(term, ast::Cost::Exile(exile) if matches!(*exile.what, ast::ObjectRef::This(_)))
+    }) {
+        return Ok(None);
+    }
+    let [mana @ ast::Cost::Mana(_), ast::Cost::Exile(exile)] = costs else {
+        return Err(exile_gap());
+    };
+    if !matches!(&*exile.what, ast::ObjectRef::This(this) if this.noun == "card")
+        || !exile.from.as_deref().is_some_and(your_graveyard)
+    {
+        return Err(exile_gap());
+    }
+    let ActivationCost(mut terms) = lower(std::slice::from_ref(mana))?;
+    terms.push(CostTerm::Object {
+        cost: ObjectCost::Source {
+            action: ChosenCostAction::ExileFromGraveyard,
+        },
+    });
+    Ok(Some((ActivationCost(terms), FunctioningZone::Graveyard)))
+}
+
+/// A cost whose mana term announces nothing: a keyword or graveyard
+/// activation has no announcement route for X or hybrid symbols.
+pub(super) fn lower(costs: &[ast::Cost]) -> Result<ActivationCost, Failure> {
+    match announced_terms(costs)? {
+        (cost, hybrid, false) if hybrid.is_empty() => Ok(cost),
+        _ => Err(unsupported(
+            "source.mana_cost",
+            "variable/hybrid/Phyrexian/special mana is not supported",
+        )),
+    }
+}
+
+/// CR 107.3a, 107.4e-f, 602.2b: the cost with its fixed mana, and the hybrid
+/// symbols and leading X its activation announces. Both routes read the
+/// same printed terms. The caller supplies its own CR 602/605 announcement
+/// site and checks which bindings it can supply.
+pub(crate) fn announced_terms(
+    costs: &[ast::Cost],
+) -> Result<(ActivationCost, Vec<ColorHybridSymbol>, bool), Failure> {
+    if costs.is_empty() {
+        return Err(unsupported("compose.cost", "missing activation cost"));
+    }
+    let mut terms = Vec::with_capacity(costs.len());
+    let mut hybrid = Vec::new();
+    let mut x = false;
+    for cost in costs {
+        let term = match cost {
+            ast::Cost::TapSelf(_) => CostTerm::TapSource,
+            ast::Cost::Mana(mana) => {
+                // A parser symbol is a complete symbol. Reject embedded
+                // braces instead of reinterpreting them as other terms.
+                let mana = activation_mana(unmultiplied(mana)?, "compose.cost")?;
+                if mana.base.colored.contains(&Color::C) {
+                    return Err(unsupported("compose.cost", "colorless-specific cost"));
+                }
+                hybrid = mana.hybrid;
+                x = mana.x;
+                CostTerm::Mana { cost: mana.base }
+            }
+            ast::Cost::Sacrifice(sacrifice) => {
+                use ChosenCostAction::Sacrifice;
+                let cost = if crate::references::names_source(&sacrifice.what) {
+                    ObjectCost::Source { action: Sacrifice }
+                } else {
+                    ObjectCost::Chosen(chosen::lower(cost)?)
+                };
+                CostTerm::Object { cost }
+            }
+            ast::Cost::Discard(_) | ast::Cost::TapObjects(_) | ast::Cost::Exile(_) => {
+                CostTerm::Object {
+                    cost: ObjectCost::Chosen(chosen::lower(cost)?),
+                }
+            }
+            ast::Cost::PayLife(pay) => {
+                if pay.multiplier.is_some() {
+                    return Err(multiplied());
+                }
+                CostTerm::PayLife {
+                    amount: fixed_positive_amount(&pay.amount)?,
+                }
+            }
+            ast::Cost::RemoveCounters(remove) => CostTerm::RemoveSourceCounters {
+                cost: crate::rules::lower_remove_counter_cost(remove)?,
+            },
+            other => return Err(unread(other)),
+        };
+        if terms.iter().any(|prior| same_slot(prior, &term)) {
+            return Err(duplicate());
+        }
+        terms.push(term);
+    }
+    Ok((ActivationCost(terms), hybrid, x))
+}
+
+fn same_slot(left: &CostTerm, right: &CostTerm) -> bool {
+    if let (CostTerm::Object { cost: left }, CostTerm::Object { cost: right }) = (left, right) {
+        return std::mem::discriminant(left) == std::mem::discriminant(right);
+    }
+    std::mem::discriminant(left) == std::mem::discriminant(right)
+}
+
+/// CR 601.2b, 601.2f-h, 701.21a: "As an additional cost to cast this spell,
+/// sacrifice a/an [quality]." The caster chooses the permanent after mana
+/// and sacrifices it as part of the total cost; every other additional cost
+/// has no runtime row and rejects.
+pub(super) fn spell_additional(
+    costs: &[ast::Cost],
+    line: &str,
+    spell: &mut SpellProgram,
+) -> Result<(), Failure> {
+    let reject =
+        |detail: &str| unsupported("additional-cost", format!("kind:additional-cost:{detail}"));
+    let [cost] = costs else {
+        return Err(reject("terms"));
+    };
+    if !matches!(cost, ast::Cost::Sacrifice(_)) {
+        return Err(reject(&variant(cost)));
+    }
+    if !line.starts_with("As an additional cost to cast this spell, sacrifice ")
+        || !spell.additional_costs.is_empty()
+    {
+        return Err(reject("printed"));
+    }
+    let cost = chosen::lower(cost).map_err(|_| reject("sacrifice-filter"))?;
+    if cost.count != 1 || cost.another {
+        return Err(reject("sacrifice_count"));
+    }
+    spell.additional_costs.push(CostTerm::Object {
+        cost: ObjectCost::Chosen(cost),
+    });
+    Ok(())
+}

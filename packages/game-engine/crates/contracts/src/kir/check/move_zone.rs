@@ -1,0 +1,314 @@
+//! Zone changes (CR 400.3, 400.7). The move signature checks the subject set and destination.
+//! Public graveyard sets can go to exile. Return to hand and battlefield
+//! entry from a set admit the mover's graveyard only. Foreign graveyard entry
+//! remains on the single-target path with its reviewed target constraints.
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+use super::*;
+
+impl Walk<'_, '_> {
+    pub(super) fn audit_move(&self, what: &SetExpr, to: &Destination) -> Result<Tiers, KirError> {
+        match (what, to) {
+            (
+                SetExpr::One {
+                    object: Ref::Source,
+                },
+                Destination::BattlefieldWithEffects {
+                    haste: true,
+                    exile_on_leave: true,
+                },
+            ) if self.env.context == Context::Activated => Ok(Tiers::EXECUTES),
+            // CR 400.7, 608.2h: the source's current battlefield incarnation
+            // to its owner's hand or library top; a new object is unaffected.
+            (
+                SetExpr::One {
+                    object: Ref::Source,
+                },
+                Destination::OwnerHand | Destination::OwnerLibraryTop,
+            ) if self.env.context != Context::Spell => Ok(Tiers::EXECUTES),
+            // CR 301.5f, 303.4m, 400.7: the source's host as it is now; a
+            // host that left is a new object and stays where it went.
+            (
+                SetExpr::One {
+                    object: Ref::AttachedTo,
+                },
+                Destination::OwnerHand | Destination::OwnerLibraryTop | Destination::Exile,
+            ) => Ok(Tiers::EXECUTES),
+            // CR 608.2n, 701.24c: the resolving spell shuffles itself into
+            // its owner's library as it leaves the stack.
+            (
+                SetExpr::One {
+                    object: Ref::Source,
+                },
+                Destination::OwnerLibraryShuffled,
+            ) if self.env.context == Context::Spell => Ok(Tiers::EXECUTES),
+            // CR 400.3, 400.7, 608.2b: one announced object to the
+            // destination its domain was reviewed for.
+            (
+                SetExpr::One {
+                    object: Ref::Target { slot },
+                },
+                to,
+            ) => self.audit_target_move(*slot, to),
+            (SetExpr::Targets { slots }, Destination::Exile | Destination::OwnerHand) => {
+                self.battlefield_target_set(slots)?;
+                Ok(Tiers::EXECUTES)
+            }
+            // CR 400.3, 603.7c: move the captured permanents still on the battlefield.
+            (SetExpr::Captured {}, Destination::Exile | Destination::OwnerHand) => {
+                Ok(Tiers::EXECUTES)
+            }
+            // CR 110.2a, 603.7c: the validated delayed return names its
+            // captured member and the owner of that same object.
+            (
+                SetExpr::One { object },
+                Destination::Battlefield {
+                    controller: PlayerExpr::OwnerOf { object: owner_of },
+                    ..
+                },
+            ) if self.capture && object == owner_of && matches!(object, Ref::BoundVar { .. }) => {
+                Ok(Tiers::EXECUTES)
+            }
+            (SetExpr::Targets { slots }, Destination::Battlefield { controller, .. })
+                if *controller == PlayerExpr::you(self.env.context)
+                    && slots.iter().all(|slot| {
+                        matches!(
+                            self.domain(*slot),
+                            Ok(TargetDomain::OwnGraveyardCreatureCard)
+                        )
+                    }) =>
+            {
+                Ok(Tiers::EXECUTES)
+            }
+            // CR 120.1, 400.7, 701.11a: exile the event's damaged
+            // permanent if its original incarnation remains.
+            (
+                SetExpr::One {
+                    object:
+                        Ref::EventObject {
+                            role: EventObjectRole::Damaged,
+                        },
+                },
+                Destination::Exile,
+            ) if self.env.context == Context::Triggered => Ok(Tiers::EXECUTES),
+            (
+                SetExpr::One {
+                    object:
+                        Ref::EventObject {
+                            role: EventObjectRole::ZoneChangeSuccessor,
+                        },
+                },
+                Destination::Exile | Destination::OwnerHand | Destination::OwnerGraveyard,
+            ) => Ok(Tiers::EXECUTES),
+            (
+                SetExpr::LiveResult { .. } | SetExpr::Revealed { .. },
+                Destination::Exile | Destination::OwnerHand | Destination::OwnerGraveyard,
+            ) => Ok(Tiers::EXECUTES),
+            // CR 401.4, 701.20a: revealed library cards go beneath their
+            // owner's library in a random order.
+            // CR 401.4, 702.85a: so do the cards an earlier step exiled.
+            (
+                SetExpr::Revealed { .. }
+                | SetExpr::LiveResult {
+                    zone: ResultZone::Exile,
+                    ..
+                },
+                Destination::OwnerLibraryBottomRandom,
+            ) => Ok(Tiers::EXECUTES),
+            (
+                SetExpr::LiveResult {
+                    zone: ResultZone::Exile,
+                    ..
+                }
+                | SetExpr::Revealed { .. },
+                Destination::Battlefield { controller, .. },
+            ) if controller.is_you()
+                || matches!(
+                    controller,
+                    PlayerExpr::OwnerOf {
+                        object: Ref::Target { .. }
+                    }
+                ) =>
+            {
+                Ok(Tiers::EXECUTES)
+            }
+            // CR 404.1, 400.3: a matching card set in a denoted public
+            // graveyard goes to exile or the cards' owners' hands.
+            (
+                SetExpr::Matching {
+                    zone: ZoneExpr::Graveyard { of },
+                    filter,
+                },
+                Destination::Exile,
+            ) if of.is_you() || self.player_target(of)?.is_some() => {
+                Self::library_card_filter(filter).map(|()| Tiers::EXECUTES)
+            }
+            (
+                SetExpr::Matching {
+                    zone: ZoneExpr::Graveyard { of },
+                    filter,
+                },
+                Destination::OwnerHand,
+            ) if of.is_you() => Self::library_card_filter(filter).map(|()| Tiers::EXECUTES),
+            (
+                SetExpr::Matching {
+                    zone: ZoneExpr::Graveyard { of },
+                    filter,
+                },
+                Destination::Battlefield { controller, .. },
+            ) if of.is_you() && *controller == PlayerExpr::you(self.env.context) => {
+                Self::library_card_filter(filter).map(|()| Tiers::EXECUTES)
+            }
+            // CR 400.3, 400.7: exile or return every matching permanent.
+            (
+                SetExpr::Matching {
+                    zone: ZoneExpr::Battlefield,
+                    filter,
+                },
+                Destination::Exile | Destination::OwnerHand,
+            ) => Self::audit_set_filter(
+                &ZoneExpr::Battlefield,
+                &self.without_source_exclusion(filter)?,
+                true,
+                &self.bound,
+            )
+            .map(|()| Tiers::EXECUTES),
+            (
+                SetExpr::Matching {
+                    zone: ZoneExpr::Graveyards,
+                    filter,
+                },
+                Destination::Exile,
+            ) => Self::library_card_filter(filter).map(|()| Tiers::EXECUTES),
+            // CR 400.3, 400.7, 608.2c-d: the objects an enclosing object
+            // choice named (its domain was audited as a current public
+            // set) to exile or their owners' hands; a chosen object that
+            // has since changed zones is a new object and stays put.
+            (
+                SetExpr::Pool {
+                    pool: Ref::BoundVar { id },
+                },
+                Destination::Exile | Destination::OwnerHand,
+            ) if self
+                .bound
+                .iter()
+                .any(|(var, kind)| var == id && *kind == RefKind::Pool) =>
+            {
+                Ok(Tiers::EXECUTES)
+            }
+            _ => unaudited("verb"),
+        }
+    }
+
+    /// CR 400.3, 110.2a: the destinations reviewed for each announced
+    /// object domain. A card from a graveyard enters under its mover's
+    /// control; a foreign card does so only for a plain creature filter.
+    fn audit_target_move(&self, slot: u32, to: &Destination) -> Result<Tiers, KirError> {
+        let you = PlayerExpr::you(self.env.context);
+        let graveyard = matches!(
+            self.domain(slot)?,
+            TargetDomain::OwnGraveyardCard
+                | TargetDomain::OwnGraveyardCreatureCard
+                | TargetDomain::GraveyardCard { .. }
+        );
+        match (to, self.domain(slot)?) {
+            (
+                Destination::ExileUntilSourceLeaves | Destination::ExileLinkedToSource,
+                TargetDomain::BattlefieldPermanent | TargetDomain::ControlledBattlefieldPermanent,
+            ) if self.env.context == Context::Triggered
+                && self
+                    .env
+                    .event
+                    .is_some_and(|e| *e.pattern() == EventPattern::self_enters()) =>
+            {
+                Ok(Tiers::EXECUTES)
+            }
+            // CR 401.4: a graveyard card can go to either end of its
+            // owner's library.
+            (
+                Destination::OwnerHand
+                | Destination::OwnerLibraryTop
+                | Destination::OwnerLibraryBottom
+                | Destination::Exile,
+                _,
+            ) if graveyard => Ok(Tiers::EXECUTES),
+            (
+                Destination::Battlefield { controller, .. },
+                TargetDomain::OwnGraveyardCreatureCard | TargetDomain::OwnGraveyardCard,
+            ) if *controller == you => Ok(Tiers::EXECUTES),
+            (Destination::Battlefield { controller, .. }, TargetDomain::GraveyardCard { .. })
+                if *controller == you
+                    && self.env.targets[slot as usize]
+                        .filter
+                        .as_ref()
+                        .is_some_and(|filter| {
+                            filter.types == [CardKind::Creature] && filter.predicate.is_none()
+                        }) =>
+            {
+                Ok(Tiers::EXECUTES)
+            }
+            (
+                Destination::Exile,
+                TargetDomain::BattlefieldPermanent | TargetDomain::ControlledBattlefieldPermanent,
+            ) => Ok(Tiers::EXECUTES),
+            // The reviewed higher-tier shapes keep their tier labels.
+            (Destination::OwnerHand | Destination::OwnerLibraryTop, _)
+                if self.creature_target(slot)? =>
+            {
+                Ok(Tiers::SEARCH_HOSTING)
+            }
+            (
+                Destination::OwnerHand,
+                TargetDomain::BattlefieldPermanent | TargetDomain::ControlledBattlefieldPermanent,
+            ) => Ok(Tiers::EXECUTES),
+            (
+                Destination::OwnerLibraryTop | Destination::OwnerLibraryBottom,
+                TargetDomain::BattlefieldPermanent,
+            ) => Ok(Tiers::EXECUTES),
+            (Destination::OwnerLibraryShuffled, TargetDomain::BattlefieldPermanent)
+                if self.env.context == Context::Spell && self.env.targets.len() == 1 =>
+            {
+                Ok(Tiers::EXECUTES)
+            }
+            _ => unaudited("move target destination"),
+        }
+    }
+}
+
+/// CR 404.1: exiling one announced player's graveyard; every other
+/// board-wide movement shares the reviewed wipe surface. One announced
+/// permanent: each destination names its reviewed surface.
+pub(super) fn capabilities(what: &SetExpr, to: &Destination, out: &mut BTreeSet<Capability>) {
+    match what {
+        SetExpr::Matching {
+            zone: ZoneExpr::Graveyard { .. },
+            ..
+        } => {
+            out.insert(Capability::EntryGraveyardExileV1);
+        }
+        SetExpr::Matching { .. } => {
+            out.insert(Capability::BoardWipesV1);
+        }
+        SetExpr::One { .. } => {
+            if matches!(to, Destination::BattlefieldWithEffects { .. }) {
+                return;
+            }
+            out.insert(match to {
+                Destination::ExileUntilSourceLeaves | Destination::ExileLinkedToSource => {
+                    Capability::LinkedZoneReturnV1
+                }
+                Destination::OwnerHand => Capability::OwnerHandMoveV1,
+                Destination::OwnerLibraryTop => Capability::OwnerLibraryTopMoveV1,
+                Destination::OwnerLibraryBottom => Capability::OwnerLibraryBottomMoveV1,
+                Destination::OwnerLibraryShuffled => Capability::OwnerLibraryShuffleMoveV1,
+                Destination::Battlefield { .. } => Capability::GraveyardRecursionV1,
+                _ => Capability::PermanentRemovalV1,
+            });
+        }
+        SetExpr::Pool { .. }
+        | SetExpr::Targets { .. }
+        | SetExpr::Result { .. }
+        | SetExpr::LiveResult { .. }
+        | SetExpr::Captured {}
+        | SetExpr::Revealed { .. } => {}
+    }
+}

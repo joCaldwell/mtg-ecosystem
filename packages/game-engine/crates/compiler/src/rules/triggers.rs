@@ -1,0 +1,137 @@
+//! Triggered abilities and their event subjects (CR 603).
+use super::*;
+
+/// A trigger outside the reviewed forms, or one field of it no lowerer
+/// reads: `trigger:<name>:<field>`.
+pub(crate) fn trigger_field(name: &str, field: &str) -> Failure {
+    unsupported("abilities.trigger", format!("trigger:{name}:{field}"))
+}
+
+/// One trigger field read through the narrower operand form its lowerer
+/// takes; a shape that form does not hold rejects at that field.
+/// The cast spell a `cast` trigger prints, when its caster is a player
+/// relation and the spell prints only type and color terms (CR 601.2i).
+pub(crate) fn cast_operands(cast: &ast::TriggerCast) -> Result<ast::ObjectFilter, Failure> {
+    let field = |field| trigger_field("cast", field);
+    selector(&cast.who).ok_or_else(|| field("who"))?;
+    let ast::TriggerCastWhat::ObjectFilter(what) = cast.what.as_ref() else {
+        return Err(field("what"));
+    };
+    let what = cast_object(what);
+    if !type_terms_only(&what) {
+        return Err(field("what"));
+    }
+    Ok(what)
+}
+
+/// CR 601.2i: the event of a reviewed `cast` trigger.
+pub(crate) fn cast_trigger(cast: &ast::TriggerCast) -> Result<EventPattern, Failure> {
+    let what = cast_operands(cast)?;
+    if selector(&cast.who) == Some(true) {
+        return Err(unsupported("trigger.who", "unsupported caster qualifier"));
+    }
+    let caster = match cast.who.as_ref() {
+        ast::PlayerRef::You(_) => PlayerExpr::you(Context::Triggered),
+        ast::PlayerRef::APlayer(_) => PlayerExpr::EachPlayer,
+        ast::PlayerRef::AnOpponent(_) => PlayerExpr::opponents(Context::Triggered),
+        _ => return Err(unsupported("trigger.who", "unsupported caster relation")),
+    };
+    if cast.not_from.is_some() {
+        return Err(unsupported(
+            "trigger.cast.origin",
+            "unsupported cast-origin predicate",
+        ));
+    }
+    Ok(EventPattern::Cast {
+        caster,
+        spell: lower_type_predicate(&what, Some(ast::ObjectFilterCls::Spell), true, 0)?,
+        targets_source: false,
+        target: Pred::default(),
+    })
+}
+
+/// CR 201.5, 700.7, 603.2: the trigger's event roles, and whether its event
+/// object is the source itself ("when this creature enters").
+pub(crate) fn trigger_scope(condition: &TriggerCondition) -> Scope {
+    let event = EventRoles::of(condition.pattern());
+    Scope {
+        event,
+        event_is_source: event.has_source_object(),
+        ..Scope::default()
+    }
+}
+
+/// CR 603.2, 608.2: the typed effects of a triggered ability, lowered once
+/// against its event, with every damage source bound to the invocation,
+/// using an audited kernel procedure or the shared effect lowering.
+pub(crate) fn triggered_effects(
+    condition: &TriggerCondition,
+    intervening: Option<&kir::Cond>,
+    effects: &[ast::Sentence],
+    block: usize,
+    program: &mut SpellProgram,
+    vars: &VarIds,
+) -> Result<(), Failure> {
+    let block_id = source_block(block)?;
+    let taps_for_mana = condition.pattern().taps_for_mana();
+    if taps_for_mana
+        && effects
+            .iter()
+            .flat_map(|s| &s.steps)
+            .any(|step| matches!(step, ast::Effect::AddMana(_)))
+        && !matches!(effects, [ast::Sentence { steps, bindings, condition: None, condition_kind: None, .. }]
+            if matches!(steps.as_slice(), [ast::Effect::AddMana(_)])
+                && bindings.as_ref().is_none_or(Vec::is_empty))
+    {
+        return Err(trigger_field("mana-production", "immediate-body"));
+    }
+    if let Some(instruction) =
+        source_dies_nonland_destroy::instruction(condition, effects, intervening, block_id)
+    {
+        program.instructions.push(instruction);
+    } else if *condition.pattern() == EventPattern::self_enters()
+        && intervening == Some(&kir::HistoryQuery::own_cast().compare(kir::Cmp::AtLeast, 1.into()))
+        && let [
+            ast::Sentence {
+                bindings,
+                steps,
+                condition: None,
+                condition_kind: None,
+                ..
+            },
+        ] = effects
+        && bindings.as_ref().is_none_or(Vec::is_empty)
+        && let [untap @ ast::Effect::Variant105(untapped)] = steps.as_slice()
+        && untapped.effect == ast::EffectVariant105Effect::Untap
+        && untap.first_unread_field(&["what"]).is_none()
+        && matches!(untapped.what.as_ref(), ast::ObjectRef::All(all)
+            if present_fields(&all.filter) == ["types", "control"]
+                && strings(&all.filter.types) == ["land"]
+                && all.filter.control == Some(ast::ObjectFilterControl::You))
+    {
+        program
+            .instructions
+            .push(Instruction::untap_lands_you_control(
+                kir::Context::Triggered,
+                block_id,
+            ));
+    } else if let Some(instruction) =
+        controller_library::lower_cast_opponent_damage(condition, effects, block_id, program)?
+    {
+        program.instructions.push(instruction);
+    } else {
+        append_spell_effects(
+            program,
+            effects,
+            block,
+            &mut BTreeMap::new(),
+            trigger_scope(condition),
+            Context::Triggered,
+            vars,
+        )?;
+    }
+    if taps_for_mana && !program.targets.is_empty() {
+        return Err(trigger_field("mana-production", "targets"));
+    }
+    Ok(())
+}

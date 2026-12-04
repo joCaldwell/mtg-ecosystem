@@ -4,6 +4,9 @@ import { Cursor } from "./cursor.ts";
 interface Grammar { parseObjectRef(c: Cursor): ObjectRef | null }
 type Scalar = "power" | "toughness" | "mana-value";
 type Parsed = { test: CharacteristicRelation } | { property: Scalar; of: ObjectRef; negated: boolean };
+/** What operand() builds: its object comes from parseObjectRef, never the
+ * affected-object binding, which statics.ts rebinds after parsing. */
+type ParsedOperand = Exclude<CharacteristicOperand, { operand: "object" }> | { operand: "object"; what: ObjectRef };
 
 function characteristic(c: Cursor): SharedCharacteristic | null {
   if (c.words("creature", "type")) return "creature-type";
@@ -16,8 +19,8 @@ function characteristic(c: Cursor): SharedCharacteristic | null {
 /** A queried set is not a new choice. Close definite nouns before parsing
  * outer qualifiers: in Harness Storm, "from your graveyard" qualifies the
  * eligible card, not "that spell". Token slices retain target provenance. */
-function operand(c: Cursor, g: Grammar): CharacteristicOperand | null {
-  return c.attempt(c => {
+function operand(c: Cursor, g: Grammar): ParsedOperand | null {
+  return c.attempt((c): ParsedOperand | null => {
     const start = c.pos;
     let length: number | undefined;
     if (c.peek()?.kind === "selfref" || c.isWord("it", "them")) length = 1;
@@ -80,7 +83,8 @@ function parseTest(c: Cursor, g: Grammar, context: "filter" | "condition"): Pars
       if (c.word("share", "shares", "sharing") !== null) {
         // "shares one of those types with it": a card type from the preceding type list.
         const among = !negative && c.words("one", "of", "those", "types");
-        if (!among && c.word("a", "an") === null) return null;
+        // "shares at least one creature type with it" is "shares a creature type".
+        if (!among && c.word("a", "an") === null && !(!negative && c.words("at", "least", "one"))) return null;
         const property = among ? "card-type" : characteristic(c);
         if (!property || c.word("with") === null) return null;
         const withOperand = operand(c, g);
@@ -100,7 +104,7 @@ function parseTest(c: Cursor, g: Grammar, context: "filter" | "condition"): Pars
     if (c.word("same") === null) return null;
     if (c.word("name") !== null) {
       if (c.word("as") === null) return null;
-      const withOperand = operand(c, g);
+      const withOperand = (negative && context === "condition" ? parseAlternativeNameOperands(c, g) : null) ?? operand(c, g);
       if (!withOperand) return null;
       const test: CharacteristicRelation = { relation: "shared-value", characteristic: "name", with: withOperand };
       return { test: negative ? { relation: "not", of: test } : test };
@@ -109,6 +113,28 @@ function parseTest(c: Cursor, g: Grammar, context: "filter" | "condition"): Pars
     if (!property || c.word("as") === null) return null;
     const of = operand(c, g);
     return of?.operand === "object" ? { property, of: of.what, negated: negative } : null;
+  });
+}
+
+/** CR 201.2a, 603.4: one negated existential across both comparison sets.
+ * Treat the alternatives as complete operand phrases, never as a shared
+ * final zone/control qualifier or as two separately negated conditions. */
+function parseAlternativeNameOperands(c: Cursor, g: Grammar): CharacteristicOperand | null {
+  return c.attempt(c => {
+    const end = c.tokens.findIndex((token, i) => i >= c.pos && token.kind === "punct" && token.value === ",");
+    if (end < 0) return null;
+    const phrase = c.tokens.slice(c.pos, end);
+    const separator = phrase.findIndex(token => token.kind === "word" && !token.possessive && token.value === "or");
+    if (separator < 1 || phrase.slice(separator + 1).some(token => token.kind === "word" && !token.possessive && token.value === "or")) return null;
+    const left = new Cursor(phrase.slice(0, separator));
+    const right = new Cursor(phrase.slice(separator + 1));
+    const first = operand(left, g);
+    const second = operand(right, g);
+    if (!first || !second || !left.done() || !right.done()
+      || first.operand !== "matching-set" || first.quantifier !== "any" || !first.filter.control && !first.filter.zone
+      || second.operand !== "matching-set" || second.quantifier !== "any" || !second.filter.zone) return null;
+    c.pos = end;
+    return { operand: "matching-set", filter: { anyOf: [first.filter, second.filter] }, quantifier: "any" };
   });
 }
 

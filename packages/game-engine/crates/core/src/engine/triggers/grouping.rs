@@ -1,0 +1,404 @@
+//! CR 603.2c, 603.2g and 700.1: group matching actual members, after
+//! prevention and replacement, by the key specified in the event pattern.
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//!
+//! Restore contract for a `Grouped` witness (`valid_grouped_match` and the
+//! `Batch` arm of `valid_trigger_occurrence`): members are non-empty, within
+//! the damage limit and strictly increasing; the trigger's event is the first
+//! member's occurrence; every member is that occurrence or a leaf of the same
+//! parent node in the same batch, the only shape one simultaneous publication
+//! has; no two members describe the same entrant or damage hit; each member
+//! matches a branch of the pattern, and recipient grouping names its player.
+//! Source grouping requires every hit to name the same source incarnation.
+//! Restore proves only that the saved members are a shape one publication
+//! could produce, not that they are its complete matching set, that the first
+//! is its first matching member, or that a shared parent was simultaneous
+//! rather than ordered (none of which rules state retains). Replay
+//! authenticates those, as it authenticates every committed fact an
+//! ungrouped witness names.
+use super::*;
+use kir::EventGroupBy;
+
+pub(super) fn damage_holds(
+    pattern: &EventPattern,
+    kind: DamageKind,
+    damage: &ActualDamage,
+    (source, target): (Option<Frozen<'_>>, Option<Frozen<'_>>),
+    controller: PlayerId,
+    identity: &impl Fn(&Ref) -> Option<ObjectId>,
+) -> bool {
+    let EventPattern::DealsDamage {
+        source: pred,
+        combat,
+        recipient,
+        permanent_recipient,
+    } = pattern
+    else {
+        return false;
+    };
+    damage.amount > Quantity::zero()
+        && (!*combat || kind == DamageKind::Combat)
+        && recipient.as_ref().is_none_or(|recipient| {
+            matches!(damage.recipient, DamageRecipient::Player { player }
+                if player_in(recipient, Some(player), controller))
+        })
+        && permanent_recipient.as_ref().is_none_or(|pred| {
+            let DamageRecipient::Permanent { object } = damage.recipient else { return false };
+            target.is_some_and(|target| {
+                target.facts.object == object && target.facts.zone == Zone::Battlefield
+                    && holds(pred, Some(&target), controller, object, identity)
+            })
+        })
+        // CR 609.7: identity tests still work if the source left the
+        // battlefield. Characteristics read its actual battlefield appearance.
+        && if pred.reads_characteristics() {
+            source.is_some_and(|source| {
+                source.facts.object == damage.source.object
+                    && source.facts.zone == Zone::Battlefield
+                    && holds(pred, Some(&source), controller, damage.source.object, identity)
+            })
+        } else {
+            identity_holds(pred, damage.source.object, identity)
+        }
+}
+
+impl RulesTxn {
+    #[inline]
+    pub(super) fn grouped_match(
+        &self,
+        context: &ActualTriggerContext<'_>,
+        pattern: &EventPattern,
+        by: EventGroupBy,
+        controller: PlayerId,
+        identity: &impl Fn(&Ref) -> Option<ObjectId>,
+    ) -> Result<Option<TriggerEventWitness>, String> {
+        grouped_match(self, context, pattern, by, controller, identity)
+    }
+
+    #[inline]
+    pub(super) fn valid_grouped_match(
+        &self,
+        source: ObjectId,
+        controller: PlayerId,
+        definition: &TriggeredAbility,
+        event: &EventPattern,
+        player: Option<PlayerId>,
+        members: &[GroupMember],
+    ) -> Result<bool, String> {
+        valid_grouped_match(self, source, controller, definition, event, player, members)
+    }
+
+    #[inline]
+    fn grouped_member(
+        &self,
+        member: &Actual,
+        pattern: &EventPattern,
+        controller: PlayerId,
+        identity: &impl Fn(&Ref) -> Option<ObjectId>,
+    ) -> Result<Option<TriggerEventWitness>, String> {
+        grouped_member(self, member, pattern, controller, identity)
+    }
+
+    #[inline]
+    fn grouped_primitive(
+        &self,
+        member: &Actual,
+        pattern: &EventPattern,
+        controller: PlayerId,
+        identity: &impl Fn(&Ref) -> Option<ObjectId>,
+    ) -> Result<Option<TriggerEventWitness>, String> {
+        grouped_primitive(self, member, pattern, controller, identity)
+    }
+
+    #[inline]
+    pub(in crate::engine) fn settled_damage_source(
+        &self,
+        damage: &ActualDamage,
+    ) -> Result<Option<Box<ObjectBefore>>, String> {
+        settled_damage_source(self, damage)
+    }
+
+    #[inline]
+    pub(in crate::engine) fn frozen_event_fact<'a>(&self, facts: &'a ObjectBefore) -> Frozen<'a> {
+        frozen_event_fact(self, facts)
+    }
+}
+
+fn grouped_match(
+    txn: &RulesTxn,
+    context: &ActualTriggerContext<'_>,
+    pattern: &EventPattern,
+    by: EventGroupBy,
+    controller: PlayerId,
+    identity: &impl Fn(&Ref) -> Option<ObjectId>,
+) -> Result<Option<TriggerEventWitness>, String> {
+    let Some(WitnessMember::Actual(id)) = &context.member else {
+        return Ok(None);
+    };
+    let seed = context
+        .members
+        .iter()
+        .find(|member| member.id == *id)
+        .ok_or("missing grouped event member")?;
+    let player = (by == EventGroupBy::Recipient)
+        .then(|| damage_player(seed))
+        .flatten();
+    let source = (by == EventGroupBy::Source)
+        .then(|| damage_source(seed))
+        .flatten();
+    if (by == EventGroupBy::Recipient && player.is_none())
+        || (by == EventGroupBy::Source && source.is_none())
+    {
+        return Ok(None);
+    }
+    // CR 120.9, 603.2c, 510.2: one occurrence per source, even when its
+    // simultaneous damage hits multiple players or permanents. See the
+    // Hidetsugu Consumes All // Vessel of the All-Consuming entry:
+    // https://magic.wizards.com/en/news/feature/kamigawa-neon-dynasty-release-notes-2022-02-09
+    // A group is only emitted from its first matching member. The group
+    // boundary comes from settlement, so ordered siblings are independent.
+    if txn
+        .grouped_member(seed, pattern, controller, identity)?
+        .is_none()
+    {
+        return Ok(None);
+    }
+    let mut matching = Vec::new();
+    for member in context.all.iter().flatten().filter(|member| {
+        let same_group = match &seed.group {
+            Some(group) => member.group.as_ref() == Some(group),
+            None => member.group.is_none() && member.id.occurrence == seed.id.occurrence,
+        };
+        same_group
+            && player.is_none_or(|player| damage_player(member) == Some(player))
+            && source.is_none_or(|source| damage_source(member) == Some(source))
+    }) {
+        if let Some(witness) = txn.grouped_member(member, pattern, controller, identity)? {
+            if matching.is_empty() && member.id != seed.id {
+                return Ok(None);
+            }
+            matching.push(GroupMember {
+                id: member.id.clone(),
+                witness,
+            });
+        }
+    }
+    Ok(Some(TriggerEventWitness::Grouped {
+        player,
+        members: matching,
+    }))
+}
+fn valid_grouped_match(
+    txn: &RulesTxn,
+    source: ObjectId,
+    controller: PlayerId,
+    definition: &TriggeredAbility,
+    event: &EventPattern,
+    player: Option<PlayerId>,
+    members: &[GroupMember],
+) -> Result<bool, String> {
+    let EventPattern::Grouped { pattern, by } = event else {
+        return Ok(false);
+    };
+    let Some(first) = members.first() else {
+        return Ok(false);
+    };
+    let damage_source = if *by == EventGroupBy::Source {
+        let Some(source) = witnessed_damage_source(&first.witness) else {
+            return Ok(false);
+        };
+        Some(source)
+    } else {
+        None
+    };
+    if members.len() > txn.damage_limit()
+        || player.is_some() != (*by == EventGroupBy::Recipient)
+        || members.windows(2).any(|pair| pair[0].id >= pair[1].id)
+    {
+        return Ok(false);
+    }
+    // CR 603.2c: one publication, per the module's restore contract.
+    fn parent(id: &EventId) -> Option<&[u32]> {
+        id.occurrence.path.split_last().map(|(_, parent)| parent)
+    }
+    let mut seen = BTreeSet::new();
+    for member in members {
+        if (member.id.occurrence != first.id.occurrence
+            && (member.id.occurrence.batch != first.id.occurrence.batch
+                || parent(&member.id).is_none()
+                || parent(&member.id) != parent(&first.id)))
+            || !member_key(&member.witness).is_some_and(|key| seen.insert(key))
+            || player.is_some_and(|player| {
+                member
+                    .witness
+                    .player_for_role(kir::EventPlayerRole::DamagedPlayer, None)
+                    != Some(player)
+            })
+            || damage_source
+                .is_some_and(|source| witnessed_damage_source(&member.witness) != Some(source))
+            || matches!(&member.witness, TriggerEventWitness::ZoneChange { member: id, .. }
+                    if *id != member.id)
+            || !pattern.alternatives().any(|branch| {
+                txn.validate_trigger_branch(
+                    source,
+                    controller,
+                    None,
+                    (definition, branch, (&member.witness, &BTreeSet::new())),
+                )
+                .is_ok()
+            })
+        {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+fn grouped_member(
+    txn: &RulesTxn,
+    member: &Actual,
+    pattern: &EventPattern,
+    controller: PlayerId,
+    identity: &impl Fn(&Ref) -> Option<ObjectId>,
+) -> Result<Option<TriggerEventWitness>, String> {
+    for branch in pattern.alternatives() {
+        if let Some(witness) = txn.grouped_primitive(member, branch, controller, identity)? {
+            return Ok(Some(witness));
+        }
+    }
+    Ok(None)
+}
+fn grouped_primitive(
+    txn: &RulesTxn,
+    member: &Actual,
+    pattern: &EventPattern,
+    controller: PlayerId,
+    identity: &impl Fn(&Ref) -> Option<ObjectId>,
+) -> Result<Option<TriggerEventWitness>, String> {
+    match pattern {
+        EventPattern::Enters { object: pred } => {
+            let Some(subject) = member.entrant() else {
+                return Ok(None);
+            };
+            let witness = RulesTxn::actual_witness(member).ok_or("missing grouped entry")?;
+            if !pred.reads_characteristics() {
+                return Ok(identity_holds(pred, subject, identity).then_some(witness));
+            }
+            let entrant = txn.object_before(subject)?;
+            // CR 603.6a: as on the ungrouped path and at restore, the
+            // entrant is read where it entered.
+            let matched = entrant.zone == Zone::Battlefield
+                && holds(
+                    pred,
+                    Some(&txn.frozen_event_fact(&entrant)),
+                    controller,
+                    subject,
+                    identity,
+                );
+            matched
+                .then(|| entry_witness(&entrant, &witness))
+                .transpose()
+        }
+        EventPattern::DealsDamage { source: pred, .. } => {
+            let Some(Facet::Damage {
+                transaction,
+                kind,
+                hit,
+                ..
+            }) = member.facet(FacetKind::Damage)
+            else {
+                return Ok(None);
+            };
+            let appearance = if pred.reads_characteristics() {
+                txn.settled_damage_source(hit)?
+            } else {
+                None
+            };
+            let frozen = appearance
+                .as_deref()
+                .map(|facts| txn.frozen_event_fact(facts));
+            Ok(
+                damage_holds(pattern, *kind, hit, (frozen, None), controller, identity).then(
+                    || TriggerEventWitness::DamageDealt {
+                        kind: *kind,
+                        transaction: *transaction,
+                        damage: hit.clone(),
+                        match_source: appearance,
+                        match_recipient: None,
+                    },
+                ),
+            )
+        }
+        _ => Err("event pattern has no grouped member projection".into()),
+    }
+}
+fn settled_damage_source(
+    txn: &RulesTxn,
+    damage: &ActualDamage,
+) -> Result<Option<Box<ObjectBefore>>, String> {
+    let source = damage.source.object;
+    txn.current(source)
+        .is_ok_and(Object::present_on_battlefield)
+        .then(|| txn.object_before(source).map(Box::new))
+        .transpose()
+}
+fn frozen_event_fact<'a>(txn: &RulesTxn, facts: &'a ObjectBefore) -> Frozen<'a> {
+    Frozen {
+        facts,
+        token: txn.state.rules.tokens.contains_key(&facts.object.card),
+        live: txn.is_live(facts.controller),
+        commander: txn
+            .state
+            .rules
+            .commanders
+            .history(facts.object.card)
+            .map(|h| h.owner),
+    }
+}
+
+/// What one grouped member describes: each entrant and each damage hit is
+/// one actual member, so a repeat is not a member of the occurrence.
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+enum MemberKey {
+    Entrant(ObjectId),
+    Hit(DamageTransactionId, DamageId),
+}
+
+fn member_key(witness: &TriggerEventWitness) -> Option<MemberKey> {
+    match witness {
+        TriggerEventWitness::Entered { entrant, .. } => Some(MemberKey::Entrant(entrant.object)),
+        TriggerEventWitness::ZoneChange { change, .. } => {
+            Some(MemberKey::Entrant(change.successor))
+        }
+        TriggerEventWitness::TokenEntered { object } => Some(MemberKey::Entrant(*object)),
+        TriggerEventWitness::DamageDealt {
+            transaction,
+            damage,
+            ..
+        } => Some(MemberKey::Hit(*transaction, damage.id)),
+        _ => None,
+    }
+}
+
+fn damage_player(member: &Actual) -> Option<PlayerId> {
+    let Some(Facet::Damage { hit, .. }) = member.facet(FacetKind::Damage) else {
+        return None;
+    };
+    match hit.recipient {
+        DamageRecipient::Player { player } => Some(player),
+        DamageRecipient::Permanent { .. } => None,
+    }
+}
+
+fn damage_source(member: &Actual) -> Option<ObjectId> {
+    match member.facet(FacetKind::Damage)? {
+        Facet::Damage { hit, .. } => Some(hit.source.object),
+        _ => None,
+    }
+}
+
+pub(super) fn witnessed_damage_source(witness: &TriggerEventWitness) -> Option<ObjectId> {
+    match witness {
+        TriggerEventWitness::DamageDealt { damage, .. } => Some(damage.source.object),
+        _ => None,
+    }
+}

@@ -1,0 +1,706 @@
+use super::*;
+
+impl RulesTxn {
+    #[inline]
+    pub(super) fn validate_permanent_mana_costs(
+        &self,
+        player: PlayerId,
+        source: ObjectId,
+        slot: ManaSlot,
+    ) -> Result<(), String> {
+        validate_permanent_mana_costs(self, player, source, slot)
+    }
+
+    #[inline]
+    pub(super) fn mana_cost_objects(
+        &self,
+        player: PlayerId,
+        source: ObjectId,
+        ability: &ManaAbility,
+    ) -> Result<Vec<ObjectId>, String> {
+        mana_cost_objects(self, player, source, ability)
+    }
+
+    #[inline]
+    pub(crate) fn mixed_mana_choices(
+        &self,
+        player: PlayerId,
+        source: ObjectId,
+    ) -> Result<Vec<ManaAbilityIdentity<ObjectId>>, String> {
+        mixed_mana_choices(self, player, source)
+    }
+
+    #[inline]
+    pub(in crate::engine) fn mana_source_colors(
+        &self,
+        player: PlayerId,
+        source: ObjectId,
+        scope: ManaSourceScope,
+    ) -> Result<Vec<Color>, String> {
+        mana_source_colors(self, player, source, scope)
+    }
+
+    #[inline]
+    pub(in crate::engine) fn mana_source_choice_step(
+        &mut self,
+        player: PlayerId,
+        source: ObjectId,
+        scope: ManaSourceScope,
+        resume: Frame,
+    ) -> Result<(), String> {
+        mana_source_choice_step(self, player, source, scope, resume)
+    }
+
+    #[inline]
+    pub(in crate::engine) fn begin_payment_mana(
+        &mut self,
+        input: &AcceptedInput,
+        source: ObjectId,
+        resume: Frame,
+    ) -> Result<(), String> {
+        begin_payment_mana(self, input, source, resume)
+    }
+
+    #[inline]
+    pub(in crate::engine) fn begin_permanent_mana(
+        &mut self,
+        input: &AcceptedInput,
+        source: ObjectId,
+        resume: Frame,
+    ) -> Result<(), String> {
+        begin_permanent_mana(self, input, source, resume)
+    }
+
+    #[inline]
+    pub(super) fn start_mana_ability(
+        &mut self,
+        input: &AcceptedInput,
+        source: ObjectId,
+        slot: ManaSlot,
+        resume: Frame,
+    ) -> Result<(), String> {
+        start_mana_ability(self, input, source, slot, resume)
+    }
+
+    #[inline]
+    pub(in crate::engine) fn permanent_mana_request(
+        &self,
+        a: &ManaActivation,
+    ) -> Result<Option<Decision<Rules>>, String> {
+        permanent_mana_request(self, a)
+    }
+
+    #[inline]
+    pub(in crate::engine) fn permanent_mana_step(
+        &mut self,
+        a: ManaActivation,
+    ) -> Result<(), String> {
+        permanent_mana_step(self, a)
+    }
+
+    #[inline]
+    pub(super) fn pay_mana_ability(
+        &mut self,
+        a: ManaActivation,
+        spending: BTreeMap<Color, Quantity>,
+        restricted: Vec<RestrictedMana>,
+        selected: Option<ObjectId>,
+    ) -> Result<(), String> {
+        pay_mana_ability(self, a, spending, restricted, selected)
+    }
+
+    #[inline]
+    pub(super) fn bound_mana_payment(
+        &self,
+        a: &ManaActivation,
+        selection: &ManaOrder,
+    ) -> Result<BoundPayment, String> {
+        bound_mana_payment(self, a, selection)
+    }
+
+    #[inline]
+    pub(super) fn settle_mana_ability(
+        &mut self,
+        a: ManaActivation,
+        selection: ManaOrder,
+        order: &[u8],
+    ) -> Result<(), String> {
+        settle_mana_ability(self, a, selection, order)
+    }
+}
+
+fn validate_permanent_mana_costs(
+    txn: &RulesTxn,
+    player: PlayerId,
+    source: ObjectId,
+    slot: ManaSlot,
+) -> Result<(), String> {
+    let o = txn.current(source)?;
+    let a = &txn.mana_ability_at(source, slot)?;
+    let index = slot.printed();
+    if !o.present_on_battlefield()
+        || o.controller != player
+        || !txn.is_live(player)
+        || txn
+            .check_activation_source_terms(player, source, &a.costs)
+            .is_err()
+        || (a.restriction.is_some()
+            && index.is_none_or(|index| txn.mana_ability_index_used(source, index)))
+        || a.condition
+            .as_ref()
+            .is_some_and(|c| txn.activation_condition_check(player, source, c).is_err())
+    {
+        return Err("invalid permanent mana source or tap eligibility".into());
+    }
+    if a.costs.chosen().is_some() && txn.mana_cost_objects(player, source, a)?.is_empty() {
+        return Err("no eligible object for mana cost".into());
+    }
+    Ok(())
+}
+
+fn mana_cost_objects(
+    txn: &RulesTxn,
+    player: PlayerId,
+    source: ObjectId,
+    ability: &ManaAbility,
+) -> Result<Vec<ObjectId>, String> {
+    let cost = ability.costs.chosen().ok_or("missing chosen mana cost")?;
+    txn.eligible_cost_objects(player, source, cost, ability.taps_source())
+}
+
+fn mixed_mana_choices(
+    txn: &RulesTxn,
+    player: PlayerId,
+    source: ObjectId,
+) -> Result<Vec<ManaAbilityIdentity<ObjectId>>, String> {
+    let mut choices: Vec<_> = txn
+        .intrinsic_choice_colors(player, source)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|color| ManaAbilityIdentity::Intrinsic { color })
+        .collect();
+    for (slot, _) in txn.current_mana_abilities(source)? {
+        if txn
+            .validate_permanent_mana_costs(player, source, slot)
+            .is_ok()
+        {
+            choices.push(slot.identity());
+        }
+    }
+    if choices.is_empty() {
+        return Err("no payable mixed mana ability".into());
+    }
+    Ok(choices)
+}
+
+fn mana_source_colors(
+    txn: &RulesTxn,
+    player: PlayerId,
+    source: ObjectId,
+    scope: ManaSourceScope,
+) -> Result<Vec<Color>, String> {
+    match scope {
+        ManaSourceScope::Mixed => Err("mixed provider requires an ability identity".into()),
+        ManaSourceScope::Intrinsic if txn.is_permanent_mana(source)? => {
+            Err("printed provider cannot select an intrinsic-only scope".into())
+        }
+        ManaSourceScope::Intrinsic => txn.intrinsic_choice_colors(player, source),
+    }
+}
+
+fn mana_source_choice_step(
+    txn: &mut RulesTxn,
+    player: PlayerId,
+    source: ObjectId,
+    scope: ManaSourceScope,
+    resume: Frame,
+) -> Result<(), String> {
+    let input = txn
+        .rules_mut()
+        .pending
+        .take()
+        .ok_or("missing mana source choice input")?;
+    if scope == ManaSourceScope::Mixed {
+        let Candidate::ManaAbility { ability } = *input.one()? else {
+            return Err("expected mana ability identity".into());
+        };
+        if input.player != player
+            || !txn.mana_resume_player(&resume, player)
+            || !txn.mixed_mana_choices(player, source)?.contains(&ability)
+        {
+            return Err("invalid selected mana ability".into());
+        }
+        return match ability {
+            ManaAbilityIdentity::Intrinsic { color } => {
+                txn.activate_selected_intrinsic_mana(&input, source, color, resume)
+            }
+            ManaAbilityIdentity::Printed { index } => {
+                txn.start_mana_ability(&input, source, ManaSlot::Printed(index), resume)
+            }
+            ManaAbilityIdentity::Granted { grant } => {
+                txn.start_mana_ability(&input, source, ManaSlot::Granted(grant), resume)
+            }
+        };
+    }
+    let Candidate::Color { color } = *input.one()? else {
+        return Err("mana source choice input invariant".into());
+    };
+    if input.player != player || !txn.mana_resume_player(&resume, player) {
+        return Err("invalid mana source choice".into());
+    }
+    if !txn
+        .mana_source_colors(player, source, scope)?
+        .contains(&color)
+    {
+        return Err("invalid mana source choice".into());
+    }
+    txn.activate_selected_intrinsic_mana(&input, source, color, resume)
+}
+
+fn begin_payment_mana(
+    txn: &mut RulesTxn,
+    input: &AcceptedInput,
+    source: ObjectId,
+    resume: Frame,
+) -> Result<(), String> {
+    if txn.is_permanent_mana(source)? {
+        txn.begin_permanent_mana(input, source, resume)
+    } else {
+        txn.begin_intrinsic_mana(input, source, resume)
+    }
+}
+
+fn begin_permanent_mana(
+    txn: &mut RulesTxn,
+    input: &AcceptedInput,
+    source: ObjectId,
+    resume: Frame,
+) -> Result<(), String> {
+    txn.validate_permanent_mana_activation(input.player, source)?;
+    if !txn.mana_resume_player(&resume, input.player) {
+        return Err("invalid permanent mana continuation".into());
+    }
+    if txn.mana_ability_selection(source)? {
+        txn.rules_mut().frame = Frame::ManaSourceChoice {
+            player: input.player,
+            source,
+            scope: ManaSourceScope::Mixed,
+            resume: txn.save_frame(resume),
+        };
+        Ok(())
+    } else {
+        let slot = txn.only_mana_slot(source)?;
+        txn.start_mana_ability(input, source, slot, resume)
+    }
+}
+
+fn start_mana_ability(
+    txn: &mut RulesTxn,
+    input: &AcceptedInput,
+    source: ObjectId,
+    slot: ManaSlot,
+    resume: Frame,
+) -> Result<(), String> {
+    let ability = txn.mana_ability_at(source, slot)?;
+    let activation = ManaActivation {
+        player: input.player,
+        source,
+        slot,
+        rider: 0,
+        children: vec![],
+        decision_id: input.decision_id,
+        stage: if ability.costs.chosen().is_some() {
+            ManaStage::TapObject
+        } else if ability.hybrid_mana.is_empty() {
+            ManaStage::Payment
+        } else {
+            ManaStage::Hybrid
+        },
+        ability,
+        hybrid: vec![],
+        resume: txn.save_frame(resume),
+        receipts: vec![],
+        paid: None,
+        order: None,
+    };
+    if activation.stage != ManaStage::TapObject && activation.payment_cost().is_none() {
+        txn.pay_mana_ability(activation, BTreeMap::new(), vec![], None)
+    } else {
+        txn.rules_mut().frame = Frame::ManaAbility {
+            activation: Box::new(activation),
+        };
+        Ok(())
+    }
+}
+
+fn permanent_mana_request(
+    txn: &RulesTxn,
+    a: &ManaActivation,
+) -> Result<Option<Decision<Rules>>, String> {
+    if a.stage == ManaStage::Order {
+        let selection = a.order.as_ref().ok_or("missing mana cost order")?;
+        if selection.order.is_some() {
+            return Ok(None);
+        }
+        let payment = txn.bound_mana_payment(a, selection)?;
+        return Ok(Some(payment.decision(txn, payment.orders(txn))));
+    }
+    let decision = match a.stage {
+        ManaStage::Order => unreachable!(),
+        ManaStage::Hybrid => Ok(txn.hybrid_pick(a.player, &a.ability.hybrid_mana)),
+        ManaStage::TapObject => Ok(txn.pick_objects(
+            a.player,
+            match a
+                .ability
+                .costs
+                .chosen()
+                .ok_or("missing chosen mana term")?
+                .action
+            {
+                ChosenCostAction::Sacrifice => Reason::SacrificeCost,
+                action => Reason::ChosenObjectCost { action },
+            },
+            txn.mana_cost_objects(a.player, a.source, &a.ability)?,
+            1,
+        )),
+        ManaStage::Payment | ManaStage::Spend => txn.payment_decision(
+            a.player,
+            a.payment_cost().ok_or("missing mana ability cost")?,
+            Some(a.source),
+            a.stage == ManaStage::Payment,
+            txn.activation_mana_use(a.source, None)?,
+        ),
+        ManaStage::Color => {
+            let candidates = match txn.active_mana_production(a.player, &a.ability.production)? {
+                ManaProduction::Bundles { options } => options
+                    .iter()
+                    .cloned()
+                    .map(|symbols| Candidate::ManaBundle { symbols })
+                    .collect(),
+                production => txn
+                    .mana_colors(a.player, production, Some(a.source))?
+                    .into_iter()
+                    .map(|color| Candidate::Color { color })
+                    .collect(),
+            };
+            Ok(txn.pick(
+                a.player,
+                Reason::ManaColor {
+                    source: Some(a.source),
+                },
+                candidates,
+                1,
+                1,
+            ))
+        }
+    }?;
+    Ok(Some(decision))
+}
+
+fn permanent_mana_step(txn: &mut RulesTxn, mut a: ManaActivation) -> Result<(), String> {
+    if a.stage == ManaStage::Order {
+        let mut selection = a.order.take().ok_or("missing mana cost order")?;
+        if let Some(order) = selection.order.take() {
+            return txn.settle_mana_ability(a, selection, &order);
+        }
+        let input = txn
+            .rules_mut()
+            .pending
+            .take()
+            .ok_or("missing mana cost order answer")?;
+        let Candidate::CostTerm { order } = input.one()? else {
+            return Err("expected mana cost order".into());
+        };
+        let payment = txn.bound_mana_payment(&a, &selection)?;
+        validate_order_representative(&payment.orders(txn), Some(order))?;
+        selection.order = Some(order.clone());
+        a.order = Some(selection);
+        txn.rules_mut().frame = Frame::ManaAbility {
+            activation: Box::new(a),
+        };
+        return Ok(());
+    }
+    let input = txn
+        .rules_mut()
+        .pending
+        .take()
+        .ok_or("missing mana ability input")?;
+    match &input.answer {
+        Answer::Pick { .. } if a.stage == ManaStage::Hybrid => {
+            if input.player != a.player {
+                return Err("hybrid announcement player invariant".into());
+            }
+            a.hybrid = input.hybrid_colors()?;
+            a.stage = ManaStage::Payment;
+            if !a.hybrid_bound() {
+                return Err(
+                    "hybrid announcement requires one allowed color per printed symbol".into(),
+                );
+            }
+            txn.rules_mut().frame = Frame::ManaAbility {
+                activation: Box::new(a),
+            };
+        }
+        Answer::Pay {
+            pay: PayAnswer::Activate { source },
+        } if a.stage == ManaStage::Payment => {
+            let object = input.mana_source(*source)?;
+            txn.begin_payment_mana(
+                &input,
+                object,
+                Frame::ManaAbility {
+                    activation: Box::new(a),
+                },
+            )?;
+        }
+        Answer::Pay {
+            pay: PayAnswer::Finish {
+                undo_on_failure: undo_mana,
+            },
+        } if a.stage == ManaStage::Payment => {
+            let cost = a.payment_cost().ok_or("missing nested mana cost")?;
+            // CR 601.2g-h: a nested activation may have changed the other
+            // costs (a life payment, the source's tap), so every cost is
+            // rechecked before the spend decision; otherwise the outer
+            // activation is cancelled and its legal nested ones remain.
+            if txn.can_pay_for(a.player, &cost, txn.activation_mana_use(a.source, None)?)?
+                && txn
+                    .validate_permanent_mana_costs(a.player, a.source, a.slot())
+                    .is_ok()
+            {
+                a.stage = ManaStage::Spend;
+                txn.rules_mut().frame = Frame::ManaAbility {
+                    activation: Box::new(a),
+                };
+            } else {
+                if *undo_mana && txn.undo_mana_receipts(a.player, &a.receipts)? {
+                    a.receipts.clear();
+                }
+                txn.resume_mana(txn.saved_frame(a.resume)?.clone(), a.receipts)?;
+            }
+        }
+        Answer::Pay { pay } if a.stage == ManaStage::Spend => {
+            let (unrestricted, restricted) = pay.spending().ok_or("expected mana allocation")?;
+            txn.pay_mana_ability(a, unrestricted.clone(), restricted.to_vec(), None)?;
+        }
+        Answer::Pick { .. } if a.stage == ManaStage::TapObject => {
+            let Candidate::Object { object } = *input.one()? else {
+                return Err("invalid mana tap choice".into());
+            };
+            txn.pay_mana_ability(a, BTreeMap::new(), vec![], Some(object))?;
+        }
+        Answer::Pick { .. } if a.stage == ManaStage::Color => match input.one()? {
+            Candidate::Color { color } => txn.resolve_mana_ability(a, Some(*color))?,
+            Candidate::ManaBundle { symbols } => {
+                let production = ManaProduction::Fixed {
+                    symbols: symbols.clone(),
+                };
+                let units = txn.mana_production_units(a.player, &production, None, |_| {
+                    Err("mana bundle cannot read a count".into())
+                })?;
+                txn.produce_mana_units(a, units)?;
+            }
+            _ => return Err("invalid mana production choice".into()),
+        },
+        _ => return Err("nested mana frame/input invariant".into()),
+    }
+    Ok(())
+}
+
+fn pay_mana_ability(
+    txn: &mut RulesTxn,
+    mut a: ManaActivation,
+    spending: BTreeMap<Color, Quantity>,
+    restricted: Vec<RestrictedMana>,
+    selected: Option<ObjectId>,
+) -> Result<(), String> {
+    let selection = ManaOrder {
+        spending,
+        restricted,
+        selected,
+        order: None,
+    };
+    let payment = txn.bound_mana_payment(&a, &selection)?;
+    let orders = payment.orders(txn);
+    match orders.as_slice() {
+        [order] => txn.settle_mana_ability(a, selection, order),
+        [] => txn.resume_mana(txn.saved_frame(a.resume)?.clone(), a.receipts),
+        _ => {
+            a.stage = ManaStage::Order;
+            a.order = Some(selection);
+            txn.rules_mut().frame = Frame::ManaAbility {
+                activation: Box::new(a),
+            };
+            Ok(())
+        }
+    }
+}
+
+fn bound_mana_payment(
+    txn: &RulesTxn,
+    a: &ManaActivation,
+    selection: &ManaOrder,
+) -> Result<BoundPayment, String> {
+    txn.validate_permanent_mana_costs(a.player, a.source, a.slot())?;
+    match (a.ability.costs.chosen(), selection.selected) {
+        (None, None) => {}
+        (Some(cost), Some(object)) => {
+            if !txn
+                .mana_cost_objects(a.player, a.source, &a.ability)?
+                .contains(&object)
+            {
+                return Err("unpayable chosen mana cost".into());
+            }
+            if !txn.chosen_cost_payable(a.player, a.source, cost, &[object])? {
+                return Err("unpayable chosen mana cost".into());
+            }
+        }
+        _ => return Err("missing exact subject of chosen mana cost".into()),
+    }
+    let mut mana = None;
+    if let Some(cost) = a.payment_cost() {
+        txn.validate_spending(
+            a.player,
+            &cost,
+            txn.activation_mana_use(a.source, None)?,
+            &selection.spending,
+            &selection.restricted,
+        )?;
+        mana = Some(ProposedEvent::PayManaSelected {
+            player: a.player,
+            cost,
+            spending: selection.spending.clone(),
+            restricted: selection.restricted.clone(),
+        });
+    } else if !selection.spending.is_empty() || !selection.restricted.is_empty() {
+        return Err("unexpected mana allocation".into());
+    }
+    Ok(BoundPayment::new(
+        &a.ability.costs.0,
+        a.source,
+        a.player,
+        a.cause(),
+        mana.into_iter().collect(),
+        Quantity::zero(),
+        selection.selected.as_slice(),
+    ))
+}
+
+fn settle_mana_ability(
+    rules_txn: &mut RulesTxn,
+    mut a: ManaActivation,
+    selection: ManaOrder,
+    order: &[u8],
+) -> Result<(), String> {
+    let payment = rules_txn.bound_mana_payment(&a, &selection)?;
+    // No costs are paid until the nested payment succeeds (601.2g-h).
+    let tapped_other = selection.selected.filter(|_| {
+        a.ability
+            .costs
+            .chosen()
+            .is_some_and(|cost| cost.action == ChosenCostAction::Tap)
+    });
+    let mut receipt = ManaActivationReceipt {
+        player: a.player,
+        source: rules_txn.object_before(a.source)?,
+        ability_use: a
+            .ability
+            .restriction
+            .and(a.printed_index())
+            .map(|index| rules_txn.mana_use_key(a.source, index)),
+        previously_used: a
+            .printed_index()
+            .is_some_and(|index| rules_txn.mana_ability_index_used(a.source, index)),
+        condition: a
+            .ability
+            .condition
+            .as_ref()
+            .map(|c| {
+                rules_txn
+                    .activation_condition_check(a.player, a.source, c)
+                    .map(|check| ManaConditionEvidence {
+                        index: a.printed_index().unwrap_or_default(),
+                        check,
+                    })
+            })
+            .transpose()?,
+        credits: vec![],
+        pending_triggers: vec![],
+        child_uses: BTreeSet::new(),
+        own_tap: None,
+        own_tap_facts: None,
+        spent: selection.spending,
+        spent_restricted: selection.restricted,
+        sacrificed: a
+            .ability
+            .costs
+            .has_source_object_cost(ChosenCostAction::Sacrifice),
+        tapped_other,
+        tapped_other_before: tapped_other
+            .filter(|other| *other != a.source)
+            .map(|other| rules_txn.object_before(other).map(Box::new))
+            .transpose()?,
+        ability: a.slot.identity(),
+        cost_events: vec![],
+        kept: !a.reversible(),
+        ledger: LedgerDelta::default(),
+    };
+    let history = rules_txn.state.rules.history.clone();
+    let (_, journal) = rules_txn.with_actual_journal(|txn| payment.settle(txn, order))?;
+    // CR 733.1: `kept` is the rules flag set above from the ability
+    // alone, never inferred from what its costs wrote. A reversible
+    // activation keeps the ledger change its costs published, and a
+    // reversal applies its exact inverse; a reversible cost that changed
+    // any turn fact outside that delta has no exact inverse and is refused.
+    let mut expected = history;
+    journal.ledger.apply(&mut expected);
+    if !receipt.kept && expected != rules_txn.state.rules.history {
+        return Err("reversible mana cost changed an unrecorded turn fact".into());
+    }
+    receipt.ledger = journal.ledger;
+    if a.ability.taps_source() {
+        let (event, mut facts) = journal
+            .actuals
+            .iter()
+            .find_map(|actual| match actual.facet(FacetKind::TapStatus) {
+                Some(Facet::TapStatus {
+                    object,
+                    tapped: true,
+                    before,
+                }) if *object == a.source && !before.tapped => {
+                    Some((actual.id.clone(), before.clone()))
+                }
+                _ => None,
+            })
+            .ok_or("mana source cost did not tap")?;
+        facts.tapped = true;
+        receipt.own_tap = Some(event);
+        receipt.own_tap_facts = Some(facts);
+    }
+    receipt.cost_events = journal.events;
+    receipt.cost_events.sort();
+    receipt.cost_events.dedup();
+    if let Some(k) = receipt.ability_use {
+        rules_txn.rules_mut().mana_ability_uses.insert(k);
+    }
+    a.paid = Some(Box::new(receipt));
+    match rules_txn.active_mana_production(a.player, &a.ability.production)? {
+        ManaProduction::Fixed { .. } | ManaProduction::Repeated { .. } => {
+            rules_txn.resolve_mana_ability(a, None)
+        }
+        // CR 106.7: no type of mana is defined, so the ability adds none.
+        _ if rules_txn
+            .mana_colors(a.player, &a.ability.production, Some(a.source))?
+            .is_empty() =>
+        {
+            rules_txn.resolve_mana_ability(a, None)
+        }
+        _ => {
+            a.stage = ManaStage::Color;
+            rules_txn.rules_mut().frame = Frame::ManaAbility {
+                activation: Box::new(a),
+            };
+            Ok(())
+        }
+    }
+}

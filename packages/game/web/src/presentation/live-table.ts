@@ -16,22 +16,36 @@ export function liveTable(read: SeatResume, metadata: PresentationArtifact | nul
   const stack = view.stack.map((entry, index): CardView => {
     const object = view.objects.find(object => object.handle === entry.spell);
     const source = entry.ability ?? entry.triggered;
-    const printed = source && metadata?.cards.find(card => card.oracle_id === source.oracle_id);
+    const oracleId = source?.oracle_id;
+    const printed = oracleId ? metadata?.cards.find(card => card.oracle_id === oracleId) : undefined;
     const face = printed?.faces.length === 1 ? printed.faces[0] : undefined;
+    const ability = entry.triggered?.ability;
+    const ruleLabel = ability?.origin === 'rule' ? ability.label : null;
+    // The earlier qualified client schema supplied only distinct-mode masks.
+    const mask = entry.mode_mask;
+    const modes = 'chosen_modes' in entry && Array.isArray(entry.chosen_modes)
+      ? entry.chosen_modes
+      : mask == null ? undefined : [...Array(8).keys()].filter(bit => mask & (1 << bit));
+    const card = object ? display(object) : {
+      name: face?.name ?? ruleLabel, printedType: face?.type_line ?? null, printedMana: face?.mana_cost ?? null,
+      oracleText: face?.oracle_text ?? null,
+      sourceIdentity: source?.source && source.oracle_id
+        ? `Oracle ${source.oracle_id} · Source handle ${source.source.current ?? source.source.announced}`
+        : ruleLabel ? 'Game rule' : 'Source identity not supplied',
+      currentFacts: [],
+    };
     return {
-      ...(object ? display(object) : {
-        name: face?.name ?? null, printedType: face?.type_line ?? null, printedMana: face?.mana_cost ?? null,
-        oracleText: face?.oracle_text ?? null,
-        sourceIdentity: source ? `Oracle ${source.oracle_id} · Source handle ${source.source.current ?? source.source.announced}` : 'Source identity not supplied',
-        currentFacts: [],
-      }),
+      ...card,
       inspectionId: entry.handle ?? source?.handle ?? `stack:${read.next}:${index}`, zoneLabel: 'Stack',
       currentFacts: [
         { label: 'Controller', value: `Seat ${entry.controller + 1}` },
         { label: 'Cast complete', value: entry.cast_complete ? 'Yes' : 'No' },
         ...(entry.mana_value !== undefined && entry.mana_value !== null ? [{ label: 'Mana value', value: entry.mana_value }] : []),
         ...(entry.x !== undefined && entry.x !== null ? [{ label: 'X', value: entry.x }] : []),
+        ...(modes ? [{ label: 'Chosen modes', value: chosenModes(modes) }] : []),
+        ...(entry.flashback ? [{ label: 'Flashback', value: 'Cast for its flashback cost' }] : []),
         ...entry.targets.map(target => ({ label: 'Supplied target', value: `Announced ${target.announced} · Current ${target.current ?? 'unavailable'}` })),
+        ...card.currentFacts.filter(fact => fact.label !== 'Controller'),
       ],
     };
   });
@@ -41,7 +55,7 @@ export function liveTable(read: SeatResume, metadata: PresentationArtifact | nul
     title: 'Commander table', live: true,
     sourceLabel: `Live permitted view · seat ${view.viewer + 1} · committed cursor ${read.next} · observation v${read.state.observation.observation_version}`,
     seats: view.players.map(player => ({
-      label: `Seat ${player.player + 1}`, isViewer: player.player === view.viewer,
+      label: `Seat ${player.player + 1}${player.monarch ? ' · Monarch' : ''}`, isViewer: player.player === view.viewer,
       life: player.life, handCount: String(player.hand_count), libraryCount: String(player.library_count),
       battlefield: view.objects.filter(object => object.zone.zone === 'battlefield' && object.controller === player.player).map(display),
       commandZone: view.objects.filter(object => object.zone.zone === 'command' && object.owner === player.player).map(display),
@@ -53,4 +67,8 @@ export function liveTable(read: SeatResume, metadata: PresentationArtifact | nul
     turn: String(view.turn.number), phase: view.setup ? 'Opening hands' : view.turn.step.replaceAll('_', ' '),
     priority: view.priority === null ? 'None' : `Seat ${view.priority + 1}`, decision: inspectDecision(decision),
   };
+}
+
+function chosenModes(indices: readonly number[]): string {
+  return indices.length ? indices.map(index => `Mode ${index + 1}`).join(' · ') : 'None';
 }

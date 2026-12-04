@@ -44,7 +44,7 @@ describe("coordinated continuous static clauses", () => {
       static: "cant", what: { ref: "each", filter: { types: ["artifact", "creature"] } }, action: "block",
     } });
     assert.deepEqual(one("A creature with flying attacks each combat if able."), { kind: "static", effect: {
-      static: "must-attack", what: flying,
+      static: "combat-rule", what: flying, rule: { rule: "attack-requirement", frequency: "each-combat" },
     } });
     assert.deepEqual(one("Target creature gains haste until end of turn."), { kind: "spell", effects: [{ steps: [{
       effect: "gain-abilities", what: { ref: "target", filter: { types: ["creature"] }, count: fixed(1) },

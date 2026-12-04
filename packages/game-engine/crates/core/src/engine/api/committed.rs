@@ -1,0 +1,224 @@
+//! Native facts returned by the atomic rules commit. The proposal identifies
+//! the operation. Its settlement records movements and their causes, new
+//! objects, library order, balance changes, replacement proofs, declarations,
+//! and procedure facts. History and triggers use the published members. The
+//! native trace and bounded instruction results retain the settlement for
+//! verification. Player observations project only permitted information.
+
+use super::super::*;
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct EventFacts {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub movement: Option<MoveOutcome>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub movements: Vec<MoveOutcome>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub action: Option<ZoneAction>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub creation: Option<TokenCreation>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub player: Option<PlayerId>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub object: Option<ObjectId>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub objects: Vec<ObjectId>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub phased: Vec<(ObjectId, PhaseReturn)>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub library: Option<LibraryChange>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub attachment: Option<AttachmentChange>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub prevented: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub replacement: Option<EffectId>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub defender: Option<AttackDefender>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tapped: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub setup: Option<SetupOutcome>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub effect: Option<Box<ResolvedEffect>>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub expired_effects: Vec<EffectId>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub cleared_damage: Vec<(ObjectId, Quantity)>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub damage: Option<DamageSettlement>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub life: Option<LifeChange>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stack: Option<StackChange>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mana: Option<ManaChange>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub loss: Option<PlayerLossReason>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub creature_loss: Option<CreatureLossReason>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub attacks: Vec<(ObjectId, PlayerId, Option<ObjectId>)>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub blocks: Vec<(ObjectId, ObjectId)>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub land_plays: Option<LandPlayChange>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub turn: Option<TurnChange>,
+}
+
+impl EventFacts {
+    pub(in crate::engine) fn moved(movement: MoveOutcome) -> Self {
+        Self {
+            movement: Some(movement),
+            ..Default::default()
+        }
+    }
+
+    pub fn moves(&self) -> impl Iterator<Item = &MoveOutcome> {
+        self.movement.iter().chain(&self.movements)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TokenCreation {
+    pub objects: Vec<ObjectId>,
+    pub controller: PlayerId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub original: Option<ObjectId>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attacking: Vec<Option<AttackDefender>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub predefined: Option<mtg_contracts::PredefinedToken>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token: Option<Box<mtg_contracts::CreatureToken>>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct LibraryChange {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub prefix: Option<LibraryPrefixChange>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub top: Vec<ObjectId>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub bottom: Vec<ObjectId>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub previous_top: Option<CardId>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shuffles: Option<u64>,
+}
+
+/// Proof for a completed private look-and-order instruction.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "placement", rename_all = "snake_case", deny_unknown_fields)]
+pub enum LibraryPrefixChange {
+    Top {
+        looked: Vec<ObjectId>,
+        top: Vec<ObjectId>,
+    },
+    Bottom {
+        looked: Vec<ObjectId>,
+        bottom: Vec<ObjectId>,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AttachmentChange {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previous: Option<AttachmentHost>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<AttachmentHost>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timestamp: Option<u64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DamageSettlement {
+    pub transaction: DamageTransactionId,
+    pub hits: Vec<ActualDamage>,
+    pub results: Vec<DamageResult>,
+    pub commander_damage: Vec<CommanderDamageResult>,
+    pub cancelled: Vec<DamageId>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub life_gains: Vec<LifelinkGain>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StackChange {
+    pub target: StackId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<ObjectId>,
+    pub spell: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ManaChange {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub production: Option<ManaProductionFacts>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cost: Option<ManaCost>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub spending: BTreeMap<Color, Quantity>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub restricted: Vec<RestrictedMana>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub previous: BTreeMap<Color, Quantity>,
+}
+
+/// CR 106.1, 106.3: one type and spending rule within one mana production.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ManaBucket {
+    pub color: Color,
+    pub amount: Quantity,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub restriction: Option<ManaUnitRule>,
+}
+
+/// CR 106.12a: the activated ability and its own paid tap, when it had one.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ManaActivationEvidence {
+    pub ability: ManaAbilityIdentity<ObjectId>,
+    pub source: ObjectId,
+    pub activator: PlayerId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tap: Option<EventId>,
+}
+
+/// CR 106.3, 106.12: a single committed production, even with several types.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ManaProductionFacts {
+    pub source: ObjectId,
+    pub buckets: Vec<ManaBucket>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub activation: Option<ManaActivationEvidence>,
+    /// The permanent’s frozen appearance when its own tap cost committed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub producer_at_tap: Option<Box<ObjectBefore>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LandPlayChange {
+    pub previous: u32,
+    pub current: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TurnChange {
+    pub phased_in: Vec<ObjectId>,
+    pub previous: TurnState,
+    pub current: TurnState,
+    pub previous_owner: PlayerId,
+    pub owner: PlayerId,
+}

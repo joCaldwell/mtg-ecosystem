@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { parseOracleText } from "../src/parser/index.ts";
-import { analyzeCardBindings } from "../src/semantic/bindings.ts";
 
 // Oracle text: Bold Biochemist, Unliving Legionnaire, Hulk, Gamma Goliath.
 // Power-up governs each individual activated ability, not a counter payment
@@ -44,16 +43,10 @@ describe("Power-up activated keyword", () => {
       assert.equal(parseOracleText(text).ok, false, text);
     assert.deepEqual(parse("Exhaust — {5}{U}: Draw a card."), [{ kind: "activated", keyword: "exhaust", costs: [{ cost: "mana", symbols: ["5", "U"] }], effects: [{ steps: [{ effect: "draw", who: { player: "you" }, amount: n(1) }] }] }]);
   });
-  it("retains separate activation histories for two abilities and diagnoses unbound intrinsic rules", () => {
+  it("parses two separate Power-up abilities", () => {
     const text = "Power-up — {5}{U}: Draw a card.\nPower-up — {5}{U}: Draw a card.";
     const result = parseOracleText(text, "Two Power-ups", { typeLine: "Creature", includeSourceProvenance: true });
     assert.ok(result.ok);
     assert.equal(result.abilities.length, 2);
-    const analysis = analyzeCardBindings({ identity: "two-power-ups", source: { name: "Two Power-ups", layout: "normal", type_line: "Creature", mana_cost: "{2}{U}" }, faces: [{ sourceFaceIndex: 0, result }] });
-    assert.equal(analysis.fullyBound, false);
-    assert.equal(analysis.diagnostics.filter(d => d.code === "unsupported-scope" && d.path.endsWith("/keyword")).length, 2);
-    const abilities = analysis.nodes.filter(n => n.node === "ability");
-    assert.equal(abilities.length, 2);
-    assert.notEqual(abilities[0].id, abilities[1].id);
   });
 });

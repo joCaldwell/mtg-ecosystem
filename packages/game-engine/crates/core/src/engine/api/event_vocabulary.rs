@@ -1,0 +1,453 @@
+//! The vocabulary of committed rule events, their outcomes and the
+//! instruction outcomes a resolving invocation records.
+use crate::engine::*;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum TokenCreationSpec {
+    Recipe {
+        token: Box<mtg_contracts::kir::TokenSpec>,
+    },
+    /// CR 707.2: read the chosen token's copiable values.
+    Copy { original: ObjectId },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "proposal", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ProposedEvent {
+    ChangeFace {
+        object: ObjectId,
+        change: mtg_contracts::kir::FaceChange,
+    },
+
+    Mill {
+        player: PlayerId,
+        count: Quantity,
+        cards: Vec<ObjectId>,
+    },
+    /// CR 401.2, 701.20e: a private look followed by ordering the prefix.
+    ReorderLibraryTop {
+        player: PlayerId,
+        looked: Vec<ObjectId>,
+        top: Vec<ObjectId>,
+    },
+    /// CR 401.2, 401.4: move the remaining privately inspected prefix to
+    /// the bottom, still in the library, in the selected or a random order.
+    PutLibraryPrefixOnBottom {
+        player: PlayerId,
+        looked: Vec<ObjectId>,
+        bottom: Vec<ObjectId>,
+        random: bool,
+    },
+    /// Settle both parts of an inspected library prefix in one occurrence.
+    PartitionLibraryTop {
+        player: PlayerId,
+        looked: Vec<ObjectId>,
+        top: Vec<ObjectId>,
+        selected: Vec<ObjectId>,
+        destination: mtg_contracts::kir::LibraryPartitionDestination,
+    },
+    /// CR 701.24a: a whole resolving shuffle of one library.
+    ShuffleLibrary {
+        player: PlayerId,
+    },
+    /// CR 701.24b: shuffle every card except the found singleton, then
+    /// put it on top. An unsuccessful search still shuffles.
+    ShuffleLibraryToTop {
+        player: PlayerId,
+        found: Option<ObjectId>,
+    },
+    /// CR 701.23e: the found cards, now in their owner's hand, were revealed.
+    RevealFound {
+        player: PlayerId,
+        objects: Vec<ObjectId>,
+    },
+
+    Attach {
+        object: ObjectId,
+        target: Option<ObjectId>,
+    },
+    ReverseManaActivation {
+        receipt: Box<ManaActivationReceipt>,
+    },
+    DestroyPermanent {
+        object: ObjectId,
+    },
+
+    /// CR 111.1–3: one simultaneous creation under the creating player's control.
+    CreateTokens {
+        controller: PlayerId,
+        source: ObjectId,
+        count: u32,
+        spec: TokenCreationSpec,
+        /// CR 614.1c: the tokens enter tapped.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        tapped: bool,
+    },
+    GivePlayerCounters {
+        player: PlayerId,
+        poison: Quantity,
+        energy: Quantity,
+    },
+    /// CR 122.1, 701.34a: one atomic placement of one or more kinds on a
+    /// permanent, in strictly increasing kind order.
+    PutCounters {
+        object: ObjectId,
+        counters: Vec<CounterAmount>,
+    },
+    /// Remove one or more kinds in strictly increasing kind order.
+    RemoveCounters {
+        object: ObjectId,
+        counters: Vec<CounterAmount>,
+    },
+    PayCounterCost {
+        object: ObjectId,
+        cost: CounterCost,
+    },
+    CeaseSpellCopy {
+        object: ObjectId,
+    },
+    CeaseToken {
+        object: ObjectId,
+    },
+    Setup {
+        action: SetupAction,
+    },
+
+    CreateEffect {
+        effect: Box<ResolvedEffect>,
+    },
+    Damage {
+        group: Box<DamageGroup>,
+    },
+    CleanupEffects,
+    GainLife {
+        player: PlayerId,
+        amount: Quantity,
+    },
+    LoseLife {
+        player: PlayerId,
+        amount: Quantity,
+    },
+    CounterStackObject {
+        target: StackId,
+        countering: StackId,
+        domain: TargetDomain,
+    },
+    Sacrifice {
+        object: ObjectId,
+        player: PlayerId,
+    },
+    DiscardCard {
+        object: ObjectId,
+        player: PlayerId,
+    },
+    PayManaSelected {
+        player: PlayerId,
+        cost: ManaCost,
+        spending: BTreeMap<Color, Quantity>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        restricted: Vec<RestrictedMana>,
+    },
+    PutOnTopOwnerLibrary {
+        object: ObjectId,
+    },
+
+    Lose {
+        player: PlayerId,
+        reason: PlayerLossReason,
+    },
+    DeclareAttackers {
+        attacks: Vec<(ObjectId, PlayerId, Option<ObjectId>)>,
+    },
+    DeclareBlockers {
+        player: PlayerId,
+        blocks: Vec<(ObjectId, ObjectId)>,
+    },
+    /// CR 121.2a: settle the count before any of these draws are attempted.
+    DrawInstruction {
+        player: PlayerId,
+        amount: Quantity,
+    },
+    /// CR 121.2, 121.4, 903.9b: attempt exactly one card draw.
+    DrawAttempt {
+        player: PlayerId,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        to_command: bool,
+    },
+    /// Clear damage facts on the specified incarnations. A state-based check
+    /// expires the since-check fact while leaving numeric damage marked.
+    ClearDamage {
+        objects: Vec<ObjectId>,
+        marked: bool,
+    },
+    StateBasedGraveyard {
+        object: ObjectId,
+        reason: CreatureLossReason,
+    },
+    Untap {
+        object: ObjectId,
+    },
+    ClearMana {
+        player: PlayerId,
+    },
+    LandPlayed {
+        player: PlayerId,
+    },
+    TurnTransition {
+        next: TurnState,
+        owner: PlayerId,
+    },
+    Tap {
+        object: ObjectId,
+    },
+    AddMana {
+        player: PlayerId,
+        source: ObjectId,
+        buckets: Vec<ManaBucket>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        activation: Option<ManaActivationEvidence>,
+    },
+    Move {
+        object: ObjectId,
+        destination: Zone,
+    },
+    LeaveGame {
+        object: ObjectId,
+        departing_owner: PlayerId,
+    },
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ZoneRedirect {
+    pub proposed_destination: Zone,
+    pub destination: Zone,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effect: Option<EffectId>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MoveOutcome {
+    pub previous: ObjectId,
+    pub successor: ObjectId,
+    pub from: Zone,
+    pub destination: Zone,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub redirect: Option<ZoneRedirect>,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PlayerDrawAttempts {
+    pub player: PlayerId,
+    pub attempted: Quantity,
+    pub failed: Quantity,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "outcome", rename_all = "snake_case", deny_unknown_fields)]
+pub enum InstructionOutcome {
+    Kernel {
+        outcomes: Vec<InstructionOutcome>,
+    },
+
+    CounterPlacements {
+        events: Vec<EventId>,
+    },
+    CounterPrevented {
+        target: StackId,
+    },
+    SetMoved {
+        movements: Vec<MoveOutcome>,
+    },
+    Effect {
+        actual: Option<EventFacts>,
+    },
+    Damage {
+        actual: Option<EventFacts>,
+    },
+    Life {
+        actual: Option<EventFacts>,
+    },
+    StackTargetIllegal {
+        target: StackId,
+    },
+    StackObjectNoLongerPresent {
+        target: StackId,
+    },
+    Countered {
+        target: StackId,
+        movement: Option<MoveOutcome>,
+    },
+    PlayerActionSkipped {
+        player: PlayerId,
+    },
+    Sacrificed {
+        player: PlayerId,
+        movement: Option<MoveOutcome>,
+    },
+    Drawn {
+        player: PlayerId,
+        movement: Option<MoveOutcome>,
+        failed: bool,
+    },
+    EachPlayerDrawAttempts {
+        players: Vec<PlayerDrawAttempts>,
+    },
+    DrawAttempts {
+        player: PlayerId,
+        attempted: Quantity,
+        failed: Quantity,
+    },
+    Discarded {
+        player: PlayerId,
+        movements: Vec<MoveOutcome>,
+    },
+    Moved {
+        movement: MoveOutcome,
+    },
+    IllegalTarget {
+        target: ObjectId,
+    },
+    ObjectNoLongerPresent {
+        target: ObjectId,
+    },
+}
+
+impl InstructionOutcome {
+    pub(in crate::engine) fn moves(&self) -> impl Iterator<Item = &MoveOutcome> {
+        let (single, multiple) = match self {
+            Self::Moved { movement } => (Some(movement), &[][..]),
+            Self::SetMoved { movements, .. } => (None, movements.as_slice()),
+            Self::Effect {
+                actual: Some(facts),
+            } => (facts.movement.as_ref(), facts.movements.as_slice()),
+            _ => (None, &[][..]),
+        };
+        single.into_iter().chain(multiple)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "event", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Event {
+    DesignationChanged {
+        designation: mtg_contracts::kir::PlayerDesignation,
+        previous: Option<PlayerId>,
+        next: Option<PlayerId>,
+    },
+    XAnnounced {
+        stack_id: StackId,
+        player: PlayerId,
+        value: Quantity,
+    },
+    TriggerConditionChecked {
+        source: ObjectId,
+        controller: PlayerId,
+        ability: EffectiveTriggerAbility,
+        stage: InterveningStage,
+        check: ConditionEvidence,
+    },
+    TriggeredAbilityNotPlaced {
+        trigger_id: TriggerId,
+        stack_id: StackId,
+        reason: TriggerPlacementFailure,
+    },
+    TriggerCollected {
+        trigger_id: TriggerId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        source: Option<ObjectId>,
+        player: PlayerId,
+        ability: EffectiveTriggerAbility,
+        occurrence: TriggerOccurrenceId,
+        witness: TriggerEventWitness,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        source_facts: Option<Box<ObjectBefore>>,
+    },
+    TriggersOrdered {
+        player: PlayerId,
+        order: Vec<TriggerId>,
+    },
+    TriggerPlaced {
+        trigger_id: TriggerId,
+        stack_id: StackId,
+        player: PlayerId,
+    },
+    TriggeredAbilityCompleted {
+        stack_id: StackId,
+        resolved: bool,
+    },
+    AbilityActivated {
+        stack_id: StackId,
+        source: ObjectId,
+        player: PlayerId,
+        ability: ability_layers::ActivatedKey,
+    },
+    AbilityCompleted {
+        stack_id: StackId,
+    },
+    GameDrawn,
+    PlayerDeparted {
+        player: PlayerId,
+    },
+    ControlChanged {
+        object: ObjectId,
+        previous: PlayerId,
+        controller: PlayerId,
+    },
+    StackRemovedForDeparture {
+        stack_id: StackId,
+        player: PlayerId,
+    },
+    GameWon {
+        winner: PlayerId,
+    },
+    SpellProposed {
+        card: CardId,
+        stack_id: StackId,
+    },
+    SpellCast {
+        stack_id: StackId,
+    },
+    PriorityPassed {
+        player: PlayerId,
+    },
+    SpellCompleted {
+        stack_id: StackId,
+        resolved: bool,
+    },
+    CastReversed {
+        stack_id: StackId,
+        reason: String,
+    },
+}
+
+/// The exact counter term of an authenticated activation payment.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "term", rename_all = "snake_case", deny_unknown_fields)]
+pub enum CounterCost {
+    Remove {
+        counters: CounterAmount,
+    },
+    /// CR 606.3–4: the signed term includes the use stamp even at zero.
+    Loyalty {
+        change: Quantity,
+    },
+}
+
+/// CR 122.1: `amount` counters of one kind.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CounterAmount {
+    pub counter: mtg_contracts::kir::CounterKind,
+    pub amount: Quantity,
+}
+
+/// CR 702.116a: an opponent, or a chosen planeswalker they control.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AttackDefender {
+    pub player: PlayerId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub planeswalker: Option<ObjectId>,
+}

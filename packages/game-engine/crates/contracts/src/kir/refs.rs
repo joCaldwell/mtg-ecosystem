@@ -1,0 +1,316 @@
+//! References: the objects, players and numbers an invocation can see, and
+//! the player expressions built from them (CR 109.5, 608.2b-c).
+use super::*;
+
+// ---------------------------------------------------------------------------
+// References
+// ---------------------------------------------------------------------------
+
+/// Whose "you" a controller reference means (CR 109.5). The role is fixed by
+/// where the text is printed, so a reference states it instead of leaving the
+/// reader to infer it from the surrounding ability.
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum ControllerRole {
+    /// CR 112.2: the player who cast the resolving spell.
+    SpellController,
+    /// CR 113.8: the controller of the resolving activated or triggered ability.
+    AbilityController,
+    /// CR 113.6: the controller of the object a static ability is printed on.
+    StaticController,
+    /// CR 614.12: the player under whose control a permanent would enter.
+    EnteringController,
+    /// CR 601.2: the player who would cast the card a permission applies to.
+    ProspectiveCaster,
+    /// CR 116: the player taking a special action.
+    SpecialActionPlayer,
+    /// CR 108.3: the owner of the card.
+    CardOwner,
+    /// The player who holds an ability outside the battlefield and stack.
+    AbilityHolder,
+}
+
+/// The object an event reference names (CR 603.2, 603.10).
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum EventObjectRole {
+    Entered,
+    Died,
+    DealtDamage,
+    Damaged,
+    CastSpell,
+    /// CR 106.12: the permanent whose own mana activation tapped it.
+    ManaProducer,
+    Attacked,
+    /// CR 509.3b, 509.3d: the other creature of a declared blocking pair.
+    CombatCounterpart,
+    Sacrificed,
+    LeftBattlefield,
+    /// CR 400.7d: the event object's exact successor in the public zone it reached.
+    ZoneChangeSuccessor,
+}
+
+impl EventObjectRole {
+    pub const ALL: [Self; 11] = [
+        Self::Entered,
+        Self::Died,
+        Self::DealtDamage,
+        Self::Damaged,
+        Self::CastSpell,
+        Self::ManaProducer,
+        Self::Attacked,
+        Self::CombatCounterpart,
+        Self::Sacrificed,
+        Self::LeftBattlefield,
+        Self::ZoneChangeSuccessor,
+    ];
+}
+
+/// The player an event reference names.
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum EventPlayerRole {
+    /// CR 601.2: the player who cast the triggering spell.
+    Caster,
+    /// CR 602.2, 605.1: the player who activated the triggering ability.
+    ActivatingPlayer,
+    DamagedPlayer,
+    /// CR 121.1: the player who drew one card.
+    DrawingPlayer,
+    /// CR 509.3g: the player the unblocked creature is attacking.
+    DefendingPlayer,
+    /// CR 508.1: the player who declared the triggering attack.
+    AttackingPlayer,
+    /// CR 508.1: the declaring player, if an opponent of the ability's controller.
+    AttackingOpponent,
+    ControllerOfEventObject,
+    /// CR 102.1, 500: the player whose beginning step triggered the ability.
+    ActivePlayer,
+}
+
+impl EventPlayerRole {
+    pub const ALL: [Self; 9] = [
+        Self::Caster,
+        Self::ActivatingPlayer,
+        Self::DamagedPlayer,
+        Self::DrawingPlayer,
+        Self::DefendingPlayer,
+        Self::AttackingPlayer,
+        Self::AttackingOpponent,
+        Self::ControllerOfEventObject,
+        Self::ActivePlayer,
+    ];
+}
+
+/// CR 603.2, 608.2c: the scalar quantity of the matched occurrence.
+/// Ref::EventAmount names this role without a field in the public KIR.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EventAmountRole {
+    Occurrence,
+}
+
+/// What an earlier step of the same node produced.
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum StepRole {
+    /// The objects the step actually affected (CR 608.2c "this way").
+    Objects,
+    /// The player who acted in the step.
+    Player,
+    /// The number the step actually produced (cards drawn, damage dealt).
+    Amount,
+}
+
+/// The closed reference vocabulary. Every operand that is not a literal is
+/// built from these, and the reference binder emits exactly these.
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(tag = "ref", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Ref {
+    /// CR 201.5, 400.7, 113.7a: the exact incarnation the ability is printed
+    /// on, or its last known information once it has left.
+    #[serde(deserialize_with = "no_operands")]
+    Source,
+    Controller {
+        role: ControllerRole,
+    },
+    /// CR 102.1: the player whose turn it is when this reference is read.
+    #[serde(deserialize_with = "no_operands")]
+    ActivePlayer,
+    /// CR 601.2c, 115.1: the announced target occurrence `slot`.
+    Target {
+        slot: u32,
+    },
+    /// CR 301.5, 303.4: the permanent the source is attached to.
+    #[serde(deserialize_with = "no_operands")]
+    AttachedTo,
+    EventObject {
+        role: EventObjectRole,
+    },
+    EventPlayer {
+        role: EventPlayerRole,
+    },
+    StepResult {
+        step: u32,
+        role: StepRole,
+    },
+    /// CR 601.2h, 602.2b, 608.2h: the actual single selected object
+    /// sacrificed to pay an activation cost, its payer, or the number paid.
+    CostResult {
+        role: StepRole,
+    },
+    /// A variable bound by an enclosing [`Node::ForEach`] or [`Node::Choose`].
+    BoundVar {
+        id: u32,
+    },
+    /// CR 107.3, 601.2b: the value announced for X.
+    #[serde(deserialize_with = "no_operands")]
+    AnnouncedX,
+    /// CR 603.2, 608.2h: the number the triggering event carried, such as
+    /// the damage dealt or the life gained ("that much", "that many").
+    #[serde(deserialize_with = "no_operands")]
+    EventAmount,
+    /// CR 115.1, 603.2, 702.21a: the spell or ability whose announcement
+    /// made a permanent a target, named by its "becomes the target" event
+    /// ("that spell or ability"). A stack object, never a card.
+    #[serde(deserialize_with = "no_operands")]
+    EventStackObject,
+    /// CR 201.5a, 113.10, 608.2h: inside an activated ability a static
+    /// grants in quotes, the object whose static grants it, named by the
+    /// card's name in the quotation: the incarnation the activation recorded,
+    /// or its last known information once it has left.
+    #[serde(deserialize_with = "no_operands")]
+    Grantor,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "player", rename_all = "snake_case", deny_unknown_fields)]
+pub enum PlayerExpr {
+    /// The player a reference denotes.
+    Is { who: Ref },
+    /// CR 109.4-109.5: the current or last known controller of an object.
+    ControllerOf { object: Ref },
+    /// CR 108.3: the owner of an object.
+    OwnerOf { object: Ref },
+    /// CR 102.2-102.3: the live opponents of one player.
+    OpponentsOf {
+        #[serde(rename = "of")]
+        player: Box<PlayerExpr>,
+    },
+    /// Each player, in APNAP order.
+    #[serde(deserialize_with = "no_operands")]
+    EachPlayer,
+    /// CR 608.2c, 608.2f: the distinct players named by a list of operands.
+    Union { members: Vec<PlayerExpr> },
+    /// CR 608.2h: the members for whom the condition holds, with `var`
+    /// referring to the individual member during the test.
+    Where {
+        players: Box<PlayerExpr>,
+        var: u32,
+        condition: Box<Cond>,
+    },
+}
+
+impl Ref {
+    pub fn controller(context: Context) -> Self {
+        Self::Controller {
+            role: context.controller_role(),
+        }
+    }
+}
+
+impl PlayerExpr {
+    pub fn opponents_of(player: Self) -> Self {
+        Self::OpponentsOf {
+            player: Box::new(player),
+        }
+    }
+
+    pub fn opponents(context: Context) -> Self {
+        Self::opponents_of(Self::you(context))
+    }
+
+    pub fn active() -> Self {
+        Self::Is {
+            who: Ref::ActivePlayer,
+        }
+    }
+
+    /// Whether this expression can denote more than one player (CR 608.2h).
+    pub fn is_group(&self) -> bool {
+        match self {
+            Self::EachPlayer | Self::OpponentsOf { .. } => true,
+            Self::Union { members } => members.len() > 1 || members.iter().any(Self::is_group),
+            Self::Where { players, .. } => players.is_group(),
+            Self::Is {
+                who: Ref::StepResult { .. },
+            } => true,
+            Self::ControllerOf {
+                object: Ref::StepResult { .. },
+            }
+            | Self::OwnerOf {
+                object: Ref::StepResult { .. },
+            } => true,
+            _ => false,
+        }
+    }
+
+    pub fn is_opponents_of_you(&self) -> bool {
+        matches!(self, Self::OpponentsOf { player } if player.is_you())
+    }
+
+    /// "You" in `context` (CR 109.5).
+    pub fn you(context: Context) -> Self {
+        Self::Is {
+            who: Ref::controller(context),
+        }
+    }
+    pub fn target(slot: u32) -> Self {
+        Self::Is {
+            who: Ref::Target { slot },
+        }
+    }
+    pub fn event(role: EventPlayerRole) -> Self {
+        Self::Is {
+            who: Ref::EventPlayer { role },
+        }
+    }
+    /// True for "you" in any role.
+    pub fn is_you(&self) -> bool {
+        matches!(
+            self,
+            Self::Is {
+                who: Ref::Controller { .. }
+            }
+        )
+    }
+    pub fn target_slot(&self) -> Option<u32> {
+        match self {
+            Self::Is {
+                who: Ref::Target { slot },
+            } => Some(*slot),
+            _ => None,
+        }
+    }
+    pub fn is_target(&self) -> bool {
+        self.target_slot().is_some()
+    }
+    pub fn is_event_player(&self) -> bool {
+        matches!(
+            self,
+            Self::Is {
+                who: Ref::EventPlayer { .. }
+            }
+        )
+    }
+}

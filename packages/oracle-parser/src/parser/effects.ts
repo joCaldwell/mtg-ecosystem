@@ -2,7 +2,7 @@
 // and activated-ability bodies.
 
 import type {
-  Ability, AbilityRemoval, Amount, AnnouncementTime, CantAction, CounterSpec, DamageTarget, Duration, Effect, GainedAbility,
+  Ability, AbilityRemoval, Amount, AnnouncementTime, CantAction, Condition, CounterSpec, DamageTarget, Duration, Effect, GainedAbility,
   ObjectFilter, ObjectRef, PlayerRef, Sentence, SignedAmount,
   ZoneRef, SpecifiedTokenSpec, TokenSpec,
 } from "../ast.ts";
@@ -19,7 +19,7 @@ import { parseLoyaltyLimitEffect } from "./activation-rules.ts";
 import { parseTargetingEffect } from "./targeting-rules.ts";
 import { parseLookPermissionEffect } from "./persistent-rules.ts";
 import { parseUntapSuppressionEffect } from "./untap.ts";
-import { liftCardExileCounters, parseDefiniteCardExileCounters, parseExileCounters, parseExileUntil } from "./linked-exile.ts";
+import { liftCardExileCounters, parseDefiniteCardExileCounters, parseExileCounters, parseExileUntil, parseRepeatedHandExile } from "./linked-exile.ts";
 import { parseAddManaEffect, parseManaRetention, parseManaSpendingRules } from "./mana.ts";
 import { parsePrevention, parsePreventionSentence } from "./prevention.ts";
 import { parseRedirectionSentence } from "./damage-redirection.ts";
@@ -34,10 +34,12 @@ import { parseStickerAction } from "./stickers.ts";
 import { parseBattlefieldEntryDetails, hasExplicitSourceZone } from "./entry.ts";
 import { parseUnlessPayment } from "./payment-choices.ts";
 import { parseOfferedDamageFallback, parseUnlessDamage } from "./unless-damage.ts";
-import { parseValueChoice } from "./choices.ts";
+import { parseNamedOptions, parseValueChoice } from "./choices.ts";
 import { parseSelfReplacement, withSelfReplacement } from "./self-replacement.ts";
 import { foldCounterDestination } from "./counter-destination.ts";
 import { parseModalEffect } from "./modal.ts";
+import { carryClonedGrants, carryPrintedOrigin, carryPrintedToken } from "../printed/capture.ts";
+import { SentenceRecorder, recordWhole } from "./sentence-spans.ts";
 import { parseProhibitionEffect } from "./prohibitions.ts";
 import { parseUntargetable } from "./untargetable.ts";
 import { parsePlayerRuleEffect } from "./player-rules.ts";
@@ -45,27 +47,30 @@ import { parseLegendRuleEffect } from "./legend-rule.ts";
 import { parseEndEffectAction } from "./effect-endings.ts";
 import { parseAllCreatureTypes } from "./type-grants.ts";
 import { parseCostModificationEffect } from "./cost-modifiers.ts";
-import { foldCopyRetarget, parseStackCopy, parseChooseNewTargets, type StackCopyInputProof } from "./stack-copy.ts";
-import { castCopiesAreCreated, parseCardCopy } from "./card-copy.ts";
+import { foldCopyRetarget, parseStackCopy, parseChooseNewTargets, parseOpponentCopyBonus, type StackCopyInputProof } from "./stack-copy.ts";
+import { castCopiesAreCreated, parseCardCopy, parseEachCardCopyCast } from "./card-copy.ts";
 import { parseDiceRoll } from "./dice.ts";
 import { foldCounterTotalLimit } from "./counter-limits.ts";
 import { foldCoinFlipOutcome, parseDivisionTargets, parseQuantityOp, parseRandomSelection, quantityOpAcceptsDuration } from "./quantity-ops.ts";
 import { clashOutcomeHasClash, parseClashOutcomeCondition, parseKeywordActionStep } from "./keyword-actions.ts";
 import { parseBeheldCondition } from "./behold.ts";
 import { parseVoteResultCondition, parseVoteRiderChoice, voteReferencesResolved } from "./votes.ts";
+import { parseSecretChoiceDamage } from "./secret-choices.ts";
 import { parseOnePile, parsePileStep, pileReferencesResolved } from "./piles.ts";
 import { parseSearchZones } from "./search.ts";
 import { parseLibraryScan } from "./library-scan.ts";
 import { parseLibraryTopMana } from "./library-top-mana.ts";
 import { parseContextualLibraryPlacement, parseLibraryDepth, parseSameLibraryPlacement, parseSplitPairMember } from "./library-placement.ts";
 import { parseCounterChoice } from "./counter-choices.ts";
+import { foldMillRepetition, parseExileAndSearchPlacement, parseExileReturnReplacement, parsePermanentRepresentatives, parseDistinctFights, parsePerObjectCounterKind, parseLinkedOwnersBottomPlacement, parseGroupedSearchPlacement, parseGroupedRevealPlacements } from "./compound-results.ts";
+import { disjointPools } from "./pooled-counts.ts";
 import { parseRemoveCountedCounters } from "./counter-anaphora.ts";
 import { parsePlacementChoice } from "./placement-choices.ts";
 import { isPluralTargetPlayers, parsePluralTargetPlayers } from "./player-targets.ts";
-import { forEachContinuationsScoped, parseForEach } from "./for-each.ts";
+import { forEachContinuationsScoped, parseForEach, parseGoadedCombatTrigger } from "./for-each.ts";
 import { parseExceptFor } from "./filter-exceptions.ts";
 import { parseCommanderCastUnit, parseHistoryUnit } from "./history-amounts.ts";
-import { parseTemporal } from "./temporal.ts";
+import { parseTemporal, parseUpkeepInsertion } from "./temporal.ts";
 import { foldRetainedTypeSentence, parseResolvingCharacteristics } from "./resolving-characteristics.ts";
 import { parseBecomeChoice } from "./characteristic-choices.ts";
 import { parseOtherPlayerMay, parsePlayerGroupActor, performedBy } from "./player-actors.ts";
@@ -80,7 +85,8 @@ import { parseRepeatProcess } from "./repeat-process.ts";
 import { parsePlayerControl } from "./player-control.ts";
 import { parseMiscEffect } from "./misc-effects.ts";
 import { parseSetLifeTotal } from "./life-totals.ts";
-import { parseChangeTargets } from "./target-changes.ts";
+import { parseChangeTargets, parseRandomReselectionOfSingleTarget, parseRandomReselectionOfSpellAndCopy,
+  parseEnteredPermanentExchange, parsePairedPlayerAttackRule } from "./target-changes.ts";
 import { parseChangeText } from "./text-changes.ts";
 import { parseNextSpellModification } from "./next-spell.ts";
 import { hasCombatHistory, parseAggregateCount } from "./aggregates.ts";
@@ -95,10 +101,10 @@ import { foldExcessDamageSentence } from "./excess-damage.ts";
 import { parseInvertedBattlefieldMove } from "./inverted-moves.ts";
 import { parseElidedCounterRemoval } from "./counter-alternatives.ts";
 import { foldEntrySentence } from "./entry-sentences.ts";
-import { carriesFreshChoice, parseCoordinatedSubjects } from "./subject-lists.ts";
+import { carriesFreshChoice, parseCoordinatedSubjects, parseCopyPairFollowup } from "./subject-lists.ts";
 import { withConditionDifference } from "./condition-differences.ts";
 import { withinEmblem } from "./emblem-scope.ts";
-import { deferredHalf, parseHalfOwnLibrary, parseHalfOwnLife, resolveDeferredRounding, resolveRoundingHere, withDeferredRounding } from "./half-amounts.ts";
+import { deferredHalf, parseHalfOwnLibrary, parseHalfOwnLife, parseThirdOwnLife, parseWithSentenceRounding, resolveDeferredRounding, resolveRoundingHere, roundingFollowsSentence, withDeferredRounding } from "./half-amounts.ts";
 import { splitsSharedScope } from "./shared-scope.ts";
 import {
   attachKeywordCostDefinition, grantsSuspendAfterCounterFilter, parseAbilitiesOf, parseAbilityProhibitionEffect, parseBareSuspendGrant, parseDeferredCostKeyword,
@@ -109,7 +115,7 @@ import {
   parseDuration, parseEqualTo, parseFilter, parsePooledEachFilter, parseObjectRef, parseObjectSelection, parseCardExtraction, parsePlayerRef, parsePossessiveObject,
   parseZoneRef, isTargetedPlayerRef, isPluralPlayerRef, parsePossessivePlayer,
 } from "./refs.ts";
-import { parseResumedFilterQualifiers } from "./refs.ts";
+import { parseResumedFilterQualifiers, targetSelectionProvenance } from "./refs.ts";
 import { parsePaidCosts } from "./paid-costs.ts";
 
 // Late-bound full-line parser, used for quoted abilities ("gains '{T}: …'").
@@ -129,11 +135,17 @@ export interface EffectContext {
   /** A token-specific immediate-trigger copy proof, never inherited by a
    * newly created/quoted body. The marker is immutable across backtracking. */
   stackCopyInput?: StackCopyInputProof;
+  /** The current body belongs to one proven trigger, never a nested body. */
+  triggerScope?: "cast" | "leaves-self" | "dies-self" | "adds-mana-chosen" | "taps-for-mana-chosen" | "stack-single-target" | "enters-permanent" | "first-upkeep";
   /** Only result-table row parsers set this; fresh nested bodies do not inherit it. */
   allowRollAgain?: boolean;
   /** Actor of an elided imperative verb after "[player] may"; set only while
    * parseStep parses the instruction that "may" governs. */
   impliedActor?: PlayerRef;
+  /** "You gain life and draw cards equal to its power": the amount printed
+   * once after the second verb, read at token `at` and owned by that verb's
+   * instruction; the first instruction holds an alias of it. */
+  sharedTrailingAmount?: { at: number; end: number; amount: Amount };
 }
 
 function containsEffect(value: unknown, kind: Effect["effect"]): boolean {
@@ -150,12 +162,24 @@ function containsEffect(value: unknown, kind: Effect["effect"]): boolean {
 export function parseSentences(c: Cursor, ctx: EffectContext): Sentence[] | null {
   const previousSubject = ctx.lastSubject;
   const previousPlayer = ctx.lastPlayer;
+  const start = c.pos;
   const result = c.attempt((c): Sentence[] | null => {
+    const addedStep = ctx.triggerScope === "first-upkeep" && parseUpkeepInsertion(c);
+    if (addedStep) return [{ steps: [addedStep] }];
+    const secretChoice = parseSecretChoiceDamage(c);
+    if (secretChoice) return [{ steps: [secretChoice] }];
+    const reselection = ctx.triggerScope === "stack-single-target" && parseRandomReselectionOfSingleTarget(c);
+    if (reselection) return [{ steps: [reselection] }];
+    const exchange = ctx.triggerScope === "enters-permanent" && parseEnteredPermanentExchange(c);
+    if (exchange) return exchange;
     const topMana = parseLibraryTopMana(c);
     if (topMana) return [{ steps: [topMana] }];
     const sentences: Sentence[] = [];
+    const recorder = new SentenceRecorder(c, sentences, ctx.modalOptions);
     while (!c.done()) {
+      recorder.step();
       const lastSentence = sentences.at(-1);
+      const clauseStart = c.pos;
       // Outcome clauses of a coin flip (CR 705.2) belong to that flip.
       const totalLimit = foldCounterTotalLimit(c, lastSentence);
       if (totalLimit === null) return null;
@@ -170,6 +194,17 @@ export function parseSentences(c: Cursor, ctx: EffectContext): Sentence[] | null
           continue;
         }
         if (foldCounterDestination(c, lastSentence)) continue;
+        if (sentences.length === 1 && foldMillRepetition(c, lastSentence)) continue;
+        const continuation = parseExileAndSearchPlacement(c, lastSentence, parseShuffle)
+          ?? parseGroupedSearchPlacement(c, lastSentence, sentences.at(-2)) ?? parseGroupedRevealPlacements(c, lastSentence)
+          ?? parseDistinctFights(c, lastSentence) ?? parseRandomReselectionOfSpellAndCopy(c, lastSentence)
+          ?? (sentences.length === 1 ? parsePairedPlayerAttackRule(c, lastSentence) : null);
+        if (continuation) { sentences.push(continuation); continue; }
+        if (foldCopyAbilityGrant(c, lastSentence)) continue;
+        if (foldConditionalFreeCast(c, lastSentence)) continue;
+        if (foldSuspendCastingCost(c, lastSentence)) continue;
+        const cast = ctx.triggerScope === "cast" && sentences.length === 1 ? parseCastMatchingTrigger(c, lastSentence) : null;
+        if (cast) { sentences.push(cast); continue; }
         if (foldUnpreventableSentence(c, lastSentence)) continue;
         if (foldExcessDamageSentence(c, lastSentence)) continue;
         if (foldEntrySentence(c, lastSentence)) continue;
@@ -181,7 +216,7 @@ export function parseSentences(c: Cursor, ctx: EffectContext): Sentence[] | null
       // keyword granted by the directly preceding instruction.
       const costDefinition = lastSentence ? parseKeywordCostDefinition(c) : null;
       if (costDefinition) {
-        if (!attachKeywordCostDefinition(lastSentence!.steps, costDefinition)) return c.fail("one preceding grant of that cost keyword");
+        if (!attachKeywordCostDefinition(c, clauseStart, lastSentence!.steps, costDefinition)) return c.fail("one preceding grant of that cost keyword");
         if (!c.punct(".") && !c.done()) return null;
         continue;
       }
@@ -190,6 +225,7 @@ export function parseSentences(c: Cursor, ctx: EffectContext): Sentence[] | null
         const permission = previousStep?.effect === "grant-play-permission" ? parsePermissionSpellAbilities(c, previousStep.permission) : null;
         if (permission && previousStep?.effect === "grant-play-permission") {
           previousStep.permission = permission;
+          c.fold(previousStep, clauseStart);
           continue;
         }
         if (previousStep && parseGrantRider(c, previousStep)) continue;
@@ -253,20 +289,36 @@ export function parseSentences(c: Cursor, ctx: EffectContext): Sentence[] | null
       // produced; they are not further instructions of this ability.
       if (previous?.effect === "add-mana" && !previous.riders && !previousSentence.otherwise &&
           previousSentence.steps.filter(step => step.effect === "add-mana").length === 1) {
+        const from = c.pos;
         const rules = parseManaSpendingRules(c, body => parseSentences(body, { modalOptions: [] }), !previous.restriction);
-        if (rules) { Object.assign(previous, rules); continue; }
+        if (rules) {
+          Object.assign(previous, rules);
+          c.fold(previous, from);
+          c.fold(previousSentence, from);
+          continue;
+        }
       }
       // CR 500.5: the same holds for how long that mana stays unspent.
       const produced = previousSentence && !previousSentence.otherwise ? previousSentence.steps.filter(step => step.effect === "add-mana") : [];
       if (produced.length === 1 && produced[0].effect === "add-mana" && !produced[0].keptUntil) {
         const keptUntil = parseManaRetention(c, produced[0].who);
-        if (keptUntil) { produced[0].keptUntil = keptUntil; continue; }
+        if (keptUntil) {
+          produced[0].keptUntil = keptUntil;
+          c.fold(produced[0], clauseStart);
+          continue;
+        }
       }
       const ending = parseEndEffectAction(c, sentences);
       if (ending === false) return c.fail("open-ended continuous effect for 'this effect'");
       if (ending) { sentences.push({ steps: [ending] }); continue; }
       const offered = parseOfferedDamageFallback(c, c => parseSentence(c, ctx));
       if (offered) { sentences.push(offered); continue; }
+      const copyContinuation = parseEachCardCopyCast(c, previousSentence) ?? parseOpponentCopyBonus(c, previousSentence);
+      if (copyContinuation) { sentences.push(copyContinuation); continue; }
+      const repeatedHandExile = sentences.length === 1 && parseRepeatedHandExile(c, previousSentence);
+      if (repeatedHandExile) { sentences.push(...repeatedHandExile); continue; }
+      const goaded = parseGoadedCombatTrigger(c, sentences.at(-2), previousSentence);
+      if (goaded) { sentences.push(goaded); continue; }
       const sameInstruction = parseDoesTheSame(c, sentences.at(-1));
       if (sameInstruction) { sentences.push(sameInstruction); continue; }
       // CR 111.3: the token's printed power and toughness, stated after it.
@@ -276,15 +328,45 @@ export function parseSentences(c: Cursor, ctx: EffectContext): Sentence[] | null
           !(previous.who && isPluralPlayerRef(previous.who)) &&
           !previousSentence.steps.slice(0, -1).some(step => containsEffect(step, "create-token"))) {
         const stats = parseTokenStatsSentence(c);
-        if (stats) { previous.token.power = stats.power; previous.token.toughness = stats.toughness; continue; }
+        if (stats) {
+          previous.token.power = stats.power;
+          previous.token.toughness = stats.toughness;
+          c.fold(previous.token, clauseStart);
+          c.fold(previous, clauseStart);
+          continue;
+        }
       }
       const tokenDefinition = containsEffect(sentences, "create-token") && hasTokenDefinitionSubject(c);
+      const from = c.pos;
       const beginsThen = c.isWord("then");
-      const s = parseSentence(c, ctx);
+      const s = (roundingFollowsSentence(c) ? parseWithSentenceRounding(c, () => parseSentence(c, ctx)) : parseSentence(c, ctx))
+        ?? (previousSentence && sentences.length === 1 ? parseCopyPairFollowup(c, previousSentence, { parseObjectRef, parsePtModifier }) : null);
       if (!s) break; // leave the cursor at the failed sentence; caller decides
       if (!clashOutcomeHasClash(sentences, s, containsEffect)) return c.fail("clash before its result is tested");
       if (!voteReferencesResolved(sentences, s)) return c.fail("vote offering the choice that its result names");
       if (!pileReferencesResolved(sentences, s)) return c.fail("separation into piles (and a pile choice) before a pile is used");
+      const suffix = conditionalSuffixes.get(s);
+      if (suffix) {
+        if (tokenDefinition) return c.fail("complete copiable token definition");
+        sentences.push(s, suffix);
+        continue;
+      }
+      const thenPrefix = thenPrefixes.get(s);
+      if (thenPrefix) {
+        if (tokenDefinition) return c.fail("complete copiable token definition");
+        // The prefix is a sentence of its own: it must pass the same
+        // antecedent checks as any other, before the conditional half does.
+        if (!clashOutcomeHasClash(sentences, thenPrefix, containsEffect) || !voteReferencesResolved(sentences, thenPrefix) ||
+          !pileReferencesResolved(sentences, thenPrefix)) return c.fail("resolved references before a conditional final instruction");
+        // "the chosen spell/permanent" needs exactly one earlier choice of one object.
+        if (JSON.stringify(s.steps).includes('"ref":"choice-result"') && !singleEarlierChoice(sentences))
+          return c.fail("one chosen object before a conditional final instruction");
+        const withPrefix = [...sentences, thenPrefix];
+        if (!clashOutcomeHasClash(withPrefix, s, containsEffect) || !voteReferencesResolved(withPrefix, s) ||
+          !pileReferencesResolved(withPrefix, s)) return c.fail("resolved references before a conditional final instruction");
+        sentences.push(thenPrefix, s);
+        continue;
+      }
       if (beginsThen && previousSentence?.condition && containsEffect(previousSentence.steps, "search") &&
           s.steps[0]?.effect === "shuffle" && s.steps[0].who.player === "that-player" && !s.condition) {
         if (!foldConditionalSearchShuffle(previousSentence, s)) return c.fail("represented conditional search/shuffle continuation");
@@ -303,7 +385,7 @@ export function parseSentences(c: Cursor, ctx: EffectContext): Sentence[] | null
       if (regeneration?.effect === "cant" && regeneration.action === "be-regenerated") {
         if (!regeneration.duration) {
           if (previousSentence?.otherwise || s.steps.length !== 1 || s.condition || s.otherwise || s.bindings ||
-              regeneration.optional || regeneration.forEach || !foldRegenerationRider(previous, regeneration.what))
+              regeneration.optional || regeneration.forEach || !foldRegenerationRider(c, previous, regeneration.what, from))
             return c.fail("unambiguous preceding destruction for regeneration rider");
           continue;
         }
@@ -331,19 +413,22 @@ export function parseSentences(c: Cursor, ctx: EffectContext): Sentence[] | null
           if (ability.gained === "keyword" && !ability.protectionAttachmentException) previous.token.keywords.push(ability.keyword);
           else (previous.token.abilities ??= []).push(ability);
         }
+        c.fold(previous.token, from);
+        c.fold(previous, from);
         continue;
       }
       sentences.push(s);
     }
-    if (!forEachContinuationsScoped(sentences)) return c.fail("a fully scoped continuation after quantified instructions");
+    if (!forEachContinuationsScoped(c, sentences)) return c.fail("a fully scoped continuation after quantified instructions");
     if (!anyOneOfAnswered(sentences)) return c.fail("'if a player does' after an instruction any one player may perform");
     if (!labelsChosenFirst(sentences)) return c.fail("friend-or-foe labels chosen before they are used");
     if (!castCopiesAreCreated(sentences)) return c.fail("card copy made before 'the copy' is cast");
-    markConditionalContinuations(sentences);
+    markConditionalContinuations(c, sentences);
     if (grantsSuspendAfterCounterFilter(sentences)) return c.fail("exile with counters, not a counter filter, before a suspend grant");
-    return sentences.length ? sentences : null;
+    return sentences.length ? recorder.finish(sentences) : null;
   });
   if (result === null) { ctx.lastSubject = previousSubject; ctx.lastPlayer = previousPlayer; }
+  else recordWhole(c, start, result);
   return result;
 }
 
@@ -355,14 +440,95 @@ export function parseSentences(c: Cursor, ctx: EffectContext): Sentence[] | null
  * indestructible.") or precedes it, so it never asserts either reading. A
  * sentence about "the rest" alone is the unconditional clean-up of an
  * earlier look or reveal and is not marked. */
-function markConditionalContinuations(sentences: Sentence[]): void {
+function markConditionalContinuations(c: Cursor, sentences: Sentence[]): void {
   const anaphor = /"ref":"(?:it|them|that|related|choice-result|copy-result)"|"to":"them"|"recipient":"they"/;
   for (let i = 1; i < sentences.length; i++) {
     const previous = sentences[i - 1], current = sentences[i];
     if (current.condition) continue;
     const governed = previous.afterConditional !== undefined || (previous.condition !== undefined && previous.conditionKind === "if");
-    if (governed && anaphor.test(JSON.stringify(current.steps))) current.afterConditional = "scope-unresolved";
+    if (governed && anaphor.test(JSON.stringify(current.steps))) {
+      current.afterConditional = "scope-unresolved";
+      c.hull(current);
+    }
   }
+}
+
+/** CR 400.7a, 608.3f, 707.10f: the ability grant follows the copy, not
+ * its model. A conditional grant is distinct from a copiable exception. */
+function foldCopyAbilityGrant(c: Cursor, previous: Sentence): boolean {
+  const copy = previous.steps.length === 1 ? previous.steps[0] : undefined;
+  if (previous.condition || previous.otherwise || previous.bindings || copy?.effect !== "copy-stack-object" ||
+      (copy.what.ref !== "trigger-event-object" || copy.what.event !== "cast") || copy.count.amount !== "fixed" || copy.count.value !== 1 ||
+      copy.optional || copy.forEach || copy.copyExceptions || copy.copyGrant) return false;
+  const abilities = c.attempt(c => {
+    if (c.word("if") === null || !c.word("it's") && !c.words("it", "is")
+      || !c.words("a", "permanent", "spell") || !c.punct(",") || !c.words("the", "copy", "gains")) return null;
+    const grants = parseGainedAbilities(c, { allowFreshProtectionChoices: false });
+    if (!grants || !c.punct(".")) return null;
+    return grants;
+  });
+  if (!abilities) return false;
+  copy.copyGrant = { only: "permanent-spell", abilities };
+  return true;
+}
+
+/** The revealed card will be the second spell only as proposed for casting.
+ * Powerbalance ruling: https://magic.wizards.com/en/news/feature/modern-horizons-3-release-notes */
+function parseCastMatchingTrigger(c: Cursor, previous: Sentence): Sentence | null {
+  const reveal = previous.steps.length === 1 ? previous.steps[0] : undefined;
+  if (previous.condition || previous.otherwise || previous.bindings || reveal?.effect !== "reveal"
+    || !reveal.optional || reveal.who.player !== "you" || reveal.what.ref !== "library-cards"
+    || reveal.what.position !== "top" || reveal.what.count.amount !== "fixed" || reveal.what.count.value !== 1) return null;
+  return c.attempt(c => {
+    if (!c.words("if", "you", "do") || !c.punct(",")
+      || !c.words("you", "may", "cast", "that", "card", "without", "paying", "its", "mana", "cost", "if",
+        "the", "two", "spells", "have", "the", "same", "mana", "value")
+      || !c.punct(".") || !c.done()) return null;
+    return { condition: { condition: "you-do" }, conditionKind: "if", steps: [
+      { effect: "play-card", optional: true, instruction: {
+        who: { player: "you" }, action: "cast", what: { ref: "that", filter: { cls: "card" } },
+        alternativeCost: { cost: "without-mana-cost" },
+        condition: { condition: "proposed-spell-matches-trigger-mana-value",
+          triggerSpell: { ref: "trigger-event-object", event: "cast" } },
+      } },
+    ] };
+  });
+}
+
+/** A use of the prior permission may optionally pay no mana cost. The
+ * permission's lifetime and the land-play option remain the same (CR 118.9,
+ * 611.2a). The condition is about the permission-creating spell's cast. */
+function foldConditionalFreeCast(c: Cursor, previous: Sentence): boolean {
+  const grant = previous.steps.length === 1 ? previous.steps[0] : undefined;
+  if (previous.condition || previous.otherwise || previous.bindings || grant?.effect !== "grant-play-permission" ||
+      grant.permission.action !== "play" || grant.permission.who.player !== "you" || grant.permission.alternativeCost
+      || grant.permission.optionalAlternativeCost || grant.permission.usingKeyword) return false;
+  const condition = c.attempt(c => {
+    if (!c.words("if", "this", "spell", "was", "cast", "from", "a", "graveyard") || !c.punct(",")
+        || !c.words("you", "may", "play", "cards", "this", "way", "without", "paying", "their", "mana", "costs")
+        || !c.punct(".")) return null;
+    return { condition: "was-cast", what: { ref: "this", noun: "spell" }, from: { zone: "graveyard", owner: "any" } } as const;
+  });
+  if (!condition) return false;
+  grant.permission.optionalAlternativeCost = { cost: "without-mana-cost", condition, check: "when-granted" };
+  return true;
+}
+
+/** The suspend cost replaces the mana cost during the optional cast itself. */
+function foldSuspendCastingCost(c: Cursor, previous: Sentence): boolean {
+  const cast = previous.steps.length === 1 ? previous.steps[0] : undefined;
+  if (previous.condition || previous.otherwise || previous.bindings || cast?.effect !== "play-card"
+    || !cast.optional || cast.instruction.action !== "cast" || cast.instruction.who.player !== "you"
+    || cast.instruction.alternativeCost || cast.instruction.usingKeyword) return false;
+  const { from, what } = cast.instruction;
+  if (!from || "anyOf" in from || from.zone !== "hand" || from.owner !== "your"
+    || what.ref !== "filter" || what.filter.cls !== "spell" || !what.filter.withAbility?.includes("suspend")
+    || what.count.amount !== "fixed" || what.count.value !== 1) return false;
+  const cost = c.attempt(c => c.words("if", "you", "do") && c.punct(",")
+    && c.words("pay", "its", "suspend", "cost", "rather", "than", "its", "mana", "cost") && c.punct(".") ? true : null);
+  if (!cost) return false;
+  cast.instruction.alternativeCost = { cost: "keyword-cost", keyword: "suspend" };
+  return true;
 }
 
 /** The searched player's shuffle completes this conditional instruction,
@@ -437,7 +603,7 @@ function otherwiseScope(previous: Sentence, fallback: Effect[]): NonNullable<Sen
 /** CR 608.2c explicitly names this look-ahead interpretation. The ban applies
  * to the destruction event itself; it is not a later continuous effect.
  * https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt */
-function foldRegenerationRider(previous: Effect | undefined, what: ObjectRef): boolean {
+function foldRegenerationRider(c: Cursor, previous: Effect | undefined, what: ObjectRef, clause: number | Effect): boolean {
   if (!previous) return false;
   const steps = previous.effect === "simultaneous" ? previous.steps : [previous];
   if (!steps.length || steps.some(step => step.effect !== "destroy")) return false;
@@ -465,7 +631,12 @@ function foldRegenerationRider(previous: Effect | undefined, what: ObjectRef): b
       destroyed.filter.types?.includes(type) === true && !destroyed.filter.anyOf && !destroyed.filter.allOf);
   }
   if (!matches) return false;
-  for (const destroy of destroys) destroy.regenerationForbidden = true;
+  for (const destroy of destroys) {
+    destroy.regenerationForbidden = true;
+    if (destroy !== previous) c.hull(destroy);
+  }
+  if (typeof clause === "number") c.fold(previous, clause);
+  else c.foldOrigin(previous, clause);
   return true;
 }
 
@@ -474,14 +645,17 @@ function foldRegenerationRider(previous: Effect | undefined, what: ObjectRef): b
  * made in turn order from the stated player (CR 101.4). */
 function parseStartingWith(c: Cursor, parseBody: () => Effect[] | null): Effect[] | null {
   return c.attempt(c => {
+    const start = c.pos;
     if (!c.words("starting", "with")) return null;
     const first = parsePlayerRef(c);
     if (first?.player !== "you" || !c.punct(",")) return null;
+    const body = c.pos;
     const steps = parseBody();
     const step = steps?.length === 1 ? steps[0] : null;
     if (!step || !("who" in step) || !step.who || !("player" in step.who) || !isPluralPlayerRef(step.who)) return null;
     if (step.decidedBy && JSON.stringify(step.decidedBy) !== JSON.stringify(step.who)) return null;
     step.startingWith = first;
+    c.fold(step, start, body);
     return steps;
   });
 }
@@ -498,18 +672,23 @@ function parseSentence(c: Cursor, ctx: EffectContext): Sentence | null {
     const sentence: Sentence = { steps: [] };
 
     // Leading duration: "Until end of turn, target creature gains flying."
+    const durationStart = c.pos;
     const leadingDuration = c.attempt((c) => {
       const d = parseDuration(c);
       if (!d || !c.punct(",")) return null;
       return d;
     });
 
+    const durationEnd = c.pos;
     const prevention = parsePreventionSentence(c, ctx, parseSentences, { leadingDuration: leadingDuration ?? undefined });
     if (prevention) return prevention;
     const redirection = parseRedirectionSentence(c, { leadingDuration: leadingDuration ?? undefined });
     if (redirection) return redirection;
-    const replacement = parseReplacementSentence(c, ctx, parseSentences, { leadingDuration: leadingDuration ?? undefined });
-    if (replacement) return replacement;
+    const representatives = !leadingDuration ? parsePermanentRepresentatives(c) : null;
+    if (representatives) return representatives;
+    const replacement = !leadingDuration ? parseExileReturnReplacement(c, parseSentences) : null;
+    const resolvingReplacement = replacement ?? parseReplacementSentence(c, ctx, parseSentences, { leadingDuration: leadingDuration ?? undefined });
+    if (resolvingReplacement) return resolvingReplacement;
     const resolving = leadingDuration ? null : parseResolutionReplacement(c, ctx, parseSentences);
     if (resolving) return resolving;
 
@@ -550,6 +729,7 @@ function parseSentence(c: Cursor, ctx: EffectContext): Sentence | null {
     }
 
     // "For each A vote, <instruction>": the instruction repeats per vote.
+    const leadingRiderStart = c.pos;
     const leadingVote = c.attempt(c => {
       if (!c.words("for", "each")) return null;
       const choice = parseVoteRiderChoice(c);
@@ -562,25 +742,48 @@ function parseSentence(c: Cursor, ctx: EffectContext): Sentence | null {
       const unit = parseUnitQuantity(c, { parseObjectRef, parsePlayerRef, parsePossessivePlayer, isPluralPlayerRef });
       return unit && c.punct(",") ? unit : null;
     });
+    const stepsStart = c.pos;
     const steps = withConditionDifference(sentence.condition, () => parseSteps(c, ctx, leadingDuration ?? undefined), true)
       ?? (leadingDuration || leadingVote || leadingUnit ? null : parseStartingWith(c, () => withConditionDifference(sentence.condition, () => parseSteps(c, ctx), true)));
     if (!steps) return null;
     if (leadingUnit) {
       if (!steps.every(step => canScaleQuantity(step) && !step.forEach && !step.forEachVote && !step.optional)) return c.fail("a quantity scaled by the leading unit");
       steps.forEach(step => scaleQuantity(step, leadingUnit));
+      if (steps.length === 1) c.fold(steps[0], leadingRiderStart, stepsStart);
+      else for (const step of steps) c.hull(step);
     }
     // CR 608.2c: "destroy X and it can't be regenerated" is the same
     // destruction-event rider as the separate-sentence form, not a lasting effect.
     const ban = steps.at(-1);
     if (steps.length >= 2 && ban?.effect === "cant" && ban.action === "be-regenerated" && !ban.duration &&
-        !ban.optional && !ban.forEach && foldRegenerationRider(steps.at(-2), ban.what)) steps.pop();
+        !ban.optional && !ban.forEach && foldRegenerationRider(c, steps.at(-2), ban.what, ban)) steps.pop();
     if (leadingVote) {
       if (steps.length !== 1 || steps[0].forEach || steps[0].forEachVote) return c.fail("one instruction repeated per vote");
       applyVoteRider(steps, leadingVote);
+      c.fold(steps[0], leadingRiderStart, stepsStart);
+    }
+    if (steps.length === 1) {
+      const payment = steps[0];
+      if (payment.effect === "pay-cost" && payment.optional && !payment.times && payment.costs.length === 1
+          && payment.costs[0].cost === "mana" && payment.costs[0].symbols.includes("X")) {
+        const maximumAt = c.pos;
+        const maximum = c.attempt(c => c.punct(",") && c.words("where", "x", "is", "less", "than", "or", "equal", "to")
+          ? parseAmount(c) : null);
+        if (maximum) {
+          if (maximum.amount !== "event-quantity" || maximum.event !== "life-change" || maximum.change !== "gained"
+            || maximum.scope !== "contextual" || maximum.who?.player !== "you" || payment.who.player !== "you")
+            return c.fail("a bound from the amount of life gained");
+          payment.variableConstraints = [{ variable: "x", maximum }];
+          c.fold(payment, maximumAt);
+        }
+      }
     }
     if (leadingDuration) {
-      for (const s of steps) {
-        if (!setDuration(s, leadingDuration)) return c.fail("duration on a continuous effect or permission");
+      for (const [index, step] of steps.entries()) {
+        if (!setDuration(step, index === 0 ? leadingDuration : c.alias(leadingDuration)))
+          return c.fail("duration on a continuous effect or permission");
+        if (index === 0) c.fold(step, durationStart, durationEnd);
+        else c.hull(step);
       }
     }
     sentence.steps = steps;
@@ -611,8 +814,20 @@ function parseSentence(c: Cursor, ctx: EffectContext): Sentence | null {
     const tailCondition = c.word("unless", "if");
     if (tailCondition && leadingUnless) return c.fail("one payment clause scope");
     if (tailCondition && sentence.conditionKind === "unless") return c.fail("one condition for a leading unless");
+    let prefix: Sentence | undefined;
+    if (tailCondition && steps.length !== 1) {
+      const plain = !sentence.condition && !leadingDuration && !leadingVote && !leadingUnit && !sentence.bindings && sentence.steps === steps;
+      const before = plain ? thenPrefixSteps(c, stepsStart, c.pos - 1, steps, ctx) : null;
+      if (!before) return c.fail("unambiguous conditional instruction scope");
+      prefix = { steps: before };
+      sentence.steps = steps.slice(-1);
+    }
+    // The split cannot keep a per-member condition: when the conditional
+    // instruction acts on or for any group of players or objects, its
+    // condition could be meant for each member ("… deals 2 damage to each
+    // opponent if that player controls a Swamp"), which one sentence-level
+    // condition cannot state.
     if (tailCondition) {
-      if (steps.length !== 1) return c.fail("unambiguous conditional instruction scope");
       const condition = (tailCondition === "unless" ? parseUnlessPayment(c) ?? parseUnlessDamage(c) : null) ??
         parseCondition(c, tailCondition === "unless" ? { purpose: "unless" } : { outcomes: true });
       if (!condition) return null;
@@ -630,14 +845,155 @@ function parseSentence(c: Cursor, ctx: EffectContext): Sentence | null {
         if (!c.punct(",") || !c.words("where", "x", "is")) return null;
         return parseAmount(c);
       });
+      // After a ", then" split the definition could serve either half.
+      if (lateBinding && prefix) return c.fail("one instruction for a trailing X definition");
       if (lateBinding) sentence.bindings = [{ variable: "x", value: lateBinding }];
     }
+    // "Put a +1/+1 counter on it if it's a creature and a loyalty counter on
+    // it if it's a planeswalker": the second placement elides "put" and
+    // carries its own condition, so it is an instruction of its own.
+    const suffix = tailCondition === "if" && !prefix && sentence.steps.length === 1 && sentence.steps[0].effect === "put-counters"
+      && sentence.conditionPosition === "after" ? c.attempt((c): Sentence | null => {
+        if (c.word("and") === null) return null;
+        const placed = parseCounterGroup(c);
+        if (!placed || placed.length !== 1 || c.word("if") === null) return null;
+        const condition = parseCondition(c, { outcomes: true });
+        return condition && { steps: placed, condition, conditionKind: "if", conditionPosition: "after" };
+      }) : null;
 
+    if (prefix && !isAllowlistedSplit(prefix.steps, sentence.steps, sentence.condition))
+      return c.fail("unambiguous conditional instruction scope");
     if (!c.punct(".") && !c.done()) return null;
+    if (prefix) thenPrefixes.set(sentence, prefix);
+    if (suffix) conditionalSuffixes.set(sentence, suffix);
     return sentence;
   });
   if (result === null) { ctx.lastSubject = previousSubject; ctx.lastPlayer = previousPlayer; }
   return result;
+}
+
+/** The instructions before ", then" in a sentence whose trailing "if" or
+ * "unless" clause governs only its final instruction (CR 608.2c): "Surveil
+ * 2, then counter the chosen spell unless its controller pays {1} …";
+ * "… reveals the top card of their library, then puts it onto the
+ * battlefield if it's a permanent card." Accepted only when the text before
+ * the last ", then" parses, alone, to exactly every step but the last, so
+ * the final step is precisely the instruction after "then". Coordination
+ * with "and" or a comma alone stays ambiguous and keeps failing. */
+const thenPrefixes = new WeakMap<Sentence, Sentence>();
+/** A second conditional instruction sharing the sentence's elided verb. */
+const conditionalSuffixes = new WeakMap<Sentence, Sentence>();
+
+function thenPrefixSteps(c: Cursor, start: number, end: number, steps: Effect[], ctx: EffectContext): Effect[] | null {
+  let then = -1;
+  for (let i = end - 1; i > start; i--) {
+    const token = c.tokens[i];
+    const comma = c.tokens[i - 1];
+    if (token.kind === "punct" && token.value === '"') return null;
+    if (token.kind === "word" && !token.possessive && token.value === "then" && comma?.kind === "punct" && comma.value === ",") { then = i; break; }
+  }
+  if (then < 0) return null;
+  // Any group anywhere in the instruction (an actor, a source, a target, an
+  // affected set) may make the condition per member; the sentence-level
+  // condition cannot keep that partition (Vaevictis Asmadi, the Dire).
+  if (hasGroupReference(steps)) return null;
+  const subject = ctx.lastSubject, player = ctx.lastPlayer;
+  const body = new Cursor(c.tokens.slice(start, then - 1));
+  const before = parseSteps(body, ctx);
+  ctx.lastSubject = subject; ctx.lastPlayer = player;
+  if (!before || !body.done() || JSON.stringify(before) !== JSON.stringify(steps.slice(0, -1))) return null;
+  return steps.slice(0, -1);
+}
+
+/** The ", then … if/unless" split accepts only these exact instruction shapes,
+ * each acting for you on singular objects (Swallowed by Leviathan, Phantasmal
+ * Sphere, Retraced Image, Quag Feast). Anything else keeps the guard. */
+const json = (value: unknown) => JSON.stringify(value);
+const keysAre = (value: object, keys: string[]) => json(Object.keys(value).sort()) === json([...keys].sort());
+const YOU = '{"player":"you"}';
+const isFixed = (amount: unknown) => !!amount && typeof amount === "object" && (amount as { amount?: unknown }).amount === "fixed";
+const isSelf = (ref: unknown) => !!ref && typeof ref === "object" && ["self", "this"].includes((ref as { ref?: unknown }).ref as string) &&
+  Object.keys(ref).every(key => key === "ref" || key === "noun");
+
+/** Exactly one earlier instruction chose objects, and it chose exactly one. */
+function singleEarlierChoice(sentences: Sentence[]): boolean {
+  const choices = sentences.flatMap(sentence => sentence.steps).filter(step => step.effect === "declare-target" || step.effect === "choose-object");
+  if (choices.length !== 1) return false;
+  const what = (choices[0] as { what?: unknown }).what as { count?: unknown; upTo?: unknown } | undefined;
+  return !!what && JSON.stringify(what.count) === '{"amount":"fixed","value":1}' && !what.upTo;
+}
+
+const isChosen = (what: unknown) => !!what && typeof what === "object" && (what as { ref?: unknown }).ref === "choice-result" &&
+  (what as { number?: unknown }).number === "singular";
+const forYou = (step: Effect, kinds: Effect["effect"][]) => kinds.includes(step.effect) &&
+  keysAre(step, ["effect", "who", "amount"]) && json((step as { who?: unknown }).who) === YOU && isFixed((step as { amount?: unknown }).amount);
+const isLook = (step: Effect) => (step.effect === "surveil" || step.effect === "scry") && isFixed(step.amount) &&
+  (keysAre(step, ["effect", "amount"]) || (keysAre(step, ["effect", "who", "amount"]) && json(step.who) === YOU));
+
+/** Exact rows, each pairing the instruction before ", then", the conditional
+ * instruction, and what the condition may refer to (CR 608.2c). A pronoun
+ * in the condition ("it", "its controller", "that …") is allowed only in a
+ * row whose single antecedent is fixed by the shapes themselves:
+ * - Swallowed by Leviathan: surveil, then counter the chosen spell; "its" is
+ *   that spell (surveil introduces no single object).
+ * - Phantasmal Sphere: a counter on this creature, then sacrifice this
+ *   creature; "it" is this creature.
+ * - Retraced Image: reveal a card from your hand, then put that card onto the
+ *   battlefield; "that card" and "it" are the revealed card.
+ * - Quag Feast: mill a fixed number of cards, then destroy the chosen
+ *   permanent; "its" is the chosen permanent.
+ * Otherwise only instructions for you, with no object or player pronoun in
+ * the condition: draw / gain life / mill / scry / surveil, then lose or gain
+ * life, draw, or exile your top card. */
+function isAllowlistedSplit(prefix: Effect[], conditional: Effect[], condition: Condition | undefined): boolean {
+  if (conditional.length !== 1 || !condition) return false;
+  const [step] = conditional;
+  const only = prefix.length === 1 ? prefix[0] : undefined;
+  if (only && isLook(only) && step.effect === "counter" && keysAre(step, ["effect", "what"]) && isChosen(step.what)) return true;
+  if (only?.effect === "put-counters" && keysAre(only, ["effect", "on", "counter", "count"]) && isSelf(only.on) && isFixed(only.count) &&
+    step.effect === "sacrifice" && keysAre(step, ["effect", "who", "what"]) && json(step.who) === YOU && json(step.what) === json(only.on)) return true;
+  if (only?.effect === "reveal" && keysAre(only, ["effect", "who", "what"]) && json(only.who) === YOU &&
+    json(only.what) === '{"ref":"filter","filter":{"cls":"card","zone":{"zone":"hand","owner":"your"}},"count":{"amount":"fixed","value":1}}' &&
+    step.effect === "move-zone" && keysAre(step, ["effect", "what", "to"]) && json(step.what) === '{"ref":"that","filter":{"cls":"card"}}' &&
+    json(step.to) === '{"zone":"battlefield"}') return true;
+  if (only && forYou(only, ["mill"]) && step.effect === "destroy" && keysAre(step, ["effect", "what"]) && isChosen(step.what)) return true;
+  // Rows whose condition may name nothing in the sentence: only you and
+  // quantified descriptions ("you control a Swamp"), never another player,
+  // an object, or a relation to one ("its owner", "its controller").
+  let names = false;
+  const visit = (value: unknown): void => {
+    if (names || !value || typeof value !== "object") return;
+    if (Array.isArray(value)) { value.forEach(visit); return; }
+    const node = value as Record<string, unknown>;
+    if (typeof node.player === "string" && node.player !== "you") names = true;
+    if (typeof node.ref === "string" && node.ref !== "filter") names = true;
+    if ("of" in node && typeof node.of === "object" && node.of && "ref" in node.of) names = true;
+    // Zone and control relations: "its owner's hand", "that player controls".
+    for (const key of ["owner", "control", "controller"]) {
+      const relation = node[key];
+      if (typeof relation === "string" && relation !== "your" && relation !== "you") names = true;
+    }
+    Object.values(node).forEach(visit);
+  };
+  visit(condition);
+  if (names) return false;
+  return prefix.every(earlier => forYou(earlier, ["draw", "gain-life", "mill"]) || isLook(earlier)) &&
+    (forYou(step, ["lose-life", "gain-life", "draw"]) || (step.effect === "exile" && keysAre(step, ["effect", "what"]) &&
+      json(step.what) === '{"ref":"library-cards","position":"top","count":{"amount":"fixed","value":1},"of":{"zone":"library","owner":"your"}}'));
+}
+
+/** Any player group, or an object reference that may denote several objects
+ * (a fixed count of exactly one, such as "the top card of your library", is
+ * not a group). */
+function hasGroupReference(value: unknown): boolean {
+  if (!value || typeof value !== "object") return false;
+  if (Array.isArray(value)) return value.some(hasGroupReference);
+  const node = value as Record<string, unknown>;
+  if (typeof node.player === "string" && isPluralPlayerRef(node as PlayerRef)) return true;
+  if (node.ref === "each" || node.ref === "all" || node.ref === "them" || node.ref === "rest" ||
+    (node.ref !== undefined && (node.plural === true || node.number === "plural")) ||
+    (node.ref !== undefined && node.count !== undefined && JSON.stringify(node.count) !== '{"amount":"fixed","value":1}')) return true;
+  return Object.values(node).some(hasGroupReference);
 }
 
 /** "as you cast this spell" / "as you activate this ability" (CR 601.2, 602.2). */
@@ -658,13 +1014,23 @@ const COORDINATED_MODIFIERS = new Set<Effect["effect"]>(["pump", "gain-abilities
 /** The subject of another player's "may", including "any opponent may". */
 const anyOrPlayerRef = (c: Cursor): PlayerRef | null => parseAnyOnePlayerMay(c) ?? parsePlayerRef(c);
 
+function foldOptional(c: Cursor, step: Effect, prefix: number, body: number, limit: number, decider?: PlayerRef): void {
+  if (!c.printed || !step.optional) return;
+  if (decider && "who" in step && step.who === decider) step.who = c.alias(decider);
+  else if (!decider && "who" in step && step.who?.player === "you" && c.printed.origin(step.who)?.basis === "implicit")
+    c.mark(step.who, prefix, prefix + 1, "complete-production");
+  if (!c.printed.origin(step)) c.mark(step, body, limit);
+  c.fold(step, prefix, body);
+}
+
 function parseSteps(c: Cursor, ctx: EffectContext, leadingDuration?: Duration): Effect[] | null {
   const previousSubject = ctx.lastSubject;
   const previousPlayer = ctx.lastPlayer;
   const result = c.attempt((c): Effect[] | null => {
     const steps: Effect[] = [];
-    const choices: { start: number; end: number; who?: PlayerRef }[] = [];
-    let choice: { start: number; end: number; who?: PlayerRef } | undefined;
+    type Choice = { start: number; end: number; prefix: number; body: number; limit: number; who?: PlayerRef };
+    const choices: Choice[] = [];
+    let choice: Choice | undefined;
     let modifierGroupStart = 0;
     // "[Player] may [instruction]": tried only where the instruction does
     // not parse otherwise, and every effect must then be that player's own.
@@ -677,6 +1043,9 @@ function parseSteps(c: Cursor, ctx: EffectContext, leadingDuration?: Duration): 
       return performedBy(parsed, who) ? parsed : c.fail("instruction performed by the player who may");
     });
     for (;;) {
+      const from = c.pos;
+      let prefix = from;
+      let body = from;
       let sharedModifiers = false;
       let bareAnd = false;
       let sharesChoice = false;
@@ -685,11 +1054,13 @@ function parseSteps(c: Cursor, ctx: EffectContext, leadingDuration?: Duration): 
       let decidedBy: PlayerRef | undefined;
       if (steps.length === 0) {
         optional = c.attempt((c) => (c.words("you", "may") ? true : null)) === true;
+        body = c.pos;
         parsed = parseStep(c, ctx, { optionalConsumed: optional, leadingDuration });
         if (parsed) parsed = parseStepAlternatives(c, ctx, parsed, leadingDuration);
         else if (!optional) {
           const other = c.attempt(c => {
             const who = parseOtherPlayerMay(c, anyOrPlayerRef);
+            body = c.pos;
             const parsed = otherMay(c, who);
             return who && parsed ? { who, parsed } : null;
           });
@@ -709,7 +1080,9 @@ function parseSteps(c: Cursor, ctx: EffectContext, leadingDuration?: Duration): 
             sharedModifiers = c.isWord(...ELIDED_MODIFIER_VERBS);
             bareAnd = !sharedModifiers;
           }
+          prefix = c.pos;
           const opt = c.attempt((c) => (c.words("you", "may") ? true : null)) === true;
+          body = c.pos;
           // A single "may" governs coordinated verbs with an elided actor.
           // A newly stated subject or another "may" begins a new instruction.
           sharesChoice = !opt && c.isWord("draw", "discard", "sacrifice", "pay", "gain", "lose", "create", "put", "return", "exile", "destroy", "counter", "tap", "untap", "search", "shuffle", "reveal", "add", "scry", "surveil", "mill", "transform", "convert", "attach", "unattach", "copy", "choose", "roll",
@@ -724,6 +1097,7 @@ function parseSteps(c: Cursor, ctx: EffectContext, leadingDuration?: Duration): 
           if (p) return { parsed: p, optional: opt };
           if (opt) return null;
           const who = parseOtherPlayerMay(c, anyOrPlayerRef);
+          body = c.pos;
           const other = otherMay(c, who);
           return who && other ? { parsed: other, optional: true, decidedBy: who } : null;
         });
@@ -735,9 +1109,12 @@ function parseSteps(c: Cursor, ctx: EffectContext, leadingDuration?: Duration): 
       // In a lasting permission, "may" describes the permitted action; the
       // creation of that permission is mandatory (CR 611.2a).
       if (parsed.every(effect => effect.effect === "grant-play-permission" || effect.effect === "grant-look-permission" || effect.effect === "additional-land-plays" || effect.effect === "loyalty-activation-limit"
-        || (effect.effect === "combat-rule" && effect.rule.rule === "assign-as-unblocked" && effect.rule.chooser !== undefined))) optional = false;
+        || (effect.effect === "combat-rule" && effect.rule.rule === "assign-as-unblocked" && effect.rule.chooser !== undefined))) {
+        if (optional && parsed.length === 1) c.fold(parsed[0], prefix, body);
+        optional = false;
+      }
       if (optional) {
-        choice = { start: steps.length, end: steps.length, ...(decidedBy ? { who: decidedBy } : {}) };
+        choice = { start: steps.length, end: steps.length, prefix, body, limit: body, ...(decidedBy ? { who: decidedBy } : {}) };
         choices.push(choice);
       } else if (!sharesChoice) choice = undefined;
       // "A get +2/+0 and B get +0/+2 until end of turn": modifiers with their
@@ -753,7 +1130,7 @@ function parseSteps(c: Cursor, ctx: EffectContext, leadingDuration?: Duration): 
       // "Destroy X and it can't be regenerated" modifies that destruction
       // (CR 608.2c), exactly like the separate-sentence rider.
       if (parsed.length === 1 && last.effect === "cant" && last.action === "be-regenerated" && !last.duration && steps.length > 0) {
-        if (optional || last.forEach || !foldRegenerationRider(steps[steps.length - 1], last.what))
+        if (optional || last.forEach || !foldRegenerationRider(c, steps[steps.length - 1], last.what, from))
           return c.fail("unambiguous preceding destruction for regeneration rider");
         continue;
       }
@@ -763,35 +1140,62 @@ function parseSteps(c: Cursor, ctx: EffectContext, leadingDuration?: Duration): 
       for (const e of parsed) {
         if (optional && e.effect !== "grant-play-permission" && e.effect !== "grant-look-permission") e.optional = true;
         if (decidedBy) e.decidedBy = decidedBy;
-        if (last.duration) e.duration = last.duration;
-        if (last.forEach) e.forEach = last.forEach;
+        if (last.duration) e.duration = e === last ? last.duration : c.alias(last.duration);
+        if (last.forEach) e.forEach = e === last ? last.forEach : c.alias(last.forEach);
         if (last.forEachBeyond) e.forEachBeyond = last.forEachBeyond;
         if (sharedModifiers && last.duration) {
           for (let i = steps.length - 1; i >= modifierGroupStart; i--) {
             const previous = steps[i];
             if (!COORDINATED_MODIFIERS.has(previous.effect)) break;
             if (previous.duration) break;
-            previous.duration = last.duration;
+            previous.duration = c.alias(last.duration);
+            c.hull(previous);
           }
         }
       }
       // A coordinated multi-object instruction is simultaneous (CR 608.2c);
       // separate instructions joined by "then" remain separate steps.
       if (parsed.length > 1) {
-        const children = parsed.map(({ optional: _optional, decidedBy: _decidedBy, ...step }) => step);
-        parsed = [{ effect: "simultaneous", steps: children, ...(optional ? { optional: true as const } : {}), ...(decidedBy ? { decidedBy } : {}) }];
+        const children = parsed.map(original => {
+          const { optional: _optional, decidedBy: _decidedBy, ...step } = original;
+          return carryPrintedOrigin(original, step);
+        });
+        parsed = [c.mark({ effect: "simultaneous", steps: children,
+          ...(optional ? { optional: true as const } : {}), ...(decidedBy ? { decidedBy } : {}) }, body)];
       }
       foldUnpreventableClause(c, parsed);
+      const actionEnd = c.pos;
       const delayed = parseDelayedSuffix(c, parsed);
-      if (delayed) parsed = delayed;
+      if (delayed) {
+        if (optional && choice && parsed.length === 1)
+          foldOptional(c, parsed[0], prefix, body, actionEnd, decidedBy);
+        parsed = delayed;
+      }
       steps.push(...parsed);
-      if (choice) choice.end = steps.length;
+      if (choice) {
+        choice.end = steps.length;
+        choice.limit = c.pos;
+      }
     }
     // Preserve one choice for "may A and B", not independent optional A/B.
     for (const group of choices.reverse()) {
-      if (group.end - group.start < 2) continue;
-      const children = steps.slice(group.start, group.end).map(({ optional: _optional, decidedBy: _decidedBy, ...step }) => step);
-      steps.splice(group.start, group.end - group.start, { effect: "optional-group", who: group.who ?? { player: "you" }, steps: children });
+      if (group.end - group.start < 2) {
+        const step = steps[group.start];
+        if (step) foldOptional(c, step, group.prefix, group.body, group.limit, group.who);
+        continue;
+      }
+      const who = group.who ?? c.mark({ player: "you" }, group.prefix, group.prefix + 1);
+      // Members of "you may A and B" share the group's printed "you".
+      const shared = !group.who && c.printed?.origin(who) ? who : undefined;
+      const children = steps.slice(group.start, group.end).map(original => {
+        const { optional: _optional, decidedBy: _decidedBy, ...step } = original;
+        if (group.who && "who" in step && step.who === group.who) step.who = c.alias(group.who);
+        else if (shared && "who" in step && step.who?.player === "you" && Object.keys(step.who).length === 1 &&
+          c.printed!.origin(step.who)?.basis === "implicit") c.realias(step.who, shared);
+        return carryPrintedOrigin(original, step);
+      });
+      steps.splice(group.start, group.end - group.start,
+        c.mark({ effect: "optional-group", who, steps: children }, group.prefix, group.limit));
     }
     return steps.length ? steps : null;
   });
@@ -822,12 +1226,12 @@ function parseStepAlternatives(c: Cursor, ctx: EffectContext, first: Effect[], l
     options.push(next);
   }
   if (options.length === 1) return first;
-  const actor = (e: Effect): PlayerRef => "who" in e && e.who ? e.who : { player: "you" };
-  const who = actor(options[0]);
+  const actor = (e: Effect): PlayerRef | undefined => "who" in e ? e.who : undefined;
+  const who = actor(options[0]) ?? c.imperativeController();
   if (isPluralPlayerRef(who) || options.some(option => !ALTERNATIVE_ACTIONS.has(option.effect) || option.optional ||
-      option.forEach || option.duration || JSON.stringify(actor(option)) !== JSON.stringify(who)))
+      option.forEach || option.duration || JSON.stringify(actor(option) ?? { player: "you" }) !== JSON.stringify(who)))
     return c.fail("alternative instructions of one actor");
-  return [{ effect: "choice", who, options }];
+  return [{ effect: "choice", who: actor(options[0]) ? c.alias(who) : who, options }];
 }
 
 /** An aggregate scales a quantity within the same event. It must never turn
@@ -858,11 +1262,17 @@ function attachRiders(c: Cursor, effects: Effect[]): void {
   const e = effects[effects.length - 1];
   let scaled = false;
   for (;;) {
+    const from = c.pos;
+    const fold = () => {
+      if (effects.length === 1) c.fold(e, from);
+      else for (const step of effects) c.hull(step);
+    };
     if (!scaled && !e.forEach && !e.forEachVote) {
       const choice = c.attempt(c => (c.words("for", "each") ? parseVoteRiderChoice(c) : null));
       if (choice) {
         applyVoteRider(effects, choice);
         scaled = true;
+        fold();
         continue;
       }
     }
@@ -875,6 +1285,7 @@ function attachRiders(c: Cursor, effects: Effect[]): void {
       if (unit) {
         e.count = { amount: "product", factors: [e.count, unit] };
         scaled = true;
+        fold();
         continue;
       }
     }
@@ -882,11 +1293,13 @@ function attachRiders(c: Cursor, effects: Effect[]): void {
       // "Sacrifice a permanent for each 1 life you lost": a unit of life
       // scales the one instruction's quantity, as counters do below.
       const unit = c.attempt(c => {
-        const life = c.words("for", "each") ? parseUnitQuantity(c, { parseObjectRef, parsePlayerRef, parsePossessivePlayer, isPluralPlayerRef }) : null;
+        const life = c.words("for", "each") ? parseUnitQuantity(c, { parseObjectRef, parsePlayerRef, parsePossessivePlayer, isPluralPlayerRef })
+          ?? parseOpponentUnit(c, { parsePlayerRef, isPluralPlayerRef }) : null;
         return life && scaleByUnit(e, life) ? life : null;
       });
       if (unit) {
         scaled = true;
+        fold();
         continue;
       }
     }
@@ -894,13 +1307,16 @@ function attachRiders(c: Cursor, effects: Effect[]): void {
       // CR 122.1: counters are not objects; they scale the quantity instead.
       const counted = c.attempt(c => {
         const unit = c.words("for", "each") ? parseCounterUnit(c, { parseCounterSpec, parseObjectRef, parsePlayerRef, isPluralPlayerRef })
-          ?? parseKickCount(c, parseObjectRef) ?? parseManaSpentUnit(c) : null;
+          ?? parseKickCount(c, parseObjectRef) ?? parseManaSpentUnit(c)
+          // "Add {C} for each card you've drawn this turn": a completed-action count.
+          ?? (effects.length === 1 && e.effect === "add-mana" ? parseHistoryUnit(c) : null) : null;
         if (!unit) return null;
         if (effects.every(canScaleQuantity)) { effects.forEach(effect => scaleQuantity(effect, unit)); return true; }
         return effects.length === 1 && scaleByUnit(e, unit) ? true : null;
       });
       if (counted) {
         scaled = true;
+        fold();
         continue;
       }
     }
@@ -913,6 +1329,7 @@ function attachRiders(c: Cursor, effects: Effect[]): void {
       if (aggregate) {
         effects.forEach(effect => scaleQuantity(effect, aggregate));
         scaled = true;
+        fold();
         continue;
       }
     }
@@ -925,6 +1342,7 @@ function attachRiders(c: Cursor, effects: Effect[]): void {
       });
       if (aggregate) {
         scaled = true;
+        fold();
         continue;
       }
     }
@@ -938,6 +1356,7 @@ function attachRiders(c: Cursor, effects: Effect[]): void {
       if (forEach) {
         e.forEach = forEach.filter;
         if (forEach.beyond) e.forEachBeyond = 1;
+        fold();
         continue;
       }
     }
@@ -948,6 +1367,7 @@ function attachRiders(c: Cursor, effects: Effect[]): void {
       });
       if (duration) {
         e.duration = duration;
+        fold();
         continue;
       }
     }
@@ -961,17 +1381,20 @@ function attachRiders(c: Cursor, effects: Effect[]): void {
  * https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt */
 function setDuration(effect: Effect, duration: Duration): boolean {
   if (effect.effect === "simultaneous" || effect.effect === "optional-group") {
-    const children = structuredClone(effect.steps);
+    const children = carryClonedGrants(effect.steps, structuredClone(effect.steps));
     if (!children.every(step => setDuration(step, duration))) return false;
     effect.steps = children;
     return true;
   }
   if (effect.effect === "choice") {
-    const options = structuredClone(effect.options);
+    const options = carryClonedGrants(effect.options, structuredClone(effect.options));
     if (!options.every(option => setDuration(option, duration))) return false;
     effect.options = options;
     return true;
   }
+  // "phases out until ~ leaves the battlefield": it stays phased out, skipping
+  // its phasing in (CR 702.26b), until that object leaves (CR 611.2b).
+  if (effect.effect === "phase-out") return duration.duration === "until-leaves-battlefield";
   // One member per line: parallel edits to this list merge cleanly.
   const continuous = new Set([
     "pump",
@@ -1028,12 +1451,13 @@ function transactionalStep(parser: StepParser): StepParser {
 }
 
 function parseStep(c: Cursor, ctx: EffectContext, options?: StepOptions): Effect[] | null {
+  const start = c.pos;
   const previousSubject = ctx.lastSubject;
   const previousPlayer = ctx.lastPlayer;
   const previousImplied = ctx.impliedActor;
   ctx.impliedActor = options?.mayActor;
   const result = c.attempt((c): Effect[] | null => {
-    if (options?.optionalConsumed) ctx.lastPlayer = { player: "you" };
+    if (options?.optionalConsumed) ctx.lastPlayer = c.imperativeController();
     if (options?.mayActor) ctx.lastPlayer = options.mayActor;
     // Causative "may have [object] deal/become ..." has the same optional
     // resolution action; "have" is not a gained-ability instruction here.
@@ -1051,12 +1475,15 @@ function parseStep(c: Cursor, ctx: EffectContext, options?: StepOptions): Effect
       const r = withDeferredRounding(() => p(c, ctx, options));
       if (!r) continue;
       // CR 107.1a: "half X ..., rounded down" states its direction last.
+      const roundingAt = c.pos;
       if (!resolveDeferredRounding(c, r)) return c.fail("rounding direction");
+      if (r.length === 1) c.fold(r[0], roundingAt);
       // The named player must be the one performing every instruction; a
       // parse that put that player in any other role is not this sentence.
       if (causativeActor && !performedBy(r, causativeActor)) return c.fail("instruction performed by the player named after 'have'");
       // One printed fresh choice must not be duplicated by subject elision.
       if (ctx.lastSubject && carriesFreshChoice(ctx.lastSubject)) ctx.lastSubject = undefined;
+      if (r.length === 1) c.mark(r[0], start);
       return r;
     }
     return c.fail("effect");
@@ -1077,7 +1504,13 @@ function parseObjectRefList(c: Cursor, parseSelection = parseObjectSelection): O
     const item = (c: Cursor, previous: ObjectRef): { ref: ObjectRef; startPos: number; shared: boolean } | null => {
       const start = c.peek();
       const startPos = c.pos;
-      const nxt = parseSelection(c);
+      // "All creatures and graveyards": the determiner "all" distributes over
+      // the elided "all graveyards", every card in each graveyard (CR 404.1).
+      // A zone-qualified first member ("all cards from your hand and
+      // graveyards") instead lists zones, which this ellipsis cannot read.
+      const nxt = previous.ref === "all" && !previous.filter.zone && c.word("graveyards") !== null
+        ? c.mark<ObjectRef>({ ref: "zone-cards", zone: "graveyard", owner: { player: "each-player" } }, startPos)
+        : parseSelection(c);
       if (!nxt) return null;
       // A pronoun followed by a finite verb is the subject of the next
       // instruction ("tap that creature and it doesn't untap ..."), not
@@ -1144,7 +1577,10 @@ function shareTrailingCardSource(c: Cursor, refs: ObjectRef[], lastStart: number
   const tail = new Cursor(c.tokens.slice(from + 1, c.pos));
   const zone = parseZoneRef(tail);
   if (!zone || !tail.done() || JSON.stringify(zone) !== JSON.stringify(last.filter.zone)) return;
-  for (const ref of earlier) if (ref.ref === "target") ref.filter.zone = zone;
+  for (const ref of earlier) if (ref.ref === "target") {
+    ref.filter.zone = c.alias(last.filter.zone);
+    c.hull(ref.filter);
+  }
 }
 
 const PRONOUN_SUBJECT_VERBS = ["doesn't", "don't", "can't", "deals", "deal", "gets", "get", "gains", "gain",
@@ -1173,13 +1609,13 @@ function parseActor(c: Cursor, ctx: EffectContext, imperative: string, conjugate
     const retainsPluralActor = ctx.lastPlayer?.player === "they" || ctx.lastPlayer?.player === "group" || ctx.lastPlayer?.player === "those-players"
       || (!!ctx.lastPlayer && isPluralTargetPlayers(ctx.lastPlayer));
     const who = explicit ?? (verb === imperative && ctx.impliedActor ? ctx.impliedActor
-      : verb === imperative && !retainsPluralActor ? { player: "you" as const } : ctx.lastPlayer);
+      : verb === imperative && !retainsPluralActor ? c.elidedController(ctx.lastPlayer) : ctx.lastPlayer && c.alias(ctx.lastPlayer));
     if (!who) return c.fail("actor of conjugated effect");
     if (who.player === "group" && !allowGroup) return c.fail("supported grouped-player action");
     if (who.player === "group" && verb !== imperative) return c.fail("plural grouped-player verb");
     ctx.lastPlayer = who;
     return who;
-  });
+  }, "preserve");
 }
 
 const parseDraw: StepParser = transactionalStep((c, ctx) => {
@@ -1199,6 +1635,21 @@ const parseDraw: StepParser = transactionalStep((c, ctx) => {
     amount = { amount: "chosen", minimum: 0, maximum: amount };
   } else if (amount) c.word("additional");
   if (c.word("card", "cards") === null) return null;
+  if (!amount && who.player === "each-player" && ctx.triggerScope === "leaves-self") {
+    amount = c.attempt(c => {
+      if (!c.words("equal", "to", "the", "amount", "of", "damage", "dealt", "to")) return null;
+      const to = parseObjectRef(c);
+      if (!to || !["self", "this"].includes(to.ref) || !c.words("this", "turn", "by", "sources", "they", "controlled"))
+        return null;
+      return { amount: "damage-history-total", to, during: "this-turn", sourceControllerAtDamage: { player: "they" } } satisfies Amount;
+    });
+  }
+  const shared = !amount && ctx.sharedTrailingAmount?.at === c.pos ? ctx.sharedTrailingAmount : undefined;
+  if (shared) {
+    ctx.sharedTrailingAmount = undefined;
+    c.pos = shared.end;
+    return [{ effect: "draw", who, amount: shared.amount }];
+  }
   if (!amount) amount = parseEqualTo(c);
   if (!amount) return null;
   amount = parseAmountAdjustment(c, amount);
@@ -1213,6 +1664,7 @@ const parseGet: StepParser = transactionalStep((c, ctx) => {
   const who = parseActor(c, ctx, "get", "gets");
   if (!who) return null;
   const symbolCounters = c.attempt((c): Effect[] | null => {
+    const start = c.pos;
     const symbol = c.symbol();
     if (symbol !== "E" && symbol !== "TK") return null;
     let count = 1;
@@ -1221,20 +1673,25 @@ const parseGet: StepParser = transactionalStep((c, ctx) => {
       if (next?.kind !== "symbol" || next.value !== symbol) break;
       c.pos++; count++;
     }
-    return [{ effect: "get-counters", who, counter: { type: symbol === "E" ? "energy" : "ticket" }, count: { amount: "fixed", value: count } }];
+    return [{ effect: "get-counters", who, counter: { type: symbol === "E" ? "energy" : "ticket" }, count: c.mark({ amount: "fixed", value: count }, start) }];
   });
   if (symbolCounters) return symbolCounters;
   // CR 107.14: with a stated number the {E} symbol is the unit: "six {E}",
   // "that many {E}", "an amount of {E} equal to its mana value".
   const energy = c.attempt((c): Effect[] | null => {
-    const unit = (c: Cursor) => { const symbol = c.peek(); return symbol?.kind === "symbol" && symbol.value === "E" && c.symbol() !== null; };
+    let unitAt = c.pos;
+    const unit = (c: Cursor) => {
+      unitAt = c.pos;
+      const symbol = c.peek();
+      return symbol?.kind === "symbol" && symbol.value === "E" && c.symbol() !== null;
+    };
     let count: Amount | null;
     if (c.words("an", "amount", "of")) count = unit(c) && c.words("equal", "to") ? parseAmount(c) : null;
     else {
       count = parseAmount(c);
       if (!unit(c)) return null;
     }
-    return count && [{ effect: "get-counters", who, counter: { type: "energy" }, count }];
+    return count && [{ effect: "get-counters", who, counter: c.mark({ type: "energy" }, unitAt, unitAt + 1), count }];
   });
   if (energy) return energy;
   if (c.words("an", "emblem", "with")) {
@@ -1258,11 +1715,23 @@ const parseGet: StepParser = transactionalStep((c, ctx) => {
   return count && [{ effect: "get-counters", who, counter, count }];
 });
 
-const parseChoose: StepParser = transactionalStep((c, ctx) => {
+const parseChoose: StepParser = transactionalStep((c, ctx, options) => {
   const who = parseActor(c, ctx, "choose", "chooses");
   if (!who) return null;
+  const pair = who.player === "you" && c.attempt(c => {
+    if (c.word("two") === null) return null;
+    const token = c.peek();
+    if (!c.words("target", "players") || !c.isPunct(".")) return null;
+    return { effect: "declare-target", what: { player: "target-player", count: { amount: "fixed", value: 2 },
+      ...targetSelectionProvenance(token) } } satisfies Effect;
+  });
+  if (pair) return options?.optionalConsumed ? null : [pair];
   const value = parseValueChoice(c, parseFilter);
   if (value) return [{ effect: "choose-value", who, ...value }];
+  const named = parseNamedOptions(c);
+  if (named) return [{ effect: "choose-option", who, options: named }];
+  const kicked = who.player === "you" ? parseKickedAdditionalTargets(c) : null;
+  if (kicked) return options?.optionalConsumed ? c.fail("mandatory target announcement") : [{ effect: "declare-target", what: kicked }];
   // "Choose target creature you control and target creature you don't
   // control": each target is announced as the spell is cast (CR 601.2c).
   const targets = who.player === "you" ? c.attempt(c => {
@@ -1270,6 +1739,8 @@ const parseChoose: StepParser = transactionalStep((c, ctx) => {
     return refs && refs.length > 1 && refs.every(ref => ref.ref === "target") ? refs : null;
   }) : null;
   if (targets) return targets.map((what): Effect => ({ effect: "declare-target", what }));
+  const crossZone = who.player === "you" ? parsePermanentOrSuspendedTarget(c) : null;
+  if (crossZone) return options?.optionalConsumed ? c.fail("mandatory target announcement") : [{ effect: "declare-target", what: crossZone }];
   const what = c.attempt(parsePlayerRef) ?? parseObjectSelection(c);
   if (!what || ("ref" in what && what.ref === "each")) return null;
   const targeted = "ref" in what ? what.ref === "target" || what.ref === "any-target" : isTargetedPlayerRef(what);
@@ -1279,6 +1750,48 @@ const parseChoose: StepParser = transactionalStep((c, ctx) => {
   const asOf = targeted && "player" in what && what.player === "filtered" ? parseAnnouncementTime(c) : null;
   return targeted ? [{ effect: "declare-target", what, ...(asOf ? { asOf } : {}) }] : [{ effect: "choose-object", who, what }];
 });
+
+/** "Choose any target, then choose another target for each time this spell
+ * was kicked": one more distinct target of the same description per kicker
+ * payment, all announced as the spell is cast (CR 115.3, 601.2c, 702.33d).
+ * The description is one target selection with that total count. */
+function parseKickedAdditionalTargets(c: Cursor): ObjectRef | null {
+  return c.attempt((c): ObjectRef | null => {
+    const start = c.pos;
+    const first = parseObjectSelection(c);
+    if (!first || (first.ref !== "any-target" && first.ref !== "target") || first.upTo || first.count?.amount !== undefined
+      && !(first.count.amount === "fixed" && first.count.value === 1)) return null;
+    if (!c.punct(",") || c.word("then") === null || c.word("choose") === null || c.word("another") === null) return null;
+    // "another target [creature]" restates the first description.
+    if (c.word("target") === null) return null;
+    if (first.ref === "target") {
+      const restated = parseFilter(c);
+      if (!restated || JSON.stringify(restated) !== JSON.stringify(first.filter)) return null;
+    }
+    const forAt = c.pos;
+    if (!c.words("for", "each")) return null;
+    const kicks = parseKickCount(c, parseObjectRef);
+    if (kicks?.amount !== "kicker-count" || kicks.of.ref !== "this") return null;
+    const one = first.count ?? c.implicit({ amount: "fixed", value: 1 } as Amount, "implied-singular-target");
+    const count: Amount = c.hull({ amount: "plus", a: one, b: kicks }, forAt, c.pos);
+    return c.mark({ ...first, count } as ObjectRef, start);
+  });
+}
+
+/** CR 115.3, 702.62b: one target, either a battlefield permanent or an
+ * exiled suspended card, with eligibility scoped to each alternative. */
+function parsePermanentOrSuspendedTarget(c: Cursor): ObjectRef | null {
+  return c.attempt(c => {
+    const start = c.pos;
+    if (!c.words("target", "permanent") || !c.words("you", "control", "or")) return null;
+    const first = new Cursor(c.tokens.slice(start, c.pos - 1));
+    const what = parseObjectRef(first);
+    const second = parseFilter(c);
+    if (what?.ref !== "target" || !first.done() || second?.cls !== "card"
+      || !second.status?.includes("suspended") || !disjointPools(what.filter, second)) return null;
+    return { ...what, filter: { anyOf: [what.filter, second] } };
+  });
+}
 
 const parseDamage: StepParser = transactionalStep((c, ctx) => {
   const distributive = parseDistributiveDamage(c, { parseObjectRef, parseDamageTarget });
@@ -1335,10 +1848,29 @@ const parseDamage: StepParser = transactionalStep((c, ctx) => {
   return effects;
 });
 
+/** CR 115.1, 115.3: one target selection across an opponent and opposing
+ * permanents. A control clause on one listing does not qualify its siblings. */
+function parseOpposingDamageTarget(c: Cursor): DamageTarget | null {
+  return c.attempt(c => {
+    const target = c.peek();
+    if (!c.words("target", "opponent") || !c.punct(",")) return null;
+    const creature = parseFilter(c);
+    if (creature?.types?.length !== 1 || creature.types[0] !== "creature" || creature.control !== "opponent"
+      || !c.punct(",") || c.word("or") === null) return null;
+    const planeswalker = parseFilter(c);
+    if (planeswalker?.types?.length !== 1 || planeswalker.types[0] !== "planeswalker"
+      || planeswalker.control !== "opponent") return null;
+    return { to: "object", ref: { ref: "target", filter: { orOpponent: true, anyOf: [creature, planeswalker] },
+      count: { amount: "fixed", value: 1 }, ...targetSelectionProvenance(target) } };
+  });
+}
+
 function parseDamageTarget(c: Cursor): DamageTarget | null {
   return c.attempt((c): DamageTarget | null => {
     const attacked = parseAttackedRecipient(c);
     if (attacked) return attacked;
+    const opposing = parseOpposingDamageTarget(c);
+    if (opposing) return opposing;
     const recipient = (c: Cursor): PlayerRef | ObjectRef | null =>
       c.attempt(c => {
         const player = parsePlayerRef(c);
@@ -1384,7 +1916,12 @@ const parseExile: StepParser = transactionalStep((c, ctx) => {
   if (!who) return null;
   const actor = who.player === "you" ? {} : { who };
   const definite = parseDefiniteCardExileCounters(c);
-  let refs = definite ? definite.what : parseObjectRefList(c);
+  const original = ctx.stackCopyInput?.casterIsYou && c.attempt((c): ObjectRef | null => {
+    if (!c.words("the", "spell", "you", "cast")) return null;
+    return { ref: "trigger-event-object", event: "cast" };
+  });
+  if (original && c.isWord("from")) return c.fail("the triggering spell currently on the stack");
+  let refs = definite ? definite.what : original ? [original] : parseObjectRefList(c);
   if (!refs) return null;
   const lifted = definite ?? liftCardExileCounters(refs);
   if (lifted) refs = lifted.what;
@@ -1398,7 +1935,7 @@ const parseExile: StepParser = transactionalStep((c, ctx) => {
   // CR 406.4, 701.24a: "in a face-down pile" is face down and kept as one pile.
   const pile = c.words("in", "a", "face-down", "pile");
   const faceDown = pile || c.words("face", "down");
-  const counters = lifted ? lifted.counters : parseExileCounters(c, refs);
+  const counters = lifted ? lifted.counters : parseExileCounters(c, refs, from ?? undefined);
   return refs.map((what): Effect => ({ effect: "exile", what, ...(from ? { from } : {}), ...(counters ? { counters } : {}), ...actor, ...(faceDown ? { faceDown: true as const } : {}), ...(pile ? { pile: true as const } : {}) }));
 });
 
@@ -1438,7 +1975,10 @@ const parseReturn: StepParser = transactionalStep((c, ctx) => {
   if (!refs) return null;
   const from = c.attempt(c => c.word("from") !== null ? parseZoneRef(c) : null);
   if (fronted && c.isWord("to")) return null;
-  if (!fronted && c.word("to") === null) return null;
+  // CR 110.2: "return that card under your control" implies the battlefield.
+  const implicitBattlefield = !fronted && c.isWord("under") && refs.length === 1
+    && refs[0].ref === "that" && !refs[0].plural && refs[0].filter.cls === "card";
+  if (!fronted && !implicitBattlefield && c.word("to") === null) return null;
   const toHand = fronted ?? c.attempt(parseHandDestination);
   // "Their hand" is only a complete destination for cards taken from one
   // player's graveyard, whose owner that player is (CR 400.3, 404.1).
@@ -1451,17 +1991,22 @@ const parseReturn: StepParser = transactionalStep((c, ctx) => {
     if (narrowed) refs[0] = { ...refs[0], filter: narrowed };
   }
   if (toHand) return refs.map((what): Effect => ({ effect: "return-to-hand", what, to: toHand, ...(from ? { from } : {}), ...actor }));
-  if (c.words("the", "battlefield")) {
-    const details = parseBattlefieldEntryDetails(c);
-    if (!details || (details.from && (from || refs.some(hasExplicitSourceZone)))) return null;
-    return refs.map((what): Effect => ({ effect: "move-zone", what, to: { zone: "battlefield" },
+  const destinationStart = c.pos;
+  if (implicitBattlefield || c.words("the", "battlefield")) {
+    const to = implicitBattlefield ? c.implicit({ zone: "battlefield" }, "default-zone")
+      : c.mark({ zone: "battlefield" }, destinationStart);
+    const died = ctx.triggerScope === "dies-self" && refs.length === 1 && refs[0].ref === "it" ? refs[0] : undefined;
+    const details = parseBattlefieldEntryDetails(c, died);
+    if (!details || implicitBattlefield && !details.controller || details.from && (from || refs.some(hasExplicitSourceZone))) return null;
+    return refs.map((what, index): Effect => ({ effect: "move-zone", what, to: index === 0 ? to : c.alias(to),
       ...details, ...(from ? { from } : {}), ...actor }));
   }
   // "Return it to the command zone" / "to its owner's graveyard": the same
   // move as "put", to the stated zone (CR 400.3: always its owner's zone).
   const to = parseZoneRef(c);
   if (!to || to.position || !(to.zone === "command" || (to.zone === "graveyard" && to.owner === "its-owner"))) return null;
-  return refs.map((what): Effect => ({ effect: "move-zone", what, to, ...(from ? { from } : {}), ...actor }));
+  return refs.map((what, index): Effect => ({ effect: "move-zone", what, to: index === 0 ? to : c.alias(to),
+    ...(from ? { from: index === 0 ? from : c.alias(from) } : {}), ...actor }));
 });
 
 const parseCreateToken: StepParser = transactionalStep((c, ctx) => {
@@ -1470,6 +2015,7 @@ const parseCreateToken: StepParser = transactionalStep((c, ctx) => {
   // "Create your choice of A, B, or C": the same choice the creator makes
   // for "create A, B, or C" (CR 608.2d), printed explicitly.
   const yourChoice = who.player === "you" && c.words("your", "choice", "of");
+  const nameAt = c.pos;
   const literal = yourChoice ? undefined : c.peek()?.kind === "card-name" ? c.next() : undefined;
   if (literal && !c.punct(",")) return null;
   const dynamic = !yourChoice && c.words("a", "number", "of");
@@ -1481,6 +2027,7 @@ const parseCreateToken: StepParser = transactionalStep((c, ctx) => {
   if (literal?.kind === "card-name") {
     if (!("types" in token) || token.name) return null;
     token.name = literal.value;
+    c.fold(token, nameAt, nameAt + 1);
   }
   if (dynamic) count = parseEqualTo(c);
   if (!count) return null;
@@ -1527,6 +2074,38 @@ const parseTapUntap: StepParser = transactionalStep((c, ctx) => {
   return refs.map((what): Effect => ({ effect: tapped ? "tap" : "untap", what, ...actor }));
 });
 
+/** CR 101.4, 608.2c, 701.21a: "all [types] and nonbasic lands they
+ * control" is one collection per actor. The final controller qualifies the
+ * union. "Nonbasic" qualifies just the land branch. */
+function parseControlledNonbasicUnion(c: Cursor): ObjectRef | null {
+  return c.attempt(c => {
+    const start = c.pos;
+    if (c.word("all") === null) return null;
+    const filterStart = c.pos;
+    const terms: ObjectFilter[] = [];
+    for (;;) {
+      const termStart = c.pos;
+      const noun = c.word("artifacts", "battles", "creatures", "enchantments", "planeswalkers");
+      if (!noun) return null;
+      const type = singularize(noun);
+      if (terms.some(term => term.types?.includes(type))) return null;
+      terms.push(c.mark({ types: [type] }, termStart));
+      const comma = c.punct(",");
+      if (c.word("and") !== null) break;
+      if (!comma) return null;
+    }
+    const landStart = c.pos;
+    if (!c.words("nonbasic", "lands")) return null;
+    terms.push(c.mark({ types: ["land"], nonSupertypes: ["basic"] }, landStart));
+    const union = c.hull({ anyOf: terms }, filterStart);
+    const control = c.pos;
+    if (!c.words("they", "control") || !c.isPunct(".")) return null;
+    const controlledBy = c.mark({ player: "they" } as const, control, control + 1);
+    const filter: ObjectFilter = c.mark({ allOf: [union], controlledBy }, filterStart);
+    return c.mark({ ref: "all", filter }, start);
+  });
+}
+
 const parseSacrifice: StepParser = transactionalStep((c, ctx) => {
   // "That player chooses and sacrifices one of those creatures": the
   // sacrificing player chooses among the identified objects, as with "one of
@@ -1540,11 +2119,29 @@ const parseSacrifice: StepParser = transactionalStep((c, ctx) => {
     const what = parseObjectRef(c);
     if (what?.ref !== "from-pool") return null;
     ctx.lastPlayer = chooser;
-    return [{ effect: "sacrifice", who: chooser, what, chosenBy: chooser }];
+    return [{ effect: "sacrifice", who: chooser, what, chosenBy: c.alias(chooser) }];
   }
-  const who = parseActor(c, ctx, "sacrifice", "sacrifices");
+  const actorAt = c.pos;
+  const who = parseActor(c, ctx, "sacrifice", "sacrifices", true);
   if (!who) return null;
-  const what = parseObjectRef(c);
+  // "You and that player each sacrifice": only a printed group subject; an
+  // elided group actor of a coordinated sacrifice stays unsupported.
+  if (who.player === "group" && !(c.tokens[actorAt]?.kind === "word" && (c.tokens[actorAt] as { value: string }).value === "you"))
+    return c.fail("explicit grouped sacrifice subject");
+  const greatest = who.player === "each-opponent" && c.attempt((c): ObjectRef | null => {
+    // CR 701.21a: each player sacrifices their own permanent. The greatest
+    // power is compared within each player's controlled creatures.
+    const start = c.pos;
+    if (!c.words("a", "creature", "they", "control", "with", "the", "greatest", "power")) return null;
+    const pool: ObjectFilter = { types: ["creature"], controlledBy: { player: "they" } };
+    return { ref: "filter", count: c.mark({ amount: "fixed", value: 1 }, start, start + 1), filter: { ...pool, properties: [{
+      property: "power", comparison: { op: "eq", value: { amount: "attribute-extremum",
+        attribute: "power", extremum: "maximum", among: { ...pool } } },
+    }] } };
+  });
+  const controlledUnion = who.player === "each-player" || who.player === "each-opponent"
+    ? parseControlledNonbasicUnion(c) : null;
+  const what = greatest || controlledUnion || parseObjectRef(c);
   if (!what) return null;
   const chosenBy = c.attempt((c): PlayerRef | null => {
     if (c.word("of") === null) return null;
@@ -1553,9 +2150,10 @@ const parseSacrifice: StepParser = transactionalStep((c, ctx) => {
     // parseTargetChooser's "of an opponent's choice").
     if (c.attempt(c => c.word("an") !== null && c.possessive("opponent") !== null && c.word("choice") !== null ? true : null))
       return { player: "an-opponent" };
+    const start = c.pos;
     const whose = c.word("your", "their");
     if (!whose || c.word("choice") === null) return null;
-    return whose === "your" ? { player: "you" } : who;
+    return whose === "your" ? c.mark({ player: "you" }, start, start + 1) : c.alias(who);
   });
   // "a creature of their choice with flying": the same description as "a
   // creature with flying of their choice" (CR 701.21a).
@@ -1573,7 +2171,15 @@ const parseDiscard: StepParser = transactionalStep((c, ctx) => {
     const count = c.word("cards") !== null ? parseEqualTo(c) : null;
     return count && { ref: "filter", filter: { cls: "card" }, count };
   });
-  const what = counted ?? parseObjectRef(c);
+  // "discard one or more land cards": the discarding player chooses how many.
+  const chosen = counted ? null : c.attempt((c): ObjectRef | null => {
+    const countAt = c.pos;
+    if (!c.words("one", "or", "more")) return null;
+    const count = c.mark({ amount: "chosen" as const, minimum: 1 }, countAt);
+    const filter = parseFilter(c);
+    return filter && filter.cls === "card" && !filter.zone ? { ref: "filter", filter, count } : null;
+  });
+  const what = counted ?? chosen ?? parseObjectRef(c);
   if (!what) return null;
   const random = c.attempt((c) => (c.words("at", "random") ? true : null)) === true;
   return [{ effect: "discard", who, what, random: random || undefined }];
@@ -1607,12 +2213,12 @@ const parseScrySurveil: StepParser = transactionalStep((c, ctx) => {
 const parseKeywordAction: StepParser = transactionalStep((c, ctx) => {
   // "Each opponent may investigate": the player whose "may" governs it acts.
   const plain = c.word("proliferate", "populate", "investigate");
-  if (plain) return [{ effect: "keyword-action", action: plain as "proliferate" | "populate" | "investigate", who: ctx.impliedActor ?? { player: "you" } }];
+  if (plain) return [{ effect: "keyword-action", action: plain as "proliferate" | "populate" | "investigate", who: ctx.impliedActor ?? c.imperativeController() }];
   const counted = c.word("discover", "adapt", "monstrosity", "bolster", "support");
   if (counted) {
     const amount = parseCount(c);
     if (!amount) return null;
-    if (counted === "discover") return [{ effect: "discover", who: ctx.impliedActor ?? { player: "you" }, amount }];
+    if (counted === "discover") return [{ effect: "discover", who: ctx.impliedActor ?? c.imperativeController(), amount }];
     return [{ effect: counted as "adapt" | "monstrosity" | "bolster" | "support", amount }];
   }
   if (c.word("amass") !== null) {
@@ -1630,7 +2236,7 @@ const parseKeywordAction: StepParser = transactionalStep((c, ctx) => {
 });
 
 const parsePay: StepParser = transactionalStep((c, ctx) => {
-  const who = c.attempt(parsePlayerRef) ?? ctx.impliedActor ?? { player: "you" as const };
+  const who = c.attempt(parsePlayerRef) ?? ctx.impliedActor ?? c.imperativeController();
   if (c.word("pay", "pays") === null) return null;
   const paid = parsePaidCosts(c);
   if (paid) return [{ effect: "pay-cost", who, costs: paid }];
@@ -1702,14 +2308,48 @@ const parsePut: StepParser = transactionalStep((c, ctx) => {
   return moves.map(move => ({ ...move, ...actor }));
 });
 
+/** One simultaneous counter action on two disjoint sets. A separately
+ * stated "each" qualifies only its own branch (CR 122.1, 702.62b). */
+function parseDisjointCounterRecipients(c: Cursor): ObjectRef | null {
+  return c.attempt(c => {
+    if (!c.isWord("each")) return null;
+    const start = c.pos;
+    let split = start + 1;
+    while (split < c.tokens.length) {
+      const token = c.tokens[split];
+      if (token.kind === "punct") return null;
+      const after = c.tokens[split + 1];
+      if (token.kind === "word" && !token.possessive && token.value === "and"
+        && after?.kind === "word" && !after.possessive && after.value === "each") break;
+      split++;
+    }
+    if (split === c.tokens.length) return null;
+    const first = new Cursor(c.tokens.slice(start, split));
+    const left = parseObjectRef(first);
+    c.pos = split + 1;
+    const right = parseObjectRef(c);
+    if (left?.ref !== "each" || !first.done() || right?.ref !== "each" || !disjointPools(left.filter, right.filter)) return null;
+    return { ref: "each", filter: { anyOf: [left.filter, right.filter] } };
+  });
+}
+
 function parseCounterGroup(c: Cursor): Extract<Effect, { effect: "put-counters" }>[] | null {
   return c.attempt(c => {
-    const dynamic = c.words("a", "number", "of");
+    // "put +1/+1 counters on that creature equal to its power" states the
+    // count only through its "equal to" clause, like "a number of".
+    const dynamic = c.words("a", "number", "of") || c.attempt(c => {
+      const start = c.pos;
+      const counted = c.attempt(parseAmount) !== null;
+      c.pos = start;
+      const bare = !counted && parseCounterSpec(c) !== null && c.isWord("counters");
+      c.pos = start;
+      return bare || null;
+    }) === true;
     const spec = (c: Cursor): { counter: CounterSpec; count: Amount; upTo?: true } | null => c.attempt(c => {
       // "Up to X counters": the player chooses how many, from zero to X.
       const upTo = c.words("up", "to");
       // "another counter" adds one counter; it is not another selected object.
-      const count: Amount | null = c.word("another") !== null ? { amount: "fixed", value: 1 } : parseAmount(c);
+      const count: Amount | null = c.word("another") !== null ? c.mark({ amount: "fixed", value: 1 }, c.pos - 1) : parseAmount(c);
       const counter = count && parseCounterSpec(c);
       return count && counter && c.word("counter", "counters") !== null ? { counter, count, ...(upTo ? { upTo: true as const } : {}) } : null;
     });
@@ -1740,7 +2380,10 @@ function parseCounterGroup(c: Cursor): Extract<Effect, { effect: "put-counters" 
     if (c.word("on") === null) return null;
     const eachOf = c.words("each", "of");
     // "… on the other": the remaining member after "one of those creatures".
-    const recipients = eachOf ? parseObjectRefList(c) : (() => { const ref = parseObjectRef(c) ?? parseTheOther(c); return ref ? [ref] : null; })();
+    const recipients = eachOf ? parseObjectRefList(c) : (() => {
+      const ref = parseDisjointCounterRecipients(c) ?? parseObjectRef(c) ?? parseTheOther(c);
+      return ref ? [ref] : null;
+    })();
     if (!recipients) return null;
     return recipients.flatMap(on => specs.map(spec => ({ effect: "put-counters" as const, on, ...spec })));
   });
@@ -1750,7 +2393,22 @@ type ZoneMove = Extract<Effect, { effect: "move-zone" }>;
 function parsePutGroup(c: Cursor, earlier: ZoneMove[] = [], who: PlayerRef = { player: "you" }): ZoneMove[] | null {
   return c.attempt(c => {
     const pair = parseSplitPairMember(c, earlier) ?? (earlier.length ? null : parseOnePile(c, who));
-    const refs = pair ? [pair] : parseObjectRefList(c, parseCardExtraction);
+    const bounded = !pair && c.attempt(c => {
+      if (!c.isWord("one")) return null;
+      const start = c.pos;
+      if (!c.words("one") || !c.punct(",") || !c.words("two") || !c.punct(",") || !c.words("or", "three")) return null;
+      c.pos = start;
+      const ref = parseDivisionTargets(c);
+      if (ref?.ref !== "target" || ref.filter.cls !== "card") return null;
+      const source = c.tokens[c.pos - 1];
+      if (source?.kind === "word" && source.value === "graveyards" &&
+        ref.filter.zone?.zone === "graveyard" && !ref.filter.zone.owner) {
+        // CR 400.1: a candidate may come from any of the players' graveyards.
+        ref.filter.zone = { zone: "graveyard", owner: "all-players" };
+      }
+      return ref;
+    });
+    const refs = pair ? [pair] : bounded ? [bounded] : parseObjectRefList(c, parseCardExtraction);
     if (!refs) return null;
     const previous = earlier.at(-1)?.to;
     const sameLibrary = previous && parseSameLibraryPlacement(c, previous);
@@ -1763,12 +2421,15 @@ function parsePutGroup(c: Cursor, earlier: ZoneMove[] = [], who: PlayerRef = { p
     const origin = back || refs.some(hasExplicitSourceZone) ? null
       : c.attempt(c => c.word("from") !== null ? parseZoneRef(c) : null);
     if (c.word("onto", "into", "on", "in") === null) return null;
+    const destinationStart = c.pos;
     const stated = parseZoneRef(c);
-    const to = stated && (parseLibraryDepth(c, stated) ?? stated);
-    if (!to || (back && !(to.zone === "library" && to.position))) return null;
+    const depth = stated && parseLibraryDepth(c, stated);
+    const to = depth ? c.mark(depth, destinationStart, c.pos, "complete-production") : stated;
+    if (!to || bounded && to.zone !== "battlefield" || (back && !(to.zone === "library" && to.position))) return null;
     const details = parseZoneMoveDetails(c, to);
     if (!details || (details.from && (origin || refs.some(hasExplicitSourceZone)))) return null;
-    return refs.map(what => ({ effect: "move-zone", what, to, ...details, ...(origin ? { from: origin } : {}) }));
+    return refs.map((what, index) => ({ effect: "move-zone", what, to: index === 0 ? to : c.alias(to), ...details,
+      ...(origin ? { from: index === 0 ? origin : c.alias(origin) } : {}) }));
   });
 }
 function parseZoneMoveDetails(c: Cursor, to: ZoneRef): Pick<ZoneMove, "tapped" | "controller" | "order" | "from" | "entry"> | null {
@@ -1788,6 +2449,15 @@ function parseZoneMoveDetails(c: Cursor, to: ZoneRef): Pick<ZoneMove, "tapped" |
 }
 
 const parseAddMana: StepParser = transactionalStep((c, ctx) => {
+  const triggerMana = c.attempt((c): Effect[] | null => {
+    const tapped = ctx.triggerScope === "taps-for-mana-chosen";
+    if (tapped ? !c.words("its", "controller", "adds") : ctx.triggerScope !== "adds-mana-chosen" || c.word("add") === null)
+      return null;
+    if (!c.words("an", "additional", "one", "mana", "of", "that", "color") || !c.isPunct(".")) return null;
+    const who: PlayerRef = tapped ? { player: "controller", of: { ref: "it" } } : c.imperativeController();
+    return [{ effect: "add-mana", who, mana: { mana: "trigger-event-color", amount: { amount: "fixed", value: 1 } } }];
+  });
+  if (triggerMana) return triggerMana;
   const result = parseAddManaEffect(c, ctx.lastPlayer);
   if (!result) return null;
   ctx.lastPlayer = result.actor;
@@ -1837,7 +2507,7 @@ const parseShuffle: StepParser = transactionalStep((c, ctx) => {
     return { effect: "shuffle-into-library", who, what, library };
   });
   if (into) return [into];
-  const library = parseZoneRef(c) ?? { zone: "library" as const, owner: who };
+  const library: ZoneRef = parseZoneRef(c) ?? c.implicit({ zone: "library", owner: c.alias(who) }, "default-zone");
   if (library.zone !== "library" || library.position) return null;
   return [{ effect: "shuffle", who, library }];
 });
@@ -1860,11 +2530,13 @@ const parseTopOfShuffledLibrary: StepParser = transactionalStep((c, ctx) => {
   }
   const verb = c.word("exile", "reveal");
   if (!verb || c.word("the") === null || c.word("top") === null) return null;
-  const count: Amount = parseAmount(c) ?? { amount: "fixed", value: 1 };
+  const stated = parseAmount(c);
   const noun = c.word("card", "cards");
+  const count: Amount = stated ?? c.mark({ amount: "fixed", value: 1 }, c.pos - 1);
   if (!noun || (noun === "card") !== (count.amount === "fixed" && count.value === 1) || c.isWord("of")) return null;
-  const what: ObjectRef = { ref: "library-cards", position: "top", count, of: { zone: "library", owner: "your" } };
-  return [verb === "exile" ? { effect: "exile", what } : { effect: "reveal", who: { player: "you" }, what }];
+  const of = c.implicit({ zone: "library", owner: "your" }, "default-zone");
+  const what: ObjectRef = { ref: "library-cards", position: "top", count, of };
+  return [verb === "exile" ? { effect: "exile", what } : { effect: "reveal", who: c.imperativeController(), what }];
 });
 
 const parseLifeGainLoss: StepParser = transactionalStep((c, ctx) => {
@@ -1879,17 +2551,44 @@ const parseLifeGainLoss: StepParser = transactionalStep((c, ctx) => {
     return c.word("counters") !== null ? [{ effect: "lose-counters", who, counter, count: "all" }] : null;
   });
   if (counters) return counters;
-  const half = c.attempt(parseHalfOwnLife);
+  const floor = !gained && !isPluralPlayerRef(who) ? c.attempt(c => {
+    if (!c.words("all", "but")) return null;
+    const remaining = parseCount(c);
+    return remaining?.amount === "fixed" && c.word("life") !== null ? remaining : null;
+  }) : null;
+  // CR 107.1b, 119.3: a negative result loses zero life. This cannot gain life.
+  if (floor) return [{ effect: "lose-life", who,
+    amount: { amount: "minus", a: { amount: "life-total", of: who }, b: floor } }];
+  const half = c.attempt(parseHalfOwnLife) ?? c.attempt(parseThirdOwnLife);
   if (half) return [{ effect: gained ? "gain-life" : "lose-life", who, amount: half }];
   let amount = c.attempt(parseAmount);
   if (c.word("life") === null) return null;
   if (!amount) {
-    amount = parseEqualTo(c);
+    amount = gained && who.player === "you" && ctx.triggerScope === "leaves-self"
+      && c.words("equal", "to", "the", "life", "you", "lost", "when", "it", "entered")
+      ? { amount: "life-lost-on-entry", who, what: { ref: "it" } } : parseEqualTo(c) ?? sharedTrailingAmount(c, ctx);
     if (!amount) return null;
   }
   const effect = gained ? "gain-life" : "lose-life";
   return [{ effect, who, amount }];
 });
+
+/** "Gain life and draw cards equal to X": the coordinated draw of the same
+ * actor states the one amount both instructions use (CR 608.2c). The amount
+ * is read ahead here and consumed by that draw; nothing else may claim it. */
+function sharedTrailingAmount(c: Cursor, ctx: EffectContext): Amount | null {
+  const word = (offset: number, ...values: string[]) => {
+    const token = c.tokens[c.pos + offset];
+    return token?.kind === "word" && !token.possessive && values.includes(token.value);
+  };
+  if (!word(0, "and") || !word(1, "draw", "draws") || !word(2, "cards") || !word(3, "equal")) return null;
+  const at = c.pos + 3;
+  const ahead = new Cursor(c.tokens.slice(at));
+  const amount = parseEqualTo(ahead);
+  if (!amount || !(ahead.done() || ahead.isPunct("."))) return null;
+  ctx.sharedTrailingAmount = { at, end: at + ahead.pos, amount };
+  return c.alias(amount);
+}
 
 const parseGainControl: StepParser = transactionalStep((c, ctx) => {
   const who = parseActor(c, ctx, "gain", "gains");
@@ -1925,14 +2624,16 @@ export function parsePtModifier(c: Cursor): { power: SignedAmount; toughness: Si
 export function parseGainedAbilities(c: Cursor, options: { allowFreshProtectionChoices: boolean; tokenName?: string } = { allowFreshProtectionChoices: true }): GainedAbility[] | null {
   const parseOne = (c: Cursor): GainedAbility | null => c.attempt(c => {
     if (c.punct('"')) {
-      let inner: Token[] = [];
+      const inner: Token[] = [];
       while (!c.done() && !c.isPunct('"')) inner.push(c.next()!);
       if (!c.punct('"') || !lineParser) return null;
-      if (options.tokenName) inner = ownNameAsThisToken(inner, options.tokenName);
+      const body = options.tokenName ? ownNameAsThisToken(inner, options.tokenName) : inner;
       // An ability quoted inside this one uses single quotation marks; within
       // the quoted ability's own text they are its ordinary quotation marks.
-      const ability = lineParser(inner.map((token): Token => token.kind === "punct" && token.value === "'" ? { ...token, value: '"' } : token), []);
-      return ability ? { gained: "quoted", ability } : null;
+      const ability = lineParser(body.map((token): Token => token.kind === "punct" && token.value === "'" ? carryPrintedToken(token, { ...token, value: '"' }) : token), []);
+      // The successful production attests to the entire printed body even
+      // when the token's self-name was rewritten for the inner parse.
+      return ability ? { gained: "quoted", ability: c.markTokens(ability, inner) } : null;
     }
     const abilitiesOf = parseAbilitiesOf(c);
     if (abilitiesOf) return abilitiesOf;
@@ -2043,7 +2744,7 @@ const parsePumpOrGain: StepParser = transactionalStep((c, ctx) => {
   if (!what) {
     // elided subject: "…and gains flying until end of turn"
     if (!ctx.lastSubject) return null;
-    what = ctx.lastSubject;
+    what = c.alias(ctx.lastSubject);
   }
   // A floating "each" after a plural subject only marks that the modifier
   // applies to every member, which a pump/grant over a group already means.
@@ -2162,8 +2863,8 @@ function parseTokenSpecLike(c: Cursor): { types?: string[]; subtypes?: string[];
       if (p === null || !c.punct("/")) return null;
       const t = c.number();
       if (t === null) return null;
-      out.power = { amount: "fixed", value: p };
-      out.toughness = { amount: "fixed", value: t };
+      out.power = c.mark({ amount: "fixed", value: p }, c.pos - 3, c.pos - 2);
+      out.toughness = c.mark({ amount: "fixed", value: t }, c.pos - 1);
       return true;
     });
     let consumed = !!out.power;
@@ -2189,8 +2890,8 @@ function parseTokenSpecLike(c: Cursor): { types?: string[]; subtypes?: string[];
       if (p === null || !c.punct("/")) return null;
       const t = c.number();
       if (t === null) return null;
-      out.power = { amount: "fixed", value: p };
-      out.toughness = { amount: "fixed", value: t };
+      out.power = c.mark({ amount: "fixed", value: p }, c.pos - 3, c.pos - 2);
+      out.toughness = c.mark({ amount: "fixed", value: t }, c.pos - 1);
       return true;
     });
     if (!consumed) return null;
@@ -2225,8 +2926,11 @@ const parseLook: StepParser = transactionalStep((c, ctx) => {
   if (c.word("at") === null) return null;
   const top = c.attempt((c): Effect[] | null => {
     if (!c.words("the", "top")) return null;
-    const topN = c.attempt(parseAmount) ?? { amount: "fixed" as const, value: 1 };
-    c.word("card", "cards");
+    const stated = c.attempt(parseAmount);
+    const noun = c.word("card", "cards");
+    // A bare plural "cards" prints no count; that node stays unlocated.
+    const topN = stated ?? (noun === "card" ? c.mark({ amount: "fixed", value: 1 }, c.pos - 1)
+      : { amount: "fixed" as const, value: 1 });
     if (c.word("of") === null) return null;
     const of = parseZoneRef(c);
     if (!of) return null;
@@ -2262,7 +2966,7 @@ const parseRemoveCounters: StepParser = transactionalStep((c) => {
   if (!counter) return null;
   if (c.word("counter", "counters") === null) return null;
   if (c.word("from") === null) return null;
-  const from = parseObjectRef(c);
+  const from = parseDisjointCounterRecipients(c) ?? parseObjectRef(c);
   if (!from) return null;
   return [{ effect: "remove-counters", counter, count, from }];
 });
@@ -2290,9 +2994,14 @@ const parseCant: StepParser = transactionalStep((c) => {
   const indefinite = c.isWord("a", "an");
   let what = parseObjectRef(c);
   if (!what) return null;
+  // "Creature spells you cast this turn can't be countered": every spell on
+  // the stack was cast this turn (CR 500.2), so the period is the duration.
+  const thisTurn = what.ref === "each" && what.filter.cls === "spell" && what.filter.cast !== undefined
+    && c.attempt(c => c.words("this", "turn") ? true : null) === true;
   if (c.word("can't") === null) return null;
   const action = parseCantAction(c);
   if (!action) return null;
+  if (thisTurn) return action === "be-countered" ? [{ effect: "cant", what, action, duration: { duration: "this-turn" } }] : null;
   // A generic restriction applies to every matching object (e.g. each
   // creature damaged this way after redirection), not one resolution choice.
   // Explicit targets and definite event references retain their cardinality.
@@ -2361,7 +3070,8 @@ const STEP_PARSERS: StepParser[] = [
     actor: (c, imperative, conjugated) => parseActor(c, ctx, imperative, conjugated), amount: parseAmount,
   })),
   transactionalStep(c => {
-    const effect = parseForEach(c, body => parseSentences(body, { modalOptions: [] }));
+    const effect = parsePerObjectCounterKind(c) ?? parseLinkedOwnersBottomPlacement(c)
+      ?? parseForEach(c, body => parseSentences(body, { modalOptions: [] }));
     return effect ? [effect] : null;
   }),
   transactionalStep(c => parseVillainousChoice(c, parsePlayerRef, option => parseSteps(option, { modalOptions: [] }))),

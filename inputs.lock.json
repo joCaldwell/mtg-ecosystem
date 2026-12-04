@@ -1,0 +1,891 @@
+{
+  "schemaVersion": 1,
+  "inputs": {
+    "oracle-source-f8cb9da28e34b01dbd72504f059e012bda62db7d332acd2e3b43e75570e92738.json": {
+      "sha256": "f8cb9da28e34b01dbd72504f059e012bda62db7d332acd2e3b43e75570e92738",
+      "bytes": 203323272,
+      "origin": "Frozen Scryfall Oracle Cards snapshot used by the phase-1 corpus",
+      "captured": "2026-10-11",
+      "usedBy": "Parser archive writer and registered compile manifests",
+      "legacyPath": "generated/oracle-source-f8cb9da28e34b01dbd72504f059e012bda62db7d332acd2e3b43e75570e92738.json"
+    },
+    "paper-printing-evidence-d3a68c4ae14b1349a9d7b9972a19ca8176db06133020b690eb7348d0d972c699.json": {
+      "sha256": "d3a68c4ae14b1349a9d7b9972a19ca8176db06133020b690eb7348d0d972c699",
+      "bytes": 8216961,
+      "origin": "Paper-printing evidence built from default-cards-20261010.jsonl",
+      "captured": "2026-10-10",
+      "usedBy": "Paper scope, parser archive writer and registered compile manifests",
+      "legacyPath": "generated/paper-printing-evidence-d3a68c4ae14b1349a9d7b9972a19ca8176db06133020b690eb7348d0d972c699.json"
+    },
+    "default-cards-20261010.jsonl": {
+      "sha256": "108eef9560a4b2e5fb3e480403cd1cc00824cc80f419fe3436f70665dda171b2",
+      "bytes": 634060108,
+      "origin": "https://data.scryfall.io/default-cards/default-cards-20261010210604.jsonl.gz",
+      "captured": "2026-10-10",
+      "updatedAt": "2026-10-10T21:06:04.155+00:00",
+      "usedBy": "Exact upstream input for the frozen paper-printing evidence",
+      "legacyPath": ".scryfall-cache/default-cards-20261010.jsonl"
+    },
+    "ComprehensiveRules-20260925.txt": {
+      "sha256": "8d860e451f20f38865b725b42d82feb714c725373dd8f3b32b8652b3eeb070ca",
+      "bytes": 977752,
+      "origin": "https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt",
+      "captured": "2026-10-10",
+      "usedBy": "R7 archive writer and rules citations",
+      "legacyPath": "generated/stage2-sweep4/pinned-cr.txt"
+    },
+    "oracle-ast-cap18-attack-destinations.jsonl": {
+      "sha256": "6c844ef334fdd30b564f0e22875ea6c79f24a3339708036de48b3364a7084dd3",
+      "bytes": 422864453,
+      "origin": "Frozen parser cut with header SHA-256 4df08d445447909c0d14b80b3cab14c798ac9269d2d7af69a585e7f257803c6f",
+      "captured": "2026-12-03",
+      "usedBy": "Registered archive admission, witnesses and cut comparisons"
+    },
+    "poolb-decks.sweep5.json": {
+      "sha256": "bb84b3dc46ad1959c619d6ab790333110f74a2a58c8c8d7b17220712d5b455cd",
+      "bytes": 2661682,
+      "origin": "Original Pool B precon snapshot before the Commander legality filter",
+      "captured": "2026-11-27",
+      "usedBy": "Pool B exclusion provenance and the historical Sweep 5 coverage",
+      "legacyPath": "generated/rl-train/poolb/poolb-decks.sweep5.json"
+    }
+  },
+  "collections": {
+    "mtgjson": {
+      "origin": "https://mtgjson.com/api/v5/ (5.3.0+20261125)",
+      "captured": "2026-11-25",
+      "usedBy": "Pool B Commander precon builder",
+      "legacyPath": "generated/rl-train/poolb/mtgjson",
+      "files": {
+        "DeckList.json": [
+          "746c2e328c2be865293678231e6042e9b1824c19c8b60f371ab75713fc0baaff",
+          658224
+        ],
+        "decks/20WaysToWin_SLD.json": [
+          "5ce23341dc0f9ee32c078829d5f91c76cb62191a325626f5964413b14eea7493",
+          287286
+        ],
+        "decks/AbzanArmor_TDC.json": [
+          "d193152d02a0d8e72744704f05098834391c14aab4c4abf15f2bdb0b7db7900f",
+          500450
+        ],
+        "decks/AdaptiveEnchantment_C18.json": [
+          "6b07d4042182fbad1555a875b5176d7461defd8f3fcde002cda298c6e8e8a28e",
+          555164
+        ],
+        "decks/AhoyMateys_LCC.json": [
+          "23d86ec99da83ffd5d2300e7e21322c4dd6bbff8242667b0222ae288de30bfbf",
+          633057
+        ],
+        "decks/AngelsTheyReJustLikeUsButCoolerAndWithWings_SLD.json": [
+          "b4c607ceb1388e21bd99cf2a31307b9f6e1bb3bcfe35fcb2399b25c3baea2464",
+          230035
+        ],
+        "decks/AnimatedArmy_BLC.json": [
+          "005f2cca3cecec57d895ed4fb8f715bb55b809f789eb0e0b8c556872ed95f032",
+          482179
+        ],
+        "decks/ArcaneMaelstrom_C20.json": [
+          "d6876a8adff4231aec7a080fb1731948cd59300452a7cc7504993cad625a6fe5",
+          712818
+        ],
+        "decks/ArcaneWizardry_C17.json": [
+          "09ac9e6005321dec455788f943edbe19c4f40e0945c8d9f039db92ac2c0b570b",
+          573506
+        ],
+        "decks/ArmForBattle_CMR.json": [
+          "39129f7201acfec211ba90609242b770c94afdc7df50471bfe2cc600a6c7a282",
+          624206
+        ],
+        "decks/AuraOfCourage_AFC.json": [
+          "eceab183f2164ad60271498eedbedace79f6fd64e86b0465eaf01f4801e4fccc",
+          802318
+        ],
+        "decks/AvengersAssembleCollectorSEdition_MSC.json": [
+          "74ce56b5f87e5d3fc0cb59f5034a8a03a3d8583917d25880b39d6ec4150ce84f",
+          479119
+        ],
+        "decks/AvengersAssemble_MSC.json": [
+          "ff12f10368803b4d2cae5f241f6f3710ca214aa799fd0ed6d1d761e203cb493c",
+          533395
+        ],
+        "decks/BedeckedBrokers_NCC.json": [
+          "80427517264f60268f410bf28fb5850b7b59fd05574e1d5efad4c6e9e4119733",
+          820836
+        ],
+        "decks/BlameGame_MKC.json": [
+          "18b40672ae2c330dec0134a9a7af59982f2584e7e577491acb50ef946210b0fb",
+          496023
+        ],
+        "decks/BlastFromThePast_WHO.json": [
+          "35b0c6c4aee01feb7d868e201991fdf0ae6db8295f28b3f08ef4300a43d469f1",
+          605727
+        ],
+        "decks/BlightCurse_ECC.json": [
+          "e1cc630647df30ce5ac7cf6fb18e66173e06fd2604b2f05b8a814c30c3037b02",
+          447276
+        ],
+        "decks/BloodRites_LCC.json": [
+          "f35eec38a7c89d114af9004ac288d5ffbcfd014853eb762dfe4baba343a9702c",
+          550334
+        ],
+        "decks/BreedLethality_C16.json": [
+          "871359c416e7401e7988eb6b4095cb1680d10a13f69cc7a559d0834bf19002d1",
+          623125
+        ],
+        "decks/BreedLethality_CM2.json": [
+          "036de41b76a6e48119ec69d81479591346688693d252f8179d26fab97a9431e5",
+          302214
+        ],
+        "decks/BuckleUp_NEC.json": [
+          "d7ba9a77f9d5a58ac880764377402108a6b4126790088b8e886070ae582d336f",
+          649035
+        ],
+        "decks/BuiltFromScratch_C14.json": [
+          "3a1d14b167bb3991c5e4ece145e05ef3d9d94e4631a9a0f7119be95da3fc4d06",
+          460704
+        ],
+        "decks/BuiltFromScratch_CM2.json": [
+          "bc2c9f6f6c94c08b0a5d2615e1d1fcfe86df9a7385a24cb4d259dfd21996e954",
+          212717
+        ],
+        "decks/CabarettiCacophony_NCC.json": [
+          "79ec728bde7af39b3e23b76a788b3a7fc9dbfe855f2cc50544d04ad6d89e8608",
+          785162
+        ],
+        "decks/CallForBackup_MOC.json": [
+          "25788b9d9f97be7a7d8d833f13aefea29382e41ee93386b44646650762933e5b",
+          741843
+        ],
+        "decks/CallTheSpirits_C15.json": [
+          "2842a0fccdf8c5a3966077c35f8da998f620cdc69275cdf3fe6a092724600ec1",
+          507176
+        ],
+        "decks/CallingAllAngels_FDC.json": [
+          "b79f5dde3c48a1ee66ee8d8fa88b347c1a40330524b876078f15ef56e608af84",
+          197167
+        ],
+        "decks/CavalryCharge_MOC.json": [
+          "f2a4abe21985ddde720fbf9e5c0715da0c1401dd99c4d10b91513e51664e0ff7",
+          680502
+        ],
+        "decks/ChaosIncarnate_SCD.json": [
+          "d80cf579c7edde199765578d99b4dabaaf41ed463cd8134f5082d564af0118b2",
+          214375
+        ],
+        "decks/CorruptingInfluence_ONC.json": [
+          "0b83f870ccd439e94bb5e91f6a12dfe88a56d3e8c49c8fce84f8ae1838e897c4",
+          600609
+        ],
+        "decks/CounterBlitzCollectorSEditionFinalFantasyX_FIC.json": [
+          "6ce849b6aba48739b9350ebeb41a28a9a2e602e950aca0169bff90cd158a168c",
+          590153
+        ],
+        "decks/CounterBlitzFinalFantasyX_FIC.json": [
+          "3bce50beaaa2a7f7104af82537f7d5b3dab356d75bee1cec72220996ad146d70",
+          647034
+        ],
+        "decks/CounterIntelligence_EOC.json": [
+          "50dc255ef1407191629fa9579ae1df7be88376a5fc714fd9d4ed69d9f3497a4e",
+          483023
+        ],
+        "decks/Counterpunch_CMD.json": [
+          "dda3986951e921dce76328045cbee68478d2b7ffa203bacf17de1ad40017f3d2",
+          465462
+        ],
+        "decks/CovenCounters_MIC.json": [
+          "4829cf7ba45f5ea365d8db683a096e356dc4913adb91a4d77578480e6ed52c6b",
+          646222
+        ],
+        "decks/CreativeEnergyCollectorSEdition_M3C.json": [
+          "325365edacd60b1f85cb3551e1b6ed62975982eaeabe8ff3269e01114dd2b586",
+          517987
+        ],
+        "decks/CreativeEnergy_M3C.json": [
+          "b779bb5a51b39bcb22e06bbc033765f4c9fd06a8e755b4dc815141bfd0536f6e",
+          575480
+        ],
+        "decks/DanceOfTheElements_ECC.json": [
+          "4db9fc98a3f4ae9cbc8fba579c9f5bc2b61bb1cb71cbbaa86d7d78668c441eb6",
+          496549
+        ],
+        "decks/DeadlyDisguise_MKC.json": [
+          "5a89cfcbf9f0a8c52715c048c950a36f1fb3822775860c1f0866f098e7fbe383",
+          577722
+        ],
+        "decks/DeathToll_DSC.json": [
+          "fc518aa23b6083ccbcb53f86b81f5081ccf340ccd499e9255b91563978d41dca",
+          600297
+        ],
+        "decks/DeepClueSea_MKC.json": [
+          "962639b0617414b6ed78542cd80c277c7168098dfb210f71e804bfc6844ca130",
+          516155
+        ],
+        "decks/DesertBloom_OTC.json": [
+          "be86b05f40568da1785f52dce17ec20d1a2665dfec733acd2d38ad732925eec8",
+          558961
+        ],
+        "decks/DevourForPower_CM2.json": [
+          "edbdcb23d6898a12af613aca5fdc4ecd538d435a13de77b59f7867bf34f6d3f0",
+          259181
+        ],
+        "decks/DevourForPower_CMD.json": [
+          "b4e1be150ef11967814d16c60a88a46a6c04bc750850dd71c2a6e6d1bab27685",
+          460415
+        ],
+        "decks/DivineConvocation_MOC.json": [
+          "937a53def6683fd4efa8486b68ab5b006950e3611b0e663c8b12ad75baf1fb24",
+          678281
+        ],
+        "decks/DoomPrevailsCollectorSEdition_MSC.json": [
+          "deca1d6a662110b70798eb97981e32cff37bcf8b58dca88ffdfb1ed21f3786e2",
+          505636
+        ],
+        "decks/DoomPrevails_MSC.json": [
+          "6e6aae93dcac461e4830126eafcd534d91468dd032b2ada17c9a7988711651ab",
+          554148
+        ],
+        "decks/DraconicDestruction_SCD.json": [
+          "87dba84215f1eef42cd7da9c776a18a35313a97cc049e3fe40716871fc03f70a",
+          203956
+        ],
+        "decks/DraconicDissent_CLB.json": [
+          "aae9f88ea9e7582acbc9ed7f35eb0c1e1ad5550df3ab18528fab8c538dcf97ed",
+          771997
+        ],
+        "decks/DraconicDomination_C17.json": [
+          "bd4090779794c752eefbb559f3eb6b9b93e29865b6b3fbf5ba93640dbce353ec",
+          608194
+        ],
+        "decks/DraconicRage_AFC.json": [
+          "25104e549c412e1c174cc41060159238b9f2cfacc37ef4e5312740583e955db7",
+          710224
+        ],
+        "decks/DungeonsOfDeath_AFC.json": [
+          "c76ece843325ffd67ffc19e3608f0b573d88c9a611aacd06422bfaa8af886055",
+          821539
+        ],
+        "decks/EldraziIncursionCollectorSEdition_M3C.json": [
+          "7e278fb2030fe2aa9f10d88462481d9d4a403ce19d1355f3681aae2e44a7cdc9",
+          540762
+        ],
+        "decks/EldraziIncursion_M3C.json": [
+          "42f69f5f4b0905407a19b669bac0625314929f646d8b89a9df54273545e1dfbe",
+          601089
+        ],
+        "decks/EldraziUnbound_CMM.json": [
+          "2691194a422b0f88e598066c2db06179e6157ee578210dae65cc9db45b27108f",
+          441777
+        ],
+        "decks/ElvenCouncil_LTC.json": [
+          "f34d2219c5cac8d757ff646d31d5c7569a5732a34e4d7832977a1b2dfb765159",
+          578348
+        ],
+        "decks/ElvenEmpire_KHC.json": [
+          "6b1a04b119ae62e1c87ebb791476edea87bab5a9f82d251a615901900914c558",
+          623560
+        ],
+        "decks/EndlessPunishment_DSC.json": [
+          "0b65d169f3e94cf23507f4e0c20979a797dae717e5d25c648aac8853936970e3",
+          595011
+        ],
+        "decks/EnduringEnchantments_CMM.json": [
+          "d3c35b0d61ceb5e826d4e0f9f620da2026f67c9994d1d705dde5be19a843d047",
+          446110
+        ],
+        "decks/EnhancedEvolution_C20.json": [
+          "e52817fe2fc992d84bd862eaab7402b10cff25baf9eee7bb23828f13fd45ae1b",
+          721287
+        ],
+        "decks/EntropicUprising_C16.json": [
+          "439061bc8f07d8f2657194e00dd5acc96ff3466fc3b3debe21bac087b8c83079",
+          644352
+        ],
+        "decks/EternalBargain_C13.json": [
+          "f240f6354d78730d48b63c1c23234fc8e9209696c6fd110544a2ed08797c7dee",
+          485127
+        ],
+        "decks/EternalMight_DRC.json": [
+          "f05098f80815b76f7a803ed00667e3df0437a600a94254ce320c3305a2cc9524",
+          539959
+        ],
+        "decks/EvasiveManeuvers_C13.json": [
+          "079d9fc198051a10a8bf3c8b88e4f085f04ef1d14ff90a12e1da76644da0295a",
+          511383
+        ],
+        "decks/EvasiveManeuvers_CMA.json": [
+          "7ae9ea479650fe24f055c4b14be81e237c7e1cd409b2b5969ba46152a526ef04",
+          270408
+        ],
+        "decks/EveryoneSInvited_SLD.json": [
+          "129469b5f5cc7b1e9375387ea06a9f94e2f7c58b1cb37b6b0ff7da352e4639e4",
+          301834
+        ],
+        "decks/ExitFromExile_CLB.json": [
+          "3fa7a6f542c23391fe5672e2c3a3341fd5560baf316af090813416df14a50a1b",
+          795545
+        ],
+        "decks/ExplorersOfTheDeep_LCC.json": [
+          "873eaca6881b420178bcb303ca5c1b85c818fe8489b67ea774eb6f811d50b339",
+          587629
+        ],
+        "decks/ExquisiteInvention_C18.json": [
+          "cd838d4e81edf0ddf09872652144a3a379e3bc1983053e45f00fc470c5157b49",
+          504706
+        ],
+        "decks/FacelessMenace_C19.json": [
+          "294a6c40e09356e108804c61193df7e95a76abcbc56511e9f532f3f882d30b66",
+          687713
+        ],
+        "decks/FaeDominion_WOC.json": [
+          "a9631abdb2e7cb39336e74ec4d20c31d7fa0ad948104278995871b3a48bc677f",
+          513108
+        ],
+        "decks/FamilyMatters_BLC.json": [
+          "e1f346a577927a2480a54ae8be6274055cf75929682b82d9bdc5a84acbe2e1b5",
+          490113
+        ],
+        "decks/FederationFleetCollectorSEdition_TRC.json": [
+          "1a09a7b80d2b82f3a145bce1862ade72a6c4019ace7e8136b2afe968bdde1d78",
+          563377
+        ],
+        "decks/FederationFleet_TRC.json": [
+          "bf77869949e3f3ff87b24fcadf681868b23511f61a36c923bca03f40f4c5ef22",
+          586742
+        ],
+        "decks/FelineFerocity_C17.json": [
+          "58a8b993ea36cd645db5a20d070ca292cfe74eba5a56e8ca7fb86ae570cb62e6",
+          575508
+        ],
+        "decks/FirstFlight_SCD.json": [
+          "33ae1753504ce534698df9133492b645644124471c1d63eef6ada031951e1d77",
+          198219
+        ],
+        "decks/FoodAndFellowship_LTC.json": [
+          "9c951b664d16ae4953a198b47c3be8c925f966b10943436197a829ba5f2d7465",
+          701213
+        ],
+        "decks/ForcesOfTheImperiumCollectorSEdition_40K.json": [
+          "1c3f5799617108c2fed2e39ab8b5d2ba83c95a75f8ca74115dc4dc56e735d755",
+          214971
+        ],
+        "decks/ForcesOfTheImperium_40K.json": [
+          "80c229f6617c2b8eaf7324ad592fcf03af8e759b552c61fba10b5af3001b28e1",
+          439354
+        ],
+        "decks/ForgedInStone_C14.json": [
+          "5802875f04c6a0173d35505aa5d441d8b563f70a8bdc7524f9482298efbc2a21",
+          437328
+        ],
+        "decks/FromCuteToBrute_SLD.json": [
+          "8a895a4af4f15ca7be752b6cda01ad57a315c16c79dce59e5e1517a7e8619e84",
+          370427
+        ],
+        "decks/GoblinStorm_SLD.json": [
+          "d8683388189583d71d4c2695c50c79bab7d1580a002b36cd0861bf4db2db6e4f",
+          240811
+        ],
+        "decks/GrandLarceny_OTC.json": [
+          "07ce559d1b2a093f27acd5fe1d410f1840c3faab0f3084d22e0f00b5dcfc585a",
+          556505
+        ],
+        "decks/GraveDanger_SCD.json": [
+          "15cd1eecb464b5482a0272d6a87993320fac9af14670076dc754d8f32d1a3ccb",
+          209452
+        ],
+        "decks/GraveyardOverdriveCollectorSEdition_M3C.json": [
+          "fae8437be42b928692fafcb45157c7276d410b244d0ffed4544ec6435694b8b5",
+          505006
+        ],
+        "decks/GraveyardOverdrive_M3C.json": [
+          "64f0d810f6e830dd3c391286e75b3d5988197e802a971a573883986c65deaa32",
+          522702
+        ],
+        "decks/GrowingThreat_MOC.json": [
+          "2289e2001b0a2b332787e6465074538f6d59c54724bf78d234b04fc8bff75c96",
+          651119
+        ],
+        "decks/GuidedByNature_C14.json": [
+          "87dd4082cf29161210a5c5f8955b483d6b436baf8f153151c2c6b483acb3ea71",
+          462503
+        ],
+        "decks/GuidedByNature_CMA.json": [
+          "08dadba14fc7e7b0d5e89795b63fe33260885166ceecbe5077c7268ad4f6a3bf",
+          230620
+        ],
+        "decks/HailCaesar_PIP.json": [
+          "35d5e467c5861a1236911d3a8d3400c35b8c5b302af158e491e16222b07c54b7",
+          694784
+        ],
+        "decks/HatsuneMiku_SLD.json": [
+          "a16c531aaa2f5e556f4fa4ba5b347e66d852b034104cb8b539e6cf7dc36269be",
+          262599
+        ],
+        "decks/HeadsIWinTailsYouLose_SLD.json": [
+          "33c02a0e11790a089efbaac5adda357c86b0c95f0a1a9de602a894a609b71d2f",
+          256472
+        ],
+        "decks/HeavenlyInferno_CMA.json": [
+          "7d14ee018142fd2ba5b5c9d900851c0541d59b986ee9835aabe0c29b1e5d827d",
+          264932
+        ],
+        "decks/HeavenlyInferno_CMD.json": [
+          "eba5dd471142d763b5401747fb7cc2623c71a9802a6166845a4ffc3a08871ed0",
+          475312
+        ],
+        "decks/InventSuperiority_C16.json": [
+          "7464a1f5e038e2a22f36c7cdb0a3c26283218ed6655e23fd4287734616c02bbe",
+          628800
+        ],
+        "decks/JeskaiStriker_TDC.json": [
+          "ea927734d960af5858616895397dd055ae21d1a0aa647fdbb48b8da8f050741a",
+          551632
+        ],
+        "decks/JumpScare_DSC.json": [
+          "1c9175efaf2f3b540885e2aa3b7976916d74a6bf4afdb11d009ea3e703a06245",
+          634227
+        ],
+        "decks/KeenEngineering_FDC.json": [
+          "f2bb3899fb3dab2d822e6e47f4e6d8613820795190c063f8b357cf7d56a802cb",
+          184828
+        ],
+        "decks/KlingonFuryCollectorSEdition_TRC.json": [
+          "94eb0d3761decfabefbaa565975584dad79dd498d76f9886dd3ba59ba252a806",
+          544877
+        ],
+        "decks/KlingonFury_TRC.json": [
+          "82ee8f3184f53dc2b5696991b21fd3ea1573278e12a87125a7a1f2d5e43a3762",
+          567165
+        ],
+        "decks/LandSWrath_ZNC.json": [
+          "d4ea69d9dc3ca3013de9d815e7726ec1389e54facc218ed1011c561a93da8453",
+          641516
+        ],
+        "decks/LandingPartyCollectorSEdition_TRC.json": [
+          "3aa4404195b49510765b9c9084ab172ed5cdfe0e2575443b12397bfdfb8e1931",
+          594621
+        ],
+        "decks/LandingParty_TRC.json": [
+          "cac918236828f227b4c4a8a47f2cec41299681dd6b446a3dd4b9dd553e66f7cb",
+          635759
+        ],
+        "decks/LegendsLegacy_DMC.json": [
+          "482349548ce75fcbbb8669214d84af968c94bbc6b731b235d60a4746ebe039f7",
+          622551
+        ],
+        "decks/LimitBreakCollectorSEditionFinalFantasyVii_FIC.json": [
+          "412151f29255aa78c2964e897fff80790248f439b9f02237aa42cb5db77fb2ab",
+          565657
+        ],
+        "decks/LimitBreakFinalFantasyVii_FIC.json": [
+          "7f5cfa007d05b7dd843e25a6702283d18d681b127f6da61d17ea06c221c817f7",
+          631781
+        ],
+        "decks/LivingEnergy_DRC.json": [
+          "f44ec8a157df87298b7d0de363ca1b1b526c55e9f5e092382f9e4b6c64096ecb",
+          573580
+        ],
+        "decks/LoreholdLegacies_C21.json": [
+          "392d8624d81e1af6c3e2314f12c440b550c1bb5347666bc8db9faf15d489fb19",
+          685831
+        ],
+        "decks/LoreholdSpirit_SOC.json": [
+          "1433228180c2895a0bd173dc71f0212b6a22e0c2aa7bb754eb3ed72294d7359b",
+          400517
+        ],
+        "decks/MaestrosMassacre_NCC.json": [
+          "aa14735fcd2ac2cad3124d79a454f5627f0d0bba7315a8c441e101f49675db21",
+          787986
+        ],
+        "decks/MarduSurge_TDC.json": [
+          "eb9c0a2129009a318f398ce18a1f408af5a0a2b0fd42efa27f5d461b24be6cd1",
+          537597
+        ],
+        "decks/MastersOfEvil_WHO.json": [
+          "159d04ab36147ac3c54eba8ed5107807eb9ef288068bf2e996c50cd6188cf7f5",
+          605221
+        ],
+        "decks/MercilessRage_C19.json": [
+          "f50b02aad6cdb4910d4d0efe2eb0bf732729aff1b146a8f841af44710ad7da2a",
+          650406
+        ],
+        "decks/MindFlayarrrs_CLB.json": [
+          "94e75a4d1db3cbe2265932c6753a90e9e759ba4e718dc73d15ce93d51787c449",
+          751825
+        ],
+        "decks/MindSeize_C13.json": [
+          "af8d8281517aad5cf4822b7038bc8869d301c77250485b00f15e236f52c790c7",
+          510920
+        ],
+        "decks/MiracleWorker_DSC.json": [
+          "1289855399a836b116340394fee62575f17153f3b0a6fe3624efbc3fbccc9239",
+          630807
+        ],
+        "decks/MirrorMastery_CMD.json": [
+          "ae43e960491349b00a20c8f069e079ed311b3fdb546a1fceaf5247c1ddf6eccb",
+          465288
+        ],
+        "decks/MishraSBurnishedBanner_BRC.json": [
+          "d6f3188af2ea8bb7845539a67d82f7ab4e0f561e521490dcc4b0ee661f385c0f",
+          569365
+        ],
+        "decks/MostWanted_OTC.json": [
+          "5f20c51cba5ebf1e2a3ba81619d10d9edb07c1223163ab663ba4cda8025d7c2d",
+          608128
+        ],
+        "decks/MultiverseReforged_FRC.json": [
+          "ca706735e730c972e568c2947f418c0afcad316e73bb8358a466fc279145f8bc",
+          538027
+        ],
+        "decks/MutantMenace_PIP.json": [
+          "724035b56fbbe6dc50497ba7a1a5b2d6462df11831f4590010fe1f8e6f9b89fe",
+          712362
+        ],
+        "decks/MysticIntellect_C19.json": [
+          "a85019b8671cafcae3fa7995eccf49f2b6b54e0abdd885506a331976979cd0cf",
+          639911
+        ],
+        "decks/NatureOfTheBeast_C13.json": [
+          "3e09b36b602094c00cb98376deb8142fffe8f92657872eec3adc165205df673b",
+          530050
+        ],
+        "decks/NatureSVengeance_C18.json": [
+          "8fd06c4ee5f36fafb8879ddde082f6c07bac4e2f36ce776ae005b7a7d0b5b848",
+          549087
+        ],
+        "decks/NecronDynastiesCollectorSEdition_40K.json": [
+          "80c96f4f2a5c8e3db6aa353e7213eb9e16e5b7fc485db78058a59130b8b54382",
+          181460
+        ],
+        "decks/NecronDynasties_40K.json": [
+          "6149b18a12e739663cd46b1b3ac26e9468d54f122d64d754cdd52720fc9afeff",
+          399970
+        ],
+        "decks/ObscuraOperation_NCC.json": [
+          "6891c7a37ed16b034ef92fdd0afab2dff2118dae08bc790590302289f6a8060d",
+          805698
+        ],
+        "decks/OddsAndEnds_SLD.json": [
+          "39d3612dea3f9e0fac187e5e2ad392834878d4bb11755a969fd057bf37444cd7",
+          283173
+        ],
+        "decks/OpenHostility_C16.json": [
+          "3bd10c66c5dd7ede43840e4a34a69034eae71056c1c8a4f4c6b415ea5214d231",
+          649667
+        ],
+        "decks/Painbow_DMC.json": [
+          "f20ab26d87a73e030a5e7f38b03bd4ca311d8e606b32ce749c9d76ad0df790e3",
+          653236
+        ],
+        "decks/ParadoxPower_WHO.json": [
+          "686efbd439360213dc1778d9a7f71f67378885747fbffb31afc7faea4aeed279",
+          619453
+        ],
+        "decks/PartyTime_CLB.json": [
+          "1e3c4622ebe0486692c1d22ea6c3730c9f5cb3620ab26e44949be2ff3364bffe",
+          790305
+        ],
+        "decks/PeaceOffering_BLC.json": [
+          "eb229c73a64c85401adf7a1e1c8a4978c4297383d2ffffa76ca340974d2f3199",
+          535369
+        ],
+        "decks/PeerThroughTime_C14.json": [
+          "eb957d5c373d84bb097cb3e8245f1812f2a6ce39f835d5a5f00b3a8937ea7344",
+          451951
+        ],
+        "decks/PhantomPremonition_KHC.json": [
+          "11f53a8f993154e4250a11a236153f7508bdd7bfeb2307d647b381c62798bfac",
+          670024
+        ],
+        "decks/PlanarPortal_AFC.json": [
+          "0fb7cdaa728065ae114e2057035e489707fb249b65d0d91ff56ed4ae10360992",
+          744292
+        ],
+        "decks/PlaneswalkerParty_CMM.json": [
+          "876cec0b9c404381707e3e1ed3d235dadac8f231e44d128ebe3a28817bd17293",
+          472090
+        ],
+        "decks/PlunderTheGraves_C15.json": [
+          "bba34930e77fe07276b756919a8293c75795356d9e12779d37d0148e992f61ec",
+          508194
+        ],
+        "decks/PlunderTheGraves_CMA.json": [
+          "cc607a0429f6bc0dc124fca5908d35fe5c3dac0bc5a49a9789d1718960d0c31f",
+          277373
+        ],
+        "decks/PoliticalPuppets_CMD.json": [
+          "38edd4da6950917a2d364bcca6f68585ad7c6b3cc4991880f0d0d279fc20114e",
+          466324
+        ],
+        "decks/PowerHungry_C13.json": [
+          "c80fd5228d56269194f1a98f9618a6f03986848a10f09a37bf5d48957194d793",
+          494044
+        ],
+        "decks/PrimalGenesis_C19.json": [
+          "9f6dad9d0182ce5680cf4df5bcb248100e8d8f196b74840143da9c907c42e242",
+          652326
+        ],
+        "decks/PrismariArtistry_SOC.json": [
+          "9c7f0c027afab922780cba4f5851b9e536d3d8b58ed3713c6f7ae4f98bf903af",
+          434326
+        ],
+        "decks/PrismariPerformance_C21.json": [
+          "33740100699472746edcaad8b4e5b8bc3224e1fa87975cfc15f2fa92839968a2",
+          740888
+        ],
+        "decks/QuandrixUnlimited_SOC.json": [
+          "3f93cec9c613c53a9aa0a85cc2e956017fdac224fda9cc060d7b2461aa99226f",
+          375566
+        ],
+        "decks/QuantumQuandrix_C21.json": [
+          "0e89370e329fa45663c38a60f6c15b6e2da96c6ac88248040692378afcb69ac1",
+          694362
+        ],
+        "decks/QuickDraw_OTC.json": [
+          "15ed71135b4de0f59e9f871d98a818c25c47ea7d05f5621076a0bbb6559fcd75",
+          482718
+        ],
+        "decks/RainingCatsAndDogs_SLD.json": [
+          "4b2adfda0ba65b405c46e8c61eb89d5d8d525013687a934c1ce9f7d1bf3605e0",
+          257934
+        ],
+        "decks/ReapTheTides_CMR.json": [
+          "33bb074dd91ae123bac3be25a05d37a52e3ee92b5198ef00aeb9ed2dc9ecd6c1",
+          590948
+        ],
+        "decks/RebellionRising_ONC.json": [
+          "8309aaaa771d5f23be7c2814527337a1ecaa476eb12456fc8eeccdfc3d4f9843",
+          521187
+        ],
+        "decks/ReignOfDragons_FDC.json": [
+          "f042d2345d434b1196f22b4d769d1ce203dba5c328ca60dfd64d404a374f6f59",
+          234567
+        ],
+        "decks/RevenantRecon_MKC.json": [
+          "2c117854f9ac43e985add5716b10f72842e4b0a7a92bef0b51710c39ca9e59e6",
+          494356
+        ],
+        "decks/RevivalTranceCollectorSEditionFinalFantasyVi_FIC.json": [
+          "f73b7ce2a8abb007a3ded1bd965af184fac96bae6afefa38bc6596450dc4e01d",
+          541199
+        ],
+        "decks/RevivalTranceFinalFantasyVi_FIC.json": [
+          "9e10bf28950057ad0b5b6f0699672435c333bac0cd24d02f9d45f7d6f91fd229",
+          606970
+        ],
+        "decks/RidersOfRohan_LTC.json": [
+          "09d769fa89d52aba09644c576846cf607a0f8543646f448775ed5f4b5c73c63b",
+          663365
+        ],
+        "decks/RiveteersRampage_NCC.json": [
+          "c8547cd7e6322f361428c571c70715fda926856dea027060748d8094b6b30924",
+          779600
+        ],
+        "decks/RuthlessRegiment_C20.json": [
+          "a6317b31561638b80967024a61ce01adb327d41298d2f1b0b4d1bdfb4940e5ef",
+          711162
+        ],
+        "decks/Science_PIP.json": [
+          "09cdaf53ce9540e785fee2c7bcea4710524fc11da2436dff8eed98c0a19e9aff",
+          710531
+        ],
+        "decks/ScionsSpellcraftCollectorSEditionFinalFantasyXiv_FIC.json": [
+          "724cbb67c981b17a6937dc572d0685819724c14883b92f5291e74dbdd2ddd2f4",
+          567748
+        ],
+        "decks/ScionsSpellcraftFinalFantasyXiv_FIC.json": [
+          "403b1ccd2fd11896a3e77cfe898c830cb7d87e57efbaf0d166963b521250d2fd",
+          642613
+        ],
+        "decks/ScrappySurvivors_PIP.json": [
+          "d97aef189a863870aacf7f4140a0d79fed694788edef741f26228a7e6dedbca9",
+          688492
+        ],
+        "decks/SeizeControl_C15.json": [
+          "39bb6bfdb4a0d6f4153be615ca93fab7a756f67c21a38376caad24b1bf5e9d1e",
+          518153
+        ],
+        "decks/SilverquillInfluence_SOC.json": [
+          "bce3fc5a5abf1a5ae41a022caf6af54bff7c4f4eae13866c0346cc1d8b232037",
+          403961
+        ],
+        "decks/SilverquillStatement_C21.json": [
+          "4f4f65b69e3fb8f80136c2a72a67607cebce727fd79e696b0c629a2ce09eee5a",
+          665866
+        ],
+        "decks/SliverSwarm_CMM.json": [
+          "d1911679b41275cdc17b9fb812be3d023b99dfa121c9129d92e8e612cba10588",
+          456730
+        ],
+        "decks/SneakAttack_ZNC.json": [
+          "131b15619534b1d63ca167047ca6b61689cba0d58496eb78770fc18563f759a3",
+          572590
+        ],
+        "decks/SpiritSquadron_VOC.json": [
+          "06c7a9c8ed942904631d17f358b5544ed81f3ea570320e3ed747eb9ec7d583e1",
+          637653
+        ],
+        "decks/SquirreledAway_BLC.json": [
+          "d47a7ebddd1c221912838dcae7e4ae496f95e930f4e3038088945ec636ae6a7a",
+          476410
+        ],
+        "decks/StalwartUnity_C16.json": [
+          "4a66584878d879e58fad1722aaea805e84372b08716438c0641f3b9985c7502a",
+          628076
+        ],
+        "decks/SubjectiveReality_C18.json": [
+          "0b978ddf004b028cf55804c92a418ecb38e932e26f6aaffff9c70c9f92d19211",
+          603966
+        ],
+        "decks/SultaiArisen_TDC.json": [
+          "9c5edd2bd5ae339c7bcd22edde753357d0781207a3395f18dacbed5afe58c180",
+          536525
+        ],
+        "decks/SwellTheHost_C15.json": [
+          "163dbee563975122b8d6378f91922b376f54a6a40c81c2fadadca82f7a0365f4",
+          518307
+        ],
+        "decks/SwornToDarkness_C14.json": [
+          "9e0a3d467b19855a870a56383b1717c315af71e5cdc177d4e62ea4a35b70ff8b",
+          433537
+        ],
+        "decks/SymbioticSwarm_C20.json": [
+          "3467cd2df6eddd3faefdcc15a0b5b5328685afb753afcbcfc77e6e590bdc041a",
+          698849
+        ],
+        "decks/TemurRoar_TDC.json": [
+          "f168fc139b8f020a0ec7ffa0d75b4bc3f28620153263de21295f063068e2c483",
+          558380
+        ],
+        "decks/TheFantasticFourCollectorSEdition_MSC.json": [
+          "c3ac3bc95b30f7bec3c21cf7157121c0e8569392f9c3782a09b9b8e7a910a10c",
+          534174
+        ],
+        "decks/TheFantasticFour_MSC.json": [
+          "406675ab8f7312952912eb108d592bb564b24427e1c43fdb5d9774e81c326c75",
+          580910
+        ],
+        "decks/TheHostsOfMordor_LTC.json": [
+          "8146cb9752da2a5f4f34d55cbd87124dc2c8943693db8a93b5acfa0a63d96d7a",
+          684504
+        ],
+        "decks/TheRuinousPowersCollectorSEdition_40K.json": [
+          "550004d0a9ade6c80be05b392eb4c08d09be0841fd13503a98d311ad6ab28257",
+          206035
+        ],
+        "decks/TheRuinousPowers_40K.json": [
+          "fdb3f78287b44e005b7dc052a0a6c02d123ffa4234ed503bb5acd0f7fa6ab961",
+          426315
+        ],
+        "decks/TimelessWisdom_C20.json": [
+          "8f24abc339b0b3bb75b1c6574d2d066f30aa19d2987de6b2ea0f901740453619",
+          715359
+        ],
+        "decks/TimeyWimey_WHO.json": [
+          "b4f7f6b25fa47c6469a6c2400085904caa103d784fedbc070bebd957ee37560a",
+          641628
+        ],
+        "decks/TinkerTime_MOC.json": [
+          "34f78e8f4e51a0cde9a2ead5cb3afa80a8ee2ffc83e9c9b7f6d3251994c60abc",
+          676994
+        ],
+        "decks/TokenTriumph_SCD.json": [
+          "d621d813ce71b70318ef2f8fcf5ddc2a6dc8bf70bd52cfef6020ba35b838356d",
+          206880
+        ],
+        "decks/TramplesaurusRex_FDC.json": [
+          "58c4f171afc7bc6556ac8da53285a924198ebd65cf57deca93d1bb70fcd5fd3a",
+          193435
+        ],
+        "decks/TrickyTerrainCollectorSEdition_M3C.json": [
+          "cb947b907b76ee219534628f26b3159ab936dc13da77e6840f967b7f5dd01c56",
+          521669
+        ],
+        "decks/TrickyTerrain_M3C.json": [
+          "faac9c9aec7a7e3d217567ae50c8ae54cdf8bded9699d65db88e1d56617ac295",
+          520884
+        ],
+        "decks/TurtlePower_TMC.json": [
+          "62e9a5262c517462a4d37473d3a8e4842a98dcb2fa4fe7d047c5c9445c3d3d6b",
+          539643
+        ],
+        "decks/TyranidSwarmCollectorSEdition_40K.json": [
+          "2f4e9f0a6b297159e181ebd000bcb6a9db3bb0318b01f6d22a2aa0161d104f86",
+          212488
+        ],
+        "decks/TyranidSwarm_40K.json": [
+          "470099e96158513d3303a37775853f609092ad3fe1b5b48d299ac7d164e93b80",
+          431085
+        ],
+        "decks/UndeadUnleashed_MIC.json": [
+          "4456ab49fda7ec5bfdda83a12514016f0f632b4bfbe75989e0112e373106e91b",
+          617743
+        ],
+        "decks/UpgradesUnleashed_NEC.json": [
+          "192a5d2a2e23e19c5898078f4aff0cbce84aa9a77e164100bfc8af58e9d91033",
+          692409
+        ],
+        "decks/UrzaSIronAlliance_BRC.json": [
+          "496c9d38bbe85f88374918e805457fb8b5ba067a7257b0c132b599740a3040a7",
+          541296
+        ],
+        "decks/VampiricBloodline_VOC.json": [
+          "38940659857f7b5085be677045fd93b0a066513ac61211b0d4860c3ca116d699",
+          651708
+        ],
+        "decks/VampiricBloodlust_C17.json": [
+          "bc82809b87a489efc97c51f29336eeacbadde12843893c9619f5d4184d79c734",
+          580896
+        ],
+        "decks/VelociRampTor_LCC.json": [
+          "39c51a0367441d2413423561ae68a70fa78194d67bd0f98fdb320ad9192639cc",
+          622001
+        ],
+        "decks/VirtueAndValor_WOC.json": [
+          "8bb03e531309d318f8eed811dca13862f2db4781f7119331e4279da07e15c25c",
+          504580
+        ],
+        "decks/WadeIntoBattle_C15.json": [
+          "39ac4c53fb84edf333a2909246ff57baecccce82648ca4163942a01e5c4e6428",
+          505220
+        ],
+        "decks/WadeIntoBattle_CM2.json": [
+          "da8d74d7f66b0e17aa936af00f605379aed11a5f273d6586e4af48352e0731af",
+          251567
+        ],
+        "decks/WakandaForeverCollectorSEdition_MSC.json": [
+          "1b05a15162a1b61c4f5d6ea4e63e6bde3cd27a281d1117eac4ad1455a20d0be4",
+          455129
+        ],
+        "decks/WakandaForever_MSC.json": [
+          "68a786f4f98d356a48730118a5943458e28897b017792b35813058e725b52b43",
+          471175
+        ],
+        "decks/WeAreTheBorgCollectorSEdition_TRC.json": [
+          "2abac6035b7db247e65a71b19dbbb134594e55c1e94ac44e9d306515d10c503e",
+          540657
+        ],
+        "decks/WeAreTheBorg_TRC.json": [
+          "ca62186024a8a53cb3b8764e163c739bfbf28d99be7995c74711b98292ed74ca",
+          576560
+        ],
+        "decks/WitherbloomPestilence_SOC.json": [
+          "ea822b5160813394c572685dc6fc40462ce139b2762ce9e8e63fdc35418c5514",
+          371623
+        ],
+        "decks/WitherbloomWitchcraft_C21.json": [
+          "7aa418d29c29aaeee07d3d72133201a86124e94f58eb89e5b2d38fc825044f3d",
+          657813
+        ],
+        "decks/WorldShaper_EOC.json": [
+          "e682ec19a9b3e8be5c6e2e95cb65e3b9896d075dc03fb88a00043968a570d834",
+          478076
+        ],
+        "decks/WretchedRanks_FDC.json": [
+          "64e410ca80d1f6ed694490a89d594c0513fef9f1a09ed45673b75bdf22898e63",
+          181542
+        ]
+      }
+    }
+  }
+}

@@ -1,3 +1,6 @@
+// Server code identity only; engine build identity lives in the leaf
+// `mtg-build-id` crate so unrelated engine edits never invalidate mtg-server.
+
 use sha2::{Digest, Sha256};
 use std::{
     env, fs,

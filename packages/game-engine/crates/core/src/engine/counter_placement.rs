@@ -1,591 +1,777 @@
-//! Prospective +1/+1 placements. CR 101.4, 122.6, 601.2d, 608.2b, 614.1a/4/5, 616.1, 704.4.
+//! Prospective permanent and player counter placements. CR 101.4, 122.6, 601.2d, 608.2b, 704.4.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
-//! Freeze instruction allocations, stage replacements separately for each incarnation,
-//! then place all surviving amounts in one batch. Costs and their reversal are separate.
+//! Freeze instruction allocations, then place all surviving amounts in one
+//! batch. Costs and their reversal are separate.
 use super::*;
-use mtg_contracts::{CounterPlacementModification, CounterRecipient};
+use mtg_contracts::kir::{CounterKind, PlayerCounterKind, PlayerExpr};
 
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct CounterPlacementEffectKey {
-    pub source: ObjectId,
-    pub ability: u32,
-}
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct CounterPlacementApplication {
-    pub effect: CounterPlacementEffectKey,
-    pub provider: ObjectBefore,
-    pub recipient: ObjectBefore,
-    pub modification: CounterPlacementModification,
-    pub before: Quantity,
-    pub after: Quantity,
-}
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct CounterPlacementMember {
+pub struct CounterPlacementMember {
     pub object: ObjectId,
-    pub original_amount: Quantity,
+    pub counter: CounterKind,
     pub amount: Quantity,
-    pub applications: Vec<CounterPlacementApplication>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct CounterPlacementTransaction {
+struct PlayerCounterPlacement {
+    player: PlayerId,
+    poison: Quantity,
+    energy: Quantity,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CounterPlacementTransaction {
     pub members: Vec<CounterPlacementMember>,
-    current: usize,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    players: Vec<PlayerCounterPlacement>,
     pub cause: BatchCause,
     pub frame: Box<Resolving>,
+    /// The saved kernel task an evaluated placement resumes, whose resolving
+    /// invocation `frame` copies for its cause.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kernel: Option<FrameLink>,
 }
-/// A viewer's public provider reference plus the definition's ability index.
-/// Decision tokens bind it to one exact instruction and applied prefix.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct CounterPlacementEffectHandle {
-    pub source: ObjectHandle,
-    pub ability: u32,
-}
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct VisibleCounterPlacementCandidate {
-    pub effect: CounterPlacementEffectHandle,
-    pub modification: CounterPlacementModification,
-    pub amount_before: Quantity,
-    pub amount_after: Quantity,
-}
-impl Game {
-    pub(super) fn begin_counter_placement(
-        &mut self,
-        frame: Resolving,
-        object: ObjectId,
-        amount: Quantity,
-        cause: BatchCause,
-    ) -> Result<(), String> {
-        if amount.is_negative() {
-            return Err("negative counter placement".into());
-        }
-        if amount == Quantity::zero() || !self.is_battlefield_creature(object) {
-            return self.finish_instruction(frame, InstructionOutcome::Effect { actual: None });
-        }
-        self.begin_counter_placements(frame, vec![(object, amount)], cause)
+impl CounterPlacementTransaction {
+    pub(super) fn has_players(&self) -> bool {
+        !self.players.is_empty()
     }
-    pub(super) fn begin_counter_placements(
+}
+impl RulesTxn {
+    /// CR 122.6: an evaluated kernel step's placement, which resumes `kernel`.
+    #[inline]
+    pub(super) fn begin_kernel_counter_placements(
         &mut self,
         frame: Resolving,
+        counter: CounterKind,
         allocations: Vec<(ObjectId, Quantity)>,
         cause: BatchCause,
+        kernel: FrameLink,
     ) -> Result<(), String> {
-        self.validate_counter_allocations(&frame, &allocations, &cause)?;
-        if allocations.is_empty() {
-            return self.finish_instruction(
-                frame,
-                InstructionOutcome::CounterPlacements { actual: vec![] },
-            );
-        }
-        let members = allocations
-            .into_iter()
-            .map(|(object, amount)| CounterPlacementMember {
-                object,
-                original_amount: amount.clone(),
-                amount,
-                applications: vec![],
-            })
-            .collect();
-        let mut transaction = CounterPlacementTransaction {
-            members,
-            current: 0,
-            cause,
-            frame: Box::new(frame),
-        };
-        transaction.current = self.counter_member_index(&transaction);
-        self.state.rules.frame = Frame::CounterPlacement { transaction };
-        if self.counter_placement_candidates().is_empty() {
-            return self.counter_placement_step();
-        }
-        Ok(())
+        begin_kernel_counter_placements(self, frame, counter, allocations, cause, kernel)
     }
 
-    fn counter_instruction<'a>(&'a self, frame: &'a Resolving) -> Result<&'a Instruction, String> {
-        self.program_for(&frame.spell)?
-            .instructions
-            .get(frame.cursor as usize)
-            .ok_or_else(|| "missing counter placement instruction".into())
+    #[inline]
+    fn begin_counter_transaction(
+        &mut self,
+        frame: Resolving,
+        members: Vec<CounterPlacementMember>,
+        players: Vec<PlayerCounterPlacement>,
+        cause: BatchCause,
+        kernel: Option<FrameLink>,
+    ) -> Result<(), String> {
+        begin_counter_transaction(self, frame, members, players, cause, kernel)
     }
 
-    fn validate_counter_allocations(
+    #[inline]
+    pub(super) fn has_object_counters(&self, object: ObjectId) -> bool {
+        has_object_counters(self, object)
+    }
+
+    /// CR 122.1: counters of every kind go on any present permanent; the
+    /// P/T and keyword kinds act only while it is a creature (CR 122.1a-b).
+    #[inline]
+    pub(super) fn counter_recipient(&self, object: ObjectId) -> bool {
+        counter_recipient(self, object)
+    }
+
+    /// CR 701.34a: one more counter of each kind the permanent has.
+    #[inline]
+    fn existing_object_counters(
+        &self,
+        object: ObjectId,
+        amount: &Quantity,
+    ) -> Result<Vec<CounterPlacementMember>, String> {
+        existing_object_counters(self, object, amount)
+    }
+
+    /// CR 122.3, 704.5q: the annihilation a permanent with both +1/+1 and
+    /// -1/-1 counters undergoes at the next state-based check.
+    #[inline]
+    pub(super) fn annihilation(o: &Object) -> Option<ProposedEvent> {
+        annihilation(o)
+    }
+
+    /// CR 122.1, 608.2b, 609.3: remove up to the named amount from the
+    /// legal battlefield target. No removal occurs once that kind is gone.
+    #[inline]
+    fn target_counter_removal(
         &self,
         frame: &Resolving,
-        allocations: &[(ObjectId, Quantity)],
-        cause: &BatchCause,
-    ) -> Result<(), String> {
-        if allocations.len() > 2
-            || allocations.iter().any(|(_, n)| *n <= Quantity::zero())
-            || matches!(allocations, [(a, _), (b, _)] if a.card == b.card)
-        {
-            return Err("invalid counter placement members".into());
-        }
-        let block = match self.counter_instruction(frame)? {
-            Instruction::DistributePlusOneCounters {
-                count,
-                minimum_targets: 1,
-                maximum_targets: 2,
-                source_block,
-            } if *count == Quantity::from(2) => {
-                if allocations != self.allocated_counter_targets(frame)?.as_slice() {
-                    return Err("divided counter allocation mismatch".into());
-                }
-                source_block
-            }
-            Instruction::PutPlusOneCounters {
-                on,
-                amount,
-                source_block,
-            } => {
-                let object = match on {
-                    CounterRecipient::Source => Some(&frame.spell.source),
-                    CounterRecipient::Target { target_slot }
-                        if frame.legal_targets.get(*target_slot as usize) == Some(&true) =>
-                    {
-                        self.bound_object_target(&frame.spell, *target_slot as usize)
-                    }
-                    _ => None,
-                };
-                if !matches!(allocations, [(id, original)] if Some(id) == object && original == amount)
-                {
-                    return Err("fixed counter allocation mismatch".into());
-                }
-                source_block
-            }
-            Instruction::PutSourcePlusOneCountersForCastColors { source_block } => {
-                if !matches!(allocations, [(object, _)] if *object == frame.spell.source) {
-                    return Err("cast color counter allocation mismatch".into());
-                }
-                source_block
-            }
-            _ => return Err("counter placement instruction origin".into()),
-        };
-        if frame.stack_id != frame.spell.id || *cause != Self::staple_cause(frame, *block) {
-            return Err("counter placement cause".into());
-        }
-        Ok(())
+        slot: u32,
+        counter: &CounterKind,
+        amount: &Quantity,
+    ) -> Result<Option<ProposedEvent>, String> {
+        target_counter_removal(self, frame, slot, counter, amount)
     }
 
-    // CR 616.1 / 101.4. Each affected controller orders the applications to
-    // each of their permanents. Recipients under one controller use announced
-    // order; no replacement in this family consumes a shared budget.
-    fn counter_member_index(&self, tx: &CounterPlacementTransaction) -> usize {
-        if tx.members.len() > 1 {
-            for player in self.apnap_players() {
-                for (i, member) in tx.members.iter().enumerate() {
-                    if self
-                        .current(member.object)
-                        .is_ok_and(|o| o.controller == player)
-                        && !self.member_candidates(member).is_empty()
-                    {
-                        return i;
-                    }
-                }
-            }
-        }
-        0
-    }
-    pub(super) fn revalidate_counter_placement_departure(&mut self) -> Result<(), String> {
-        let Frame::CounterPlacement { transaction } = &self.state.rules.frame else {
-            return Ok(());
-        };
-        let previous = transaction.current;
-        let current = self.counter_member_index(transaction);
-        let Frame::CounterPlacement { transaction } = &mut self.state.rules.frame else {
-            unreachable!()
-        };
-        transaction.current = current;
-        // A raw response names a provider. Never carry an accepted response
-        // across recipients, even if both currently have the same provider.
-        if previous != current
-            || self
-                .state
-                .rules
-                .pending
-                .as_ref()
-                .is_some_and(|input| match &input.response {
-                    Response::CounterPlacementEffect { effect } => self
-                        .validate_counter_placement_response(input.player, effect)
-                        .is_err(),
-                    _ => true,
-                })
-        {
-            self.state.rules.pending = None;
-        }
-        Ok(())
-    }
-    fn counter_transaction(&self) -> Result<&CounterPlacementTransaction, String> {
-        let Frame::CounterPlacement { transaction } = &self.state.rules.frame else {
-            return Err("no counter placement transaction".into());
-        };
-        Ok(transaction)
-    }
-    fn current_counter_member(&self) -> Result<&CounterPlacementMember, String> {
-        let tx = self.counter_transaction()?;
-        tx.members
-            .get(tx.current)
-            .ok_or_else(|| "missing counter placement member".into())
-    }
-    fn counter_application(
+    #[inline]
+    pub(super) fn authorize_counter_removal(
         &self,
-        member: &CounterPlacementMember,
-        key: &CounterPlacementEffectKey,
-    ) -> Result<CounterPlacementApplication, String> {
-        if member.amount <= Quantity::zero()
-            || member.applications.iter().any(|a| a.effect == *key)
-            || !self.is_battlefield_creature(member.object)
-        {
-            return Err("counter replacement outside live positive placement".into());
-        }
-        let provider = self.current(key.source)?;
-        let recipient = self.current(member.object)?;
-        let ability = self
-            .copiable_definition(key.source)?
-            .static_abilities
-            .get(key.ability as usize)
-            .ok_or("counter replacement ability")?;
-        let StaticEffect::ControllerCreaturePlusOneCounterReplacement { modification } =
-            &ability.effect
-        else {
-            return Err("not a counter placement replacement".into());
-        };
-        if !provider.present_on_battlefield()
-            || ability.functioning_zone != FunctioningZone::Battlefield
-            || provider.controller != recipient.controller
-            || !self.is_live(recipient.controller)
-        {
-            return Err("counter replacement controller/zone".into());
-        }
-        Ok(CounterPlacementApplication {
-            effect: key.clone(),
-            provider: self.object_before(key.source)?,
-            recipient: self.object_before(member.object)?,
-            modification: modification.clone(),
-            before: member.amount.clone(),
-            after: modification.apply(&member.amount),
-        })
+        cause: &BatchCause,
+        group: &EventGroup,
+    ) -> Result<(), String> {
+        authorize_counter_removal(self, cause, group)
     }
-    pub(super) fn counter_placement_candidates(&self) -> Vec<CounterPlacementEffectKey> {
-        self.current_counter_member()
-            .map(|member| self.member_candidates(member))
-            .unwrap_or_default()
+
+    #[inline]
+    pub(super) fn remove_counters_from_target(
+        &mut self,
+        frame: Resolving,
+        slot: u32,
+        counter: &CounterKind,
+        amount: &Quantity,
+        source_block: u32,
+    ) -> Result<(), String> {
+        remove_counters_from_target(self, frame, slot, counter, amount, source_block)
     }
-    fn member_candidates(&self, member: &CounterPlacementMember) -> Vec<CounterPlacementEffectKey> {
-        self.state
-            .rules
-            .objects
-            .values()
-            .filter(|o| o.present_on_battlefield())
-            .flat_map(|o| {
-                self.copiable_definition(o.id)
-                    .into_iter()
-                    .flat_map(move |d| {
-                        d.static_abilities
-                            .iter()
-                            .enumerate()
-                            .filter_map(move |(i, a)| {
-                                matches!(
-                                    a.effect,
-                                    StaticEffect::ControllerCreaturePlusOneCounterReplacement { .. }
-                                )
-                                .then_some(
-                                    CounterPlacementEffectKey {
-                                        source: o.id,
-                                        ability: i as u32,
-                                    },
-                                )
-                            })
-                    })
-            })
-            .filter(|key| self.counter_application(member, key).is_ok())
-            .collect()
+
+    #[inline]
+    pub(super) fn has_player_counters(&self, player: PlayerId) -> bool {
+        has_player_counters(self, player)
     }
-    pub(super) fn counter_placement_request(&self) -> Result<Option<Request>, String> {
-        let Frame::CounterPlacement { .. } = &self.state.rules.frame else {
-            return Ok(None);
-        };
-        let candidates = self.counter_placement_candidates();
-        if candidates.len() <= 1 {
-            return Ok(None);
-        }
-        let object = self.current_counter_member()?.object;
-        Ok(Some(Request::CounterPlacementEffect {
-            decision_id: self.state.rules.revision,
-            player: self.current(object)?.controller,
-            recipient: object,
-            candidates,
-        }))
-    }
-    pub(super) fn validate_counter_placement_response(
+
+    #[inline]
+    fn existing_player_counters(
         &self,
         player: PlayerId,
-        key: &CounterPlacementEffectKey,
-    ) -> Result<(), String> {
-        let Some(Request::CounterPlacementEffect {
-            player: chooser,
-            candidates,
-            ..
-        }) = self.counter_placement_request()?
-        else {
-            return Err("no counter replacement choice".into());
-        };
-        if player != chooser || !candidates.contains(key) {
-            return Err("invalid counter replacement choice".into());
-        }
-        Ok(())
+        amount: &Quantity,
+    ) -> Option<PlayerCounterPlacement> {
+        existing_player_counters(self, player, amount)
     }
-    fn selected_counter_effect(&self) -> Result<Option<CounterPlacementEffectKey>, String> {
-        let candidates = self.counter_placement_candidates();
-        match candidates.as_slice() {
-            [] => Ok(None),
-            [only] => Ok(Some(only.clone())),
-            _ => {
-                let input = self
-                    .state
-                    .rules
-                    .pending
-                    .as_ref()
-                    .ok_or("missing counter replacement choice")?;
-                let Response::CounterPlacementEffect { effect } = &input.response else {
-                    return Err("counter placement response invariant".into());
-                };
-                let object = self.current_counter_member()?.object;
-                if input.player != self.current(object)?.controller || !candidates.contains(effect)
-                {
-                    return Err("invalid counter replacement choice".into());
-                }
-                Ok(Some(effect.clone()))
-            }
-        }
-    }
-    pub(super) fn apply_counter_placement_effect(
+
+    /// CR 701.34a: `amount` more of each kind of counter each holder
+    /// already has, placed at once; the evaluated step `kernel` resumes.
+    #[inline]
+    pub(super) fn begin_kernel_existing_counters(
         &mut self,
-        key: &CounterPlacementEffectKey,
-    ) -> Result<EventOutcome, String> {
-        let application = self.counter_application(self.current_counter_member()?, key)?;
-        self.state.rules.pending = None;
-        let Frame::CounterPlacement { transaction } = &mut self.state.rules.frame else {
-            unreachable!()
-        };
-        let member = &mut transaction.members[transaction.current];
-        member.amount = application.after.clone();
-        member.applications.push(application.clone());
-        let current = self.counter_member_index(self.counter_transaction()?);
-        let Frame::CounterPlacement { transaction } = &mut self.state.rules.frame else {
-            unreachable!()
-        };
-        transaction.current = current;
-        Ok(EventOutcome::CounterPlacementModified { application })
+        frame: Resolving,
+        objects: &[ObjectId],
+        players: &[PlayerId],
+        amount: &Quantity,
+        cause: BatchCause,
+        kernel: FrameLink,
+    ) -> Result<(), String> {
+        begin_kernel_existing_counters(self, frame, objects, players, amount, cause, kernel)
     }
+
+    /// The existing-counter allocation `tx` froze for `objects` and
+    /// `players` (CR 701.34a). A holder that has since left keeps its
+    /// frozen row; the placement skips it (CR 800.4a).
+    #[inline]
+    pub(super) fn validate_existing_allocation(
+        &self,
+        tx: &CounterPlacementTransaction,
+        objects: &[ObjectId],
+        players: &[PlayerId],
+        amount: &Quantity,
+    ) -> Result<(), String> {
+        validate_existing_allocation(self, tx, objects, players, amount)
+    }
+
+    /// CR 122.1: the counters `player` has of `counter`, or of every kind.
+    /// A player who has left the game has none (CR 800.4a).
+    #[inline]
+    pub(super) fn player_counter_total(
+        &self,
+        player: PlayerId,
+        counter: Option<PlayerCounterKind>,
+    ) -> Quantity {
+        player_counter_total(self, player, counter)
+    }
+
+    #[inline]
+    pub(super) fn give_counters(
+        &mut self,
+        frame: Resolving,
+        player: &PlayerExpr,
+        counter: PlayerCounterKind,
+        amount: &mtg_contracts::kir::Amount,
+        source_block: u32,
+    ) -> Result<(), String> {
+        give_counters(self, frame, player, counter, amount, source_block)
+    }
+
+    #[inline]
+    fn player_counter_recipients(
+        &self,
+        frame: &Resolving,
+        player: &PlayerExpr,
+        counter: PlayerCounterKind,
+        amount: &Quantity,
+    ) -> Result<Vec<PlayerCounterPlacement>, String> {
+        player_counter_recipients(self, frame, player, counter, amount)
+    }
+
+    #[inline]
+    fn counter_instruction<'a>(&'a self, frame: &'a Resolving) -> Result<&'a Instruction, String> {
+        counter_instruction(self, frame)
+    }
+
+    #[inline]
+    fn validate_counter_allocations(&self, tx: &CounterPlacementTransaction) -> Result<(), String> {
+        validate_counter_allocations(self, tx)
+    }
+
+    #[inline]
+    fn counter_transaction(&self) -> Result<&CounterPlacementTransaction, String> {
+        counter_transaction(self)
+    }
+
+    #[inline]
     fn counter_placement_group(
         &self,
         tx: &CounterPlacementTransaction,
     ) -> Result<Option<EventGroup>, String> {
-        let mut leaves: Vec<_> = tx
-            .members
-            .iter()
-            .filter(|m| self.is_battlefield_creature(m.object))
-            .map(|m| ProposedEvent::PutPlusOneCounters {
-                object: m.object,
-                amount: m.amount.clone(),
-            })
-            .collect();
-        if leaves.is_empty() {
-            Ok(None)
-        } else if matches!(
-            self.counter_instruction(&tx.frame)?,
-            Instruction::DistributePlusOneCounters { .. }
-        ) {
-            Ok(Some(EventGroup::Simultaneous {
-                occurrences: leaves,
-            }))
-        } else {
-            Ok(Some(EventGroup::Occurrence {
-                proposed: leaves.remove(0),
-            }))
-        }
+        counter_placement_group(self, tx)
     }
 
+    #[inline]
     pub(super) fn authorize_counter_batch(
         &self,
         cause: &BatchCause,
         group: &EventGroup,
     ) -> Result<(), String> {
-        let tx = self.counter_transaction()?;
-        self.validate_counter_transaction(tx)?;
-        if &tx.cause != cause {
-            return Err("counter placement batch cause".into());
-        }
-        if let EventGroup::Occurrence {
-            proposed: ProposedEvent::ApplyCounterPlacementEffect { effect },
-        } = group
-        {
-            if self.selected_counter_effect()?.as_ref() != Some(effect) {
-                return Err("counter replacement choice mismatch".into());
-            }
-            return Ok(());
-        }
-        if tx
-            .members
-            .iter()
-            .any(|m| !self.member_candidates(m).is_empty())
-            || self.counter_placement_group(tx)?.as_ref() != Some(group)
-        {
-            return Err("counter placement batch does not match fully staged recipients".into());
-        }
-        Ok(())
+        authorize_counter_batch(self, cause, group)
     }
 
-    pub(super) fn finish_counter_batch(&mut self, batch: &CommittedBatch) -> Result<(), String> {
-        let frame = self.counter_transaction()?.frame.as_ref().clone();
-        let outcome = match &batch.group {
-            EventGroup::Occurrence { .. } => InstructionOutcome::Effect {
-                actual: Some(
-                    batch
-                        .result(&[])
-                        .ok_or("missing counter placement outcome")?
-                        .clone(),
-                ),
-            },
-            EventGroup::Simultaneous { .. } => InstructionOutcome::CounterPlacements {
-                actual: batch
-                    .occurrences
-                    .iter()
-                    .map(|leaf| leaf.actual.clone())
+    #[inline]
+    pub(super) fn finish_counter_batch<'a>(
+        &mut self,
+        actuals: impl IntoIterator<Item = &'a Actual>,
+    ) -> Result<(), String> {
+        finish_counter_batch(self, actuals)
+    }
+
+    #[inline]
+    fn finish_counter_placement<'a>(
+        &mut self,
+        frame: Resolving,
+        kernel: Option<FrameLink>,
+        actuals: impl IntoIterator<Item = &'a Actual>,
+    ) -> Result<(), String> {
+        finish_counter_placement(self, frame, kernel, actuals)
+    }
+
+    #[inline]
+    pub(super) fn counter_placement_step(&mut self) -> Result<(), String> {
+        counter_placement_step(self)
+    }
+
+    #[inline]
+    pub(super) fn validate_counter_placement_state(&self) -> Result<(), String> {
+        validate_counter_placement_state(self)
+    }
+
+    #[inline]
+    fn validate_counter_transaction(&self, tx: &CounterPlacementTransaction) -> Result<(), String> {
+        validate_counter_transaction(self, tx)
+    }
+
+    #[inline]
+    pub(super) fn counter_placement_charge(&self) -> usize {
+        counter_placement_charge(self)
+    }
+}
+
+fn begin_kernel_counter_placements(
+    txn: &mut RulesTxn,
+    frame: Resolving,
+    counter: CounterKind,
+    allocations: Vec<(ObjectId, Quantity)>,
+    cause: BatchCause,
+    kernel: FrameLink,
+) -> Result<(), String> {
+    let members = allocations
+        .into_iter()
+        .map(|(object, amount)| CounterPlacementMember {
+            object,
+            counter: counter.clone(),
+            amount,
+        })
+        .collect();
+    txn.begin_counter_transaction(frame, members, vec![], cause, Some(kernel))
+}
+fn begin_counter_transaction(
+    txn: &mut RulesTxn,
+    frame: Resolving,
+    members: Vec<CounterPlacementMember>,
+    players: Vec<PlayerCounterPlacement>,
+    cause: BatchCause,
+    kernel: Option<FrameLink>,
+) -> Result<(), String> {
+    let transaction = CounterPlacementTransaction {
+        members,
+        players,
+        cause,
+        frame: Box::new(frame),
+        kernel,
+    };
+    txn.validate_counter_allocations(&transaction)?;
+    if transaction.members.is_empty() && transaction.players.is_empty() {
+        return txn.finish_counter_placement(*transaction.frame, kernel, std::iter::empty());
+    }
+    txn.rules_mut().frame = Frame::CounterPlacement { transaction };
+    txn.counter_placement_step()
+}
+fn has_object_counters(txn: &RulesTxn, object: ObjectId) -> bool {
+    txn.current(object)
+        .is_ok_and(|o| o.present_on_battlefield() && o.counter_kinds().next().is_some())
+}
+fn counter_recipient(txn: &RulesTxn, object: ObjectId) -> bool {
+    txn.current(object)
+        .is_ok_and(Object::present_on_battlefield)
+}
+fn existing_object_counters(
+    txn: &RulesTxn,
+    object: ObjectId,
+    amount: &Quantity,
+) -> Result<Vec<CounterPlacementMember>, String> {
+    if !txn.has_object_counters(object) {
+        return Err("counter addition selected a permanent without counters".into());
+    }
+    Ok(txn
+        .current(object)?
+        .counter_kinds()
+        .map(|counter| CounterPlacementMember {
+            object,
+            counter,
+            amount: amount.clone(),
+        })
+        .collect())
+}
+fn annihilation(o: &Object) -> Option<ProposedEvent> {
+    let amount = std::cmp::min(
+        o.plus_one_counters.clone(),
+        o.counter_count(&CounterKind::MinusOneMinusOne),
+    );
+    (o.present_on_battlefield() && amount > Quantity::zero()).then_some(
+        ProposedEvent::RemoveCounters {
+            object: o.id,
+            counters: vec![
+                CounterAmount {
+                    counter: CounterKind::PlusOnePlusOne,
+                    amount: amount.clone(),
+                },
+                CounterAmount {
+                    counter: CounterKind::MinusOneMinusOne,
+                    amount,
+                },
+            ],
+        },
+    )
+}
+fn target_counter_removal(
+    txn: &RulesTxn,
+    frame: &Resolving,
+    slot: u32,
+    counter: &CounterKind,
+    amount: &Quantity,
+) -> Result<Option<ProposedEvent>, String> {
+    let entry = txn.entry(frame.stack_id)?;
+    let recipient = txn
+        .bound_object_target(entry, slot as usize)
+        .filter(|_| frame.legal_targets.get(slot as usize) == Some(&true))
+        .and_then(|object| txn.current(*object).ok())
+        .filter(|row| row.present_on_battlefield());
+    Ok(recipient.and_then(|row| {
+        let amount = std::cmp::min(row.counter_count(counter), amount.clone());
+        (amount > Quantity::zero()).then(|| ProposedEvent::RemoveCounters {
+            object: row.id,
+            counters: vec![CounterAmount {
+                counter: counter.clone(),
+                amount,
+            }],
+        })
+    }))
+}
+fn authorize_counter_removal(
+    txn: &RulesTxn,
+    cause: &BatchCause,
+    group: &EventGroup,
+) -> Result<(), String> {
+    let Frame::Resolve { frame } = &txn.state.rules.frame else {
+        return Err("counter removal requires a resolving instruction".into());
+    };
+    txn.validate_resolving(frame)?;
+    let instruction = txn.counter_instruction(frame)?;
+    let kernel!(RemoveCounters { from: mtg_contracts::kir::Ref::Target { slot }, counter, amount } @ block) =
+        instruction
+    else {
+        return Err("missing counter removal instruction".into());
+    };
+    let EventGroup::Occurrence { proposed } = group else {
+        return Err("target counter removal requires one occurrence".into());
+    };
+    if *cause != txn.instruction_cause(frame, *block)?
+        || txn
+            .target_counter_removal(frame, *slot, counter, amount)?
+            .as_ref()
+            != Some(proposed)
+    {
+        return Err("counter removal must match its legal target and instruction".into());
+    }
+    Ok(())
+}
+fn remove_counters_from_target(
+    txn: &mut RulesTxn,
+    frame: Resolving,
+    slot: u32,
+    counter: &CounterKind,
+    amount: &Quantity,
+    source_block: u32,
+) -> Result<(), String> {
+    let actual = txn
+        .target_counter_removal(&frame, slot, counter, amount)?
+        .map(|proposal| txn.commit(proposal, txn.instruction_cause(&frame, source_block)?))
+        .transpose()?;
+    txn.finish_instruction(frame, InstructionOutcome::Effect { actual })
+}
+fn has_player_counters(txn: &RulesTxn, player: PlayerId) -> bool {
+    txn.existing_player_counters(player, &Quantity::from(1))
+        .is_some()
+}
+fn existing_player_counters(
+    txn: &RulesTxn,
+    player: PlayerId,
+    amount: &Quantity,
+) -> Option<PlayerCounterPlacement> {
+    if !txn.is_live(player) {
+        return None;
+    }
+    let row = &txn.state.rules.players[player.0 as usize];
+    let poison = row.poison_counters > Quantity::zero();
+    let energy = row.energy_counters > Quantity::zero();
+    (poison || energy).then(|| PlayerCounterPlacement {
+        player,
+        poison: if poison {
+            amount.clone()
+        } else {
+            Quantity::zero()
+        },
+        energy: if energy {
+            amount.clone()
+        } else {
+            Quantity::zero()
+        },
+    })
+}
+fn begin_kernel_existing_counters(
+    txn: &mut RulesTxn,
+    frame: Resolving,
+    objects: &[ObjectId],
+    players: &[PlayerId],
+    amount: &Quantity,
+    cause: BatchCause,
+    kernel: FrameLink,
+) -> Result<(), String> {
+    let mut members = vec![];
+    for object in objects {
+        members.extend(txn.existing_object_counters(*object, amount)?);
+    }
+    let players = players
+        .iter()
+        .map(|player| {
+            txn.existing_player_counters(*player, amount)
+                .ok_or("counter addition selected a player without counters")
+        })
+        .collect::<Result<_, _>>()?;
+    txn.begin_counter_transaction(frame, members, players, cause, Some(kernel))
+}
+fn validate_existing_allocation(
+    txn: &RulesTxn,
+    tx: &CounterPlacementTransaction,
+    objects: &[ObjectId],
+    players: &[PlayerId],
+    amount: &Quantity,
+) -> Result<(), String> {
+    let mut held = vec![];
+    for member in &tx.members {
+        if held.last() != Some(&member.object) {
+            held.push(member.object);
+        }
+    }
+    let objects_match = held == objects
+        && tx.members.iter().all(|m| m.amount == *amount)
+        && objects.iter().all(|object| {
+            !txn.has_object_counters(*object)
+                || txn
+                    .existing_object_counters(*object, amount)
+                    .ok()
+                    .as_deref()
+                    == Some(
+                        &tx.members
+                            .iter()
+                            .filter(|m| m.object == *object)
+                            .cloned()
+                            .collect::<Vec<_>>()[..],
+                    )
+        });
+    let players_match = tx.players.len() == players.len()
+        && tx.players.iter().zip(players).all(|(row, player)| {
+            row.player == *player
+                && match txn.existing_player_counters(*player, amount) {
+                    Some(expected) => *row == expected,
+                    None => {
+                        !txn.is_live(*player)
+                            && [&row.poison, &row.energy]
+                                .iter()
+                                .all(|n| **n == Quantity::zero() || *n == amount)
+                            && (row.poison > Quantity::zero() || row.energy > Quantity::zero())
+                    }
+                }
+        });
+    if !objects_match || !players_match {
+        return Err("invalid existing counter selection".into());
+    }
+    Ok(())
+}
+fn player_counter_total(
+    txn: &RulesTxn,
+    player: PlayerId,
+    counter: Option<PlayerCounterKind>,
+) -> Quantity {
+    if !txn.is_live(player) {
+        return Quantity::zero();
+    }
+    let row = &txn.state.rules.players[player.0 as usize];
+    match counter {
+        Some(PlayerCounterKind::Poison) => row.poison_counters.clone(),
+        Some(PlayerCounterKind::Energy) => row.energy_counters.clone(),
+        None => {
+            let mut total = row.poison_counters.clone();
+            total.add(&row.energy_counters);
+            total
+        }
+    }
+}
+fn give_counters(
+    txn: &mut RulesTxn,
+    frame: Resolving,
+    player: &PlayerExpr,
+    counter: PlayerCounterKind,
+    amount: &mtg_contracts::kir::Amount,
+    source_block: u32,
+) -> Result<(), String> {
+    let players = txn.player_counter_recipients(
+        &frame,
+        player,
+        counter,
+        amount.as_fixed().ok_or("missing fixed player counters")?,
+    )?;
+    let cause = txn.instruction_cause(&frame, source_block)?;
+    txn.begin_counter_transaction(frame, vec![], players, cause, None)
+}
+fn player_counter_recipients(
+    txn: &RulesTxn,
+    frame: &Resolving,
+    player: &PlayerExpr,
+    counter: PlayerCounterKind,
+    amount: &Quantity,
+) -> Result<Vec<PlayerCounterPlacement>, String> {
+    let denoted = txn.kernel_players(frame, player)?;
+    let players = txn
+        .live_players()
+        .into_iter()
+        .filter(|p| denoted.contains(p));
+    Ok(players
+        .into_iter()
+        .map(|player| {
+            let (poison, energy) = match counter {
+                PlayerCounterKind::Poison => (amount.clone(), Quantity::zero()),
+                PlayerCounterKind::Energy => (Quantity::zero(), amount.clone()),
+            };
+            PlayerCounterPlacement {
+                player,
+                poison,
+                energy,
+            }
+        })
+        .collect())
+}
+fn counter_instruction<'a>(
+    txn: &'a RulesTxn,
+    frame: &'a Resolving,
+) -> Result<&'a Instruction, String> {
+    txn.program_for(txn.entry(frame.stack_id)?)?
+        .instructions
+        .get(frame.cursor as usize)
+        .ok_or_else(|| "missing counter placement instruction".into())
+}
+fn validate_counter_allocations(
+    txn: &RulesTxn,
+    tx: &CounterPlacementTransaction,
+) -> Result<(), String> {
+    let frame = &tx.frame;
+    let CounterPlacementTransaction {
+        members,
+        players,
+        cause,
+        ..
+    } = tx;
+    if members.iter().any(|m| m.amount <= Quantity::zero()) {
+        return Err("invalid counter placement members".into());
+    }
+    if let Some(kernel) = tx.kernel {
+        if **frame != *txn.kernel_root()? {
+            return Err("kernel counter placement outside its invocation".into());
+        }
+        return txn.validate_kernel_counters(tx, kernel);
+    }
+    let block = match txn.counter_instruction(frame)? {
+        kernel!(GiveCounters { player, counter, amount: fixed!(amount) } @ source_block) => {
+            if !members.is_empty()
+                || *players != txn.player_counter_recipients(frame, player, *counter, amount)?
+            {
+                return Err("fixed player counter allocation mismatch".into());
+            }
+            source_block
+        }
+        _ => return Err("counter placement instruction origin".into()),
+    };
+    if *cause != txn.instruction_cause(frame, *block)? {
+        return Err("counter placement cause".into());
+    }
+    Ok(())
+}
+fn counter_transaction(txn: &RulesTxn) -> Result<&CounterPlacementTransaction, String> {
+    let Frame::CounterPlacement { transaction } = &txn.state.rules.frame else {
+        return Err("no counter placement transaction".into());
+    };
+    Ok(transaction)
+}
+fn counter_placement_group(
+    txn: &RulesTxn,
+    tx: &CounterPlacementTransaction,
+) -> Result<Option<EventGroup>, String> {
+    let uses_existing_counters = match tx.kernel {
+        Some(kernel) => txn.kernel_places_existing_counters(kernel)?,
+        None => false,
+    };
+    // CR 701.34a: one atomic placement per permanent carries every kind
+    // it receives; members are grouped by object in allocation order.
+    let mut leaves: Vec<ProposedEvent> = vec![];
+    for m in &tx.members {
+        let receives = if uses_existing_counters {
+            txn.has_object_counters(m.object)
+        } else {
+            txn.counter_recipient(m.object)
+        };
+        if !receives {
+            continue;
+        }
+        let amount = CounterAmount {
+            counter: m.counter.clone(),
+            amount: m.amount.clone(),
+        };
+        match leaves.last_mut() {
+            Some(ProposedEvent::PutCounters { object, counters }) if *object == m.object => {
+                counters.push(amount);
+            }
+            _ => leaves.push(ProposedEvent::PutCounters {
+                object: m.object,
+                counters: vec![amount],
+            }),
+        }
+    }
+    // CR 800.4a: a player who has left the game receives nothing.
+    leaves.extend(
+        tx.players
+            .iter()
+            .filter(|m| txn.is_live(m.player))
+            .map(|m| ProposedEvent::GivePlayerCounters {
+                player: m.player,
+                poison: m.poison.clone(),
+                energy: m.energy.clone(),
+            }),
+    );
+    Ok(match leaves.len() {
+        0 => None,
+        1 => Some(EventGroup::Occurrence {
+            proposed: leaves.remove(0),
+        }),
+        _ => Some(EventGroup::Simultaneous {
+            occurrences: leaves,
+        }),
+    })
+}
+fn authorize_counter_batch(
+    txn: &RulesTxn,
+    cause: &BatchCause,
+    group: &EventGroup,
+) -> Result<(), String> {
+    let tx = txn.counter_transaction()?;
+    txn.validate_counter_transaction(tx)?;
+    if &tx.cause != cause {
+        return Err("counter placement batch cause".into());
+    }
+    if txn.counter_placement_group(tx)?.as_ref() != Some(group) {
+        return Err("counter placement batch does not match fully staged recipients".into());
+    }
+    Ok(())
+}
+fn finish_counter_batch<'a>(
+    txn: &mut RulesTxn,
+    actuals: impl IntoIterator<Item = &'a Actual>,
+) -> Result<(), String> {
+    let tx = txn.counter_transaction()?;
+    let frame = tx.frame.as_ref().clone();
+    let kernel = tx.kernel;
+    txn.finish_counter_placement(frame, kernel, actuals)
+}
+fn finish_counter_placement<'a>(
+    txn: &mut RulesTxn,
+    frame: Resolving,
+    kernel: Option<FrameLink>,
+    actuals: impl IntoIterator<Item = &'a Actual>,
+) -> Result<(), String> {
+    match kernel {
+        Some(resume) => txn.finish_kernel_counters(resume, actuals),
+        None => txn.finish_instruction(
+            frame,
+            InstructionOutcome::CounterPlacements {
+                events: actuals
+                    .into_iter()
+                    .map(|actual| actual.id.clone())
                     .collect(),
             },
-            _ => return Err("unexpected counter placement group".into()),
-        };
-        self.finish_instruction(frame, outcome)
+        ),
     }
-    pub(super) fn counter_placement_step(&mut self) -> Result<(), String> {
-        let cause = self.counter_transaction()?.cause.clone();
-        if let Some(effect) = self.selected_counter_effect()? {
-            self.commit(ProposedEvent::ApplyCounterPlacementEffect { effect }, cause)?;
-            return Ok(());
-        }
-        // Concessions may remove recipient/provider between recorded prefixes.
-        // Preserve every applied prefix; never recreate a departed incarnation.
-        let tx = self.counter_transaction()?;
-        if let Some(group) = self.counter_placement_group(tx)? {
-            self.commit_batch(cause, group)?;
-            Ok(())
-        } else {
-            let outcome = if matches!(
-                self.counter_instruction(&tx.frame)?,
-                Instruction::DistributePlusOneCounters { .. }
-            ) {
-                InstructionOutcome::CounterPlacements { actual: vec![] }
-            } else {
-                InstructionOutcome::Effect { actual: None }
-            };
-            let frame = tx.frame.as_ref().clone();
-            self.finish_instruction(frame, outcome)
-        }
-    }
-    pub(super) fn visible_counter_candidate(
-        &self,
-        viewer: PlayerId,
-        key: &CounterPlacementEffectKey,
-    ) -> Result<VisibleCounterPlacementCandidate, String> {
-        let a = self.counter_application(self.current_counter_member()?, key)?;
-        Ok(VisibleCounterPlacementCandidate {
-            effect: CounterPlacementEffectHandle {
-                source: self.handle_for(viewer, key.source)?,
-                ability: key.ability,
-            },
-            modification: a.modification,
-            amount_before: a.before,
-            amount_after: a.after,
-        })
-    }
-    pub(super) fn resolve_counter_effect(
-        &self,
-        viewer: PlayerId,
-        effect: &CounterPlacementEffectHandle,
-    ) -> Result<CounterPlacementEffectKey, String> {
-        let key = CounterPlacementEffectKey {
-            source: self.resolve_handle(viewer, &effect.source)?,
-            ability: effect.ability,
-        };
-        self.validate_counter_placement_response(viewer, &key)?;
-        Ok(key)
-    }
-    pub(super) fn validate_counter_placement_state(&self) -> Result<(), String> {
-        let Frame::CounterPlacement { transaction: tx } = &self.state.rules.frame else {
-            return Ok(());
-        };
-        self.validate_resolving(&tx.frame)?;
-        self.validate_counter_transaction(tx)
-    }
-
-    fn validate_counter_transaction(&self, tx: &CounterPlacementTransaction) -> Result<(), String> {
-        if tx.members.is_empty() || tx.members.len() > 2 || tx.current >= tx.members.len() {
-            return Err("counter placement transaction size/cursor".into());
-        }
-        let allocations = tx
-            .members
-            .iter()
-            .map(|m| (m.object, m.original_amount.clone()))
-            .collect::<Vec<_>>();
-        self.validate_counter_allocations(&tx.frame, &allocations, &tx.cause)?;
-        for member in &tx.members {
-            self.validate_counter_member(member)?;
-        }
-        if tx.current != self.counter_member_index(tx) {
-            return Err("counter placement transaction chooser".into());
-        }
+}
+fn counter_placement_step(txn: &mut RulesTxn) -> Result<(), String> {
+    // A recipient may have departed; never recreate a departed incarnation.
+    let tx = txn.counter_transaction()?;
+    if let Some(group) = txn.counter_placement_group(tx)? {
+        txn.commit_batch(tx.cause.clone(), group)?;
         Ok(())
+    } else {
+        txn.finish_counter_batch(std::iter::empty())
     }
-
-    fn validate_counter_member(&self, member: &CounterPlacementMember) -> Result<(), String> {
-        let mut value = member.original_amount.clone();
-        let mut keys = BTreeSet::new();
-        for a in &member.applications {
-            let ability = self
-                .copiable_definition(a.effect.source)?
-                .static_abilities
-                .get(a.effect.ability as usize)
-                .ok_or("counter prefix ability")?;
-            if !keys.insert(&a.effect)
-                || a.before != value
-                || a.after != a.modification.apply(&value)
-                || a.provider.object != a.effect.source
-                || a.recipient.object != member.object
-                || a.provider.zone != Zone::Battlefield
-                || a.recipient.zone != Zone::Battlefield
-                || !a.recipient.characteristics.has_type(CardKind::Creature)
-                || a.provider.controller != a.recipient.controller
-                || ability.functioning_zone != FunctioningZone::Battlefield
-                || ability.effect
-                    != (StaticEffect::ControllerCreaturePlusOneCounterReplacement {
-                        modification: a.modification.clone(),
-                    })
-            {
-                return Err("counter placement applied prefix".into());
-            }
-            value = a.after.clone();
-        }
-        if value != member.amount {
-            return Err("counter placement quantity/history".into());
-        }
-        // Snapshot recovery additionally replays every accepted input, proving
-        // original quantity, recipient, provider appearances and prefix reachability.
-        Ok(())
+}
+fn validate_counter_placement_state(txn: &RulesTxn) -> Result<(), String> {
+    let Frame::CounterPlacement { transaction: tx } = &txn.state.rules.frame else {
+        return Ok(());
+    };
+    txn.validate_resolving(&tx.frame)?;
+    txn.validate_counter_transaction(tx)
+}
+fn validate_counter_transaction(
+    txn: &RulesTxn,
+    tx: &CounterPlacementTransaction,
+) -> Result<(), String> {
+    if tx.members.is_empty() && tx.players.is_empty() {
+        return Err("counter placement transaction size".into());
     }
-    pub(super) fn counter_placement_charge(&self) -> usize {
-        let frame = spell_cascade_grants::retained_effect_frame(&self.state.rules.frame);
-        let Frame::CounterPlacement { transaction } = frame else {
-            return 0;
-        };
-        let spell = &transaction.frame.spell;
-        stored_history::payload_charge(frame)
-            .saturating_sub(costs::entry_cost_lock_charge(spell))
-            .saturating_sub(spell_cascade_grants::entry_grant_charge(spell))
+    txn.validate_counter_allocations(tx)
+}
+fn counter_placement_charge(txn: &RulesTxn) -> usize {
+    let frame = frame::retained_effect_frame(&txn.state.rules.frames, &txn.state.rules.frame);
+    if !matches!(frame, Frame::CounterPlacement { .. }) {
+        return 0;
     }
+    // The frame names its invocation; the invocation's owner is charged
+    // for its cost lock and grant payload.
+    stored_history::payload_charge(frame)
 }

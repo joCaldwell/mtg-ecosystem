@@ -2,9 +2,9 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
-import type { SeatResume, PlayerRequest } from '@multiverse/game-server-sdk';
+import type { SeatResume, Decision } from '@multiverse/game-server-sdk';
 import type { PresentationArtifact } from '../generated/presentation.d.ts';
-import opening from '../fixtures/foundations-opening/opening-seat0-http.json' with { type: 'json' };
+import opening from '../fixtures/foundations-opening/opening-seat0.json' with { type: 'json' };
 import presentation from '../fixtures/foundations-opening/presentation.json' with { type: 'json' };
 import pins from '../fixtures/foundations-opening/provenance.json' with { type: 'json' };
 import { inspectDecision, openingFixtureTable } from '../web/src/presentation/opening-fixture.ts';
@@ -69,7 +69,7 @@ test('opening and priority headings describe the current supplied request', () =
   if (resume.state.status !== 'available') assert.fail('expected fixture');
   assert.equal(inspectDecision(resume.state.observation.decision)?.title, 'Opening hand');
   assert.equal(inspectDecision(null), null);
-  const priority: PlayerRequest = { request: 'priority', player: 0, token: 'synthetic-test-token' };
+  const priority: Decision = { reason: {reason:'priority'},candidates:[{candidate:'action',action:{action:'pass'}}],shape:{shape:'pick',slots:[{role:{role:'choice'},subject:null,allowed:[0],min:1,max:1,repeat:false}],rules:[]}, player: 0, token: 'synthetic-test-token' };
   assert.equal(inspectDecision(priority)?.title, 'Priority');
 });
 
@@ -90,4 +90,67 @@ test('live adapter uses permitted data and retains all zones, exact quantities a
   assert.ok(table.commandZone[0]?.printImage);
   assert.equal(liveTable({ ...changed, state: { status: 'pending' } }, metadata), null);
   assert.ok(liveTable(changed, null)!.hand.every(value => value.name === null));
+});
+
+test('live adapter states core face, creature-type and stack facts', async () => {
+  const { liveTable } = await import('../web/src/presentation/live-table.ts');
+  const changed = structuredClone(resume);
+  if (changed.state.status !== 'available') assert.fail();
+  const { view } = changed.state.observation;
+  const card = view.objects.find(object => object.zone.zone === 'command')!;
+  card.faces = { layout: 'modal_double_faced', front_name: 'Front Name', back_name: 'Back Name', active_face: 'back' };
+  card.characteristics = { ...card.characteristics!, all_creature_types: true, subtypes: ['Shapeshifter'] };
+  const spell = structuredClone(card);
+  spell.handle = 'spell-1';
+  spell.zone = { zone: 'stack' };
+  view.objects.push(spell);
+  view.stack = [{ spell: spell.handle, controller: 0, cast_complete: true, targets: [], mode_mask: 5, flashback: true, handle: 's1' }];
+  const table = liveTable(changed, metadata)!;
+  const shown = table.commandZone.find(value => value.inspectionId === card.handle)!;
+  assert.equal(shown.name, 'Back Name');
+  assert.equal(shown.printImage, undefined);
+  assert.ok(shown.currentFacts.some(fact => fact.label === 'Active face' && fact.value === 'Back · Back Name'));
+  assert.ok(shown.currentFacts.some(fact => fact.label === 'Creature types' && fact.value === 'All creature types'));
+  const stackSpell = table.stack[0]!;
+  assert.equal(stackSpell.name, 'Back Name');
+  const facts = stackSpell.currentFacts;
+  assert.deepEqual(facts.filter(fact => fact.label === 'Controller'), [{ label: 'Controller', value: 'Seat 1' }]);
+  assert.ok(facts.some(fact => fact.label === 'Chosen modes' && fact.value === 'Mode 1 · Mode 3'));
+  assert.ok(facts.some(fact => fact.label === 'Flashback'));
+  assert.ok(facts.some(fact => fact.label === 'Active face' && fact.value === 'Back · Back Name'));
+  assert.ok(facts.some(fact => fact.label === 'Creature types' && fact.value === 'All creature types'));
+  assert.ok(facts.some(fact => fact.label === 'Subtypes' && fact.value === 'Shapeshifter'));
+});
+
+test('live adapter shows repeated printed modes to another seat', async () => {
+  const { liveTable } = await import('../web/src/presentation/live-table.ts');
+  const changed = structuredClone(resume);
+  if (changed.state.status !== 'available') assert.fail();
+  const entry = {
+    spell: null, controller: 1, cast_complete: true, targets: [],
+    mode_mask: 5, chosen_modes: [0, 0, 2],
+  };
+  changed.state.observation.view.stack = [entry];
+  const shown = liveTable(changed, null)!.stack[0]!;
+  assert.deepEqual(shown.currentFacts.find(fact => fact.label === 'Chosen modes'),
+    { label: 'Chosen modes', value: 'Mode 1 · Mode 1 · Mode 3' });
+});
+
+test('live adapter shows a monarch trigger without a card source and an Aura attached to seat one', async () => {
+  const { liveTable } = await import('../web/src/presentation/live-table.ts');
+  const changed = structuredClone(resume);
+  if (changed.state.status !== 'available') assert.fail();
+  const { view } = changed.state.observation;
+  view.players[0]!.monarch = true;
+  const card = view.objects.find(object => object.zone.zone === 'command')!;
+  card.attached_player = 0;
+  view.stack = [{ spell: null, controller: 0, cast_complete: true, targets: [],
+    triggered: { handle: 'trigger-1', ability: { origin: 'rule', label: 'The monarch draws a card' } } }];
+
+  const table = liveTable(changed, null)!;
+  assert.equal(table.seats[0]?.label, 'Seat 1 · Monarch');
+  assert.equal(table.stack[0]?.name, 'The monarch draws a card');
+  assert.equal(table.stack[0]?.sourceIdentity, 'Game rule');
+  assert.deepEqual(table.commandZone.find(value => value.inspectionId === card.handle)?.currentFacts
+    .find(fact => fact.label === 'Attached to'), { label: 'Attached to', value: 'Seat 1' });
 });

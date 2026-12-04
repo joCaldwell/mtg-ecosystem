@@ -1,23 +1,86 @@
 //! Deterministic scenario kernel. See frozen first-scenario brief for admission.
-pub const BUILD_ID: &str = env!("MTG_BUILD_ID");
-pub const BUILD_PROFILE: &str = env!("MTG_PROFILE");
-pub const BUILD_OPT_LEVEL: &str = env!("MTG_OPT_LEVEL");
-pub const BUILD_DEBUG: &str = env!("MTG_DEBUG");
-pub const BUILD_DEBUG_ASSERTIONS: &str = env!("MTG_DEBUG_ASSERTIONS");
-pub const BUILD_TARGET: &str = env!("MTG_TARGET");
-pub const BUILD_RUSTFLAGS: &str = env!("MTG_CARGO_ENCODED_RUSTFLAGS");
-pub const BUILD_RUSTC: &str = env!("MTG_RUSTC");
-mod engine;
-mod profile_data;
-pub use engine::*;
 
-#[cfg(test)]
-mod build_tests {
-    #[test]
-    fn recorded_debug_assertions_match_the_target_configuration() {
-        assert_eq!(
-            super::BUILD_DEBUG_ASSERTIONS,
-            cfg!(debug_assertions).to_string()
-        );
-    }
+/// A public struct whose fields keep their declared (private) visibility in
+/// production and become `pub` only under the `testkit` feature, so external
+/// white-box test binaries can build and inspect states that only the engine
+/// constructs. Production code never sees the difference.
+macro_rules! testkit_fields {
+    ($(#[$meta:meta])* pub struct $name:ident $(<$($param:ident),+>)? {
+        $($(#[$field_meta:meta])* $vis:vis $field:ident: $ty:ty),* $(,)?
+    }) => {
+        #[cfg(not(feature = "testkit"))]
+        $(#[$meta])* pub struct $name $(<$($param),+>)? {
+            $($(#[$field_meta])* $vis $field: $ty),*
+        }
+        #[cfg(feature = "testkit")]
+        $(#[$meta])* pub struct $name $(<$($param),+>)? {
+            $($(#[$field_meta])* pub $field: $ty),*
+        }
+    };
 }
+
+mod build_identity;
+pub use build_identity::{BuildIdentity, build_id, build_identity, install_build_identity};
+mod engine;
+pub mod formats;
+mod profile_data;
+pub mod query;
+#[cfg(feature = "testkit")]
+pub mod testkit;
+// The public API is this explicit list. Engine internals are `pub` only where
+// external test binaries need them; they stay unreachable unless `testkit`
+// re-exports them (see testkit.rs).
+pub use engine::history_query::{HistoryFact, HistoryId, HistoryRecord};
+#[allow(unused_imports)]
+pub(crate) use engine::*;
+pub use engine::{
+    AcceptedInput, AcceptedInputCounts, Action, ActivatedAbilityIdentity, Actual, ActualDamage,
+    ActualRef, Advance, AdvanceReport, Answer, AttachmentBefore, BatchCause, Bucket, Budget,
+    Candidate, CandidateLabel, CaptureOutcome, CaptureWork, CapturedSearchContext, CardGapCode,
+    CardGapIssue, CardGaps, CardId, CardSetup, CastOccurrence, CastOccurrenceId,
+    ColorIdentityPolicy, CommanderDamageBefore, CommanderDamageResult, CommanderEligibility,
+    CommanderHistory, CommanderLedger, CommanderPairing, CommanderPolicy, CommittedBatch,
+    CompletionLayout, ConditionEvidence, CoreInputIdentity, CostOf, CreatureLossReason,
+    DYNAMIC_MAX_DECK_ROWS, DYNAMIC_PROFILE, DamageApplication, DamageEffectCandidate,
+    DamageEffectKind, DamageGroup, DamageHandle, DamageId, DamageKind, DamageOccurrence,
+    DamageRecipient, DamageReplacementQualification, DamageResult, DamageTransactionId, Decision,
+    DecisionContext, DecisionInstruction, DecisionSource, DecisionSourceKind, DecisionToken,
+    DeckEntry, DeckGapCode, DeckInspection, DeckRole, Decklist, DrawStatus, DynamicAdmissionError,
+    DynamicAdmissionIdentity, DynamicDeckEntry, DynamicMatchConfig, DynamicPod, DynamicPodTemplate,
+    EffectHandle, EffectId, EffectKey, EffectOrigin, EffectiveTriggerAbility, Event, EventFacts,
+    EventGroup, EventId, EvidenceRecord, ExternalInput, Facet, FacetKind, Feature, Flag, Game,
+    Gate, GrantedAbilityId, GroupId, History, HypotheticalCard, InputProcessingCause,
+    InputProcessingFact, InterveningStage, JointRule, KnownHandMemory, KnownLibraryPosition,
+    LedgerDelta, LibraryBefore, LifeChange, LifelinkGain, Lineage, MATCH_PROFILES,
+    ManaAbilityIdentity, ManaActivationReceipt, ManaPool, MatchAdmissionError, MatchConfig,
+    MatchProfile, MatchRandom, MatchState, Mode, MoveKind, MoveOutcome, ObjectBefore, ObjectHandle,
+    ObjectId, Observation, Observed, OccurrenceId, OccurrenceResult, OpenDecklist, OpenStream,
+    OpeningPlayer, OpeningSetup, Origin, OwnKnowledgeAction, PaidResolutionCost, PayAnswer,
+    PayStep, PermittedHistory, PermittedView, Phase, PhaseReturn, PhasingSchedule, PlayerBefore,
+    PlayerId, PlayerLossReason, PlayerSession, PlayerStatus, PlayerTargetEntity, PreEventFacts,
+    Prepared, PreparedDamage, ProfileError, ProposedEvent, PublicSearchProfile, QueryRejection,
+    QueryResult, QueryValue, Reason, RememberedCard, ReplacementKey, ReplacementOption,
+    ReplayJournal, ResolvedEffect, ResolvedEffectKind, Root, RootHandleMap, RuleFault, Rules,
+    SEARCH_INFORMATION, SEARCH_RECONSTRUCTION, SEARCH_SAMPLER, SampleBuildOutcome, SampleBuildWork,
+    SampleRestoreOutcome, SampleRestoreWork, SampledGame, SampledWorldProjection, ScenarioConfig,
+    ScenarioInitial, SearchCapture, SearchCaptureData, SearchContext, SearchRejection,
+    SeatHypothesis, SetupAction, SetupOutcome, SetupPhase, Shape, Slot, SlotRole, Snapshot,
+    SnapshotVerifier, SnapshotWriteInfo, Space, StackBefore, StackHandle, StackId, StepRef,
+    TOKEN_CAPACITY, TargetEntity, TraceEvidence, TraceMode, TraceRecord, TraceVerification,
+    TriggerEventWitness, TriggerHandle, TriggerId, TriggerOccurrenceId, TriggerPlacementFailure,
+    TurnBefore, TurnState, TurnStep, ValidatedPod, ValidatedResponse, Viewer, VisibleAbility,
+    VisibleAttacker, VisibleCommander, VisibleCommanderReturnChoice, VisibleDamageEffectCandidate,
+    VisibleDuration, VisibleEffect, VisibleEffectSource, VisibleEntityTarget,
+    VisibleGrantedAbility, VisibleObject, VisiblePendingTrigger, VisiblePlayer, VisibleSetup,
+    VisibleSetupPhase, VisibleSetupPlayer, VisibleStackEntry, VisibleStackTarget, VisibleTarget,
+    VisibleToken, VisibleTriggerAbility, VisibleTriggered, Work, WorldProposal, Zone, ZoneAction,
+    ZoneRedirect, admit_dynamic_pod, distinct_payment_choices, inspect_dynamic_deck, match_profile,
+    payment_choice_minimum, policy_digest, validate_pod,
+};
+pub use engine::{
+    AttachmentChange, DamageSettlement, LandPlayChange, LibraryChange, LibraryPrefixChange,
+    ManaActivationEvidence, ManaBucket, ManaChange, ManaCredit, ManaProductionFacts, StackChange,
+    TokenCreation, TurnChange,
+};
+pub use engine::{CounterChange, CounterCost, CounterHolder};
+pub use mtg_view::combat_allocation_to_blockers;

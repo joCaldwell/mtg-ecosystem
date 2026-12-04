@@ -3,7 +3,6 @@ import { describe, it } from 'node:test';
 import type { Ability, Amount } from '../src/ast.ts';
 import { parseOracleText } from '../src/index.ts';
 import { finalizeCharacteristicDefinitions } from '../src/parser/characteristic-origin.ts';
-import { analyzeCardBindings } from '../src/semantic/bindings.ts';
 
 // Oracle clauses checked against the cached source. CR 604.3a(2),(4) and
 // 613.4a-b distinguish intrinsic definitions from ordinary granted abilities.
@@ -126,13 +125,5 @@ describe('characteristic definition origins', () => {
         { steps: [{ effect: 'gain-abilities', what: { ref: 'it' }, abilities: [quotedSetter(lands)] }] },
       ],
     });
-  });
-  it('does not falsely bind a dynamic per-object characteristic to the source', () => {
-    const result = parseOracleText('Each noncreature artifact is an artifact creature with power and toughness each equal to its mana value.', 'March of the Machines');
-    assert.equal(result.ok, true);
-    const analysis = analyzeCardBindings({ identity: 'characteristic-scope', source: { name: 'March of the Machines', layout: 'normal', type_line: 'Enchantment' },
-      faces: [{ sourceFaceIndex: 0, result }] });
-    assert.equal(analysis.fullyBound, false);
-    assert.ok(analysis.diagnostics.some(d => d.code === 'unsupported-scope' && d.message.includes('dynamic characteristic value')));
   });
 });

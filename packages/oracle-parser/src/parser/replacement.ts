@@ -87,6 +87,20 @@ function parseDamageSource(c: Cursor): ObjectRef | null {
       if (!other && c.word("a", "an", "any") === null) return null;
       const filter: ObjectFilter = {};
       if (other) filter.otherThan = { ref: "self" };
+      // CR 609.7: a damage source can have either characteristic, from
+      // any zone; the trailing control phrase qualifies both alternatives.
+      const either = !other && c.attempt(c => {
+        const word = c.peek();
+        if (word?.kind !== "word" || word.possessive || !COLORS.has(word.value)) return null;
+        c.next();
+        return c.words("or", "artifact", "source") ? word.value as NonNullable<ObjectFilter["colors"]>[number] : null;
+      });
+      if (either) {
+        filter.anyOf = [{ colors: [either] }, { types: ["artifact"] }];
+        if (c.words("you", "control")) filter.control = "you";
+        else if (c.words("an", "opponent", "controls")) filter.control = "opponent";
+        return { ref: "filter", filter, count: one };
+      }
       while (c.peek()?.kind === "word") {
         const token = c.peek();
         if (token?.kind !== "word" || !COLORS.has(token.value)) break;
@@ -235,7 +249,18 @@ function parseEvent(c: Cursor): ReplacementEvent | null {
     if (damage) return damage;
 
     const what = parseEligibleObject(c);
-    if (!what || c.word("would") === null) return null;
+    if (!what) return null;
+    // CR 109.4 and 614.1: this exclusion applies to the pre-move object,
+    // including an uncontrolled card. Graveyard ownership is independent.
+    const excludedController = what.ref === "filter" && what.filter.cls === "card" &&
+      c.words("you", "didn't", "control") ? you : undefined;
+    if (c.word("would") === null) return null;
+    if (excludedController) {
+      if (!c.words("be", "put", "into")) return null;
+      const to = parseZoneRef(c);
+      if (!to || to.zone !== "graveyard" || !to.owner || !c.words("from", "anywhere")) return null;
+      return { event: "move-zone", what, from: "anywhere", to, notControlledByBefore: excludedController };
+    }
     if (c.word("die") !== null) return { event: "move-zone", what, from: { zone: "battlefield" }, to: { zone: "graveyard" } };
     if (c.words("leave", "the", "battlefield")) return { event: "move-zone", what, from: { zone: "battlefield" } };
     if (c.words("be", "destroyed")) return { event: "destroy", what };
@@ -262,10 +287,12 @@ function parseHeader(tokens: Token[]): ParsedHeader | null {
   if (!parsedEvent) return null;
   const duration = parseDuration(c) ?? undefined;
   // "would deal damage this turn to …": the recipients follow the duration.
+  const recipientAt = c.pos;
   if (duration && parsedEvent.event === "damage" && !parsedEvent.to && c.word("to") !== null) {
     const to = parseRecipients(c);
     if (!to) return null;
     parsedEvent.to = to;
+    c.fold(parsedEvent, recipientAt);
   }
   const event = bindWatchedExclusions(parsedEvent);
   if (!event) return null;
@@ -1004,7 +1031,26 @@ function parseDoubledDamage(c: Cursor): ReplacementInstruction | null {
   });
 }
 
+function parseAdditionalSpellCopy(c: Cursor): StaticEffect | null {
+  return c.attempt(c => {
+    if (!c.words("if", "you", "would", "copy", "a", "spell", "one", "or", "more", "times") || !c.punct(",")
+      || !c.words("instead", "copy", "it", "that", "many", "times", "plus", "an", "additional", "time") || !c.punct(".")) return null;
+    const retarget = c.words("you", "may", "choose", "new", "targets", "for", "the", "additional", "copy");
+    if (retarget && !c.punct(".") || !c.done()) return null;
+    // CR 614.1, 707.10c: one replacement augments the pending copy event.
+    return { static: "replacement", replacement: {
+      event: { event: "copy-spell", who: { player: "you" }, quantity: { op: "ge", value: { amount: "fixed", value: 1 } } },
+      occurrence: "each",
+      replace: { replacement: "add-spell-copy", ...(retarget ? { mayRetargetAdditional: true } : {}) },
+    } };
+  });
+}
+
 export function parseStaticReplacement(c: Cursor, parseBody: ReplacementBodyParser, options: StaticReplacementOptions = {}): StaticEffect | null {
+  if (!options.afterCastPermission) {
+    const copies = parseAdditionalSpellCopy(c);
+    if (copies) return copies;
+  }
   return c.attempt(c => {
     const doubled = options.afterCastPermission ? null : parseDoubledDamage(c);
     if (doubled) return c.done() ? { static: "replacement", replacement: doubled } : null;

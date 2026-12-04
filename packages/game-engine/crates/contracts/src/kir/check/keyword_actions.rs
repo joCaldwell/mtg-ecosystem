@@ -1,0 +1,18 @@
+//! Fight operands (CR 701.14, 701.34, 701.36).
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+use super::*;
+
+impl Walk<'_, '_> {
+    pub(super) fn audit_fight(&self, first: &Ref, second: &Ref) -> Result<(), KirError> {
+        let fighter = |fighter: &Ref| match fighter {
+            Ref::Target { slot } => self.creature_target(*slot),
+            Ref::Source => Ok(self.env.context != Context::Spell),
+            _ => Ok(false),
+        };
+        if fighter(first)? && fighter(second)? {
+            Ok(())
+        } else {
+            unaudited("fight participants")
+        }
+    }
+}

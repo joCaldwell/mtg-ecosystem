@@ -6,7 +6,6 @@ import { lex } from "../src/lexer.ts";
 import { Cursor } from "../src/parser/cursor.ts";
 import { parseOracleText } from "../src/parser/index.ts";
 import { parseChooseNewTargets, parseStackCopy } from "../src/parser/stack-copy.ts";
-import { analyzeCardBindings } from "../src/semantic/bindings.ts";
 
 // Scryfall oracle corpus SHA256 5e97d5c4b94e8a080ec4615bbee6cc4528333ed921e47dd1d16990a28870ff60:
 // Abstruse Archaic, Lithoform Engine, Teach by Example, Meletis Charlatan,
@@ -41,47 +40,20 @@ function complete<T>(parser: (c: Cursor) => T | null, text: string): T {
 }
 
 describe("copying spells and abilities on the stack", () => {
-  it("binds Double Major's announced creature spell and copy controller", () => {
-    const fixture = new URL("../../game-engine/tests/fixtures/ramos/ece44a82-dcf0-4439-bdd9-a09c99a6f159.json", import.meta.url);
-    const { source, oracleIdentity: identity } = JSON.parse(readFileSync(fixture, "utf8"));
-    const analyze = (text: string) => {
+  it("parses Double Major's targeted spell and copy exception", () => {
+    const fixture = new URL("./fixtures/ramos/ece44a82-dcf0-4439-bdd9-a09c99a6f159.json", import.meta.url);
+    const { source } = JSON.parse(readFileSync(fixture, "utf8"));
+    const parse = (text: string) => {
       const result = parseOracleText(text, source.name, { typeLine: source.type_line, includeSourceProvenance: true });
       assert.ok(result.ok, JSON.stringify(result.lines));
-      return { abilities: result.abilities, graph: analyzeCardBindings({
-        identity, source: { ...source, oracle_text: text }, faces: [{ sourceFaceIndex: 0, result }],
-      }) };
+      return result.abilities;
     };
-    const { abilities, graph } = analyze(source.oracle_text);
+    const abilities = parse(source.oracle_text);
     const what = { ref: "target", filter: { cls: "spell", types: ["creature"], control: "you" }, count: one, selectionId: "line:0:1" };
     assert.deepEqual(abilities, [{ kind: "spell", abilityWord: undefined, effects: [{ steps: [{
       effect: "copy-stack-object", what, who: you, count: one,
       copyExceptions: [{ change: "types", types: { supertypes: { operation: "remove", types: ["legendary"] } } }],
     }] }] }]);
-    const ability = "/faces/0/abilities/0";
-    const path = `${ability}/effects/0/steps/0`;
-    const scope = `card:${identity}${ability}#ability`;
-    const controller = `card:${identity}${ability}#you`;
-    const target = `${scope}/targets/line%3A0%3A1`;
-    assert.ok(graph.nodes.some(n => n.node === "runtime-player" && n.id === controller && n.role === "spell-controller"));
-    assert.ok(graph.nodes.some(n => n.node === "selection" && n.id === target && n.chooser === controller &&
-      n.timing === "stack-announcement" && n.cardinality === "one" && n.selection === "target"));
-    assert.deepEqual(graph.references.map(r => [r.path, r.binding === "bound" && r.target]), [
-      [`${path}/who`, controller], [`${path}/what/filter/control`, controller], [`${path}/what`, target],
-    ]);
-    const event = graph.nodes.find(n => n.node === "event" && n.path === path);
-    assert.ok(event?.node === "event" && event.operation === "copy-stack-object");
-    assert.deepEqual(event.inputs, [target, controller]);
-    assert.ok(graph.nodes.some(n => n.node === "event-result" && n.event === event.id && n.identity === "new-objects" &&
-      n.cardinality === "one" && n.availability === "if-produced"));
-    assert.equal(graph.referencesBound, true, JSON.stringify(graph.diagnostics));
-    assert.deepEqual(graph.engineFeatures.map(n => [n.feature, n.path]), [["permanent-spell-copy", path]]);
-    assert.equal(graph.fullyBound, false);
-    assert.equal(graph.executable, false);
-
-    const retarget = analyze(source.oracle_text + " You may choose new targets for the copy.").graph;
-    assert.equal(retarget.referencesBound, false);
-    assert.deepEqual(retarget.diagnostics, [{ code: "unsupported-scope", path,
-      message: "Stack-copy results and copy target-selection timing require their own binding scope.", rules: ["707.10", "115.7"] }]);
   });
   it("preserves Abstruse Archaic's ability eligibility, actor, count and copy referent", () => {
     assert.deepEqual(parsed("{1}, {T}: Copy target activated or triggered ability you control from a colorless source. You may choose new targets for the copy.").abilities, [{
@@ -198,16 +170,6 @@ describe("choosing new targets retains actors, references and choice scope", () 
       { effect: "copy-stack-object", who: you, what: { ref: "target", count: one, filter: { cls: "spell" }, selectionId: "line:0:5" }, count: one },
       { effect: "choose-new-targets", who: you, what: copy, timing: "copy-creation", optional: true },
     ]);
-  });
-  it("keeps copy-result bindings unresolved rather than borrowing the last target", () => {
-    const result = parsed("Copy target spell. You may choose new targets for the copy.");
-    const graph = analyzeCardBindings({ identity: "fixture", source: { name: "Fixture", layout: "normal", type_line: "Instant" }, faces: [{ sourceFaceIndex: 0, result }] });
-    assert.equal(graph.fullyBound, false);
-    assert.ok(graph.diagnostics.some(d => d.message.includes("Stack-copy results")), JSON.stringify(graph));
-    const unresolvedResult = parsed("Choose new targets for the copy.");
-    const unresolvedGraph = analyzeCardBindings({ identity: "fixture", source: { name: "Fixture", layout: "normal", type_line: "Instant" }, faces: [{ sourceFaceIndex: 0, result: unresolvedResult }] });
-    assert.equal(unresolvedGraph.fullyBound, false);
-    assert.ok(unresolvedGraph.references.some(r => "ref" in r.expression && r.expression.ref === "copy-result" && r.binding === "unresolved"));
   });
   it("backtracks rejected copy and target-choice productions", () => {
     for (const [parser, text] of [[parseStackCopy, "copy a creature"], [parseStackCopy, "copy it"], [parseChooseNewTargets, "choose new targets for a card"], [parseChooseNewTargets, "that player may choose new targets for it and draw"]] as const) {

@@ -1,0 +1,237 @@
+{
+  "filter": "All cards and faces. Normalize lines with an em or en dash. Lex each letter-containing prefix before a normalized em dash, after trimming one optional bullet. Scan all lines separately for the refused diamond mode-cost pip.",
+  "sourceSha256": "f8cb9da28e34b01dbd72504f059e012bda62db7d332acd2e3b43e75570e92738",
+  "lexerRevision": "bcb0812a336611f85bdf6594b1684258ca1908d3",
+  "cards": 38721,
+  "faces": 41943,
+  "distinctPrefixes": 1235,
+  "rejected": [
+    {
+      "oracleId": "12739cc0-4286-42ff-8015-658362c2da99",
+      "name": "Dialogue Tree",
+      "lineNumber": 3,
+      "line": "• Could you repeat that again? — Exile Dialogue Tree. Return it to its owner's hand at the beginning of the next end step.",
+      "segment": 0,
+      "prefix": "Could you repeat that again?",
+      "blocked": [
+        "?"
+      ],
+      "classification": "flavor label"
+    },
+    {
+      "oracleId": "48e018c8-51c6-4ccd-bdd4-4fef97e985cd",
+      "name": "Manuel Bevand Bio",
+      "lineNumber": 1,
+      "line": "Pro Tour™ veteran Manuel Bevand played an artifact-based combo deck to a perfect 6-0 record on the Standard day at Worlds. His deck uses Krark-Clan Ironworks to quickly get a Myr Incubator into play, which then creates thirty or more 1/1 Myr creatures—sometimes as early as the third turn! A twenty-seven-year-old freelance game designer from Paris, France, Bevand has been a Magic® regular since 1994, playing in over a dozen Pro Tour events. He credits Magic Online for getting him back into championship form.",
+      "segment": 0,
+      "prefix": "Pro Tour™ veteran Manuel Bevand played an artifact-based combo deck to a perfect 6-0 record on the Standard day at Worlds. His deck uses Krark-Clan Ironworks to quickly get a Myr Incubator into play, which then creates thirty or more 1/1 Myr creatures",
+      "blocked": [
+        "™"
+      ],
+      "classification": "biography"
+    },
+    {
+      "oracleId": "526c3728-8797-43d7-9a55-34eeb58abe7c",
+      "name": "Totally Lost in Translation",
+      "lineNumber": 5,
+      "line": "Open three boosters and remove any cards without _Magic_ card backs. Shuffle the remaining cards into a face down deck. Randomly determine who goes first—that player is the *Interpreter*.",
+      "segment": 0,
+      "prefix": "Open three boosters and remove any cards without _Magic_ card backs. Shuffle the remaining cards into a face down deck. Randomly determine who goes first",
+      "blocked": [
+        "_",
+        "_"
+      ],
+      "classification": "minigame instruction"
+    },
+    {
+      "oracleId": "5e1632d7-7e68-4589-8655-bd1d19497903",
+      "name": "Randy Buehler Bio",
+      "lineNumber": 1,
+      "line": "Although twenty-six-year-old professional Magic® player Randy Buehler of Pittsburgh, Pennsylvania, didn't make the Top 8, he did finish with an impressive 6—1 record during the Standard portion of the World Championships. Buehler's Draw, Go deck is built for pure control with over twenty counters. He uses eight card-drawing spells to get to his counters more quickly and only four Stalking Stones and one Rainbow Efreet for offensive power. Buehler said he won some games without ever having to tap a land for mana on his own turn.",
+      "segment": 0,
+      "prefix": "Although twenty-six-year-old professional Magic® player Randy Buehler of Pittsburgh, Pennsylvania, didn't make the Top 8, he did finish with an impressive 6",
+      "blocked": [
+        "®"
+      ],
+      "classification": "biography"
+    },
+    {
+      "oracleId": "5f03c43b-292f-42b5-915c-43bb4429ed6f",
+      "name": "Ben Rubin Bio",
+      "lineNumber": 1,
+      "line": "Though only fifteen years old, Ben Rubin has amassed quite an impressive tournament record. He placed second at Pro Tour™—Los Angeles and finished in the Top 16 at Grand Prix—San Francisco, his hometown. Ben played the archetypal mono-red weenie or Sligh deck at the 1998 Worlds. Although he prefers to play a more balanced deck, Rubin thought the aggressive Sligh would work well at this tournament. His deck consists of roughly one-third land, one-third direct damage, and one-third small aggressive creatures.",
+      "segment": 0,
+      "prefix": "Though only fifteen years old, Ben Rubin has amassed quite an impressive tournament record. He placed second at Pro Tour™",
+      "blocked": [
+        "™"
+      ],
+      "classification": "biography"
+    },
+    {
+      "oracleId": "7b4f26b8-aecd-4d19-bd5a-360391eab96e",
+      "name": "Julien Nuijten Bio",
+      "lineNumber": 1,
+      "line": "The youngest ever Magic® World Champion, Dutch wunderkind Julien Nuijten came out of nowhere to stun the field. Just fifteen years old, Nuijten proved that he can play with the best. Playing a green—white Astral Slide deck designed to destroy \"Affinity\", he posted a respectable 4-2 record on the Standard day at Worlds and then calmly swept the field on the final day. He says the inspiration for his deck came from an Internet article by Pro Tour™ veteran Brian Kibler.",
+      "segment": 0,
+      "prefix": "The youngest ever Magic® World Champion, Dutch wunderkind Julien Nuijten came out of nowhere to stun the field. Just fifteen years old, Nuijten proved that he can play with the best. Playing a green",
+      "blocked": [
+        "®"
+      ],
+      "classification": "biography"
+    },
+    {
+      "oracleId": "80312910-5d53-44f1-9982-e46dc7532abb",
+      "name": "The Unbeatable Squirrel Girl",
+      "lineNumber": 1,
+      "line": "Do You Like Squirrels? — Whenever The Unbeatable Squirrel Girl enters or attacks, create a 1/1 green Squirrel creature token.",
+      "segment": 0,
+      "prefix": "Do You Like Squirrels?",
+      "blocked": [
+        "?"
+      ],
+      "classification": "flavor label"
+    },
+    {
+      "oracleId": "8ef14bd8-f40a-46cb-adc3-137951ad4e25",
+      "name": "Map to Lorthos's Temple",
+      "lineNumber": 2,
+      "line": "☐ Diving Gear — An artifact enters the battlefield under your control.",
+      "segment": 0,
+      "prefix": "☐ Diving Gear",
+      "blocked": [
+        "☐"
+      ],
+      "classification": "tracked objective"
+    },
+    {
+      "oracleId": "8ef14bd8-f40a-46cb-adc3-137951ad4e25",
+      "name": "Map to Lorthos's Temple",
+      "lineNumber": 3,
+      "line": "☐ Merfolk — A Merfolk enters the battlefield under your control.",
+      "segment": 0,
+      "prefix": "☐ Merfolk",
+      "blocked": [
+        "☐"
+      ],
+      "classification": "tracked objective"
+    },
+    {
+      "oracleId": "8ef14bd8-f40a-46cb-adc3-137951ad4e25",
+      "name": "Map to Lorthos's Temple",
+      "lineNumber": 4,
+      "line": "☐ Ritual — You cast an instant or sorcery spell.",
+      "segment": 0,
+      "prefix": "☐ Ritual",
+      "blocked": [
+        "☐"
+      ],
+      "classification": "tracked objective"
+    },
+    {
+      "oracleId": "9f7808fe-321c-43aa-ad5f-675d6a672978",
+      "name": "Gabriel Nassif Bio",
+      "lineNumber": 1,
+      "line": "Twenty-year-old Gabriel Nassif is considered to be the best player never to have won a Pro Tour™ event. Designed to beat the ubiquitous \"Affinity\" decks, his blue-white control deck also plays well against anti-Affinity decks. Worlds marked the third time in the season that the Parisian had made it to the final day of a Pro Tour event, and his performance earned Nassif the coveted 2004 Player of the Year award—a title he will defend vigorously next year.",
+      "segment": 0,
+      "prefix": "Twenty-year-old Gabriel Nassif is considered to be the best player never to have won a Pro Tour™ event. Designed to beat the ubiquitous \"Affinity\" decks, his blue-white control deck also plays well against anti-Affinity decks. Worlds marked the third time in the season that the Parisian had made it to the final day of a Pro Tour event, and his performance earned Nassif the coveted 2004 Player of the Year award",
+      "blocked": [
+        "™"
+      ],
+      "classification": "biography"
+    },
+    {
+      "oracleId": "accb4c23-41ad-48b2-b0bc-209e4e978f96",
+      "name": "Aeo Paquette Bio",
+      "lineNumber": 1,
+      "line": "Professional Magic® player Aeo Paquette played the deck that defined the metagame at the 2004 World Championships: \"Affinity.\" Against a field full of decks designed to beat Affinity, this nineteen-year-old Canadian piloted his fast beatdown deck to a 5—1 record during the Standard portion of the tournament. Paquette credits his friend Jeff Cunningham for helping him design an Affinity deck that could compete so well against the field.",
+      "segment": 0,
+      "prefix": "Professional Magic® player Aeo Paquette played the deck that defined the metagame at the 2004 World Championships: \"Affinity.\" Against a field full of decks designed to beat Affinity, this nineteen-year-old Canadian piloted his fast beatdown deck to a 5",
+      "blocked": [
+        "®"
+      ],
+      "classification": "biography"
+    },
+    {
+      "oracleId": "ae55f60e-c0d1-4a95-aa95-7f19f279c326",
+      "name": "Brian Kibler Bio",
+      "lineNumber": 1,
+      "line": "Pro Tour™ veteran Brian Kibler piloted his green-white-red \"Red Zone 2K2\" deck to an impressive finish at this year's Worlds. This deck quickly tried to put its many creatures into the \"red zone,\" the attacking zone on the playmats used on the Pro Tour circuit. The twenty-one—year-old Kibler attends Emory University in Atlanta, Georgia, and is part of the \"Mini Colony\" playtest group that designed the Red Zone 2K2 deck.",
+      "segment": 0,
+      "prefix": "Pro Tour™ veteran Brian Kibler piloted his green-white-red \"Red Zone 2K2\" deck to an impressive finish at this year's Worlds. This deck quickly tried to put its many creatures into the \"red zone,\" the attacking zone on the playmats used on the Pro Tour circuit. The twenty-one",
+      "blocked": [
+        "™"
+      ],
+      "classification": "biography"
+    },
+    {
+      "oracleId": "ba589dd4-eccd-42b2-badf-f9f30a0c399d",
+      "name": "Brian Hacker Bio",
+      "lineNumber": 1,
+      "line": "Twenty-three-year-old professional Magic® player Brian Hacker of San Diego, California, thought he had a good chance of winning the finals with his white weenie deck. Hacker said his deck was well set up to defeat his opponents with its twenty-something aggressive creatures—including a number of shadow and en-Kor creatures. Unlike traditional white weenie decks, which rely on Armageddon as a major threat card, Hacker's deck uses Cataclysm, which he feels better complements the use of Empyrial Armor.",
+      "segment": 0,
+      "prefix": "Twenty-three-year-old professional Magic® player Brian Hacker of San Diego, California, thought he had a good chance of winning the finals with his white weenie deck. Hacker said his deck was well set up to defeat his opponents with its twenty-something aggressive creatures",
+      "blocked": [
+        "®"
+      ],
+      "classification": "biography"
+    },
+    {
+      "oracleId": "c19fdee3-5fbc-4e2d-ac23-85b46eacafdc",
+      "name": "The Fourth Doctor",
+      "lineNumber": 2,
+      "line": "Would You Like A...? — Once each turn, you may play a historic land or cast a historic spell from the top of your library. When you do, create a Food token. (Artifacts, legendaries, and Sagas are historic.)",
+      "segment": 0,
+      "prefix": "Would You Like A...?",
+      "blocked": [
+        "?"
+      ],
+      "classification": "flavor label"
+    },
+    {
+      "oracleId": "d3b86164-63a4-4def-85e5-268c68796c38",
+      "name": "Matt Linde Bio",
+      "lineNumber": 1,
+      "line": "Semifinalist Matt Linde is no stranger to high-level Magic® competition. The 18-year-old Maryland native was the 1998 U.S. National Champion. Linde played a very fast mono-green \"Stompy\" deck with 26 creatures—24 of which cost two mana or less to play. Supplementing this furious creature assault were four Rancors and four Giant Growths. Though the deck was designed to win by turn five, it did feature four Cursed Scrolls in case the game dragged on.",
+      "segment": 0,
+      "prefix": "Semifinalist Matt Linde is no stranger to high-level Magic® competition. The 18-year-old Maryland native was the 1998 U.S. National Champion. Linde played a very fast mono-green \"Stompy\" deck with 26 creatures",
+      "blocked": [
+        "®"
+      ],
+      "classification": "biography"
+    }
+  ],
+  "modePips": [
+    {
+      "oracleId": "4b0e9c83-867a-4dc1-ac15-3b00952f75c7",
+      "name": "High and Dry Black Market",
+      "lineNumber": 1,
+      "line": "Whenever you planeswalk here, starting with you, each player chooses up to 5 ♦ worth of modes and may choose the same mode more than once. (Then Planeswalk away from this phenomenon.)",
+      "character": "♦",
+      "classification": "mode-cost pip"
+    },
+    {
+      "oracleId": "4b0e9c83-867a-4dc1-ac15-3b00952f75c7",
+      "name": "High and Dry Black Market",
+      "lineNumber": 2,
+      "line": "♦ — Create a Treasure Token.",
+      "character": "♦",
+      "classification": "mode-cost pip"
+    },
+    {
+      "oracleId": "4b0e9c83-867a-4dc1-ac15-3b00952f75c7",
+      "name": "High and Dry Black Market",
+      "lineNumber": 3,
+      "line": "♦ ♦ — Draw a card.",
+      "character": "♦",
+      "classification": "mode-cost pip"
+    },
+    {
+      "oracleId": "4b0e9c83-867a-4dc1-ac15-3b00952f75c7",
+      "name": "High and Dry Black Market",
+      "lineNumber": 4,
+      "line": "♦ ♦ ♦ — Create a 3/2 colorless Shapeshifter creature token with Changeling.",
+      "character": "♦",
+      "classification": "mode-cost pip"
+    }
+  ]
+}

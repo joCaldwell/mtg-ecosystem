@@ -6,7 +6,9 @@ import path from "node:path";
 import { buildPaperEvidence } from "../../../scripts/build-paper-evidence.ts";
 import { paperExclusion, readPaperEvidence, PAPER_SCOPE } from "../../../scripts/lib/paper-evidence.ts";
 import { buildReport, evaluateCorpus, sha256 } from "../../../scripts/validate-parser.ts";
-import { buildArchive, publishArchive, verifyArchiveFile } from "../../../scripts/archive-parser.ts";
+import { prepareArchive } from "../../../scripts/archive-parser.ts";
+import { writeR7Candidate } from "../../../scripts/archive-r7.ts";
+import { archiveFixture } from "./support/archive-fixture.ts";
 import type { ScryfallCard } from "../../../scripts/lib/scryfall.ts";
 import { paperEvidenceFixture } from "./paper-evidence-fixture.ts";
 
@@ -70,7 +72,7 @@ describe("paper identity scope, independent of the selected Oracle printing", ()
       await writeFile(file, Buffer.concat([Buffer.from("["), invalid, Buffer.from("]")]));
       const paperEvidence = paperEvidenceFixture();
       assert.throws(() => buildReport(file, paperEvidence), /encoded data/);
-      assert.throws(() => buildArchive({ cacheFile: file, paperEvidence }), /encoded data/);
+      assert.throws(() => prepareArchive({ cacheFile: file, paperEvidence }), /encoded data/);
       const invalidEvidence = Buffer.from(paperEvidenceFixture([card("fixture")]).bytes);
       invalidEvidence[invalidEvidence.indexOf("Shared name")] = 0xff;
       assert.throws(() => readPaperEvidence(invalidEvidence), /encoded data/);
@@ -87,22 +89,25 @@ describe("paper identity scope, independent of the selected Oracle printing", ()
       const paperEvidence = paperEvidenceFixture([card("paper-print", { oracle_id: "same" })]);
       const digital = card("digital-print", { oracle_id: "same", digital: true, games: ["mtgo"] });
       const cacheFile = path.join(dir, "source.json"), outputFile = path.join(dir, "archive.jsonl");
-      await writeFile(cacheFile, JSON.stringify([digital]));
+      const outOfScope = card("digital-only", { digital: true, games: ["mtgo"] });
+      await writeFile(cacheFile, JSON.stringify([digital, outOfScope]));
       const fingerprint = () => ({ revision: "fixture", sourceSha256: "a".repeat(64) });
-      const archive = buildArchive({ cacheFile, fingerprint, paperEvidence });
-      assert.equal(archive.manifest.cardsChecked, 1);
-      assert.equal(archive.records[0].status, "parsed");
-      assert.deepEqual(archive.records[0].source, digital);
-      for (const snapshot of [archive.manifest.corpus.snapshotFile, archive.manifest.paperEvidence.snapshotFile])
-        await assert.rejects(publishArchive(archive, path.join(dir, snapshot), fingerprint), /must not overwrite/);
-      await publishArchive(archive, outputFile, fingerprint);
-      await verifyArchiveFile(outputFile, archive);
-      const evidenceFile = path.join(dir, archive.manifest.paperEvidence.snapshotFile);
+      const { manifest, options, pins } = await archiveFixture(dir, { cacheFile, fingerprint, paperEvidence });
+      for (const snapshot of [manifest.corpus.snapshotFile, manifest.paperEvidence.snapshotFile])
+        await assert.rejects(writeR7Candidate({ ...options, output: path.join(dir, snapshot) }, pins), /must not overwrite/);
+      await writeR7Candidate(options, pins);
+      const evidenceFile = path.join(dir, manifest.paperEvidence.snapshotFile);
       assert.deepEqual(await readFile(evidenceFile), paperEvidence.bytes);
       const previous = await readFile(outputFile);
+      const [header, included, excluded] = previous.toString("utf8").trimEnd().split("\n").map(line => JSON.parse(line));
+      assert.equal(header.cardsChecked, 1);
+      assert.deepEqual(included.source, digital);
+      assert.equal(included.status, "parsed");
+      assert.deepEqual(excluded.source, outOfScope);
+      assert.equal(excluded.reason, "no-eligible-paper-printing");
+      assert.equal(Object.hasOwn(excluded, "printed"), false);
       await writeFile(evidenceFile, "corrupt evidence");
-      await assert.rejects(verifyArchiveFile(outputFile, archive), /snapshot hash mismatch/);
-      await assert.rejects(publishArchive(archive, outputFile, fingerprint), /snapshot hash mismatch/);
+      await assert.rejects(writeR7Candidate(options, pins), /snapshot hash mismatch/);
       assert.deepEqual(await readFile(outputFile), previous);
     } finally { await rm(dir, { recursive: true, force: true }); }
   });

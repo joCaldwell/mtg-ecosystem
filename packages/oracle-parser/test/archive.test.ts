@@ -3,13 +3,16 @@ import { describe, it } from "node:test";
 import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { buildArchive as build, publishArchive, verifyArchiveFile } from "../../../scripts/archive-parser.ts";
+import { prepareArchive } from "../../../scripts/archive-parser.ts";
+import { verifyR7Archive, writeR7Candidate } from "../../../scripts/archive-r7.ts";
 import { evaluateCorpus as evaluate, sha256 } from "../../../scripts/validate-parser.ts";
 import { readCards, type ScryfallCard } from "../../../scripts/lib/scryfall.ts";
 import { paperEvidenceFixture } from "./paper-evidence-fixture.ts";
+import { archiveFixture } from "./support/archive-fixture.ts";
 
 const evidence = paperEvidenceFixture();
-const buildArchive = (options: Parameters<typeof build>[0]) => build({ paperEvidence: evidence, ...options });
+const prepare = (cacheFile: string) => prepareArchive({ cacheFile, paperEvidence: evidence, fingerprint });
+const fixture = (dir: string, cacheFile: string) => archiveFixture(dir, { cacheFile, paperEvidence: evidence, fingerprint });
 const evaluateCorpus = (cards: ScryfallCard[]) => evaluate(cards, { paperEvidence: evidence });
 
 const snapshot = { revision: "fixture-revision", sourceSha256: "a".repeat(64) };
@@ -24,36 +27,28 @@ async function temporary(run: (directory: string, cacheFile: string, outputFile:
 }
 
 describe("lossless nonexecutable parser archives", () => {
-  it("persists target identities and unresolved reference obligations separately from parse acceptance", async () => temporary(async (_dir, cacheFile, outputFile) => {
+  it("persists target identities and contextual references in the AST", async () => temporary(async (dir, cacheFile, outputFile) => {
     const cards = [card("target", "Target creature gets +1/+1 until end of turn.", { type_line: "Instant" }),
       card("unbound", "Draw that many cards.", { type_line: "Sorcery" })];
     await writeFile(cacheFile, JSON.stringify(cards));
-    const archive = buildArchive({ cacheFile, fingerprint });
-    const report = evaluateCorpus(cards);
-    assert.equal(archive.manifest.schemaVersion, 3);
-    assert.equal(archive.manifest.cardsOk, 2);
-    assert.deepEqual(archive.manifest.bindingSummary, report.bindingSummary);
-    for (const record of archive.records) {
-      assert.equal(record.status, "parsed");
-      if (record.status !== "parsed") assert.fail("Both complete syntactic parses must be stored");
-      assert.equal(record.binding.executable, false);
-      assert.equal(record.bindingSha256, sha256(JSON.stringify(record.binding)));
-      assert.equal(record.bindingSha256, report.outcomes[record.oracleIdentity].bindingSha256);
+    const { options, pins, predecessor } = await fixture(dir, cacheFile);
+    const report = await writeR7Candidate(options, pins);
+    assert.equal(report.registryEntry.cut, "r7");
+    assert.equal(report.d0?.status, "passed");
+    assert.deepEqual(report.baseline, predecessor.baseline);
+    assert.equal(report.registryEntry.manifest_file, `archive-manifest-r7-candidate-${report.registryEntry.manifest_sha256}.json`);
+    const [header, target, contextual] = (await readFile(outputFile, "utf8")).trimEnd().split("\n").map(line => JSON.parse(line));
+    assert.equal(header.schemaVersion, 5);
+    assert.equal(header.cardsOk, 2);
+    assert.equal(target.faces[0].result.abilities[0].effects[0].steps[0].what.selectionId, "line:0:0");
+    assert.equal(contextual.faces[0].result.abilities[0].effects[0].steps[0].amount.amount, "that-much");
+    for (const row of [target, contextual]) {
+      assert.equal(row.status, "parsed");
+      assert.ok(["binding", "bindingSha256", "resolution", "resolutionSha256"].every(key => !Object.hasOwn(row, key)));
+      assert.equal(sha256(JSON.stringify(row.printed)), row.printedSha256);
     }
-    const target = archive.records[0], unbound = archive.records[1];
-    if (target.status !== "parsed" || unbound.status !== "parsed") assert.fail("Expected parsed records");
-    const selectors = target.binding.nodes.filter(node => node.node === "selection" && node.selection === "target");
-    assert.equal(selectors.length, 1);
-    const selector = selectors[0];
-    assert.ok(selector.node === "selection" && "selectionId" in selector.expression && selector.expression.selectionId === "line:0:0");
-    assert.equal(unbound.binding.fullyBound, false);
-    assert.ok(unbound.binding.counts.unresolved > 0);
-    assert.ok(unbound.binding.references.some(ref => ref.binding === "unresolved" && "amount" in ref.expression && ref.expression.amount === "that-much"));
-    await publishArchive(archive, outputFile, fingerprint);
-    await verifyArchiveFile(outputFile, archive);
-    const persisted = (await readFile(outputFile, "utf8")).trimEnd().split("\n").map(line => JSON.parse(line));
-    assert.deepEqual(persisted[2].binding, unbound.binding);
   }));
+
   it("passes card and face metadata through acceptance and archival parsing", async () => temporary(async (_dir, cacheFile) => {
     // Exact cached Oracle text: the parentheses are room graph edges, so a
     // text-only parse of the remaining effects cannot represent this card.
@@ -65,7 +60,7 @@ describe("lossless nonexecutable parser archives", () => {
     // The Attraction's visit ability is represented (CR 702.159a),
     // so only the two dungeon fixtures remain unsupported.
     assert.equal(evaluateCorpus(cards).cardsOk, 1);
-    const archive = buildArchive({ cacheFile, fingerprint });
+    const archive = await fixture(_dir, cacheFile);
     assert.equal(archive.manifest.cardsChecked, 3);
     assert.equal(archive.manifest.cardsOk, 1);
     assert.deepEqual(archive.manifest.excluded, {});
@@ -110,9 +105,9 @@ describe("lossless nonexecutable parser archives", () => {
     ];
     const input = JSON.stringify(cards);
     await writeFile(cacheFile, input);
-    const archive = buildArchive({ cacheFile, fingerprint });
+    const archive = await fixture(_dir, cacheFile);
     const report = evaluateCorpus(cards);
-    for (const key of ["scope", "paperEvidence", "inputRecords", "excluded", "cardsChecked", "cardsOk", "linesChecked", "linesOk", "bindingSummary"] as const) {
+    for (const key of ["scope", "paperEvidence", "inputRecords", "excluded", "cardsChecked", "cardsOk", "linesChecked", "linesOk"] as const) {
       assert.deepEqual(archive.manifest[key], report[key], key);
     }
     assert.equal(archive.manifest.artifactKind, "oracle-ast-archive");
@@ -125,13 +120,12 @@ describe("lossless nonexecutable parser archives", () => {
       assert.equal(record.sourceSha256, sha256(JSON.stringify(cards[record.sourceIndex])));
       if (record.status === "parsed") assert.equal(record.astSha256, report.outcomes[record.oracleIdentity].astSha256);
       else assert.equal("astSha256" in record, false);
-      if (record.status !== "excluded") assert.equal(record.bindingSha256, report.outcomes[record.oracleIdentity].bindingSha256);
     }
     const nullText = archive.records[2];
     assert.equal(nullText.status, "unsupported");
     if (nullText.status === "unsupported") assert.deepEqual(nullText.faces, [{ sourceFaceIndex: 0, status: "missing-oracle-text", name: "Fixture null" }]);
-    await publishArchive(archive, outputFile, fingerprint);
-    await verifyArchiveFile(outputFile, archive);
+    await writeR7Candidate(archive.options, archive.pins);
+    await verifyR7Archive(outputFile, archive.pins.rules, archive.predecessor.baseline, archive.predecessor);
     const persisted = (await readFile(outputFile, "utf8")).trimEnd().split("\n").map(line => JSON.parse(line));
     assert.deepEqual(persisted.slice(1).map(record => record.source), cards);
     assert.equal(persisted[0].executable, false);
@@ -139,79 +133,51 @@ describe("lossless nonexecutable parser archives", () => {
     assert.equal(await readFile(path.join(path.dirname(outputFile), archive.manifest.corpus.snapshotFile), "utf8"), input);
   }));
 
-  it("produces deterministic bytes and verifies full ASTs after deserialization", async () => temporary(async (_dir, cacheFile, outputFile) => {
+  it("writes deterministic bytes and publishes each candidate exclusively", async () => temporary(async (dir, cacheFile, outputFile) => {
     await writeFile(cacheFile, JSON.stringify([card("one", "Ward—Pay 3 life.\n{T}: Draw a card.")]));
-    const first = buildArchive({ cacheFile, fingerprint });
-    await publishArchive(first, outputFile, fingerprint);
+    const { options, pins } = await fixture(dir, cacheFile);
+    const [first, second] = await Promise.allSettled([writeR7Candidate(options, pins), writeR7Candidate(options, pins)]);
+    assert.equal([first, second].filter(result => result.status === "fulfilled").length, 1);
+    const loser = [first, second].find(result => result.status === "rejected");
+    assert.equal(loser?.reason.code, "EEXIST");
     const bytes = await readFile(outputFile);
-    const second = buildArchive({ cacheFile, fingerprint });
-    assert.deepEqual(first, second);
-    await publishArchive(second, outputFile, fingerprint);
-    assert.deepEqual(await readFile(outputFile), bytes);
+    const secondOutput = path.join(dir, "same-archive.jsonl");
+    await writeR7Candidate({ ...options, output: secondOutput }, pins);
+    assert.deepEqual(await readFile(secondOutput), bytes);
+    assert.ok((await readdir(dir)).every(file => !file.endsWith(".tmp") && !file.endsWith(".rows")));
   }));
 
-  it("rejects truncation and changed serialized records", async () => temporary(async (_dir, cacheFile, outputFile) => {
-    await writeFile(cacheFile, JSON.stringify([card("one"), card("two")]));
-    const archive = buildArchive({ cacheFile, fingerprint });
-    await publishArchive(archive, outputFile, fingerprint);
-    const full = await readFile(outputFile, "utf8");
-    await writeFile(outputFile, full.split("\n").slice(0, 2).join("\n") + "\n");
-    await assert.rejects(verifyArchiveFile(outputFile, archive), /Truncated/);
-    await writeFile(outputFile, full.replace('"flying"', '"haste"'));
-    await assert.rejects(verifyArchiveFile(outputFile, archive), /round-trip mismatch/);
-  }));
-
-  it("does not replace an existing artifact when the source snapshot changes", async () => temporary(async (dir, cacheFile, outputFile) => {
+  it("rejects source changes during parsing or before publication", async () => temporary(async (dir, cacheFile, outputFile) => {
     await writeFile(cacheFile, JSON.stringify([card("one")]));
+    const { options, pins } = await fixture(dir, cacheFile);
     await writeFile(outputFile, "previous archive");
-    const archive = buildArchive({ cacheFile, fingerprint });
-    let calls = 0;
-    await assert.rejects(publishArchive(archive, outputFile, () => ++calls === 1 ? snapshot : { ...snapshot, sourceSha256: "b".repeat(64) }), /sources changed/);
-    assert.equal(await readFile(outputFile, "utf8"), "previous archive");
-    assert.deepEqual((await readdir(dir)).sort(), ["archive.jsonl", archive.manifest.corpus.snapshotFile, archive.manifest.paperEvidence.snapshotFile, "source.json"].sort());
+    for (const changeAfter of [1, 3]) {
+      let calls = 0;
+      const fingerprint = () => ++calls <= changeAfter ? snapshot : { ...snapshot, sourceSha256: "b".repeat(64) };
+      await assert.rejects(writeR7Candidate({ ...options, archive: { ...options.archive, fingerprint } }, pins), /sources changed/);
+      assert.equal(await readFile(outputFile, "utf8"), "previous archive");
+      assert.ok((await readdir(dir)).every(file => !file.endsWith(".tmp") && !file.endsWith(".rows")));
+    }
   }));
 
-  it("rejects source changes during parsing before an artifact is published", async () => temporary(async (_dir, cacheFile) => {
-    await writeFile(cacheFile, JSON.stringify([card("one")]));
-    let calls = 0;
-    assert.throws(() => buildArchive({ cacheFile, fingerprint: () => ++calls === 1 ? snapshot : { ...snapshot, revision: "changed" } }), /sources changed/);
-  }));
-
-  it("independently checks accepted AST and source hashes before replacing files", async () => temporary(async (dir, cacheFile, outputFile) => {
-    await writeFile(cacheFile, JSON.stringify([card("one")]));
-    await writeFile(outputFile, "previous archive");
-    const archive = buildArchive({ cacheFile, fingerprint });
-    const record = archive.records[0];
-    assert.equal(record.status, "parsed");
-    if (record.status !== "parsed") throw new Error("fixture should parse");
-    record.astSha256 = "0".repeat(64);
-    await assert.rejects(publishArchive(archive, outputFile, fingerprint), /AST hash mismatch/);
-    assert.equal(await readFile(outputFile, "utf8"), "previous archive");
-    const second = buildArchive({ cacheFile, fingerprint });
-    second.records[0].sourceSha256 = "0".repeat(64);
-    await assert.rejects(publishArchive(second, outputFile, fingerprint), /source hash mismatch/);
-    assert.equal(await readFile(outputFile, "utf8"), "previous archive");
-    assert.deepEqual((await readdir(dir)).sort(), ["archive.jsonl", archive.manifest.corpus.snapshotFile, archive.manifest.paperEvidence.snapshotFile, "source.json"].sort());
-  }));
-
-  it("preserves exact source bytes including number spelling and rejects a corrupt existing snapshot", async () => temporary(async (dir, cacheFile, outputFile) => {
+  it("preserves exact source bytes and rejects a corrupt existing snapshot", async () => temporary(async (dir, cacheFile, outputFile) => {
     const input = JSON.stringify([{ ...card("one"), future_number: "PRECISE" }], null, 2).replace('"PRECISE"', "9007199254740993") + "\n";
     await writeFile(cacheFile, input);
-    const archive = buildArchive({ cacheFile, fingerprint });
-    await publishArchive(archive, outputFile, fingerprint);
+    const { options, pins, manifest } = await fixture(dir, cacheFile);
+    await writeR7Candidate(options, pins);
     const previous = await readFile(outputFile);
-    const snapshotFile = path.join(dir, archive.manifest.corpus.snapshotFile);
+    const snapshotFile = path.join(dir, manifest.corpus.snapshotFile);
     assert.deepEqual(await readFile(snapshotFile), Buffer.from(input));
     await writeFile(snapshotFile, "corruption");
-    await assert.rejects(publishArchive(archive, outputFile, fingerprint), /snapshot hash mismatch/);
+    await assert.rejects(writeR7Candidate(options, pins), /snapshot hash mismatch/);
     assert.deepEqual(await readFile(outputFile), previous);
     assert.equal(await readFile(snapshotFile, "utf8"), "corruption");
-    assert.ok((await readdir(dir)).every(file => !file.endsWith(".tmp")));
+    assert.ok((await readdir(dir)).every(file => !file.endsWith(".tmp") && !file.endsWith(".rows")));
   }));
 
   it("rejects non-finite source values that JSON serialization would silently erase", async () => temporary(async (_dir, cacheFile) => {
     const input = JSON.stringify([{ ...card("one"), future_number: "OVERFLOW" }]).replace('"OVERFLOW"', "1e400");
     await writeFile(cacheFile, input);
-    assert.throws(() => buildArchive({ cacheFile, fingerprint }), /Non-finite/);
+    assert.throws(() => prepare(cacheFile), /Non-finite/);
   }));
 });

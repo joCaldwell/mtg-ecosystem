@@ -3,109 +3,53 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct CounterDivision {
-    pub count: Quantity,
-    pub minimum_targets: u32,
-    pub maximum_targets: u32,
-}
-
-impl CounterDivision {
-    pub(super) fn offered_by(program: &SpellProgram) -> Option<Self> {
-        let [
-            Instruction::DistributePlusOneCounters {
-                count,
-                minimum_targets,
-                maximum_targets,
-                ..
-            },
-        ] = program.instructions.as_slice()
-        else {
-            return None;
-        };
-        Some(Self {
-            count: count.clone(),
-            minimum_targets: *minimum_targets,
-            maximum_targets: *maximum_targets,
-        })
-    }
-
-    fn allows_count(&self, count: usize) -> bool {
-        self.count == Quantity::from(2)
-            && self.minimum_targets == 1
-            && self.maximum_targets == 2
-            && matches!(count, 1 | 2)
-    }
-
-    fn accepts(&self, objects: &[ObjectId]) -> bool {
-        self.allows_count(objects.len()) && !matches!(objects, [first, second] if first == second)
-    }
-}
-
-impl Game {
-    pub(super) fn object_target_number_valid(program: &SpellProgram, count: usize) -> bool {
-        CounterDivision::offered_by(program).map_or(count == program.targets.len(), |offer| {
-            offer.allows_count(count)
-        })
-    }
-
-    pub(super) fn object_target_count_valid(program: &SpellProgram, objects: &[ObjectId]) -> bool {
-        CounterDivision::offered_by(program)
-            .map_or(objects.len() == program.targets.len(), |offer| {
-                offer.accepts(objects)
-            })
-    }
-
+impl RulesTxn {
+    #[inline]
     pub(super) fn announced_target_count_valid(
         &self,
         program: &SpellProgram,
         entry: &StackInstance,
-    ) -> bool {
-        if self.mixed_mode_children(entry).is_ok_and(|m| m.is_some()) {
-            return self
-                .valid_mixed_target_receipt(entry, true)
-                .unwrap_or(false);
-        }
-        if let Some(maximum) = mtg_contracts::graveyard_shuffle::offered_by(program) {
-            return entry.kind.is_spell()
-                && self.bound_target_count(entry) == entry.entity_targets.len()
-                && self.graveyard_group_structure(&entry.entity_targets, maximum);
-        }
-        if let Some(offer) = CounterDivision::offered_by(program) {
-            entry.kind.is_spell()
-                && self.bound_target_count(entry) == entry.targets.len()
-                && offer.accepts(&entry.targets)
-        } else {
-            self.bound_target_count(entry) == program.targets.len()
-        }
+    ) -> Result<bool, String> {
+        announced_target_count_valid(self, program, entry)
     }
+}
 
-    pub(super) fn allocated_counter_targets(
-        &self,
-        frame: &Resolving,
-    ) -> Result<Vec<(ObjectId, Quantity)>, String> {
-        let program = self.program_for(&frame.spell)?;
-        let offer =
-            CounterDivision::offered_by(program).ok_or("missing divided counter program")?;
-        if !self.announced_target_count_valid(program, &frame.spell)
-            || frame.legal_targets.len() != frame.spell.targets.len()
-        {
-            return Err("divided counter target binding invariant".into());
-        }
-        let amount = if frame.spell.targets.len() == 1 {
-            offer.count
-        } else {
-            Quantity::from(1)
-        };
-        // Target loss never reallocates counters from the announced division.
-        Ok(frame
-            .spell
+fn announced_target_count_valid(
+    txn: &RulesTxn,
+    program: &SpellProgram,
+    entry: &StackInstance,
+) -> Result<bool, String> {
+    let count = txn.bound_target_count(entry);
+    if let Some(variable) = program.variable_target_count() {
+        use mtg_contracts::kir::VariableTargetCount::*;
+        // A trigger's X is its entering object's history read (CR 107.3m);
+        // a missing record is an invariant breach, not "no X".
+        let x = txn.announced_x(entry)?;
+        let announced = x.as_ref().and_then(Quantity::to_u32);
+        return Ok(entry.targets.iter().collect::<BTreeSet<_>>().len() == count
+            && match variable {
+                Any => true,
+                ExactlyX => announced.is_some_and(|x| count == x as usize),
+                UpToX => x.is_some() && announced.is_none_or(|x| count <= x as usize),
+            });
+    }
+    if !(program.minimum_target_count()..=program.targets.len()).contains(&count) {
+        return Ok(false);
+    }
+    // CR 115.3: one counted occurrence names each object once. Independent
+    // slots require distinct objects only where their announcement says so.
+    Ok((program.target_group().is_none()
+        || entry.targets.iter().collect::<BTreeSet<_>>().len() == count)
+        && program
             .targets
             .iter()
-            .zip(&frame.legal_targets)
-            .filter(|(_, legal)| **legal)
-            .map(|(&target, _)| (target, amount.clone()))
-            .collect())
-    }
+            .zip(&entry.targets)
+            .all(|(spec, object)| {
+                spec.announcement.distinct_from.iter().all(|&prior| {
+                    entry
+                        .targets
+                        .get(prior as usize)
+                        .is_some_and(|prior| prior != object)
+                })
+            }))
 }

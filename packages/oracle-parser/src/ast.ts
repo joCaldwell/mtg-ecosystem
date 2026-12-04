@@ -309,6 +309,8 @@ export type CompanionCondition =
   | { deck: "group"; of: ObjectFilter; constraint: GroupConstraint };
 
 export type ProtectionScope =
+  /** The fresh color fixed by another modifier of this same effect (CR 611.2d). */
+  | { scope: "color-chosen-by-characteristic-effect" }
   | { scope: "color"; color: Color }
   | { scope: "chosen-value"; value: ChosenValueRef }
   /** One fresh choice for this occurrence of the granting instruction (shared
@@ -323,6 +325,9 @@ export type ProtectionScope =
   | { scope: "multicolored" }
   | { scope: "monocolored" }
   | { scope: "all-colors" }
+  /** CR 702.124c, 903.4f: the complement of the combined commander color
+   * identities. With no commander the identity is undefined. */
+  | { scope: "colors-outside-commander-identity"; whose: PlayerRef }
   | { scope: "everything" }
   | { scope: "filter"; filter: ObjectFilter }
   | { scope: "player"; player: PlayerRef };
@@ -424,13 +429,18 @@ export type Trigger = {
   /** untapped restricts the entry event itself (CR 603.6a, 614.12); it is
    * not a test of the permanent's status when the ability resolves. */
   | { trigger: "enters"; what: ObjectRef; from?: ZoneRef; notFrom?: ZoneRef; untapped?: true; tapped?: true; transformed?: true }
+  /** CR 302.2: the player puts a matching object onto the battlefield (the
+   * player is the one performing the put, not merely the new controller). */
+  | { trigger: "puts-onto-battlefield"; who: PlayerRef; what: ObjectRef; grouping?: "one-or-more" }
+  /** CR 603.10d: the player loses control of the object (or, in gains-control,
+   * gains control of it, optionally from a previous controller named `from`);
+   * these abilities look back in time. */
+  | { trigger: "loses-control"; who: PlayerRef; what: ObjectRef }
+  | { trigger: "gains-control"; who: PlayerRef; what: ObjectRef; from?: PlayerRef }
   /** withoutDying: any destination except a graveyard (CR 700.4). */
   | { trigger: "leaves"; what: ObjectRef; withoutDying?: true }
   | { trigger: "leaves-zone"; what: ObjectRef; from: ZoneRef }
   | { trigger: "dies"; what: ObjectRef }
-  | { trigger: "enters-or-leaves"; what: ObjectRef }
-  | { trigger: "enters-or-attacks"; what: ObjectRef }
-  | { trigger: "enters-or-dies"; what: ObjectRef }
   /** notFrom ("from anywhere other than") excludes one origin zone. */
   | { trigger: "put-into-graveyard"; what: ObjectRef; from: Zone | ZoneRef | "anywhere"; to: ZoneRef; notFrom?: ZoneRef }
   /** A move into exile, a library, a hand or the command zone. An omitted
@@ -448,7 +458,7 @@ export type Trigger = {
   /** CR 701.18a/b: playing a land is the special action, not a land entering
    * by an effect; playing a card is that land play or casting it as a spell.
    * from is the zone the card was played from, not its zone afterwards. */
-  | { trigger: "plays"; who: PlayerRef; what: ObjectFilter | ObjectRef; from?: ZoneRef }
+  | { trigger: "plays"; who: PlayerRef; what: ObjectFilter | ObjectRef; from?: ZoneRef; notFrom?: ZoneRef }
   /** alongside: the same declaration also contains this many other attackers
    * matching the filter, besides the subject (CR 508.1, 508.3a). */
   | { trigger: "attacks"; what: ObjectRef; alone?: boolean; whom?: (PlayerRef | ObjectRef)[];
@@ -484,7 +494,7 @@ export type Trigger = {
    * the other side of the block are one occurrence, not one per creature
    * (contrast CR 509.3b/d); the size is the number of them that must block or
    * be blocked by `what` when blockers are declared (CR 509.3e). */
-  | { trigger: "blocks"; what: ObjectRef; orBecomesBlocked?: boolean; blocking?: ObjectRef;
+  | { trigger: "blocks"; what: ObjectRef; blocking?: ObjectRef;
       blockingGrouping?: "one-or-more"; blockingSize?: Comparison }
   | { trigger: "becomes-blocked"; what: ObjectRef; by?: ObjectRef; byGrouping?: "one-or-more"; bySize?: Comparison }
   | { trigger: "becomes-target"; what: ObjectRef; of: ObjectFilter }
@@ -535,7 +545,9 @@ export type Trigger = {
   /** into.filter ("transforms into a Phyrexian"): the permanent, as it is
    * after transforming (CR 701.27), matches the description. */
   | { trigger: "transforms"; what: ObjectRef; into?: { face: "source-face" } | { filter: ObjectFilter } }
-  | { trigger: "phase"; phase: PhaseName; whose: TurnOwner | PlayerRef }
+  | { trigger: "phase"; phase: PhaseName; whose: TurnOwner | PlayerRef; firstEachTurn?: never }
+  /** The first upkeep that actually begins in the turn (CR 500.11, 503.1). */
+  | { trigger: "phase"; phase: "upkeep"; whose: { player: "enchanted-player" }; firstEachTurn: true }
   /** CR 731.1a: "day becomes night" / "night becomes day" — the game loses
    * the other designation and gains `to`. Becoming day or night from
    * neither is not this event. */
@@ -570,14 +582,14 @@ export type Trigger = {
    * singleSource ("by a single source"): one source dealt that much. */
   | { trigger: "player-dealt-damage"; who: PlayerRef; combat?: boolean; amount?: Comparison; singleSource?: true }
   | { trigger: "gains-life"; who: PlayerRef }
-  | { trigger: "loses-life"; who: PlayerRef }
+  /** grouping "one-or-more" ("one or more opponents lose life"): one
+   * trigger per life-loss event, however many of those players lose life. */
+  | { trigger: "loses-life"; who: PlayerRef; grouping?: "one-or-more" }
   /** except: every draw other than the first card that player draws in each
    * of their own draw steps (same exception as ReplacementEvent "draw"). */
   | { trigger: "draws"; who: PlayerRef; except?: "first-in-each-draw-step" }
   | { trigger: "discards"; who: PlayerRef; what?: ObjectRef }
   | { trigger: "sacrifices"; who: PlayerRef; what: ObjectFilter | ObjectRef }
-  /** The player stops controlling the object (CR 603.10d: looks back in time). */
-  | { trigger: "loses-control"; who: PlayerRef; what: ObjectRef }
   | { trigger: "scries" | "surveils"; who: PlayerRef }
   /** The player performs the named keyword action or special action:
    * foretelling a card (CR 702.143c), discovering (701.57b), manifesting
@@ -616,11 +628,6 @@ export type Trigger = {
    * evidence (701.59a), foraging (701.61a), or investigating (701.16a). */
   | { trigger: "proliferates" | "investigates" | "completes-dungeon" | "searches-library" | "shuffles-library" | "loses-game"
       | "becomes-monarch" | "ring-tempts" | "collects-evidence" | "forages"; who: PlayerRef }
-  /** CR 603.10d: the player loses control of the object (or, in gains-control,
-   * gains control of it, optionally from a previous controller named `from`);
-   * these abilities look back in time. */
-  | { trigger: "loses-control"; who: PlayerRef; what: ObjectRef }
-  | { trigger: "gains-control"; who: PlayerRef; what: ObjectRef; from?: PlayerRef }
   /** CR 701.26a: the player taps a matching permanent, as a cost or by an
    * effect; tapping for mana is the narrower taps-for-mana event. */
   | { trigger: "taps"; who: PlayerRef; what: ObjectRef }
@@ -640,9 +647,6 @@ export type Trigger = {
    * milled"): by any player, and a one-or-more group is every matching card
    * milled in that event, whoever milled it. */
   | { trigger: "mills"; who?: PlayerRef; what: ObjectRef }
-  /** CR 302.2: the player puts a matching object onto the battlefield (the
-   * player is the one performing the put, not merely the new controller). */
-  | { trigger: "puts-onto-battlefield"; who: PlayerRef; what: ObjectRef; grouping?: "one-or-more" }
   /** CR 701.43a: the player exerts a matching permanent, the event's object. */
   | { trigger: "exerts"; who: PlayerRef; what: ObjectRef }
   /** CR 702.110b: the creature's controller sacrifices a creature as its
@@ -667,7 +671,15 @@ export type Trigger = {
   /** CR 106.12/106.12a: a mana ability with {T} in its cost resolves and
    * produces mana. who, if printed, is the player who activated it. producing
    * ("tapped for {C}"): the mana produced includes that type (106.12a). */
-  | { trigger: "taps-for-mana"; what: ObjectRef; who?: PlayerRef; producing?: "W" | "U" | "B" | "R" | "G" | "C" });
+  | { trigger: "taps-for-mana"; what: ObjectRef; who?: PlayerRef; producing?: "W" | "U" | "B" | "R" | "G" | "C";
+      producingChosenColor?: ChosenValueRef<"color"> }
+  /** CR 605.1b: mana production caused by an ability of the specified source. */
+  | { trigger: "adds-mana-from-ability"; who: PlayerRef; abilitySource: ObjectRef;
+      color: ChosenValueRef<"color">; quantity: Comparison }
+  /** "Whenever damage that would be dealt to you is prevented": each
+   * prevention of damage that would be dealt to `who` (CR 615.1, 615.5);
+   * "that much" / "that many" is the prevented amount. */
+  | { trigger: "damage-to-player-prevented"; who: PlayerRef });
 
 export type TriggerEventGate =
   | { gate: "condition"; condition: Condition }
@@ -809,6 +821,10 @@ export type SkippableTime =
   | { kind: "phase"; phase: "main" | "combat" }
   | { kind: "step"; step: "untap" | "upkeep" | "draw" };
 
+type ChoiceDamage = { source: { ref: "self" }; amount: { amount: "fixed"; value: number } };
+type UnanimousChoiceDamage = ChoiceDamage & { when: "unanimous"; choice: string; recipients: "all-choosers" };
+type MixedChoiceDamage = ChoiceDamage & { when: "otherwise"; recipients: { chose: string } };
+
 export type Effect = EffectBase &
   (
     /** Create a replacement for upcoming occurrences (CR614.10). A skipped
@@ -823,13 +839,19 @@ export type Effect = EffectBase &
     /** CR500.7: insert extra turns one at a time after the anchor; APNAP
      * determines insertion for multiple players, most recently added first. */
     | { effect: "add-turns"; who: PlayerRef; count: Amount; after: { turn: "current" } }
+    /** CR 500.9: insert within the phase containing the current upkeep. */
+    | { effect: "add-steps"; step: "upkeep"; count: Amount; who: { player: "that-player" }; after: { step: "current" } }
     /** CR500.8: the printed groups form an ordered sequence, inserted after
      * the specified phase. A main/combat qualifier is an anchor constraint,
      * not permission to create a phase after an unrelated current phase. */
     | { effect: "add-phases"; after:
           | { phase: "current"; kind?: "main" | "combat" }
           | { phase: "ordinal"; kind: "main" | "combat"; ordinal: number; turn: "current" };
-        sequence: { phase: "beginning" | "main" | "combat"; count: Amount }[] }
+        sequence: ({ phase: "beginning" | "main" | "combat"; count: Amount }
+          /** CR 500.10: each added upkeep gets its own beginning phase, with
+           * its other steps skipped. CR 500.10a: add nothing when the
+           * current turn is not the effect controller's. */
+          | { phase: "beginning"; count: Amount; onlyStep: "upkeep"; who: { player: "you" }; requiresControllerTurn: true })[] }
     /** Intrinsic special procedures of CR724.1/2. Both exile the stack and
      * terminate normal resolution; ending combat is ineffective outside
      * combat, whereas ending the turn proceeds to a cleanup step. */
@@ -844,12 +866,19 @@ export type Effect = EffectBase &
      * Sentences after the loop's own sentence are outside it and done once.
      * When they refer back, it is in the plural to what every member's
      * single object produced together ("Those tokens gain haste."). */
-    | { effect: "for-each"; each: ObjectRef | PlayerRef; effects: Sentence[]; processing: "instruction-wise" }
+    | { effect: "for-each"; each: ObjectRef | PlayerRef; effects: Sentence[]; processing: "instruction-wise";
+        /** CR 608.2h, 701.23h: assign search counts to each exiled object's
+         * last controller and combine the counts per searched library. */
+        groupedSearch?: "last-controllers-of-exiled-creatures" }
     | { effect: "roll-dice"; who: PlayerRef; die: DieSpec; count: Amount;
         adjustments?: { operation: "add" | "subtract"; appliesTo: "single-result"; amount: Amount }[];
         /** Ignored dice never produce roll events or usable results (706.6).
          * The roller chooses between tied lowest results when necessary. */
         ignore?: { ignore: "lowest"; count: 1 } | { ignore: "all-but-highest" };
+        /** "Roll two d12 and choose one result": the roller chooses one of
+         * the two results; "that result" and "the other result" later in the
+         * same ability are the chosen and unchosen results (CR 706.2). */
+        choose?: "one-result";
         table?: DiceResultTable }
     /** CR 706.3c: a fresh roll using the enclosing table's original die kind,
      * count and applicable modifiers, followed by that table again. This is
@@ -875,7 +904,10 @@ export type Effect = EffectBase &
      * spell" evaluates the target's qualification only then; it is not
      * measured again when legality is rechecked on resolution (608.2b). */
     | { effect: "declare-target"; what: ObjectRef | PlayerRef; asOf?: AnnouncementTime }
-    | { effect: "choose-object"; who: PlayerRef; what: ObjectRef | PlayerRef }
+    | { effect: "choose-object"; who: PlayerRef; what: ObjectRef | PlayerRef;
+        /** CR 110.4, 205.2b, 608.2d: at most one from the pool per permanent
+         * type, with the same multitype permanent eligible for multiple types. */
+        perPermanentType?: { skipMissing: true; sameObjectForMultipleTypes: true; types?: string[] } }
     /** "For each player, choose friend or foe": as this instruction resolves,
      * `who` labels every player of `players` (you included) either friend or
      * foe (CR 608.2d); it is neither a target nor a vote. Later "each friend"
@@ -883,8 +915,6 @@ export type Effect = EffectBase &
      * (PlayerFilter.friendOrFoe). */
     | { effect: "choose-friend-or-foe"; who: PlayerRef; players: PlayerRef }
     | ({ effect: "choose-value"; who: PlayerRef } & ValueChoice)
-    /** CR 701.27–28: turn the existing double-faced permanent over, not a
-     * zone change and not the face-up/face-down game action. */
     | { effect: "transform" | "convert"; what: ObjectRef; who?: PlayerRef }
     /** CR 710.4: flipping a flip-card permanent is a one-way status change,
      * distinct from transforming and from turning face up/down. */
@@ -998,7 +1028,9 @@ export type Effect = EffectBase &
      * (the player chooses how many; zero is allowed). A following "When you
      * pay this cost one or more times" reflexive trigger refers to it, and
      * "that many" there is the number of times it was paid. */
-    | { effect: "pay-cost"; who: PlayerRef; costs: Cost[]; times?: "any-number" | { upTo: Amount } }
+    | { effect: "pay-cost"; who: PlayerRef; costs: Cost[]; times?: "any-number" | { upTo: Amount };
+        /** CR 107.3f: constrain X chosen for this payment on resolution. */
+        variableConstraints?: VariableConstraint[] }
     | { effect: "play-card"; instruction: CardPlayInstruction }
     | { effect: "grant-play-permission"; permission: CardPlayInstruction; duration: Duration; durationScope?: "each-permitted-card" }
     | { effect: "grant-look-permission"; permission: LookPermission; duration: Duration; durationScope?: "each-permitted-card" }
@@ -1008,11 +1040,17 @@ export type Effect = EffectBase &
     | { effect: "additional-land-plays"; allowance: LandPlayAllowance; duration: Duration }
     /** `times` is "twice" / "N times": the action happens that many times in
      * sequence, as separate events (not one scaled event). */
-    | { effect: "keyword-action"; action: "proliferate" | "populate" | "investigate"; who: PlayerRef; times?: Amount }
+    | { effect: "keyword-action"; action: "proliferate" | "populate" | "investigate"; who: PlayerRef; times?: Amount;
+        /** Populate followed by "The token enters tapped and attacking": the
+         * one copy it creates enters with these statuses, choosing what it
+         * attacks as it enters (CR 701.36a, 508.4, 614.1c). */
+        token?: { tapped?: true; attacking?: true } }
     /** Designations and player-level keyword actions with no further
      * parameters: CR 725.2 (become the monarch), 726.2 (take the initiative),
-     * 701.54a (the Ring tempts), 701.48a, 701.61a, 701.56a, 701.51b, 701.31b (planeswalk). */
-    | { effect: "become-monarch" | "take-initiative" | "ring-tempts" | "learn" | "forage" | "time-travel" | "open-attraction" | "planeswalk"; who: PlayerRef }
+     * 701.54a (the Ring tempts), 701.48a, 701.61a, 701.51b, 701.31b (planeswalk). */
+    | { effect: "become-monarch" | "take-initiative" | "ring-tempts" | "learn" | "forage" | "open-attraction" | "planeswalk"; who: PlayerRef }
+    /** CR 701.56a: the player makes a fresh selection on each repetition. */
+    | { effect: "time-travel"; who: PlayerRef; times?: Amount }
     /** Contraption rules are outside the CR (see the "cranks" trigger): the
      * printed "<Contraption> assembles a Contraption / a number of
      * Contraptions"; `by` is the assembling Contraption as printed. */
@@ -1055,6 +1093,10 @@ export type Effect = EffectBase &
     /** CR 701.38a: every player votes, starting with `starting` when stated.
      * `secret`: votes are cast secretly and then revealed. */
     | { effect: "vote"; starting?: PlayerRef; secret?: true; choices: VoteChoices }
+    /** CR 101.1, 101.4, 608.2d–f, 701.38c: each opponent privately picks
+     * one option. Reveal together, then resolve the first matching outcome. */
+    | { effect: "secret-choice-damage"; who: { player: "each-opponent" }; choices: [string, string];
+        outcomes: [UnanimousChoiceDamage, UnanimousChoiceDamage, MixedChoiceDamage] }
     /** CR 111.10j-r: a Role token (Aura) created attached to `attachedTo`
      * (CR 303.7a); the role's abilities are those defined by the CR. */
     | { effect: "create-role"; role: RoleName; count: Amount; attachedTo: ObjectRef; who?: PlayerRef }
@@ -1083,7 +1125,11 @@ export type Effect = EffectBase &
         /** CR 120.4a: the part of this damage beyond lethal damage (a
          * creature) or loyalty/defense that would be dealt to the recipient
          * permanent is dealt to this player instead. */
-        excessTo?: PlayerRef }
+        excessTo?: PlayerRef;
+        /** "If the creature you control has trample, excess damage is dealt
+         * to …": the excess redirection applies only if this holds as the
+         * damage is dealt (CR 120.4a, 608.2c). */
+        excessCondition?: Condition }
     /** A no-regeneration rider modifies this destruction (CR 608.2c),
      * rather than resolving after the permanent has already been destroyed. */
     | { effect: "destroy"; what: ObjectRef; regenerationForbidden?: true }
@@ -1109,7 +1155,7 @@ export type Effect = EffectBase &
      * nothing moves. Returned battlefield objects default to owner control.
      * https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt */
     | { effect: "exile-until"; what: ObjectRef[]; from?: ZoneRef; who?: PlayerRef;
-        until: { event: "leaves-battlefield"; what: ObjectRef };
+        until: { event: "leaves-battlefield"; what: ObjectRef } | { event: "becomes-monarch"; who: PlayerRef };
         return: { to: "previous-zone"; battlefieldController: "owner" } }
     | { effect: "counter"; what: ObjectRef; countered?: CounteredSpellDestination }
     | { effect: "move-zone"; what: ObjectRef; to: ZoneRef; from?: ZoneRef; tapped?: boolean; controller?: "you" | "owner"; order?: "any" | "random"; who?: PlayerRef; entry?: BattlefieldEntryModifiers }
@@ -1166,7 +1212,10 @@ export type Effect = EffectBase &
     | { effect: "untap-step-suppression"; what: ObjectRef; step: UntapStepWindow }
     | { effect: "sacrifice"; who: PlayerRef; what: ObjectRef; chosenBy?: PlayerRef }
     | { effect: "discard"; who: PlayerRef; what: ObjectRef | "hand"; random?: boolean }
-    | { effect: "mill"; who: PlayerRef; amount: Amount }
+    | { effect: "mill"; who: PlayerRef; amount: Amount;
+        /** CR 105.2, 608.2c, 701.17a: check the two cards from this iteration
+         * only. Repeat the mill on the same player while they share a color. */
+        repeatWhile?: { from: "last-iteration"; condition: "two-cards-share-color" } }
     | { effect: "scry" | "surveil"; amount: Amount; who?: PlayerRef }
     /** CR 701.29a: `who` looks at the top `amount` cards of an opponent's library
      * (the opponent is chosen as it is performed) and rearranges them. */
@@ -1195,11 +1244,20 @@ export type Effect = EffectBase &
      * `those-counters` is the printed reference to counters an earlier clause
      * of the same ability named ("if it had counters on it, put those
      * counters on …"); that antecedent is not resolved here. */
-    | { effect: "put-counters-of"; counters: { of: ObjectRef } | { ref: "those-counters"; scope: "contextual" }; on: ObjectRef }
+    | { effect: "put-counters-of"; counters: { of: ObjectRef } | { ref: "those-counters"; scope: "contextual" }
+        /** Pick one counter kind already on that object, then optionally add
+         * one more of that kind. No kind is available on an empty object. */
+        | { of: ObjectRef; select: "one-existing-counter-kind"; placement: "optional"; phaseOrder: "choose-all-then-place" }; on: ObjectRef }
     /** CR 122.5: remove counters from `from`, then put them onto `to`. If either
      * half is impossible nothing moves. `"any"` is any kind of counter; with a
      * count of 1 the kind is chosen on resolution, with "all" every kind moves. */
-    | { effect: "move-counters"; counter: CounterSpec | "any"; count: Amount | "all"; from: ObjectRef; to: ObjectRef }
+    | { effect: "move-counters"; counter: CounterSpec | "any"; count: Amount | "all"; from: ObjectRef; to: ObjectRef;
+        /** "Move any number of +1/+1 counters from this creature onto other
+         * creatures": `to` describes the eligible recipients, not each of
+         * them. On resolution the mover chooses how many counters move and
+         * where each one goes, any number to each recipient and none to the
+         * rest; nothing is targeted (CR 122.5, 608.2d). */
+        split?: "chosen-recipients" }
     /** CR 601.2d / 608.2d: the division is announced with the targets (or, for
      * an untargeted group, chosen on resolution); each recipient gets at least one. */
     | { effect: "distribute-counters"; counter: CounterSpec; count: Amount; among: ObjectRef }
@@ -1211,7 +1269,10 @@ export type Effect = EffectBase &
          * ("as steps end") and empties when the phase ends. */
         keptUntil?: { duration: "end-of-turn" | "end-of-combat" } }
     | { effect: "search"; who: PlayerRef; zones: SearchZones; for: ObjectRef }
-    | { effect: "shuffle"; who: PlayerRef; library: ZoneRef }
+    | { effect: "shuffle"; who: PlayerRef; library: ZoneRef;
+        /** CR 701.23h: a single search per library for all of the earlier
+         * selections preceding this shared shuffle. */
+        coalesceEarlierLibrarySearches?: true }
     /** One grouped move followed by a library shuffle even when no specified
      * objects move (CR 701.24c–d), not a shuffle conditional on moving a card. */
     | { effect: "shuffle-into-library"; who: PlayerRef; what: ObjectRef[]; library: ZoneRef }
@@ -1244,7 +1305,10 @@ export type Effect = EffectBase &
         library: { zone: "library"; owner: "your" };
         revealIf: { op: "ge"; value: Extract<Amount, { amount: "fixed" }> };
         mana: Extract<Amount, { amount: "fixed" }>; to: { zone: "hand"; owner: "your" } }
-    | { effect: "fight"; a: ObjectRef; b: ObjectRef }
+    | { effect: "fight"; a: ObjectRef; b: ObjectRef;
+        /** CR 608.2d–e, 701.14: pair the result tokens and original input
+         * creatures one-to-one, then perform the fights simultaneously. */
+        pairing?: { kind: "distinct-pairs"; who: PlayerRef; inputs: "preceding-token-loop"; unmatched: "omit" } }
     /** CR 701.14a: two already identified creatures ("those creatures",
      * "the chosen creatures") fight each other; each deals damage equal to
      * its power to the other. `what` is the plural reference to the pair. */
@@ -1277,7 +1341,15 @@ export type Effect = EffectBase &
         retarget?: { who: PlayerRef; optional?: true };
         /** CR 707.9a–d, 707.10: "except the copy isn't legendary": copiable
          * characteristics of every copy that differ from the original's. */
-        copyExceptions?: CopyCharacteristicChange[] }
+        copyExceptions?: CopyCharacteristicChange[];
+        /** CR 707.10d: make one copy per eligible alternate target; its
+         * every target slot targets that object. */
+        fixedTargets?: { kind: "one-per-legal-target"; filter: ObjectFilter; exclude: "original-target";
+          allTargetSlots: true; order: "copy-controller" };
+        /** A separate continuous effect on the newly made spell copy.
+         * For a permanent spell it also applies to the resulting token
+         * (CR 400.7a, 608.3f, 707.10f); it is outside the copiable values. */
+        copyGrant?: { only: "permanent-spell"; abilities: GainedAbility[] } }
     /** CR 707.12, 112.2a: `who` makes `count` copies of EACH referenced card
      * in the zone that card is in; the card stays where it is. Nothing is
      * put onto the stack: a copy becomes a spell only if a following
@@ -1296,7 +1368,13 @@ export type Effect = EffectBase &
      * number of them). `to` is the only permitted new target; `newTarget` is
      * a printed restriction on it. Not choose-new-targets (115.7d), where
      * leaving targets unchanged is always a free choice. */
-    | { effect: "change-targets"; what: ObjectRef; who: PlayerRef; scope: "all" | "one" | "any";
+    | { effect: "change-targets"; what: ObjectRef; who: PlayerRef; scope: "all" | "one" | "any" | "each";
+        /** CR 115.7e–f, 115.8: random reselection independently considers
+         * each target slot without changing modes, division, or choices. */
+        reselection?: { method: "random"; unit: "target-slot"; whenUnavailable: "keep";
+          excluding?: (PlayerRef | ObjectRef)[] };
+        /** The same reselection applies independently to these other stack objects. */
+        also?: ObjectRef[];
         to?: ObjectRef | PlayerRef; newTarget?: { kind: "player" } | { kind: "object"; filter: ObjectFilter } }
     /** CR 612.1–2, 613.1c (layer 3): a text-changing continuous effect on
      * the referenced objects. `who` chooses one of the listed replacements
@@ -1358,6 +1436,10 @@ export type Effect = EffectBase &
     | { effect: "become-blocked"; what: ObjectRef }
     | { effect: "combat-rule"; what: ObjectRef; rule: CombatRule }
     | { effect: "player-combat-rule"; who: PlayerRef; rule: PlayerCombatRule }
+    /** "Each player chooses war or peace": `who` (each of them, for a group)
+     * picks one of two printed option words that have no rules meaning of
+     * their own; later text tests who chose which (CR 608.2d, 607.2d). */
+    | { effect: "choose-option"; who: PlayerRef; options: [string, string] }
   );
 
 /** "One [category] with another": one chosen word of the category is
@@ -1382,7 +1464,11 @@ export interface InstructionSequence { sequence: Sentence[] }
  * owner's graveyard; a spell that isn't countered doesn't move. `only`
  * limits this to matching countered spells (Desertion); `controller` is
  * printed for a battlefield destination. Never a later zone-change effect. */
-export interface CounteredSpellDestination { to: ZoneRef; only?: ObjectFilter; controller?: "you" }
+export interface CounteredSpellDestination {
+  to: ZoneRef; only?: ObjectFilter; controller?: "you";
+  /** The cards have these counters as they arrive in exile (CR 702.62a). */
+  counters?: NonNullable<Extract<Effect, { effect: "exile" }>["counters"]>;
+}
 
 export interface PileSpec { facing?: "up" | "down" }
 
@@ -1399,7 +1485,7 @@ export type ExchangeValue =
  * instructions. CR 122.6, 303.4f–h, 508.4.
  * https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt */
 export interface BattlefieldEntryModifiers {
-  counters?: { counter: CounterSpec; count: Amount; additional?: true }[];
+  counters?: { counter: CounterSpec; count: Amount; additional?: true; entrantType?: "creature" }[];
   /** CR 508.4 chooses a legal defending player, planeswalker, or battle for
    * each entering creature unless this instruction names its defender. */
   attacking?: { choice: "entering-controller" } | { defender: PlayerRef | ObjectRef };
@@ -1530,6 +1616,10 @@ export type PlayerRule = { who: PlayerRef } & (
    * can't be chosen); CR 701.23: can't search any library; CR 702.29a:
    * can't cycle cards, i.e. can't activate cycling abilities. */
   | { rule: "cant-draw-cards" | "cant-search-libraries" | "cant-cycle-cards" }
+  /** "can't draw more than one card each turn": once the player has drawn
+   * `maximum` cards this turn, counting draws before the rule began, each
+   * further draw is not performed (CR 101.2, 121.1). */
+  | { rule: "draw-limit"; maximum: Amount; period: "turn" }
   /** CR 101.2, 104.2b, 104.3: overrides every rule or effect by which the
    * player would win / lose, except 104.2a and conceding (104.3a). In a team
    * game it applies to the player's whole team (810.8a). */
@@ -1756,7 +1846,8 @@ export type ResolvingCharacteristicModifier =
       valueScope?: "each-affected-object" } & (
       | { power: Amount; toughness?: Amount }
       | { power?: Amount; toughness: Amount }))
-  | { modifier: "abilities"; abilities: GainedAbility[] };
+  | { modifier: "abilities"; abilities: GainedAbility[] }
+  | { modifier: "lose-abilities"; removal: AbilityRemoval };
 
 /** "phase-in"/"phase-out" (CR 702.26), "transform" (CR 701.27; also blocks
  * converting, 701.28f), "be-turned-face-up" (CR 708) and "become-suspected"
@@ -1781,12 +1872,18 @@ export type CantAction = "attack" | "block" | "attack-or-block" | "be-blocked" |
 export type CombatDefender =
   | { defender: "player"; who: PlayerRef }
   | { defender: "object"; what: ObjectRef }
-  | { defender: "player-other-than"; who: PlayerRef };
+  | { defender: "player-other-than"; who: PlayerRef }
+  /** With the object controlled by a member of this selected pair, the
+   * applicable defender is its other member (CR 115.3, 508.1d). */
+  | { defender: "other-player-in-pair"; pair: { player: "those-players" }; comparedTo: "attacker-controller" };
 
 /** CR 508.1c–d, 509.1a–c: restrictions, requirements, and capacities have
  * different effects on combat legality. Conditions are continuously checked,
  * not one-time tests when an effect that creates the rule resolves. */
 export type CombatRule = { condition?: Condition; conditionKind?: "if" | "unless" } & (
+  /** CR 508.7: retain attacking status; choose a legal defending player
+   * or permanent without declaring the creature as an attacker again. */
+  | { rule: "reselect-attack-defender"; candidates: "player-or-permanent" }
   | { rule: "blocker-filter"; mode: "exclude" | "only"; blockers: ObjectRef }
   /** Constrains only NONEMPTY blocking assignments to this attacker. Even a
    * minimum allowed number never requires any creature to block it. */
@@ -1888,6 +1985,8 @@ export type CombatPretense =
   | { pretend: "untapped"; of: "affected-creature" };
 
 export type ManaProduction =
+  /** The color of mana qualified by this triggering event (CR 605.1b). */
+  | { mana: "trigger-event-color"; amount: Amount }
   | { mana: "fixed"; symbols: string[] }                    // Add {G}{G}
   | { mana: "choice"; options: ManaProduction[] }           // Add {R} or one mana of the chosen color
   | { mana: "chosen-color"; amount: Amount; choice: ChosenValueRef<"color"> }
@@ -1997,7 +2096,9 @@ export interface EntryCopy {
   entry?: { tapped: true };
   /** Additional-effect exceptions are noncopiable and do not happen if a
    * further copy effect applies afterward (CR707.9e, Altered Ego). */
-  entryExceptions?: { exception: "counters"; counter: CounterSpec; count: Amount; additional?: true }[];
+  entryExceptions?: { exception: "counters"; counter: CounterSpec; count: Amount; additional?: true;
+    /** Check the prospective entrant's type with the other copy exceptions applied (CR 614.12, 707.9f). */
+    entrantType?: "creature" | "planeswalker" }[];
   duration?: Duration;
 }
 
@@ -2005,6 +2106,13 @@ export interface EntryCopy {
 export type CascadeExiledCards = { ref: "cascade-exiled-cards" };
 
 export type StaticEffect =
+  /** CR 205.3i, 305.6, 702.14, 611.3: a separate landwalk ability for
+   * each distinct basic land type present among the matching lands. */
+  | { static: "landwalk-for-basic-land-types"; what: ObjectRef; among: ObjectRef }
+  /** CR 602.5b, 702.142: changes the use limit of each boast ability,
+   * retaining its attacked-this-turn requirement. */
+  | { static: "keyword-activation-limit"; what: ObjectRef; keyword: "boast";
+      maximum: 2; normally: 1; during: "your-turn" }
   | { static: "group"; effects: StaticEffect[] }
   /** CR 702.85b: the matched cascade controller may act after exiling, before
    * the cast decision or, with no hit, before putting the cards on the bottom. */
@@ -2040,7 +2148,12 @@ export type StaticEffect =
    * [cost]": every matching spell offers this additional cost to its caster
    * (Defilers). A condition `additional-cost-paid` tests whether it was paid. */
   | { static: "spell-additional-cost"; scope: Extract<CostModificationScope, { action: "cast" }>; costs: Cost[]; optional?: true }
-  | { static: "as-enters"; what: ObjectRef; effects: Sentence[] }
+  | { static: "as-enters"; what: ObjectRef; effects: Sentence[];
+      /** "As this creature enters, remove all counters from all permanents.
+       * This creature enters with a +1/+1 counter on it for each counter
+       * removed this way": the same entry gets these counters, measured after
+       * `effects` are performed as it would enter (CR 614.1c, 614.12). */
+      entersWith?: Extract<StaticEffect, { static: "enters-with-counters" }> }
   /** CR 708.11: an "As [this permanent] is turned face up" ability is applied
    * while it is being turned face up, not afterward and not as a trigger.
    * `alsoEnters` is "As this creature enters or is turned face up". */
@@ -2074,13 +2187,16 @@ export type StaticEffect =
   /** CR 603.2/603.6a: an event matching `cause` doesn't make the matching
    * abilities trigger at all. The same abilities still trigger on other
    * events, and no ability is removed or countered. */
-  | { static: "trigger-suppression"; abilities: ObjectFilter; cause: Trigger }
+  | { static: "trigger-suppression"; abilities: ObjectFilter; cause?: Trigger }
+  /** CR 120.6, 514.2: marked damage remains through cleanup on this permanent. */
+  | { static: "retain-damage-during-cleanup"; what: ObjectRef }
   | { static: "play-permission"; permission: CardPlayInstruction }
   /** "Once during each of your turns, you may play a land or cast a spell
    * from among …": each use of this permission is exactly one of the listed
    * actions, and `useLimit` counts the uses of all of them together. The
    * listed permissions carry no limit of their own. */
-  | { static: "play-permission-choice"; permissions: CardPlayInstruction[]; useLimit: NonNullable<CardPlayInstruction["useLimit"]> }
+  | { static: "play-permission-choice"; permissions: CardPlayInstruction[];
+      useLimit: NonNullable<CardPlayInstruction["useLimit"]> | { maximum: 1; period: "turn"; during: "active-player" } }
   | { static: "look-permission"; permission: LookPermission }
   /** CR 113.6e, 601.3: restricts when this particular object can begin to be
    * cast. It functions in every zone the card could be cast from and on the
@@ -2178,10 +2294,14 @@ export type StaticEffect =
    * matching spell is unaffected. `scope.occurrence` is always present;
    * unordered grants to spells stay ordinary `modify` effects. */
   | { static: "cast-spell-abilities"; scope: Extract<CostModificationScope, { action: "cast" }>; abilities: GainedAbility[] }
+  /** CR 609.4, 702.8: a timing permission scoped to the proposed cast. */
+  | { static: "cast-timing"; scope: Extract<CostModificationScope, { action: "cast" }>; timing: "as-though-flash" }
   /** CR 118.9: an optional casting payment, never a resolution instruction.
    * useLimit: this alternative cost can be chosen for only that many of the
    * matching spells in each turn (`during: "your"`: only in who's own turns). */
   | { static: "alternative-cost"; who: PlayerRef; spells: ObjectRef; costs: Cost[]; condition?: Condition;
+      /** CR 107.3c: a printed value of X used to determine eligibility. */
+      bindings?: VariableDefinition[];
       useLimit?: { maximum: number; period: "turn"; during: "your" | "any" };
       /** Limits the mana that may pay this alternative cost ("... to cast it this way"). */
       paymentRestriction?: PaymentRestriction }
@@ -2217,6 +2337,12 @@ export type StaticEffect =
       duration?: Duration;
       bindings?: { variable: "x"; value: Amount }[];
     }
+  /** CR 607.2a, 613.1d, 613.4b: read the last matching card still in
+   * exile from the linked ability, with an explicitly retained subtype. */
+  | { static: "linked-creature-characteristics"; what: ObjectRef;
+      attributes: { power: true; toughness: true; creatureTypes: true };
+      from: { order: "last"; filter: ObjectFilter; linkedTo: ObjectRef };
+      retainSubtype: string }
   | { static: "cda-pt"; what: ObjectRef; stat: "power" | "toughness" | "both"; value: Amount }
   | { static: "conditional"; condition: Condition; effect: StaticEffect; otherwise?: StaticEffect }
   | { static: "cda-colors"; what: ObjectRef; operation: "set" | "add"; colors: Color[] | ChosenValueRef<"color"> }
@@ -2266,8 +2392,7 @@ export type StaticEffect =
    * ("as though its power were N greater", 609.4) or its toughness. Its
    * power is unchanged for every other purpose. */
   | { static: "crew-contribution"; what: ObjectRef; actions: ("crew" | "saddle" | "station")[];
-      value: { value: "power-plus"; amount: number } | { value: "toughness" } }
-  | { static: "must-attack"; what: ObjectRef };
+      value: { value: "power-plus"; amount: number } | { value: "toughness" } };
 
 /** Modifiers in one static.modify are parts of one continuous effect. Once
  * its affected set is established in an earlier layer, later-layer parts
@@ -2334,7 +2459,9 @@ export type CostModificationScope =
    * keyword defines: alternative (flashback 702.34a, dash 702.109a),
    * additional (buyback 702.27a), or special-action (morph 116.2b, unlock
    * 116.2m). The cost to cast a spell face down is not a morph cost. */
-  | { action: "pay-cost"; cost: "flashback" | "buyback" | "dash" | "blitz" | "morph" | "unlock"; payer?: PlayerRef };
+  | { action: "pay-cost"; cost: "flashback" | "buyback" | "dash" | "blitz" | "morph" | "unlock"; payer?: PlayerRef }
+  /** CR 116.2k, 702.170: the special action payment, never the later cast. */
+  | { action: "pay-cost"; cost: "plot"; payer: PlayerRef; from: ZoneRef };
 
 /** Which of the stated actor's matching casts or activations are adjusted.
  * An ordinal counts all of that actor's matching ones within each turn;
@@ -2373,7 +2500,15 @@ export interface CardPlayInstruction {
   from?: ZoneRef | { anyOf: ZoneRef[] };
   /** Candidate cards drawn from an existing or related set, not a zone. */
   fromAmong?: ObjectRef;
-  alternativeCost?: { cost: "without-mana-cost" } | { cost: "pay"; costs: Cost[] };
+  alternativeCost?: { cost: "without-mana-cost" } | { cost: "pay"; costs: Cost[] }
+    /** CR 118.9b, 601.2: use that ability's printed payment to cast, with
+     * no suspend special action or time counters (CR 702.62a). */
+    | { cost: "keyword-cost"; keyword: "suspend" };
+  /** An alternative option when casting with this permission. Ordinary
+   * casting payments and land plays remain available (CR 118.9). */
+  optionalAlternativeCost?: { cost: "without-mana-cost"; condition: Condition; check: "when-granted" };
+  /** CR 608.2c/g, 609.3: perform the cast during resolution if it is legal. */
+  requiredIfAble?: true;
   additionalCosts?: Cost[];
   /** Granted to the spell as it is cast using this permission, including
    * during cost determination (CR 601.2f, 702.41). This is not an instruction
@@ -2399,7 +2534,10 @@ export interface CardPlayInstruction {
    * A generic counted filter in a lasting permission is selected when the
    * permission is used, not when created; the cap covers the entire grant. */
   useLimit?: { maximum: number; period: "turn"; during: "your" | "any" }
-    | { maximum: Amount; period: "permission" };
+    | { maximum: Amount; period: "permission" }
+    /** At casting, assign each cast to one eligible type of the proposed
+     * spell; each nonland type has its own slot (CR 601.2, 611.2a). */
+    | { maximum: 1; period: "permission"; per: "nonland-card-type" };
   /** Alters acceptable payment only; does not change mana actually spent. */
   manaPayment?: "any-color" | "any-type";
   riders?: PermissionRider[];
@@ -2470,9 +2608,11 @@ export interface LandPlayAllowance {
  * https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt */
 export type ReplacementEvent =
   | { event: "move-zone"; what: ObjectRef; from?: ZoneRef | "anywhere"; to?: ZoneRef;
-      /** "… as it resolves" (CR 608.2n): only the instant or sorcery spell's
-       * own move to the graveyard as the final part of its resolution, not a
-       * spell countered or otherwise leaving the stack. */
+      /** CR 109.4, 614.1: checked before the move, including objects
+       * without a controller. */
+      notControlledByBefore?: PlayerRef;
+      /** "… as it resolves" (CR 608.2n, 608.3): only the spell's own move
+       * during resolution, excluding a counter or another removal. */
       resolving?: true }
   /** CR 701.8a, 704.5g–h: the permanent would be destroyed, by an effect or
    * by a state-based action; not sacrificed. In a static replacement,
@@ -2486,6 +2626,8 @@ export type ReplacementEvent =
   | { event: "damage"; source?: ObjectRef; to?: (ObjectRef | PlayerRef)[];
       kind: "all" | "combat" | "noncombat"; quantity?: Comparison }
   | { event: "gain-life" | "lose-life"; who: PlayerRef }
+  /** CR 707.10, 707.12: copying one stack spell, excluding card copies. */
+  | { event: "copy-spell"; who: PlayerRef; quantity: Comparison }
   /** CR 120.3a: damage dealt to the player would bring their life total to
    * less than `below`. The damage is still dealt; only the resulting life
    * total is replaced. */
@@ -2541,6 +2683,9 @@ export interface ReplacementInstruction {
      * tokens. An event-quantity count means TOTAL original tokens, unlike
      * multiplying each original kind's quantity in modify-quantity. */
     | { replacement: "augment-tokens"; count: Amount; token: TokenSpec }
+    /** Original copies retain their own targets and permissions. Only the
+     * additional copy gets this new-target choice (CR 707.10c). */
+    | { replacement: "add-spell-copy"; mayRetargetAdditional?: true }
     /** Replace characteristics, preserving original creation modifiers such
      * as tapped/attacking and the originating instruction's haste or delayed
      * exile. With an each-token event, count applies to EACH matching token.
@@ -2568,6 +2713,8 @@ export interface ReplacementInstruction {
      * follows an optional skip ("If you do, …") and happens only when the
      * skip was chosen, as the first thing in the next occurrence (614.10b). */
     | { replacement: "skip"; after?: Sentence[] }
+    /** CR 614.1c, 614.12: modify that same move onto the battlefield. */
+    | { replacement: "entry-modifiers"; modifiers: BattlefieldEntryModifiers }
     | { replacement: "effects"; effects: Sentence[] };
 }
 
@@ -2586,6 +2733,11 @@ export type PutActionSubject =
   | { match: "filter"; filter: ObjectFilter; comparison: Comparison };
 
 export type Condition =
+  /** CR 601.2a/e, 601.3e: compare the resulting proposed spell to the spell
+   * that caused the trigger, with the chosen face and casting choices. */
+  | { condition: "proposed-spell-matches-trigger-mana-value"; triggerSpell: { ref: "trigger-event-object"; event: "cast" } }
+  /** CR 508.5: identity of the defender relative to the triggering attacker. */
+  | { condition: "is-defending-player"; who: PlayerRef }
   | { condition: "put-action-history"; who: PlayerRef; subject: PutActionSubject; to: ZoneRef; scope: "contextual" | "this-way" }
   /** The currently occurring phase, not the phase in which a spell was
    * cast. Ordinals count only matching phases of this turn (CR505.1b). */
@@ -2716,7 +2868,7 @@ export type Condition =
    * `ordinal`-th spell matching `of` that `who` cast during the period,
    * counting spells as they were cast; copies are not cast (707.10). */
   | { condition: "cast-ordinal"; what: ObjectRef; who: PlayerRef; of: ObjectFilter; ordinal: number; during: "this-turn" }
-  | { condition: "cast-count"; who: PlayerRef | "all-players-combined"; what: ObjectFilter; comparison: Comparison; during: "this-turn" | "last-turn"; from?: ZoneRef }
+  | { condition: "cast-count"; who: PlayerRef | "all-players-combined"; what: ObjectFilter; comparison: Comparison; during: "this-turn" | "last-turn" | "this-game"; from?: ZoneRef }
   /** time "previous" is the referenced object's last existence before the
    * instruction just applied to it moved or destroyed it (CR 608.2h). */
   | { condition: "control"; who: PlayerRef; what: ObjectRef; time?: "previous";
@@ -2810,14 +2962,37 @@ export type Condition =
    * anywhere above it is compared. False when `what` is not in it. */
   | { condition: "graveyard-position"; what: ObjectRef; graveyard: ZoneRef;
       above: { match: "directly"; filter: ObjectFilter } | { match: "count"; filter: ObjectFilter; comparison: Comparison } }
-  | { condition: "cards-in-hand"; who: PlayerRef; comparison: Comparison };
+  | { condition: "cards-in-hand"; who: PlayerRef; comparison: Comparison }
+  /** "If they attacked you and/or a planeswalker you control", the
+   * intervening condition of a player-attacks declaration trigger: at
+   * least one creature `who` declared as an attacker in that triggering
+   * declaration is attacking one of `defenders` (CR 506.3, 508.1b, 603.4).
+   * No period is printed; the declaration is the trigger event's. */
+  | { condition: "declaration-attacked"; who: PlayerRef; defenders: CombatDefender[] }
+  /** "If you can't sacrifice a creature": `who` could not begin the earlier
+   * instruction of this resolution that the clause restates (CR 118.12,
+   * 608.2c). The restatement identifies that step, which need not be the
+   * directly preceding one; it is neither a new instruction nor a fresh
+   * test of whether the action is possible now. */
+  | { condition: "restated-action-unable"; who: PlayerRef; action: { action: "sacrifice"; what: ObjectRef } }
+  /** "that player attacked you during their last turn": `who` declared an
+   * attacker attacking the player `defending` itself, not a planeswalker or
+   * battle (CR 506.3, 508.1b), during `who`'s own most recent turn (CR 800.4i
+   * uses "their last turn" this way). */
+  | { condition: "attacked-player"; who: PlayerRef; defending: PlayerRef; during: "own-last-turn" }
+  /** "if it isn't being declared as an attacker": `what` became tapped as
+   * part of the attack declaration in progress (CR 508.1f), not otherwise. */
+  | { condition: "being-declared-attacker"; what: ObjectRef };
 
 export type PlayerDesignation = "monarch" | "initiative" | "city's-blessing"
   /** CR 702.195b: kept for the rest of the game; any number of players. */
   | "enduring-story";
 
 export type LinkedChoiceKeyword = "bargain" | "gift" | "collect-evidence" | "tribute" | "escape"
-  | "prowl" | "surge" | "madness" | "spectacle" | "emerge" | "freerunning" | "mayhem" | "sneak" | "teamwork";
+  | "prowl" | "surge" | "madness" | "spectacle" | "emerge" | "freerunning" | "mayhem" | "sneak" | "teamwork"
+  /** CR 702.143e: "if this spell was foretold" asks whether it was cast from
+   * exile after being foretold. */
+  | "foretell";
 
 /** A per-player quantity for player-comparison. `of` has no controller of
  * its own; each compared player supplies it. */
@@ -2865,7 +3040,10 @@ export type Duration =
   | { duration: "during-next-turn-of"; who: PlayerRef }
   /** Likewise limited to that player's next combat phase ("attacks during
    * its controller's next combat phase if able"), not the whole turn. */
-  | { duration: "during-next-combat-of"; who: PlayerRef };
+  | { duration: "during-next-combat-of"; who: PlayerRef }
+  /** "until ~ leaves the battlefield": ends when that object leaves the
+   * battlefield (CR 611.2b, 610.3), not at any turn boundary. */
+  | { duration: "until-leaves-battlefield"; what: ObjectRef };
 
 /** CR 502.3 and 611.2: an untap-step restriction is not a prohibition on
  * untapping at other times. Controller ownership is evaluated separately
@@ -2916,7 +3094,7 @@ export type ValueChoice =
   /** `among`: "a color of a permanent you control" — only a color that some
    * matching object is; with none, there is no color to choose (CR 106.5). */
   | { category: "color"; count?: number; excluding?: Color[]; options?: Color[]; among?: ObjectFilter }
-  | { category: "card-type"; excluding?: string[] }
+  | { category: "card-type"; excluding?: string[]; within?: "permanent-types" }
   /** CR 205.3e: excluding lists creature types that can't be chosen. */
   | { category: "creature-type"; excluding?: string[] }
   | { category: "basic-land-type" | "land-type" }
@@ -2940,12 +3118,16 @@ export type PlayerRef =
    * isn't a multiplayer game between teams it means the same as you. */
   | { player: "your-team" }
   | { player: "a-player" }
+  /** CR 608.2d, 115.10: a single player chosen at resolution, without targeting. */
+  | { player: "player-of-choice"; chooser: PlayerRef }
   /** The same selection/quantifier with additional eligibility. A target in
    * base remains a target; this wrapper does not create a resolution choice. */
-  | { player: "filtered"; base: PlayerRef; filter: PlayerFilter }
+  | { player: "filtered"; base: PlayerRef; filter: PlayerFilter; random?: true }
   | { player: "replacement-event-player"; role: "actor" | "recipient" }
   | { player: "each-player" }
   | { player: "each-opponent" }
+  /** CR 102.2–3: the referenced player's opponents, excluding their teammates. */
+  | { player: "each-opponent-of"; of: PlayerRef }
   /** `count`/`upTo` ("any number of target players", "up to two target
    * opponents"): one target word declares that many different players
    * (CR 115.3, 601.2c); each of them is affected. Absent count is one.
@@ -2976,6 +3158,10 @@ export type PlayerRef =
   | { player: "the-player" }
   /** CR 725.1: the player who currently has the monarch designation. */
   | { player: "the-monarch" }
+  /** CR 726.1: the current holder of the initiative, if there is one. */
+  | { player: "the-initiative-holder" }
+  /** The player whose turn it is (CR 102.1), selected separately each turn. */
+  | { player: "active-player" }
   /** A definite description of one player among all players: "the player
    * with the most life", "the player who controls the most creatures". It
    * denotes the single player matching `filter` when the instruction is
@@ -3026,7 +3212,19 @@ export interface PlayerFilter {
   /** The candidate gained or lost any life during the period (CR 119.3):
    * at least one such event, of any size and from any cause, damage and
    * life payments included; a net change of life total is irrelevant. */
-  lifeChange?: { change: "gained" | "lost"; during: "this-turn" };
+  lifeChange?: { change: "gained" | "lost"; during: "this-turn"; comparison?: Comparison };
+  /** "Players who chose war": the candidate's own choice in the named-option
+   * choice of this object's linked ability was this printed option (CR
+   * 607.2d). A player who made no such choice did not choose it. */
+  choseOption?: { option: string };
+  /** "Who cast a spell this turn": the candidate cast at least one spell
+   * matching `what` during the period (CR 601.2i). */
+  castHistory?: { what: ObjectFilter; during: "this-turn" };
+  /** "Who attacked with a creature this turn": the candidate declared at
+   * least one creature matching `with` as an attacker during the period;
+   * a creature put onto the battlefield attacking was not declared (CR
+   * 508.1, 508.4). */
+  attackHistory?: { with: ObjectFilter; during: "this-turn" };
   otherThan?: PlayerRef;
   /** Unresolved lexical "other" ("each other player", "each other
    * opponent"): every candidate except one contrasted player the wording
@@ -3103,7 +3301,7 @@ export type ObjectRef =
   | { ref: "choice-result"; number: "singular" | "plural"; filter: ObjectFilter; which: "chosen" | "last-chosen"; scope: "contextual" }
   /** The unique object of this lexical trigger occurrence, proven by the
    * parser for an immediate first copy instruction; never the latest noun. */
-  | { ref: "trigger-event-object"; event: "cast" | "activate" }
+  | { ref: "trigger-event-object"; event: "cast" | "activate" | "enter" }
   | { ref: "library-cards"; position: "top" | "bottom"; count: Amount; of: ZoneRef }
   /** CR 404.1–404.2: a graveyard is an ordered pile with the most recently
    * added card on top. The `count` cards nearest the top; with `matching`,
@@ -3153,7 +3351,7 @@ export type ObjectRef =
    * it is paired with. Denotes nothing while `of` is unpaired. */
   | { ref: "soulbond-pair"; of: ObjectRef }
   /** Complement of the selected objects in the contextual or stated pool. */
-  | { ref: "rest"; of?: ObjectRef }
+  | { ref: "rest"; of?: ObjectRef; exclude?: "own-preceding-choices" }
   /** All cards in the named player's personal zone, not the zone itself. */
   | { ref: "zone-cards"; zone: "graveyard" | "hand" | "library"; owner: PlayerRef }
   /** CR 702.124e: if both commanders qualify, choice occurs as the effect applies. */
@@ -3197,7 +3395,7 @@ export type ObjectRelation = {
    * (resolution choices, CR 608.2d, or "choose target …" declarations,
    * 601.2c), by whichever players chose; never a fresh choice. */
   | { relation: "event-result"; event: "exile" | "sacrifice" | "discard" | "reveal" | "destroy"
-      | "tap" | "return" | "counter" | "mill" | "draw" | "die" | "cast" | "choose"; scope: "contextual" | "this-way" }
+      | "tap" | "return" | "counter" | "mill" | "draw" | "die" | "cast" | "choose" | "create" | "goad"; scope: "contextual" | "this-way" }
   /** A completed move into the stated zone ("put into your graveyard from
    * the battlefield this turn", "returned to your hand this way", "exiled
    * from their hand this way": to exile, with that origin). Each move
@@ -3207,6 +3405,22 @@ export type ObjectRelation = {
    * instruction sequence; otherwise `period` is the window. */
   | { relation: "zone-change"; to: ZoneRef; from?: ZoneRef | "anywhere"; scope?: "this-way" }
   | { relation: "linked-exile"; source: ObjectRef }
+  /** "The creature put onto the battlefield with this enchantment": the
+   * object an ability of `source` linked to this one put onto the
+   * battlefield, while it remains that object (CR 400.7, 607.1, 607.2a). */
+  | { relation: "linked-entry"; source: ObjectRef }
+  /** CR 603.7c, 712.21c, 730.3c: capture all card successors of this
+   * replacement application’s exile when its delayed trigger is created. */
+  | { relation: "replacement-exile-results" }
+  /** CR 400.7j, 609.3, 701.23b, 712.21c, 730.3c: all card successors of
+   * the exiled creature and the found card, with their identities fixed. */
+  | { relation: "exile-and-search-results"; from: "preceding-sentence" }
+  /** CR 701.23h: the cards found by each searching participant's combined
+   * searches. Preserve the association before subsequent placement/shuffle. */
+  | { relation: "grouped-search-results"; from: "preceding-search-loop"; by: "searching-player" }
+  /** CR 101.4, 608.2e, 701.20: use the cards associated with each
+   * member's own reveal, and keep subsequent placement stages separate. */
+  | { relation: "grouped-reveal-results"; by: "revealing-player"; afterPlacement?: "exclude-successful-battlefield-moves" }
   /** CR 702.167c: "exiled cards used to craft it" — the cards exiled as the
    * craft cost of `of`'s ability was paid (the materials). */
   | { relation: "craft-material"; of: ObjectRef }
@@ -3238,7 +3452,10 @@ export type SharedCharacteristic = "name" | "color" | "card-type" | "creature-ty
   /** CR 110.4: one of the six permanent types (artifact, battle, creature, enchantment, land, planeswalker). */
   | "permanent-type";
 export type CharacteristicOperand =
-  | { operand: "object"; what: ObjectRef }
+  /** "affected-object" is each object an "each"/"all" static modifies, as
+   * "it" in "for each other creature that shares a creature type with it"
+   * (CR 611.3a). */
+  | { operand: "object"; what: ObjectRef | { ref: "affected-object" } }
   | { operand: "matching-set"; filter: ObjectFilter; quantifier: "any" | "every" };
 export type CharacteristicRelation =
   | { relation: "shared-value"; characteristic: SharedCharacteristic; with: CharacteristicOperand;
@@ -3295,15 +3512,24 @@ export interface ObjectFilter {
    * A query/set operand tests membership: at least one related object matches.
    * Explicit universal or numeric relation quantifiers are unsupported. */
   attachedTo?: ObjectRef | PlayerRef;
+  /** CR 303.4, 301.5: at least one permanent matching this is attached to
+   * the filtered object ("enchanted by an Aura you control", "with another
+   * Aura attached to it"). */
+  hasAttached?: ObjectFilter;
   blocking?: ObjectRef;
   blockedBy?: ObjectRef;
   /** CR 508.1b, 506.4c: currently attacking one of these players or
    * permanents; an attacker whose planeswalker/battle left combat matches none. */
   attacking?: CombatDefender[];
+  /** An attacker from the triggering declaration uses its last known
+   * attack relation if it already left the battlefield (CR 608.2h). */
+  attackingLookup?: "current-or-last-known";
   /** Permanent card/spell: has a permanent card type, independent of zone. */
   permanent?: true;
   /** CR 903.3: persistent card designation, not a card type or subtype. */
   commander?: true;
+  /** "noncommander": not a commander (CR 903.3). */
+  nonCommander?: true;
   /** CR 701.54b: has the Ring-bearer designation (not a copiable value). */
   ringBearer?: true;
   /** Currently has at least one sticker of this kind on it; "any" is a
@@ -3352,6 +3578,11 @@ export interface ObjectFilter {
   control?: "you" | "opponent" | "not-you" | "that-player";
   /** A specifically referenced controller, including a targeted player. */
   controlledBy?: PlayerRef;
+  /** "whose controller was dealt combat damage by this creature this turn",
+   * "controlled by players who chose war": each candidate object's own
+   * current controller (CR 108.4) satisfies this player description. No
+   * player is chosen or shared across candidates. */
+  controllerMatches?: PlayerFilter;
   /** Historical/proposed casting action, separate from control/current zone. */
   cast?: { by: PlayerRef; from?: ZoneRef };
   /** CR 702.185c: the spell was cast for the alternative cost of this
@@ -3494,7 +3725,7 @@ export type Amount =
    * binding. Numeric results exclude planar dice (706.7); no last-number
    * heuristic supplies this contextual reference. "difference" is the
    * difference between the two results of one two-dice roll. */
-  | { amount: "dice-result"; roll: { roll: "contextual" }; measure: "result" | "total" | "difference" }
+  | { amount: "dice-result"; roll: { roll: "contextual" }; measure: "result" | "total" | "difference" | "chosen" | "other" }
   | { amount: "fixed"; value: number }
   /** CR 701.38: the number of votes cast for the named choice of the
    * preceding vote. */
@@ -3510,6 +3741,9 @@ export type Amount =
   /** CR 709.5c, 709.5j: halves with an unlocked designation among the Room
    * permanents matched by `among`. */
   | { amount: "unlocked-door-count"; among: ObjectFilter }
+  /** CR 903.4f, 702.124c: undefined with no commander; otherwise count the
+   * distinct colors in the combined printed commander color identities. */
+  | { amount: "commander-color-identity-count"; whose: PlayerRef }
   /** CR 601.2c, 601.2f: the number of targets chosen for the spell or ability
    * whose total cost is being determined; that number never changes once the
    * targets are announced. `beyond` leaves that many targets uncounted ("for
@@ -3528,7 +3762,7 @@ export type Amount =
    * described as they were cast. Several players' spells are added together. */
   | { amount: "cast-count"; who: PlayerRef | "all-players-combined"; what: ObjectFilter; during: "this-turn" | "this-game";
       /** The zone the spells were cast from (a commander cast from the command zone, CR 903.8). */
-      from?: ZoneRef }
+      from?: ZoneRef; notFrom?: ZoneRef }
   /** CR 202.3e, 601.2i, 608.2i: sum the mana values at the completed casts. */
   | { amount: "cast-mana-value-sum"; who: PlayerRef; during: "this-turn"; excluding: ObjectRef }
   /** CR 107.14: energy counters `who` has paid (as a cost) or lost (to any
@@ -3561,6 +3795,9 @@ export type Amount =
    * (CR 102.2-102.3). `of` is a quantified reference (each player / each
    * opponent, with its eligibility filter), never a selection or a target. */
   | { amount: "player-count"; of: PlayerRef }
+  /** Players who have lost the game. A player who loses leaves the game
+   * (CR 104.3, 800.4a), so these are never counted by `player-count`. */
+  | { amount: "lost-player-count" }
   /** Distinct creature incarnations declared as attackers in this window,
    * across all players. Repeated attacks by the same incarnation count once;
    * leaving the battlefield or ceasing to be a creature does not erase the
@@ -3595,6 +3832,9 @@ export type Amount =
   /** Multiplies a quantity inside one instruction/event; this is not a loop
    * that performs the instruction as separate events. */
   | { amount: "product"; factors: Amount[] }
+  /** "equal to 2 or the greatest power among …, whichever is greater": the
+   * larger of the stated values, each determined as the effect applies. */
+  | { amount: "greater-of"; of: [Amount, Amount] }
   /** `total`: one sum over every player `on` denotes ("poison counters your
    * opponents have" is collective possession, CR 122.1), never a per-player
    * value. */
@@ -3638,6 +3878,18 @@ export type Amount =
    * A contextual player ("they", "that player") is evaluated for that player;
    * with a group ("your opponents have lost") their changes are added together. */
   | { amount: "life-change"; who: PlayerRef | "all-players-combined"; change: "gained" | "lost"; during: "this-turn" }
+  /** CR 201.5, 603.10a, 608.2i: actual loss from the entering object's
+   * own enters ability, read for that same battlefield incarnation. */
+  | { amount: "life-lost-on-entry"; who: PlayerRef; what: { ref: "it" } }
+  /** CR 120.4, 608.2i: sum damage actually dealt to the referenced
+   * incarnation. Read each source's controller as that damage was dealt. */
+  | { amount: "damage-history-total"; to: ObjectRef; during: "this-turn"; sourceControllerAtDamage: PlayerRef }
+  /** CR 122.2, 603.10a: captured from the permanent as it died; the
+   * graveyard card has no counters to count. */
+  | { amount: "counter-count-before-zone-change"; counter: CounterSpec; of: ObjectRef; event: "dies" }
+  /** CR 608.2h and 614.6: count the player's permanents that left in
+   * that shuffle instruction, including tokens and changed destinations. */
+  | { amount: "permanents-moved-by-shuffle"; scope: "for-each-shuffling-player" }
   | { amount: "twice"; of: Amount }
   /** `exact`: only as the operand of a comparison ("less than half your
    * starting life total"), which compares against the exact value; nothing
@@ -3649,7 +3901,10 @@ export type Amount =
   /** "the chosen number" / "the last chosen number": the value of a linked
    * number choice (CR 607.2d), not a fresh choice. */
   | { amount: "chosen-number"; which: "chosen" | "last-chosen" }
-  | { amount: "that-much" };
+  | { amount: "that-much" }
+  /** "a third of their life, rounded up": one third of `of`, rounded in the
+   * stated direction (CR 107.1a); `exact` as for `half`. */
+  | { amount: "third"; of: Amount; round: "up" | "down" | "exact" };
 
 /** A count taken for one candidate player of a per-player extremum. `of`
  * has no controller or actor of its own; the candidate supplies it. */

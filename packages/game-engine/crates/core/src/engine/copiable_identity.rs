@@ -1,165 +1,184 @@
-//! CR 400.7, 614.12 and 707.2/5–7 (2026-09-25):
+//! CR 400.7 and 707.2 (2026-09-25): every incarnation's copiable values are
+//! its immutable physical (or generated token) definition and, for two-part
+//! cards, the face chosen for that incarnation (CR 712.8a,f, 715.3b) or the
+//! face a transforming permanent currently has up (CR 712.8d-e, 712.18).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
 
-// The donor is the permanent actually chosen; definition_card identifies the
-// immutable catalog or generated token definition at the root of the copy.
-// No counters, choices, attachments, controller, granted abilities or marked
-// damage are part of this identity. The entered object's own CardId continues
-// to govern ownership, Commander designation and token status.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct EntryCopy {
-    donor: ObjectId,
-    definition_card: CardId,
-    entry_sequence: u64,
-}
-
-impl Game {
-    fn entry_copy(&self, object: ObjectId) -> Option<&EntryCopy> {
-        self.state
-            .rules
-            .entry_copies
-            .get(&object.card)?
-            .get(&object.incarnation)
-    }
-
-    /// Chosen donor incarnation and immutable physical definition root for
-    /// the specified battlefield incarnation, including after its departure.
-    pub(super) fn entry_copy_origin(&self, object: ObjectId) -> Option<(ObjectId, CardId)> {
-        self.entry_copy(object)
-            .map(|row| (row.donor, row.definition_card))
-    }
-
-    fn copiable_definition_card(&self, object: ObjectId) -> CardId {
-        self.entry_copy_origin(object)
-            .map_or(object.card, |(_, root)| root)
-    }
-
-    /// Base characteristics and intrinsic abilities of this exact incarnation,
-    /// including after departure. This lookup alone does not establish presence
+impl RulesTxn {
+    /// Printed face for this incarnation, including after departure. A split
+    /// card off the stack combines both halves in `copiable_characteristics`.
+    /// This lookup alone does not establish presence
     /// or authorize an action. The observer/stack/event owns its ObjectId.
-    pub(super) fn copiable_definition(
+    #[inline]
+    pub(crate) fn copiable_definition(
         &self,
         object: impl std::borrow::Borrow<ObjectId>,
     ) -> Result<&Definition, String> {
-        self.definition(self.copiable_definition_card(*object.borrow()))
+        copiable_definition(self, object)
     }
 
-    /// Inside the staged entry leaf, before installing its battlefield
-    /// successor. The entry transaction owns effect, turn and choice authority.
-    /// Every later incarnation automatically reads its own physical definition.
-    pub(super) fn record_entry_copy(
-        &mut self,
-        entering: ObjectId,
-        donor: ObjectId,
-    ) -> Result<(), String> {
-        let previous = self
-            .state
-            .rules
-            .objects
-            .get(&entering.card)
-            .ok_or("missing entering object")?;
-        if previous.zone == Zone::Battlefield
-            || previous.id.incarnation.checked_add(1) != Some(entering.incarnation)
-            || donor.card == entering.card
-            || !self.current(donor)?.present_on_battlefield()
-            || self.entry_copy(entering).is_some()
-        {
-            return Err("invalid entry copy incarnations".into());
-        }
-        // Flatten once, including an already-copied permanent or an immutable
-        // token definition (which can itself contain a copy exception).
-        let definition_card = self.copiable_definition_card(donor);
-        self.definition(definition_card)?;
-        let row = EntryCopy {
-            donor,
-            definition_card,
-            // The existing trace-independent sequence orders even ordered
-            // sibling movement leaves in the same batch.
-            entry_sequence: self.state.rules.next_event_sequence,
-        };
-        let charge = stored_history::payload_charge(&(entering, row));
-        let requested = self.history_charge().saturating_add(charge);
-        if requested > capacities::HISTORY_LIMIT {
-            return Err(self.capacity_error(RuleFault::HistoryCapacityExceeded {
-                capacity: capacities::HISTORY_LIMIT,
-                requested,
-            }));
-        }
-        self.state.rules.retained_auxiliary_charge = self
-            .state
-            .rules
-            .retained_auxiliary_charge
-            .saturating_add(charge);
-        self.state
-            .rules
-            .entry_copies
-            .entry(entering.card)
-            .or_default()
-            .insert(entering.incarnation, row);
-        Ok(())
+    /// CR 709.3b–4: an identified split card has both halves' copiable
+    /// characteristics everywhere except the stack.
+    #[inline]
+    pub(super) fn copiable_characteristics(
+        &self,
+        object: &Object,
+    ) -> Result<std::borrow::Cow<'_, Characteristics>, String> {
+        copiable_characteristics(self, object)
     }
 
-    fn could_be_battlefield_incarnation(&self, id: ObjectId) -> bool {
-        if let Some(token) = self.state.rules.tokens.get(&id.card) {
-            // A created token starts on the battlefield. A permanent spell copy
-            // starts on the stack and becomes a token on its first move.
-            if id.incarnation != u32::from(token.is_copy()) {
-                return false;
-            }
-        } else if id.incarnation == 0
-            && !self
-                .prepared
-                .config
-                .cards
-                .iter()
-                .any(|setup| setup.id == id.card && setup.zone == Zone::Battlefield)
-        {
-            return false;
-        }
-        self.state.rules.cards.contains_key(&id.card)
-            && self
-                .state
-                .rules
-                .objects
-                .get(&id.card)
-                .is_none_or(|current| {
-                    current.id.incarnation > id.incarnation
-                        || current.id == id && current.zone == Zone::Battlefield
-                })
+    /// CR 602.2: the activated ability `ability` of `object`, as its
+    /// copiable values now give it. Its presence and permission are the
+    /// caller's to check.
+    #[inline]
+    pub(crate) fn object_activated(
+        &self,
+        object: ObjectId,
+        ability: ability_layers::ActivatedKey,
+    ) -> Result<&ActivatedAbility, String> {
+        object_activated(self, object, ability)
     }
 
-    // Replay authenticates the chosen donor, its eligibility and the exact
-    // entry boundary. Check the compact lineage independently without recursive
-    // traversal of snapshot data: every link must precede the row it explains.
-    pub(super) fn validate_entry_copy_identities(&self) -> Result<(), String> {
-        for (card, rows) in &self.state.rules.entry_copies {
-            if rows.is_empty() {
-                return Err("invalid entry copy owner".into());
-            }
-            let mut last_sequence = None;
-            for (&incarnation, row) in rows {
-                if incarnation == 0
-                    || row.donor.card == *card
-                    || row.entry_sequence >= self.state.rules.next_event_sequence
-                    || last_sequence.is_some_and(|last| last >= row.entry_sequence)
-                    || !self.could_be_battlefield_incarnation(ObjectId {
-                        card: *card,
-                        incarnation,
-                    })
-                    || !self.could_be_battlefield_incarnation(row.donor)
-                    || self
-                        .entry_copy(row.donor)
-                        .is_some_and(|prior| prior.entry_sequence >= row.entry_sequence)
-                    || self.copiable_definition_card(row.donor) != row.definition_card
-                {
-                    return Err("invalid entry copy definition lineage".into());
-                }
-                self.definition(row.definition_card)?;
-                last_sequence = Some(row.entry_sequence);
-            }
-        }
-        Ok(())
+    /// CR 113.7a, 602.2: the activated ability a stack item came from, read
+    /// from the face it was activated from, so it resolves after its source
+    /// leaves or transforms.
+    #[inline]
+    pub(crate) fn entry_activated(
+        &self,
+        entry: &StackInstance,
+    ) -> Result<&ActivatedAbility, String> {
+        entry_activated(self, entry)
     }
+
+    /// CR 113.7a, 712.18: an activated or triggered ability on the stack is
+    /// the ability of the face it was activated or triggered from, even after
+    /// its source transforms; a spell has the characteristics of its object.
+    #[inline]
+    pub(crate) fn stack_definition(&self, entry: &StackInstance) -> Result<&Definition, String> {
+        stack_definition(self, entry)
+    }
+
+    /// The definition captured facts were taken from: the face-down
+    /// characteristics, or the face a transforming permanent had up.
+    #[inline]
+    pub(crate) fn fact_definition(
+        &self,
+        source: ObjectId,
+        transforms: u32,
+        face_down: bool,
+    ) -> Result<&Definition, String> {
+        fact_definition(self, source, transforms, face_down)
+    }
+
+    #[inline]
+    pub(super) fn face_definition(
+        &self,
+        card: CardId,
+        face: CardFace,
+    ) -> Result<&Definition, String> {
+        face_definition(self, card, face)
+    }
+}
+
+fn copiable_definition(
+    txn: &RulesTxn,
+    object: impl std::borrow::Borrow<ObjectId>,
+) -> Result<&Definition, String> {
+    let id = object.borrow();
+    let definition = txn.definition(id.card)?;
+    // CR 712.18: a transformed permanent is the same object with its
+    // other face up. Only the current incarnation has transformed.
+    let face = match txn.state.rules.objects.get(&id.card) {
+        // CR 708.2, 707.2: a face-down object's copiable values are the
+        // face-down characteristics until it is turned face up.
+        Some(live) if live.face_down && live.id == *id => {
+            return Ok(face_down::face_down_definition());
+        }
+        Some(live) if definition.transforms() && live.id == *id => live.face(),
+        _ => id.face,
+    };
+    definition
+        .face(face)
+        .ok_or_else(|| "card has no selected face".into())
+}
+fn copiable_characteristics<'txn>(
+    txn: &'txn RulesTxn,
+    object: &Object,
+) -> Result<std::borrow::Cow<'txn, Characteristics>, String> {
+    let definition = txn.copiable_definition(object.id)?;
+    Ok(
+        if object.zone != Zone::Stack && definition.layout == FaceLayout::Split {
+            definition.card_characteristics()
+        } else {
+            std::borrow::Cow::Borrowed(&definition.characteristics)
+        },
+    )
+}
+fn object_activated(
+    txn: &RulesTxn,
+    object: ObjectId,
+    ability: ability_layers::ActivatedKey,
+) -> Result<&ActivatedAbility, String> {
+    match ability {
+        ActivatedAbilityIdentity::Printed { index } => txn
+            .copiable_definition(object)?
+            .activated
+            .get(index as usize)
+            .ok_or_else(|| "unknown activated ability".into()),
+        // CR 113.10a, 613.1f: a granted ability exists while its row does.
+        ActivatedAbilityIdentity::Granted { grant } => txn
+            .granted_activated_abilities(object)?
+            .into_iter()
+            .find_map(|(key, ability)| (key == grant).then_some(ability))
+            .ok_or_else(|| "ability is not granted".into()),
+    }
+}
+fn entry_activated<'txn>(
+    txn: &'txn RulesTxn,
+    entry: &StackInstance,
+) -> Result<&'txn ActivatedAbility, String> {
+    let StackKind::Activated { ability, .. } = entry.kind else {
+        return Err("stack item is not an activated ability".into());
+    };
+    match ability {
+        ActivatedAbilityIdentity::Printed { index } => txn
+            .stack_definition(entry)?
+            .activated
+            .get(index as usize)
+            .ok_or_else(|| "missing activated ability".into()),
+        // CR 113.7a: read from the grantor's face as it was activated.
+        ActivatedAbilityIdentity::Granted { grant } => {
+            let face = entry
+                .kind
+                .grantor_face()
+                .ok_or("granted ability without its grantor")?;
+            ability_layers::granted_activated(txn.face_definition(grant.grantor.card, face)?, grant)
+        }
+    }
+}
+fn stack_definition<'txn>(
+    txn: &'txn RulesTxn,
+    entry: &StackInstance,
+) -> Result<&'txn Definition, String> {
+    if entry.kind.is_spell() && txn.is_face_down(entry.source_id()?) {
+        return Ok(face_down::face_down_definition());
+    }
+    txn.face_definition(entry.source_id()?.card, entry.program_face())
+}
+fn fact_definition(
+    txn: &RulesTxn,
+    source: ObjectId,
+    transforms: u32,
+    face_down: bool,
+) -> Result<&Definition, String> {
+    if face_down {
+        return Ok(face_down::face_down_definition());
+    }
+    txn.face_definition(source.card, face_after(source.face, transforms))
+}
+fn face_definition(txn: &RulesTxn, card: CardId, face: CardFace) -> Result<&Definition, String> {
+    txn.definition(card)?
+        .face(face)
+        .ok_or_else(|| "card has no selected face".into())
 }

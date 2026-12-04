@@ -5,7 +5,6 @@ import { lex } from "../src/lexer.ts";
 import { Cursor } from "../src/parser/cursor.ts";
 import { parseOracleText } from "../src/parser/index.ts";
 import { parseAmount, parseFilter, parseObjectRef, parsePlayerRef } from "../src/parser/refs.ts";
-import { analyzeCardBindings } from "../src/semantic/bindings.ts";
 
 // Scryfall corpus SHA256 5e97d5c4b94e8a080ec4615bbee6cc4528333ed921e47dd1d16990a28870ff60:
 // Blood Cultist, Fatal Blow, Retaliate, Wicked Akuba, Anger of the Gods,
@@ -61,11 +60,17 @@ describe("damage history on objects and players", () => {
       },
     });
   });
+  it("retains the controller as part of the historical damage source", () => {
+    assert.deepEqual(complete(parseFilter, "creatures dealt damage this turn by a source you controlled"), {
+      types: ["creature"], damageHistory: { role: "recipient", window: turn,
+        source: { ref: "filter", filter: { cls: "source", control: "you" }, count: one } },
+    });
+  });
   it("does not invent historical quantities, universal sources, or missing time windows", () => {
     for (const text of [
       "creatures dealt damage", "creatures that dealt damage last turn", "creatures dealt 3 damage this turn",
       "creatures dealt damage by three Pirates this turn", "creatures dealt damage by each creature this turn",
-      "creatures dealt damage by up to one target creature this turn", "creatures dealt damage this turn by a source you controlled",
+      "creatures dealt damage by up to one target creature this turn", "creatures dealt damage this turn by a source you control",
       "creatures that didn't deal damage this turn", "creatures that were dealt excess damage this turn",
       "creatures dealt damage by a creature and with flying this turn", "creatures dealt damage by a source you controlled this turn",
     ]) incomplete(parseFilter, text);
@@ -123,14 +128,6 @@ describe("damage history on objects and players", () => {
         { steps: [{ effect: "cant", what: recipients, action: "block", duration: { duration: "this-turn" } }] },
       ],
     }]);
-  });
-  it("binds a history filter's references and leaves its event record to the engine", () => {
-    const result = parsed("Destroy target creature dealt damage by this creature this turn.");
-    const graph = analyzeCardBindings({ identity: "fixture", source: { name: "Fixture", layout: "normal", type_line: "Sorcery" }, faces: [{ sourceFaceIndex: 0, result }] });
-    assert.equal(graph.fullyBound, false);
-    assert.equal(graph.referencesBound, true, JSON.stringify(graph.diagnostics));
-    assert.ok(graph.engineFeatures.some(need => need.feature === "event-history" && need.path.endsWith("/damageHistory")), JSON.stringify(graph.engineFeatures));
-    assert.ok(graph.references.some(r => "ref" in r.expression && r.expression.ref === "target" && r.expression.selectionId === "line:0:1"));
   });
 });
 

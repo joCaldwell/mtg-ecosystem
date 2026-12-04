@@ -5,6 +5,7 @@ import type { Comparison, ObjectFilter, ObjectRef, PhaseName, PlayerRef, Trigger
 import { Cursor } from "./cursor.ts";
 import { isPluralPlayerRef, parseAbilityHead, parseAmount, parseCount, parseComparison, parseFilter, parseObjectRef, parsePlayerRef, parsePossessiveObject, parsePossessivePlayer, parseZoneRef } from "./refs.ts";
 import { parseDiceTrigger } from "./dice.ts";
+import { parseChosenColorRef } from "./choices.ts";
 import { parseTriggerGate } from "./trigger-gates.ts";
 import { parseCounterChangeTrigger } from "./counter-events.ts";
 import { parsePlayerActionEvent, parsePlayerDamagedEvent, parseStateTrigger } from "./trigger-actions.ts";
@@ -98,6 +99,14 @@ function parsePhaseTrigger(c: Cursor): Trigger | null {
     if (c.words("end", "of", "combat")) return { trigger: "phase", phase: "end-of-combat", whose: "each-player" };
     if (!c.words("the", "beginning", "of")) return null;
 
+    // CR 500.11, 503.1: the first actual upkeep in each turn.
+    // https://magic.wizards.com/en/news/feature/edge-of-eternities-release-notes
+    const firstUpkeep = c.attempt((c): Trigger | null => {
+      if (!c.word("enchanted") || c.possessive("player") === null || !c.words("first", "upkeep", "each", "turn")) return null;
+      return { trigger: "phase", phase: "upkeep", whose: { player: "enchanted-player" }, firstEachTurn: true };
+    });
+    if (firstUpkeep) return firstUpkeep;
+
     // "each of your postcombat main phases": every such phase of that one
     // player's turns, the occurrences the singular possessive form denotes
     // (CR 500.8, 505.1a: a turn can have several of one phase).
@@ -119,6 +128,9 @@ function parsePhaseTrigger(c: Cursor): Trigger | null {
       whose = "each-player";
     else if (c.attempt((c) => (c.word("each") !== null && c.possessive("opponent") !== null ? true : null)))
       whose = "each-opponent";
+    // "each other player's draw step": every turn but yours (CR 102.1).
+    else if (c.attempt((c) => (c.words("each", "other") && c.possessive("player") !== null ? true : null)))
+      whose = { player: "filtered", base: { player: "each-player" }, filter: { other: true } };
     else if (c.attempt((c) => (c.word("that") !== null && c.possessive("player") !== null ? true : null)))
       whose = "that-player";
     else if (c.attempt((c) => (c.word("an") !== null && c.possessive("opponent") !== null ? true : null)))
@@ -251,9 +263,10 @@ function parsePlayerAttack(c: Cursor): Trigger | null {
     else if (c.word("with") !== null) {
       // CR 508.3c, 903.3: "your commander" is the commander card you own.
       if (who.player === "you" && c.words("your", "commander"))
-        return { trigger: "player-attacks", who, per: "attacker", ...(whom ? { whom } : {}), with: { commander: true, own: "you" } };
+        return { trigger: "player-attacks", who, per: "attacker", ...(whom ? { whom } : {}), ...attacked, with: { commander: true, own: "you" } };
       if (c.word("a", "an") !== null) per = "attacker";
-      else {
+      // "Attacks with creatures" states the whole declaration (CR 508.3d).
+      else if (!c.isWord("creatures")) {
         const bound = c.words("at", "least") ? "ge" : c.words("at", "most") ? "le" : null;
         const value = parseComparison(c);
         if (!value) return null;
@@ -263,9 +276,15 @@ function parsePlayerAttack(c: Cursor): Trigger | null {
       if (!filter) return null;
       withFilter = filter;
     }
-    if (who.player === "you" && !whom && !parties && !withFilter) return { trigger: "you-attack" };
+    if (who.player === "you" && !whom && !parties && !defender && !withFilter) return { trigger: "you-attack" };
     return { trigger: "player-attacks", who, per, ...(whom ? { whom } : {}), ...attacked, ...(withFilter ? { with: withFilter } : {}), ...(count ? { count } : {}), ...(totalPower ? { totalPower } : {}) };
   });
+}
+
+function isStackObjectFilter(filter: ObjectFilter): boolean {
+  if (filter.cls === "spell" || filter.cls === "ability") return !filter.zone;
+  const alternatives = filter.allOf?.length === 1 ? filter.allOf[0].anyOf : undefined;
+  return filter.cls === undefined && !filter.zone && !!alternatives?.length && alternatives.every(isStackObjectFilter);
 }
 
 /** CR 109.2: an unqualified creature/artifact/etc description denotes a
@@ -286,12 +305,30 @@ function isPermanentReference(what: ObjectRef): boolean {
   return permanent(what.filter);
 }
 
+/** CR 701.18a–b: this coordination spells out both kinds of card play.
+ * The official Japanese printing puts the origin before both actions:
+ * https://mtg-jp.com/products/card-gallery/0000296/523439/ */
+function parsePlayLandOrCastOutsideHand(c: Cursor): Trigger | null {
+  return c.attempt(c => {
+    if (!c.word("when", "whenever") || !c.words("you", "play", "a", "land", "or", "cast", "a", "spell")) return null;
+    const notFrom = parseExcludedOrigin(c);
+    if (notFrom?.zone !== "hand" || notFrom.owner !== "your" || c.isWord("or", "for", "during", "on", "while")) return null;
+    const who = { player: "you" } as const;
+    return { trigger: "any-of", events: [
+      { trigger: "plays", who, what: { types: ["land"] }, notFrom },
+      { trigger: "cast", who, what: { cls: "spell" }, notFrom },
+    ] };
+  });
+}
+
 /** "you play a land or cast a spell", "you cast a black spell or a Swamp
  * you control enters": an "or" left over after one complete event starts a
  * further complete event of the same introduced clause. It either repeats
  * the first event's player subject or has its own subject (CR 603.2). */
 function parseSingleTrigger(c: Cursor): Trigger | null {
   return c.attempt((c): Trigger | null => {
+    const playOutsideHand = parsePlayLandOrCastOutsideHand(c);
+    if (playOutsideHand) return playOutsideHand;
     const start = c.pos;
     const complete = parseSingleEvent(c);
     const first = complete ?? parseEventBeforeAlternative(c);
@@ -300,18 +337,26 @@ function parseSingleTrigger(c: Cursor): Trigger | null {
     const probe = new Cursor(c.tokens.slice(start));
     const introduced = probe.word("when", "whenever") !== null;
     const subject = introduced && parseTriggerPlayer(probe) ? c.tokens.slice(start + 1, start + probe.pos) : null;
-    while (introduced && c.isWord("or")) {
-      const rest = c.tokens.slice(c.pos + 1);
+    while (introduced) {
+      const comma = c.isPunct(",");
+      const marker = c.peek(comma ? 1 : 0);
+      if (marker?.kind !== "word" || marker.possessive || marker.value !== "or") break;
+      const separator = comma ? 2 : 1;
+      const rest = c.tokens.slice(c.pos + separator);
+      const firstWord = rest[0];
+      // A separately stated event must establish its own participants.
+      if (comma && firstWord?.kind === "word" && ["it", "they"].includes(firstWord.value)) return null;
       const next = c.attempt((c): Trigger | null => {
-        for (const prefix of subject ? [subject, []] : [[]]) {
+        // Separate comma alternatives must state their own subject (CR 603.2).
+        for (const prefix of subject && !comma ? [subject, []] : [[]]) {
           const tokens = [c.tokens[start], ...prefix, ...rest];
           const alternative = new Cursor(tokens);
           const event = parseSingleEvent(alternative);
           if (!event || alternative.pos <= 1 + prefix.length) continue;
-          // "you play a land or cast a spell from anywhere other than your
-          // hand": the excluded origin may qualify both actions.
+          // Outside a proven coordination, an excluded origin after an
+          // alternative without its own subject may qualify both actions.
           if (prefix.length && "notFrom" in event) return c.fail("unambiguous origin scope for alternative events");
-          c.pos += alternative.pos - prefix.length;
+          c.pos += alternative.pos - prefix.length + separator - 1;
           return event;
         }
         return null;
@@ -325,7 +370,7 @@ function parseSingleTrigger(c: Cursor): Trigger | null {
     // alternative or to all of them; that scope is not guessed.
     if (c.isWord("for", "during", "on", "while")) return c.fail("unambiguous qualifier scope for alternative events");
     // Likewise one trailing "from anywhere other than …" after alternatives
-    // that state no origin of their own ("play a land or cast a spell from …").
+    // that state no origin of their own.
     const last = events.at(-1)!;
     if (last.trigger === "cast" && last.notFrom && events.slice(0, -1).some(event => !("from" in event && event.from) && !("notFrom" in event && event.notFrom)))
       return c.fail("unambiguous origin scope for alternative events");
@@ -354,6 +399,19 @@ function parseEventBeforeAlternative(c: Cursor): Trigger | null {
   return null;
 }
 
+/** CR 605.1b: an ability of a matching land caused actual mana addition.
+ * No {T} activation, mana ability, or tapped land is implied by the words. */
+function parseAddsManaFromAbility(c: Cursor): Trigger | null {
+  return c.attempt(c => {
+    if (!c.word("a") || !c.possessive("land") || !c.words("ability", "causes", "you", "to", "add", "one", "or", "more", "mana", "of"))
+      return null;
+    const color = parseChosenColorRef(c, parseFilter);
+    return color && { trigger: "adds-mana-from-ability", who: { player: "you" },
+      abilitySource: { ref: "filter", filter: { types: ["land"] }, count: { amount: "fixed", value: 1 } },
+      color, quantity: { op: "ge", value: { amount: "fixed", value: 1 } } };
+  });
+}
+
 function parseSingleEvent(c: Cursor): Trigger | null {
   return c.attempt((c): Trigger | null => {
     const dice = parseDiceTrigger(c, { parseAmount, parseCount, parsePlayerRef });
@@ -362,7 +420,7 @@ function parseSingleEvent(c: Cursor): Trigger | null {
     const opener = c.word("when", "whenever", "at");
     if (opener === null) return null;
     if (at || opener === "at") return parsePhaseTrigger(c);
-    const caused = parseCausedEvent(c, parseSingleEvent) ?? parseGameEvent(c);
+    const caused = parseAddsManaFromAbility(c) ?? parseCausedEvent(c, parseSingleEvent) ?? parseGameEvent(c);
     if (caused) return caused;
     const counters = parseCounterChangeTrigger(c);
     if (counters) return counters;
@@ -534,6 +592,14 @@ function parseSingleEvent(c: Cursor): Trigger | null {
     const playerAttack = parsePlayerAttack(c);
     if (playerAttack) return playerAttack;
 
+    // "one or more opponents lose life": a single trigger for the event.
+    const groupedLoss = c.attempt((c): Trigger | null => {
+      if (!c.words("one", "or", "more")) return null;
+      const who: PlayerRef | null = c.word("opponents") !== null ? { player: "an-opponent" } : c.word("players") !== null ? { player: "a-player" } : null;
+      return who && c.words("lose", "life") ? { trigger: "loses-life", who, grouping: "one-or-more" } : null;
+    });
+    if (groupedLoss) return groupedLoss;
+
     // Player life/draw/discard triggers.
     const playerEvent = c.attempt((c): Trigger | null => {
       const who = parseTriggerPlayer(c);
@@ -603,6 +669,7 @@ function parseSingleEvent(c: Cursor): Trigger | null {
     if (playerEvent) return playerEvent;
 
     // Object-subject triggers.
+    const subjectStart = c.pos;
     const parsedSubject = parseTriggerSubject(c);
     if (!parsedSubject) return c.fail("trigger subject");
     // "~ and at least one other creature attack": one attack declaration
@@ -627,11 +694,17 @@ function parseSingleEvent(c: Cursor): Trigger | null {
     const events: Trigger[] = [];
     for (const { what: subject, grouping, groupSize } of subjects) {
       c.pos = eventStart;
-      const event = parseSubjectEvents(c, subject);
+      const sharedSubjectStart = subjects.length === 1 && !grouping ? subjectStart : undefined;
+      const event = parseSubjectEvents(c, subject, sharedSubjectStart);
       if (!event) return null;
       // A sized group is printed only for attacks (declared together, CR 508.1).
       if (groupSize && event.trigger !== "attacks") return c.fail("attack by a sized group");
-      events.push(grouping ? { ...event, grouping, ...(groupSize ? { groupSize } : {}) } : event);
+      const grouped = grouping ? { ...event, grouping, ...(groupSize ? { groupSize } : {}) } : event;
+      // One simple subject and coordinated verbs form a contiguous claim.
+      // A grouped alternative keeps the outer mark with its introducer.
+      if (sharedSubjectStart !== undefined || subjects.length === 1 && event.trigger !== "any-of")
+        c.mark(grouped, subjectStart, c.pos, "complete-production");
+      events.push(grouped);
     }
     return events.length === 1 ? events[0] : { trigger: "any-of", events };
   });
@@ -650,17 +723,22 @@ function isSingleIdentifiedObject(what: ObjectRef): boolean {
   return what.ref === "self" || what.ref === "this" || what.ref === "equipped" || what.ref === "enchanted";
 }
 
-function parseSubjectEvents(c: Cursor, subject: ObjectRef): Trigger | null {
+function parseSubjectEvents(c: Cursor, subject: ObjectRef, subjectStart?: number): Trigger | null {
   return c.attempt((c): Trigger | null => {
     const first = parseObjectEvent(c, subject);
     if (!first) return null;
+    const firstEnd = c.pos;
     const events = [first];
     while (c.word("or") !== null) {
-      const next = parseObjectEvent(c, subject);
+      const next = parseObjectEvent(c, subjectStart === undefined ? subject : c.alias(subject));
       if (!next) return null;
       events.push(next);
     }
-    return events.length === 1 ? first : { trigger: "any-of", events };
+    if (events.length === 1) return first;
+    // The first event consumes the printed subject and its own verb. Later
+    // events consume their verbs and refer back to the one printed subject.
+    if (subjectStart !== undefined) c.mark(first, subjectStart, firstEnd, "complete-production");
+    return { trigger: "any-of", events };
   });
 }
 
@@ -699,6 +777,14 @@ function parseObjectEvent(c: Cursor, subject: ObjectRef): Trigger | null {
       return { trigger: "leaves", what: subject };
     }
     if (c.word("dies", "die") !== null) return { trigger: "dies", what: subject };
+    // CR 405.2: the event is the stack placement itself. This includes
+    // abilities and spell copies, besides spells newly cast.
+    const stackPlacement = c.attempt(c => {
+      if (subject.ref !== "filter" || !isStackObjectFilter(subject.filter) ||
+          c.word("is", "are") === null || !c.words("put", "onto", "the", "stack")) return null;
+      return { trigger: "put-into-zone" as const, what: subject, to: { zone: "stack" as const } };
+    });
+    if (stackPlacement) return stackPlacement;
     if (c.attempt((c) => (c.word("is", "are") !== null && c.words("put", "into") ? true : null))) {
       const to = parseZoneRef(c);
       if (to && to.zone !== "graveyard" && to.zone !== "battlefield" && to.zone !== "stack" && !to.position) {
@@ -759,20 +845,17 @@ function parseObjectEvent(c: Cursor, subject: ObjectRef): Trigger | null {
       return filter && { trigger: "exploits", what: subject, exploited: { ref: "filter", filter, count: { amount: "fixed", value: 1 } } };
     }
     if (c.word("blocks", "block") !== null) {
-      if (c.words("or", "becomes", "blocked")) {
-        if (c.word("by") !== null) {
-          const other = parseTriggerSubject(c);
-          if (!other) return null;
-          // "by one or more black creatures": each side is one occurrence per
-          // declaration of the matching group (CR 509.3e).
-          return { trigger: "any-of", events: [
-            { trigger: "blocks", what: subject, blocking: other.what,
-              ...(other.grouping ? { blockingGrouping: other.grouping } : {}), ...(other.groupSize ? { blockingSize: other.groupSize } : {}) },
-            { trigger: "becomes-blocked", what: subject, by: other.what,
-              ...(other.grouping ? { byGrouping: other.grouping } : {}), ...(other.groupSize ? { bySize: other.groupSize } : {}) },
-          ] };
-        }
-        return { trigger: "blocks", what: subject, orBecomesBlocked: true };
+      if (c.attempt(c => c.words("or", "becomes", "blocked", "by") ? true : null)) {
+        const other = parseTriggerSubject(c);
+        if (!other) return null;
+        // A trailing "by" qualifies both branches. Each side matches the
+        // same printed opponent or group (CR 509.3b, 509.3d–e).
+        return { trigger: "any-of", events: [
+          { trigger: "blocks", what: subject, blocking: other.what,
+            ...(other.grouping ? { blockingGrouping: other.grouping } : {}), ...(other.groupSize ? { blockingSize: other.groupSize } : {}) },
+          { trigger: "becomes-blocked", what: subject, by: other.what,
+            ...(other.grouping ? { byGrouping: other.grouping } : {}), ...(other.groupSize ? { bySize: other.groupSize } : {}) },
+        ] };
       }
       // "blocks one or more black creatures" / "blocks two or more creatures".
       const group = c.attempt(c => { const g = parseTriggerSubject(c); return g?.grouping ? g : null; });
@@ -792,7 +875,7 @@ function parseObjectEvent(c: Cursor, subject: ObjectRef): Trigger | null {
         const filter = parseFilter(c);
         return filter && { ref: "filter", filter, count: { amount: "fixed", value: 1 } };
       });
-      return { trigger: "becomes-blocked", what: subject, by: by ?? undefined };
+      return { trigger: "becomes-blocked", what: subject, ...(by ? { by } : {}) };
     }
     if (c.words("becomes", "tapped") || c.words("become", "tapped")) return { trigger: "becomes-tapped", what: subject };
     if (c.words("becomes", "untapped") || c.words("become", "untapped")) return { trigger: "becomes-untapped", what: subject };
@@ -894,6 +977,9 @@ function parseObjectEvent(c: Cursor, subject: ObjectRef): Trigger | null {
       }
       return { trigger: "deals-damage", what: subject, combat: kind === "noncombat" ? false : combat || undefined, to, ...(amount ? { amount } : {}) };
     }
+    const chosenMana = c.attempt(c => c.words("is", "tapped", "for", "mana", "of")
+      ? parseChosenColorRef(c, parseFilter) : null);
+    if (chosenMana) return { trigger: "taps-for-mana", what: subject, producingChosenColor: chosenMana };
     if (c.attempt((c) => (c.words("is", "tapped", "for", "mana") ? true : null)))
       return { trigger: "taps-for-mana", what: subject };
     const producing = c.attempt(c => c.words("is", "tapped", "for") ? c.symbol() : null);
@@ -911,6 +997,8 @@ function parseQualifiedTrigger(c: Cursor): Trigger | null {
   return c.attempt((c): Trigger | null => {
     const first = parseSingleTrigger(c);
     if (!first) return null;
+    // This complete ordinal form has no supported trailing restriction.
+    if (first.trigger === "phase" && first.firstEachTurn) return first;
     let result = first;
     let ownTurn: TurnOwner | undefined;
     const occurrence = c.attempt(c => {

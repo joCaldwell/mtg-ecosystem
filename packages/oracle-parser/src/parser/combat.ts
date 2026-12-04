@@ -398,7 +398,15 @@ function parsePlayerCombatRule(c: Cursor): { who: PlayerRef; rule: PlayerCombatR
       return list;
     };
     let rule: PlayerCombatRule;
-    if (c.words("can't", "attack")) {
+    // "Can't attack with creatures": no creature may be declared as that
+    // player's attacker (CR 508.1a, 508.1c), a declaration limit of zero.
+    const none = c.attempt(c => {
+      if (!c.words("can't", "attack", "with")) return null;
+      const at = c.pos;
+      return c.word("creatures") !== null && (c.done() || c.isPunct(".")) ? c.mark({ amount: "fixed" as const, value: 0 }, at) : null;
+    });
+    if (none) rule = { rule: "attack-limit", maximum: none };
+    else if (c.words("can't", "attack")) {
       const list = defenders();
       if (!list) return null;
       rule = { rule: "attack-restriction", defenders: list };
@@ -488,19 +496,12 @@ export function parseCombatStatic(c: Cursor): StaticEffect | null {
       const effect = parseCombatStatic(c);
       return effect && { static: "conditional", condition, effect };
     }
-    const start = c.pos;
     const clause = parseClause(c);
     // A stated period belongs to a resolving effect, never a static ability.
     if (!clause || clause.duration || clause.what.ref === "target" || clause.what.ref === "any-target") return null;
     if ("filter" in clause.what && targetedFilter(clause.what.filter)) return null;
     c.punct(".");
     if (!c.done() && !c.isWord("otherwise")) return c.fail("end of static combat rule");
-    // Preserve the previously supported simple static node byte for byte.
-    const legacy = new Cursor(c.tokens.slice(start, c.pos));
-    if (parseObjectRef(legacy) && legacy.words("attacks", "each", "combat", "if", "able")) {
-      legacy.punct(".");
-      if (legacy.done()) return null;
-    }
     return { static: "combat-rule", what: clause.what, rule: clause.rule };
   });
 }

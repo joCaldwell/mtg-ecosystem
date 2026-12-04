@@ -3,23 +3,39 @@
 //! recovery hashes. No history is discarded or treated as nonsemantic here.
 use super::*;
 
+mod access;
+pub(in crate::engine) use access::spell_program;
+mod error;
+mod model;
+mod objects;
+mod shared;
+mod txn;
+mod validate;
+pub use error::RuleError;
+pub use model::*;
+pub use objects::ObjectTable;
+pub use shared::Shared;
+pub use txn::{Game, PreEvent};
+
 // Declare each field once. The flat decoder keeps deny_unknown_fields without
 // serde's flatten/unknown-field ambiguity, while the encoder borrows groups.
 macro_rules! state_layout {
     (rules { $( $(#[$ra:meta])* $r:ident: $rt:ty, )* }
      knowledge { $( $(#[$ka:meta])* $k:ident: $kt:ty, )* }
      audit { $( $(#[$aa:meta])* $a:ident: $at:ty, )* }) => {
+        /// The rules tables. Every routine reads them through `RulesState`;
+        /// only `RulesTxn::rules_mut` hands out exclusive access.
         #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-        pub(super) struct RulesState { $( $(#[$ra])* pub(super) $r: $rt, )* }
+        pub struct RulesTables { $( $(#[$ra])* pub $r: $rt, )* }
         #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-        pub(super) struct KnowledgeState { $( $(#[$ka])* pub(super) $k: $kt, )* }
+        pub struct KnowledgeState { $( $(#[$ka])* pub $k: $kt, )* }
         #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-        pub(super) struct AuditState { $( $(#[$aa])* pub(super) $a: $at, )* }
+        pub struct AuditState { $( $(#[$aa])* pub $a: $at, )* }
         #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-        pub(super) struct State {
-            #[serde(flatten)] pub(super) rules: RulesState,
-            #[serde(flatten)] pub(super) knowledge: KnowledgeState,
-            #[serde(flatten)] pub(super) audit: AuditState,
+        pub struct State {
+            #[serde(flatten)] pub rules: RulesState,
+            #[serde(flatten)] pub knowledge: KnowledgeState,
+            #[serde(flatten)] pub audit: AuditState,
         }
         impl<'de> Deserialize<'de> for State {
             fn deserialize<D: serde::Deserializer<'de>>(decoder: D) -> Result<Self, D::Error> {
@@ -32,7 +48,7 @@ macro_rules! state_layout {
                 }
                 let Flat { $( $r, )* $( $k, )* $( $a, )* } = Flat::deserialize(decoder)?;
                 Ok(Self {
-                    rules: RulesState { $( $r, )* },
+                    rules: RulesState::new(RulesTables { $( $r, )* }),
                     knowledge: KnowledgeState { $( $k, )* },
                     audit: AuditState { $( $a, )* },
                 })
@@ -40,20 +56,110 @@ macro_rules! state_layout {
         }
     };
 }
-fn initial_attachment_timestamp() -> u64 {
-    1
+/// The rules state of a game. Its tables are private to this module: the rest
+/// of the engine reads them through `Deref` and writes them only through
+/// `RulesTxn::rules_mut`, so every write to the rules is explicit and stays
+/// inside the staged copy a transaction commits.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(transparent)]
+pub struct RulesState {
+    tables: RulesTables,
+    /// Derived accelerator, never state: the layer-4 result of these exact
+    /// tables. Every write path below clears it.
+    #[serde(skip)]
+    layers: LayerCache,
 }
-fn attachment_timestamp_is_initial(timestamp: &u64) -> bool {
-    *timestamp == initial_attachment_timestamp()
+impl RulesState {
+    pub fn new(tables: RulesTables) -> Self {
+        Self {
+            tables,
+            layers: LayerCache::default(),
+        }
+    }
+    fn tables_mut(&mut self) -> &mut RulesTables {
+        self.layers = LayerCache::default();
+        &mut self.tables
+    }
+    pub(in crate::engine) fn layer_cache(
+        &self,
+    ) -> &std::sync::OnceLock<Arc<crate::engine::layers::types::GlobalTypes>> {
+        &self.layers.0
+    }
+}
+/// Equal for every pair, so the cache never distinguishes two states.
+#[derive(Clone, Default)]
+pub struct LayerCache(std::sync::OnceLock<Arc<crate::engine::layers::types::GlobalTypes>>);
+impl PartialEq for LayerCache {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+impl Eq for LayerCache {}
+impl std::fmt::Debug for LayerCache {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("LayerCache")
+    }
+}
+impl std::ops::Deref for RulesState {
+    type Target = RulesTables;
+    fn deref(&self) -> &RulesTables {
+        &self.tables
+    }
+}
+// White-box tests build and forge states directly; production code cannot.
+#[cfg(any(test, feature = "testkit"))]
+impl std::ops::DerefMut for RulesState {
+    fn deref_mut(&mut self) -> &mut RulesTables {
+        self.tables_mut()
+    }
+}
+impl RulesTxn {
+    /// Exclusive access to the rules tables: the single write path.
+    #[inline]
+    pub(in crate::engine) fn rules_mut(&mut self) -> &mut RulesTables {
+        rules_mut(self)
+    }
+}
+
+fn rules_mut(txn: &mut RulesTxn) -> &mut RulesTables {
+    txn.priority_cache.take();
+    txn.state.rules.tables_mut()
+}
+
+// Private ownership only: staged forks share tables that change only when a
+// token is created. Serialized shape and typed equality remain the map's own.
+mod shared_map {
+    use super::*;
+    pub(super) fn serialize<K: Serialize, V: Serialize, S: serde::Serializer>(
+        value: &Arc<BTreeMap<K, V>>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        value.as_ref().serialize(serializer)
+    }
+    pub(super) fn deserialize<'de, K, V, D>(
+        deserializer: D,
+    ) -> Result<Arc<BTreeMap<K, V>>, D::Error>
+    where
+        K: Deserialize<'de> + Ord,
+        V: Deserialize<'de>,
+        D: serde::Deserializer<'de>,
+    {
+        BTreeMap::deserialize(deserializer).map(Arc::new)
+    }
+    pub(super) fn is_empty<K, V>(value: &Arc<BTreeMap<K, V>>) -> bool {
+        value.is_empty()
+    }
 }
 state_layout! {
     rules {
         #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
         mana_ability_uses: BTreeSet<mana_permanents::ManaAbilityUse>,
-        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-        tokens: BTreeMap<CardId, tokens::TokenIdentity>,
-        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-        entry_copies: BTreeMap<CardId, BTreeMap<u32, copiable_identity::EntryCopy>>,
+        #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+        activation_uses: BTreeSet<stack_costs::ActivationUse>,
+        #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+        trigger_uses: BTreeSet<triggers::TriggerUse>,
+        #[serde(default, skip_serializing_if = "shared_map::is_empty", with = "shared_map")]
+        tokens: Arc<BTreeMap<CardId, tokens::TokenIdentity>>,
         // Deterministic conservative charge for inputs and potential detailed
         // evidence, even in Off/Compact modes. Replay proves the counter.
         #[serde(default, skip_serializing_if = "stored_history::is_zero_charge")]
@@ -63,23 +169,39 @@ state_layout! {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         match_state: Option<MatchState>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        effects: Vec<ResolvedEffect>,
+        effects: Shared<Vec<ResolvedEffect>>,
+        /// CR 611.2b: "as long as" effects the resolving spell or ability
+        /// created whose bound has not yet held. They apply nothing; each
+        /// starts the first time its bound holds after an event batch, and
+        /// the rest are dropped as the resolution ends.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        delayed_chapters: Vec<DelayedChapterRegistration>,
+        pending_effects: Vec<ResolvedEffect>,
         #[serde(default, skip_serializing_if = "triggers::is_zero")]
         next_effect_id: u64,
         #[serde(default, skip_serializing_if = "triggers::is_zero")]
         next_damage_transaction_id: u64,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         pending_triggers: Vec<PendingTrigger>,
+        /// CR 106.6, 603.7e, 608.2h: the last-known facts of a departed
+        /// object whose mana ability's delayed trigger rode on pooled mana;
+        /// that trigger's source is read as the object last existed. An
+        /// entry stays until mana empties (CR 106.4), even once its unit is
+        /// spent. Sorted by object, one entry each.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        mana_origin_facts: Vec<ObjectBefore>,
+        resolution_triggers: Shared<BTreeMap<StackId, resolution_triggers::ResolutionTrigger>>,
         #[serde(default, skip_serializing_if = "triggers::is_zero")]
         next_trigger_id: u64,
-        libraries: BTreeMap<PlayerId, Vec<CardId>>,
+        libraries: Shared<BTreeMap<PlayerId, Vec<CardId>>>,
         combat: Vec<Attacker>,
         combat_declared: bool,
+        /// CR 508.6, 702.121a: the players attacked directly by declared
+        /// attackers this combat, in seat order.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        combat_defenders: Vec<PlayerId>,
         damage_choices: BTreeMap<ObjectId, Vec<(ObjectId, Quantity)>>,
         #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-        player_damage_choices: BTreeMap<ObjectId, (PlayerId, Quantity)>,
+        defender_damage_choices: BTreeMap<ObjectId, (DamageRecipient, Quantity)>,
         /// CR510.4/702.7b: incarnation-bound first-step eligibility, retained even
         /// after combat departure. Empty in every historical profile.
         #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
@@ -94,34 +216,44 @@ state_layout! {
         revision: u64,
         rule_steps: u64,
         players: Vec<Player>,
-        cards: BTreeMap<CardId, Card>,
-        objects: BTreeMap<CardId, Object>,
+        #[serde(with = "shared_map")]
+        cards: Arc<BTreeMap<CardId, Card>>,
+        objects: ObjectTable,
         active: Option<PlayerId>,
         turn_owner: PlayerId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        monarch: Option<PlayerId>,
         turn: TurnState,
         original_seating: Vec<PlayerId>,
-        cast_history: [triggers::TurnCastHistory; 4],
+        play_permission_uses: [Vec<casting::PlayPermissionUse>; 4],
+        history: history_query::HistoryLedger,
         commanders: CommanderLedger,
         #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
         commander_returns: BTreeSet<ObjectId>,
-        control_effects: Vec<ControlEffect>,
-        // CR 613.7: semantic attachment order, independent of IDs and trace.
-        // Like other unused allocation counters, omit the initial value. This
-        // leaves unrelated scenario states unchanged; consumed history is kept.
-        #[serde(default = "initial_attachment_timestamp", skip_serializing_if = "attachment_timestamp_is_initial")]
-        next_attachment_timestamp: u64,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        linked_exile: Vec<linked_returns::ExileLink>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        linked_returns: Vec<Vec<linked_returns::ExileLink>>,
+        #[serde(default, skip_serializing_if = "TimestampAllocator::is_initial")]
+        timestamps: TimestampAllocator,
         pending_concessions: Vec<PlayerId>,
         priority: PlayerId,
         passes: Vec<PlayerId>,
         next_stack_id: u32,
-        stack: Vec<StackInstance>,
+        stack: Shared<Vec<StackInstance>>,
+        /// Invocations a frame is still resolving after their entry left the
+        /// stack (CR 608.2m). Keyed by identity; empty between resolutions.
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        detached: BTreeMap<StackId, StackInstance>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        frames: Vec<Frame>,
         frame: Frame,
-        pending: Option<AcceptedInput>,
+        pending: Option<PendingInput>,
         next_batch_id: u64,
         next_event_sequence: u64,
     }
     knowledge {
-        visibility: Vec<visibility::Knowledge>,
+        visibility: Vec<Shared<visibility::Knowledge>>,
     }
     audit {
         external_inputs: History<ExternalInput>,

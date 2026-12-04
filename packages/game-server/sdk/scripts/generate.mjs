@@ -36,7 +36,7 @@ const bytes = fs.readFileSync(schemaPath);
 const bootstrapBytes = fs.readFileSync(bootstrapPath);
 if (bytes.length > 8 * 1024 * 1024 || bootstrapBytes.length > 8 * 1024 * 1024) throw new Error('Protocol schema exceeds generator bound');
 const schemas = JSON.parse(bytes.toString('utf8'));
-if (schemas.protocol_version !== 1 || Object.keys(schemas).sort().join(',') !== 'action_query,action_request,client_config,command,execution,manifest,presentation_descriptor,protocol_version,resume,routes,stream,submission') {
+if (schemas.protocol_version !== 2 || Object.keys(schemas).sort().join(',') !== 'client_config,command,execution,manifest,presentation_descriptor,protocol_version,resume,routes,stream,submission') {
   throw new Error('Unsupported Rust protocol schema envelope');
 }
 const bootstrap = JSON.parse(bootstrapBytes.toString('utf8'));
@@ -48,7 +48,6 @@ const allSchemas = { ...schemas, bootstrap, presentation };
 // Operation identities describe supported SDK semantics. Paths and methods
 // themselves are exported by Rust; no parallel endpoint strings live in client.
 const operations = {
-  query_actions: { method:'POST', response_schema:'action_query' },
   get_client_config: { method: 'GET', response_schema: 'client_config', public: true },
   get_presentation: { method: 'GET', response_schema: 'presentation_descriptor' },
   get_resume: { method: 'GET', response_schema: 'resume' },
@@ -77,16 +76,34 @@ function localOnly(value) {
   if ('prefixItems' in value) throw new Error('Expected Draft7 tuple schema');
   for (const child of Object.values(value)) localOnly(child);
 }
+// Inline tagged union members cannot carry their own declaration comment.
+function declarationSchema(schema) {
+  const output = structuredClone(schema);
+  function annotate(value) {
+    if (!value || typeof value !== 'object') return;
+    if (value.deprecated === true) {
+      const tags = Object.values(value.properties ?? {}).filter(property => typeof property?.const === 'string');
+      if (tags.length === 1) {
+        const [tag] = tags;
+        tag.deprecated = true;
+        tag.description ??= value.description;
+      }
+    }
+    for (const child of Object.values(value)) annotate(child);
+  }
+  annotate(output);
+  return output;
+}
 const generatorOptions = {
   bannerComment: '/* Generated from Rust mtg-server schema; do not edit. */',
   unknownAny: true, unreachableDefinitions: true,
 };
 const files = [];
-for (const [key, title] of [['action_request', 'ActionQueryRequest'], ['action_query', 'ActionQueryResponse'], ['command', 'CommandEnvelope'], ['stream', 'StreamPage'], ['submission', 'SubmissionResult'], ['execution', 'CommandExecution'], ['manifest', 'PublicManifest'], ['resume', 'SeatResume'], ['bootstrap', 'SeatBootstrap'], ['presentation_descriptor', 'PresentationDescriptor'], ['client_config', 'ClientConfig'], ['presentation', 'PresentationArtifact']]) {
+for (const [key, title] of [['command', 'CommandEnvelope'], ['stream', 'StreamPage'], ['submission', 'SubmissionResult'], ['execution', 'CommandExecution'], ['manifest', 'PublicManifest'], ['resume', 'SeatResume'], ['bootstrap', 'SeatBootstrap'], ['presentation_descriptor', 'PresentationDescriptor'], ['client_config', 'ClientConfig'], ['presentation', 'PresentationArtifact']]) {
   const schema = allSchemas[key];
   if (schema.$schema !== 'http://json-schema.org/draft-07/schema#') throw new Error(`Unexpected ${key} schema dialect`);
   localOnly(schema);
-  const declaration = await compile(schema, title, { ...generatorOptions, ...(key === 'presentation' ? { bannerComment: '/* Generated from offline producer presentation.schema.json; do not edit. */' } : {}) });
+  const declaration = await compile(declarationSchema(schema), title, { ...generatorOptions, ...(key === 'presentation' ? { bannerComment: '/* Generated from offline producer presentation.schema.json; do not edit. */' } : {}) });
   // An unsupported shape must fail generation, never silently become any/unknown.
   const ast = ts.createSourceFile(`${key}.d.ts`, declaration, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
   function inspect(node) {

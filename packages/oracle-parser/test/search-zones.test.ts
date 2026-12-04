@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { parseOracleText } from '../src/index.ts';
 import { buildCardNameCatalog } from '../src/card-names.ts';
-import { analyzeCardBindings } from '../src/semantic/bindings.ts';
 import { Cursor } from '../src/parser/cursor.ts';
 import { lex } from '../src/lexer.ts';
 import { parseSearchZones } from '../src/parser/search.ts';
@@ -94,13 +93,5 @@ describe('search scope and conditional search history', () => {
     }
     for (const clause of ['you found a card this way', 'you searched your library last turn', 'you search the top of your library this way'])
       assert.equal(parseOracleText(`If ${clause}, shuffle.`).ok, false, clause);
-  });
-  it('leaves the precise search-event and multi-zone binding obligations visible', () => {
-    const result = parseOracleText('Search your library and/or graveyard for a card. If you search your library this way, shuffle.', 'Search test');
-    assert.ok(result.ok);
-    const binding = analyzeCardBindings({ identity: 'search-test', source: { name: 'Search test', layout: 'normal', type_line: 'Sorcery', mana_cost: '{G}' }, faces: [{ sourceFaceIndex: 0, result }] });
-    assert.equal(binding.fullyBound, false);
-    assert.ok(binding.diagnostics.some(d => d.code === 'unsupported-scope'));
-    assert.ok(binding.diagnostics.some(d => d.code === 'unsupported-reference'));
   });
 });

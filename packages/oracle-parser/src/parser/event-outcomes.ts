@@ -148,6 +148,9 @@ function parseActiveOutcome(c: Cursor, g: ConditionGrammar): Condition | null {
     const entry = verb && ACTIVE.find(([, base, third, past]) => negate ? verb.value === base : [base, third, past].includes(verb.value));
     if (!entry) return null;
     const subject = parseSubject(c, g, true);
+    // "If you return a nonland card to your hand this way": the destination
+    // restates the earlier return instruction this way links to.
+    if (entry[0] === "return") c.attempt(c => c.words("to", "your", "hand") ? true : null);
     if (!subject || subject.match !== "filter" || !c.words("this", "way")) return null;
     const result = outcome(subject, { relation: { relation: "event-result", event: entry[0], scope: "this-way", who } });
     return negate ? { condition: "not", of: result } : result;
@@ -212,9 +215,9 @@ export function parseReflexiveOutcome(c: Cursor, g: SubjectGrammar & Pick<Condit
  * each candidate searched (CR 701.23a), not whether they found a card. */
 export function parseSearchedPlayerQualifier(c: Cursor, parseZoneRef: (c: Cursor) => ZoneRef | null): PlayerFilter | null {
   return c.attempt((c): PlayerFilter | null => {
-    if (c.word("who") === null || c.word("searched") === null) return null;
+    if (c.word("who") === null || c.word("searched", "searches") === null) return null;
     const zone = parseZoneRef(c);
-    if (zone?.zone !== "library" || zone.owner !== "their" || zone.position || !c.words("this", "way")) return null;
+    if (zone?.zone !== "library" || zone.owner !== "their" && zone.owner !== "any" || zone.position || !c.words("this", "way")) return null;
     return { searched: { zone, scope: "this-way" } };
   });
 }

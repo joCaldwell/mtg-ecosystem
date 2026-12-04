@@ -9,7 +9,7 @@ import { Cursor } from './cursor.ts';
 import { parseCostList } from './costs.ts';
 import { parseActivationRules } from './restrictions.ts';
 import { parseCondition, parsePlayerRef } from './refs.ts';
-import { isKeywordName } from './keywords.ts';
+import { checkedFlavorLabel, flavorMarkStart, isFlavorMark } from './flavor-labels.ts';
 
 type Modal = Extract<Effect, { effect: 'modal' }>;
 type BodyParser = (c: Cursor) => Sentence[] | null;
@@ -111,24 +111,27 @@ function paidMode(c: Cursor): { additionalCost: NonNullable<ModalOption['additio
  * rules meaning and may contain numbers and punctuation that an ability-word
  * line prefix cannot. It ends at the option's first dash, never at a sentence
  * boundary, and keywords keep their own meaning. */
-function flavorLabel(tokens: Token[], isKeywordName: (name: string) => boolean): { label: string; rest: Token[] } | null {
+function flavorLabel(tokens: Token[], parseBody: BodyParser): { label: string; rest: Token[] } | null {
   const dash = tokens.findIndex(token => token.kind === 'punct' && token.value === '—');
   if (dash < 1 || dash > 8 || tokens[0].kind !== 'word') return null;
+  const prefix = tokens.slice(0, dash);
+  const markStart = flavorMarkStart(prefix);
+  if (isFlavorMark(prefix.at(-1)) && markStart === null) return null;
   let label = '';
-  for (const token of tokens.slice(0, dash)) {
+  for (const token of prefix.slice(0, markStart ?? dash)) {
     if (token.kind === 'word') label += `${label ? ' ' : ''}${token.raw}${token.possessive ? token.possessiveSuffix ?? "'s" : ''}`;
     else if (token.kind === 'number') label += `${label ? ' ' : ''}${token.raw}`;
     else if (token.kind === 'punct' && (token.value === '!' || token.value === ',')) label += token.value;
     else return null;
   }
-  const name = label.toLowerCase();
-  if (isKeywordName(name) || name === 'visit') return null;
-  return { label, rest: tokens.slice(dash + 1) };
+  const checked = checkedFlavorLabel(prefix, label, markStart, parseBody);
+  return checked === null ? null : { label: checked, rest: tokens.slice(dash + 1) };
 }
 
 export function parseModalEffect(c: Cursor, optionTokens: Token[][], parseBody: BodyParser,
   parseLabeled: (tokens: Token[]) => Ability | null): Modal | null {
   return c.attempt(c => {
+    const headerStart = c.pos;
     const keyword = c.word('spree', 'tiered') as Modal['keyword'] | null;
     let selection: ModalCount;
     let unchosen: Modal['unchosen'];
@@ -200,7 +203,7 @@ export function parseModalEffect(c: Cursor, optionTokens: Token[][], parseBody: 
           options.push({ ...metadata, effects: labeled.effects, label: labeled.abilityWord });
           continue;
         }
-        const flavor = metadata.label ? null : flavorLabel(tokens.slice(start), isKeywordName);
+        const flavor = metadata.label ? null : flavorLabel(tokens.slice(start), parseBody);
         const flavored = flavor && new Cursor(flavor.rest);
         const flavorEffects = flavored && parseBody(flavored);
         if (!flavor || !flavorEffects || !flavored.done())
@@ -215,9 +218,12 @@ export function parseModalEffect(c: Cursor, optionTokens: Token[][], parseBody: 
     if (conditional?.both && options.length !== 2) return c.fail("exactly two modes for 'both'");
     if (distinctTargetPlayers && !options.every(option => hasTargetPlayer(option.effects)))
       return c.fail('a targeted player in every mode');
-    return { effect: 'modal', count: selection, options, ...(keyword ? { keyword } : {}),
+    const modal: Modal = { effect: 'modal', count: selection, options, ...(keyword ? { keyword } : {}),
       ...(allowRepeat ? { allowRepeat } : {}), ...(unchosen ? { unchosen } : {}), ...(random ? { random: true as const } : {}),
       ...(conditional ? { conditionalCount: { condition: conditional.condition, count: conditional.count } } : {}),
       ...(distinctTargetPlayers ? { distinctTargetPlayers: true as const } : {}), ...(chooser ? { chooser } : {}) };
+    c.mark(modal, headerStart);
+    if (c.printed) c.foldTokens(modal, optionTokens.flat());
+    return modal;
   });
 }

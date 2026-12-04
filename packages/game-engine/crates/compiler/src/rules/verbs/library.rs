@@ -1,0 +1,611 @@
+//! "Search", "shuffle", "scry" and "surveil" (CR 701.22-701.25).
+//!
+//! * Search the player's own library, optionally reveal the found cards,
+//!   move them to one destination, then shuffle: `Search` and `Shuffle`.
+//!   The found cards can be one filtered set, a printed extraction group,
+//!   cards with different names or cards that share a land type.
+//! * Reveal up to two found basic lands, put one onto the battlefield tapped
+//!   and the rest into hand, then shuffle: `Search` and `Shuffle` with a
+//!   split destination.
+//! * Shuffle, then put the single found card on top: one `Search` that
+//!   shuffles the remaining cards (CR 701.24b).
+//! * Shuffle your library alone: `Shuffle`. Shuffle this spell or an
+//!   announced permanent into its owner's library: `Move`.
+//! * Scry or surveil a fixed positive number: `PartitionLibraryTop`.
+//!
+//! Other search arrangements reject under `verb:search:<detail>`.
+//!
+//! Pinned Comprehensive Rules 2026-09-25:
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+use super::*;
+use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
+use ast::ObjectFilterZoneChangeHistoryFromZoneRefPosition as Position;
+
+fn search_error(detail: &str) -> Failure {
+    step("search", detail)
+}
+
+/// CR 701.22a, 701.25a: "scry N" / "surveil N" by the controller.
+pub(super) fn look(
+    cx: &mut StepCx<'_>,
+    amount: &ast::Amount,
+    surveil: bool,
+) -> Result<Instruction, Failure> {
+    uncounted(cx)?;
+    let effect = if surveil { "surveil" } else { "scry" };
+    let amount = match amount {
+        ast::Amount::Fixed(n) if n.value >= 1 && u32::try_from(n.value).is_ok() => {
+            Amount::fixed(n.value)
+        }
+        ast::Amount::Fixed(_) => return Err(step(effect, "amount")),
+        other => return Err(operand("amount", variant(other))),
+    };
+    let player = PlayerExpr::you(cx.context);
+    let destination = if surveil {
+        kir::LibraryPartitionDestination::Graveyard
+    } else {
+        kir::LibraryPartitionDestination::Bottom
+    };
+    Ok(cx.act(Verb::PartitionLibraryTop {
+        player,
+        amount,
+        destination,
+    }))
+}
+
+/// CR 701.23a, 608.2c: lower the search run starting at `steps[0]`.
+/// Returns its instructions and the number of printed steps it consumed.
+pub(super) fn search(
+    cx: &mut StepCx<'_>,
+    steps: &[ast::Effect],
+) -> Result<(Vec<Instruction>, usize), Failure> {
+    uncounted(cx)?;
+    let Some(first @ ast::Effect::Search(searched)) = steps.first() else {
+        return Err(search_error("shape"));
+    };
+    reads_only(first, &["who", "zones", "for"])?;
+    let who = searched.who.as_ref();
+    let player = searcher(cx, who)?;
+    let you = player.is_you();
+    let owner = if you { Owner::Your } else { Owner::Their };
+    // CR 701.23a: exactly the searcher's own library.
+    if searched.zones.selection != ast::SearchZonesSelection::All
+        || !matches!(searched.zones.of.as_slice(), [zone]
+            if zone_is(zone, ast::Zone::Library, Some(&owner), None))
+    {
+        return Err(search_error("zones"));
+    }
+    let Found {
+        filter,
+        maximum,
+        up_to,
+        group,
+    } = found(&searched.r#for)?;
+    // CR 701.23d: a search simply for a quantity must find that many.
+    if up_to && filter.0.is_empty() {
+        return Err(search_error("up_to_quantity"));
+    }
+    // The rest of the run: an optional reveal, one move, one shuffle.
+    let mut at = 1;
+    let mut reveal = false;
+    if let Some(revealing @ ast::Effect::Reveal(revealed)) = steps.get(at) {
+        if revealing.first_unread_field(&["who", "what"]).is_some()
+            || revealed.who.as_ref() != who
+            || !pronoun(&revealed.what)
+        {
+            return Err(search_error("reveal"));
+        }
+        reveal = true;
+        at += 1;
+    }
+    if let [
+        shuffle @ ast::Effect::Shuffle(_),
+        movement @ ast::Effect::MoveZone(_),
+        ..,
+    ] = &steps[at..]
+    {
+        if !you || maximum != 1 || group.is_some() || !top_after_shuffle(movement, who) {
+            return Err(search_error("found_cards"));
+        }
+        validate_search_shuffle(shuffle, who)?;
+        return Ok((
+            vec![cx.act(Verb::Search {
+                player,
+                search: kir::SearchSpec {
+                    group: None,
+                    filter,
+                    maximum: Amount::fixed(1),
+                    to: Destination::OwnerLibraryTop,
+                    reveal,
+                    from: kir::SelectionZone::Library,
+                    optional: false,
+                    random: false,
+                },
+            })],
+            at + 2,
+        ));
+    }
+    // CR 608.2c, d, f: reveal both before choosing the one that enters
+    // tapped. Put the remainder into hand in the same movement event.
+    if you
+        && reveal
+        && up_to
+        && group.is_none()
+        && maximum == 2
+        && matches!(cx.context, Context::Spell | Context::Activated)
+        && matches!(steps.get(1), Some(ast::Effect::Reveal(revealed))
+            if matches!(revealed.what.as_ref(), ast::ObjectRef::Them(_))
+                || that_card(&revealed.what, true))
+        && let Some(group @ ast::Effect::Simultaneous(members)) = steps.get(at)
+        && group.first_unread_field(&["steps"]).is_none()
+        && split_basic_lands(&members.steps)
+        && matches!(
+            &filter.0[..],
+            [
+                kir::Atom::Basic,
+                kir::Atom::Type {
+                    kind: CardKind::Land
+                }
+            ] | [
+                kir::Atom::Type {
+                    kind: CardKind::Land
+                },
+                kir::Atom::Basic
+            ]
+        )
+    {
+        validate_search_shuffle(
+            steps.get(at + 1).ok_or_else(|| search_error("shuffle"))?,
+            who,
+        )?;
+        let search = cx.act(Verb::Search {
+            player: player.clone(),
+            search: kir::SearchSpec {
+                group: None,
+                filter,
+                maximum: Amount::fixed(maximum),
+                to: Destination::OneTappedRestOwnerHand,
+                reveal,
+                from: kir::SelectionZone::Library,
+                optional: false,
+                random: false,
+            },
+        });
+        return Ok((vec![search, cx.act(Verb::Shuffle { player })], at + 2));
+    }
+    let Some(PlainMove {
+        what,
+        to,
+        order,
+        tapped,
+        controller: None,
+        who: mover,
+    }) = steps.get(at).and_then(plain_move)
+    else {
+        return Err(search_error("found_cards"));
+    };
+    if order.is_some() || !pronoun(what) || mover.is_some_and(|mover| mover != who) {
+        return Err(search_error("found_cards"));
+    }
+    let to = destination(to, &player, &owner, tapped.unwrap_or(false))?;
+    at += 1;
+    validate_search_shuffle(steps.get(at).ok_or_else(|| search_error("shuffle"))?, who)?;
+    let search = cx.act(Verb::Search {
+        player: player.clone(),
+        search: kir::SearchSpec {
+            group,
+            filter,
+            maximum: Amount::fixed(maximum),
+            to,
+            reveal,
+            from: kir::SelectionZone::Library,
+            optional: false,
+            random: false,
+        },
+    });
+    let shuffle = cx.act(Verb::Shuffle { player });
+    Ok((vec![search, shuffle], at + 1))
+}
+
+fn split_basic_lands(members: &[ast::Effect]) -> bool {
+    let [enter, rest] = members else {
+        return false;
+    };
+    let (
+        Some(PlainMove {
+            what: ast::ObjectRef::FromPool(found),
+            to: battlefield,
+            tapped: Some(true),
+            order: None,
+            controller: None,
+            who: None,
+        }),
+        Some(PlainMove {
+            what: ast::ObjectRef::Rest(rest),
+            to: hand,
+            tapped: None,
+            order: None,
+            controller: None,
+            who: None,
+        }),
+    ) = (plain_move(enter), plain_move(rest))
+    else {
+        return false;
+    };
+    let ast::ObjectRefFromPool {
+        pool,
+        count,
+        up_to: None,
+        group_constraints: None,
+        random: None,
+    } = found.as_ref()
+    else {
+        return false;
+    };
+    matches!(pool.as_ref(), ast::ObjectRef::Them(_))
+        && matches!(count.as_ref(), ast::Amount::Fixed(amount) if amount.value == 1)
+        && matches!(
+            rest.as_ref(),
+            ast::ObjectRefRest {
+                of: None,
+                exclude: None
+            }
+        )
+        && zone_is(battlefield, ast::Zone::Battlefield, None, None)
+        && zone_is(hand, ast::Zone::Hand, Some(&Owner::Your), None)
+}
+
+/// CR 701.24a: the mandatory shuffle of the library that was searched.
+fn validate_search_shuffle(shuffle: &ast::Effect, player: &ast::PlayerRef) -> Result<(), Failure> {
+    if matches!(shuffle, ast::Effect::Shuffle(shuffled)
+        if shuffle.first_unread_field(&["who", "library"]).is_none()
+            && shuffled.who.as_ref() == player
+            && library_of(&shuffled.library, player, None))
+    {
+        Ok(())
+    } else {
+        Err(search_error("shuffle"))
+    }
+}
+
+/// CR 701.24b: the found singleton stays outside the shuffle.
+fn top_after_shuffle(movement: &ast::Effect, player: &ast::PlayerRef) -> bool {
+    matches!(plain_move(movement), Some(PlainMove { what, to, order: None, tapped: None, controller: None, who: None })
+        if (matches!(what, ast::ObjectRef::It(_)) || that_card(what, false))
+            && library_of(to, player, Some(Position::Top)))
+}
+
+fn library_of(zone: &ast::ZoneRef, player: &ast::PlayerRef, at: Option<Position>) -> bool {
+    matches!(zone, ast::ZoneRef { zone: ast::Zone::Library, position, depth: None, owner }
+        if *position == at
+            && matches!(owner.as_deref(), Some(Owner::PlayerRef(of)) if of.as_ref() == player))
+}
+
+fn that_card(what: &ast::ObjectRef, plural: bool) -> bool {
+    matches!(what, ast::ObjectRef::That(that)
+        if that.plural.is_some() == plural && card_result::bare_card_filter(&that.filter))
+}
+
+/// CR 701.24a: "shuffle your library", outside a search run.
+pub(super) fn shuffle(
+    cx: &mut StepCx<'_>,
+    who: &ast::PlayerRef,
+    library: &ast::ZoneRef,
+    optional: bool,
+) -> Result<Instruction, Failure> {
+    uncounted(cx)?;
+    if !matches!(who, ast::PlayerRef::You(_)) || optional || !library_of(library, who, None) {
+        return Err(step("shuffle", "library"));
+    }
+    Ok(cx.act(Verb::Shuffle {
+        player: PlayerExpr::you(cx.context),
+    }))
+}
+
+/// CR 701.24c: shuffle this resolving spell, or the sole announced
+/// permanent, into the physical object's owner's library.
+pub(super) fn shuffle_into(
+    cx: &mut StepCx<'_>,
+    who: &ast::PlayerRef,
+    what: &[ast::ObjectRef],
+    library: &ast::ZoneRef,
+) -> Result<Instruction, Failure> {
+    uncounted(cx)?;
+    let reject = || step("shuffle-into-library", "object_or_owner");
+    if cx.context != Context::Spell {
+        return Err(reject());
+    }
+    let [what] = what else {
+        return Err(reject());
+    };
+    let object = match (who, what) {
+        (ast::PlayerRef::You(_), ast::ObjectRef::This(this))
+            if this.noun == "spell"
+                && zone_is(library, ast::Zone::Library, Some(&Owner::ItsOwner), None) =>
+        {
+            SetExpr::source()
+        }
+        (ast::PlayerRef::Owner(owner), ast::ObjectRef::It(_))
+            if zone_is(library, ast::Zone::Library, Some(&Owner::Their), None) =>
+        {
+            // CR 608.2c: "its owner" and "it" name the same permanent.
+            // A separate announcement uses the ordinary antecedent proof.
+            let slot = match owner.of.as_ref() {
+                target @ ast::ObjectRef::Target(_) => {
+                    bind_printed_target(cx.program, cx.slots, target, TargetRequirement::Permanent)?
+                }
+                pronoun @ ast::ObjectRef::It(_) => {
+                    let Ref::Target { slot } = referent::permanent(cx, pronoun)? else {
+                        return Err(reject());
+                    };
+                    slot
+                }
+                _ => return Err(reject()),
+            };
+            if cx.program.has_optional_targets() {
+                return Err(reject());
+            }
+            SetExpr::target(slot)
+        }
+        _ => return Err(reject()),
+    };
+    Ok(cx.act(Verb::Move {
+        what: object,
+        to: Destination::OwnerLibraryShuffled,
+    }))
+}
+
+/// "You", or "its controller" or "that player": the current or last-known
+/// controller of the object the pronoun names (CR 608.2c, 608.2h).
+fn searcher(cx: &mut StepCx<'_>, who: &ast::PlayerRef) -> Result<PlayerExpr, Failure> {
+    match who {
+        ast::PlayerRef::You(_) => Ok(PlayerExpr::you(cx.context)),
+        ast::PlayerRef::ThatPlayer(_) if let Some(player) = referent::player(cx, who)? => {
+            Ok(player)
+        }
+        ast::PlayerRef::Controller(controller) => Ok(PlayerExpr::ControllerOf {
+            object: pilot_object(cx, &controller.of)?,
+        }),
+        other => Err(operand("player", variant(other))),
+    }
+}
+
+/// The found cards: a filter, a fixed positive count and "up to", or a
+/// group with its own legality (CR 701.23a-b): "up to N [quality] cards
+/// with different names" (CR 201.2b) or separate printed slots ("a white
+/// card, a blue card, and a black card"), each found card filling a
+/// different slot. A player may fail to find any of them (CR 701.23b), so
+/// "and" and "and/or" between the slots find the same groups.
+fn found(find: &ast::ObjectRef) -> Result<Found, Failure> {
+    let found = match find {
+        ast::ObjectRef::Filter(found) => found,
+        ast::ObjectRef::CardExtractionGroup(group) => return extraction_group(group),
+        _ => return Err(search_error("for")),
+    };
+    let group = match found.group_constraints.as_deref() {
+        None => None,
+        Some([ast::GroupConstraint::PairwiseDifferent(different)])
+            if different.property == ast::GroupConstraintPairwiseDifferentProperty::Name =>
+        {
+            Some(kir::SearchGroup::DifferentNames)
+        }
+        // CR 205.3i: "basic land cards that share a land type".
+        Some([ast::GroupConstraint::SharedValue(shared)])
+            if shared.characteristic == ast::SharedCharacteristic::LandType =>
+        {
+            Some(kir::SearchGroup::SharedLandType)
+        }
+        Some(_) => return Err(search_error("group")),
+    };
+    if found.random.is_some() {
+        return Err(search_error("for"));
+    }
+    let maximum = match &*found.count {
+        ast::Amount::Fixed(n) if n.value >= 1 && u32::try_from(n.value).is_ok() => n.value,
+        other => return Err(operand("amount", variant(other))),
+    };
+    let up_to = match found.up_to {
+        None => false,
+        Some(true) => true,
+        Some(false) => return Err(search_error("for")),
+    };
+    let filter = lower_card_filter(&found.filter)?;
+    if group.is_some() && filter.0.is_empty() {
+        return Err(search_error("group"));
+    }
+    Ok(Found {
+        filter,
+        maximum,
+        up_to,
+        group,
+    })
+}
+
+/// CR 701.23a: two to eight slots of the searcher's own library, one card
+/// each, every slot with a printed quality.
+fn extraction_group(group: &ast::ObjectRefCardExtractionGroup) -> Result<Found, Failure> {
+    let ast::ObjectRefCardExtractionGroup {
+        members,
+        combine: _,
+        allocation: _,
+        source: None,
+    } = group
+    else {
+        return Err(search_error("group"));
+    };
+    if !(2..=8).contains(&members.len()) {
+        return Err(search_error("group"));
+    }
+    let slots = members
+        .iter()
+        .map(|member| match member {
+            ast::CardExtractionSlot {
+                filter,
+                count,
+                up_to: None,
+                group_constraints: None,
+            } if matches!(&**count, ast::Amount::Fixed(n) if n.value == 1) => {
+                let slot = lower_card_filter(filter)?;
+                if slot.0.is_empty() {
+                    return Err(search_error("group"));
+                }
+                Ok(slot)
+            }
+            _ => Err(search_error("group")),
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(Found {
+        filter: kir::Pred::default(),
+        maximum: slots.len() as i64,
+        up_to: false,
+        group: Some(kir::SearchGroup::Separate { slots }),
+    })
+}
+
+struct Found {
+    filter: kir::Pred,
+    maximum: i64,
+    up_to: bool,
+    group: Option<kir::SearchGroup>,
+}
+
+/// A pronoun naming the found cards; the archive binding proves it names
+/// this search's result (`resolution::step_producer`).
+fn pronoun(what: &ast::ObjectRef) -> bool {
+    matches!(
+        what,
+        ast::ObjectRef::It(_) | ast::ObjectRef::That(_) | ast::ObjectRef::Them(_)
+    )
+}
+
+/// CR 400.3, 110.2: the searcher's battlefield, or the hand or graveyard of
+/// the found cards' owner (the searcher: it is their library).
+fn destination(
+    to: &ast::ZoneRef,
+    player: &PlayerExpr,
+    owner: &Owner,
+    tapped: bool,
+) -> Result<kir::Destination, Failure> {
+    if zone_is(to, ast::Zone::Battlefield, None, None) {
+        return Ok(kir::Destination::Battlefield {
+            controller: player.clone(),
+            tapped,
+        });
+    }
+    if tapped {
+        return Err(search_error("destination"));
+    }
+    if zone_is(to, ast::Zone::Hand, Some(owner), None) {
+        Ok(kir::Destination::OwnerHand)
+    } else if zone_is(to, ast::Zone::Graveyard, Some(owner), None) {
+        Ok(kir::Destination::OwnerGraveyard)
+    } else {
+        Err(search_error("destination"))
+    }
+}
+
+/// An exact printed zone, with no depth or other placement.
+pub(super) fn zone_is(
+    reference: &ast::ZoneRef,
+    kind: ast::Zone,
+    owner: Option<&Owner>,
+    at: Option<Position>,
+) -> bool {
+    matches!(reference, ast::ZoneRef { zone, position, depth: None, owner: printed_owner }
+        if *zone == kind && *position == at && printed_owner.as_deref() == owner)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::{Value, json};
+
+    #[test]
+    fn library_shapes_keep_the_printed_searcher_and_single_top_placement() {
+        let worldly: Value = serde_json::from_str(include_str!(
+            "../../../../../tests/fixtures/cards/e8863518-0bfa-49c3-8c6e-6c9116a81051.json"
+        ))
+        .unwrap();
+        let steps = &worldly["faces"][0]["result"]["abilities"][0]["effects"][0]["steps"];
+        let who = serde_json::from_value(steps[0]["who"].clone()).unwrap();
+        let decode = |step: Value| serde_json::from_value::<ast::Effect>(step).unwrap();
+        validate_search_shuffle(&decode(steps[2].clone()), &who).unwrap();
+        assert!(top_after_shuffle(&decode(steps[3].clone()), &who));
+
+        for (path, value) in [
+            ("/who", json!({"player": "they"})),
+            ("/library/owner", json!("your")),
+            ("/library/depth", json!(1)),
+            ("/coalesceEarlierLibrarySearches", json!(true)),
+        ] {
+            let mut shuffle = steps[2].clone();
+            let (parent, key) = path.rsplit_once('/').unwrap();
+            shuffle.pointer_mut(parent).unwrap()[key] = value;
+            let failure = validate_search_shuffle(&decode(shuffle), &who).unwrap_err();
+            assert_eq!(failure.reason, "verb:search:shuffle", "{path}");
+        }
+        for (path, value) in [
+            ("/what/plural", json!(true)),
+            ("/what/filter/types", json!(["creature"])),
+            ("/to/position", json!("bottom")),
+            ("/to/depth", json!(1)),
+            ("/to/owner", json!("your")),
+        ] {
+            let mut movement = steps[3].clone();
+            let (parent, key) = path.rsplit_once('/').unwrap();
+            movement.pointer_mut(parent).unwrap()[key] = value;
+            assert!(!top_after_shuffle(&decode(movement), &who), "{path}");
+        }
+    }
+
+    /// CR 205.3i: Myriad Landscape's "basic land cards that share a land
+    /// type" is the shared land type group; another shared characteristic
+    /// or a second constraint has no search group.
+    #[test]
+    fn found_cards_share_only_a_land_type() {
+        let myriad: Value = serde_json::from_str(include_str!(
+            "../../../../../tests/fixtures/cards/2549bc57-9ffb-4053-9f10-f2a5f792b845.json"
+        ))
+        .unwrap();
+        let find = &myriad["faces"][0]["result"]["abilities"][2]["effects"][0]["steps"][0]["for"];
+        let decode = |find: Value| serde_json::from_value::<ast::ObjectRef>(find).unwrap();
+        let lowered = found(&decode(find.clone())).unwrap();
+        assert_eq!(lowered.group, Some(kir::SearchGroup::SharedLandType));
+        assert_eq!((lowered.maximum, lowered.up_to), (2, true));
+        let shared = find["groupConstraints"][0].clone();
+        for constraints in [
+            json!([{"constraint": "shared-value", "characteristic": "creature-type"}]),
+            json!([shared.clone(), shared]),
+        ] {
+            let mut changed = find.clone();
+            changed["groupConstraints"] = constraints;
+            let failure = found(&decode(changed)).err().unwrap();
+            assert_eq!(failure.reason, "verb:search:group");
+        }
+    }
+
+    #[test]
+    fn library_shapes_split_only_one_tapped_land_and_the_remainder() {
+        let cultivate: Value = serde_json::from_str(include_str!(
+            "../../../../../tests/fixtures/cards/8b755881-a72d-4e21-a369-d2924eb4585a.json"
+        ))
+        .unwrap();
+        let members =
+            &cultivate["faces"][0]["result"]["abilities"][0]["effects"][0]["steps"][2]["steps"];
+        let decode = |members: Value| serde_json::from_value::<Vec<ast::Effect>>(members).unwrap();
+        assert!(split_basic_lands(&decode(members.clone())));
+
+        for (path, value) in [
+            ("/0/what/count/value", json!(2)),
+            ("/0/what/random", json!(true)),
+            ("/0/tapped", json!(false)),
+            ("/1/what/of", json!({"ref": "them"})),
+            ("/1/to/owner", json!("their")),
+        ] {
+            let mut changed = members.clone();
+            let (parent, key) = path.rsplit_once('/').unwrap();
+            changed.pointer_mut(parent).unwrap()[key] = value;
+            assert!(!split_basic_lands(&decode(changed)), "{path}");
+        }
+    }
+}

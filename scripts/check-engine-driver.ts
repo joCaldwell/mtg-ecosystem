@@ -1,6 +1,8 @@
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
+import { stripVTControlCharacters } from "node:util";
+import { createInterface } from "node:readline";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -12,18 +14,53 @@ export const digest = (bytes: string | Buffer) => createHash("sha256").update(by
 // these files. Native executable build/source introspection remains required.
 export function sourceIdentity(root: string) {
   const git = (...args: string[]) => {
-    const result = spawnSync("git", args, { cwd: root, encoding: "utf8" });
+    const result = spawnSync("git", args, { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
     if (result.status !== 0) throw new Error(`git ${args[0]} failed`);
     return result.stdout;
   };
-  const names = [...new Set(git("ls-files", "-z", "--cached", "--others", "--exclude-standard").split("\0").filter(Boolean))].sort();
-  const inventory = names.map(name => {
+  const gitHead = git("rev-parse", "HEAD").trim();
+  const gitTree = git("rev-parse", "HEAD^{tree}").trim();
+  // Fast worktree tamper fingerprint: HEAD^{tree} commits every clean tracked
+  // file; --no-optional-locks avoids taking .git/index.lock; porcelain -z lists
+  // every staged, unstaged, deleted, renamed or untracked path, and diff
+  // --cached --raw catches index-only changes even when the working tree matches.
+  const rawStatus = git("--no-optional-locks", "status", "--porcelain=v1", "-z", "--untracked-files=all");
+  const stagedDiff = git("--no-optional-locks", "diff", "--cached", "--raw", "-z");
+  const dirty: string[] = [];
+  // Status never reports assume-unchanged (lowercase tag) or skip-worktree (S)
+  // entries, so their contents are always hashed.
+  for (const entry of git("--no-optional-locks", "ls-files", "-v", "-z").split("\0")) {
+    const tag = entry.slice(0, 1);
+    if (entry && (tag === "S" || tag !== tag.toUpperCase())) dirty.push(entry.slice(2));
+  }
+  const entries = rawStatus.split("\0");
+  for (let i = 0; i < entries.length; i++) {
+    const entry = entries[i];
+    if (!entry) continue;
+    const xy = entry.slice(0, 2);
+    const file = entry.slice(3);
+    if (file) dirty.push(file);
+    // Renames/copies emit an extra NUL-terminated original path right after.
+    if (xy.includes("R") || xy.includes("C")) {
+      const original = entries[++i];
+      if (original) dirty.push(original);
+    }
+  }
+  const uniqueDirty = [...new Set(dirty)].sort();
+  const dirtyInventory = uniqueDirty.map(name => {
     const filename = path.join(root, name);
-    if (!fs.existsSync(filename)) return [name, "missing"];
-    const stat = fs.lstatSync(filename);
-    return [name, stat.isSymbolicLink() ? "symlink" : "file", stat.mode & 0o777, digest(stat.isSymbolicLink() ? fs.readlinkSync(filename) : fs.readFileSync(filename))];
+    let stat: fs.Stats;
+    try { stat = fs.lstatSync(filename); } catch { return [name, "missing"]; }
+    if (stat.isSymbolicLink()) return [name, "symlink", stat.mode & 0o777, digest(fs.readlinkSync(filename))];
+    if (stat.isDirectory()) return [name, "dir", stat.mode & 0o777, ""];
+    return [name, "file", stat.mode & 0o777, digest(fs.readFileSync(filename))];
   });
-  return { git_head: git("rev-parse", "HEAD").trim(), git_tree: git("rev-parse", "HEAD^{tree}").trim(), worktree_inventory_sha256: digest(JSON.stringify(inventory)), files: names.length };
+  return {
+    git_head: gitHead,
+    git_tree: gitTree,
+    worktree_inventory_sha256: digest(JSON.stringify({ git_tree: gitTree, status: rawStatus, staged: stagedDiff, dirty: dirtyInventory })),
+    dirty_files: uniqueDirty.length,
+  };
 }
 
 function executableIdentity(command: string, options: { cwd: string; env?: NodeJS.ProcessEnv }) {
@@ -42,14 +79,97 @@ function executableIdentity(command: string, options: { cwd: string; env?: NodeJ
   throw new Error(`Executable not found: ${command}`);
 }
 
+export const ordinaryHarnesses = ["cards", "host", "mtg_compiler", "mtg_contracts", "mtg_core", "mtg_env", "mtg_observe", "mtg_view", "mtg_server", "mtg_sim", "recovery", "rules"] as const;
+// Every test target `cargo test --tests` builds, keyed by package: a target
+// name alone could be satisfied by another package's target of that name.
+export const expectedTestTargets = [
+  ["mtg-compiler", "mtg_compiler"], ["mtg-compiler", "printed_decoder"],
+  ["mtg-contracts", "mtg_contracts"],
+  ["mtg-core", "mtg_core"], ["mtg-core", "recovery"], ["mtg-core", "rules"],
+  ["mtg-env", "mtg_env"],
+  ["mtg-observe", "mtg_observe"],
+  ["mtg-oracle-ast", "field_inventory"],
+  ["mtg-server", "host"], ["mtg-server", "mtg_server"],
+  ["mtg-sim", "mtg-sim"], ["mtg-sim", "mtg_sim"],
+  ["mtg-view", "mtg_view"],
+  ["mtg-witness", "cards"],
+] as const;
+export const expectedTestBinaries = expectedTestTargets.map(([, target]) => target);
+export const authorityExamples = ["engine::api::decision::model::Rules", "engine::player_session::PlayerSession"] as const;
+
+const cancelSignals = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
+const cancelHandlers = new Set<(signal: NodeJS.Signals) => void>();
+const signalDispatchers = new Map<NodeJS.Signals, () => void>();
+
+export function onCancelSignal(handler: (signal: NodeJS.Signals) => void): () => void {
+  if (cancelHandlers.size === 0) {
+    for (const signal of cancelSignals) {
+      const dispatch = () => {
+        for (const active of [...cancelHandlers]) active(signal);
+      };
+      signalDispatchers.set(signal, dispatch);
+      process.on(signal, dispatch);
+    }
+  }
+  cancelHandlers.add(handler);
+  return () => {
+    cancelHandlers.delete(handler);
+    if (cancelHandlers.size === 0) {
+      for (const [signal, dispatch] of signalDispatchers) process.off(signal, dispatch);
+      signalDispatchers.clear();
+    }
+  };
+}
+
+class CargoTestSelection {
+  readonly passed = new Map<string, number>();
+  readonly examples = new Set<string>();
+  current = "";
+
+  line(raw: string) {
+    const line = stripVTControlCharacters(raw).trimStart();
+    const ordinary = /^Running (?:unittests |tests\/).* \((?:.*\/)?([\w-]+)-[a-f0-9]+\)$/.exec(line);
+    const harness = ordinary ?? /^Doc-tests (\w+)$/.exec(line);
+    if (harness) {
+      this.current = harness[1];
+      this.passed.set(this.current, 0);
+      return;
+    }
+    const summary = /^test result: ok\. (\d+) passed;/.exec(line);
+    if (summary && this.current) {
+      // A subprocess of a server test also prints a summary. The enclosing
+      // libtest summary is the last one before Cargo starts the next harness.
+      this.passed.set(this.current, Number(summary[1]));
+    }
+    if (this.current === "mtg_core") {
+      const example = /^test .* - (\S+) \(line \d+\) - compile fail \.\.\. ok$/.exec(line);
+      if (example) this.examples.add(example[1]);
+    }
+  }
+
+  missing(label: string): string[] {
+    if (label === "doc-tests") {
+      const missing: string[] = authorityExamples.filter(name => !this.examples.has(name));
+      if ((this.passed.get("mtg_core") ?? 0) < authorityExamples.length) missing.push("two passing core doctests");
+      return missing;
+    }
+    return [...new Set([...ordinaryHarnesses, ...this.passed.keys()])]
+      .filter(name => !this.passed.get(name));
+  }
+}
+
 // Dedicated groups allow interruption to reach Cargo, test binaries and their
 // descendants. No detached execution survives a normally handled cancellation.
-async function child(command: string, args: string[], options: { cwd: string; env?: NodeJS.ProcessEnv; lockFd?: number }) {
+async function child(command: string, args: string[], options: { cwd: string; env?: NodeJS.ProcessEnv; lockFd?: number; selection?: CargoTestSelection }) {
   const processChild = spawn(command, args, {
     cwd: options.cwd, env: options.env ?? process.env, detached: true,
-    stdio: options.lockFd === undefined ? "inherit" : ["inherit", "inherit", "inherit", options.lockFd],
+    stdio: ["inherit", options.selection ? "pipe" : "inherit", "inherit", ...(options.lockFd === undefined ? [] : [options.lockFd])],
   });
-  const handlers = new Map<NodeJS.Signals, () => void>();
+  const selection = options.selection;
+  if (processChild.stdout && selection) {
+    processChild.stdout.pipe(process.stdout, { end: false });
+    createInterface({ input: processChild.stdout }).on("line", line => selection.line(line));
+  }
   let cancelledSignal: NodeJS.Signals | undefined;
   let escalation: NodeJS.Timeout | undefined;
   const killGroup = (signal: NodeJS.Signals) => {
@@ -57,15 +177,12 @@ async function child(command: string, args: string[], options: { cwd: string; en
       try { process.kill(-processChild.pid, signal); } catch (error: any) { if (error.code !== "ESRCH") throw error; }
     }
   };
-  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
-    const handler = () => {
-      cancelledSignal = signal;
-      killGroup(signal);
-      // Bound cancellation even when a command ignores graceful termination.
-      escalation ??= setTimeout(() => killGroup("SIGKILL"), 5000);
-    };
-    handlers.set(signal, handler); process.on(signal, handler);
-  }
+  const detachCancel = onCancelSignal(signal => {
+    cancelledSignal = signal;
+    killGroup(signal);
+    // Bound cancellation even when a command ignores graceful termination.
+    escalation ??= setTimeout(() => killGroup("SIGKILL"), 5000);
+  });
   try {
     return await new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve, reject) => {
       processChild.once("error", reject);
@@ -74,7 +191,7 @@ async function child(command: string, args: string[], options: { cwd: string; en
   } finally {
     clearTimeout(escalation);
     if (cancelledSignal) killGroup("SIGKILL");
-    for (const [signal, handler] of handlers) process.off(signal, handler);
+    detachCancel();
   }
 }
 
@@ -82,36 +199,77 @@ export interface MeasurementOptions {
   cwd: string;
   env?: NodeJS.ProcessEnv;
   record: (value: any) => void;
+  /** The held target-lock descriptor; passed as fd 3 only to `lock` phases. */
+  lockFd?: number;
+  /** Recorded as `driver_command_concurrency`; 1 means the driver ran nothing alongside. */
+  concurrency?: number | string;
 }
 
 export interface CheckPhase {
   label: string;
   command: string;
   args: string[];
-  preflight?: boolean;
+  /** Receives the held lock as fd 3 (MTG_ENGINE_LOCK_FD=3), so it may mutate the target. */
+  lock?: boolean;
+  /** Variables added to the caller's environment for this phase only. */
+  env?: Record<string, string>;
 }
 
 // These verify the verifier against tiny fixtures/fake workers. Routine engine
 // behavior checks retain the live guards below without rerunning these suites.
 const harnessSelfTests: CheckPhase[] = [
-  { label: "tooling-tests", command: "node", args: ["--test", "scripts/check-engine-driver.test.ts", "scripts/capture-json-output.test.ts", "scripts/retain-policy-sources.test.ts", "scripts/retain-server-evidence.test.ts", "scripts/retention-workspace.test.ts", "scripts/run-selected-tests.test.ts", "scripts/engine-environment.test.ts"] },
+  { label: "tooling-tests", command: "node", args: ["--test", "scripts/check-engine-driver.test.ts", "scripts/engine-environment.test.ts"] },
   { label: "storage-safety", command: "python3", args: ["-B", "scripts/test-engine-storage.py"] },
-  { label: "retention-safety", command: "python3", args: ["-B", "scripts/test-retention-workspace.py"] },
+  { label: "frozen-input-store", command: "python3", args: ["-B", "scripts/test-inputs.py"] },
   { label: "worktree-safety", command: "python3", args: ["-B", "scripts/test-engine-worktrees.py"] },
   { label: "structure-tests", command: "python3", args: ["-B", "scripts/test-engine-structure.py"] },
   { label: "cache-tests", command: "python3", args: ["-B", "scripts/test-engine-cache.py"] },
+  { label: "check-cached-tests", command: "python3", args: ["-B", "scripts/test-check-cached.py"] },
+  { label: "deck-harness-tests", command: "python3", args: ["-B", "scripts/test-engine-decks.py"] },
+  { label: "rework-sweep-tests", command: "python3", args: ["-B", "scripts/test-rework-sweep.py"] },
+  { label: "archive-cut-tests", command: "python3", args: ["-B", "scripts/test-archive-cut.py"] },
+  { label: "stage-deck-tests", command: "python3", args: ["-B", "scripts/test-stage-deck.py"] },
+  { label: "blocker-probe-tests", command: "python3", args: ["-B", "scripts/test-blocker-probe.py"] },
   { label: "documentation-tests", command: "python3", args: ["-B", "scripts/test-check-docs.py"] },
 ];
 const liveGuards: CheckPhase[] = [
   { label: "structure-guard", command: "python3", args: ["-B", "scripts/engine-structure-check.py"] },
   { label: "documentation-guard", command: "python3", args: ["-B", "scripts/check-docs.py"] },
+  // The compiler's typed archive AST is generated from the parser's TypeScript;
+  // check-cached.py reruns `node scripts/generate-rust-ast.ts --check` only when its inputs change.
+  { label: "generated-ast-guard", command: "python3", args: ["-B", "scripts/check-cached.py", "generated-ast"] },
+  { label: "generated-step-visitor-guard", command: "node", args: ["scripts/generate-rust-step-visitor.ts", "--check"] },
+  { label: "generated-field-inventory-guard", command: "node", args: ["scripts/generate-rust-field-inventory.ts", "--check"] },
 ];
-export const cachePreflight: CheckPhase = { label: "cache-preflight", command: "python3", args: ["-B", "scripts/engine-cache.py", "check"] };
+// Runs under the target lock this driver holds, so it may evict an over-budget target.
+export const cachePreflight: CheckPhase = { label: "cache-preflight", command: "python3", args: ["-B", "scripts/engine-cache.py", "check"], lock: true };
+// check-engine.ts runs this after the phases, pass or fail, under the same lock:
+// it drops superseded incremental sessions and units, publishes external units
+// to the shared seed and starts the idle reaper (docs/game-engine-development.md#storage-and-cleanup).
+export const cachePrune: CheckPhase = { label: "cache-prune", command: "python3", args: ["-B", "scripts/engine-cache.py", "prune"], lock: true };
 
-export function nativeEnvironment(root: string): NodeJS.ProcessEnv {
-  const selected = spawnSync("python3", ["-B", "scripts/engine-cache.py", "path"], { cwd: root, encoding: "utf8" });
+// Each worktree selects its own target (explicit CARGO_TARGET_DIR wins). Cargo
+// profiles own incrementality: dev/test/quick are incremental and release is
+// not, so CARGO_INCREMENTAL stays unset unless the caller chose a value: it
+// changes Cargo's unit hashes, so only matching settings let the gate reuse what
+// check:engine built.
+// Test threads keep libtest's default 2 MiB stack, the size production threads
+// get, so an inherited RUST_MIN_STACK never hides a deeper test.
+// https://doc.rust-lang.org/std/thread/index.html#stack-size
+export function nativeEnvironment(root: string, base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const selected = spawnSync("python3", ["-B", "scripts/engine-cache.py", "path"], { cwd: root, env: base, encoding: "utf8" });
   if (selected.status !== 0) throw new Error("Cannot select Cargo target; run engine:doctor.");
-  return { ...process.env, CARGO_TARGET_DIR: selected.stdout.trim(), CARGO_INCREMENTAL: process.env.CARGO_INCREMENTAL ?? "0" };
+  const env = { ...base, CARGO_TARGET_DIR: selected.stdout.trim() };
+  delete env.RUST_MIN_STACK;
+  return env;
+}
+
+// The advisory lock of the selected target. Worktrees with distinct targets never
+// wait on each other; commands sharing one target serialize.
+export function nativeLock(root: string, env: NodeJS.ProcessEnv) {
+  const selected = spawnSync("python3", ["-B", "scripts/engine-cache.py", "lock"], { cwd: root, env, encoding: "utf8" });
+  if (selected.status !== 0 || !path.isAbsolute(selected.stdout.trim())) throw new Error("Cannot select the Cargo target lock; run engine:doctor.");
+  return selected.stdout.trim();
 }
 
 export function pinnedRust(root: string) {
@@ -122,67 +280,63 @@ export function pinnedRust(root: string) {
   return version.stdout.trim();
 }
 
-export function smokePhases(args: string[]): CheckPhase[] {
-  const [mode, ...rest] = args;
-  const valid = mode === "smoke" ? rest.length === 0 || (rest.length === 2 && rest[0] === "--artifact" && !!rest[1])
-    : mode === "smoke-replay" && rest.length === 1 && !!rest[0];
-  if (!valid) throw new Error("Usage: engine:smoke [-- --artifact NEW.json] or engine:smoke:replay -- FILE");
-  return [cachePreflight, { label: mode!, command: "cargo", args: ["run", "--quiet", "--locked", "-p", "mtg-sim", "--", mode!, ...rest] }];
-}
-const archive: CheckPhase = { label: "archive-parser", command: "node", args: ["scripts/run-selected-tests.ts", "--name", "^retained archive hashes agree with JavaScript and source parser$", "packages/game-engine/tests/contracts.test.ts"], preflight: true };
-const format: CheckPhase = { label: "format", command: "cargo", args: ["fmt", "--all", "--", "--check"] };
-const omittedSelfTests = "Verifier harness self-tests (run --tooling or --full).";
+// One feature shape for every debug Cargo command, so check, Clippy and tests
+// share one compiled engine. A separate metadata-only check of the host without
+// `testkit` keeps dead-code warnings visible to the production feature set.
+const SHAPE = ["--locked", "--workspace", "--features", "mtg-core/testkit"];
+// `cargo fmt --all -- --check`, rerun only when a Rust source, manifest or rustfmt changes.
+const format: CheckPhase = { label: "format", command: "python3", args: ["-B", "scripts/check-cached.py", "format"] };
+const productionCheck: CheckPhase = { label: "production-check", command: "cargo", args: ["check", "--locked", "-p", "mtg-server", "-p", "mtg-sim"] };
+const archiveAgreement: CheckPhase = { label: "archive-parser", command: "node", args: ["--test", "packages/oracle-parser/test/engine-archive-agreement.test.ts"] };
+// The parser's tests run under Node type stripping, which never type-checks, so
+// `tsc -p packages/oracle-parser` runs here, through check-cached.py so that
+// MTG_ENGINE_GATE_NO_CACHE=1 bypasses tsc's incremental build info.
+const parserTypecheck: CheckPhase = { label: "parser-typecheck", command: "python3", args: ["-B", "scripts/check-cached.py", "parser-typecheck"] };
 
-// Development coverage is deliberately smaller than historical acceptance.
-// No default phase launches the simulator, release build, demo or profile matrix.
+export const testThreads = `--test-threads=${Math.min(os.availableParallelism(), 16)}`;
+
 export const engineCheckPlans = {
-  quick: {
+  check: {
     needsCargo: true,
     phases: [cachePreflight, ...liveGuards, format,
-      { label: "rust-lib-check", command: "cargo", args: ["check", "--workspace", "--lib", "--locked"] }],
-    coverage: "Live structure/documentation guards and cache preflight, Rust formatting, workspace library compilation check.",
-    omitted: `${omittedSelfTests} Archived-source parser agreement; compilation of binaries (including mtg-sim and mtg-server), tests and other non-library targets; all tests and Clippy; executable schema/catalog checks; runtime demo; SDK; release/profile/replay/retention gates.`,
+      { label: "rust-check", command: "cargo", args: ["check", ...SHAPE, "--all-targets"] },
+      productionCheck],
+    coverage: "Live structure/documentation/generated-AST guards and cache admission, Rust formatting, all-target workspace compilation (testkit shape), production host/simulator compilation.",
+    omitted: "Clippy; all tests; parser typecheck and archive agreement; verifier harness self-tests (run check:engine:gate).",
   },
-  source: {
-    needsCargo: false,
-    phases: [...liveGuards, archive],
-    coverage: "Live structure/documentation guards and archived-source parser agreement; no Cargo or lock.",
-    omitted: `${omittedSelfTests} Rust formatting, compilation and tests; executable schema/catalog checks; runtime demo; SDK; release/profile/replay/retention gates.`,
+  gate: {
+    needsCargo: true,
+    phases: [cachePreflight, ...liveGuards, parserTypecheck, archiveAgreement, format,
+      { label: "clippy", command: "cargo", args: ["clippy", ...SHAPE, "--all-targets", "--", "-D", "warnings"] },
+      productionCheck,
+      { label: "workspace-tests", command: "cargo", args: ["test", ...SHAPE, "--tests", "--", testThreads] },
+      { label: "doc-tests", command: "cargo", args: ["test", ...SHAPE, "--doc", "--", testThreads] },
+      ...harnessSelfTests],
+    coverage: "Everything in check:engine plus the parser typecheck and archive agreement, Clippy with warnings denied, every workspace unit, doc and integration test, and all verifier harness self-tests.",
+    omitted: "Opt-in host witnesses that need external services; whole-archive coverage; release builds; deck benches (engine:decks).",
+  },
+  // On demand only (Josh, 2026-12-02: no nightly run): the
+  // `#[ignore = "slow tier"]` simulator games, and every workspace test with
+  // the full recovery matrix. Other crates' ignored tests need external inputs.
+  slow: {
+    needsCargo: true,
+    phases: [cachePreflight, ...liveGuards,
+      { label: "slow-sim-tests", command: "cargo", args: ["test", "--locked", "-p", "mtg-sim", "--features", "testkit,mtg-core/testkit", "--lib", "--bins", "--", "--ignored", testThreads] },
+      { label: "full-recovery-tests", command: "cargo", args: ["test", ...SHAPE, "--tests", "--", testThreads], env: { MTG_RECOVERY: "full" } }],
+    coverage: "Live guards and cache admission, the slow-tier full-game simulator witnesses (the Krenko capacity mirror, paired arms, staged pod replay, live seat facts, Foundations stream delivery, search schedule equivalence), then every workspace unit and integration test with MTG_RECOVERY=full (every trace mode at both quanta at every recovery checkpoint).",
+    omitted: "Clippy, doc tests, parser checks and harness self-tests (run check:engine:gate); other crates' ignored qualification tests that need external inputs.",
   },
   tooling: {
     needsCargo: false,
     phases: [...harnessSelfTests, ...liveGuards],
-    coverage: "Complete verifier harness self-tests and live structure/documentation guards; no native setup, cache admission, Cargo or lock.",
-    omitted: "Archived-source parser agreement; Rust formatting, compilation, lints and tests; executable schema/catalog checks; runtime demo; SDK; release/profile/replay/retention gates.",
-  },
-  fast: {
-    needsCargo: true,
-    phases: [cachePreflight, ...liveGuards, archive, format,
-      { label: "rust-check", command: "cargo", args: ["check", "--workspace", "--all-targets", "--locked"] },
-      { label: "compiler-tests", command: "cargo", args: ["test", "--locked", "-p", "mtg-contracts", "-p", "mtg-compiler", "--lib"] }],
-    coverage: "Live structure/documentation guards and cache preflight, archived-source parser agreement, Rust formatting, all-target compilation, contracts/compiler unit tests.",
-    omitted: `${omittedSelfTests} Core/simulator/server runtime tests; Clippy; executable schema/catalog checks; runtime demo; SDK; release/profile/replay/retention gates.`,
-  },
-  contracts: {
-    needsCargo: true,
-    phases: [cachePreflight, ...liveGuards, { label: "contract-preflight", command: "node", args: ["--test", "packages/game-engine/tests/contracts.test.ts"], preflight: true }],
-    coverage: "Live structure/documentation guards and cache preflight, all source/schema/catalog Node contracts, including strict semantic/header negatives; may build release mtg-sim.",
-    omitted: `${omittedSelfTests} Rust formatting/lints/unit tests; runtime-backed Node contracts/demo; SDK; release test/profile/replay/retention gates.`,
-  },
-  full: {
-    needsCargo: true,
-    phases: [cachePreflight, format, ...harnessSelfTests, ...liveGuards,
-      { label: "clippy", command: "cargo", args: ["clippy", "--workspace", "--all-targets", "--locked", "--", "-D", "warnings"] },
-      { label: "rust-tests", command: "cargo", args: ["test", "--workspace", "--locked"] },
-      { label: "node-tests", command: "node", args: ["--test", "packages/game-engine/tests/contracts.test.ts"] }],
-    coverage: "Live guards/cache preflight, complete verifier harness self-tests, formatting, Clippy, workspace Rust tests and all Node contracts including demo. Cheap contracts run once.",
-    omitted: "Ignored Rust diagnostics; SDK; separate release test/profile matrix/explicit CLI replay/retention gates. This is not universal acceptance.",
+    coverage: "Verifier harness self-tests and live structure/documentation guards; no Cargo, cache admission or lock.",
+    omitted: "Rust formatting, compilation, Clippy and tests; parser typecheck and archive agreement.",
   },
 } satisfies Record<string, { needsCargo: boolean; phases: CheckPhase[]; coverage: string; omitted: string }>;
 export type CheckMode = keyof typeof engineCheckPlans;
 
 export function parseCheckArguments(args: string[]) {
-  let mode: CheckMode = "quick";
+  let mode: CheckMode = "check";
   let selected = false;
   let planOnly = false;
   let help = false;
@@ -201,9 +355,14 @@ export function parseCheckArguments(args: string[]) {
 export async function runCheckPhases(phases: readonly CheckPhase[], options: MeasurementOptions, execute = measuredCommand) {
   const completed: string[] = [];
   for (const phase of phases) {
+    // Only a lock phase inherits the held descriptor; engine-cache.py verifies it.
+    const held = phase.lock && options.lockFd !== undefined;
+    const base = options.env ?? process.env;
+    const env = phase.env ? { ...base, ...phase.env } : base;
     const result = await execute(phase.label, phase.command, [...phase.args], {
       ...options,
-      env: { ...(options.env ?? process.env), MTG_ENGINE_CONTRACT_PREFLIGHT: phase.preflight ? "1" : "0" },
+      lockFd: held ? options.lockFd : undefined,
+      env: held ? { ...env, MTG_ENGINE_LOCK_FD: "3" } : env,
     });
     if (result.code !== 0) return { code: result.code ?? 1, completed, failed: phase.label };
     completed.push(phase.label);
@@ -222,17 +381,24 @@ export async function measuredCommand(label: string, command: string, args: stri
   let result: Awaited<ReturnType<typeof child>> | undefined;
   let failure: unknown;
   try {
-    result = await child(python.path, [wrapper, output, identity.path, ...args], options);
+    const selection = ["workspace-tests", "doc-tests"].includes(label) ? new CargoTestSelection() : undefined;
+    const wrapperArgs = selection ? [wrapper, output, "--cargo-test-output"] : [wrapper, output];
+    result = await child(python.path, [...wrapperArgs, identity.path, ...args], { ...options, selection });
+    const missing = selection?.missing(label) ?? [];
+    if (result.code === 0 && missing.length) {
+      console.error(`${label}: missing passing tests for ${missing.join(", ")}`);
+      result.code = 1;
+    }
     return result;
   } catch (error) { failure = error; throw error; }
   finally {
     try {
-      options.record({ kind: "command", label, command: identity.path, args, executable: identity, measurement_drivers: drivers, python, cwd: options.cwd, started_at: new Date(Date.now() - (performance.now() - started)).toISOString(), dispatch_wall_seconds: (performance.now() - started) / 1000, host, driver_command_concurrency: 1, internal_concurrency: "command_default", other_host_concurrency: "not_measured", ...result, error: failure instanceof Error ? failure.message : undefined, usage: fs.existsSync(output) ? JSON.parse(fs.readFileSync(output, "utf8")) : null });
+      options.record({ kind: "command", label, command: identity.path, args, executable: identity, measurement_drivers: drivers, python, cwd: options.cwd, started_at: new Date(Date.now() - (performance.now() - started)).toISOString(), dispatch_wall_seconds: (performance.now() - started) / 1000, host, driver_command_concurrency: options.concurrency ?? 1, internal_concurrency: "command_default", other_host_concurrency: "not_measured", ...result, error: failure instanceof Error ? failure.message : undefined, usage: fs.existsSync(output) ? JSON.parse(fs.readFileSync(output, "utf8")) : null });
     } finally { fs.rmSync(directory, { recursive: true, force: true }); }
   }
 }
 
-export async function withAdvisoryLock<T>(filename: string, options: MeasurementOptions, work: () => Promise<T>): Promise<T> {
+export async function withAdvisoryLock<T>(filename: string, options: MeasurementOptions, work: (descriptor: number) => Promise<T>): Promise<T> {
   fs.mkdirSync(path.dirname(filename), { recursive: true });
   const descriptor = fs.openSync(filename, "a");
   const started = performance.now();
@@ -242,6 +408,6 @@ export async function withAdvisoryLock<T>(filename: string, options: Measurement
     const result = await child("flock", ["--exclusive", "3"], { cwd: options.cwd, lockFd: descriptor });
     options.record({ kind: "lock", path: filename, wait_wall_seconds: (performance.now() - started) / 1000, ...result });
     if (result.code !== 0) throw new Error(`Lock acquisition interrupted: ${result.signal ?? result.code}`);
-    return await work();
+    return await work(descriptor);
   } finally { fs.closeSync(descriptor); }
 }

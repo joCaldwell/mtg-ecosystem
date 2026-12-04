@@ -6,7 +6,6 @@ import { parseClassCard } from '../src/parser/level-cards.ts';
 import { parseTrigger } from '../src/parser/triggers.ts';
 import { Cursor } from '../src/parser/cursor.ts';
 import { lex } from '../src/lexer.ts';
-import { analyzeCardBindings } from '../src/semantic/bindings.ts';
 
 // Source: pinned Scryfall Oracle text for Stormchaser's Talent and Ranger
 // Class. CR716.2/3 defines Class bars' paired activation + static grant and
@@ -105,13 +104,5 @@ describe('Class bars preserve upgrades and cumulative ability grants', () => {
       '{U}: Level 2\nFlying\n{U}: Level 3. Activate only as an instant.\nFlying',
     ]) assert.equal(parseOracleText(text).ok, false, text);
     assert.equal(parseClassCard(['Creatures you control have "{U}: Level 2."'], () => [], text => lex(text)), null);
-  });
-  it('does not certify Class activation history, designation changes or nested targets as bound', () => {
-    const result = parse('When this Class becomes level 2, draw a card.\n{U}: Level 2\n{T}: Tap target creature.\n{U}: Level 3\nWhenever you attack, untap target creature.', true);
-    const analysis = analyzeCardBindings({ identity: 'class-fixture', source: { name: 'Class fixture', layout: 'class', type_line: 'Enchantment — Class' }, faces: [{ sourceFaceIndex: 0, result }] });
-    assert.equal(analysis.fullyBound, false);
-    assert.ok(analysis.diagnostics.some(diagnostic => diagnostic.message.startsWith('A Class-level trigger')));
-    assert.equal(analysis.diagnostics.filter(diagnostic => diagnostic.message.startsWith('A Class level bar') && /\/abilities\/[12]$/.test(diagnostic.path)).length, 2);
-    assert.ok(analysis.references.filter(reference => 'ref' in reference.expression && reference.expression.ref === 'target').every(reference => reference.binding === 'unresolved'));
   });
 });

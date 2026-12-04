@@ -1,0 +1,968 @@
+//! CR 608.2c/h, 701.9c, 701.17c: a printed "discarded/milled/exiled/
+//! returned this way" selects the actual card result of a unique earlier
+//! local action.
+//! "Drawn this way" reads only the number drawn (CR 121.2, 400.2).
+//! "Put into [a player's] graveyard this way" can read the public results of
+//! a single mill addressed to that player, constrained to that destination.
+//! Competing producers, different players, other destinations and
+//! characteristic tests on draws reject.
+//! CR 400.7j, 608.2c: a pronoun immediately following a public move names
+//! the actual new incarnation when the block account resolved it to that
+//! move's result; one following token creation names every token that
+//! step created. An explicit "exiled this way" names
+//! the unique earlier exile in its sequence. A singular mention needs a
+//! single-object producer.
+//! CR 608.2c: a quantity mention reads the event or the actual of the
+//! producing instruction named by the block account.
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+use super::*;
+
+/// An unqualified mention of a card, with no characteristic or relation.
+pub(super) fn bare_card_filter(filter: &ast::ObjectFilter) -> bool {
+    filter.cls == Some(ast::ObjectFilterCls::Card)
+        && crate::operands::present_fields(filter) == ["cls"]
+}
+
+/// An unqualified mention of a permanent or of a creature.
+fn bare_permanent_filter(filter: &ast::ObjectFilter) -> bool {
+    match crate::operands::present_fields(filter).as_slice() {
+        ["cls"] => filter.cls == Some(ast::ObjectFilterCls::Permanent),
+        ["types"] => matches!(filter.types.as_deref(), Some([kind]) if kind == "creature"),
+        _ => false,
+    }
+}
+
+/// A direct result mention, classified by printed number and noun.
+pub(crate) fn movement_mention(object: &ast::ObjectRef, zone: kir::ResultZone) -> Option<bool> {
+    use ast::ObjectRefCopyResultNumber::Plural;
+    use ast::ObjectRelationEventResultEvent::Exile;
+    use ast::ObjectRelationEventResultScope::{Contextual, ThisWay};
+
+    match object {
+        ast::ObjectRef::It(_) => Some(false),
+        ast::ObjectRef::Them(_) => Some(true),
+        ast::ObjectRef::That(mention)
+            if zone == kir::ResultZone::Exile && bare_card_filter(&mention.filter) =>
+        {
+            Some(mention.plural.is_some())
+        }
+        // CR 110.1: the new permanent ("that permanent", "those creatures").
+        ast::ObjectRef::That(mention)
+            if zone == kir::ResultZone::Battlefield && bare_permanent_filter(&mention.filter) =>
+        {
+            Some(mention.plural.is_some())
+        }
+        ast::ObjectRef::Related(mention)
+            if zone == kir::ResultZone::Exile
+                && matches!(&*mention.relation, ast::ObjectRelation::EventResult(event)
+                    if event.event == Exile && matches!(event.scope, Contextual | ThisWay)
+                        && event.who.is_none() && event.period.is_none())
+                && bare_card_filter(&mention.filter) =>
+        {
+            Some(mention.number == Plural)
+        }
+        _ => None,
+    }
+}
+
+/// CR 608.2c: the objects an earlier instruction of the block acted on or
+/// made, when the block account resolved `object` to them. The producing
+/// instruction must be the one lowered just before; any other referent is
+/// the account's answer for the operand's own lowering (`None`).
+///
+/// - A public move's result is its new incarnations (CR 400.7j): a set of
+///   live successors in the move's destination.
+/// - Created tokens are the step's recorded objects, however many a
+///   replacement made (CR 111.1, 614.1).
+///
+/// A singular mention needs a single-object producer.
+pub(super) fn step_result(
+    cx: &mut StepCx<'_>,
+    object: &ast::ObjectRef,
+) -> Result<Option<(SetExpr, Option<u32>)>, Failure> {
+    let instructions = &cx.program.instructions;
+    let start = cx.floor.instructions;
+    let Some((index, previous)) = instructions.iter().enumerate().next_back() else {
+        return Ok(None);
+    };
+    if index < start || previous.source_block() != cx.source_block {
+        return Ok(None);
+    }
+    let index = if matches!(object, ast::ObjectRef::Related(_)) {
+        if movement_mention(object, kir::ResultZone::Exile).is_none() {
+            return Ok(None);
+        }
+        let base = instructions[start..]
+            .iter()
+            .rposition(|instruction| instruction.source_block() != cx.source_block)
+            .map_or(start, |index| start + index + 1);
+        base + producer(
+            instructions[base..]
+                .iter()
+                .map(|Instruction::Kernel { node, .. }| node),
+            ResultFamily::Exile,
+        )?
+    } else {
+        index
+    };
+    let Some(produced) = instructions[index].verb().and_then(Produced::of) else {
+        return Ok(None);
+    };
+    let plural = match produced.read {
+        Read::Live(zone) => movement_mention(object, zone),
+        Read::Recorded => recorded_mention(object),
+    };
+    let Some(plural) = plural else {
+        return Ok(None);
+    };
+    // CR 608.2c: a pronoun names the step's objects only when the block
+    // account resolved it to them; any other referent is the account's
+    // answer for the operand's own lowering.
+    if !matches!(object, ast::ObjectRef::Related(_))
+        && !names_result(object, index, produced.selected)
+    {
+        return Ok(None);
+    }
+    if produced.single == plural {
+        return Err(operand("result", "movement_cardinality"));
+    }
+    if cx.result_from.is_some_and(|prior| prior != index) {
+        return Err(operand("result", "multiple_projections"));
+    }
+    cx.result_from = Some(index);
+    let set = match produced.read {
+        Read::Live(zone) => SetExpr::LiveResult {
+            step: 0,
+            zone,
+            filter: kir::Pred::default(),
+        },
+        Read::Recorded => SetExpr::Pool {
+            pool: Ref::StepResult {
+                step: 0,
+                role: kir::StepRole::Objects,
+            },
+        },
+    };
+    Ok(Some((set, produced.slot)))
+}
+
+/// CR 611.2c, 608.2c: a grant's "they" ("They gain haste until end of
+/// turn") names the objects of the step the block account resolved it to:
+/// the set a continuous effect captured, or the objects a step recorded.
+/// That step is the instruction lowered just before, in the same block, or
+/// a member of the sequence lowered just before that earlier readers of it
+/// were joined into ("Untap them. They gain haste"). `None` when the
+/// account resolved it to anything else.
+pub(super) fn recipient_result(
+    cx: &mut StepCx<'_>,
+    what: &ast::EffectGainAbilitiesWhat,
+) -> Result<Option<SetExpr>, Failure> {
+    use crate::resolution::vocabulary::{RefEntry, ResolvedRef, StepResultRole};
+
+    let Some(resolved) = crate::references::recipient(what) else {
+        return Ok(None);
+    };
+    let RefEntry::Ref(entry) = &resolved.entry else {
+        return Ok(None);
+    };
+    let ResolvedRef::StepResult(result) = &*entry.r#ref else {
+        return Ok(None);
+    };
+    let instructions = &cx.program.instructions;
+    let Some((index, last)) = instructions.iter().enumerate().next_back() else {
+        return Ok(None);
+    };
+    if index < cx.floor.instructions || last.source_block() != cx.source_block {
+        return Ok(None);
+    }
+    let (verb, member) =
+        if let Some((joined, member)) = crate::references::member_enclosing(&result.step) {
+            let Instruction::Kernel {
+                node: kir::Node::Seq(nodes),
+                ..
+            } = last
+            else {
+                return Ok(None);
+            };
+            if joined != index {
+                return Ok(None);
+            }
+            let Some(verb) = nodes.get(member).and_then(kir::Node::verb) else {
+                return Ok(None);
+            };
+            (verb, member)
+        } else {
+            let own = match result.role {
+                StepResultRole::Objects => crate::references::instruction_of(&result.step),
+                StepResultRole::Selection => crate::references::instruction_enclosing(&result.step),
+                _ => None,
+            };
+            if own != Some(index) {
+                return Ok(None);
+            }
+            let Some(verb) = last.verb() else {
+                return Ok(None);
+            };
+            (verb, 0)
+        };
+    let Some(produced) = Produced::of(verb) else {
+        return Ok(None);
+    };
+    let role_matches = match result.role {
+        StepResultRole::Objects => true,
+        StepResultRole::Selection => produced.selected,
+        _ => false,
+    };
+    if !role_matches || !matches!(produced.read, Read::Recorded) {
+        return Ok(None);
+    }
+    if produced.single {
+        return Err(operand("result", "movement_cardinality"));
+    }
+    if cx.result_from.is_some_and(|prior| prior != index) {
+        return Err(operand("result", "multiple_projections"));
+    }
+    cx.result_from = Some(index);
+    Ok(Some(SetExpr::Pool {
+        pool: Ref::StepResult {
+            step: u32::try_from(member).map_err(|_| operand("result", "member_index"))?,
+            role: kir::StepRole::Objects,
+        },
+    }))
+}
+
+/// CR 608.2c, 611.2c: "them" after the continuous instruction lowered just
+/// before names the set its effect captured; `None` for any other producer.
+pub(super) fn continuous_result(
+    cx: &mut StepCx<'_>,
+    object: &ast::ObjectRef,
+) -> Result<Option<SetExpr>, Failure> {
+    if !matches!(
+        cx.program.instructions.last().and_then(Instruction::verb),
+        Some(Verb::Continuous { .. })
+    ) {
+        return Ok(None);
+    }
+    Ok(step_result(cx, object)?.map(|(set, _)| set))
+}
+
+/// CR 608.2h, 701.21a: a measured "that creature" or "it" after one
+/// player's sacrifice of one permanent, as the block account resolved it,
+/// reads that object: its current information while it is still where it was
+/// expected, else its last-known information. The sacrifice must be the
+/// instruction lowered just before, in the same block; any other referent
+/// is the operand's own lowering (`None`). Only a read reaches here: an
+/// action on the sacrificed object keeps the moved-object guard.
+pub(super) fn departed_result(
+    cx: &mut StepCx<'_>,
+    object: &ast::ObjectRef,
+) -> Result<Option<Ref>, Failure> {
+    use crate::resolution::vocabulary::{RefEntry, ResolvedRef, StepResultRole};
+
+    if recorded_mention(object) != Some(false) {
+        return Ok(None);
+    }
+    let instructions = &cx.program.instructions;
+    let Some((index, previous)) = instructions.iter().enumerate().next_back() else {
+        return Ok(None);
+    };
+    if index < cx.floor.instructions || previous.source_block() != cx.source_block {
+        return Ok(None);
+    }
+    let names = crate::references::object(object).is_some_and(|resolved| match &resolved.entry {
+        RefEntry::Ref(entry) => matches!(&*entry.r#ref, ResolvedRef::StepResult(result)
+            if matches!(result.role, StepResultRole::Objects | StepResultRole::Selection)
+                && crate::references::instruction_enclosing(&result.step) == Some(index)),
+        _ => false,
+    });
+    if !names {
+        return Ok(None);
+    }
+    let Some(Verb::Sacrifice { player, count, .. }) = previous.verb() else {
+        return Ok(None);
+    };
+    if player.is_group() || count.as_ref().and_then(Amount::as_fixed) != Some(&Quantity::from(1)) {
+        return Err(operand("result", "movement_cardinality"));
+    }
+    if cx.result_from.is_some_and(|prior| prior != index) {
+        return Err(operand("result", "multiple_projections"));
+    }
+    cx.result_from = Some(index);
+    Ok(Some(Ref::StepResult {
+        step: 0,
+        role: kir::StepRole::Objects,
+    }))
+}
+
+/// How a consumer reads a producing step's objects.
+#[derive(Clone, Copy)]
+enum Read {
+    /// The live successors in the move's public destination.
+    Live(kir::ResultZone),
+    /// The objects the step records, which stay the same objects.
+    Recorded,
+}
+
+/// A producing step: how its objects are read, whether exactly one object
+/// results, the announced slot it acted on, and whether its objects are
+/// the set it selected.
+struct Produced {
+    read: Read,
+    single: bool,
+    slot: Option<u32>,
+    selected: bool,
+}
+
+impl Produced {
+    fn of(verb: &Verb) -> Option<Self> {
+        let one = |what: &SetExpr| matches!(what, SetExpr::One { .. });
+        let slot = |what: &SetExpr| match what {
+            SetExpr::One {
+                object: Ref::Target { slot },
+            } => Some(*slot),
+            _ => None,
+        };
+        let (read, what) = match verb {
+            // CR 401.2: one card from the top of one library.
+            Verb::ExileLibraryTop {
+                player,
+                amount,
+                until: None,
+            } => {
+                let single = matches!(player, PlayerExpr::Is { .. })
+                    && amount.as_fixed() == Some(&Quantity::from(1));
+                return Some(Self {
+                    read: Read::Live(kir::ResultZone::Exile),
+                    single,
+                    slot: None,
+                    selected: false,
+                });
+            }
+            Verb::Move {
+                to: Destination::Exile,
+                what,
+            } => (Read::Live(kir::ResultZone::Exile), what),
+            Verb::Move {
+                to: Destination::Battlefield { .. },
+                what,
+            } => (Read::Live(kir::ResultZone::Battlefield), what),
+            // CR 111.1: the tokens the step created, however many a
+            // replacement made (CR 614.1).
+            Verb::CreateTokens { count, .. } => {
+                return Some(Self {
+                    read: Read::Recorded,
+                    single: count.as_fixed() == Some(&Quantity::from(1)),
+                    slot: None,
+                    selected: false,
+                });
+            }
+            // CR 608.2c, 611.2c: the battlefield permanents a continuous
+            // effect captured, which are the ones it selected.
+            Verb::Continuous {
+                what:
+                    SetExpr::Matching {
+                        zone: kir::ZoneExpr::Battlefield,
+                        ..
+                    },
+                ..
+            } => {
+                return Some(Self {
+                    read: Read::Recorded,
+                    single: false,
+                    slot: None,
+                    selected: true,
+                });
+            }
+            _ => return None,
+        };
+        Some(Self {
+            read,
+            single: one(what),
+            slot: slot(what),
+            selected: false,
+        })
+    }
+}
+
+/// A pronoun for recorded objects: "it" and a singular "that <noun>" name
+/// one; "them" and "those <noun>" name several.
+pub(crate) fn recorded_mention(object: &ast::ObjectRef) -> Option<bool> {
+    match object {
+        ast::ObjectRef::It(_) => Some(false),
+        ast::ObjectRef::Them(_) => Some(true),
+        ast::ObjectRef::That(mention) => Some(mention.plural.is_some()),
+        _ => None,
+    }
+}
+
+/// The account resolved `object` to the objects of the step lowered to
+/// instruction `index`, or, when that step's objects are the set it
+/// selected, to the selection it acted on.
+fn names_result(object: &ast::ObjectRef, index: usize, selected: bool) -> bool {
+    use crate::resolution::vocabulary::{RefEntry, ResolvedRef, StepResultRole};
+
+    crate::references::object(object).is_some_and(|resolved| match &resolved.entry {
+        RefEntry::Ref(entry) => matches!(&*entry.r#ref, ResolvedRef::StepResult(result)
+            if (result.role == StepResultRole::Objects
+                && crate::references::instruction_of(&result.step) == Some(index))
+                || (selected
+                    && result.role == StepResultRole::Selection
+                    && crate::references::instruction_enclosing(&result.step) == Some(index))),
+        _ => false,
+    })
+}
+
+/// The action whose result a printed "this way" names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ResultFamily {
+    Draw,
+    Discard,
+    Mill,
+    /// CR 406.2: a move to exile.
+    Exile,
+    /// CR 400.3: a move to a hand or onto the battlefield.
+    Return,
+}
+
+impl ResultFamily {
+    fn produces(self, verb: &Verb) -> bool {
+        match (self, verb) {
+            (Self::Draw, Verb::Draw { .. }) => true,
+            (Self::Discard, Verb::Discard { .. }) | (Self::Mill, Verb::Mill { .. }) => true,
+            (
+                Self::Exile,
+                Verb::Move {
+                    to: Destination::Exile,
+                    ..
+                },
+            ) => verb.is_evaluated(),
+            (Self::Exile, Verb::ExileLibraryTop { .. }) => true,
+            (
+                Self::Return,
+                Verb::Move {
+                    to: Destination::OwnerHand | Destination::Battlefield { .. },
+                    ..
+                },
+            ) => verb.is_evaluated(),
+            _ => false,
+        }
+    }
+}
+
+/// Read the printed relation, leaving the same card predicate shared by
+/// library and other public result reads. A different relation is handled
+/// by its own operand lowerer.
+pub(crate) fn card_result(
+    filter: &ast::ObjectFilter,
+) -> Result<Option<(ResultFamily, Pred)>, Failure> {
+    use ast::ObjectRelationEventResultEvent as Event;
+    let Some(ast::ObjectRelation::EventResult(relation)) = filter.relation.as_deref() else {
+        return Ok(None);
+    };
+    let family = match relation.event {
+        Event::Discard => ResultFamily::Discard,
+        Event::Mill => ResultFamily::Mill,
+        // Another exile or return relation ("the exiled card", "cards
+        // exiled with") belongs to its own lowerer.
+        Event::Exile | Event::Return
+            if relation.scope != ast::ObjectRelationEventResultScope::ThisWay =>
+        {
+            return Ok(None);
+        }
+        Event::Exile => ResultFamily::Exile,
+        Event::Return => ResultFamily::Return,
+        _ => return Ok(None),
+    };
+    if relation.scope != ast::ObjectRelationEventResultScope::ThisWay
+        || relation.who.is_some()
+        || relation.period.is_some()
+    {
+        return Err(operand("result", "qualified_event_result"));
+    }
+    let mut filter = filter.clone();
+    filter.relation = None;
+    Ok(Some((family, crate::operands::lower_card_filter(&filter)?)))
+}
+
+/// Select one direct producer in the same written sequence. Where any
+/// competing action appears in a nested node, refuse to guess which result
+/// the phrase links to.
+pub(crate) fn producer<'a>(
+    nodes: impl IntoIterator<Item = &'a kir::Node>,
+    family: ResultFamily,
+) -> Result<usize, Failure> {
+    let is_family = |verb: &Verb| family.produces(verb);
+    let mut producer = None;
+    for (index, node) in nodes.into_iter().enumerate() {
+        let mut count = 0;
+        kir::visit_verbs(node, &mut |verb| count += usize::from(is_family(verb)));
+        if count > 0
+            && (count != 1
+                || !node.verb().is_some_and(is_family)
+                || producer.replace(index).is_some())
+        {
+            return Err(operand("result", "ambiguous_event_result"));
+        }
+    }
+    producer.ok_or_else(|| operand("result", "unbound_event_result"))
+}
+
+pub(super) fn linked_count(
+    cx: &mut StepCx<'_>,
+    filter: &ast::ObjectFilter,
+) -> Result<Option<Amount>, Failure> {
+    use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
+    use ast::{ObjectRelationEventResultEvent as Event, ObjectRelationEventResultScope::ThisWay};
+
+    if let Some(ast::ObjectRelation::EventResult(relation)) = filter.relation.as_deref()
+        && relation.event == Event::Draw
+    {
+        let mut filter = filter.clone();
+        filter.relation = None;
+        if relation.scope != ThisWay
+            || relation.who.is_some()
+            || relation.period.is_some()
+            || !crate::operands::lower_card_filter(&filter)?.is_empty()
+        {
+            return Err(operand("result", "qualified_draw_count"));
+        }
+        link(cx, ResultFamily::Draw)?;
+        return Ok(Some(Amount::Var {
+            of: Ref::StepResult {
+                step: 0,
+                role: kir::StepRole::Amount,
+            },
+        }));
+    }
+
+    if let Some(ast::ObjectRelation::ZoneChange(relation)) = filter.relation.as_deref()
+        && relation.scope.is_some()
+    {
+        let ast::ZoneRef {
+            zone: ast::Zone::Graveyard,
+            owner: Some(owner),
+            depth: None,
+            position: None,
+        } = &*relation.to
+        else {
+            return Err(operand("result", "destination"));
+        };
+        if relation.period.is_some() || relation.who.is_some() || relation.from.is_some() {
+            return Err(operand("result", "qualified_zone_change"));
+        }
+        let index = link(cx, ResultFamily::Mill)?;
+        let Some(Verb::Mill { player, .. }) = cx.program.instructions[index].verb() else {
+            unreachable!("checked mill producer");
+        };
+        let owner_matches = match &**owner {
+            Owner::Your => player.is_you(),
+            // CR 400.3, 701.17a: milled cards go to their owner's graveyard,
+            // the milling player's; "their" names that player when an
+            // announced target player milled in the step just before.
+            Owner::Their | Owner::ThatPlayer => {
+                index + 1 == cx.program.instructions.len()
+                    && cx
+                        .program
+                        .targets
+                        .get(cx.floor.targets..)
+                        .unwrap_or_default()
+                        .iter()
+                        .any(|target| *player == PlayerExpr::target(target.slot))
+            }
+            _ => false,
+        };
+        if !owner_matches {
+            return Err(operand("result", "unbound_destination_owner"));
+        }
+        let mut filter = filter.clone();
+        filter.relation = None;
+        return Ok(Some(Amount::Count {
+            set: SetExpr::Result {
+                step: 0,
+                filter: crate::operands::lower_card_filter(&filter)?,
+                destination: Some(kir::ZoneExpr::Graveyard { of: player.clone() }),
+            },
+        }));
+    }
+
+    let Some((family, filter)) = card_result(filter)? else {
+        return Ok(None);
+    };
+    link(cx, family)?;
+    Ok(Some(Amount::Count {
+        set: SetExpr::Result {
+            step: 0,
+            filter,
+            destination: None,
+        },
+    }))
+}
+
+/// CR 603.2, 608.2c: lower the account's quantity producer. A local
+/// discard yields its actual count in the same sequence (CR 701.9).
+pub(super) fn counted(cx: &mut StepCx<'_>, amount: &ast::Amount) -> Result<Amount, Failure> {
+    use crate::resolution::{RefEntry, ResolvedRef, StepResultRole};
+
+    let unproved = || operand("amount", "quantity_unproved");
+    let Some(references::Resolved {
+        entry: RefEntry::Ref(row),
+    }) = references::amount(amount)
+    else {
+        return Err(unproved());
+    };
+    let ResolvedRef::StepResult(producer) = row.r#ref.as_ref() else {
+        return Err(unproved());
+    };
+    if producer.role != StepResultRole::Quantity {
+        return Err(unproved());
+    }
+    if producer.step == "/trigger" {
+        return if cx.event.supplies_amount(kir::EventAmountRole::Occurrence) {
+            Ok(Amount::Var {
+                of: Ref::EventAmount,
+            })
+        } else {
+            Err(operand("amount", "quantity_event_unavailable"))
+        };
+    }
+
+    let instructions = &cx.program.instructions;
+    let steps = &producer.step;
+    let (from, member, verb) = if let Some(from) = references::instruction_of(steps) {
+        (from, 0, instructions.get(from).and_then(Instruction::verb))
+    } else if let Some((from, member)) = references::member_enclosing(steps) {
+        let Some(Instruction::Kernel {
+            node: kir::Node::Seq(nodes),
+            ..
+        }) = instructions.get(from)
+        else {
+            return Err(unproved());
+        };
+        (from, member, nodes.get(member).and_then(kir::Node::verb))
+    } else {
+        return Err(unproved());
+    };
+    if from < cx.floor.instructions
+        || from + 1 != instructions.len()
+        || instructions[from].source_block() != cx.source_block
+        || !verb.is_some_and(|verb| ResultFamily::Discard.produces(verb))
+    {
+        return Err(unproved());
+    }
+    if matches!(verb, Some(Verb::Discard { player, .. }) if player.is_group()) {
+        return Err(operand("amount", "quantity_per_member"));
+    }
+    if cx.result_from.is_some_and(|previous| previous != from) {
+        return Err(operand("amount", "quantity_ambiguous"));
+    }
+    cx.result_from = Some(from);
+    Ok(Amount::Var {
+        of: Ref::StepResult {
+            step: u32::try_from(member).map_err(|_| unproved())?,
+            role: kir::StepRole::Amount,
+        },
+    })
+}
+
+/// CR 608.2e: a step reading a group discard's per-player actual and
+/// its producer belong to one player binder.
+pub(super) fn member_quantity_sequence(
+    sentence: &ast::Sentence,
+) -> Option<(std::ops::RangeInclusive<usize>, Vec<&ast::PlayerRef>)> {
+    use crate::resolution::{RefEntry, ResolvedRef, StepResultRole};
+
+    let steps = &sentence.steps;
+    let mut sequence = None;
+    for (from, action) in steps.iter().enumerate() {
+        let ast::Effect::Discard(discard) = action else {
+            continue;
+        };
+        if !matches!(
+            discard.who.as_ref(),
+            ast::PlayerRef::EachPlayer(_) | ast::PlayerRef::EachOpponent(_)
+        ) {
+            continue;
+        }
+        let path = references::step_path(action)?;
+        let mut readers = steps
+            .iter()
+            .enumerate()
+            .skip(from + 1)
+            .filter_map(|(at, action)| {
+                let mut reads = false;
+                action.visit_operands(|_, node| {
+                    if let ast::AbilityNode::Amount(amount) = node
+                        && let Some(references::Resolved {
+                            entry: RefEntry::Ref(row),
+                        }) = references::amount(amount)
+                        && let ResolvedRef::StepResult(producer) = row.r#ref.as_ref()
+                        && producer.role == StepResultRole::Quantity
+                        && producer.step == path
+                    {
+                        reads = true;
+                    }
+                });
+                reads.then_some(at)
+            });
+        let Some(last) = readers.next_back() else {
+            continue;
+        };
+        if sequence.is_some() {
+            return None;
+        }
+        let mut subjects = Vec::with_capacity(last - from + 1);
+        subjects.push(discard.who.as_ref());
+        for action in &steps[from + 1..=last] {
+            let who = match action {
+                ast::Effect::CreateToken(step) => step.who.as_deref()?,
+                ast::Effect::Draw(step) => &step.who,
+                _ => return None,
+            };
+            if who != discard.who.as_ref() {
+                return None;
+            }
+            subjects.push(who);
+        }
+        sequence = Some((from..=last, subjects));
+    }
+    sequence
+}
+
+fn link(cx: &mut StepCx<'_>, family: ResultFamily) -> Result<usize, Failure> {
+    // CR 700.2: a chosen mode reads only its own instructions, never an
+    // earlier chosen mode's in the shared program.
+    let instructions = &cx.program.instructions;
+    let base = instructions
+        .iter()
+        .rposition(|instruction| instruction.source_block() != cx.source_block)
+        .map_or(0, |index| index + 1)
+        .max(cx.floor.instructions);
+    let index = base
+        + producer(
+            instructions[base..]
+                .iter()
+                .map(|Instruction::Kernel { node, .. }| node),
+            family,
+        )?;
+    if cx.result_from.is_some_and(|previous| previous != index) {
+        return Err(operand("result", "multiple_projections"));
+    }
+    cx.result_from = Some(index);
+    Ok(index)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PlayerResultRead {
+    Drew,
+    Unable,
+}
+
+pub(crate) fn player_result_read(filtered: &ast::PlayerRefFiltered) -> Option<PlayerResultRead> {
+    if filtered.random.is_some() {
+        return None;
+    }
+    let filter = &filtered.filter;
+    if filter.preceding_action == Some(ast::PlayerFilterPrecedingAction::Unable)
+        && crate::operands::player_filter_fields(filter) == ["precedingAction"]
+    {
+        Some(PlayerResultRead::Unable)
+    } else if reads_draw_players(filter) {
+        Some(PlayerResultRead::Drew)
+    } else {
+        None
+    }
+}
+
+/// CR 121.2, 608.2c: this filter reads only the successful drawers.
+fn reads_draw_players(filter: &ast::PlayerFilter) -> bool {
+    let ast::PlayerFilter {
+        all_of: None,
+        damage_history: None,
+        hand_size: None,
+        life_total: None,
+        counter_constraints: None,
+        controls: None,
+        life_change: None,
+        chose_option: None,
+        cast_history: None,
+        attack_history: None,
+        other_than: None,
+        other: None,
+        attacking_player: None,
+        preceding_action: None,
+        event_results: Some(result),
+        friend_or_foe: None,
+        searched: None,
+        voted_for: None,
+    } = filter
+    else {
+        return false;
+    };
+    let ast::PlayerFilterEventResults { of, comparison } = result.as_ref();
+    of.cls == Some(ast::ObjectFilterCls::Card)
+        && crate::operands::present_fields(of) == ["cls", "relation"]
+        && matches!(of.relation.as_deref(), Some(ast::ObjectRelation::EventResult(event))
+        if matches!(event.as_ref(), ast::ObjectRelationEventResult {
+            period: None,
+            who: None,
+            event: ast::ObjectRelationEventResultEvent::Draw,
+            scope: ast::ObjectRelationEventResultScope::ThisWay,
+        }))
+        && matches!(comparison.as_ref(), ast::Comparison { op: ast::ComparisonOp::Ge, value }
+            if matches!(value.as_ref(), ast::Amount::Fixed(amount) if amount.value == 1))
+}
+
+/// CR 608.2c: the account supplies the producer, and only a checked
+/// instruction in the same sequence can supply its player projection.
+pub(super) fn reported_players(
+    cx: &mut StepCx<'_>,
+    who: &ast::PlayerRef,
+    filtered: &ast::PlayerRefFiltered,
+    read: PlayerResultRead,
+) -> Result<PlayerExpr, Failure> {
+    use crate::resolution::{RefEntry, ResolvedRef, StepResultRole};
+
+    let unproved = || operand("player_result", "unproved");
+    let Some(references::Resolved {
+        entry: RefEntry::Ref(row),
+    }) = references::player(who)
+    else {
+        return Err(unproved());
+    };
+    let ResolvedRef::StepResult(producer) = row.r#ref.as_ref() else {
+        return Err(unproved());
+    };
+    if producer.role != StepResultRole::Player {
+        return Err(unproved());
+    }
+    let base = match filtered.base.as_ref() {
+        ast::PlayerRef::EachPlayer(_) => PlayerExpr::EachPlayer,
+        ast::PlayerRef::EachOpponent(_) => PlayerExpr::opponents(cx.context),
+        _ => return Err(unproved()),
+    };
+    let instructions = &cx.program.instructions;
+    let (from, member) = references::instruction_of(&producer.step)
+        .map(|from| (from, None))
+        .or_else(|| {
+            references::member_enclosing(&producer.step).map(|(from, member)| (from, Some(member)))
+        })
+        .ok_or_else(unproved)?;
+    let Some(Instruction::Kernel { node, source_block }) = instructions.get(from) else {
+        return Err(unproved());
+    };
+    let action = match (member, node) {
+        (None, _) => node,
+        (Some(member), kir::Node::Seq(nodes)) => nodes.get(member).ok_or_else(unproved)?,
+        _ => return Err(unproved()),
+    };
+    let compatible = match (read, action.verb()) {
+        (PlayerResultRead::Drew, Some(Verb::Draw { player, .. })) => player == &base,
+        (PlayerResultRead::Unable, Some(verb)) => kir::group_movement_player(verb) == Some(&base),
+        _ => false,
+    };
+    if from < cx.floor.instructions
+        || from + 1 != instructions.len()
+        || *source_block != cx.source_block
+        || !compatible
+        || cx.result_from.is_some_and(|previous| previous != from)
+    {
+        return Err(unproved());
+    }
+    cx.result_from = Some(from);
+    let actual = PlayerExpr::Is {
+        who: Ref::StepResult {
+            step: u32::try_from(member.unwrap_or(0)).map_err(|_| unproved())?,
+            role: kir::StepRole::Player,
+        },
+    };
+    Ok(match read {
+        PlayerResultRead::Drew => actual,
+        PlayerResultRead::Unable => {
+            let member = cx.vars.bind();
+            let var = member.id();
+            PlayerExpr::Where {
+                players: Box::new(base),
+                var,
+                condition: Box::new(kir::Cond::Not {
+                    condition: Box::new(kir::Cond::Among {
+                        player: PlayerExpr::Is {
+                            who: Ref::BoundVar { id: var },
+                        },
+                        players: actual,
+                    }),
+                }),
+            }
+        }
+    })
+}
+
+pub(super) fn join_instructions(program: &mut SpellProgram, from: usize, instruction: Instruction) {
+    let Instruction::Kernel { node, source_block } = instruction;
+    // CR 608.2c: a further reader of a joined member reads it in the same
+    // sequence, after the readers before it.
+    if crate::references::is_joined(from)
+        && let [
+            Instruction::Kernel {
+                node: kir::Node::Seq(nodes),
+                ..
+            },
+        ] = &mut program.instructions[from..]
+    {
+        nodes.push(node);
+        return;
+    }
+    let mut nodes: Vec<_> = program
+        .instructions
+        .drain(from..)
+        .map(|Instruction::Kernel { node, .. }| node)
+        .collect();
+    nodes.push(node);
+    program.instructions.push(Instruction::Kernel {
+        node: kir::Node::Seq(nodes),
+        source_block,
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::{Value, json};
+
+    #[test]
+    fn library_shapes_keep_card_result_mentions_unqualified() {
+        let decode = |value| serde_json::from_value::<ast::ObjectRef>(value).unwrap();
+        let card = decode(json!({"ref": "that", "filter": {"cls": "card"}, "plural": true}));
+        assert_eq!(movement_mention(&card, kir::ResultZone::Exile), Some(true));
+        assert_eq!(movement_mention(&card, kir::ResultZone::Battlefield), None);
+        let creature = decode(json!({
+            "ref": "that",
+            "filter": {"cls": "card", "types": ["creature"]},
+            "plural": true
+        }));
+        assert_eq!(movement_mention(&creature, kir::ResultZone::Exile), None);
+    }
+
+    #[test]
+    fn library_shapes_read_only_actual_drawers() {
+        let kwain: Value = serde_json::from_str(include_str!(
+            "../../../../../tests/fixtures/cards/ce6a85b5-e249-4582-a6be-ce200da5fd53.json"
+        ))
+        .unwrap();
+        let filter =
+            &kwain["faces"][0]["result"]["abilities"][0]["effects"][0]["steps"][1]["who"]["filter"];
+        let decode = |value| serde_json::from_value::<ast::PlayerFilter>(value).unwrap();
+        assert!(reads_draw_players(&decode(filter.clone())));
+
+        for (path, value) in [
+            ("/other", json!(true)),
+            ("/eventResults/of/types", json!(["creature"])),
+            ("/eventResults/of/relation/scope", json!("contextual")),
+            ("/eventResults/comparison/value/value", json!(2)),
+        ] {
+            let mut changed = filter.clone();
+            let (parent, key) = path.rsplit_once('/').unwrap();
+            changed.pointer_mut(parent).unwrap()[key] = value;
+            assert!(!reads_draw_players(&decode(changed)), "{path}");
+        }
+    }
+}

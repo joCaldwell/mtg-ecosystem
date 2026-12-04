@@ -1,3 +1,4 @@
+use super::projection::BattlefieldHistory;
 use super::*;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -88,12 +89,13 @@ struct Assignment {
 pub struct SampleBuildWork {
     capture: SearchCapture,
     proposal: Box<WorldProposal>,
-    game: Box<Game>,
+    game: Box<RulesTxn>,
     rows: Vec<Assignment>,
     cursor: usize,
     unused: BTreeMap<(PlayerId, String), BTreeSet<CardId>>,
     symbols: BTreeSet<String>,
-    mapping: Vec<(ObjectHandle, ObjectId)>,
+    assigned: Vec<ObjectId>,
+    mapping: BTreeMap<String, ObjectId>,
     origin_id: String,
 }
 impl SampledGame {
@@ -110,14 +112,7 @@ impl SampledGame {
     }
 }
 impl SampleBuildWork {
-    pub(super) fn start_for_restore(
-        catalog: Catalog,
-        capture: &SearchCapture,
-        proposal: WorldProposal,
-    ) -> Result<Self, SearchRejection> {
-        Self::new(catalog, capture, proposal)
-    }
-    fn new(
+    pub(super) fn new(
         catalog: Catalog,
         capture: &SearchCapture,
         proposal: WorldProposal,
@@ -128,7 +123,7 @@ impl SampleBuildWork {
         proposal.validate_shape().map_err(invalid)?;
         let data = capture.data();
         let profile = &data.profile;
-        if proposal.proposal_version != 1
+        if proposal.proposal_version != crate::formats::PROPOSAL_VERSION
             || proposal.context_id != capture.context_id()
             || proposal.sampler_version != SEARCH_SAMPLER
         {
@@ -139,7 +134,7 @@ impl SampleBuildWork {
                 || p.catalog_sha256 != profile.catalog_digest
         }) || profile.reconstruction_schema != SEARCH_RECONSTRUCTION
             || profile.information_policy != SEARCH_INFORMATION
-            || profile.engine_build_id != BUILD_ID
+            || profile.engine_build_id != build_id()
             || profile.rules_digest != RULES_SHA256
             || profile.commander_policy_digest
                 != policy_digest(&profile.match_profile).map_err(invariant)?
@@ -154,32 +149,38 @@ impl SampleBuildWork {
             seed: proposal.future_seed,
         };
         let prepared = Prepared::admit_pod(catalog, config).map_err(|e| invalid(e.to_string()))?;
-        let mut game = Game::with_trace(prepared, TraceMode::Off);
+        Self::from_admitted(prepared, capture, proposal)
+    }
+    pub(super) fn from_admitted(
+        prepared: Prepared,
+        capture: &SearchCapture,
+        proposal: WorldProposal,
+    ) -> Result<Self, SearchRejection> {
+        let data = capture.data();
+        let mut game = RulesTxn::with_trace(prepared, TraceMode::Off);
         let origin_id = digest(&(capture.context_id(), &proposal)).map_err(invariant)?;
         let view = &data.context.observation.view;
-        // All scalar future-relevant facts are public. All inert fields remain
-        // the explicitly reviewed fresh-origin values from Game::new: empty
-        // stack/passes/effects/combat/queues/journal, zero counters, no failed
-        // draws or pending fresh Commander opportunities. Setup is NOT rerun.
-        game.state.rules.objects.clear();
-        game.state.rules.libraries.clear();
-        game.state.rules.active = view.active;
-        game.state.rules.turn_owner = view.turn_owner;
-        game.state.rules.turn = view.turn.clone();
-        game.state.rules.priority = view.viewer;
-        game.state.rules.frame = Frame::Priority;
-        game.state.rules.match_state = Some(MatchState {
+        let projection = &data.projection;
+        game.sampled_history_origin = Some(view.turn.number);
+        // Root admission proves empty in-flight state. The capture carries the
+        // battlefield and turn facts that remain live after that boundary.
+        game.rules_mut().objects.clear();
+        game.rules_mut().libraries.clear();
+        game.rules_mut().monarch = projection.monarch;
+        game.rules_mut().timestamps =
+            TimestampAllocator::after_projection(projection.timestamp_count);
+        game.rules_mut().active = view.active;
+        game.rules_mut().turn_owner = view.turn_owner;
+        game.rules_mut().turn = view.turn.clone();
+        game.rules_mut().priority = view.viewer;
+        game.rules_mut().frame = Frame::Priority;
+        game.rules_mut().match_state = Some(MatchState {
             library_shuffles: [0; 4],
-            random: MatchRandom {
-                version: 1,
-                seed: proposal.future_seed,
-                stream: 0,
-                word_position: RngPosition(0),
-            },
+            random: MatchRandom::new(proposal.future_seed),
             setup: None,
         });
         for knowledge in &mut game.state.knowledge.visibility {
-            *knowledge = visibility::Knowledge::default();
+            *knowledge = visibility::Knowledge::default().into();
             // A permission namespace is public metadata, never a hash of the
             // hidden proposal/capture. Otherwise every policy view would carry
             // a hidden-world fingerprint. Executor/state brands isolate worlds.
@@ -188,19 +189,31 @@ impl SampleBuildWork {
         game.state.knowledge.visibility[view.viewer.0 as usize].own_knowledge =
             data.own_knowledge.clone();
         for row in &view.players {
+            let history = &projection.players[usize::from(row.player.0)];
+            game.rules_mut()
+                .match_state
+                .as_mut()
+                .expect("sample match")
+                .library_shuffles[usize::from(row.player.0)] = row.library_shuffles;
             let p = game
-                .state
-                .rules
+                .rules_mut()
                 .players
                 .get_mut(row.player.0 as usize)
                 .ok_or_else(|| invariant("public player"))?;
-            p.life_frozen_until_next_turn = row.life_frozen_until_next_turn;
             p.life = row.life.clone();
-            p.mana = row.mana.clone();
+            p.upkeeps = history.upkeeps;
+            p.mana = history.mana.clone();
+            p.restricted_mana = history.restricted_mana.clone();
             p.status = row.status;
+            // A fresh search root has no in-flight invocation or triggers
+            // that could retain a reference to an already departed player.
             p.last_known = (row.status == PlayerStatus::Left).then(|| PlayerLastKnown {
                 life: row.life.clone(),
-                mana: row.mana.clone(),
+                mana: history.mana.clone(),
+                restricted_mana: history.restricted_mana.clone(),
+                hand_count: 0,
+                graveyard: vec![],
+                devotion: vec![],
             });
         }
         for row in &view.commanders {
@@ -215,14 +228,13 @@ impl SampleBuildWork {
             if expected.oracle_id != row.oracle_id {
                 return Err(invariant("public commander identity"));
             }
-            game.state
-                .rules
+            game.rules_mut()
                 .commanders
                 .records
                 .insert(card, row.history.clone());
         }
         let mut unused = BTreeMap::<_, BTreeSet<_>>::new();
-        for (id, card) in &game.state.rules.cards {
+        for (id, card) in game.state.rules.cards.iter() {
             unused
                 .entry((card.owner, card.oracle_id.clone()))
                 .or_default()
@@ -230,16 +242,6 @@ impl SampleBuildWork {
         }
         let mut rows = vec![];
         for object in &view.objects {
-            if object.phased_out {
-                return Err(invariant(
-                    "world reconstruction requires private phasing return authority",
-                ));
-            }
-            if matches!(object.zone, Zone::Library { .. } | Zone::Stack)
-                || matches!(object.zone,Zone::Hand{owner} if owner!=view.viewer)
-            {
-                return Err(invariant("capture contains hidden or stack object"));
-            }
             rows.push(Assignment {
                 owner: object.owner,
                 oracle_id: object.oracle_id.clone(),
@@ -311,11 +313,12 @@ impl SampleBuildWork {
             capture: capture.clone(),
             proposal: Box::new(proposal),
             game: Box::new(game),
+            assigned: Vec::with_capacity(rows.len()),
             rows,
             cursor: 0,
             unused,
             symbols: BTreeSet::new(),
-            mapping: vec![],
+            mapping: BTreeMap::new(),
             origin_id,
         })
     }
@@ -325,7 +328,7 @@ impl SampleBuildWork {
                 Ok(Some(map)) => {
                     return SampleBuildOutcome::Complete {
                         game: SampledGame::from_origin(
-                            *self.game,
+                            Game::from_initial(*self.game),
                             self.capture,
                             *self.proposal,
                             self.origin_id,
@@ -343,7 +346,7 @@ impl SampleBuildWork {
         }
     }
     fn unit(&mut self) -> Result<Option<RootHandleMap>, SearchRejection> {
-        if let Some(row) = self.rows.get(self.cursor) {
+        if let Some(row) = self.rows.get(self.assigned.len()) {
             if let Some(symbol) = &row.symbol
                 && (symbol.is_empty() || symbol.len() > 128 || !self.symbols.insert(symbol.clone()))
             {
@@ -357,9 +360,18 @@ impl SampleBuildWork {
                 .pop_first()
                 .ok_or_else(|| invalid("definition count exceeds original deck"))?;
             let object = ObjectId {
+                face: Default::default(),
                 card: id,
                 incarnation: 0,
             };
+            if let Some(v) = &row.visible {
+                self.mapping.insert(v.handle.0.clone(), object);
+            }
+            self.assigned.push(object);
+            return Ok(None);
+        }
+        if let Some(row) = self.rows.get(self.cursor) {
+            let object = self.assigned[self.cursor];
             let (controller, tapped, ready, marked) = match &row.visible {
                 Some(v) => (
                     v.controller,
@@ -369,22 +381,57 @@ impl SampleBuildWork {
                 ),
                 None => (row.owner, false, false, Quantity::zero()),
             };
-            self.game.state.rules.objects.insert(
-                id,
+            let history = if row.zone == Zone::Battlefield {
+                let v = row
+                    .visible
+                    .as_ref()
+                    .ok_or_else(|| invariant("battlefield permission"))?;
+                self.capture
+                    .data()
+                    .projection
+                    .battlefield
+                    .get(&v.handle.0)
+                    .ok_or_else(|| invariant("battlefield projection"))?
+                    .clone()
+            } else {
+                BattlefieldHistory::default()
+            };
+            let attached_to = history
+                .attached_to
+                .map(|target| {
+                    self.mapping
+                        .get(&target.0)
+                        .copied()
+                        .map(AttachmentHost::Object)
+                        .ok_or_else(|| invariant("sampled attachment target"))
+                })
+                .transpose()?
+                .or(history
+                    .attached_player
+                    .map(|player| AttachmentHost::Player { player }));
+            self.game.rules_mut().objects.insert(
+                object.card,
                 Object {
+                    entry_selection: row.visible.as_ref().and_then(|v| v.entry_selection),
                     hideaway: None,
                     phased_out: None,
-                    attached_to: None,
-                    attachment_timestamp: None,
-                    battlefield_entry_turn: row
-                        .visible
-                        .as_ref()
-                        .filter(|v| v.entered_this_turn)
-                        .map(|_| self.game.state.rules.turn.number),
-                    keyword_timestamp: None,
-                    plus_one_counters: Quantity::zero(),
-                    lore_counters: Quantity::zero(),
+                    attached_to,
+                    attachment_timestamp: history.attachment_timestamp,
+                    battlefield_entry_timestamp: history.battlefield_entry_timestamp,
+                    battlefield_entry_turn: history.battlefield_entry_turn,
+                    control_upkeeps: history.control_upkeeps,
+                    keyword_timestamp: history.keyword_timestamp,
+                    keyword_rank: history.keyword_rank,
+                    plus_one_counters: history.plus_one_counters,
+                    loyalty_counters: history.loyalty_counters,
+                    loyalty_used_turn: history.loyalty_used_turn,
+                    counters: history.counters,
+                    transforms: 0,
+                    adventure_player: None,
+                    face_down: false,
                     deathtouch_damage: false,
+                    exile_on_leave: false,
+                    entry_haste: false,
                     id: object,
                     zone: row.zone,
                     controller,
@@ -396,15 +443,11 @@ impl SampleBuildWork {
             );
             if matches!(row.zone, Zone::Library { .. }) {
                 self.game
-                    .state
-                    .rules
+                    .rules_mut()
                     .libraries
                     .entry(row.owner)
                     .or_default()
-                    .push(id);
-            }
-            if let Some(v) = &row.visible {
-                self.mapping.push((v.handle.clone(), object));
+                    .push(object.card);
             }
             self.cursor += 1;
             return Ok(None);
@@ -419,12 +462,15 @@ impl SampleBuildWork {
                 return Err(invalid("proposal omits live owner's physical cards"));
             }
             self.game
-                .state
-                .rules
+                .rules_mut()
                 .libraries
                 .entry(player.player)
                 .or_default();
         }
+        self.capture
+            .data()
+            .projection
+            .install_history(&mut self.game, &self.mapping)?;
         self.game.refresh_visibility().map_err(invariant)?;
         self.game.validate_state().map_err(invariant)?;
         let viewer = self.capture.data().context.observation.view.viewer;
@@ -433,7 +479,7 @@ impl SampleBuildWork {
             .iter()
             .map(|(h, id)| {
                 Ok((
-                    h.clone(),
+                    ObjectHandle(h.clone()),
                     self.game.handle_for(viewer, *id).map_err(invariant)?,
                 ))
             })
@@ -447,10 +493,11 @@ pub struct RootHandleMap {
     objects: Vec<(ObjectHandle, ObjectHandle)>,
     captured: Box<Observation>,
     sampled: Box<Observation>,
+    indices: Vec<u32>,
 }
 impl RootHandleMap {
     fn new(
-        game: &Game,
+        game: &RulesTxn,
         capture: &SearchCapture,
         objects: Vec<(ObjectHandle, ObjectHandle)>,
     ) -> Result<Self, SearchRejection> {
@@ -459,35 +506,136 @@ impl RootHandleMap {
             QueryResult::Complete(QueryValue::Observation(o)) => o,
             _ => return Err(invariant("sample root observation")),
         };
-        let map = Self {
+        let mut map = Self {
+            indices: vec![],
             objects,
             captured: Box::new(capture.data().context.observation.clone()),
             sampled: Box::new(sampled),
         };
         let mut renamed = map.sampled.clone();
-        for object in &mut renamed.view.objects {
-            object.handle = map
-                .objects
+        let rename = |handle: &ObjectHandle| {
+            map.objects
                 .iter()
-                .find(|(_, h)| *h == object.handle)
+                .find(|(_, h)| h == handle)
                 .map(|(h, _)| h.clone())
-                .ok_or_else(|| invariant("root handle bijection"))?;
+                .ok_or_else(|| invariant("root handle bijection"))
+        };
+        for object in &mut renamed.view.objects {
+            object.handle = rename(&object.handle)?;
+            object.attached_to = object.attached_to.as_ref().map(rename).transpose()?;
+            for attachment in &mut object.attachments {
+                *attachment = rename(attachment)?;
+            }
+            for granted in &mut object.granted_abilities {
+                granted.id.grantor = rename(&granted.id.grantor)?;
+            }
         }
         renamed
             .view
             .objects
             .sort_by(|a, b| a.handle.0.cmp(&b.handle.0));
-        match (&mut renamed.decision, &map.captured.decision) {
-            (
-                Some(PlayerRequest::Priority { token, player }),
-                Some(PlayerRequest::Priority {
-                    token: expected,
-                    player: expected_player,
-                }),
-            ) if player == expected_player => *token = expected.clone(),
-            _ => return Err(invariant("sample root priority decision differs")),
+        let captured = map
+            .captured
+            .decision
+            .as_ref()
+            .ok_or_else(|| invariant("missing root decision"))?;
+        let sampled = renamed
+            .decision
+            .as_mut()
+            .ok_or_else(|| invariant("missing sample decision"))?;
+        if !matches!(
+            (&captured.reason, &sampled.reason),
+            (Reason::Priority, Reason::Priority)
+        ) || captured.player != sampled.player
+            || captured.shape != sampled.shape
+            || captured.candidates.len() != sampled.candidates.len()
+        {
+            return Err(invariant("sample root priority decision differs"));
         }
-        if renamed != map.captured || map.objects.len() != map.captured.view.objects.len() {
+        for candidate in &captured.candidates {
+            let Candidate::Action { action } = candidate else {
+                return Err(invariant("non-action in priority window"));
+            };
+            let object = |handle| map.object(handle).map_err(invariant);
+            let action = match action {
+                Action::Pass => Action::Pass,
+                Action::Cast { card } => Action::Cast {
+                    card: object(card)?,
+                },
+                Action::PlayLand { object: id } => Action::PlayLand {
+                    object: object(id)?,
+                },
+                Action::CastBackFace { card } => Action::CastBackFace {
+                    card: object(card)?,
+                },
+                Action::CastGranted { card, face, source } => Action::CastGranted {
+                    card: object(card)?,
+                    face: *face,
+                    source: source.as_ref().map(object).transpose()?,
+                },
+                Action::CastFaceDown { card } => Action::CastFaceDown {
+                    card: object(card)?,
+                },
+                Action::TurnFaceUp { object: id } => Action::TurnFaceUp {
+                    object: object(id)?,
+                },
+                Action::PlayLandBackFace { object: id } => Action::PlayLandBackFace {
+                    object: object(id)?,
+                },
+                Action::ActivateMana { object: id } => Action::ActivateMana {
+                    object: object(id)?,
+                },
+                Action::ActivateAbility {
+                    object: id,
+                    ability,
+                } => Action::ActivateAbility {
+                    object: object(id)?,
+                    ability: ability
+                        .clone()
+                        .try_map_handles(|grantor| map.object(&grantor).map_err(invariant))?,
+                },
+            };
+            let index = sampled
+                .index(&Candidate::Action { action })
+                .ok_or_else(|| invariant("sample omits captured action"))?;
+            if map.indices.contains(&index) {
+                return Err(invariant("sample action map is not one-to-one"));
+            }
+            map.indices.push(index);
+        }
+        sampled.id = captured.id.clone();
+        sampled.candidates.clone_from(&captured.candidates);
+        if let Some(context) = &mut renamed.decision_context {
+            context.candidates = map
+                .indices
+                .iter()
+                .map(|i| {
+                    let mut label = context
+                        .candidates
+                        .get(*i as usize)
+                        .cloned()
+                        .ok_or_else(|| invariant("missing sampled label"))?;
+                    if let Some(handle) = label.source.as_mut().and_then(|s| s.object.as_mut()) {
+                        *handle = map
+                            .objects
+                            .iter()
+                            .find(|(_, h)| h == handle)
+                            .map(|(h, _)| h.clone())
+                            .ok_or_else(|| invariant("sample label handle"))?;
+                    }
+                    Ok(label)
+                })
+                .collect::<Result<_, SearchRejection>>()?;
+        }
+        let normalize_attachments = |observation: &mut Observation| {
+            for object in &mut observation.view.objects {
+                object.attachments.sort_by(|a, b| a.0.cmp(&b.0));
+            }
+        };
+        let mut expected = map.captured.clone();
+        normalize_attachments(&mut renamed);
+        normalize_attachments(&mut expected);
+        if renamed != expected || map.objects.len() != map.captured.view.objects.len() {
             return Err(invariant(
                 "sample root projection differs from permitted capture",
             ));
@@ -503,33 +651,40 @@ impl RootHandleMap {
     }
     pub fn token(&self, token: &DecisionToken) -> Result<DecisionToken, String> {
         match (&self.captured.decision, &self.sampled.decision) {
-            (Some(a), Some(b)) if a.token() == token => Ok(b.token().clone()),
+            (Some(a), Some(b)) if &a.id == token => Ok(b.id.clone()),
             _ => Err("not the captured root decision token".into()),
         }
     }
-    pub fn response(&self, response: &PlayerResponse) -> Result<PlayerResponse, String> {
-        Ok(match response {
-            PlayerResponse::Bestow { card } => PlayerResponse::Bestow {
-                card: self.object(card)?,
-            },
-            PlayerResponse::Cast { card } => PlayerResponse::Cast {
-                card: self.object(card)?,
-            },
-            PlayerResponse::PlayLand { object } => PlayerResponse::PlayLand {
-                object: self.object(object)?,
-            },
-            PlayerResponse::ActivateMana { object } => PlayerResponse::ActivateMana {
-                object: self.object(object)?,
-            },
-            PlayerResponse::ActivateAbility { object, ability } => {
-                PlayerResponse::ActivateAbility {
-                    object: self.object(object)?,
-                    ability: *ability,
-                }
-            }
-            PlayerResponse::Pass => PlayerResponse::Pass,
-            _ => return Err("not a fresh-root priority action".into()),
-        })
+    pub fn captured_decision(&self) -> Result<&Decision<Viewer>, String> {
+        self.captured
+            .decision
+            .as_ref()
+            .ok_or_else(|| "missing root decision".into())
+    }
+    pub fn answer(&self, answer: &Answer) -> Result<Answer, String> {
+        let decision = self
+            .captured
+            .decision
+            .as_ref()
+            .ok_or("missing root decision")?;
+        decision.shape.check(answer)?;
+        let Answer::Pick { picks } = answer else {
+            return Err("expected priority pick".into());
+        };
+        let mapped = picks
+            .iter()
+            .map(|slot| {
+                slot.iter()
+                    .map(|i| {
+                        self.indices
+                            .get(*i as usize)
+                            .copied()
+                            .ok_or("invalid root index")
+                    })
+                    .collect()
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(Answer::Pick { picks: mapped })
     }
     pub fn mapped_observation(&self, observation: &Observation) -> Result<Observation, String> {
         if observation != self.sampled.as_ref() {

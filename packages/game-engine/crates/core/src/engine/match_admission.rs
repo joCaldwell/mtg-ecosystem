@@ -7,6 +7,9 @@ include!(concat!(env!("OUT_DIR"), "/catalog_sizes.rs"));
 pub use crate::profile_data::*;
 include!(concat!(env!("OUT_DIR"), "/match_profiles.rs"));
 pub fn match_profile(name: &str) -> Option<&'static MatchProfile> {
+    if name == super::dynamic_admission::DYNAMIC_PROFILE {
+        return None;
+    }
     MATCH_PROFILES.iter().find(|p| p.name == name)
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -85,13 +88,15 @@ impl fmt::Display for MatchAdmissionError {
         write!(f, "{self:?}")
     }
 }
-impl std::error::Error for MatchAdmissionError {}
-/// Construction is private; successful validation is the only way to produce
-/// this immutable initialization description. It is not deserialized from a client.
-#[derive(Clone, Debug)]
-pub struct ValidatedPod {
-    pub(super) config: ScenarioConfig,
-    pub(super) match_config: MatchConfig,
+
+testkit_fields! {
+    /// Construction is private; successful validation is the only way to produce
+    /// this immutable initialization description. It is not deserialized from a client.
+    #[derive(Clone, Debug)]
+    pub struct ValidatedPod {
+        pub(super) config: ScenarioConfig,
+        pub(super) match_config: MatchConfig,
+    }
 }
 impl ValidatedPod {
     pub fn normalized_config(&self) -> &MatchConfig {
@@ -125,29 +130,44 @@ fn known_ban(
     }
     Ok(())
 }
+pub(super) fn commander_eligible(c: &Characteristics, eligibility: CommanderEligibility) -> bool {
+    match eligibility {
+        CommanderEligibility::LegendaryCreature => c.legendary && c.kind == CardKind::Creature,
+    }
+}
+
+pub(super) fn deck_color_violations(
+    card: &Characteristics,
+    commander_colors: &[Color],
+) -> (bool, bool) {
+    let outside_identity = card
+        .color_identity
+        .iter()
+        .any(|c| !commander_colors.contains(c));
+    // CR 903.5d applies independently, including to nonbasic lands.
+    let outside_land_colors = card
+        .subtypes
+        .iter()
+        .filter_map(|s| basic_land_color(s))
+        .any(|c| !commander_colors.contains(&c));
+    (outside_identity, outside_land_colors)
+}
+
 fn validate_deck_colors(
     player: PlayerId,
     id: &str,
     card: &Characteristics,
     commander: &Characteristics,
 ) -> Result<(), MatchAdmissionError> {
-    if card
-        .color_identity
-        .iter()
-        .any(|c| !commander.color_identity.contains(c))
-    {
+    let (outside_identity, outside_land_colors) =
+        deck_color_violations(card, &commander.color_identity);
+    if outside_identity {
         return Err(MatchAdmissionError::ColorIdentity {
             player,
             oracle_id: id.into(),
         });
     }
-    //903.5d is independent of color identity, including for nonbasic lands.
-    if card
-        .subtypes
-        .iter()
-        .filter_map(|s| basic_land_color(s))
-        .any(|c| !commander.color_identity.contains(&c))
-    {
+    if outside_land_colors {
         return Err(MatchAdmissionError::BasicLandColor {
             player,
             oracle_id: id.into(),
@@ -205,17 +225,14 @@ pub fn validate_pod(
                 oracle_id: deck.commander.clone(),
             }
         })?;
-        match profile.commander_policy.eligibility {
-            CommanderEligibility::LegendaryCreature => {
-                if !commander.characteristics.legendary
-                    || commander.characteristics.kind != CardKind::Creature
-                {
-                    return Err(MatchAdmissionError::UnsupportedCommander {
-                        player,
-                        oracle_id: deck.commander.clone(),
-                    });
-                }
-            }
+        if !commander_eligible(
+            &commander.characteristics,
+            profile.commander_policy.eligibility,
+        ) {
+            return Err(MatchAdmissionError::UnsupportedCommander {
+                player,
+                oracle_id: deck.commander.clone(),
+            });
         }
         let mut total = 0u64;
         let mut counts = BTreeMap::<String, u32>::new();
@@ -280,52 +297,84 @@ pub fn validate_pod(
             .map(|(oracle_id, count)| DeckEntry { oracle_id, count })
             .collect();
     }
-    let mut cards = Vec::with_capacity(400);
-    let mut commanders = Vec::with_capacity(4);
-    for (seat, deck) in normalized.decks.iter().enumerate() {
-        let owner = PlayerId(seat as u8);
-        let mut next = seat as u32 * 100;
-        commanders.push(CardId(next));
-        cards.push(CardSetup {
-            id: CardId(next),
-            oracle_id: deck.commander.clone(),
-            owner,
-            controller: owner,
-            zone: Zone::Command { owner },
-        });
-        next += 1;
-        for row in &deck.cards {
-            if row.oracle_id == deck.commander {
-                continue;
-            }
-            for _ in 0..row.count {
-                cards.push(CardSetup {
-                    id: CardId(next),
-                    oracle_id: row.oracle_id.clone(),
-                    owner,
-                    controller: owner,
-                    zone: Zone::Library { owner },
-                });
-                next += 1;
-            }
-        }
-        debug_assert_eq!(next, (seat as u32 + 1) * 100);
-    }
     Ok(ValidatedPod {
-        config: ScenarioConfig {
-            initial: ScenarioInitial {
-                turn_step: TurnStep::Untap,
-                ..ScenarioInitial::default()
-            },
-            mode: Mode::CommanderMatch,
-            players: 4,
-            profile: profile.name.clone(),
-            commanders,
-            cards,
-        },
+        config: physical_match_config(&profile.name, &normalized.decks),
         match_config: normalized,
     })
 }
+
+pub(super) fn physical_match_config(profile: &str, decks: &[Decklist; 4]) -> ScenarioConfig {
+    let physical = decks
+        .each_ref()
+        .map(|deck| physical_order(std::slice::from_ref(&deck.commander), &deck.cards));
+    physical_match_rosters(
+        profile,
+        std::array::from_fn(|i| {
+            (
+                std::slice::from_ref(&decks[i].commander),
+                physical[i].as_slice(),
+            )
+        }),
+    )
+}
+
+pub(super) fn physical_order(commanders: &[String], cards: &[DeckEntry]) -> Vec<String> {
+    commanders
+        .iter()
+        .cloned()
+        .chain(
+            cards
+                .iter()
+                .filter(|row| !commanders.contains(&row.oracle_id))
+                .flat_map(|row| std::iter::repeat_n(row.oracle_id.clone(), row.count as usize)),
+        )
+        .collect()
+}
+
+pub(super) fn physical_match_rosters(
+    profile: &str,
+    decks: [(&[String], &[String]); 4],
+) -> ScenarioConfig {
+    let mut cards = Vec::with_capacity(400);
+    let mut commanders = Vec::with_capacity(8);
+    let mut libraries = BTreeMap::new();
+    for (seat, (designations, physical)) in decks.into_iter().enumerate() {
+        let owner = PlayerId(seat as u8);
+        let mut library = Vec::with_capacity(physical.len());
+        for (offset, oracle_id) in physical.iter().enumerate() {
+            let id = CardId((seat * 100 + offset) as u32);
+            let zone = if designations.contains(oracle_id) {
+                commanders.push(id);
+                Zone::Command { owner }
+            } else {
+                library.push(id);
+                Zone::Library { owner }
+            };
+            cards.push(CardSetup {
+                id,
+                oracle_id: oracle_id.clone(),
+                owner,
+                controller: owner,
+                zone,
+            });
+        }
+        libraries.insert(owner, library);
+    }
+    ScenarioConfig {
+        initial: ScenarioInitial {
+            turn_step: TurnStep::Untap,
+            libraries,
+            ..ScenarioInitial::default()
+        },
+        mode: Mode::CommanderMatch,
+        players: 4,
+        profile: profile.into(),
+        commanders,
+        cards,
+    }
+}
+
+impl std::error::Error for MatchAdmissionError {}
 
 #[cfg(test)]
 mod tests {
@@ -552,6 +601,84 @@ mod tests {
             validate_deck_colors(PlayerId(0), "nonbasic-domain-fixture", &synthetic, white),
             Err(MatchAdmissionError::BasicLandColor { .. })
         ));
+    }
+    /// Ported from the retired Node contract: the match catalog binds Wall of
+    /// Wood's sole Defender keyword, and the profile-selected dated ban policy
+    /// reviews every pooled definition against its retained source.
+    #[test]
+    fn match_catalog_binds_sole_defender_and_the_current_commander_policy() {
+        let c = catalog();
+        let wall = c
+            .definitions
+            .iter()
+            .find(|d| d.name == "Wall of Wood")
+            .unwrap();
+        assert_eq!(wall.keywords, vec![KeywordAbility::Defender]);
+        assert!(wall.capabilities.contains(&Capability::DefenderV1));
+        let value = serde_json::to_value(wall).unwrap();
+        assert_eq!(
+            value["characteristics"]["mana_cost"],
+            serde_json::json!({"generic": "0", "colored": ["G"]})
+        );
+        assert_eq!(value["characteristics"]["power"], "0");
+        assert_eq!(value["characteristics"]["toughness"], "3");
+        assert_eq!(wall.characteristics.subtypes, vec!["Wall".to_owned()]);
+        let profile = match_profile("commander-foundations-v1").unwrap();
+        assert_eq!(profile.catalog(), &c);
+        let policy: serde_json::Value = serde_json::from_str(&profile.banned_list_raw).unwrap();
+        assert_eq!(policy["policy_version"], 1);
+        assert_eq!(policy["categories"]["lutri"], "companion_only");
+        assert_eq!(policy["html_sha256"].as_str().unwrap().len(), 64);
+        assert_eq!(
+            policy["offensive_policy"]["html_sha256"]
+                .as_str()
+                .unwrap()
+                .len(),
+            64
+        );
+        let offensive_names = policy["offensive_policy"]["names"].as_array().unwrap();
+        // Every named ban and offensive-policy record binds its archive row index.
+        let items = policy["named_bans"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .chain(policy["offensive_policy"]["records"].as_array().unwrap());
+        for item in items {
+            let record: serde_json::Value =
+                serde_json::from_str(item["record_json"].as_str().unwrap()).unwrap();
+            assert_eq!(record["sourceIndex"], item["source_index"]);
+            assert!(item["source_index"].is_u64());
+        }
+        assert!(!profile.bans.is_empty());
+        for ban in &profile.bans {
+            let record: serde_json::Value = serde_json::from_str(&ban.record_json).unwrap();
+            assert_eq!(record["sourceSha256"], ban.source_sha256);
+            let source = &record["source"];
+            assert!(
+                source["name"] == ban.name
+                    || source["card_faces"]
+                        .as_array()
+                        .is_some_and(|faces| faces.iter().any(|f| f["name"] == ban.name))
+            );
+        }
+        for d in &c.definitions {
+            let source: serde_json::Value =
+                serde_json::from_str(&d.provenance.source_json).unwrap();
+            assert_eq!(source["legalities"]["commander"], "legal", "{}", d.name);
+            assert!(!source["type_line"].as_str().unwrap().contains("Conspiracy"));
+            let text = source["oracle_text"].as_str().unwrap_or("").to_lowercase();
+            assert!(
+                !text
+                    .split(|c: char| !c.is_alphanumeric())
+                    .any(|w| w == "ante")
+            );
+            assert!(profile.banned_commander_card(&d.oracle_id).is_none());
+            assert!(!offensive_names.iter().any(|n| source["name"] == *n));
+            assert_eq!(
+                mtg_contracts::sha256(d.provenance.source_json.as_bytes()),
+                d.provenance.source_sha256
+            );
+        }
     }
     #[test]
     fn known_bans_are_distinct_from_unknown_or_unsupported_pool_and_policy_is_bound() {

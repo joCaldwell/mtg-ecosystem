@@ -1,0 +1,52 @@
+//! Shared helpers for the mtg-witness card witnesses in `tests/cards`.
+//! Development-only: exact frozen source compiled by mtg-compiler and run
+//! through mtg-core's `testkit` surface.
+// Doctests belong to mtg-core alone; rustdoc's collection pass skips this crate.
+#![cfg(not(doctest))]
+use mtg_compiler::CompileResult;
+use std::{
+    collections::HashMap,
+    sync::{Mutex, OnceLock},
+};
+
+/// The header for the exact rows in the current fixture directory.
+pub const CURRENT_MANIFEST: &str = mtg_compiler::fixtures::CURRENT_HEADER;
+
+pub mod equipped;
+pub mod temporary;
+
+/// Frozen witness compilation, memoized per test process. Lowering is a pure
+/// function of the exact manifest and source bytes, so every witness that
+/// rebuilds a scenario (per seed or case) reuses one result.
+pub fn compile(manifest: &str, raw: &str) -> CompileResult {
+    type Cache = Mutex<HashMap<(String, String), CompileResult>>;
+    static CACHE: OnceLock<Cache> = OnceLock::new();
+    let cache = CACHE.get_or_init(Default::default);
+    let key = (manifest.to_owned(), raw.to_owned());
+    if let Some(hit) = cache.lock().unwrap().get(&key) {
+        return hit.clone();
+    }
+    // Compile outside the lock; a concurrent duplicate is identical.
+    let result = mtg_compiler::compile_frozen_witness(manifest, raw);
+    cache.lock().unwrap().insert(key, result.clone());
+    result
+}
+
+/// Compile a fixture row under the newest registered header that pins its
+/// exact bytes, for witness helpers that read rows of more than one cut.
+pub fn compile_pinned(raw: &str) -> CompileResult {
+    let digest = mtg_contracts::sha256(raw.trim_end().as_bytes());
+    let archive = mtg_contracts::accepted_archives()
+        .unwrap()
+        .iter()
+        .rev()
+        .find(|archive| archive.record_sha256.contains(&digest))
+        .unwrap_or_else(|| panic!("fixture row {digest} is pinned by no registered header"));
+    let path = format!(
+        "{}/../../tests/fixtures/{}",
+        env!("CARGO_MANIFEST_DIR"),
+        archive.manifest_file
+    );
+    let header = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
+    compile(&header, raw)
+}

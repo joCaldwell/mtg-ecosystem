@@ -22,14 +22,41 @@ if [ "$(node --version 2>/dev/null || true)" != "v$engine_node" ]; then
     echo 'Select existing tools with MTG_ENGINE_TOOLCHAIN_ROOT; see docs/game-engine-development.md#toolchain-setup.' >&2
     exit 1
 fi
-# Source-only tools and doctor remain available when Rust is absent. Native
-# entry points select and validate their target before taking the build lock.
-if [ -f "$engine_root/scripts/engine-cache.py" ] && { [ -n "${CARGO_TARGET_DIR:-}" ] || rustc --version >/dev/null 2>&1; }; then
-    CARGO_TARGET_DIR=$(python3 "$engine_root/scripts/engine-cache.py" path)
+# Always pin CARGO_TARGET_DIR to this worktree's selected target/engine (while
+# preserving an explicit caller override through engine-cache.py path) so plain
+# `sh scripts/engine-env.sh cargo ...` never builds into a second target/debug
+# cache. Fall back to $engine_root/target/engine outside a Git checkout without
+# touching disk or requiring rustc.
+if [ -f "$engine_root/scripts/engine-cache.py" ] &&
+    engine_target=$(python3 -B "$engine_root/scripts/engine-cache.py" path 2>/dev/null); then
+    CARGO_TARGET_DIR=$engine_target
+    export CARGO_TARGET_DIR
+elif [ -z "${CARGO_TARGET_DIR:-}" ]; then
+    CARGO_TARGET_DIR="$engine_root/target/engine"
     export CARGO_TARGET_DIR
 fi
-CARGO_INCREMENTAL=${CARGO_INCREMENTAL:-0}
-export CARGO_INCREMENTAL
+# CARGO_INCREMENTAL stays unset unless chosen: Cargo profiles make dev/test/quick
+# incremental and keep release (retained binaries) non-incremental.
+# https://doc.rust-lang.org/cargo/reference/profiles.html#incremental
+# Worktrees build concurrently. Unless CARGO_BUILD_JOBS or CARGO_MAKEFLAGS is
+# explicit, every build takes tokens from one machine-wide jobserver
+# (scripts/engine-jobserver.py), so a lone build uses most of the CPUs and
+# concurrent builds share them: total compiler jobs, and with them peak memory,
+# stay bounded. MTG_ENGINE_JOBSERVER=0, or a pool that cannot start, falls back
+# to a per-build bound of a quarter of the CPUs (at least 4). Measured on 32
+# threads/30 GiB: jobs 8 keeps a cold contracts/compiler test build near 5.8 GiB
+# instead of 8.1 GiB.
+if [ -z "${CARGO_BUILD_JOBS:-}" ] && [ -z "${CARGO_MAKEFLAGS:-}" ] && [ "${MTG_ENGINE_JOBSERVER:-1}" != 0 ] &&
+    engine_jobserver=$(python3 -B "$engine_root/scripts/engine-jobserver.py" ensure 2>/dev/null); then
+    CARGO_MAKEFLAGS=$engine_jobserver
+    export CARGO_MAKEFLAGS
+elif [ -z "${CARGO_BUILD_JOBS:-}" ] && [ -z "${CARGO_MAKEFLAGS:-}" ]; then
+    engine_cpus=$(nproc 2>/dev/null || echo 4)
+    CARGO_BUILD_JOBS=$((engine_cpus / 4))
+    [ "$CARGO_BUILD_JOBS" -ge 4 ] || CARGO_BUILD_JOBS=4
+    [ "$CARGO_BUILD_JOBS" -le "$engine_cpus" ] || CARGO_BUILD_JOBS=$engine_cpus
+    export CARGO_BUILD_JOBS
+fi
 if [ "$#" -eq 0 ]; then
     echo 'Usage: sh scripts/engine-env.sh COMMAND [ARG ...]' >&2
     exit 2

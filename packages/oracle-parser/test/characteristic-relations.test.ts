@@ -4,7 +4,6 @@ import { lex } from "../src/lexer.ts";
 import { Cursor } from "../src/parser/cursor.ts";
 import { parseOracleText } from "../src/parser/index.ts";
 import { parseFilter, parseObjectRef, parseObjectSelection } from "../src/parser/refs.ts";
-import { analyzeCardBindings } from "../src/semantic/bindings.ts";
 const n = (value: number) => ({ amount: "fixed", value } as const);
 const you = { player: "you" } as const;
 function parsed(text: string, name?: string) {
@@ -88,12 +87,24 @@ describe("characteristic comparisons retain both sides and their scope", () => {
       "Destroy target creature with the same name.",
     ]) assert.equal(parseOracleText(text).ok, false, text);
   });
-  it("retains target provenance while keeping relational binding obligations unresolved", () => {
+  it("retains separate targets in a relational eligibility test", () => {
     const text = "Destroy target creature with the same name as target creature.";
     const result = parseOracleText(text, "Relation fixture", { includeSourceProvenance: true }); assert.ok(result.ok);
-    const graph = analyzeCardBindings({ identity: "relation-fixture", source: { name: "Relation fixture", layout: "normal", type_line: "Sorcery" }, faces: [{ sourceFaceIndex: 0, result }] });
-    assert.equal(graph.fullyBound, false);
-    assert.ok(graph.diagnostics.some(d => d.message.includes("Characteristic relations")));
     assert.equal(new Set(JSON.stringify(result).match(/line:0:\d+/g)).size, 2);
+  });
+});
+describe("an each-static's per-object count compares with each affected object", () => {
+  // Coat of Arms; CR 611.3a.
+  it("binds Coat of Arms' \"it\" to the affected object and scopes the count to it", () => {
+    const [ability] = parsed("Each creature gets +1/+1 for each other creature on the battlefield that shares at least one creature type with it.", "Coat of Arms");
+    const [modifier] = ability.effect.modifiers;
+    assert.equal(modifier.valueScope, "each-affected-object");
+    assert.deepEqual(modifier.forEach.characteristicRelations, [shared("creature-type", { ref: "affected-object" })]);
+  });
+  it("leaves a source-relative count unscoped", () => {
+    const [ability] = parsed("Creatures you control get +1/+1 for each other creature you control that shares a creature type with this creature.");
+    const [modifier] = ability.effect.modifiers;
+    assert.equal(modifier.valueScope, undefined);
+    assert.deepEqual(modifier.forEach.characteristicRelations, [shared("creature-type", { ref: "this", noun: "creature" })]);
   });
 });

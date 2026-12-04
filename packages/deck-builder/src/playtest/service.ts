@@ -6,14 +6,17 @@ import type { Database } from "../sqlite.ts";
 import { z } from "zod";
 import { type Actor, requireUi } from "../actor.ts";
 import { CARD_COLUMNS } from "../cards.ts";
-import { withTransaction } from "../db.ts";
+import { getSetting, setSetting, withTransaction } from "../db.ts";
 import { getDeck, requireDeck } from "../deck/service.ts";
 import { ServiceError } from "../errors.ts";
 import { getMemory, remember } from "../memory.ts";
 import {
   applyAction,
+  checkSaveRoom,
   actionSchema,
   makeObject,
+  makeOpponent,
+  MAX_OPPONENTS,
   shuffle,
   uiSchema,
   view,
@@ -31,18 +34,28 @@ export type {
   Zone,
   Row,
   Mode,
+  PlayerState,
+  Opponent,
+  PlayerCounter,
+  CounterKind,
+  DayNight,
+  GameStats,
+  MoveIntent,
+  PlaytestLogEntry,
+  PlaytestLogKind,
 } from "./model.ts";
 
 /** A card's table facts. Global card data, readable without an account (§18.6). */
 export function tableCard(db: Database, _actor: Actor | null, oracleId: string): TableCard {
   const c = db
     .prepare(
-      `SELECT ${CARD_COLUMNS}, faces_json FROM cards WHERE oracle_id = ?`,
+      `SELECT ${CARD_COLUMNS}, faces_json, layout FROM cards WHERE oracle_id = ?`,
     )
-    .get(oracleId) as (TableCard & { faces_json: string | null }) | undefined;
+    .get(oracleId) as (TableCard & { faces_json: string | null; layout: string | null }) | undefined;
   if (!c) throw new ServiceError("This card is not in the database", 404);
   return {
     image_small: c.image_small, image_normal: c.image_normal, image_art_crop: c.image_art_crop,
+    ...withBack(backImage(c.layout, c.image_normal)),
     oracle_id: c.oracle_id,
     name: c.name,
     mana_cost: c.mana_cost,
@@ -54,6 +67,19 @@ export function tableCard(db: Database, _actor: Actor | null, oracleId: string):
     faces: c.faces_json ? JSON.parse(c.faces_json) : [],
   };
 }
+// Two-sided layouts print a separate back image. Ingest stores only the front
+// URL; Scryfall serves the back at the same path under /back/
+// (https://scryfall.com/docs/api/images). null means every face shares the
+// front image (split, adventure, flip); an unknown back is left out, and the
+// table shows that face's text.
+const TWO_SIDED = new Set(["transform", "modal_dfc", "double_faced_token", "reversible_card"]);
+function backImage(layout: string | null, front: string | null | undefined): string | null | undefined {
+  if (!layout || !TWO_SIDED.has(layout)) return null;
+  return front?.includes("/front/") ? front.replace("/front/", "/back/") : undefined;
+}
+function withBack(back: string | null | undefined): { image_back?: string | null } {
+  return back === undefined ? {} : { image_back: back };
+}
 function read(db: Database, actor: Actor, deckId: number): PlaytestSession | null {
   requireDeck(db, actor, deckId);
   const row = db
@@ -61,8 +87,8 @@ function read(db: Database, actor: Actor, deckId: number): PlaytestSession | nul
     .get(deckId, actor.user_id) as { payload_json: string } | undefined;
   if (!row) return null;
   try {
-    const s = JSON.parse(row.payload_json) as PlaytestSession;
-    sessionSchema.parse(s);
+    // The parsed copy carries defaults for fields added within format 1.
+    const s = sessionSchema.parse(JSON.parse(row.payload_json)) as PlaytestSession;
     if (
       s.format !== 1 ||
       s.deck_id !== deckId ||
@@ -92,16 +118,33 @@ function read(db: Database, actor: Actor, deckId: number): PlaytestSession | nul
         all.length !== Object.keys(f.objects).length
       )
         throw Error();
+      const seats = f.opponents.length;
       for (const id of all) {
         const o = f.objects[id];
+        const onField = f.zones.battlefield.includes(id);
         if (
           !o ||
           o.id !== id ||
           !s.cards[o.oracle_id] ||
-          (o.attached_to && !f.zones.battlefield.includes(o.attached_to))
+          (o.attached_to && !f.zones.battlefield.includes(o.attached_to)) ||
+          // Seats exist; dummies own only tokens; off the battlefield the
+          // owner controls; a creature attacks a live player other than its
+          // controller (CR 508.1b).
+          o.owner > seats ||
+          o.controller > seats ||
+          o.control.some((seat) => seat > seats) ||
+          (o.control.length > 0 && o.control.at(-1) !== o.controller) ||
+          (o.owner !== 0 && (!o.token || !onField)) ||
+          (!onField && o.controller !== o.owner) ||
+          (o.attacking !== null &&
+            (!onField || o.attacking === o.controller || o.attacking > seats ||
+              (o.attacking > 0 && f.opponents[o.attacking - 1]!.defeated_turn !== null)))
         )
           throw Error();
       }
+      for (const o of [f.player, ...f.opponents])
+        for (const id of Object.keys(o.commander_damage))
+          if (f.objects[id]?.role !== "commander") throw Error();
     }
     uiSchema.parse(s.ui);
     return s;
@@ -132,6 +175,14 @@ const startSchema = z.object({
   session_id: z.string().optional(),
   expected_version: z.number().int().optional(),
 });
+/** A new game seats as many opponents as the player last chose, on any
+ * deck, stored on its own so which session was saved last never changes it;
+ * someone who never chose keeps goldfishing alone. */
+const OPPONENTS_SETTING = "playtest_opponents";
+function opponentCount(db: Database, actor: Actor): number {
+  const n = Number(getSetting(db, actor, OPPONENTS_SETTING));
+  return Number.isInteger(n) && n >= 0 && n <= MAX_OPPONENTS ? n : 0;
+}
 export function startPlaytest(
   db: Database,
   actor: Actor,
@@ -172,11 +223,17 @@ export function startPlaytest(
     const deck = getDeck(db, actor, deckId),
       cards: Record<string, TableCard> = {};
     const frame: Frame = {
+      step: 0,
       objects: {},
       zones: Object.fromEntries(
         ZONES.map((z) => [z, [] as string[]]),
       ) as Frame["zones"],
       life: 40,
+      player: { counters: {}, monarch: false, initiative: false, top_revealed: false, commander_damage: {} },
+      opponents: Array.from({ length: opponentCount(db, actor) }, (_, i) => makeOpponent(i + 1)),
+      day_night: "neither",
+      revealed: null,
+      stats: { drawn: 0, lands: 0, spells: 0, since_turn: null },
       turn: 0,
       opening: {
         stage: "choosing",
@@ -218,6 +275,7 @@ export function startPlaytest(
       frame,
       past: [],
       future: [],
+      log: [],
       ui: {
         selected: [],
         pinned: null,
@@ -242,6 +300,12 @@ export function startPlaytest(
     }
     return write(db, actor, session);
   });
+}
+/** Counts a save, refused before the version would pass what a stored
+ * session reads back (a safe integer). */
+function bump(s: PlaytestSession): void {
+  checkSaveRoom(s);
+  s.version++;
 }
 function checkVersion(
   s: PlaytestSession,
@@ -272,6 +336,12 @@ export function changePlaytest(
     if (!s) throw new ServiceError("Start a session first", 404);
     checkVersion(s, input.session_id, input.expected_version);
     const action = parsed.data;
+    // The same count seats no one, but it is still the player's choice for
+    // the next game.
+    if (action.type === "opponents" && action.count === s.frame.opponents.length) {
+      setSetting(db, actor, OPPONENTS_SETTING, String(action.count));
+      return view(s);
+    }
     applyAction(
       s,
       action,
@@ -281,7 +351,8 @@ export function changePlaytest(
     );
     s.ui.selected = s.ui.selected.filter((id) => !!s.frame.objects[id]);
     if (s.ui.pinned && !s.frame.objects[s.ui.pinned]) s.ui.pinned = null;
-    s.version++;
+    bump(s);
+    if (action.type === "opponents") setSetting(db, actor, OPPONENTS_SETTING, String(action.count));
     return write(db, actor, s);
   });
 }
@@ -323,7 +394,7 @@ export function savePlaytestUi(
         );
     }
     Object.assign(s.ui, patch);
-    s.version++;
+    bump(s);
     return write(db, actor, s);
   });
 }

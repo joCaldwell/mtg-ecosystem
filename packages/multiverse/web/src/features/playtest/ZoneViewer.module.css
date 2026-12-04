@@ -1,14 +1,15 @@
-.drawer {
-  position: absolute;
-  inset: var(--s-4) var(--s-5) auto;
-  max-height: calc(100% - var(--s-6));
+.viewer {
+  /* PlayTable places it beside the pile and caps its size; it fits its cards. */
+  --viewer-card-w: 11.25rem;
+  inline-size: calc(var(--cols, 4) * var(--viewer-card-w) + (var(--cols, 4) - 1) * var(--s-5) + 2 * var(--s-6) + 1rem);
+  min-inline-size: min(100%, 28rem);
+  max-block-size: inherit;
   display: flex;
   flex-direction: column;
   background: var(--overlay);
   border: 1px solid var(--line-strong);
   border-radius: var(--r-lg);
   box-shadow: var(--shadow-pop);
-  z-index: var(--z-sticky);
   overflow: hidden;
 }
 .header {
@@ -16,78 +17,86 @@
   flex-wrap: wrap;
   gap: var(--s-4) var(--s-5);
   align-items: center;
-  padding: var(--s-5) var(--s-6);
-  border-bottom: 1px solid var(--line-strong);
+  padding: var(--s-4) var(--s-4) var(--s-4) var(--s-6);
+  border-bottom: 1px solid var(--line);
   flex-shrink: 0;
 }
 .header h2 {
   margin-right: auto;
   font-size: var(--text-lg);
 }
-.header > input:not(.number) {
-  flex: 0 1 var(--text-card-w);
+.count {
+  margin-left: var(--s-3);
+  color: var(--muted);
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+}
+.search { flex: 0 1 var(--text-card-w); min-width: 0; }
+.grid {
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow: auto;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(var(--viewer-card-w), 1fr));
+  align-content: start;
+  gap: var(--s-6) var(--s-5);
+  margin: 0;
+  padding: var(--s-6);
+  list-style: none;
+}
+.cell {
+  display: grid;
+  gap: var(--s-3);
   min-width: 0;
 }
-.number {
-  width: var(--playtest-number-w);
-}
-.list {
-  padding: var(--s-5) var(--s-6);
-  overflow: auto;
-  min-height: 0;
-}
-.item {
+.caption {
   display: flex;
-  gap: var(--s-5);
   align-items: center;
-  padding: var(--s-3) var(--s-4);
-  border-bottom: 1px solid var(--line);
-  min-height: var(--zone-header-h);
-}
-.item:hover {
-  background: var(--hover);
-}
-.item input {
-  accent-color: var(--sel);
-}
-.name {
-  text-align: left;
-  flex: 1;
-  padding: var(--s-4);
-  color: var(--text);
-}
-.mono {
-  font-family: var(--font-mono);
+  gap: var(--s-2);
+  min-height: var(--tap-control-size);
   color: var(--muted);
+  font: var(--text-xs) var(--font-mono);
+}
+.position { margin-right: auto; }
+.reorder {
+  display: inline-grid;
+  place-items: center;
+  width: var(--tap-control-size);
+  height: var(--tap-control-size);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-sm);
+  color: var(--text-soft);
+  font-size: var(--text-md);
+}
+.reorder:hover:not(:disabled) { background: var(--hover); border-color: var(--line-hover); }
+.reorder:disabled { color: var(--disabled-ink); border-color: var(--disabled-line); }
+.empty {
+  grid-column: 1 / -1;
+  padding: var(--s-6) 0;
+  color: var(--faint);
 }
 .footer {
-  padding: var(--s-5) var(--s-6);
-  border-top: 1px solid var(--line-strong);
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--s-4);
+  padding: var(--s-4) var(--s-6);
+  border-top: 1px solid var(--line);
   flex-shrink: 0;
 }
-.selectedCount {
+.selected {
   margin-right: auto;
   color: var(--muted);
   font-size: var(--text-sm);
 }
-.empty {
-  padding: var(--s-6) var(--s-4);
-  color: var(--faint);
-}
 .moveLabel {
   margin-left: var(--s-5);
-  color: var(--faint);
+  color: var(--text-soft);
   font-size: var(--text-xs);
 }
-/* Reordering is a frequent, precise action: give each arrow a full target. */
-.item .reorder {
-  justify-content: center;
-  min-width: var(--tap-control-size);
-  height: var(--tap-control-size);
-  padding: 0;
-  font-size: var(--text-md);
+/* Move targets stay legible while nothing is selected. */
+.footer button:disabled {
+  color: var(--text-soft);
+  border-color: var(--line-strong);
+  opacity: .7;
 }
