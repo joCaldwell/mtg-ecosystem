@@ -1087,3 +1087,6 @@ fn mana_undo_receipt_counter_kinds_are_admitted() {
     let err = restore_rejection(&forged, |_| {});
     assert!(!err.is_empty());
 }
+
+#[path = "counter_placements.rs"]
+mod counter_placements;

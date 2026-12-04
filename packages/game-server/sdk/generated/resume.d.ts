@@ -2551,6 +2551,12 @@ export type EventPattern =
       threshold: number;
     }
   | {
+      counter: CounterKind;
+      event: "counters_placed";
+      object: Pred;
+      placer?: PlayerExpr | null;
+    }
+  | {
       event: "enters";
       object: Pred;
     }

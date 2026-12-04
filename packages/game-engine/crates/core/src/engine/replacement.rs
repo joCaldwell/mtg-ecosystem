@@ -760,7 +760,9 @@ fn distinct_sources(offered: &[ReplacementKey]) -> Result<Vec<ObjectId>, String>
     Ok(sources)
 }
 fn record_quantity(txn: &mut RulesTxn, application: QuantityApplication) {
-    if !application.applied.is_empty() {
+    // Counter settlement checks the committed amount even if no quantity
+    // replacement applied. The trace still projects replacement lineage.
+    if application.counter.is_some() || !application.applied.is_empty() {
         txn.quantity_log.push(application);
     }
 }

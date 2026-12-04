@@ -5425,3 +5425,26 @@ fn attachment_words_name_the_sources_own_kind() {
         );
     }
 }
+
+#[test]
+fn an_ordinary_trigger_antecedent_requires_a_checked_amount() {
+    const NEST: &str =
+        include_str!("../../../../tests/fixtures/cards/1f21cf59-6390-44b4-ab2e-ef290dfd8c85.json");
+    let missing = edit_source(NEST, |row| {
+        let text =
+            "When this enchantment enters, create that many 1/1 black Insect creature tokens.";
+        row["source"]["oracle_text"] = json!(text);
+        let result = &mut row["faces"][0]["result"];
+        result["abilities"][0]["trigger"] = json!({
+            "trigger": "enters",
+            "what": {"ref": "this", "noun": "enchantment"}
+        });
+        result["lines"][0]["text"] = json!(text);
+        result["lines"][0]["ability"] = result["abilities"][0].clone();
+    });
+    let CompileResult::Unsupported { path, reason } = compile(CURRENT, &missing) else {
+        panic!("entry unexpectedly supplied an amount");
+    };
+    assert_eq!(path, "operand");
+    assert_eq!(reason, "operand:amount:quantity_event_unavailable");
+}

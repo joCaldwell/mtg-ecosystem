@@ -494,7 +494,8 @@ fn validate_trigger_branch(
             txn.validate_fact_identity(holder)?;
             holder.zone == Zone::Battlefield
                 && matches!(change.holder, CounterHolder::Permanent { object, controller }
-                        if object == holder.object && controller == holder.controller)
+                        if object == holder.object && controller.0 < 4
+                            && (change.current > change.previous || controller == holder.controller))
                 && !change.previous.is_negative()
                 && !change.current.is_negative()
                 && change.placed_by.is_none_or(|player| player.0 < 4)
@@ -506,11 +507,13 @@ fn validate_trigger_branch(
                         && entry.occurrence == member.occurrence
                         && entry.member < member.member
                 })
-                && matches!(pattern, EventPattern::CounterThreshold { object: pred, counter, threshold, increasing }
-                        if change.counter == *counter
-                            && change.crosses(*threshold, *increasing)
-                            && holds(pred, Some(&frozen(holder)), controller, holder.object,
-                                &identity(holder.object)))
+                && counter_pattern_holds(
+                    pattern,
+                    change,
+                    &frozen(holder),
+                    controller,
+                    &identity(holder.object),
+                )
         }
         TriggerEventWitness::ResolutionPaid { .. }
         | TriggerEventWitness::ResolutionMoved { .. } => false,
@@ -1265,8 +1268,20 @@ fn valid_trigger_occurrence(
                     |fact| matches!(fact, history_query::HistoryFact::Discarded { cycled: recorded } if recorded == cycled)),
             (
                 TriggerOccurrenceId::Batch(id),
-                TriggerEventWitness::CounterChanged { member, .. }
-                | TriggerEventWitness::ZoneChange { member, .. },
+                TriggerEventWitness::CounterChanged { member, change, holder },
+            ) => {
+                member.occurrence == *id && id.batch < txn.state.rules.next_batch_id
+                    && (change.current <= change.previous || change.placed_by.is_some_and(|player| {
+                        txn.history_member_matches(member, player, |fact| {
+                            matches!(fact, HistoryFact::CountersPlaced {
+                                change: recorded, holder: Some(facts), ..
+                            } if recorded == change && facts == holder)
+                        })
+                    }))
+            }
+            (
+                TriggerOccurrenceId::Batch(id),
+                TriggerEventWitness::ZoneChange { member, .. },
             ) => member.occurrence == *id && id.batch < txn.state.rules.next_batch_id,
             (TriggerOccurrenceId::Batch(id), TriggerEventWitness::Grouped { members, .. }) => {
                 members

@@ -1233,7 +1233,12 @@ fn evaluated_amount(
         },
         Amount::Var {
             of: Ref::EventAmount,
-        } => match &txn.entry(frame.stack_id)?.kind.event_binding()?.amount {
+        } => match txn
+            .entry(frame.stack_id)?
+            .kind
+            .event_binding()?
+            .role_amount(kir::EventAmountRole::Occurrence)
+        {
             Some(amount) => amount.clone(),
             None => return Ok(Resolved::Absent(AbsentReason::NoEventMember)),
         },
