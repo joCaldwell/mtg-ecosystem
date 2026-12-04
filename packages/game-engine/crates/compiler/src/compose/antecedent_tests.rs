@@ -44,6 +44,8 @@ const STRATEGIC_BETRAYAL: &str = record!("0127c13f-7b0f-44c3-8b35-97f306c5f239")
 const CURSE_OF_OPULENCE: &str = record!("ba0d3df2-3acf-46d7-8d64-8d67d1579adc");
 const LAQUATUSS_CHAMPION: &str = record!("693ddb18-00d2-4784-90a0-701a64195034");
 const STARSCREAM: &str = record!("3e924a35-0e08-4050-b33a-a143d2ab5aea");
+const SHEPHERD_OF_THE_CLOUDS: &str = record!("c0535854-e4e7-43e4-bc5c-7cc95fb17929");
+const COURT_OF_ARDENVALE: &str = record!("be14d3be-295e-431c-b891-590164b730dd");
 use crate::tests::CURRENT;
 
 fn printed(kind: CardKind) -> Card<'static> {
@@ -878,5 +880,128 @@ fn a_reference_inside_a_negation_still_resolves() {
         serde_json::json!({"ref": "event-player", "role": "controller-of-event-object"});
     for path in ["/effects/0/condition/of/who", "/effects/0/steps/0/who"] {
         assert_eq!(entry(&refs, path)["ref"], controller, "{path}");
+    }
+}
+
+/// "Return target permanent card with mana value 3 or less from your
+/// graveyard to your hand. Return that card to the battlefield instead if
+/// [C]" (Shepherd of the Clouds; Court of Ardenvale): "that card" is the
+/// one announced target, which enters under your control through the
+/// printed target's own move (CR 110.2a, 608.2c, 614.15), type-blind.
+#[test]
+fn that_card_from_your_graveyard_enters_as_the_announced_target() {
+    for (raw, selection) in [
+        (SHEPHERD_OF_THE_CLOUDS, "line:1:6"),
+        (COURT_OF_ARDENVALE, "line:1:8"),
+    ] {
+        let (compiled, trace) = traced(|| compile(CURRENT, raw));
+        let CompileResult::Lowered { definition } = compiled else {
+            panic!("{selection} must lower: {compiled:?}");
+        };
+        let program = &definition.triggered.last().unwrap().program;
+        assert!(matches!(
+            program.targets.as_slice(),
+            [target] if target.domain == TargetDomain::OwnGraveyardCard
+        ));
+        assert_eq!(
+            trace,
+            [Bound {
+                block: 1,
+                word: "that",
+                resolved: Resolved::Target {
+                    selection: selection.into()
+                },
+            }]
+        );
+        let card = SetExpr::target(0);
+        let [
+            Instruction::Kernel {
+                node:
+                    kir::Node::If {
+                        then,
+                        otherwise: Some(otherwise),
+                        ..
+                    },
+                ..
+            },
+        ] = program.instructions.as_slice()
+        else {
+            panic!("unexpected program {program:?}");
+        };
+        assert_eq!(
+            **then,
+            kir::Node::Do(Verb::Move {
+                what: card.clone(),
+                to: kir::Destination::Battlefield {
+                    controller: PlayerExpr::you(Context::Triggered),
+                    tapped: false,
+                },
+            })
+        );
+        assert_eq!(
+            **otherwise,
+            kir::Node::Do(Verb::Move {
+                what: card,
+                to: kir::Destination::OwnerHand,
+            })
+        );
+    }
+}
+
+/// Shepherd of the Clouds' trigger block with its effects edited.
+fn shepherd_with(edit: impl FnOnce(&mut serde_json::Value)) -> super::tests::EditedSource {
+    super::tests::edit_source(SHEPHERD_OF_THE_CLOUDS, |row| {
+        let result = &mut row["faces"][0]["result"];
+        edit(&mut result["abilities"][1]["effects"]);
+        result["lines"][1]["ability"] = result["abilities"][1].clone();
+    })
+}
+
+/// Neighbours: only your own card enters this way. A card from any
+/// graveyard (put under your control) and a permanent target reject at the
+/// move; a card an earlier instruction moved is a new object (CR 400.7),
+/// which the account already refuses to name.
+#[test]
+fn that_card_enters_only_from_your_graveyard_unmoved() {
+    let foreign = |exile: bool| {
+        shepherd_with(move |effects| {
+            let step = &mut effects[0]["steps"][0];
+            let original = &mut step["original"];
+            original["what"]["filter"]["zone"]["owner"] = "any".into();
+            if exile {
+                original["effect"] = "exile".into();
+                original.as_object_mut().unwrap().remove("to");
+            } else {
+                original["to"] = "owner".into();
+            }
+            step["instead"][0]["controller"] = "you".into();
+        })
+    };
+    let permanent = shepherd_with(|effects| {
+        let step = &mut effects[0]["steps"][0];
+        let filter = step["original"]["what"]["filter"].as_object_mut().unwrap();
+        filter.insert("cls".into(), "permanent".into());
+        filter.remove("permanent");
+        filter.remove("zone");
+        step["original"]["to"] = "owner".into();
+        step["instead"][0]["what"]["filter"] = serde_json::json!({"cls": "permanent"});
+    });
+    let moved = shepherd_with(|effects| {
+        let step = effects[0]["steps"][0].clone();
+        *effects = serde_json::json!([
+            {"steps": [step["original"]]},
+            {"steps": [step["instead"][0]]}
+        ]);
+    });
+    for (edited, expected) in [
+        (foreign(false), "operand:object:pronoun:graveyard_entry_owner"),
+        (foreign(true), "operand:object:pronoun:graveyard_entry_owner"),
+        (permanent, "operand:object:pronoun:noncard_entry"),
+        (moved, "account:ref:moved"),
+    ] {
+        match super::tests::compile(CURRENT, &edited) {
+            CompileResult::Unsupported { reason, .. } => assert_eq!(reason, expected),
+            other => panic!("{expected}: {other:?}"),
+        }
     }
 }

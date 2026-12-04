@@ -46,13 +46,7 @@ pub(super) fn target_group(
         if !battlefield(&cx.program.targets[slot as usize].domain) {
             return Err(operand("object", "pronoun:nonpermanent_target"));
         }
-        if kir::references_moved_object(
-            cx.program
-                .instructions
-                .get(cx.floor.instructions..)
-                .unwrap_or_default(),
-            Ref::Target { slot },
-        ) {
+        if moved(cx, Ref::Target { slot }) {
             return Err(operand("object", "pronoun:moved_target"));
         }
     }
@@ -93,13 +87,7 @@ pub(super) fn permanent(cx: &StepCx<'_>, object: &ast::ObjectRef) -> Result<Ref,
     {
         return Err(operand("object", "pronoun:nonpermanent_target"));
     }
-    if kir::references_moved_object(
-        cx.program
-            .instructions
-            .get(cx.floor.instructions..)
-            .unwrap_or_default(),
-        resolved,
-    ) {
+    if moved(cx, resolved) {
         return Err(operand(
             "object",
             match resolved {
@@ -111,6 +99,53 @@ pub(super) fn permanent(cx: &StepCx<'_>, object: &ast::ObjectRef) -> Result<Ref,
     #[cfg(test)]
     record(cx, object, &resolved);
     Ok(resolved)
+}
+
+/// CR 400.7: an earlier instruction of the mode moved `named`, so a
+/// pronoun read now would name a new object. An "instead" alternative
+/// lowers with its original set aside (CR 614.15), so the original is
+/// never earlier.
+fn moved(cx: &StepCx<'_>, named: Ref) -> bool {
+    kir::references_moved_object(
+        cx.program
+            .instructions
+            .get(cx.floor.instructions..)
+            .unwrap_or_default(),
+        named,
+    )
+}
+
+/// CR 110.2a, 400.3, 608.2c: the card in your graveyard a pronoun names,
+/// as the announced target slot the account resolved it to, when a step
+/// puts it onto the battlefield. `None` leaves any referent other than an
+/// announced target to the move's own lowering. A target in another zone,
+/// or in a graveyard that may not be yours, rejects: only your own card
+/// enters under the control of the player putting it there with no printed
+/// controller. A card an earlier instruction moved is a new object, which
+/// the pronoun does not name (CR 400.7).
+pub(super) fn own_graveyard_card(
+    cx: &StepCx<'_>,
+    object: &ast::ObjectRef,
+) -> Result<Option<u32>, Failure> {
+    if !matches!(object, ast::ObjectRef::It(_) | ast::ObjectRef::That(_)) {
+        return Ok(None);
+    }
+    let Ok(Ref::Target { slot }) = convert(cx, object, true) else {
+        return Ok(None);
+    };
+    match cx.program.targets.get(slot as usize).map(|target| &target.domain) {
+        Some(TargetDomain::OwnGraveyardCard | TargetDomain::OwnGraveyardCreatureCard) => {}
+        Some(TargetDomain::GraveyardCard { .. } | TargetDomain::PlayerGraveyardCards { .. }) => {
+            return Err(operand("object", "pronoun:graveyard_entry_owner"));
+        }
+        _ => return Err(operand("object", "pronoun:noncard_entry")),
+    }
+    if moved(cx, Ref::Target { slot }) {
+        return Err(operand("object", "pronoun:moved_target"));
+    }
+    #[cfg(test)]
+    record(cx, object, &Ref::Target { slot });
+    Ok(Some(slot))
 }
 
 /// CR 608.2c, 603.7c: the permanent or captured set a pronoun names.
