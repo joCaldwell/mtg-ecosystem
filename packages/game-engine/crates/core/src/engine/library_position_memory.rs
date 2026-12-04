@@ -301,7 +301,6 @@ impl RulesTxn {
     /// CR 701.20e: `viewer` alone looked at these cards of another
     /// player's library, in place.
     #[inline]
-    #[inline]
     pub(in crate::engine) fn remember_looked_library_cards(
         &mut self,
         viewer: PlayerId,
