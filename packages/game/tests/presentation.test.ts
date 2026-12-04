@@ -107,6 +107,10 @@ test('live table model uses permitted data, exact totals and keeps private hand 
   assert.equal(route(`https://cards.scryfall.io/normal/front/0/9/${id}.jpg?1791578423`, 'hand'), `/api/card-images/normal/front/0/9/${id}.jpg?1791578423`);
   for (const other of [`https://cards.scryfall.io/png/front/0/9/${id}.png`, `https://evil.example/normal/front/0/9/${id}.jpg`, `https://cards.scryfall.io/normal/front/0/9/${id}.jpg?x=1`])
     assert.equal(route(other, 'battlefield'), null, other);
+  // Only a same-origin, root-relative route: anything else shows text.
+  const image = `https://cards.scryfall.io/normal/front/0/9/${id}.jpg`;
+  for (const bad of ['https://evil.example/api', '//evil.example/api', '/\\evil.example', 'api/card-images', '/api/card-images/', '/api/../x', '/api?x', '/api#x', ''])
+    assert.equal(ownOriginImages(bad)(image, 'hand'), null, bad);
   assert.equal(livePlayModel({ ...changed, state: { status: 'pending' } }, metadata), null);
   assert.ok(livePlayModel(changed, null)!.hand.cards.every(value => value.face.name === 'Unidentified card' && !value.face.image));
 });

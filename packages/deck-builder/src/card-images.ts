@@ -34,21 +34,38 @@ export function cardImageSource(pathname: string, search: string): string | null
 type Fetch = (input: string, init: RequestInit) => Promise<Response>;
 export interface CardImageOptions {
   fetch?: Fetch;
-  /** Total cached bytes, least recently used out first. */
+  /** Memory budget: cached bytes plus a full-size reservation for every
+   * download in flight. Least recently used out first. */
   cacheBytes?: number;
 }
 
+/** Why an image was not served: no valid upstream JPEG, or no room to fetch one now. */
+export type CardImageMiss = "unavailable" | "busy";
+
 export function createCardImages({ fetch: get = fetch, cacheBytes = 64 * 1024 * 1024 }: CardImageOptions = {}) {
+  // Keyed by account and source, never by source alone. A shared entry would
+  // answer fast for a card another player just looked at, so response timing
+  // would tell one account which private cards another holds. Per-account
+  // keys cost repeat downloads of public cards across players, which
+  // Scryfall's file origin allows (no rate limits), and stay within the same
+  // total budget. In-flight downloads are shared on the same key for the same
+  // reason.
   const cache = new Map<string, Buffer>();
-  const pending = new Map<string, Promise<Buffer | null>>();
+  const pending = new Map<string, Promise<Buffer | CardImageMiss>>();
+  // Bytes held: cached images plus MAX_IMAGE_BYTES for each download in
+  // flight, so concurrent downloads can never take memory past cacheBytes.
   let held = 0;
-  function remember(key: string, bytes: Buffer) {
-    if (bytes.length > cacheBytes) return;
-    cache.set(key, bytes); held += bytes.length;
-    while (held > cacheBytes) {
+  function evictTo(limit: number) {
+    while (held > limit && cache.size) {
       const [oldest, value] = cache.entries().next().value!;
       cache.delete(oldest); held -= value.length;
     }
+  }
+  function remember(key: string, bytes: Buffer) {
+    if (cache.has(key)) return;
+    evictTo(cacheBytes - bytes.length);
+    if (held + bytes.length > cacheBytes) return;
+    cache.set(key, bytes); held += bytes.length;
   }
   async function download(source: string): Promise<Buffer | null> {
     // Nothing identifying the viewer goes upstream: no cookies, referrer or
@@ -73,21 +90,31 @@ export function createCardImages({ fetch: get = fetch, cacheBytes = 64 * 1024 * 
     const bytes = Buffer.concat(chunks);
     return bytes.length > 2 && bytes[0] === 0xff && bytes[1] === 0xd8 ? bytes : null;
   }
-  async function image(source: string): Promise<Buffer | null> {
-    const hit = cache.get(source);
-    if (hit) { cache.delete(source); cache.set(source, hit); return hit; }
-    let flight = pending.get(source);
+  async function image(account: string, source: string): Promise<Buffer | CardImageMiss> {
+    const key = `${account}\n${source}`;
+    const hit = cache.get(key);
+    if (hit) { cache.delete(key); cache.set(key, hit); return hit; }
+    let flight = pending.get(key);
     if (!flight) {
-      flight = download(source).catch(() => null).finally(() => pending.delete(source));
-      pending.set(source, flight);
+      // Reserve a full-size image before downloading; refuse when even an
+      // empty cache leaves no room (the table then shows the card as text).
+      evictTo(cacheBytes - MAX_IMAGE_BYTES);
+      if (held + MAX_IMAGE_BYTES > cacheBytes) return "busy";
+      held += MAX_IMAGE_BYTES;
+      flight = download(source)
+        .then(bytes => bytes ?? "unavailable" as const, () => "unavailable" as const)
+        .finally(() => { held -= MAX_IMAGE_BYTES; pending.delete(key); });
+      pending.set(key, flight);
+      const bytes = await flight;
+      if (typeof bytes !== "string") remember(key, bytes);
+      return bytes;
     }
-    const bytes = await flight;
-    if (bytes && !cache.has(source)) remember(source, bytes);
-    return bytes;
+    return flight;
   }
-  /** Serves GET/HEAD for a card image route. The caller authenticates and
-   * rate-limits first; nothing here touches the database. */
-  async function serve(req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> {
+  /** Serves GET/HEAD for a card image route to one signed-in account. The
+   * caller authenticates and rate-limits first; nothing here touches the
+   * database. */
+  async function serve(req: IncomingMessage, res: ServerResponse, url: URL, account: string): Promise<void> {
     const source = cardImageSource(url.pathname, url.search);
     const fail = (status: number, error: string) => {
       res.writeHead(status, { "Content-Type": "application/json", "Cache-Control": "no-store" });
@@ -95,12 +122,15 @@ export function createCardImages({ fetch: get = fetch, cacheBytes = 64 * 1024 * 
     };
     if (req.method !== "GET" && req.method !== "HEAD") return fail(405, "Card images are read-only");
     if (!source) return fail(404, "Card image not found");
-    const bytes = await image(source);
-    if (!bytes) return fail(502, "Card image unavailable");
-    // Versioned by Scryfall's query, so a changed printing gets a new URL.
+    const bytes = await image(account, source);
+    if (bytes === "busy") { res.setHeader("Retry-After", "1"); return fail(503, "Card images are busy"); }
+    if (bytes === "unavailable") return fail(502, "Card image unavailable");
+    // no-store: a browser cache would keep which hand cards a player saw
+    // after sign-out (docs/game-client.md: no private cache). The page's own
+    // image elements cover one session.
     res.writeHead(200, {
       "Content-Type": "image/jpeg", "Content-Length": String(bytes.length),
-      "Cache-Control": "private, max-age=604800, immutable", "X-Content-Type-Options": "nosniff",
+      "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
       "Cross-Origin-Resource-Policy": "same-origin",
     });
     res.end(req.method === "HEAD" ? undefined : bytes);

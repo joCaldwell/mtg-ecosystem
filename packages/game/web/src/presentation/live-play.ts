@@ -20,10 +20,16 @@ type Printed = PresentationArtifact['cards'][number];
 export type CardImages = (url: string, zone: ZoneName) => string | null;
 export const publicZoneImages: CardImages = (url, zone) => zone === 'battlefield' || zone === 'command' || zone === 'stack' ? url : null;
 const SCRYFALL_IMAGE = /^https:\/\/cards\.scryfall\.io\/((?:small|normal|large)\/(?:front|back)\/[0-9a-f]\/[0-9a-f]\/[0-9a-f-]{36}\.jpg(?:\?\d{1,12})?)$/;
+// A same-origin, root-relative path: `/segment/segment`. Absolute URLs,
+// protocol-relative `//host` and `/\host` (browsers read both as a host),
+// queries, fragments and dot segments are refused.
+const OWN_ORIGIN_ROUTE = /^(?:\/(?!\.{1,2}(?:\/|$))[A-Za-z0-9._~-]+)+$/;
 /** Every zone through the host's own-origin image route (deck-builder
  * `/api/card-images`), so no third party learns which cards a seat sees,
- * private hand included. Anything but an exact Scryfall card image stays text. */
+ * private hand included. Anything but an exact Scryfall card image stays text,
+ * and a route that is not a same-origin path shows every card as text. */
 export function ownOriginImages(route: string): CardImages {
+  if (!OWN_ORIGIN_ROUTE.test(route)) return () => null;
   return (url) => { const path = SCRYFALL_IMAGE.exec(url)?.[1]; return path ? `${route}/${path}` : null; };
 }
 

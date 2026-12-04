@@ -700,9 +700,9 @@ export function createApp(db: Database, opts: AppOptions = {}) {
       if (url.pathname.startsWith(CARD_IMAGE_ROUTE)) {
         const actor = await resolveActor(req, mode);
         logging.actor(actor);
+        if (mode === "hosted") rateLimit(actor ? "card_image" : "unauthenticated", actor ? String(actor.user_id) : clientIp(req));
         if (!actor) return json(401, { error: "Sign in is required" });
-        if (mode === "hosted") rateLimit("card_image", String(actor.user_id));
-        return await cardImages.serve(req, res, url);
+        return await cardImages.serve(req, res, url, String(actor.user_id));
       }
       // Coordinator owns short reentrant SQL reservations. Native I/O must
       // never run under the HTTP handler's database reservation.
