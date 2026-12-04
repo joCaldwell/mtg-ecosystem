@@ -3,13 +3,6 @@ use super::*;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "continuation", rename_all = "snake_case", deny_unknown_fields)]
 pub enum CommanderContinuation {
-    ResolutionDraw {
-        resume: FrameLink,
-    },
-    Draw {
-        player: PlayerId,
-        remaining: Quantity,
-    },
     StateBased {
         resume: FrameLink,
     },
@@ -76,18 +69,6 @@ impl RulesTxn {
         offer_commander_sba(self, resume)
     }
 
-    // CR 903.9b applies from any zone, including drawing a tucked commander.
-    // No library row becomes visible and no hidden object handle is minted.
-    #[inline]
-    pub(super) fn offer_commander_draw(
-        &mut self,
-        player: PlayerId,
-        card: CardId,
-        remaining: &Quantity,
-    ) -> Result<bool, String> {
-        offer_commander_draw(self, player, card, remaining)
-    }
-
     #[inline]
     pub(super) fn answer_commander_return(
         &mut self,
@@ -124,6 +105,7 @@ fn previous_commander_choices(txn: &RulesTxn) -> Vec<(ObjectId, bool)> {
             continuation: CommanderContinuation::StateBasedBatch { choices, .. },
             ..
         } => choices.clone(),
+        Frame::ReplacementOrder { order } => replacement::commander_answers(order),
         _ => vec![],
     }
 }
@@ -242,29 +224,6 @@ fn offer_commander_sba(txn: &mut RulesTxn, resume: Frame) -> Result<bool, String
         Ok(false)
     }
 }
-fn offer_commander_draw(
-    txn: &mut RulesTxn,
-    player: PlayerId,
-    card: CardId,
-    remaining: &Quantity,
-) -> Result<bool, String> {
-    if txn.state.rules.commanders.history(card).is_none() {
-        return Ok(false);
-    }
-    let object = txn.object_id(card).ok_or("missing commander draw source")?;
-    if txn.current(object)?.zone != (Zone::Library { owner: player }) {
-        return Err("commander draw source invariant".into());
-    }
-    txn.rules_mut().frame = Frame::CommanderReturn {
-        object,
-        destination: Zone::Hand { owner: player },
-        continuation: CommanderContinuation::Draw {
-            player,
-            remaining: remaining.clone(),
-        },
-    };
-    Ok(true)
-}
 fn answer_commander_return(
     txn: &mut RulesTxn,
     object: ObjectId,
@@ -290,16 +249,6 @@ fn resume_commander_return(
     let owner = txn.state.rules.cards[&object.card].owner;
     let present = txn.current(object).is_ok() && txn.is_live(owner);
     match continuation {
-        CommanderContinuation::ResolutionDraw { resume } => {
-            txn.finish_commander_draw(resume, present.then_some(to_command))?;
-        }
-        CommanderContinuation::Draw { player, remaining } => {
-            if present {
-                txn.finish_turn_draw_attempt(player, remaining, to_command)?;
-            } else {
-                txn.grant_turn_priority()?;
-            }
-        }
         CommanderContinuation::StateBasedBatch {
             mut remaining,
             mut choices,
@@ -411,27 +360,6 @@ fn validate_commander_state(txn: &RulesTxn) -> Result<(), String> {
         }
         let current = txn.current(*object)?;
         match continuation {
-            CommanderContinuation::ResolutionDraw { resume } => {
-                if current.zone != (Zone::Library { owner })
-                    || *destination != (Zone::Hand { owner })
-                    || txn.top_library_card(owner) != Some(object.card)
-                    || txn.saved_draw_player(*resume)? != owner
-                {
-                    return Err("invalid commander draw continuation".into());
-                }
-            }
-            CommanderContinuation::Draw { player, remaining } => {
-                if *player != owner
-                    || *remaining <= Quantity::zero()
-                    || txn.state.rules.active != Some(*player)
-                    || txn.state.rules.turn.step != TurnStep::Draw
-                    || current.zone != (Zone::Library { owner })
-                    || *destination != (Zone::Hand { owner })
-                    || txn.top_library_card(*player) != Some(object.card)
-                {
-                    return Err("snapshot commander draw continuation invariant".into());
-                }
-            }
             CommanderContinuation::StateBasedBatch {
                 remaining,
                 choices,

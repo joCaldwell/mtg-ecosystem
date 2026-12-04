@@ -173,18 +173,11 @@ pub(super) enum StepProgress {
         sampling: crate::engine::seat_sample::SeatSampleProgress,
     },
     /// The chosen objects move in one simultaneous event.
-    /// CR 400.3, 608.2h: the members a zone change read once, waiting for
-    /// each commander owner's choice in APNAP order (CR 903.9b) or for the
-    /// entering cards' entry questions (CR 303.4f, 614.12).
+    /// The move members waiting for battlefield entry questions (CR 303.4f, 614.12).
     Moves {
         objects: Vec<ObjectId>,
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        remaining: Vec<(PlayerId, ObjectId)>,
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        choices: Vec<(ObjectId, bool)>,
         /// CR 110.2a: the player under whose control the cards enter.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        controller: Option<PlayerId>,
+        controller: PlayerId,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         hosts: Vec<(ObjectId, AttachmentHost)>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]

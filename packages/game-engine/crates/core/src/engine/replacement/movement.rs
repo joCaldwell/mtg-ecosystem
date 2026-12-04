@@ -1,0 +1,451 @@
+//! CR 400.6, 614.5–6, 616: settle a zone proposal and retain only applied rules.
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+use super::*;
+use crate::engine::events::MoveContext;
+use mtg_contracts::kir::{Atom, Destination, Pred, ReplacementRule, Scope, ZoneExpr};
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MoveOffer {
+    pub occurrence: Option<OccurrenceId>,
+    pub member: u32,
+    pub original: Zone,
+    pub proposed: Zone,
+    pub applied: Vec<MoveReplacementKey>,
+    pub commander_declined: bool,
+    pub commander_consent: bool,
+    pub candidates: Vec<MoveCandidate>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MoveCandidate {
+    pub key: MoveReplacementKey,
+    pub destination: Zone,
+}
+
+impl MoveOffer {
+    pub(super) fn valid(&self) -> bool {
+        let ordered = self
+            .candidates
+            .windows(2)
+            .all(|pair| pair[0].key < pair[1].key);
+        let unique = self.applied.iter().collect::<BTreeSet<_>>().len() == self.applied.len();
+        ordered
+            && unique
+            && if self.commander_consent {
+                matches!(
+                    self.candidates.as_slice(),
+                    [MoveCandidate {
+                        key: MoveReplacementKey::Commander,
+                        ..
+                    }]
+                )
+            } else {
+                self.candidates.len() > 1
+            }
+            && self.candidates.iter().all(|candidate| {
+                candidate.destination != self.proposed
+                    && !self.applied.contains(&candidate.key)
+                    && !(self.commander_declined && candidate.key == MoveReplacementKey::Commander)
+            })
+    }
+}
+
+impl MoveCandidate {
+    pub(super) fn option<S: mtg_view::Space>(self) -> ReplacementOption<S> {
+        ReplacementOption::Move {
+            destination: self.destination,
+            grants_play: matches!(self.key, MoveReplacementKey::Adventure { .. }),
+        }
+    }
+}
+
+pub(in crate::engine) fn settle_move(
+    txn: &RulesTxn,
+    object: ObjectId,
+    original: Zone,
+    context: MoveContext<'_>,
+) -> Result<Option<ZoneRedirect>, RuleError> {
+    let subject = txn.current(object)?;
+    let owner = txn.state.rules.cards[&object.card].owner;
+    let controller = if matches!(subject.zone, Zone::Stack | Zone::Battlefield) {
+        subject.controller
+    } else {
+        owner
+    };
+    let offer = MoveOffer {
+        occurrence: context.occurrence.map(|(batch, path)| OccurrenceId {
+            batch,
+            path: path.to_vec(),
+        }),
+        member: context.member,
+        original,
+        proposed: original,
+        applied: vec![],
+        commander_declined: false,
+        commander_consent: false,
+        candidates: vec![],
+    };
+    settle_proposal(
+        offer,
+        owner,
+        controller,
+        |proposed| move_candidates(txn, subject, owner, proposed, context),
+        |chooser, offer| txn.replacement_answer(request(txn, chooser, subject, offer)),
+    )
+}
+
+fn settle_proposal(
+    mut offer: MoveOffer,
+    owner: PlayerId,
+    controller: PlayerId,
+    mut applicable: impl FnMut(Zone) -> Result<Vec<MoveCandidate>, String>,
+    mut answer: impl FnMut(PlayerId, MoveOffer) -> Result<ReplacementAnswer, RuleError>,
+) -> Result<Option<ZoneRedirect>, RuleError> {
+    loop {
+        let mut candidates = applicable(offer.proposed)?;
+        if candidates
+            .iter()
+            .any(|candidate| candidate.destination == offer.proposed)
+        {
+            return Err("move replacement leaves its proposal unchanged".into());
+        }
+        candidates.retain(|candidate| {
+            if candidate.key == MoveReplacementKey::Commander {
+                !offer.commander_declined
+            } else {
+                !offer.applied.contains(&candidate.key)
+            }
+        });
+        candidates.sort_by_key(|candidate| candidate.key);
+        // CR 616.1e: these are ordinary destination alternatives. Group
+        // identical outcomes before offering a choice. Each alternative
+        // in a group has the same applicability after the rewrite.
+        let mut options = Vec::with_capacity(candidates.len());
+        for candidate in candidates {
+            if !options
+                .iter()
+                .any(|other: &MoveCandidate| other.option::<Rules>() == candidate.option::<Rules>())
+            {
+                options.push(candidate);
+            }
+        }
+        let [first, rest @ ..] = options.as_slice() else {
+            break;
+        };
+        let chosen = if rest.is_empty() {
+            *first
+        } else {
+            let mut question = offer.clone();
+            question.candidates = options.clone();
+            let ReplacementAnswer::Move { key: Some(key) } = answer(controller, question)? else {
+                return Err("expected a move replacement selection".into());
+            };
+            *options
+                .iter()
+                .find(|candidate| candidate.key == key)
+                .ok_or("move replacement selection outside its offer")?
+        };
+        // CR 903.9b: offer the owner an optional replacement. If the
+        // owner already chose command from multiple outcomes, that choice
+        // supplied consent. Decline is kept only for this proposal state.
+        if chosen.key == MoveReplacementKey::Commander && (rest.is_empty() || controller != owner) {
+            let mut question = offer.clone();
+            question.commander_consent = true;
+            question.candidates = vec![chosen];
+            match answer(owner, question)? {
+                ReplacementAnswer::Move { key: None } => {
+                    offer.commander_declined = true;
+                    continue;
+                }
+                ReplacementAnswer::Move {
+                    key: Some(MoveReplacementKey::Commander),
+                } => {}
+                _ => return Err("expected a commander replacement answer".into()),
+            }
+        }
+        offer.proposed = chosen.destination;
+        offer.applied.push(chosen.key);
+        offer.commander_declined = false;
+    }
+    Ok(if offer.applied.is_empty() {
+        None
+    } else {
+        Some(ZoneRedirect {
+            proposed_destination: offer.original,
+            destination: offer.proposed,
+            applied: offer.applied,
+        })
+    })
+}
+
+#[cfg(test)]
+#[test]
+fn commander_consent_is_reasked_only_after_an_actual_modification() {
+    let owner = PlayerId(0);
+    let controller = PlayerId(1);
+    let hand = Zone::Hand { owner };
+    let library = Zone::Library { owner };
+    let command = MoveCandidate {
+        key: MoveReplacementKey::Commander,
+        destination: Zone::Command { owner },
+    };
+    // A test-only replacement makes a different 903.9b proposal. No
+    // admitted card in this slice rewrites a hand move to the library.
+    let modify = MoveCandidate {
+        key: MoveReplacementKey::ExileOnLeave,
+        destination: library,
+    };
+    for modified in [false, true] {
+        let initial = MoveOffer {
+            occurrence: None,
+            member: 0,
+            original: hand,
+            proposed: hand,
+            applied: vec![],
+            commander_consent: false,
+            commander_declined: false,
+            candidates: vec![],
+        };
+        let mut proposals = vec![];
+        let result = settle_proposal(
+            initial,
+            owner,
+            controller,
+            |zone| {
+                Ok(if zone == hand && modified {
+                    vec![modify, command]
+                } else {
+                    vec![command]
+                })
+            },
+            |chooser, offer| {
+                // The saved offer is reconstructed with the same proposal
+                // and already-applied keys when answering after suspension.
+                let saved: MoveOffer =
+                    serde_json::from_value(serde_json::to_value(&offer).unwrap()).unwrap();
+                assert_eq!(saved, offer);
+                assert!(offer.valid());
+                if offer.commander_consent {
+                    assert_eq!(chooser, owner);
+                    proposals.push(offer.proposed);
+                    Ok(ReplacementAnswer::Move { key: None })
+                } else {
+                    assert_eq!(chooser, controller);
+                    Ok(ReplacementAnswer::Move {
+                        key: Some(command.key),
+                    })
+                }
+            },
+        )
+        .unwrap();
+        if modified {
+            assert_eq!(proposals, [hand, library]);
+            let outcome = result.unwrap();
+            assert_eq!(outcome.destination, library);
+            assert_eq!(outcome.applied, [modify.key]);
+        } else {
+            assert_eq!(proposals, [hand]);
+            assert!(result.is_none());
+        }
+    }
+}
+
+fn request(txn: &RulesTxn, chooser: PlayerId, subject: &Object, offer: MoveOffer) -> OrderRequest {
+    OrderRequest {
+        chooser,
+        holder: subject.id,
+        shown: txn
+            .handle_for(chooser, subject.id)
+            .is_ok()
+            .then_some(subject.id),
+        choice: ReplacementChoice::Move { offer },
+    }
+}
+
+fn move_candidates(
+    txn: &RulesTxn,
+    subject: &Object,
+    owner: PlayerId,
+    destination: Zone,
+    context: MoveContext<'_>,
+) -> Result<Vec<MoveCandidate>, String> {
+    let mut rules = vec![];
+    let mut add = |key, destination| rules.push(MoveCandidate { key, destination });
+    let to_graveyard = matches!(destination, Zone::Graveyard { .. });
+    if subject.zone == Zone::Stack
+        && let Some(entry) = txn
+            .state
+            .rules
+            .stack
+            .iter()
+            .chain(txn.state.rules.detached.values())
+            .find(|entry| entry.kind.is_spell() && entry.source == Some(subject.id))
+    {
+        if destination != Zone::Exile
+            && match entry.departure {
+                StackDeparture::Unchanged => false,
+                StackDeparture::ExileInsteadOfGraveyard => to_graveyard,
+                StackDeparture::ExileOnLeaveStack => true,
+            }
+        {
+            add(
+                MoveReplacementKey::StackDeparture { stack: entry.id },
+                Zone::Exile,
+            );
+        }
+        if to_graveyard && context.completing_spell == Some(entry.id) {
+            if txn.cast_as_adventure(entry)? {
+                add(
+                    MoveReplacementKey::Adventure { stack: entry.id },
+                    Zone::Exile,
+                );
+            }
+            if entry.paid.is_some()
+                && !txn.is_spell_copy(entry)
+                && entry
+                    .selected_additional_costs
+                    .as_ref()
+                    .is_some_and(|costs| {
+                        costs.iter().any(|cost| cost == mtg_contracts::BUYBACK_COST)
+                    })
+            {
+                add(
+                    MoveReplacementKey::Buyback { stack: entry.id },
+                    Zone::Hand { owner },
+                );
+            }
+        }
+    }
+    if subject.zone == Zone::Battlefield
+        && subject.exile_on_leave
+        && !matches!(destination, Zone::Battlefield | Zone::Exile)
+    {
+        // CR 702.84a, 616.2: a proposal redirected to command still
+        // counts as leaving for a destination other than exile.
+        add(MoveReplacementKey::ExileOnLeave, Zone::Exile);
+    }
+    if txn
+        .state
+        .rules
+        .commanders
+        .history(subject.id.card)
+        .is_some()
+        && matches!(destination, Zone::Hand { owner: p } | Zone::Library { owner: p } if p == owner)
+    {
+        add(MoveReplacementKey::Commander, Zone::Command { owner });
+    }
+    if destination != Zone::Exile {
+        printed_moves(txn, subject, destination, &mut add)?;
+    }
+    Ok(rules)
+}
+
+fn printed_moves(
+    txn: &RulesTxn,
+    subject: &Object,
+    destination: Zone,
+    add: &mut impl FnMut(MoveReplacementKey, Zone),
+) -> Result<(), String> {
+    // CR 113.6, 614.1a: the own-object rule may function in any zone.
+    // The external rules in this slice function only on the battlefield.
+    // Coalesce the two enumerations when the subject is itself a source.
+    let external = matches!(destination, Zone::Graveyard { .. });
+    let sources = std::iter::once(subject).chain(
+        txn.battlefield_static_sources(None)
+            .filter(|source| external && source.id != subject.id),
+    );
+    let token = txn.state.rules.tokens.get(&subject.id.card);
+    let is_token = token.is_some_and(|token| token.is_token(subject));
+    for source in sources {
+        let abilities = &txn.copiable_definition(source.id)?.static_abilities;
+        for (index, ability) in abilities.iter().enumerate() {
+            let StaticEffect::Rule {
+                rule:
+                    StaticRule::Replacement {
+                        effect:
+                            ReplacementRule::Move {
+                                affects,
+                                from,
+                                to,
+                                instead: Destination::Exile,
+                            },
+                    },
+                condition: None,
+            } = &ability.effect
+            else {
+                continue;
+            };
+            if !from
+                .as_ref()
+                .is_none_or(|zone| zone_matches(subject.zone, zone))
+                || !zone_matches(destination, to)
+            {
+                continue;
+            }
+            let matches = match affects {
+                Scope::Source => source.id == subject.id,
+                Scope::Matching {
+                    filter,
+                    member: None,
+                } if source.present_on_battlefield() && (token.is_none() || is_token) => {
+                    matches_subject(txn, filter, subject, is_token)?
+                }
+                _ => false,
+            };
+            if matches && !txn.printed_abilities_lost(source.id)? {
+                add(
+                    MoveReplacementKey::Static {
+                        source: source.id,
+                        ability: u32::try_from(index).map_err(|_| "static ability index")?,
+                    },
+                    Zone::Exile,
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+fn zone_matches(proposed: Zone, zone: &ZoneExpr) -> bool {
+    matches!(
+        (proposed, zone),
+        (Zone::Battlefield, ZoneExpr::Battlefield)
+            | (Zone::Exile, ZoneExpr::Exile)
+            | (Zone::Graveyard { .. }, ZoneExpr::Graveyards)
+            | (Zone::Stack, ZoneExpr::Stack)
+    )
+}
+
+fn matches_subject(
+    txn: &RulesTxn,
+    filter: &Pred,
+    subject: &Object,
+    token: bool,
+) -> Result<bool, String> {
+    for atom in &filter.0 {
+        let matched = match atom {
+            Atom::Type { kind } => {
+                subject.hideaway.is_none() && txn.characteristics(subject.id)?.has_type(*kind)
+            }
+            Atom::Token => token,
+            Atom::NotToken => !token,
+            Atom::AnyOf { alternatives } => {
+                let mut found = false;
+                for alternative in alternatives {
+                    if matches_subject(txn, alternative, subject, token)? {
+                        found = true;
+                        break;
+                    }
+                }
+                found
+            }
+            _ => return Err("unaudited move replacement filter".into()),
+        };
+        if !matched {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}

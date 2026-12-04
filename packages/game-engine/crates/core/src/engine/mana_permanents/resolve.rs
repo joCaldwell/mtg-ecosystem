@@ -652,7 +652,7 @@ fn reverse_mana_activation(
         payer.mana.entry(*color).or_default().add(amount);
     }
     if txn.is_live(r.source.owner) {
-        if r.sacrificed {
+        if let Some(destination) = r.sacrifice_destination()? {
             let now = txn
                 .state
                 .rules
@@ -665,10 +665,8 @@ fn reverse_mana_activation(
                     .incarnation
                     .checked_add(1)
                     .ok_or("incarnation overflow")?
-                || now.zone
-                    != (Zone::Graveyard {
-                        owner: r.source.owner,
-                    })
+                || now.id.face != CardFace::Front
+                || now.zone != destination
             {
                 return Err("sacrificed mana source changed".into());
             }

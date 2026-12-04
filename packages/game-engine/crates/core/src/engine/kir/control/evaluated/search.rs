@@ -26,13 +26,11 @@ enum SearchPhase {
     Split {
         found: [ObjectId; 2],
     },
-    Redirect {
+    Settle {
         found: Vec<ObjectId>,
-        choices: Vec<(ObjectId, bool)>,
     },
     Entry {
         found: Vec<ObjectId>,
-        choices: Vec<(ObjectId, bool)>,
         answers: EntryAnswers,
     },
 }
@@ -51,7 +49,7 @@ impl SearchProgress {
             SearchPhase::Pick { .. } => true,
             SearchPhase::Split { found } => found.contains(&object),
             SearchPhase::Entry { found, .. } => found.contains(&object),
-            SearchPhase::Redirect { .. } => false,
+            SearchPhase::Settle { .. } => false,
         }
     }
 }
@@ -130,15 +128,6 @@ impl RulesTxn {
     }
 
     #[inline]
-    fn found_commanders<'a>(
-        &'a self,
-        destination: &Destination,
-        found: &'a [ObjectId],
-    ) -> impl Iterator<Item = ObjectId> + 'a {
-        found_commanders(self, destination, found)
-    }
-
-    #[inline]
     fn search_hand_cards<'a>(destination: &Destination, found: &'a [ObjectId]) -> &'a [ObjectId] {
         search_hand_cards(destination, found)
     }
@@ -160,9 +149,8 @@ impl RulesTxn {
         chooser: PlayerId,
         search: &SearchSpec,
         found: Vec<ObjectId>,
-        choices: Vec<(ObjectId, bool)>,
     ) -> Result<(), String> {
-        route_found_cards(self, task, chooser, search, found, choices)
+        route_found_cards(self, task, chooser, search, found)
     }
 
     /// CR 701.23a, e, 110.2, 303.4f, 614.1c, 903.9b: move the (already
@@ -179,10 +167,9 @@ impl RulesTxn {
         player: PlayerId,
         search: &SearchSpec,
         found: &[ObjectId],
-        choices: &[(ObjectId, bool)],
         answers: &EntryAnswers,
     ) -> Result<(), String> {
-        settle_found_cards(self, task, player, search, found, choices, answers)
+        settle_found_cards(self, task, player, search, found, answers)
     }
 
     #[inline]
@@ -203,10 +190,9 @@ impl RulesTxn {
         chooser: PlayerId,
         search: &SearchSpec,
         found: Vec<ObjectId>,
-        choices: Vec<(ObjectId, bool)>,
         answers: EntryAnswers,
     ) -> Result<(), String> {
-        continue_search_entry(self, task, chooser, search, found, choices, answers)
+        continue_search_entry(self, task, chooser, search, found, answers)
     }
 
     #[inline]
@@ -372,13 +358,7 @@ fn search_request(
             1,
             1,
         )),
-        SearchPhase::Redirect { found, choices } => {
-            let commander = txn
-                .found_commanders(&search.to, found)
-                .nth(choices.len())
-                .ok_or("missing found commander")?;
-            Some(txn.commander_decision(commander, Zone::Hand { owner: chooser }, vec![]))
-        }
+        SearchPhase::Settle { .. } => None,
         SearchPhase::Entry { found, answers, .. } => txn
             .search_entry_question(chooser, &search.to, found, answers)?
             .map(|question| txn.entry_question_decision(chooser, question)),
@@ -422,24 +402,12 @@ fn step_search(txn: &mut RulesTxn, task: Task, progress: SearchProgress) -> Resu
                 Some(index) => found.swap(0, index),
                 None => return Err("search split answer is outside the found cards".into()),
             }
-            txn.route_found_cards(task, chooser, &search, found.to_vec(), vec![])
+            txn.route_found_cards(task, chooser, &search, found.to_vec())
         }
-        SearchPhase::Redirect { found, mut choices } => {
-            let commander = txn
-                .found_commanders(&search.to, &found)
-                .nth(choices.len())
-                .ok_or("missing found commander")?;
-            let redirect = input
-                .ok_or("missing search commander answer")?
-                .flag(Flag::CommandZone)?;
-            choices.push((commander, redirect));
-            txn.route_found_cards(task, chooser, &search, found, choices)
+        SearchPhase::Settle { found } => {
+            txn.settle_found_cards(&task, chooser, &search, &found, &EntryAnswers::default())
         }
-        SearchPhase::Entry {
-            found,
-            choices,
-            mut answers,
-        } => {
+        SearchPhase::Entry { found, mut answers } => {
             if let Some(question) =
                 txn.search_entry_question(chooser, &search.to, &found, &answers)?
             {
@@ -452,7 +420,7 @@ fn step_search(txn: &mut RulesTxn, task: Task, progress: SearchProgress) -> Resu
                     &mut answers.revealed,
                 )?;
             }
-            txn.continue_search_entry(task, chooser, &search, found, choices, answers)
+            txn.continue_search_entry(task, chooser, &search, found, answers)
         }
     }
 }
@@ -509,21 +477,11 @@ fn complete_search(
             },
         );
     }
-    txn.route_found_cards(task, chooser, &search, found, vec![])
+    txn.route_found_cards(task, chooser, &search, found)
 }
 fn search_cause(txn: &RulesTxn, task: &Task) -> Result<BatchCause, String> {
     let (_, block) = txn.node_at(task)?;
     Ok(txn.instruction_cause(txn.kernel_root()?, block)?)
-}
-fn found_commanders<'a>(
-    txn: &'a RulesTxn,
-    destination: &Destination,
-    found: &'a [ObjectId],
-) -> impl Iterator<Item = ObjectId> + 'a {
-    RulesTxn::search_hand_cards(destination, found)
-        .iter()
-        .copied()
-        .filter(|o| txn.state.rules.commanders.history(o.card).is_some())
 }
 fn search_hand_cards<'a>(destination: &Destination, found: &'a [ObjectId]) -> &'a [ObjectId] {
     match destination {
@@ -551,36 +509,20 @@ fn route_found_cards(
     chooser: PlayerId,
     search: &SearchSpec,
     found: Vec<ObjectId>,
-    choices: Vec<(ObjectId, bool)>,
 ) -> Result<(), String> {
-    if txn
-        .found_commanders(&search.to, &found)
-        .nth(choices.len())
-        .is_some()
-    {
-        return txn.suspend_search(
-            task,
-            chooser,
-            search.from,
-            SearchPhase::Redirect { found, choices },
-        );
+    if RulesTxn::search_enters(&search.to) {
+        txn.continue_search_entry(task, chooser, search, found, EntryAnswers::default())
+    } else {
+        txn.suspend_search(task, chooser, search.from, SearchPhase::Settle { found })
     }
-    txn.continue_search_entry(
-        task,
-        chooser,
-        search,
-        found,
-        choices,
-        EntryAnswers::default(),
-    )
 }
+
 fn settle_found_cards(
     txn: &mut RulesTxn,
     task: &Task,
     player: PlayerId,
     search: &SearchSpec,
     found: &[ObjectId],
-    choices: &[(ObjectId, bool)],
     answers: &EntryAnswers,
 ) -> Result<(), String> {
     let destination = &search.to;
@@ -611,18 +553,11 @@ fn settle_found_cards(
         );
     }
     let cause = txn.search_cause(task)?;
-    let hand_destination = |object| {
-        if choices.iter().any(|(o, yes)| *o == object && *yes) {
-            Zone::Command { owner: player }
-        } else {
-            Zone::Hand { owner: player }
-        }
-    };
     let extra = split_hand
         .iter()
         .map(|object| ProposedEvent::Move {
             object: *object,
-            destination: hand_destination(*object),
+            destination: Zone::Hand { owner: player },
         })
         .collect();
     let batch = if battlefield {
@@ -646,11 +581,7 @@ fn settle_found_cards(
             .iter()
             .map(|(object, _)| ProposedEvent::Move {
                 object: *object,
-                destination: if choices.iter().any(|(o, yes)| o == object && *yes) {
-                    Zone::Command { owner: player }
-                } else {
-                    to
-                },
+                destination: to,
             })
             .collect();
         occurrences.extend(extra);
@@ -698,7 +629,6 @@ fn continue_search_entry(
     chooser: PlayerId,
     search: &SearchSpec,
     found: Vec<ObjectId>,
-    choices: Vec<(ObjectId, bool)>,
     answers: EntryAnswers,
 ) -> Result<(), String> {
     if RulesTxn::search_enters(&search.to)
@@ -710,14 +640,10 @@ fn continue_search_entry(
             task,
             chooser,
             search.from,
-            SearchPhase::Entry {
-                found,
-                choices,
-                answers,
-            },
+            SearchPhase::Entry { found, answers },
         );
     }
-    txn.settle_found_cards(&task, chooser, search, &found, &choices, &answers)
+    txn.settle_found_cards(&task, chooser, search, &found, &answers)
 }
 fn revalidate_search_departure(txn: &mut RulesTxn) -> Result<(), String> {
     if let Frame::Kernel { task } = &txn.state.rules.frame
@@ -725,8 +651,6 @@ fn revalidate_search_departure(txn: &mut RulesTxn) -> Result<(), String> {
     {
         let chooser = progress.chooser;
         let settle = match &progress.phase {
-            // A commander prompt cannot outlive its owner or its card.
-            SearchPhase::Redirect { .. } => !txn.is_live(chooser),
             // CR 303.4g: losing the last host can remove the final
             // question. Settle now, leaving that Aura where it was.
             SearchPhase::Entry { found, answers, .. } if txn.is_live(chooser) => {
@@ -751,7 +675,7 @@ fn active_library_search(txn: &RulesTxn) -> Option<&SearchProgress> {
     let progress = task.search_progress()?;
     (txn.is_live(progress.chooser)
         && progress.from == SelectionZone::Library
-        && !matches!(progress.phase, SearchPhase::Redirect { .. }))
+        && !matches!(progress.phase, SearchPhase::Settle { .. }))
     .then_some(progress)
 }
 fn search_library_viewer(txn: &RulesTxn) -> Option<PlayerId> {
@@ -762,7 +686,7 @@ fn search_library_visible(txn: &RulesTxn, viewer: PlayerId, object: ObjectId) ->
         .is_some_and(|progress| progress.chooser == viewer && progress.library_visible(object))
 }
 fn revealed_search_cards(txn: &RulesTxn) -> Result<Option<(PlayerId, &[ObjectId])>, String> {
-    let Frame::Kernel { task } = &txn.state.rules.frame else {
+    let Some(task) = txn.active_kernel_task() else {
         return Ok(None);
     };
     let Some(progress) = task.search_progress() else {
@@ -774,7 +698,7 @@ fn revealed_search_cards(txn: &RulesTxn) -> Result<Option<(PlayerId, &[ObjectId]
     let found: &[_] = match &progress.phase {
         SearchPhase::Pick { .. } => return Ok(None),
         SearchPhase::Split { found } => found,
-        SearchPhase::Redirect { found, .. } | SearchPhase::Entry { found, .. } => found,
+        SearchPhase::Settle { found, .. } | SearchPhase::Entry { found, .. } => found,
     };
     let search = txn.search_operands(task)?.1;
     // Split selections explicitly publish the found identities through
@@ -822,22 +746,12 @@ fn validate_search(txn: &RulesTxn, task: &Task, progress: &SearchProgress) -> Re
                 && found[0].card < found[1].card
                 && lawful_answer(found)?
         }
-        SearchPhase::Redirect { found, choices } => {
-            let mut commanders = txn.found_commanders(&search.to, found);
-            live && lawful_answer(found)?
-                && (search.to == Destination::OneTappedRestOwnerHand
-                    || found.windows(2).all(|w| w[0] < w[1]))
-                && choices
-                    .iter()
-                    .map(|(object, _)| *object)
-                    .all(|object| commanders.next() == Some(object))
-                && commanders.next().is_some()
+        SearchPhase::Settle { found } => {
+            !RulesTxn::search_enters(&search.to)
+                && lawful_answer(found)?
+                && found.windows(2).all(|w| w[0] < w[1])
         }
-        SearchPhase::Entry {
-            found,
-            choices,
-            answers,
-        } => {
+        SearchPhase::Entry { found, answers } => {
             let maximum = search
                 .maximum
                 .as_fixed()
@@ -846,10 +760,6 @@ fn validate_search(txn: &RulesTxn, task: &Task, progress: &SearchProgress) -> Re
                 as usize;
             RulesTxn::search_enters(&search.to)
                 && valid_found(found)?
-                && choices
-                    .iter()
-                    .map(|(o, _)| *o)
-                    .eq(txn.found_commanders(&search.to, found))
                 && txn.valid_entry_answers(
                     chooser,
                     maximum,

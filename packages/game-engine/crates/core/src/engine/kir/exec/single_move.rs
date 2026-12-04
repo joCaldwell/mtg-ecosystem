@@ -73,7 +73,7 @@ fn shuffle_resolving_spell(
     if let Some(index) = txn.resolving_entry_index(entry.id)? {
         let object = entry.source_id()?;
         let owner = txn.state.rules.cards[&object.card].owner;
-        let destination = txn.stack_departure(entry, Zone::Library { owner });
+        let destination = Zone::Library { owner };
         txn.move_and_shuffle_owner_library(
             object,
             destination,

@@ -33,7 +33,7 @@ use std::collections::BTreeSet;
 
 const OBSERVATION_PIN: (u32, &str) = (
     119,
-    "c0132756a88efe9082b7cd894c17d4eae6ab0f5eb929d8c12708c283d828dbcd",
+    "52bfc2166b390993c0dca8c62172144270f26a179f67dc6a04d607f4eb8fb803",
 );
 const SNAPSHOT_PIN: (u32, &str) = (
     151,
@@ -1470,11 +1470,17 @@ fn suspended_commander_move() -> Game {
         Driver::request(&mut game, u64::MAX).reason,
         Reason::CommanderReturn { .. }
     ));
-    let snapshot: Value = serde_json::from_str(&game.snapshot().unwrap()).unwrap();
-    assert_eq!(
-        snapshot["state"]["frame"]["task"]["stage"]["progress"],
-        "moves"
+    let Frame::ReplacementOrder { order } = &game.state.rules.frame else {
+        panic!("expected move settlement order");
+    };
+    let saved = &game.state.rules.frames[order.resume.0];
+    assert!(
+        matches!(saved, Frame::Resolve { .. } | Frame::Kernel { .. }),
+        "{saved:?}"
     );
+    let request = serde_json::to_value(&order.request).unwrap();
+    assert_eq!(request["choice"]["choice"], "move");
+    assert_eq!(request["choice"]["offer"]["commander_consent"], true);
     game
 }
 
@@ -3047,13 +3053,7 @@ fn settled_action_shapes() -> String {
                     ..Default::default()
                 },
             ),
-            (
-                ProposedEvent::DrawAttempt {
-                    player,
-                    to_command: false
-                },
-                EventFacts::default(),
-            ),
+            (ProposedEvent::DrawAttempt { player }, EventFacts::default()),
             (
                 ProposedEvent::CounterStackObject {
                     target: StackId(0),
@@ -3086,7 +3086,10 @@ fn settled_action_shapes() -> String {
                         redirect: Some(ZoneRedirect {
                             proposed_destination: graveyard,
                             destination: Zone::Exile,
-                            effect: Some(EffectId(1)),
+                            applied: vec![MoveReplacementKey::Static {
+                                source: object,
+                                ability: 0
+                            }],
                         }),
                     }),
                     ..Default::default()

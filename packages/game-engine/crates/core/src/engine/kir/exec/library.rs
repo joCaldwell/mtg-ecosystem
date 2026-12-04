@@ -858,10 +858,8 @@ fn revealed_library_identities(
     Ok(revealed)
 }
 fn active_private_library_prefix(txn: &RulesTxn) -> Option<(PlayerId, &[ObjectId])> {
-    let Frame::Kernel { task } = &txn.state.rules.frame else {
-        return None;
-    };
-    task.private_library_prefix()
+    txn.active_kernel_task()?
+        .private_library_prefix()
         .filter(|(chooser, _)| txn.is_live(*chooser))
 }
 fn library_choice_visible(txn: &RulesTxn, viewer: PlayerId, object: ObjectId) -> bool {

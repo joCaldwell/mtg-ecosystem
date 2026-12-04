@@ -2,15 +2,15 @@ use super::*;
 
 impl RulesTxn {
     #[inline]
-    pub(super) fn apply_move(
+    pub(in crate::engine) fn apply_move(
         &mut self,
         object: ObjectId,
         destination: Zone,
         arg2: (Option<(PlayerId, CardFace)>, bool),
-        entry_state: Option<&Self>,
+        movement: MoveContext<'_>,
         modifiers: battlefield_entry::EntryModifiers,
     ) -> Result<MoveOutcome, String> {
-        apply_move(self, object, destination, arg2, entry_state, modifiers)
+        apply_move(self, object, destination, arg2, movement, modifiers)
     }
 
     #[inline]
@@ -62,9 +62,9 @@ impl RulesTxn {
         proposed: &ProposedEvent,
         before: Option<&PreEventFacts>,
         authority: BatchAuthority<'_>,
-        entry_state: Option<&Self>,
+        movement: MoveContext<'_>,
     ) -> Result<EventFacts, String> {
-        apply_occurrence_with_entry_state(self, proposed, before, authority, entry_state)
+        apply_occurrence_with_entry_state(self, proposed, before, authority, movement)
     }
 
     #[inline]
@@ -73,9 +73,9 @@ impl RulesTxn {
         proposed: &ProposedEvent,
         before: Option<&PreEventFacts>,
         authority: BatchAuthority<'_>,
-        entry_state: Option<&Self>,
+        movement: MoveContext<'_>,
     ) -> Result<EventFacts, String> {
-        apply_occurrence_leaf(self, proposed, before, authority, entry_state)
+        apply_occurrence_leaf(self, proposed, before, authority, movement)
     }
 }
 
@@ -84,13 +84,13 @@ fn apply_move(
     object: ObjectId,
     destination: Zone,
     (intended, face_down_cast): (Option<(PlayerId, CardFace)>, bool),
-    entry_state: Option<&RulesTxn>,
+    movement: MoveContext<'_>,
     modifiers: battlefield_entry::EntryModifiers,
 ) -> Result<MoveOutcome, String> {
     let object = &object;
-    let redirect = entry_state
-        .unwrap_or(txn)
-        .settle_move(*object, destination)?;
+    let prior = movement.prior.unwrap_or(txn);
+    let settlement = super::replacement::settle_move(prior, *object, destination, movement);
+    let redirect = txn.defer_replacement(settlement)?;
     let destination = &redirect
         .as_ref()
         .map_or(destination, |redirect| redirect.destination);
@@ -194,11 +194,11 @@ fn apply_move(
         owner
     };
     let timestamp = if *destination == Zone::Battlefield {
-        Some(txn.allocate_timestamp(entry_state)?)
+        Some(txn.allocate_timestamp(movement.prior)?)
     } else {
         None
     };
-    let prior = entry_state.unwrap_or(txn);
+    let prior = movement.prior.unwrap_or(txn);
     let mut entering = prior.new_zone_object(
         successor,
         controller,
@@ -207,6 +207,18 @@ fn apply_move(
         timestamp,
         &modifiers,
     );
+    // CR 715.3d: the permission belongs to the applied Adventure rule
+    // and to this actual exile incarnation.
+    if *destination == Zone::Exile
+        && redirect.as_ref().is_some_and(|change| {
+            change
+                .applied
+                .iter()
+                .any(|key| matches!(key, MoveReplacementKey::Adventure { .. }))
+        })
+    {
+        entering.adventure_player = Some(o.controller);
+    }
     if *destination == Zone::Battlefield {
         // CR 702.109a: a paid alternative cost can grant haste to the
         // entrant before its characteristics are read on the battlefield.
@@ -298,7 +310,7 @@ fn apply_prepared_occurrence(
     before: Option<&PreEventFacts>,
     authority: BatchAuthority<'_>,
 ) -> Result<EventFacts, String> {
-    txn.apply_occurrence_with_entry_state(proposed, before, authority, None)
+    txn.apply_occurrence_with_entry_state(proposed, before, authority, MoveContext::default())
 }
 
 fn apply_occurrence_with_entry_state(
@@ -306,10 +318,10 @@ fn apply_occurrence_with_entry_state(
     proposed: &ProposedEvent,
     before: Option<&PreEventFacts>,
     authority: BatchAuthority<'_>,
-    entry_state: Option<&RulesTxn>,
+    movement: MoveContext<'_>,
 ) -> Result<EventFacts, String> {
     let known_hand = txn.known_hand_cards();
-    let actual = txn.apply_occurrence_leaf(proposed, before, authority, entry_state)?;
+    let actual = txn.apply_occurrence_leaf(proposed, before, authority, movement)?;
     txn.forget_departed_hand_cards(known_hand)?;
     Ok(actual)
 }
@@ -319,8 +331,9 @@ fn apply_occurrence_leaf(
     proposed: &ProposedEvent,
     before: Option<&PreEventFacts>,
     authority: BatchAuthority<'_>,
-    entry_state: Option<&RulesTxn>,
+    movement: MoveContext<'_>,
 ) -> Result<EventFacts, String> {
+    let entry_state = movement.prior;
     let regeneration = match authority {
         BatchAuthority::Settlement(batch_settlement::SettlementAuthority::Regeneration(
             permission,
@@ -338,7 +351,7 @@ fn apply_occurrence_leaf(
             player,
             count,
             cards,
-        } => _txn.apply_mill(*player, count, cards, before)?,
+        } => _txn.apply_mill(*player, count, cards, movement)?,
 
         ProposedEvent::ReorderLibraryTop {
             player,
@@ -357,7 +370,9 @@ fn apply_occurrence_leaf(
             top,
             selected,
             destination,
-        } => _txn.apply_library_partition(*player, looked, top, selected, *destination, before)?,
+        } => {
+            _txn.apply_library_partition(*player, looked, top, selected, *destination, movement)?
+        }
         ProposedEvent::ShuffleLibrary { player } => _txn.apply_library_shuffle(*player, None)?,
         ProposedEvent::ShuffleLibraryToTop { player, found } => {
             _txn.apply_library_shuffle(*player, *found)?
@@ -397,7 +412,7 @@ fn apply_occurrence_leaf(
             let target = target.map(AttachmentHost::Object);
             let rank = prior.apnap_rank(current.controller);
             let allocation = if previous != target && target.is_some() {
-                Some(_txn.allocate_timestamp(entry_state)?)
+                Some(_txn.allocate_timestamp(movement.prior)?)
             } else {
                 None
             };
@@ -453,7 +468,7 @@ fn apply_occurrence_leaf(
                 },
                 before,
                 authority,
-                entry_state,
+                movement,
             )?
         }
         ProposedEvent::GivePlayerCounters {
@@ -510,7 +525,7 @@ fn apply_occurrence_leaf(
             }
             // CR 613.7c: existing counters of the same kind share the
             // timestamp of the new placement.
-            let timestamp = _txn.allocate_timestamp(entry_state)?;
+            let timestamp = _txn.allocate_timestamp(movement.prior)?;
             let o = _txn
                 .rules_mut()
                 .objects
@@ -651,7 +666,7 @@ fn apply_occurrence_leaf(
                     .get(&source.card)
                     .ok_or("missing countered spell physical card")?
                     .owner;
-                let destination = _txn.stack_departure(entry, Zone::Graveyard { owner });
+                let destination = Zone::Graveyard { owner };
                 let EventFacts {
                     movement: Some(movement),
                     ..
@@ -662,7 +677,7 @@ fn apply_occurrence_leaf(
                     },
                     before,
                     authority,
-                    entry_state,
+                    movement,
                 )?
                 else {
                     return Err("missing countered spell movement".into());
@@ -757,7 +772,7 @@ fn apply_occurrence_leaf(
                 },
                 before,
                 authority,
-                entry_state,
+                movement,
             )?
             else {
                 return Err("missing sacrifice movement".into());
@@ -784,7 +799,7 @@ fn apply_occurrence_leaf(
                 },
                 before,
                 authority,
-                entry_state,
+                movement,
             )?
             else {
                 return Err("missing discard movement".into());
@@ -824,7 +839,7 @@ fn apply_occurrence_leaf(
                 },
                 before,
                 authority,
-                entry_state,
+                movement,
             )?
             else {
                 return Err("top-library movement invariant".into());
@@ -956,31 +971,20 @@ fn apply_occurrence_leaf(
             _txn.record_quantity(application);
             EventFacts::default()
         }
-        ProposedEvent::DrawAttempt { player, to_command } => {
+        ProposedEvent::DrawAttempt { player } => {
             if !_txn.is_live(*player) {
                 return Err("invalid draw player".into());
             }
             if let Some(card) = _txn.top_library_card(*player) {
                 let object = _txn.object_id(card).ok_or("missing library object")?;
-                let destination = if *to_command {
-                    if _txn.state.rules.commanders.history(card).is_none() {
-                        return Err("invalid commander draw replacement".into());
-                    }
-                    Zone::Command { owner: *player }
-                } else {
-                    Zone::Hand { owner: *player }
-                };
                 EventFacts::moved(_txn.apply_move(
                     object,
-                    destination,
+                    Zone::Hand { owner: *player },
                     (None, false),
-                    None,
+                    movement,
                     Default::default(),
                 )?)
             } else {
-                if *to_command {
-                    return Err("missing commander draw replacement".into());
-                }
                 // CR 121.6a: an empty library can still have its draw
                 // replaced. Only an unreplaced attempt sets the SBA flag.
                 let replacement = _txn.replace_quantity(
@@ -1078,7 +1082,7 @@ fn apply_occurrence_leaf(
                 },
                 before,
                 authority,
-                entry_state,
+                movement,
             )?
             else {
                 return Err("SBA movement".into());
@@ -1272,7 +1276,7 @@ fn apply_occurrence_leaf(
                 None
             };
             let rank = _txn.apnap_rank(controller);
-            let timestamp = _txn.allocate_timestamp(entry_state)?;
+            let timestamp = _txn.allocate_timestamp(movement.prior)?;
             let permanent = _txn
                 .rules_mut()
                 .objects
@@ -1470,7 +1474,7 @@ fn apply_occurrence_leaf(
                 *object,
                 *destination,
                 (intended, face_down),
-                entry_state,
+                movement,
                 battlefield_entry::EntryModifiers {
                     tapped: entry.tapped,
                     accepted: entry.accepted,

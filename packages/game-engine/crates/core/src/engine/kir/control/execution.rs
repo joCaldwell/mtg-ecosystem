@@ -137,9 +137,7 @@ fn validate_kernel_task(txn: &RulesTxn, task: &Task, depth: usize) -> Result<(),
         }
         (Stage::Step(progress), Node::Do(verb @ Verb::Draw { .. }))
             if depth == txn.state.rules.frames.len()
-                || matches!(txn.state.rules.frame, Frame::CommanderReturn {
-                        continuation: CommanderContinuation::ResolutionDraw { resume }, ..
-                    } if resume.0 == depth) =>
+                || matches!(&txn.state.rules.frame, Frame::ReplacementOrder { order } if order.resume.0 == depth) =>
         {
             txn.validate_sequence(task, progress, verb)
         }

@@ -179,10 +179,7 @@ fn validate_sequence(
 
 fn specialist_resume(_txn: &RulesTxn, frame: &Frame) -> Option<FrameLink> {
     match frame {
-        Frame::CommanderReturn {
-            continuation: CommanderContinuation::ResolutionDraw { resume },
-            ..
-        } => Some(*resume),
+        Frame::ReplacementOrder { order } => Some(order.resume),
         Frame::SettleBatch { batch } => match &batch.completion {
             BatchCompletion::Evaluated { resume } => Some(*resume),
             _ => None,

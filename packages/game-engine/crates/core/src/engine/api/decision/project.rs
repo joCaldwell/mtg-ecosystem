@@ -179,6 +179,13 @@ fn viewer_candidate(
                         damage: pair.damage,
                     }
                 }
+                ReplacementOption::Move {
+                    destination,
+                    grants_play,
+                } => ReplacementOption::Move {
+                    destination,
+                    grants_play,
+                },
             },
         },
         Candidate::CreatureType { kind } => Candidate::CreatureType { kind },

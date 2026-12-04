@@ -172,8 +172,6 @@ pub enum ProposedEvent {
     /// CR 121.2, 121.4, 903.9b: attempt exactly one card draw.
     DrawAttempt {
         player: PlayerId,
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        to_command: bool,
     },
     /// Clear damage facts on the specified incarnations. A state-based check
     /// expires the since-check fact while leaving numeric damage marked.
@@ -222,8 +220,19 @@ pub enum ProposedEvent {
 pub struct ZoneRedirect {
     pub proposed_destination: Zone,
     pub destination: Zone,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub effect: Option<EffectId>,
+    pub applied: Vec<MoveReplacementKey>,
+}
+
+/// CR 614.5: identify each rule in a move's lineage independently.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum MoveReplacementKey {
+    Static { source: ObjectId, ability: u32 },
+    StackDeparture { stack: StackId },
+    Buyback { stack: StackId },
+    Adventure { stack: StackId },
+    ExileOnLeave,
+    Commander,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

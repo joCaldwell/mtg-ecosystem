@@ -15,6 +15,10 @@ impl RulesTxn {
     }
 
     #[inline]
+    pub(in crate::engine) fn active_kernel_task(&self) -> Option<&Task> {
+        active_kernel_task(self)
+    }
+    #[inline]
     pub(in crate::engine) fn kernel_root(&self) -> Result<&Resolving, String> {
         kernel_root(self)
     }
@@ -239,6 +243,18 @@ fn install_kernel(txn: &mut RulesTxn, task: Task) {
     txn.rules_mut().frame = Frame::Kernel {
         task: Box::new(task),
     };
+}
+
+// A replacement pauses the producer without changing its inspection scope.
+fn active_kernel_task(txn: &RulesTxn) -> Option<&Task> {
+    let mut frame = &txn.state.rules.frame;
+    if let Frame::ReplacementOrder { order } = frame {
+        frame = txn.saved_frame(order.resume).ok()?;
+    }
+    match frame {
+        Frame::Kernel { task } => Some(task),
+        _ => None,
+    }
 }
 
 fn kernel_root(txn: &RulesTxn) -> Result<&Resolving, String> {
@@ -613,7 +629,7 @@ fn kernel_request(txn: &RulesTxn, task: &Task) -> Result<Option<Decision<Rules>>
         return txn.partition_request(task, captured).map(Some);
     }
     if let Some(captured) = task.captured_selection() {
-        return txn.captured_request(task, captured).map(Some);
+        return txn.captured_request(task, captured);
     }
     if matches!(task.stage, Stage::Step(StepProgress::Moves { .. })) {
         return txn.move_request(task);

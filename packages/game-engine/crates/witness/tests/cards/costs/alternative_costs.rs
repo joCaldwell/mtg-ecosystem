@@ -472,7 +472,12 @@ fn dregscape_zombie_unearths_with_haste_and_is_exiled() {
             Driver::pay(&mut g, &[4]);
             resolve_all(&mut g);
             assert_eq!(zone(&g, 0), Some(exile), "exiled instead of dying");
-            assert_redirect(&mut g, zombie, Zone::Graveyard { owner: PlayerId(0) });
+            assert_redirect(
+                &mut g,
+                zombie,
+                Zone::Graveyard { owner: PlayerId(0) },
+                MoveReplacementKey::ExileOnLeave,
+            );
         } else {
             // CR 702.10b: haste lets it attack the turn it returned.
             let d = advance(&mut g, &[], |_, d| d.reason == Reason::Attackers);
@@ -610,7 +615,12 @@ fn unearthed_creature_put_on_top_of_its_library_is_exiled_instead() {
     Driver::pay(&mut g, &[3, 4, 5, 6]);
     resolve_all(&mut g);
     assert_eq!(zone(&g, 0), Some(Zone::Exile));
-    assert_redirect(&mut g, zombie, Zone::Library { owner: PlayerId(0) });
+    assert_redirect(
+        &mut g,
+        zombie,
+        Zone::Library { owner: PlayerId(0) },
+        MoveReplacementKey::ExileOnLeave,
+    );
     assert_eq!(
         g.state.rules.libraries[&PlayerId(0)],
         library_before,
@@ -620,7 +630,12 @@ fn unearthed_creature_put_on_top_of_its_library_is_exiled_instead() {
     assert_recoverable((&g).into());
 }
 
-fn assert_redirect(g: &mut Game, object: ObjectId, proposed_destination: Zone) {
+fn assert_redirect(
+    g: &mut Game,
+    object: ObjectId,
+    proposed_destination: Zone,
+    key: MoveReplacementKey,
+) {
     let journal = g.actual_journal.take().unwrap();
     let (actual, movement) = journal
         .actuals
@@ -635,7 +650,7 @@ fn assert_redirect(g: &mut Game, object: ObjectId, proposed_destination: Zone) {
         Some(ZoneRedirect {
             proposed_destination,
             destination: Zone::Exile,
-            effect: None,
+            applied: vec![key],
         })
     );
     assert_eq!(movement.destination, Zone::Exile);
@@ -702,7 +717,15 @@ fn regeneration_replaces_destruction_before_unearth_redirects_the_move() {
                     })
             );
         } else {
-            assert_redirect(&mut g, zombie, Zone::Graveyard { owner });
+            assert_redirect(
+                &mut g,
+                zombie,
+                Zone::Graveyard { owner },
+                MoveReplacementKey::Static {
+                    source: zombie,
+                    ability: 0,
+                },
+            );
         }
         assert_recoverable((&g).into());
     }

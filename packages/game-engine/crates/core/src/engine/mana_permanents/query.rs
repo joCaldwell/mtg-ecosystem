@@ -473,6 +473,7 @@ fn validate_mana_condition_receipt(
         return Err("mana receipt source cannot be its written tap subject".into());
     }
     txn.validate_mana_receipt_ability(receipt)?;
+    receipt.sacrifice_destination()?;
     // Source costs can record a departure or death.
     // The facts still hold and the cost events name published batches.
     if receipt.ledger.records.iter().any(|record| {
