@@ -490,6 +490,11 @@ fn enter_token(
         Some(timestamp),
         &modifiers,
     );
+    txn.defer_replacement(replacement::settle_token_entry(
+        prior,
+        &mut entrant,
+        &identity,
+    ))?;
     let replacements =
         prior.apply_entry_replacements(id, &mut entrant, &modifiers, Some(&identity));
     for placed in txn.defer_replacement(replacements)? {

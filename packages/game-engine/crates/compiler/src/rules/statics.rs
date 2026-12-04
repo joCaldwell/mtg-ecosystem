@@ -294,19 +294,32 @@ pub(crate) fn lower_static(
     use ast::StaticEffect as S;
     let one = match effect {
         S::EntersTapped(x) => {
-            if !crate::references::names_source(&x.what) {
+            let affects = if crate::references::names_source(&x.what) {
+                Scope::Source
+            } else if matches!(&*x.what, ast::ObjectRef::Each(_) | ast::ObjectRef::All(_)) {
+                match scope(&x.what, false) {
+                    Ok(Scope::Matching {
+                        filter,
+                        member: None,
+                    }) if kir::entry_tap_filter(&filter) => Scope::matching(filter),
+                    _ => return Err(gap("enters-tapped:source")),
+                }
+            } else {
                 return Err(gap("enters-tapped:source"));
-            }
-            let effect = match (x.condition.as_deref(), x.condition_kind) {
-                (None, None) => StaticEffect::EntersTapped,
-                (Some(condition), Some(ast::SentenceConditionKind::Unless)) => {
-                    StaticEffect::EntersTappedIf {
-                        condition: entry_condition(condition)?,
-                    }
+            };
+            let condition = match (x.condition.as_deref(), x.condition_kind) {
+                (None, None) => None,
+                (Some(condition), Some(ast::SentenceConditionKind::Unless))
+                    if affects == Scope::Source =>
+                {
+                    Some(entry_condition(condition)?)
                 }
                 _ => return Err(gap("enters-tapped:conditional")),
             };
-            ability(Battlefield, effect)
+            ability(
+                Battlefield,
+                StaticEffect::EntersTapped { affects, condition },
+            )
         }
         S::Modify(x) => return modify(x, site),
         S::Conditional(x) => {
@@ -352,10 +365,16 @@ pub(crate) fn lower_static(
                     }
                     StaticEffect::Continuous { condition, .. }
                     | StaticEffect::Rule { condition, .. } => condition,
-                    StaticEffect::EntersTappedIf { .. } => {
+                    StaticEffect::EntersTapped {
+                        condition: Some(_), ..
+                    } => {
                         return Err(gap("enters-tapped:nested-conditional"));
                     }
-                    StaticEffect::EntersTapped => return Err(gap("enters-tapped:conditional")),
+                    StaticEffect::EntersTapped {
+                        condition: None, ..
+                    } => {
+                        return Err(gap("enters-tapped:conditional"));
+                    }
                     StaticEffect::PayLifeOrEnterTapped { .. }
                     | StaticEffect::RevealOrEnterTapped { .. }
                     | StaticEffect::ChooseOnEntry { .. } => {
