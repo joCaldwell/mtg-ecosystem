@@ -514,6 +514,7 @@ test("the service enforces what each intent means, whatever the client sends", (
   const before = spells();
   // A land is played, never cast: not onto the stack either (CR 305.1, 305.9).
   assert.throws(() => t.act({ type: "move", ids: [land], zone: "stack", intent: "cast" }), /land is played/);
+  assert.throws(() => t.act({ type: "move", ids: [land], zone: "battlefield", intent: "cast", face_down: true }), /land is played/);
   t.act({ type: "move", ids: [land], zone: "stack" });
   assert.equal(spells(), before, "putting a land on the stack is not a spell");
   // An instant resolves only into the graveyard (CR 608.2n); a permanent
@@ -563,6 +564,13 @@ test("cards inserted into the library together each log their own position", () 
   assert.deepEqual(ids(t).library.slice(0, 2), [a, b]);
   assert.deepEqual(shown(t).slice(-2).map((e) => [e.from, e.cards, e.position]), [
     ["hand", [oracle(t, a)], 1], ["graveyard", [oracle(t, b)], 2],
+  ]);
+  // Two cards from the same zone at index 1 each state their own position.
+  t.act({ type: "move", ids: [a, b], zone: "graveyard" });
+  t.act({ type: "move", ids: [a, b], zone: "library", index: 1 });
+  assert.deepEqual(ids(t).library.slice(1, 3), [a, b]);
+  assert.deepEqual(shown(t).slice(-2).map((e) => [e.from, e.cards, e.position]), [
+    ["graveyard", [oracle(t, a)], 2], ["graveyard", [oracle(t, b)], 3],
   ]);
 });
 

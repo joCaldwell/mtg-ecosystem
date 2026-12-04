@@ -600,8 +600,9 @@ function moveEntries(
       throw new ServiceError("A spell is cast onto the stack");
     if (intent === "cast" && zone === "battlefield" && !faceDown && (isLand(face) || isInstantOrSorcery(face)))
       throw new ServiceError("Instants and sorceries are cast onto the stack");
-    // A land is played, never cast, even with another card type (CR 305.1, 305.9).
-    if (intent === "cast" && !faceDown && isLand(face))
+    // A land is played, never cast, even with another card type or face down
+    // (CR 305.1, 305.9).
+    if (intent === "cast" && isLand(face))
       throw new ServiceError("A land is played, not cast");
     if (intent === "resolve" && from !== "stack")
       throw new ServiceError("Only a spell on the stack resolves");
@@ -615,8 +616,8 @@ function moveEntries(
     const hidden = privateMove(f, id, zone, faceDown);
     const last = out.at(-1), position = positionOf(i);
     // Consecutive cards with the same route and visibility share an entry,
-    // which states the first card's position.
-    if (last && last.from === from && !!last.private === hidden) {
+    // unless each takes its own numbered library position.
+    if (last && last.from === from && !!last.private === hidden && typeof position !== "number") {
       last.cards!.push(obj.oracle_id);
       last.count = last.cards!.length;
       continue;
