@@ -580,6 +580,24 @@ fn frame_context(
                     ..Default::default()
                 });
         }
+        (Frame::ManaTrigger { mana }, Reason::ManaColor { .. }) => {
+            let decision = txn.mana_child_request(mana).ok()?;
+            if decision.player != viewer {
+                return None;
+            }
+            let Reason::ManaColor {
+                source: Some(source),
+            } = decision.reason
+            else {
+                return None;
+            };
+            return txn
+                .described_source(viewer, source, DecisionSourceKind::Triggered, None)
+                .map(|source| DecisionContext {
+                    source: Some(source),
+                    ..Default::default()
+                });
+        }
         (Frame::ManaAbility { activation }, _) if activation.player == viewer => {
             return txn
                 .described_source(

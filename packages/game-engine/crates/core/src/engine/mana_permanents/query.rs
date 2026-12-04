@@ -84,7 +84,7 @@ impl RulesTxn {
     pub(super) fn mana_receipt_tap_matches(
         &self,
         ability: &ManaAbility,
-        receipt: &PermanentManaUndo,
+        receipt: &ManaActivationReceipt,
     ) -> bool {
         mana_receipt_tap_matches(self, ability, receipt)
     }
@@ -94,7 +94,7 @@ impl RulesTxn {
     #[inline]
     pub(super) fn mana_receipt_can_pay_with_written_tap(
         &self,
-        receipt: &PermanentManaUndo,
+        receipt: &ManaActivationReceipt,
     ) -> bool {
         mana_receipt_can_pay_with_written_tap(self, receipt)
     }
@@ -106,7 +106,7 @@ impl RulesTxn {
         &self,
         player: PlayerId,
         source: ObjectId,
-        receipt: &PermanentManaUndo,
+        receipt: &ManaActivationReceipt,
     ) -> Result<(), String> {
         validate_mana_condition_receipt(self, player, source, receipt)
     }
@@ -116,7 +116,7 @@ impl RulesTxn {
     #[inline]
     pub(in crate::engine) fn validate_mana_receipt_conditions(
         &self,
-        receipts: &[ManaActivationUndo],
+        receipts: &[ManaActivationReceipt],
     ) -> Result<(), String> {
         validate_mana_receipt_conditions(self, receipts)
     }
@@ -356,7 +356,7 @@ fn mana_ability_index_used(txn: &RulesTxn, source: ObjectId, index: u32) -> bool
 fn mana_receipt_tap_matches(
     txn: &RulesTxn,
     ability: &ManaAbility,
-    receipt: &PermanentManaUndo,
+    receipt: &ManaActivationReceipt,
 ) -> bool {
     let chosen = ability
         .costs
@@ -409,7 +409,7 @@ fn mana_receipt_tap_matches(
     }
 }
 
-fn mana_receipt_can_pay_with_written_tap(txn: &RulesTxn, receipt: &PermanentManaUndo) -> bool {
+fn mana_receipt_can_pay_with_written_tap(txn: &RulesTxn, receipt: &ManaActivationReceipt) -> bool {
     txn.mana_receipt_printed_ability(receipt)
         .is_some_and(|ability| {
             !ability.taps_source() && txn.mana_receipt_tap_matches(&ability, receipt)
@@ -420,17 +420,22 @@ fn validate_mana_condition_receipt(
     txn: &RulesTxn,
     player: PlayerId,
     source: ObjectId,
-    receipt: &PermanentManaUndo,
+    receipt: &ManaActivationReceipt,
 ) -> Result<(), String> {
-    if !restricted_mana::valid_buckets(&receipt.produced_restricted)
-        || !restricted_mana::valid_buckets(&receipt.spent_restricted)
-    {
+    if !restricted_mana::valid_buckets(&receipt.spent_restricted) {
         return Err("invalid restricted mana receipt".into());
     }
     // CR 122.1, 733.1: reversal restores exactly the counters the source
     // had as the activation began, which its captured facts also hold.
     // A ceased token keeps no definition to compare its identity with.
-    if receipt.source.object != source {
+    if receipt.source.object != source
+        || txn
+            .state
+            .rules
+            .objects
+            .get(&source.card)
+            .is_some_and(|object| object.id.incarnation < source.incarnation)
+    {
         return Err("mana receipt source mismatch".into());
     }
     RulesTxn::validate_fact_counters(&receipt.source)?;
@@ -515,6 +520,79 @@ fn validate_mana_condition_receipt(
     {
         return Err("invalid mana receipt turn history".into());
     }
+    if let Some(facts) = &receipt.own_tap_facts {
+        if txn.definition(source.card).is_ok() {
+            txn.validate_fact_identity(facts)?;
+        } else {
+            RulesTxn::validate_fact_counters(facts)?;
+        }
+        if facts.object != source || !facts.tapped || facts.zone != Zone::Battlefield {
+            return Err("invalid mana tap facts".into());
+        }
+    }
+    if receipt.player != player
+        || receipt.credits.is_empty() && !receipt.child_uses.is_empty()
+        || !receipt.child_uses.is_subset(&txn.state.rules.trigger_uses)
+        || receipt.own_tap.is_some() != receipt.own_tap_facts.is_some()
+        || receipt
+            .own_tap
+            .as_ref()
+            .is_some_and(|tap| !receipt.cost_events.contains(tap))
+        || !receipt
+            .credits
+            .windows(2)
+            .all(|pair| pair[0].occurrence < pair[1].occurrence)
+        || receipt.credits.first().is_some_and(|credit| {
+            credit.child.is_some()
+                || credit.player != player
+                || receipt
+                    .cost_events
+                    .iter()
+                    .any(|event| event.occurrence >= credit.occurrence)
+        })
+        || receipt.credits.iter().skip(1).any(|credit| {
+            credit
+                .child
+                .is_none_or(|child| child.0 >= txn.state.rules.next_trigger_id)
+        })
+        || receipt
+            .credits
+            .iter()
+            .filter_map(|credit| credit.child)
+            .collect::<BTreeSet<_>>()
+            .len()
+            != receipt.credits.len().saturating_sub(1)
+        || receipt.credits.iter().any(|credit| {
+            let mut keys = BTreeSet::new();
+            credit.player.0 as usize >= txn.state.rules.players.len()
+                || credit.occurrence.batch >= txn.state.rules.next_batch_id
+                || credit.buckets.is_empty()
+                || credit.buckets.iter().any(|bucket| {
+                    bucket.amount <= Quantity::zero()
+                        || !keys.insert((bucket.color, &bucket.restriction))
+                        || bucket
+                            .restriction
+                            .as_ref()
+                            .is_some_and(|rule| !rule.valid_bucket())
+                })
+                || credit.absent.iter().any(|color| {
+                    !credit
+                        .buckets
+                        .iter()
+                        .any(|b| b.color == *color && b.restriction.is_none())
+                })
+        })
+        || !receipt
+            .pending_triggers
+            .windows(2)
+            .all(|pair| pair[0] < pair[1])
+        || receipt
+            .pending_triggers
+            .iter()
+            .any(|id| id.0 >= txn.state.rules.next_trigger_id)
+    {
+        return Err("invalid mana activation settlement receipt".into());
+    }
     let Some(evidence) = &receipt.condition else {
         return Ok(());
     };
@@ -535,12 +613,10 @@ fn validate_mana_condition_receipt(
 
 fn validate_mana_receipt_conditions(
     txn: &RulesTxn,
-    receipts: &[ManaActivationUndo],
+    receipts: &[ManaActivationReceipt],
 ) -> Result<(), String> {
-    for r in receipts {
-        if let Some(p) = &r.permanent {
-            txn.validate_mana_condition_receipt(r.player, r.object, p)?;
-        }
+    for receipt in receipts {
+        txn.validate_mana_condition_receipt(receipt.player, receipt.source.object, receipt)?;
     }
     Ok(())
 }
@@ -760,7 +836,15 @@ fn mana_continuation_charge(txn: &RulesTxn) -> Result<usize, String> {
                 frame = txn.saved_frame(*resume)?;
                 continue;
             }
-            Frame::ManaAbility { activation } => activation,
+            Frame::ManaTrigger { mana } => {
+                charge = charge.saturating_add(stored_history::payload_charge(frame));
+                frame = txn.saved_frame(mana.resume)?;
+                continue;
+            }
+            Frame::ManaAbility { activation } => {
+                charge = charge.saturating_add(stored_history::payload_charge(frame));
+                activation
+            }
             // Payment owns the resolution and its nested mana receipts.
             // kernel_charge already accounts for every saved Kernel task.
             Frame::ResolutionPayment { .. } => {
@@ -778,6 +862,10 @@ fn mana_continuation_charge(txn: &RulesTxn) -> Result<usize, String> {
                             charge.saturating_add(stored_history::payload_charge(parent))
                         },
                     ));
+            }
+            Frame::Mana { .. } | Frame::AttackPayment { .. } | Frame::TurnFaceUp { .. } => {
+                charge = charge.saturating_add(stored_history::payload_charge(frame));
+                break;
             }
             _ => break,
         };
@@ -806,6 +894,7 @@ fn underlying_mana_frame<'a>(txn: &'a RulesTxn, frame: &'a Frame) -> Result<&'a 
     loop {
         f = match f {
             Frame::ManaAbility { activation } => txn.saved_frame(activation.resume)?,
+            Frame::ManaTrigger { mana } => txn.saved_frame(mana.resume)?,
             Frame::SettleBatch { batch } => match &batch.completion {
                 BatchCompletion::Mana { activation } => txn.saved_frame(activation.resume)?,
                 _ => break,

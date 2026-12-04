@@ -1376,7 +1376,54 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
         }
         E::AddMana(e) => {
             uncounted(cx)?;
-            let (player, production, spend_restriction) =
+            let mana_child = cx.event.object == Some(kir::EventObjectRole::ManaProducer);
+            let player = if mana_child {
+                match &*e.mana {
+                    ast::ManaProduction::What(what)
+                        if what.mana == ast::ManaProductionWhatMana::Produced =>
+                    {
+                        return Err(unsupported(
+                            "mana",
+                            "verb:add-mana:unproved-production-types",
+                        ));
+                    }
+                    ast::ManaProduction::ChosenColor(_) => {
+                        return Err(unsupported("mana", "verb:add-mana:unproved-entry-color"));
+                    }
+                    ast::ManaProduction::TriggerEventColor(_) => {
+                        // The parent settles a bundle, not a color choice.
+                        // Another immediate child's chosen color is not a
+                        // member of this trigger's frozen event (CR 605.4a).
+                        return Err(unsupported(
+                            "mana",
+                            "trigger:mana-production:dependent-choice",
+                        ));
+                    }
+                    _ => {}
+                }
+                match e.who.as_ref() {
+                    ast::PlayerRef::You(_) => PlayerExpr::you(cx.context),
+                    // CR 603.2, 608.2h: the controller named by the account's
+                    // event object is the one recorded when it produced mana.
+                    ast::PlayerRef::Controller(controller)
+                        if matches!(
+                            referent::resolve(cx, &controller.of)?,
+                            Ref::EventObject {
+                                role: kir::EventObjectRole::ManaProducer
+                            }
+                        ) =>
+                    {
+                        PlayerExpr::event(kir::EventPlayerRole::ControllerOfEventObject)
+                    }
+                    _ => referent::player(cx, &e.who)?
+                        .ok_or_else(|| operand("player", "unresolved"))?,
+                }
+            } else if matches!(&*e.who, ast::PlayerRef::You(_)) {
+                PlayerExpr::you(cx.context)
+            } else {
+                return Err(unsupported("mana", "unsupported mana recipient"));
+            };
+            let (production, spend_restriction) =
                 super::activations::lower_mana_output(s, e, cx.context, None, None)?;
             Ok(cx.act(Verb::AddMana {
                 player,

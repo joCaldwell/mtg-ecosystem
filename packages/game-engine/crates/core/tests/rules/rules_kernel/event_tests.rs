@@ -11,11 +11,14 @@ fn land() -> ObjectId {
 }
 fn mana(amount: i64) -> ProposedEvent {
     ProposedEvent::AddMana {
-        restriction: None,
         player: PlayerId(0),
         source: land(),
-        color: Color::U,
-        amount: Quantity::from(amount),
+        buckets: vec![ManaBucket {
+            color: Color::U,
+            amount: Quantity::from(amount),
+            restriction: None,
+        }],
+        activation: None,
     }
 }
 fn batches(game: &Game) -> Vec<&CommittedBatch> {
@@ -56,7 +59,7 @@ fn ordered_occurrences_capture_actual_prior_changes_and_nested_lineage() {
         }
     );
     assert!(
-        matches!(receipt.result(&[1,0]),Some(EventFacts { mana: Some(ManaChange { amount: Some(amount), .. }), .. }) if *amount==Quantity::from(1))
+        matches!(receipt.result(&[1,0]),Some(EventFacts { mana: Some(ManaChange { production: Some(production), .. }), .. }) if production.buckets[0].amount==Quantity::from(1))
     );
     assert!(receipt.result(&[9]).is_none());
     assert_eq!(batches(&game), vec![&receipt]);

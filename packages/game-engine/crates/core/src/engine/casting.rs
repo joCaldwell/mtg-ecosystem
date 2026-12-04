@@ -504,19 +504,9 @@ impl RulesTxn {
         input: &AcceptedInput,
         object: ObjectId,
         color: Color,
-    ) -> Result<ManaActivationUndo, String> {
-        activate_selected_intrinsic_mana(self, input, object, color)
-    }
-
-    /// Called only after binding a concrete intrinsic ability.
-    #[inline]
-    fn commit_unrestricted_tap_mana(
-        &mut self,
-        input: &AcceptedInput,
-        object: ObjectId,
-        color: Color,
-    ) -> Result<ManaActivationUndo, String> {
-        commit_unrestricted_tap_mana(self, input, object, color)
+        resume: Frame,
+    ) -> Result<(), String> {
+        activate_selected_intrinsic_mana(self, input, object, color, resume)
     }
 
     // CR 733.1-2: undo only this attempted cast. Legal mana abilities may be
@@ -1764,51 +1754,68 @@ fn activate_selected_intrinsic_mana(
     input: &AcceptedInput,
     object: ObjectId,
     color: Color,
-) -> Result<ManaActivationUndo, String> {
+    resume: Frame,
+) -> Result<(), String> {
     txn.validate_intrinsic_choice(input.player, object, color)?;
-    txn.commit_unrestricted_tap_mana(input, object, color)
-}
-fn commit_unrestricted_tap_mana(
-    txn: &mut RulesTxn,
-    input: &AcceptedInput,
-    object: ObjectId,
-    color: Color,
-) -> Result<ManaActivationUndo, String> {
-    let receipt = ManaActivationUndo {
-        permanent: None,
-        object,
+    let ability = ManaAbilityIdentity::Intrinsic { color };
+    let source = txn.object_before(object)?;
+    let row = txn
+        .credit_mana_production(
+            input.player,
+            object,
+            None,
+            BatchCause::ManaActivation {
+                decision_id: input.decision_id,
+                player: input.player,
+                source: object,
+            },
+            vec![(color, Quantity::from(1))],
+            Some((ability, None)),
+        )?
+        .ok_or("intrinsic mana did not produce")?;
+    let own_tap = row
+        .actual
+        .mana
+        .as_ref()
+        .and_then(|m| m.production.as_ref())
+        .and_then(|p| p.activation.as_ref())
+        .and_then(|a| a.tap.clone())
+        .ok_or("intrinsic mana cost did not tap")?;
+    let mut receipt = ManaActivationReceipt {
         player: input.player,
-        color,
-        amount: Quantity::from(1),
-        mana_was_absent: !txn.state.rules.players[input.player.0 as usize]
+        source,
+        ability_use: None,
+        previously_used: false,
+        condition: None,
+        credits: vec![],
+        pending_triggers: vec![],
+        child_uses: BTreeSet::new(),
+        own_tap: Some(own_tap.clone()),
+        own_tap_facts: row
+            .actual
             .mana
-            .contains_key(&color),
+            .as_ref()
+            .and_then(|mana| mana.production.as_ref())
+            .and_then(|production| production.producer_at_tap.clone()),
+        spent: BTreeMap::new(),
+        spent_restricted: vec![],
+        sacrificed: false,
+        tapped_other: None,
+        tapped_other_before: None,
+        ability,
+        cost_events: vec![own_tap],
+        kept: false,
+        ledger: LedgerDelta::default(),
     };
-    txn.commit_batch(
-        BatchCause::ManaActivation {
-            decision_id: input.decision_id,
-            player: input.player,
-            source: object,
-        },
-        EventGroup::Ordered {
-            children: vec![
-                EventGroup::Occurrence {
-                    proposed: ProposedEvent::Tap { object },
-                },
-                EventGroup::Occurrence {
-                    proposed: ProposedEvent::AddMana {
-                        restriction: None,
-                        player: input.player,
-                        color,
-                        amount: receipt.amount.clone(),
-                        source: object,
-                    },
-                },
-            ],
-        },
-    )?;
-    Ok(receipt)
+    receipt.retain_production(&row, None)?;
+    let children = txn.take_mana_children(&row.id, &mut receipt)?;
+    let resume = txn.save_frame(resume);
+    txn.continue_mana_children(
+        ManaChildren::new(receipt, Vec::new(), resume, children),
+        None,
+    )
 }
+
 fn reverse_cast(
     txn: &mut RulesTxn,
     cast: Casting,
@@ -1822,32 +1829,16 @@ fn reverse_cast(
     // CR 733.1: a kept activation (life paid, riders) keeps the whole set.
     let undo_mana = undo_mana && mana_permanents::reversible_receipts(&cast.mana_activations);
     if undo_mana && !cast.mana_activations.is_empty() {
-        let mut children = vec![];
-        for receipt in cast.mana_activations.iter().rev() {
-            if let Some(permanent) = &receipt.permanent {
-                children.push(EventGroup::Occurrence {
-                    proposed: ProposedEvent::ReversePermanentMana {
-                        receipt: permanent.clone(),
-                    },
-                });
-                continue;
-            }
-            let source = match txn.current(receipt.object) {
-                Ok(o) if o.present_on_battlefield() && o.tapped => Some(o.id),
-                Ok(_) => return Err("casting reversal source changed unexpectedly".into()),
-                Err(_) if !txn.is_live(txn.state.rules.cards[&receipt.object.card].owner) => None,
-                Err(_) => return Err("casting reversal lost surviving mana source".into()),
-            };
-            children.push(EventGroup::Occurrence {
-                proposed: ProposedEvent::ReverseMana {
-                    player: receipt.player,
-                    color: receipt.color,
-                    amount: receipt.amount.clone(),
-                    source,
-                    remove_zero: receipt.mana_was_absent,
+        let children = cast
+            .mana_activations
+            .iter()
+            .rev()
+            .map(|receipt| EventGroup::Occurrence {
+                proposed: ProposedEvent::ReverseManaActivation {
+                    receipt: Box::new(receipt.clone()),
                 },
-            });
-        }
+            })
+            .collect();
         txn.commit_batch(
             BatchCause::CastReversal {
                 stack_id: cast.stack_id,

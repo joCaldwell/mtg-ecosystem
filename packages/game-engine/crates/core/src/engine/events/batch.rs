@@ -39,6 +39,16 @@ impl RulesTxn {
         commit_batch(self, cause, group)
     }
 
+    #[inline]
+    pub(in crate::engine) fn commit_activated_mana(
+        &mut self,
+        cause: BatchCause,
+        group: EventGroup,
+        paid: Option<&ManaActivationReceipt>,
+    ) -> Result<CommittedBatch, String> {
+        self.commit_batch_inner(cause, group, false, &[], None, BoundBatch::Mana(paid))
+    }
+
     /// Only a checked retained batch can authorize a transformed occurrence.
     #[inline]
     pub(in crate::engine) fn commit_settled_batch(
@@ -71,14 +81,14 @@ impl RulesTxn {
     }
 
     #[inline]
-    pub(super) fn commit_batch_inner(
+    fn commit_batch_inner(
         &mut self,
         cause: BatchCause,
         group: EventGroup,
         library_append: bool,
         entry_override: &[(ObjectId, EntryOverride)],
         settlement: Option<batch_settlement::SettlementAuthority>,
-        payment: &[Option<activation_payment::BoundCostTerm>],
+        bound: BoundBatch<'_>,
     ) -> Result<CommittedBatch, String> {
         commit_batch_inner(
             self,
@@ -87,7 +97,7 @@ impl RulesTxn {
             library_append,
             entry_override,
             settlement,
-            payment,
+            bound,
         )
     }
 
@@ -622,16 +632,14 @@ fn facts(
                     stack_empty: txn.state.rules.stack.is_empty(),
                 });
             }
-            ProposedEvent::ReversePermanentMana { receipt } => {
+            ProposedEvent::ReverseManaActivation { receipt } => {
                 players.insert(receipt.player);
+                players.extend(receipt.credits.iter().map(|credit| credit.player));
                 if let Some(o) = txn.state.rules.objects.get(&receipt.source.object.card) {
                     objects.insert(o.id);
                 }
-            }
-            ProposedEvent::ReverseMana { player, source, .. } => {
-                players.insert(*player);
-                if let Some(object) = source {
-                    objects.insert(*object);
+                if let Some(tapped) = receipt.tapped_other.filter(|o| txn.current(*o).is_ok()) {
+                    objects.insert(tapped);
                 }
             }
         }
@@ -759,7 +767,7 @@ fn commit_batch(
     cause: BatchCause,
     group: EventGroup,
 ) -> Result<CommittedBatch, String> {
-    txn.commit_batch_inner(cause, group, false, &[], None, &[])
+    txn.commit_batch_inner(cause, group, false, &[], None, BoundBatch::None)
 }
 
 fn commit_settled_batch(
@@ -768,7 +776,7 @@ fn commit_settled_batch(
     group: EventGroup,
     settlement: Option<batch_settlement::SettlementAuthority>,
 ) -> Result<CommittedBatch, String> {
-    txn.commit_batch_inner(cause, group, false, &[], settlement, &[])
+    txn.commit_batch_inner(cause, group, false, &[], settlement, BoundBatch::None)
 }
 
 fn commit_entry_batch(
@@ -780,7 +788,7 @@ fn commit_entry_batch(
     if entries.is_empty() {
         return Err("an entry batch names its entrants".into());
     }
-    txn.commit_batch_inner(cause, group, false, entries, None, &[])
+    txn.commit_batch_inner(cause, group, false, entries, None, BoundBatch::None)
 }
 
 fn commit_ordered_payment_batch(
@@ -790,7 +798,7 @@ fn commit_ordered_payment_batch(
     payment: &[Option<activation_payment::BoundCostTerm>],
 ) -> Result<CommittedBatch, String> {
     let group = EventGroup::Ordered { children };
-    txn.commit_batch_inner(cause, group, false, &[], None, payment)
+    txn.commit_batch_inner(cause, group, false, &[], None, BoundBatch::Payment(payment))
 }
 
 fn commit_batch_inner(
@@ -800,8 +808,12 @@ fn commit_batch_inner(
     library_append: bool,
     entry_override: &[(ObjectId, EntryOverride)],
     settlement: Option<batch_settlement::SettlementAuthority>,
-    payment: &[Option<activation_payment::BoundCostTerm>],
+    bound: BoundBatch<'_>,
 ) -> Result<CommittedBatch, String> {
+    let payment = match bound {
+        BoundBatch::Payment(payment) => payment,
+        _ => &[],
+    };
     let mut events = vec![];
     {
         fn members(g: &EventGroup, depth: u32) -> Result<usize, u32> {
@@ -992,7 +1004,9 @@ fn commit_batch_inner(
             return Err("counter cost must pay once from the activating source".into());
         }
     }
-    let authority = if !payment.is_empty() {
+    let authority = if let BoundBatch::Mana(paid) = bound {
+        BatchAuthority::ActivateMana(paid)
+    } else if !payment.is_empty() {
             BatchAuthority::BoundPayment(payment)
         } else if !entry_override.is_empty()
             || land.is_some()
@@ -1284,8 +1298,77 @@ fn apply_leaf(
 ) -> Result<(), String> {
     // A procedure outside a batch (setup) records no lineage.
     txn.quantity_log.clear();
+    let producer = if let ProposedEvent::AddMana {
+        player,
+        source,
+        activation: Some(evidence),
+        ..
+    } = proposed
+    {
+        let BatchCause::ManaActivation {
+            player: actor,
+            source: activated,
+            ..
+        } = cause
+        else {
+            return Err("mana activation evidence requires its activation".into());
+        };
+        if source != activated
+            || *actor != evidence.activator
+            || *player != *actor
+            || *source != evidence.source
+        {
+            return Err("mana production activation changed".into());
+        }
+        // CR 106.12a: a {T} cost on this activation. An intrinsic tap is the
+        // preceding committed member, not a source that was already tapped.
+        match (authority, evidence.ability) {
+            (BatchAuthority::ActivateMana(None), ManaAbilityIdentity::Intrinsic { .. })
+                if evidence.tap.as_ref().is_some_and(|tap| {
+                    tap.member == 0
+                        && tap.occurrence.batch == batch
+                        && tap.occurrence.path == [0]
+                        && path == [1]
+                        && out.last().is_some_and(|row| {
+                            row.id == tap.occurrence
+                                && row.proposed == (ProposedEvent::Tap { object: *source })
+                                && row
+                                    .before
+                                    .objects
+                                    .iter()
+                                    .any(|object| object.object == *source && !object.tapped)
+                                && row.actual.object == Some(*source)
+                                && row.actual.tapped == Some(true)
+                        })
+                }) =>
+            {
+                Some(Box::new(txn.object_before(*source)?))
+            }
+            (BatchAuthority::ActivateMana(Some(paid)), ability)
+                if paid.ability == ability
+                    && paid.player == *actor
+                    && paid.source.object == *source
+                    && paid.own_tap.as_ref() == evidence.tap.as_ref()
+                    && evidence.tap.as_ref().is_none_or(|tap| {
+                        tap.occurrence.batch < batch && paid.cost_events.contains(tap)
+                    }) =>
+            {
+                paid.own_tap_facts.clone()
+            }
+            _ => return Err("unproved mana activation".into()),
+        }
+    } else {
+        None
+    };
     let mut actual =
         txn.apply_occurrence_with_entry_state(proposed, Some(&before), authority, common)?;
+    if let Some(production) = actual
+        .mana
+        .as_mut()
+        .and_then(|change| change.production.as_mut())
+    {
+        production.producer_at_tap = producer;
+    }
     if let (
         BatchCause::Instruction {
             stack_id, cursor, ..

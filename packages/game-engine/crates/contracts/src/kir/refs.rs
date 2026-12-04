@@ -43,6 +43,8 @@ pub enum EventObjectRole {
     DealtDamage,
     Damaged,
     CastSpell,
+    /// CR 106.12: the permanent whose own mana activation tapped it.
+    ManaProducer,
     Attacked,
     /// CR 509.3d: the blocking creature of a declared blocking pair.
     Blocker,

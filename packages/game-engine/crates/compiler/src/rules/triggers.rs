@@ -111,6 +111,18 @@ pub(crate) fn triggered_effects(
     vars: &VarIds,
 ) -> Result<(), Failure> {
     let block_id = source_block(block)?;
+    let taps_for_mana = condition.pattern().taps_for_mana();
+    if taps_for_mana
+        && effects
+            .iter()
+            .flat_map(|s| &s.steps)
+            .any(|step| matches!(step, ast::Effect::AddMana(_)))
+        && !matches!(effects, [ast::Sentence { steps, bindings, condition: None, condition_kind: None, .. }]
+            if matches!(steps.as_slice(), [ast::Effect::AddMana(_)])
+                && bindings.as_ref().is_none_or(Vec::is_empty))
+    {
+        return Err(trigger_field("mana-production", "immediate-body"));
+    }
     if let Some(instruction) =
         source_dies_nonland_destroy::instruction(condition, effects, intervening, block_id)
     {
@@ -155,6 +167,9 @@ pub(crate) fn triggered_effects(
             Context::Triggered,
             vars,
         )?;
+    }
+    if taps_for_mana && !program.targets.is_empty() {
+        return Err(trigger_field("mana-production", "targets"));
     }
     Ok(())
 }

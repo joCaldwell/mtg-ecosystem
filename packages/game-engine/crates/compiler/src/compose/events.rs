@@ -402,6 +402,41 @@ pub(super) fn pattern(
             return Ok((event, None));
         }
     }
+    if let T::TapsForMana(tapped) = trigger {
+        let fail = |field| trigger_field("taps-for-mana", field);
+        if let Some(field) = trigger.first_unread_field(&["what", "who"]) {
+            return Err(fail(field));
+        }
+        let object = match tapped.what.as_ref() {
+            what if crate::references::names_source(what) => Pred::source(),
+            ast::ObjectRef::Variant29(host)
+                if host.r#ref == ast::ObjectRefVariant29Ref::Enchanted
+                    && host.noun == "land"
+                    && card.attaches_as(Enchanted) =>
+            {
+                Pred(vec![
+                    Atom::Is {
+                        object: Ref::AttachedTo,
+                    },
+                    Atom::Type {
+                        kind: CardKind::Land,
+                    },
+                ])
+            }
+            what => lower_event_filter(one(what).ok_or_else(|| fail("what"))?)?,
+        };
+        let activator = match tapped.who.as_deref() {
+            Some(who) => player_match(who).ok_or_else(|| fail("who"))?,
+            None => PlayerExpr::EachPlayer,
+        };
+        return Ok((
+            EventPattern::BecomesTapped {
+                object,
+                activator: Some(activator),
+            },
+            None,
+        ));
+    }
     let name = trigger.tag();
     let held = typed_fields(trigger).is_ok();
     let only = |event: &ast::Trigger, read: &[&str]| event.first_unread_field(read).is_none();
@@ -740,7 +775,10 @@ pub(super) fn pattern(
         }
         T::Variant25(tapped) => {
             let attached = match object(&tapped.what) {
-                Some(Subject::Source) => Some(EventPattern::self_becomes_tapped()),
+                Some(Subject::Source) => Some(EventPattern::BecomesTapped {
+                    object: Pred::source(),
+                    activator: None,
+                }),
                 _ => None,
             };
             tiers(attached, Err(unbound()), &none)
@@ -1330,7 +1368,9 @@ fn gated(
         )
     };
     match clause {
-        ast::Condition::Designation(_) => return Err(gate_reject("designation")),
+        ast::Condition::Designation(_) if !pattern.supports_trigger_gate() => {
+            return Err(gate_reject("designation"));
+        }
         ast::Condition::IsFilter(state) if source(&state.what) => {
             return Err(gate_reject("source_state"));
         }
@@ -1339,11 +1379,7 @@ fn gated(
         }
         _ => {}
     }
-    let reads = pattern.alternatives().all(|event| {
-        matches!(event, EventPattern::Attacks { attacker: object, .. }
-            | EventPattern::Blocks { blocker: object } if *object == Pred::source())
-    });
-    if !reads {
+    if !pattern.supports_trigger_gate() {
         return Err(gate_reject(&format!("pattern:{}", pattern.reporting_key())));
     }
     let cond = intervening(clause, &pattern).map_err(|_| gate_reject("predicate"))?;

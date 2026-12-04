@@ -144,8 +144,7 @@ fn begin_intrinsic_mana(
         return Err("invalid intrinsic mana continuation".into());
     }
     if let [color] = colors.as_slice() {
-        let receipt = txn.activate_selected_intrinsic_mana(input, source, *color)?;
-        txn.resume_mana(resume, vec![receipt])
+        txn.activate_selected_intrinsic_mana(input, source, *color, resume)
     } else {
         txn.rules_mut().frame = Frame::ManaSourceChoice {
             player: input.player,

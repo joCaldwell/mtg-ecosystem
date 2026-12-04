@@ -232,8 +232,7 @@ fn mana_source_choice_step(
         }
         return match ability {
             ManaAbilityIdentity::Intrinsic { color } => {
-                let receipt = txn.activate_selected_intrinsic_mana(&input, source, color)?;
-                txn.resume_mana(resume, vec![receipt])
+                txn.activate_selected_intrinsic_mana(&input, source, color, resume)
             }
             ManaAbilityIdentity::Printed { index } => {
                 txn.start_mana_ability(&input, source, ManaSlot::Printed(index), resume)
@@ -255,8 +254,7 @@ fn mana_source_choice_step(
     {
         return Err("invalid mana source choice".into());
     }
-    let receipt = txn.activate_selected_intrinsic_mana(&input, source, color)?;
-    txn.resume_mana(resume, vec![receipt])
+    txn.activate_selected_intrinsic_mana(&input, source, color, resume)
 }
 
 fn begin_payment_mana(
@@ -309,6 +307,7 @@ fn start_mana_ability(
         source,
         slot,
         rider: 0,
+        children: vec![],
         decision_id: input.decision_id,
         stage: if ability.costs.chosen().is_some() {
             ManaStage::TapObject
@@ -595,14 +594,13 @@ fn settle_mana_ability(
 ) -> Result<(), String> {
     let payment = rules_txn.bound_mana_payment(&a, &selection)?;
     // No costs are paid until the nested payment succeeds (601.2g-h).
-    let pool = &rules_txn.state.rules.players[a.player.0 as usize].mana;
     let tapped_other = selection.selected.filter(|_| {
         a.ability
             .costs
             .chosen()
             .is_some_and(|cost| cost.action == ChosenCostAction::Tap)
     });
-    let mut receipt = PermanentManaUndo {
+    let mut receipt = ManaActivationReceipt {
         player: a.player,
         source: rules_txn.object_before(a.source)?,
         ability_use: a
@@ -626,14 +624,13 @@ fn settle_mana_ability(
                     })
             })
             .transpose()?,
-        produced: BTreeMap::new(),
-        produced_restricted: vec![],
+        credits: vec![],
+        pending_triggers: vec![],
+        child_uses: BTreeSet::new(),
+        own_tap: None,
+        own_tap_facts: None,
         spent: selection.spending,
         spent_restricted: selection.restricted,
-        absent: [Color::W, Color::U, Color::B, Color::R, Color::G, Color::C]
-            .into_iter()
-            .filter(|c| !pool.contains_key(c))
-            .collect(),
         sacrificed: a
             .ability
             .costs
@@ -643,7 +640,7 @@ fn settle_mana_ability(
             .filter(|other| *other != a.source)
             .map(|other| rules_txn.object_before(other).map(Box::new))
             .transpose()?,
-        slot: a.slot,
+        ability: a.slot.identity(),
         cost_events: vec![],
         kept: !a.reversible(),
         ledger: LedgerDelta::default(),
@@ -661,6 +658,25 @@ fn settle_mana_ability(
         return Err("reversible mana cost changed an unrecorded turn fact".into());
     }
     receipt.ledger = journal.ledger;
+    if a.ability.taps_source() {
+        let (event, mut facts) = journal
+            .actuals
+            .iter()
+            .find_map(|actual| match actual.facet(FacetKind::TapStatus) {
+                Some(Facet::TapStatus {
+                    object,
+                    tapped: true,
+                    before,
+                }) if *object == a.source && !before.tapped => {
+                    Some((actual.id.clone(), before.clone()))
+                }
+                _ => None,
+            })
+            .ok_or("mana source cost did not tap")?;
+        facts.tapped = true;
+        receipt.own_tap = Some(event);
+        receipt.own_tap_facts = Some(facts);
+    }
     receipt.cost_events = journal.events;
     receipt.cost_events.sort();
     receipt.cost_events.dedup();

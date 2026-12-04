@@ -21,6 +21,8 @@
 //! choice. Damage settlement samples retain positive hits, resulting balances,
 //! replacement proofs and cancelled recipients.
 //! A restricted mana pool retains its purchase predicates and spend effect.
+//! A mana child awaiting a color holds the parent credit, an earlier child
+//! credit and the frozen occurrence that caused both matches.
 use super::*;
 use mtg_contracts::kir::{Atom, Pred};
 use mtg_contracts::{canonical, sha256};
@@ -338,7 +340,7 @@ fn sacrificed_mana_receipt() -> String {
     assert!(fill(&mut sample["state"]), "a held mana receipt");
     // The shape must round-trip through the real receipt type.
     let mut receipt = None;
-    fn find(value: &Value, out: &mut Option<PermanentManaUndo>) {
+    fn find(value: &Value, out: &mut Option<ManaActivationReceipt>) {
         match value {
             Value::Object(map) if map.contains_key("cost_events") => {
                 *out = Some(serde_json::from_value(value.clone()).unwrap())
@@ -2250,6 +2252,78 @@ fn token_creation_proposal_round_trips_and_rejects_split_tags() {
     }
 }
 
+/// CR 605.4a: the cast payment is still live while the second child
+/// requests a choice. The shape includes the first child's credit.
+fn suspended_triggered_mana() -> Game {
+    use mtg_contracts::kir::{Context, EventPattern, PlayerExpr, Verb};
+    use mtg_contracts::{FunctioningZone, ManaProduction, TriggerCondition, TriggeredAbility};
+
+    let mut catalog = FixtureCatalog::Witness.get().clone();
+    let relic = catalog
+        .definitions
+        .iter_mut()
+        .find(|d| d.name == "Darksteel Relic")
+        .unwrap();
+    relic.source_labels = None;
+    for (index, production) in [
+        ManaProduction::Fixed {
+            symbols: vec![Color::G],
+        },
+        ManaProduction::AnyColor,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut program = SpellProgram::instructions(SpellTiming::Instant);
+        program.instructions.push(Instruction::act(
+            Verb::AddMana {
+                player: PlayerExpr::you(Context::Triggered),
+                production,
+                spend_restriction: None,
+            },
+            0,
+        ));
+        relic.triggered.push(TriggeredAbility {
+            chapter: None,
+            functioning_zone: FunctioningZone::Battlefield,
+            condition: TriggerCondition::Event {
+                pattern: EventPattern::BecomesTapped {
+                    object: Pred(vec![Atom::Type {
+                        kind: CardKind::Land,
+                    }]),
+                    activator: Some(PlayerExpr::you(Context::Triggered)),
+                },
+                intervening_if: None,
+                match_if: None,
+                once_each_turn: index == 0,
+                your_turn: false,
+            },
+            program,
+            modal: None,
+        });
+    }
+    relic.capabilities = relic.requirements();
+    let mut game = Game::new(
+        Board::new(catalog, "triggered-mana-format-witness")
+            .seats(2)
+            .step(TurnStep::PrecombatMain)
+            .permanent_or_hand("Darksteel Relic", 0, 0, false)
+            .permanent_or_hand("Forest", 0, 0, false)
+            .permanent_or_hand("Grizzly Bears", 0, 0, true)
+            .libraries("Forest", 4)
+            .prepare(),
+    );
+    Driver::cast(&mut game, CardId(2));
+    let source = Driver::object(&game, 1);
+    let activate = game.next_test_decision().activate_mana(source);
+    Driver::answer(&mut game, u64::MAX, activate);
+    let decision = Driver::request(&mut game, u64::MAX);
+    assert!(matches!(decision.reason, Reason::ManaColor { .. }));
+    assert_eq!(game.mana(PlayerId(0), Color::G), Some(2.into()));
+    assert_restorable(&game);
+    game
+}
+
 #[test]
 fn snapshot_shape_fingerprint_is_pinned_to_snapshot_version() {
     // Games are chained as heap `Vec`s, never inline arrays: an inline array
@@ -2286,7 +2360,7 @@ fn snapshot_shape_fingerprint_is_pinned_to_snapshot_version() {
         .chain(suspended_activation_orders())
         .chain(Vec::from([suspended_cast_order()]))
         .chain(mana_riders())
-        .chain(Vec::from([granted_mana()]))
+        .chain(Vec::from([granted_mana(), suspended_triggered_mana()]))
         .chain(chosen_cost_shapes())
         .chain(activation_condition_shapes())
         .chain(suspended_mana_replacements())

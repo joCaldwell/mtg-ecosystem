@@ -282,7 +282,7 @@ fn printed_mana_choices_follow_their_conditions() {
             Frame::Mana { cast } | Frame::Payment { cast, .. } => cast
                 .mana_activations
                 .iter()
-                .filter_map(|r| r.permanent.as_ref()?.condition.as_ref())
+                .filter_map(|r| r.condition.as_ref())
                 .map(|e| (e.index, read_values(&e.check)))
                 .collect::<Vec<_>>(),
             _ => panic!("expected the Tome's mana window"),
@@ -292,7 +292,7 @@ fn printed_mana_choices_follow_their_conditions() {
         let mut forged = g.fork();
         if let Frame::Mana { cast } | Frame::Payment { cast, .. } = &mut forged.state.rules.frame {
             for r in &mut cast.mana_activations {
-                if let Some(e) = r.permanent.as_mut().and_then(|p| p.condition.as_mut()) {
+                if let Some(e) = r.condition.as_mut() {
                     e.check = read_counts(vec![0]);
                 }
             }

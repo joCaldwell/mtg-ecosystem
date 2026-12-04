@@ -347,7 +347,7 @@ fn check_combat_actuals(doubled: bool) {
         .actuals
         .iter()
         .filter_map(|member| match member.facet(FacetKind::TapStatus) {
-            Some(Facet::TapStatus { object, tapped }) => Some((*object, *tapped)),
+            Some(Facet::TapStatus { object, tapped, .. }) => Some((*object, *tapped)),
             _ => None,
         })
         .collect();

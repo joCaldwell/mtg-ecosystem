@@ -45,6 +45,13 @@ pub enum BatchCause {
         player: PlayerId,
         source: ObjectId,
     },
+    TriggeredMana {
+        trigger: TriggerId,
+        parent: OccurrenceId,
+        source: ObjectId,
+        controller: PlayerId,
+        recipient: PlayerId,
+    },
     Casting {
         stack_id: StackId,
         player: PlayerId,
@@ -104,6 +111,7 @@ impl BatchCause {
             Self::DrawStep { .. } => &["504.1", "400.7"],
             Self::InstructionDraw { .. } => &["121.1", "121.2", "400.7", "608.2"],
             Self::ManaActivation { .. } => &["106.3", "305.6", "605.3b"],
+            Self::TriggeredMana { .. } => &["106.3", "605.1b", "605.4a"],
             Self::Casting { .. } | Self::Payment { .. } => &["601.2"],
             Self::CastReversal { .. } => &["733.1", "733.2"],
             Self::Instruction { .. } => &["400.7", "608.2"],
@@ -474,6 +482,15 @@ fn attachment_event(
 }
 
 #[derive(Clone, Copy)]
+enum BoundBatch<'a> {
+    None,
+    Payment(&'a [Option<activation_payment::BoundCostTerm>]),
+    /// Intrinsic mana proves its own tap in the batch. Other activations
+    /// carry their exact settled costs from the private activation routine.
+    Mana(Option<&'a ManaActivationReceipt>),
+}
+
+#[derive(Clone, Copy)]
 enum BatchAuthority<'a> {
     Ordinary,
     SpellToStack {
@@ -485,6 +502,7 @@ enum BatchAuthority<'a> {
     CreateRegenerationShield,
     CounterStackObject,
     ResolveManaProduction,
+    ActivateMana(Option<&'a ManaActivationReceipt>),
     PlaceCounters,
     PlaceMainPhaseLore,
     BoundPayment(&'a [Option<activation_payment::BoundCostTerm>]),
@@ -560,7 +578,7 @@ fn changes_control_inputs(event: &ProposedEvent) -> bool {
             | ProposedEvent::PutOnTopOwnerLibrary { .. }
             | ProposedEvent::Attach { .. }
             | ProposedEvent::ChangeFace { .. }
-            | ProposedEvent::ReversePermanentMana { .. }
+            | ProposedEvent::ReverseManaActivation { .. }
             | ProposedEvent::CleanupEffects
     ) || matches!(event, ProposedEvent::CreateEffect { effect }
             if effect.kind.control_change().is_some())
@@ -786,19 +804,23 @@ fn access(
             let keys = BTreeSet::from([FactKey::Turn]);
             (keys.clone(), keys)
         }
-        ProposedEvent::ReversePermanentMana { receipt } => {
+        ProposedEvent::ReverseManaActivation { receipt } => {
             let mut keys = BTreeSet::from([
                 FactKey::Mana(receipt.player),
                 FactKey::Object(receipt.source.object.card),
             ]);
+            keys.extend(
+                receipt
+                    .credits
+                    .iter()
+                    .map(|credit| FactKey::Mana(credit.player)),
+            );
+            keys.extend(
+                receipt
+                    .tapped_other
+                    .map(|object| FactKey::Object(object.card)),
+            );
             keys.insert(FactKey::PendingTriggers);
-            (keys.clone(), keys)
-        }
-        ProposedEvent::ReverseMana { player, source, .. } => {
-            let mut keys = BTreeSet::from([FactKey::Mana(*player)]);
-            if let Some(object) = source {
-                keys.insert(FactKey::Object(object.card));
-            }
             (keys.clone(), keys)
         }
     };
@@ -811,7 +833,7 @@ fn access(
                 FactKey::ActivationUse(object.card),
             ]
         }
-        ProposedEvent::ReversePermanentMana { receipt } => {
+        ProposedEvent::ReverseManaActivation { receipt } => {
             vec![FactKey::ManaAbilityUse(receipt.source.object.card)]
         }
         ProposedEvent::TurnTransition { .. } => game
@@ -891,7 +913,7 @@ fn collect<'a>(
                             | ProposedEvent::CreateEffect { .. }
                             | ProposedEvent::Damage { .. }
                             | ProposedEvent::CleanupEffects
-                            | ProposedEvent::ReversePermanentMana { .. }
+                            | ProposedEvent::ReverseManaActivation { .. }
                             | ProposedEvent::CounterStackObject { .. }
                             | ProposedEvent::ClearDamage { .. }
                             | ProposedEvent::TurnTransition { .. }

@@ -1020,6 +1020,9 @@ fn admitted_static(effect: &ast::StaticEffect) -> bool {
 }
 
 fn admitted_trigger(trigger: &ast::Trigger) -> bool {
+    if matches!(trigger, ast::Trigger::TapsForMana(_)) {
+        return true;
+    }
     use ast::Trigger as T;
     match trigger {
         T::Variant25(change) => {
@@ -1664,6 +1667,9 @@ fn trigger_player_mentions(
         return trigger_player_mentions(paths, &gated.event, &format!("{at}/event"));
     }
     let participant = match trigger {
+        Trigger::TapsForMana(tap) if tap.who.as_deref().is_some_and(named) => {
+            Some(("who", Role::ActivatingPlayer))
+        }
         Trigger::Cast(cast) if named(&cast.who) => Some(("who", Role::Caster)),
         Trigger::Draws(draws) if named(&draws.who) => Some(("who", Role::DrawingPlayer)),
         Trigger::PlayerAttacks(attack) if named(&attack.who) => {

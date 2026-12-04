@@ -25,7 +25,7 @@ pub struct Casting {
     pub stack_id: StackId,
     pub original_object: ObjectId,
     pub prior_passes: Vec<PlayerId>,
-    pub mana_activations: Vec<ManaActivationUndo>,
+    pub mana_activations: Vec<ManaActivationReceipt>,
     pub undo_mana: bool,
     /// CR 701.23e: announcing this spell from its owner's hand consumed one
     /// publicly known copy of its identity there; a reversal restores it.
@@ -35,17 +35,6 @@ pub struct Casting {
     /// player receives priority after it is cast.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resume: Option<FrameLink>,
-}
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ManaActivationUndo {
-    pub object: ObjectId,
-    pub player: PlayerId,
-    pub color: Color,
-    pub amount: Quantity,
-    pub mana_was_absent: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub permanent: Option<Box<PermanentManaUndo>>,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -135,6 +124,11 @@ pub enum Frame {
 
     ManaAbility {
         activation: Box<ManaActivation>,
+    },
+    /// CR 605.4a: choose a child mana ability's output while the parent
+    /// production and any suspended payment remain committed in order.
+    ManaTrigger {
+        mana: Box<ManaChildren>,
     },
     Setup,
 

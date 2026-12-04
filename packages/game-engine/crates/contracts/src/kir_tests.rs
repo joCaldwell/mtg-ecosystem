@@ -2166,6 +2166,7 @@ fn event_patterns_admit_only_what_collection_and_recovery_agree_on() {
     unaudited(
         EventPattern::BecomesTapped {
             object: Pred(vec![creature.clone()]),
+            activator: None,
         },
         false,
     );

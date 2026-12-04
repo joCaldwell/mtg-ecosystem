@@ -301,7 +301,7 @@ fn horseshoe_crab_untaps_itself() {
         .actuals
         .iter()
         .filter_map(|member| match member.facet(FacetKind::TapStatus) {
-            Some(Facet::TapStatus { object, tapped }) if *object == crab => {
+            Some(Facet::TapStatus { object, tapped, .. }) if *object == crab => {
                 assert!(member.group.is_some());
                 Some(*tapped)
             }
