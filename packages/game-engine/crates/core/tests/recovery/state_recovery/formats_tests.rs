@@ -2384,7 +2384,11 @@ fn token_identity_shapes() -> String {
         },
         "100001": TokenIdentity {
             source: original,
-            origin: Some(TokenOrigin { stack_id: StackId(42), instruction: 0 }),
+            origin: Some(TokenOrigin {
+                stack_id: StackId(42),
+                instruction: 0,
+                path: Vec::new(),
+            }),
             spec: TokenTemplate::Predefined { kind: mtg_contracts::PredefinedToken::Treasure },
             definition: FixtureCatalog::Base.get().definitions[0].clone(),
         }

@@ -155,6 +155,12 @@ where
 }
 
 impl Task {
+    /// The node address this task performs in its root instruction
+    /// (`Node::at`); a durable result records it as its origin.
+    pub(in crate::engine) fn path(&self) -> &[u32] {
+        &self.path
+    }
+
     pub(in crate::engine) fn with_player(
         &self,
         var: u32,

@@ -795,37 +795,14 @@ pub enum Instruction {
     Kernel { node: kir::Node, source_block: u32 },
 }
 impl Instruction {
-    /// The token recipe this instruction creates tokens from, if any: the
-    /// instruction itself, an optional or one-branch conditional creation,
-    /// or a sequence's first member, whose created tokens the later members
-    /// may act on (CR 111.1, 608.2c). Token provenance, restore and
-    /// capability tags all read this one rule.
-    pub fn token_recipe(&self) -> Option<&kir::TokenSpec> {
-        use kir::{Node, Verb};
+    /// The token recipe this instruction performs at `path`
+    /// ([`kir::Node::performed_once_at`]), if that node creates tokens
+    /// (CR 111.1). A created token records this address as its origin, so
+    /// restore reads exactly the recipe that created it.
+    pub fn token_recipe_at(&self, path: &[u32]) -> Option<&kir::TokenSpec> {
         let Self::Kernel { node, .. } = self;
-        let body = match node {
-            Node::Optional { node, .. } => node.as_ref(),
-            Node::If {
-                then,
-                otherwise: None,
-                ..
-            } => then.as_ref(),
-            Node::Seq(nodes) => nodes.first()?,
-            Node::ForEach {
-                var,
-                over: kir::Domain::Players { .. },
-                body,
-                ..
-            } if kir::distributes_player_actions(*var, body) => match body.as_ref() {
-                Node::Seq(nodes) => nodes
-                    .iter()
-                    .find(|node| matches!(node, Node::Do(Verb::CreateTokens { .. })))?,
-                body => body,
-            },
-            node => node,
-        };
-        match body {
-            Node::Do(Verb::CreateTokens { token, .. }) => Some(token),
+        match node.performed_once_at(path)? {
+            kir::Node::Do(kir::Verb::CreateTokens { token, .. }) => Some(token),
             _ => None,
         }
     }
@@ -2403,7 +2380,17 @@ fn trigger_capabilities(ability: &TriggeredAbility) -> Vec<Capability> {
         ability
             .programs()
             .flat_map(|p| &p.instructions)
-            .any(|i| matches!(i.token_recipe(), Some(kir::TokenSpec::Creature { .. })))
+            .any(|Instruction::Kernel { node, .. }| {
+                node.any_verb(&mut |verb| {
+                    matches!(
+                        verb,
+                        kir::Verb::CreateTokens {
+                            token: kir::TokenSpec::Creature { .. },
+                            ..
+                        }
+                    )
+                })
+            })
     };
     // "This or another creature" leaves "another" in the creature alternative.
     let another_creature = Pred(vec![

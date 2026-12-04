@@ -1774,7 +1774,7 @@ fn a_definition_earns_the_meet_over_its_surfaces_and_execution() {
 /// in a sequence whose later members act on the created tokens. A later
 /// sequence member is no recipe.
 #[test]
-fn a_self_dies_creation_first_in_a_sequence_needs_sacrifice() {
+fn a_self_dies_creature_creation_anywhere_needs_sacrifice() {
     let token = || crate::kir::TokenSpec::Creature {
         spec: crate::kir::CreatureToken {
             additional_types: vec![],
@@ -1820,7 +1820,10 @@ fn a_self_dies_creation_first_in_a_sequence_needs_sacrifice() {
     };
     assert!(requirements(create()).contains(&Capability::SacrificeV1));
     assert!(requirements(Node::Seq(vec![create(), gain()])).contains(&Capability::SacrificeV1));
-    assert!(!requirements(Node::Seq(vec![gain(), create()])).contains(&Capability::SacrificeV1));
+    // The capability reads the whole tree, not a position list: a creation
+    // after another step still makes a creature the dying source can see.
+    assert!(requirements(Node::Seq(vec![gain(), create()])).contains(&Capability::SacrificeV1));
+    assert!(!requirements(gain()).contains(&Capability::SacrificeV1));
 }
 
 #[test]

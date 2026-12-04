@@ -426,7 +426,7 @@ pub(super) fn perform_tokens(
         },
     };
     let cause = txn.instruction_cause(txn.kernel_root()?, block)?;
-    let actuals = txn.create_evaluated_tokens(quantities, spec, tapped, cause)?;
+    let actuals = txn.create_evaluated_tokens(quantities, spec, tapped, (cause, &task.path))?;
     // CR 111.1, 614.1: the step's objects are the tokens it
     // created, however many a replacement made.
     let mut result = performed;

@@ -341,6 +341,7 @@ mod tests {
                 controller: PlayerId(0),
                 source_handles: vec!["historical\nsource".into()],
                 cursor: 2,
+                path: Vec::new(),
                 source_block: 1,
             },
             target_handles: vec![],

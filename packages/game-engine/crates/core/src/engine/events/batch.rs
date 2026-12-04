@@ -1286,27 +1286,6 @@ fn apply_leaf(
     txn.quantity_log.clear();
     let mut actual =
         txn.apply_occurrence_with_entry_state(proposed, Some(&before), authority, common)?;
-    if let (
-        BatchCause::Instruction {
-            stack_id, cursor, ..
-        },
-        Some(creation),
-    ) = (cause, &actual.creation)
-    {
-        // CR 111.1: stamp each identity with the instruction that actually
-        // settled this creation, including members added by replacement.
-        let origin = tokens::TokenOrigin {
-            stack_id: *stack_id,
-            instruction: *cursor,
-        };
-        let identities = Arc::make_mut(&mut txn.rules_mut().tokens);
-        for object in &creation.objects {
-            identities
-                .get_mut(&object.card)
-                .ok_or("creation without token identity")?
-                .origin = Some(origin);
-        }
-    }
     // CR 702.29a, d, f: cycling (including typecycling) is a discard
     // paying the discarded card's own cycling cost.
     if let (

@@ -77,11 +77,16 @@ pub struct TokenIdentity {
     pub definition: Definition,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// CR 111.1: the instruction and node address
+/// ([`mtg_contracts::kir::Node::performed_once_at`]) whose recipe created a
+/// token. A top-level creation has an empty path.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TokenOrigin {
     pub stack_id: StackId,
     pub instruction: u32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub path: Vec<u32>,
 }
 // Preserve the ordinary token template on the wire. A spell copy derives
 // its complete definition from a previous physical spell, including when
@@ -121,13 +126,16 @@ impl TokenIdentity {
     }
 }
 
-/// CR 111.1: find the one audited recipe of a creation instruction. A
-/// sequence's recipe is its first member, whose created tokens the later
-/// members may act on (CR 608.2c).
-pub(super) fn creating_token_recipe(
-    instruction: &Instruction,
-) -> Option<&mtg_contracts::kir::TokenSpec> {
-    instruction.token_recipe()
+/// CR 111.1: the recipe a token's origin addresses in `program`: the
+/// instruction at its cursor, performed at its path.
+pub(super) fn origin_recipe<'p>(
+    program: &'p SpellProgram,
+    origin: &TokenOrigin,
+) -> Option<&'p mtg_contracts::kir::TokenSpec> {
+    program
+        .instructions
+        .get(origin.instruction as usize)?
+        .token_recipe_at(&origin.path)
 }
 
 // CR 707.2: the immutable definition excludes counters, marked damage,
@@ -297,7 +305,7 @@ impl RulesTxn {
         quantities: Vec<(PlayerId, Quantity)>,
         spec: TokenCreationSpec,
         tapped: bool,
-        cause: BatchCause,
+        cause: (BatchCause, &[u32]),
     ) -> Result<Vec<EventFacts>, String> {
         create_evaluated_tokens(self, quantities, spec, tapped, cause)
     }
@@ -507,7 +515,7 @@ fn create_evaluated_tokens(
     quantities: Vec<(PlayerId, Quantity)>,
     spec: TokenCreationSpec,
     tapped: bool,
-    cause: BatchCause,
+    (cause, path): (BatchCause, &[u32]),
 ) -> Result<Vec<EventFacts>, String> {
     let creators: Vec<_> = quantities
         .into_iter()
@@ -522,7 +530,13 @@ fn create_evaluated_tokens(
             .iter()
             .fold(0u32, |total, (_, count)| total.saturating_add(*count)),
     )?;
-    let BatchCause::Instruction { source, .. } = cause else {
+    let BatchCause::Instruction {
+        source,
+        stack_id,
+        cursor,
+        ..
+    } = cause
+    else {
         return Err("token creation outside an instruction".into());
     };
     let mut occurrences: Vec<_> = creators
@@ -543,6 +557,26 @@ fn create_evaluated_tokens(
         EventGroup::Simultaneous { occurrences }
     };
     let batch = txn.commit_batch(cause, group)?;
+    // CR 111.1: stamp each identity with the instruction and node address
+    // that created it, including members a replacement added.
+    let origin = TokenOrigin {
+        stack_id,
+        instruction: cursor,
+        path: path.to_vec(),
+    };
+    let identities = Arc::make_mut(&mut txn.rules_mut().tokens);
+    for creation in batch
+        .occurrences
+        .iter()
+        .filter_map(|row| row.actual.creation.as_ref())
+    {
+        for object in &creation.objects {
+            identities
+                .get_mut(&object.card)
+                .ok_or("creation without token identity")?
+                .origin = Some(origin.clone());
+        }
+    }
     Ok(batch
         .occurrences
         .into_iter()
@@ -685,18 +719,19 @@ fn validate_tokens_state(txn: &RulesTxn) -> Result<(), String> {
                 .and_then(|i| TOKEN_ID_START.checked_add(i))
             || txn.prepared.config.cards.iter().any(|c| c.id == *id)
             || txn.state.rules.commanders.history(*id).is_some()
-            || t.origin.is_some_and(|origin| {
+            || t.origin.as_ref().is_some_and(|origin| {
                 origin.stack_id.0 >= txn.state.rules.next_stack_id || t.is_copy()
             })
         {
             return Err("snapshot token physical identity invariant".into());
         }
-        fn creates(p: &SpellProgram, spec: &CreatureToken) -> bool {
-            p.instructions.iter().any(|instruction| {
-                    matches!(creating_token_recipe(instruction),
-                        Some(mtg_contracts::kir::TokenSpec::Creature { spec: token }) if token == spec)
-                })
-        }
+        // CR 111.1: the recipe at the token's origin address, never another
+        // instruction or node of the same program.
+        let origin = t.origin.as_ref();
+        let creates = |p: &SpellProgram, spec: &CreatureToken| {
+            matches!(origin.and_then(|origin| origin_recipe(p, origin)),
+                Some(mtg_contracts::kir::TokenSpec::Creature { spec: token }) if token == spec)
+        };
         // CR 113.7a, 113.10a: an ability a static grants in quotes resolves
         // from its grantor, whose grant may end before the token does; any
         // card of this game whose face grants the recipe may be its origin.
@@ -746,7 +781,7 @@ fn validate_tokens_state(txn: &RulesTxn) -> Result<(), String> {
                             .iter()
                             .flat_map(|a| a.programs())
                             .any(|p| creates(p, spec))
-                        && !txn.resolution_trigger_created_token(t.source, &t.spec)?
+                        && !txn.resolution_trigger_created_token(t.source, origin, &t.spec)?
                         && !granted_creates(&|p| creates(p, spec))?
                     {
                         return Err("snapshot token differs from creating instruction".into());
@@ -754,9 +789,9 @@ fn validate_tokens_state(txn: &RulesTxn) -> Result<(), String> {
                     token_definition(source, *id, spec)
                 }
                 TokenTemplate::Predefined { kind } => {
-                    if !predefined_token_templates::can_create(source, *kind)
-                        && !txn.resolution_trigger_created_token(t.source, &t.spec)?
-                        && !granted_creates(&|p| predefined_token_templates::creates(p, *kind))?
+                    if !predefined_token_templates::can_create(source, origin, *kind)
+                        && !txn.resolution_trigger_created_token(t.source, origin, &t.spec)?
+                        && !granted_creates(&|p| predefined_token_templates::creates(p, origin, *kind))?
                     {
                         return Err(
                             "snapshot predefined token differs from creating instruction".into(),

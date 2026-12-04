@@ -945,6 +945,10 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
             let verb = verb.clone();
             txn.nested_continuous(task, &verb, block)?;
         }
+        Node::Do(verb @ (Verb::RestrictCombat { .. } | Verb::InstallReplacement { .. })) => {
+            let verb = verb.clone();
+            txn.nested_effect(task, &verb, block)?;
+        }
         Node::Do(Verb::Attach {
             what: Ref::Source,
             to: target @ Ref::BoundVar { .. },
