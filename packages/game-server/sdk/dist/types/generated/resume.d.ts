@@ -158,41 +158,6 @@ export type ReplacementOption =
       damage: string;
       effect: string;
       kind: "damage";
-    }
-  | {
-      destination: Zone;
-      grants_play: boolean;
-      kind: "move";
-    };
-/**
- * This interface was referenced by `SeatResume`'s JSON-Schema
- * via the `definition` "Zone".
- */
-export type Zone =
-  | {
-      zone: "battlefield";
-    }
-  | {
-      owner: number;
-      zone: "hand";
-    }
-  | {
-      owner: number;
-      zone: "graveyard";
-    }
-  | {
-      owner: number;
-      zone: "library";
-    }
-  | {
-      owner: number;
-      zone: "command";
-    }
-  | {
-      zone: "exile";
-    }
-  | {
-      zone: "stack";
     };
 /**
  * This interface was referenced by `SeatResume`'s JSON-Schema
@@ -1321,6 +1286,36 @@ export type CreaturePowerFilter =
  */
 export type EvaluationStage = "announcement";
 /**
+ * This interface was referenced by `SeatResume`'s JSON-Schema
+ * via the `definition` "Zone".
+ */
+export type Zone =
+  | {
+      zone: "battlefield";
+    }
+  | {
+      owner: number;
+      zone: "hand";
+    }
+  | {
+      owner: number;
+      zone: "graveyard";
+    }
+  | {
+      owner: number;
+      zone: "library";
+    }
+  | {
+      owner: number;
+      zone: "command";
+    }
+  | {
+      zone: "exile";
+    }
+  | {
+      zone: "stack";
+    };
+/**
  * CR 118.1, 701.9, 701.13, 701.21, 701.26. Discard takes an owned hand
  * card, exile takes an owned graveyard card, and tap and sacrifice take a
  * controlled battlefield permanent. Written tap also requires it untapped.
@@ -1837,6 +1832,9 @@ export type ManaProduction =
       colors_only: boolean;
       controller: ManaLandController;
       mana: "lands_could_produce";
+    }
+  | {
+      mana: "event_produced_type";
     }
   | {
       condition: ManaReplacementCondition;

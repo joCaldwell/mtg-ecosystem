@@ -321,6 +321,52 @@ fn event_gates_read_designations_on_supported_events() {
 }
 
 #[test]
+fn produced_mana_type_requires_the_accounted_parent_and_one_unit() {
+    let flare =
+        include_str!("../../../../tests/fixtures/cards/97159138-c34b-416e-b079-5c952383a243.json");
+    let definition = lower_current(flare).unwrap();
+    let [trigger] = definition.triggered.as_slice() else {
+        panic!("expected one trigger");
+    };
+    assert_eq!(
+        trigger.immediate_mana_output(),
+        Some((
+            &kir::PlayerExpr::event(kir::EventPlayerRole::ActivatingPlayer),
+            &mtg_contracts::ManaProduction::EventProducedType {},
+        ))
+    );
+
+    for (field, value) in [
+        ("amount", json!({"amount":"fixed","value":2})),
+        ("colorOnly", json!(true)),
+        ("what", json!({"ref":"this","noun":"enchantment"})),
+    ] {
+        let edit = edit_source(flare, |row| {
+            let result = &mut row["faces"][0]["result"];
+            result["abilities"][0]["effects"][0]["steps"][0]["mana"][field] = value;
+            result["lines"][0]["ability"] = result["abilities"][0].clone();
+        });
+        let failure = lower_current(&edit).unwrap_err();
+        assert_eq!(
+            failure.reason, "verb:add-mana:unproved-production-types",
+            "{field}: {failure:?}"
+        );
+    }
+
+    let mut tomb = lower_current(include_str!(
+        "../../../../tests/fixtures/cards/23467047-6dba-4498-b783-1ebc4f74b8c2.json"
+    ))
+    .unwrap();
+    tomb.mana_abilities[0].production = mtg_contracts::ManaProduction::EventProducedType {};
+    assert_eq!(
+        kir::mana_ability_tiers(&tomb.mana_abilities[0]),
+        Err(kir::KirError::Unaudited(
+            "unbound event mana production".into()
+        )),
+    );
+}
+
+#[test]
 fn spell_step_damage_is_not_a_trigger_participant() {
     let raw =
         include_str!("../../../../tests/fixtures/cards/ac844303-487b-49e9-9170-02892153ca6a.json");
