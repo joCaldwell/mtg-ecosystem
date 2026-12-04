@@ -111,6 +111,22 @@ impl RulesTxn {
         permanent_target_legal(self, object, controller, source, source_power, spec)
     }
 
+    /// CR 115.1, 303.4a/c, 601.2c, 608.2b: whether `object` meets the
+    /// battlefield domain and criteria of `spec` for `controller` ("you"),
+    /// apart from targetability. A target and an Aura's enchant restriction
+    /// read the same criteria.
+    #[inline]
+    pub(crate) fn permanent_spec_matches(
+        &self,
+        object: ObjectId,
+        controller: PlayerId,
+        source: Option<ObjectId>,
+        source_power: Option<&Quantity>,
+        spec: &TargetSpec,
+    ) -> Result<crate::query::Tri, String> {
+        permanent_spec_matches(self, object, controller, source, source_power, spec)
+    }
+
     #[inline]
     pub(crate) fn eligible_stack_targets_for(
         &self,
@@ -257,18 +273,29 @@ fn permanent_target_legal(
     source_power: Option<&Quantity>,
     spec: &TargetSpec,
 ) -> Result<bool, String> {
-    if !txn.targetable_by(object, controller)? {
-        return Ok(false);
-    }
+    Ok(txn.targetable_by(object, controller)?
+        && txn
+            .permanent_spec_matches(object, controller, source, source_power, spec)?
+            .is_yes())
+}
+fn permanent_spec_matches(
+    txn: &RulesTxn,
+    object: ObjectId,
+    controller: PlayerId,
+    source: Option<ObjectId>,
+    source_power: Option<&Quantity>,
+    spec: &TargetSpec,
+) -> Result<crate::query::Tri, String> {
+    use crate::query::Tri;
     let (Some(filter), Ok(current)) = (&spec.filter, txn.current(object)) else {
-        return Ok(false);
+        return Ok(Tri::No);
     };
     if spec.domain == TargetDomain::ControlledBattlefieldPermanent
         && current.controller != controller
     {
-        return Ok(false);
+        return Ok(Tri::No);
     }
-    Ok(crate::query::matches_permanent_filter_with_source(
+    crate::query::matches_permanent_filter_with_source(
         &txn.object_facts(current),
         controller,
         filter,
@@ -287,8 +314,7 @@ fn permanent_target_legal(
             )?;
             Ok::<_, String>(condition::compare(&observed, cmp, value).into())
         },
-    )?
-    .is_yes())
+    )
 }
 fn eligible_stack_targets_for(
     txn: &RulesTxn,

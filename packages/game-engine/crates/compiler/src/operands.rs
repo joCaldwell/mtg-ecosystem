@@ -1966,7 +1966,7 @@ pub(crate) fn bind_optional_target_group(
 /// predicate conjunct, rechecked with the rest at resolution (CR 608.2b).
 /// "Another" (CR 109.2, 201.5) excludes the targeting source; admission
 /// limits it to a permanent's ability with one target occurrence.
-fn lower_target_filter(
+pub(crate) fn lower_target_filter(
     filter: &ast::ObjectFilter,
 ) -> Result<(TargetDomain, PermanentFilter), Failure> {
     const TERMS: [&str; 23] = [

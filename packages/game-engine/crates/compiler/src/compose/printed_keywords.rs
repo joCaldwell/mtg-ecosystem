@@ -20,7 +20,7 @@
 //! | escape for mana and exiling other cards (CR 702.138a) | exact compound cost | "Escape—{3}{B}{B}, Exile four other cards from your graveyard." |
 //! | flashback for fixed life or a sacrifice, optionally with mana (CR 702.34a) | exact cost | "Flashback—Sacrifice three creatures." |
 //! | equip a supported quality (CR 702.6c) | "equip [quality] [cost]" | "Equip legendary creature {3}" |
-//! | enchant a permanent, type or type union (CR 702.5a) | "enchant [quality]" | "Enchant creature or enchantment" |
+//! | enchant a lowered permanent restriction (CR 702.5a), its one rendering | "enchant [quality]" | "Enchant creature you control" |
 //! | nonbasic landwalk (CR 702.14c) | "nonbasic landwalk" | "Nonbasic landwalk" |
 //!
 //! Any other cost, quality or further field is declined. Which
@@ -92,6 +92,10 @@ fn phrase(keyword: &ast::KeywordInstance) -> Option<String> {
         return super::keywords::enchant(keyword, "Enchant player")
             .ok()
             .map(|_| "enchant player".into());
+    }
+    // CR 702.5a: the lowered restriction's one rendering.
+    if keyword.keyword == "enchant" && keyword.enchant_player.is_none() {
+        return super::keywords::enchant_form(keyword);
     }
     let ast::KeywordInstance {
         keyword: name,
@@ -166,16 +170,6 @@ fn phrase(keyword: &ast::KeywordInstance) -> Option<String> {
                     .then(|| format!("{}cycling", subtype.to_lowercase()))?
             }
         }
-        // CR 702.41a: "affinity for [card type]s"; CR 702.5a: "enchant
-        // [card type]".
-        // CR 702.5a: "enchant permanent".
-        (None, None, Some(filter), None)
-            if name == "enchant"
-                && fields == Some(&["cls"])
-                && filter.cls == Some(ast::ObjectFilterCls::Permanent) =>
-        {
-            "enchant permanent".to_owned()
-        }
         // CR 702.41a, 205.3i: "affinity for [basic land type]s"; Plains is
         // its own plural.
         (None, None, Some(filter), None) if name == "affinity" && fields == Some(&["subtypes"]) => {
@@ -190,17 +184,15 @@ fn phrase(keyword: &ast::KeywordInstance) -> Option<String> {
                 _ => return None,
             }
         }
-        (None, None, Some(filter), None) if matches!(name.as_str(), "affinity" | "enchant") => {
+        // CR 702.41a: "affinity for [card type]s".
+        (None, None, Some(filter), None) if name == "affinity" => {
             let [kind] = strings(&filter.types) else {
                 return None;
             };
             if fields != Some(&["types"]) || kind.is_empty() {
                 return None;
             }
-            match name.as_str() {
-                "affinity" => format!("affinity for {kind}s"),
-                _ => format!("enchant {kind}"),
-            }
+            format!("affinity for {kind}s")
         }
         // CR 702.16a, 105.1: protection from each of the five colors.
         (None, Some(from), None, None)
@@ -373,7 +365,13 @@ mod tests {
         );
         assert_eq!(
             read(json!({"keyword": "enchant", "filter": {"cls": "permanent", "types": ["land"]}})),
-            None
+            one("enchant land")
+        );
+        assert_eq!(
+            read(
+                json!({"keyword": "enchant", "filter": {"types": ["creature"], "control": "you"}})
+            ),
+            one("enchant creature you control")
         );
         assert_eq!(
             read(
@@ -402,15 +400,14 @@ mod tests {
             one("ward—Discard a card.")
         );
         // Neighbours decline: a non-mana cost, affinity for a subtype that is
-        // not a basic land type, a number with a cost, a landwalk quality
+        // not a basic land type, an enchant quality over cards, a number with a cost, a landwalk quality
         // past one subtype, protection from three colors or
         // from a non-color quality.
         for instance in [
             json!({"keyword": "cycling", "cost": [{"cost": "pay-life",
                 "amount": {"amount": "fixed", "value": 2}}]}),
             json!({"keyword": "affinity", "filter": {"subtypes": ["Equipment"]}}),
-            json!({"keyword": "enchant", "filter": {"types": ["creature"],
-                "control": "you"}}),
+            json!({"keyword": "enchant", "filter": {"cls": "card", "types": ["creature"]}}),
             json!({"keyword": "reinforce", "amount": 1,
                 "cost": [{"cost": "mana", "symbols": ["W"]}]}),
             json!({"keyword": "landwalk", "filter": {"types": ["land"], "supertypes": ["legendary"]}}),

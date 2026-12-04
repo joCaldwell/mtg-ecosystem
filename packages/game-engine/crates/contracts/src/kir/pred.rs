@@ -124,6 +124,12 @@ pub enum Atom {
     IsNot {
         object: Ref,
     },
+    /// CR 301.5, 303.4b: attached to the referenced permanent, read from
+    /// the attachment's own record, the relation `Is { AttachedTo }` reads
+    /// from the other end. "Enchanted" pairs it with `Subtype Aura`.
+    AttachedTo {
+        host: Ref,
+    },
     /// Satisfies at least one alternative.
     AnyOf {
         alternatives: Vec<Pred>,

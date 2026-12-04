@@ -164,21 +164,24 @@ pub(super) fn graveyard_redirect(
     Some(proof())
 }
 
-pub(super) fn unproved_form(keyword: &ast::KeywordInstance) -> Option<&'static str> {
+pub(super) fn unproved_form(keyword: &ast::KeywordInstance) -> Option<String> {
     let nonmana = keyword
         .cost
         .as_deref()
         .is_some_and(|cost| cost.iter().any(|part| !matches!(part, ast::Cost::Mana(_))));
     match keyword.keyword.as_str() {
-        "entwine" if nonmana => Some("keyword:entwine:mode-dependent-nonmana-payment"),
-        "escalate" if nonmana => Some("keyword:escalate:mode-dependent-nonmana-payment"),
-        "flashback" if nonmana => Some("keyword:flashback:compound-graveyard-cast-payment"),
+        "entwine" if nonmana => Some("keyword:entwine:mode-dependent-nonmana-payment".into()),
+        "escalate" if nonmana => Some("keyword:escalate:mode-dependent-nonmana-payment".into()),
+        "flashback" if nonmana => Some("keyword:flashback:compound-graveyard-cast-payment".into()),
         "enchant" if keyword.enchant_player.is_some() => {
-            Some("keyword:enchant-player:attachment-host")
+            Some("keyword:enchant-player:attachment-host".into())
         }
-        "enchant" if keyword.filter.is_some() => {
-            Some("keyword:enchant:qualified-attachment-predicate")
-        }
+        // The restriction's own located rejection, or a quality it lowers
+        // but has no printed form for.
+        "enchant" if keyword.filter.is_some() => Some(match enchant_restriction(keyword) {
+            Err(failure) => failure.reason,
+            Ok(_) => "keyword:enchant:printed".into(),
+        }),
         _ => None,
     }
 }
@@ -1582,9 +1585,10 @@ pub(super) fn buyback(
     })
 }
 
-// CR 303.4a and 702.5: the spell target also records the ongoing enchant restriction.
+// CR 303.4a, 702.5a: the spell target also records the ongoing enchant
+// restriction. It lowers as any permanent target's criteria do, and the
+// printed line is that restriction's one rendering ([`enchant_phrase`]).
 pub(super) fn enchant(keyword: &ast::KeywordInstance, text: &str) -> Result<TargetSpec, Failure> {
-    let reject = || unsupported("keyword", "keyword:enchant:filter");
     if let Some(player) = keyword.enchant_player {
         if player == ast::KeywordInstanceEnchantPlayer::Player
             && text == "Enchant player"
@@ -1597,79 +1601,195 @@ pub(super) fn enchant(keyword: &ast::KeywordInstance, text: &str) -> Result<Targ
             "keyword:enchant:player-qualification",
         ));
     }
-    let f = keyword.filter.as_deref().ok_or_else(reject)?;
-    if keyword.cost.is_some() {
-        return Err(reject());
+    let (domain, filter) = enchant_restriction(keyword)?;
+    if enchant_phrase(&domain, &filter).as_deref() != Some(text) {
+        return Err(unsupported("keyword", "keyword:enchant:printed"));
     }
-    let types = if text == "Enchant permanent"
-        && present_fields(f) == ["cls"]
-        && f.cls == Some(ast::ObjectFilterCls::Permanent)
+    let spec = target(domain, Some(filter));
+    if !spec.is_enchant_restriction() {
+        return Err(unsupported("keyword", "keyword:enchant:filter"));
+    }
+    Ok(spec)
+}
+
+/// CR 702.5a, 303.4c: the terms an enchant restriction admits, each read
+/// from the permanent's current characteristics and its controller as long
+/// as the Aura is attached. Statuses, counters, abilities, stats and
+/// history are not admitted.
+const ENCHANT_TERMS: [&str; 12] = [
+    "cls",
+    "types",
+    "all_of",
+    "any_of",
+    "non_types",
+    "supertypes",
+    "non_supertypes",
+    "subtypes",
+    "non_subtypes",
+    "colors",
+    "non_colors",
+    "control",
+];
+
+/// The lowered restriction of a printed "Enchant [quality]" (CR 702.5a):
+/// the permanent target criteria of [`crate::operands::lower_target_filter`].
+fn enchant_restriction(
+    keyword: &ast::KeywordInstance,
+) -> Result<(TargetDomain, PermanentFilter), Failure> {
+    let reject = |what: &str| unsupported("keyword", format!("keyword:enchant:{what}"));
+    let f = keyword.filter.as_deref().ok_or_else(|| reject("filter"))?;
+    if parameters(keyword) != ["filter"] {
+        return Err(reject("filter"));
+    }
+    if let Some(term) = present_fields(f)
+        .into_iter()
+        .find(|term| !ENCHANT_TERMS.contains(term))
     {
-        vec![]
-    } else {
-        let alternatives = match present_fields(f).as_slice() {
-            ["types"] => std::slice::from_ref(f),
-            ["all_of"] => {
-                let Some([union]) = f.all_of.as_deref() else {
-                    return Err(reject());
-                };
-                if present_fields(union) != ["any_of"] {
-                    return Err(reject());
-                }
-                union
-                    .any_of
-                    .as_deref()
-                    .filter(|items| items.len() > 1)
-                    .ok_or_else(reject)?
+        return Err(reject(&format!("filter:{term}")));
+    }
+    if f.cls
+        .is_some_and(|cls| cls != ast::ObjectFilterCls::Permanent)
+    {
+        return Err(reject("filter:cls"));
+    }
+    crate::operands::lower_target_filter(f).map_err(|_| reject("filter"))
+}
+
+/// The printed keyword form of a permanent enchant restriction, as the
+/// keyword proof spells it; `None` when it has none.
+pub(super) fn enchant_form(keyword: &ast::KeywordInstance) -> Option<String> {
+    let (domain, filter) = enchant_restriction(keyword).ok()?;
+    let phrase = enchant_phrase(&domain, &filter)?;
+    Some(format!("e{}", phrase.strip_prefix('E')?))
+}
+
+/// CR 702.5a: the one printed form of a lowered enchant restriction,
+/// "Enchant [supertype] [color] [non-quality] [type] [nouns] [controller]";
+/// `None` for criteria this rendering doesn't spell.
+fn enchant_phrase(domain: &TargetDomain, filter: &PermanentFilter) -> Option<String> {
+    let PermanentFilter {
+        types,
+        non_types,
+        non_colors,
+        opponent,
+        tapped: false,
+        power: None,
+        predicate,
+    } = filter
+    else {
+        return None;
+    };
+    let kind = |kind: &CardKind| -> Option<String> {
+        Some(
+            match kind {
+                CardKind::Creature => "creature",
+                CardKind::Artifact => "artifact",
+                CardKind::Enchantment => "enchantment",
+                CardKind::Land => "land",
+                CardKind::Planeswalker => "planeswalker",
+                CardKind::Instant | CardKind::Sorcery => return None,
             }
-            _ => return Err(reject()),
-        };
-        let mut types = vec![];
-        let mut nouns = vec![];
-        for alternative in alternatives {
-            let [noun] = strings(&alternative.types) else {
-                return Err(reject());
-            };
-            if present_fields(alternative) != ["types"] {
-                return Err(reject());
+            .to_owned(),
+        )
+    };
+    let color = |color: &Color| -> Option<String> {
+        Some(
+            match color {
+                Color::W => "white",
+                Color::U => "blue",
+                Color::B => "black",
+                Color::R => "red",
+                Color::G => "green",
+                Color::C => return None,
             }
-            let kind = match noun.as_str() {
-                "creature" => CardKind::Creature,
-                "artifact" => CardKind::Artifact,
-                "enchantment" => CardKind::Enchantment,
-                "land" => CardKind::Land,
-                "planeswalker" => CardKind::Planeswalker,
-                _ => return Err(reject()),
-            };
-            if types.contains(&kind) {
-                return Err(reject());
-            }
-            types.push(kind);
-            nouns.push(noun.as_str());
-        }
-        let quality = match nouns.as_slice() {
-            [one] => (*one).to_owned(),
+            .to_owned(),
+        )
+    };
+    // CR 608.2b: "A, B, or C".
+    let either = |words: Vec<String>| -> Option<String> {
+        Some(match words.as_slice() {
+            [] => return None,
+            [one] => one.clone(),
             [first, last] => format!("{first} or {last}"),
             [first @ .., last] => format!("{}, or {last}", first.join(", ")),
-            [] => return Err(reject()),
-        };
-        if text != format!("Enchant {quality}") {
-            return Err(reject());
-        }
-        types
+        })
     };
-    Ok(target(
-        TargetDomain::BattlefieldPermanent,
-        Some(PermanentFilter {
-            types,
-            non_types: vec![],
-            non_colors: vec![],
-            opponent: false,
-            tapped: false,
-            power: None,
-            predicate: None,
-        }),
-    ))
+    // One printed alternative: a single type, subtype or color.
+    let alternative = |pred: &kir::Pred| match pred.0.as_slice() {
+        [kir::Atom::Type { kind: k }] => kind(k).map(|k| (k, false)),
+        [kir::Atom::Subtype { subtype }] => Some((subtype.clone(), false)),
+        [kir::Atom::Color { color: c }] => color(c).map(|c| (c, true)),
+        _ => None,
+    };
+    let (mut supertypes, mut colors, mut qualities, mut kinds) = (vec![], vec![], vec![], vec![]);
+    let mut nouns: Vec<String> = types.iter().map(kind).collect::<Option<_>>()?;
+    let mut subtypes = vec![];
+    for atom in predicate.iter().flat_map(|p| &p.0) {
+        match atom {
+            kir::Atom::Legendary => supertypes.push("legendary".to_owned()),
+            kir::Atom::NotLegendary => supertypes.push("nonlegendary".to_owned()),
+            kir::Atom::Basic => supertypes.push("basic".to_owned()),
+            kir::Atom::NotBasic => supertypes.push("nonbasic".to_owned()),
+            kir::Atom::Color { color: c } => colors.push(color(c)?),
+            kir::Atom::NotSubtype { subtype } => qualities.push(format!("non-{subtype}")),
+            // CR 205.2b: a second card type conjoins ("artifact creature").
+            kir::Atom::Type { kind: k } => kinds.push(kind(k)?),
+            kir::Atom::Subtype { subtype } => subtypes.push(subtype.clone()),
+            kir::Atom::AnyOf { alternatives } => {
+                let words: Vec<(String, bool)> = alternatives
+                    .iter()
+                    .map(alternative)
+                    .collect::<Option<_>>()?;
+                let words_only = words.iter().map(|(w, _)| w.clone()).collect();
+                if words.iter().all(|(_, is_color)| *is_color) {
+                    colors.push(either(words_only)?);
+                } else if nouns.is_empty() && words.iter().all(|(_, is_color)| !is_color) {
+                    nouns = words_only;
+                } else {
+                    return None;
+                }
+            }
+            _ => return None,
+        }
+    }
+    qualities.extend(
+        non_types
+            .iter()
+            .map(|k| kind(k).map(|k| format!("non{k}")))
+            .collect::<Option<Vec<_>>>()?,
+    );
+    qualities.extend(
+        non_colors
+            .iter()
+            .map(|c| color(c).map(|c| format!("non{c}")))
+            .collect::<Option<Vec<_>>>()?,
+    );
+    // CR 205.3d: a creature subtype alone names a creature ("Giant").
+    match (subtypes.as_slice(), nouns.as_slice()) {
+        ([], _) => {}
+        ([subtype], [creature]) if creature == "creature" && kir::is_creature_subtype(subtype) => {
+            nouns = vec![subtype.clone()];
+        }
+        ([subtype], []) => nouns = vec![subtype.clone()],
+        _ => return None,
+    }
+    let noun = if nouns.is_empty() {
+        "permanent".to_owned()
+    } else {
+        either(nouns)?
+    };
+    let controller = match (domain, opponent) {
+        (TargetDomain::BattlefieldPermanent, false) => "",
+        (TargetDomain::BattlefieldPermanent, true) => " an opponent controls",
+        (TargetDomain::ControlledBattlefieldPermanent, false) => " you control",
+        _ => return None,
+    };
+    let adjectives: String = [supertypes, colors, qualities, kinds]
+        .concat()
+        .iter()
+        .map(|word| format!("{word} "))
+        .collect();
+    Some(format!("Enchant {adjectives}{noun}{controller}"))
 }
 
 /// Printed keyword abilities that are triggered abilities. Each instance
@@ -2723,11 +2843,114 @@ mod tests {
             assert_eq!(spec.filter.map(|f| f.types), types);
             assert!(enchant(&keyword, "Enchant player").is_err());
         }
-        let constrained = instance(json!({
-            "keyword": "enchant",
-            "filter": {"types": ["creature"], "control": "you"},
-        }));
-        assert!(enchant(&constrained, "Enchant creature").is_err());
+        // Each admitted term reaches the restriction and has one printed form.
+        for (line, filter) in [
+            (
+                "Enchant creature you control",
+                json!({"types":["creature"],"control":"you"}),
+            ),
+            (
+                "Enchant artifact an opponent controls",
+                json!({"types":["artifact"],"control":"opponent"}),
+            ),
+            (
+                "Enchant basic land you control",
+                json!({"types":["land"],"supertypes":["basic"],"control":"you"}),
+            ),
+            (
+                "Enchant nonbasic land",
+                json!({"types":["land"],"nonSupertypes":["basic"]}),
+            ),
+            (
+                "Enchant legendary creature",
+                json!({"types":["creature"],"supertypes":["legendary"]}),
+            ),
+            (
+                "Enchant nonland permanent",
+                json!({"cls":"permanent","nonTypes":["land"]}),
+            ),
+            (
+                "Enchant nonblack creature",
+                json!({"types":["creature"],"nonColors":["black"]}),
+            ),
+            (
+                "Enchant green creature",
+                json!({"types":["creature"],"colors":["green"]}),
+            ),
+            (
+                "Enchant non-Wall creature",
+                json!({"types":["creature"],"nonSubtypes":["Wall"]}),
+            ),
+            (
+                "Enchant artifact creature",
+                json!({"types":["artifact","creature"]}),
+            ),
+            ("Enchant Forest", json!({"subtypes":["Forest"]})),
+            (
+                "Enchant Giant you control",
+                json!({"subtypes":["Giant"],"control":"you"}),
+            ),
+            (
+                "Enchant artifact or creature",
+                json!({"allOf":[{"anyOf":[{"types":["artifact"]},{"types":["creature"]}]}]}),
+            ),
+            (
+                "Enchant creature, planeswalker, or Clue",
+                json!({"allOf":[{"anyOf":[{"types":["creature"]},{"types":["planeswalker"]},{"subtypes":["Clue"]}]}]}),
+            ),
+            (
+                "Enchant red or green creature",
+                json!({"types":["creature"],"allOf":[{"anyOf":[{"colors":["red"]},{"colors":["green"]}]}]}),
+            ),
+        ] {
+            let keyword = instance(json!({"keyword": "enchant", "filter": filter}));
+            let spec = enchant(&keyword, line).unwrap_or_else(|f| panic!("{line}: {}", f.reason));
+            assert_eq!(
+                enchant_form(&keyword).as_deref(),
+                Some(format!("e{}", &line[1..]).as_str())
+            );
+            // The printed line is the restriction's only spelling.
+            let error = enchant(&keyword, "Enchant creature").unwrap_err();
+            assert!(spec.filter.is_some() && error.unsupported, "{line}");
+        }
+        // A constraint outside the admitted terms names its term; a quality
+        // it lowers but prints differently is the printed rejection.
+        for (line, filter, reason) in [
+            (
+                "Enchant tapped creature",
+                json!({"types":["creature"],"status":["tapped"]}),
+                "keyword:enchant:filter:status",
+            ),
+            (
+                "Enchant creature without flying",
+                json!({"types":["creature"],"withoutAbility":["flying"]}),
+                "keyword:enchant:filter:without_ability",
+            ),
+            (
+                "Enchant creature card in a graveyard",
+                json!({"cls":"card","types":["creature"]}),
+                "keyword:enchant:filter:cls",
+            ),
+            (
+                "Enchant snow land you control",
+                json!({"types":["land"],"supertypes":["snow"],"control":"you"}),
+                "keyword:enchant:filter",
+            ),
+            (
+                "Enchant creature you don't control",
+                json!({"types":["creature"],"control":"not-you"}),
+                "keyword:enchant:printed",
+            ),
+            (
+                "Enchant creature",
+                json!({"types":["creature"],"control":"you"}),
+                "keyword:enchant:printed",
+            ),
+        ] {
+            let keyword = instance(json!({"keyword": "enchant", "filter": filter}));
+            let error = enchant(&keyword, line).unwrap_err();
+            assert_eq!(error.reason, reason, "{line}");
+        }
     }
     #[test]
     fn affinity_rejects_unsupported_parameters_by_name() {

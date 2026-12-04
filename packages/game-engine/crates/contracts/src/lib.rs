@@ -642,6 +642,55 @@ pub struct TargetAnnouncement {
     pub distinct_from: Vec<u32>,
 }
 
+impl TargetSpec {
+    /// CR 702.5a, 303.4a/c/e: an Aura's enchant restriction. A player, or
+    /// permanent criteria the game decides exactly from a permanent's
+    /// current characteristics and controller each time it checks them,
+    /// with the Aura's controller as "you": card types, supertypes, colors
+    /// and subtypes, their negations and one-term alternatives. Status,
+    /// stats and history are not restrictions an attachment keeps.
+    pub fn is_enchant_restriction(&self) -> bool {
+        fn kind(kind: &CardKind) -> bool {
+            !matches!(kind, CardKind::Instant | CardKind::Sorcery)
+        }
+        fn term(atom: &kir::Atom) -> bool {
+            match atom {
+                kir::Atom::Type { kind: k } => kind(k),
+                kir::Atom::Legendary
+                | kir::Atom::NotLegendary
+                | kir::Atom::Basic
+                | kir::Atom::NotBasic
+                | kir::Atom::Color { .. }
+                | kir::Atom::Subtype { .. }
+                | kir::Atom::NotSubtype { .. } => true,
+                _ => false,
+            }
+        }
+        let permanent = |f: &PermanentFilter, controlled: bool| {
+            f.types.iter().all(kind)
+                && f.non_types.iter().all(kind)
+                && !(controlled && f.opponent)
+                && !f.tapped
+                && f.power.is_none()
+                && f.predicate.iter().flat_map(|p| &p.0).all(|atom| match atom {
+                    kir::Atom::AnyOf { alternatives } => {
+                        alternatives.len() > 1
+                            && alternatives
+                                .iter()
+                                .all(|alternative| matches!(alternative.0.as_slice(), [one] if term(one)))
+                    }
+                    atom => term(atom),
+                })
+        };
+        match (&self.domain, &self.filter) {
+            (TargetDomain::AnyPlayer, None) => true,
+            (TargetDomain::BattlefieldPermanent, Some(filter)) => permanent(filter, false),
+            (TargetDomain::ControlledBattlefieldPermanent, Some(filter)) => permanent(filter, true),
+            _ => false,
+        }
+    }
+}
+
 impl TargetAnnouncement {
     fn is_empty(&self) -> bool {
         self == &Self::default()
