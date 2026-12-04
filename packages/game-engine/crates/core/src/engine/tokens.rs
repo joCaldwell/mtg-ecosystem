@@ -791,7 +791,9 @@ fn validate_tokens_state(txn: &RulesTxn) -> Result<(), String> {
                 TokenTemplate::Predefined { kind } => {
                     if !predefined_token_templates::can_create(source, origin, *kind)
                         && !txn.resolution_trigger_created_token(t.source, origin, &t.spec)?
-                        && !granted_creates(&|p| predefined_token_templates::creates(p, origin, *kind))?
+                        && !granted_creates(&|p| {
+                            predefined_token_templates::creates(p, origin, *kind)
+                        })?
                     {
                         return Err(
                             "snapshot predefined token differs from creating instruction".into(),

@@ -1857,10 +1857,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                                     ..
                                 }
                         );
-                    self.node(
-                        node,
-                        !(final_followup || own_effect || reads_own_effect),
-                    )?;
+                    self.node(node, !(final_followup || own_effect || reads_own_effect))?;
                     self.steps.push(StepProducer::of(node));
                     self.decisions.push(super::records_decision(node));
                     Ok(())

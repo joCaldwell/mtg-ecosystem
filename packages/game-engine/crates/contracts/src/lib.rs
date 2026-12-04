@@ -2377,10 +2377,8 @@ fn trigger_capabilities(ability: &TriggeredAbility) -> Vec<Capability> {
         }
     };
     let creates_creatures = || {
-        ability
-            .programs()
-            .flat_map(|p| &p.instructions)
-            .any(|Instruction::Kernel { node, .. }| {
+        ability.programs().flat_map(|p| &p.instructions).any(
+            |Instruction::Kernel { node, .. }| {
                 node.any_verb(&mut |verb| {
                     matches!(
                         verb,
@@ -2390,7 +2388,8 @@ fn trigger_capabilities(ability: &TriggeredAbility) -> Vec<Capability> {
                         }
                     )
                 })
-            })
+            },
+        )
     };
     // "This or another creature" leaves "another" in the creature alternative.
     let another_creature = Pred(vec![
