@@ -1998,7 +1998,7 @@ fn may_move(node: &Node) -> bool {
                     | ResolutionCost::Loyalty { .. } => false,
                 }
         }
-        Node::ForEach { body, .. } | Node::RevealTop { body, .. } => may_move(body),
+        Node::ForEach { body, .. } | Node::Inspect { body, .. } => may_move(body),
         Node::Choose { domain, body, .. } => {
             may_move(body)
                 || matches!(domain, kir::ChoiceDomain::Instructions { options }

@@ -214,11 +214,15 @@ fn lower(
     }
     let (shown, chosen) = (vars.bind(), vars.bind());
     Ok(Instruction::Kernel {
-        node: Node::RevealTop {
+        node: Node::Inspect {
             var: shown.id(),
-            player: kir::PlayerExpr::you(context),
-            count,
-            until: None,
+            viewer: kir::PlayerExpr::you(context),
+            source: kir::InspectSource::LibraryTop {
+                player: kir::PlayerExpr::you(context),
+                count,
+                until: None,
+            },
+            visibility: kir::InspectVisibility::Public,
             body: Box::new(Node::Choose {
                 var: chosen.id(),
                 chooser: kir::PlayerExpr::you(context),
@@ -483,11 +487,15 @@ pub(crate) fn top_card_put(
             Some(_) => return Err(reject("top_card_otherwise_owner")),
         };
         Ok(Instruction::Kernel {
-            node: Node::RevealTop {
+            node: Node::Inspect {
                 var: shown.id(),
-                player,
-                count: 1,
-                until: None,
+                viewer: player.clone(),
+                source: kir::InspectSource::LibraryTop {
+                    player,
+                    count: 1,
+                    until: None,
+                },
+                visibility: kir::InspectVisibility::Public,
                 body: Box::new(body),
             },
             source_block: cx.source_block,
@@ -627,14 +635,18 @@ pub(crate) fn until_put(
         // CR 701.20a: the found cards are bound inside the revealed prefix.
         let (shown, found) = (cx.vars.bind(), cx.vars.bind());
         Ok(Instruction::Kernel {
-            node: Node::RevealTop {
+            node: Node::Inspect {
                 var: shown.id(),
-                player: kir::PlayerExpr::you(cx.context),
-                count,
-                until: Some(kir::RevealUntil {
-                    filter,
-                    found: found.id(),
-                }),
+                viewer: kir::PlayerExpr::you(cx.context),
+                source: kir::InspectSource::LibraryTop {
+                    player: kir::PlayerExpr::you(cx.context),
+                    count,
+                    until: Some(kir::RevealUntil {
+                        filter,
+                        found: found.id(),
+                    }),
+                },
+                visibility: kir::InspectVisibility::Public,
                 body: Box::new(Node::Seq(vec![
                     Node::Do(Verb::Move {
                         what: revealed(shown.id(), Some(found.id())),

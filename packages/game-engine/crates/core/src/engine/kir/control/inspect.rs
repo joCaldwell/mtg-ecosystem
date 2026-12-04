@@ -1,0 +1,178 @@
+//! CR 701.20a-b, 701.20e: an inspection shows cards in place, to every
+//! player (a reveal) or only to its viewer (a look), and binds them for its
+//! body. What each player saw is remembered as knowledge of where those
+//! cards are, in the seat that saw them.
+//!
+//! Pinned Comprehensive Rules 2026-09-25:
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+use super::*;
+use mtg_contracts::kir::InspectSource;
+
+/// The inspected cards and, for a reveal "until", the found ones.
+type Inspected = (PlayerId, Vec<ObjectId>, Vec<ObjectId>, Option<u32>);
+
+impl RulesTxn {
+    /// The cards `source` shows now and the viewer, or `None` when the
+    /// inspected or viewing player is absent or gone (CR 608.2b, 800.4a).
+    pub(super) fn inspected_cards(
+        &self,
+        task: &Task,
+        viewer: &PlayerExpr,
+        source: &InspectSource,
+    ) -> Result<Option<Inspected>, String> {
+        inspected_cards(self, task, viewer, source)
+    }
+
+    /// CR 701.20a, 701.20e: a live `viewer` sees the cards they alone look
+    /// at for as long as the look's body is performed, wherever they are.
+    pub(in crate::engine) fn inspection_visible(&self, viewer: PlayerId, object: ObjectId) -> bool {
+        matches!(&self.state.rules.frame, Frame::Kernel { task }
+            if self.is_live(viewer) && task.inspection_shows(object, Shown::Only(viewer)))
+    }
+
+    /// Whether `viewer` is looking at cards only they see.
+    pub(in crate::engine) fn private_inspection_viewer(&self, viewer: PlayerId) -> bool {
+        matches!(&self.state.rules.frame, Frame::Kernel { task }
+            if self.is_live(viewer) && task.looks_privately(viewer))
+    }
+
+    /// Remember what each seat saw: a reveal in every seat, a look in the
+    /// viewer's alone.
+    pub(super) fn remember_inspection(
+        &mut self,
+        cards: &[ObjectId],
+        shown: Shown,
+    ) -> Result<(), String> {
+        remember_inspection(self, cards, shown)
+    }
+}
+
+fn inspected_cards(
+    txn: &RulesTxn,
+    task: &Task,
+    viewer: &PlayerExpr,
+    source: &InspectSource,
+) -> Result<Option<Inspected>, String> {
+    let Resolved::Present(viewer) = txn.measured_player(task, viewer)? else {
+        return Ok(None);
+    };
+    if !txn.is_live(viewer) {
+        return Ok(None);
+    }
+    let inspected = |player| -> Result<Option<PlayerId>, String> {
+        Ok(match txn.measured_player(task, player)? {
+            Resolved::Present(player) if txn.is_live(player) => Some(player),
+            _ => None,
+        })
+    };
+    match source {
+        InspectSource::LibraryTop {
+            player,
+            count,
+            until,
+        } => {
+            let Some(player) = inspected(player)? else {
+                return Ok(None);
+            };
+            // CR 701.20b: inspecting leaves each card in its place. A token
+            // that was put in the library is not a card (111.6).
+            // CR 701.20a: "until" reveals through the `count`th matching
+            // card, or the whole library when fewer match.
+            let you = txn.entry(txn.kernel_root()?.stack_id)?.controller;
+            let library = txn.state.rules.libraries[&player].clone();
+            let (mut cards, mut found) = (vec![], vec![]);
+            for card in library {
+                if txn.state.rules.tokens.contains_key(&card) {
+                    continue;
+                }
+                let object = txn
+                    .object_id(card)
+                    .ok_or("missing inspected library card")?;
+                cards.push(object);
+                let enough = match until {
+                    None => cards.len(),
+                    Some(until) => {
+                        if txn.damage_fact_matches(
+                            &until.filter,
+                            you,
+                            None,
+                            &txn.object_before(object)?,
+                        ) {
+                            found.push(object);
+                        }
+                        found.len()
+                    }
+                };
+                if enough >= *count as usize {
+                    break;
+                }
+            }
+            Ok(Some((
+                viewer,
+                cards,
+                found,
+                until.as_ref().map(|u| u.found),
+            )))
+        }
+        InspectSource::Hand { player } => {
+            let Some(player) = inspected(player)? else {
+                return Ok(None);
+            };
+            let cards = txn
+                .state
+                .rules
+                .objects
+                .values()
+                .filter(|object| object.zone == Zone::Hand { owner: player })
+                .map(|object| object.id)
+                .collect();
+            Ok(Some((viewer, cards, vec![], None)))
+        }
+        // CR 701.20a: cards an enclosing inspection bound, still where it
+        // showed them.
+        InspectSource::Objects { set } => {
+            let cards = txn
+                .control_objects(task, set)?
+                .into_iter()
+                .filter(|object| {
+                    txn.current(*object).is_ok_and(|current| {
+                        matches!(current.zone, Zone::Library { .. } | Zone::Hand { .. })
+                    })
+                })
+                .collect();
+            Ok(Some((viewer, cards, vec![], None)))
+        }
+    }
+}
+
+fn remember_inspection(txn: &mut RulesTxn, cards: &[ObjectId], shown: Shown) -> Result<(), String> {
+    let mut hands = BTreeMap::<PlayerId, Vec<ObjectId>>::new();
+    let mut libraries = BTreeMap::<PlayerId, Vec<ObjectId>>::new();
+    for object in cards {
+        match txn.current(*object)?.zone {
+            Zone::Hand { owner } => hands.entry(owner).or_default().push(*object),
+            Zone::Library { owner } => libraries.entry(owner).or_default().push(*object),
+            _ => return Err("inspected card outside a hidden zone".into()),
+        }
+    }
+    for (owner, cards) in hands {
+        match shown {
+            Shown::All => txn.remember_revealed_hand_cards(owner, &cards)?,
+            // CR 402.3: a player's own hand is always known to them.
+            Shown::Only(viewer) if viewer == owner => {}
+            Shown::Only(viewer) => txn.remember_looked_hand_cards(viewer, owner, &cards)?,
+        }
+    }
+    for (owner, cards) in libraries {
+        match shown {
+            Shown::All => cards
+                .iter()
+                .for_each(|object| txn.remember_revealed_library_top(*object)),
+            // CR 701.20e: the viewer knows the order of the prefix of
+            // their own library they looked at.
+            Shown::Only(viewer) if viewer == owner => txn.remember_library_order(owner, &cards)?,
+            Shown::Only(viewer) => txn.remember_looked_library_cards(viewer, &cards),
+        }
+    }
+    Ok(())
+}

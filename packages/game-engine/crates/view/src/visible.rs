@@ -532,6 +532,9 @@ pub struct KnownLibraryPosition {
 #[schemars(rename = "PermittedView")]
 #[serde(bound(deserialize = "O: Deserialize<'de>"))]
 pub struct PermittedView<O = ObjectHandle> {
+    /// Identities this seat knows in hands, one row per known copy: those
+    /// every player saw (CR 701.20a) and those it alone looked at in
+    /// another player's hand (CR 701.20e).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub known_searched_hand: Vec<(PlayerId, String)>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

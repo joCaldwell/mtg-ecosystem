@@ -868,7 +868,7 @@ fn validate_moves(txn: &RulesTxn, task: &Task, progress: &StepProgress) -> Resul
                 .any(|member| member.successor == Some(*object))
         }),
         SetExpr::Revealed { var, .. } => matches!(task.bindings.get(var),
-                Some(Binding::Revealed(members)) if members.contains(object)),
+                Some(Binding::Inspected { cards, .. }) if cards.contains(object)),
         _ => true,
     };
     let expected_controller = match to {

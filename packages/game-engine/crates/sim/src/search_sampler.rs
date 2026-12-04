@@ -140,6 +140,17 @@ pub fn propose(
                 hand.push(known.oracle_id.clone());
             }
         }
+        // CR 701.20e: cards this seat looked at stay where it saw them.
+        let mut known_tops = data
+            .known_library_tops
+            .iter()
+            .filter(|k| k.library_owner == player.player)
+            .collect::<Vec<_>>();
+        known_tops.sort_by_key(|k| k.position);
+        for known in &known_tops {
+            check()?;
+            remove(&mut remaining, &known.oracle_id)?;
+        }
         let known_bottom = if player.player == view.viewer {
             data.known_bottom
                 .iter()
@@ -180,6 +191,14 @@ pub fn propose(
         hand.extend(unknown.drain(..hand_slots));
         hand.sort();
         unknown.extend(known_bottom);
+        for known in known_tops {
+            let index = usize::try_from(known.position)
+                .ok()
+                .and_then(|p| p.checked_sub(1))
+                .filter(|index| *index <= unknown.len())
+                .ok_or("remembered library position outside the library")?;
+            unknown.insert(index, known.oracle_id.clone());
+        }
         if unknown.len()
             != usize::try_from(player.library_count).map_err(|_| "library count overflow")?
         {

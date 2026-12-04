@@ -717,57 +717,34 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
             task.stage = Stage::Ask(AskKind::Value { chooser });
             txn.install_kernel(task);
         }
-        Node::RevealTop {
+        Node::Inspect {
             var,
-            player,
-            count,
-            until,
+            viewer,
+            source,
+            visibility,
             ..
         } => {
-            // CR 701.20b: revealing leaves each card in its place.
-            // A token that was put in the library is not a card (111.6).
-            let Resolved::Present(player) = txn.measured_player(&task, player)? else {
+            let Some((viewer, cards, found, until)) = txn.inspected_cards(&task, viewer, source)?
+            else {
                 return txn.return_kernel(task.resume);
             };
-            if !txn.is_live(player) {
-                return txn.return_kernel(task.resume);
-            }
-            // CR 701.20a: "until" reveals through the `count`th
-            // matching card, or the whole library when fewer match.
-            let you = txn.entry(txn.kernel_root()?.stack_id)?.controller;
-            let library = txn.state.rules.libraries[&player].clone();
-            let (mut objects, mut found) = (vec![], vec![]);
-            for card in library {
-                if txn.state.rules.tokens.contains_key(&card) {
-                    continue;
-                }
-                let object = txn.object_id(card).ok_or("missing revealed library card")?;
-                objects.push(object);
-                let enough = match until {
-                    None => objects.len(),
-                    Some(until) => {
-                        if txn.damage_fact_matches(
-                            &until.filter,
-                            you,
-                            None,
-                            &txn.object_before(object)?,
-                        ) {
-                            found.push(object);
-                        }
-                        found.len()
-                    }
-                };
-                if enough >= *count as usize {
-                    break;
-                }
-            }
-            for &object in &objects {
-                txn.remember_revealed_library_top(object);
-            }
+            let shown_to = match visibility {
+                mtg_contracts::kir::InspectVisibility::Public => Shown::All,
+                mtg_contracts::kir::InspectVisibility::Private => Shown::Only(viewer),
+            };
+            txn.remember_inspection(&cards, shown_to)?;
             let mut child = task.child(0);
-            child.bindings.insert(*var, Binding::Revealed(objects));
+            child
+                .bindings
+                .insert(*var, Binding::Inspected { cards, shown_to });
             if let Some(until) = until {
-                child.bindings.insert(until.found, Binding::Revealed(found));
+                child.bindings.insert(
+                    until,
+                    Binding::Inspected {
+                        cards: found,
+                        shown_to,
+                    },
+                );
             }
             txn.install_kernel(child);
         }
@@ -1132,15 +1109,23 @@ fn choose_next(
             selected.extend(remaining.into_iter().rev());
         }
         let mut child = task.child(0);
+        // CR 701.20a, 701.20e: a choice among inspected cards keeps
+        // them shown as its pool was.
         let binding = match txn.node_at(&task)?.0 {
             Node::Choose {
                 domain:
                     ChoiceDomain::Objects {
-                        set: SetExpr::Revealed { .. },
+                        set: SetExpr::Revealed { var: pool, .. },
                         ..
                     },
                 ..
-            } => Binding::Revealed(selected),
+            } => match task.bindings.get(pool) {
+                Some(Binding::Inspected { shown_to, .. }) => Binding::Inspected {
+                    cards: selected,
+                    shown_to: *shown_to,
+                },
+                _ => return Err("missing inspected pool binding".into()),
+            },
             _ => Binding::Objects(selected),
         };
         child.bindings.insert(var, binding);

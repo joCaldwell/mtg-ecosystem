@@ -144,7 +144,11 @@ impl RulesTxn {
     }
 
     #[inline]
-    fn remember_library_order(&mut self, player: PlayerId, top: &[ObjectId]) -> Result<(), String> {
+    pub(in crate::engine) fn remember_library_order(
+        &mut self,
+        player: PlayerId,
+        top: &[ObjectId],
+    ) -> Result<(), String> {
         remember_library_order(self, player, top)
     }
 
