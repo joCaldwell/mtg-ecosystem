@@ -130,20 +130,16 @@ fn reject_forged_hits(g: &Game, pending: bool) {
         } else {
             &mut json["state"]["stack"]
         };
-        let members = rows
+        let triggered = rows
             .as_array_mut()
             .unwrap()
             .iter_mut()
             .find_map(|row| {
-                let witness = if pending {
-                    &mut row["witness"]
-                } else {
-                    &mut row["kind"]["witness"]
-                };
-                let members = witness["members"].as_array_mut()?;
-                (members.len() == 2).then_some(members)
+                let triggered = if pending { row } else { &mut row["kind"] };
+                (triggered["witness"]["members"].as_array()?.len() == 2).then_some(triggered)
             })
             .unwrap();
+        let members = triggered["witness"]["members"].as_array_mut().unwrap();
         match lie {
             "key" => members[1]["id"] = members[0]["id"].clone(),
             "facts" => {
@@ -160,13 +156,24 @@ fn reject_forged_hits(g: &Game, pending: bool) {
             }
             _ => unreachable!(),
         }
+        // Keep the existing occurrence amount binding coherent with the
+        // forged witness so accepted-input replay must catch the edit.
+        let mut total = Quantity::zero();
+        for member in members {
+            let amount = serde_json::from_value(member["witness"]["damage"]["amount"].clone())
+                .expect("each hit has a quantity");
+            total.add(&amount);
+        }
+        triggered["binding"]["amounts"]["occurrence"] = serde_json::to_value(total).unwrap();
         let decoded: Snapshot = serde_json::from_value(json.clone()).unwrap();
         let mut structural = g.fork();
         structural.state = decoded.state;
         if lie == "key" {
             assert!(structural.validate_trigger_state().is_err());
         } else {
-            structural.validate_trigger_state().unwrap();
+            structural
+                .validate_trigger_state()
+                .unwrap_or_else(|err| panic!("pending={pending}, lie={lie}: {err}"));
         }
         json["state_sha256"] = structural.state_digest().unwrap().into();
         assert!(
