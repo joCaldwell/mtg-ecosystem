@@ -729,6 +729,30 @@ pub(crate) fn inspected(step: &ast::Effect, var: u32, owner: mtg_contracts::kir:
     });
 }
 
+/// CR 608.2d: whether a later step of the block selects "from among" the
+/// objects `step` results in ("a land card from among them"): a choice of
+/// some of those cards, not a read of all of them.
+pub(crate) fn selected_from(step: &ast::Effect) -> bool {
+    BLOCK.with(|block| {
+        let block = block.borrow();
+        let Some(table) = block.as_ref() else {
+            return false;
+        };
+        let Some(path) = placed(table, step) else {
+            return false;
+        };
+        table.nodes.values().any(|held| {
+            matches!(held.node, Owned::Object(_))
+                && held.path.ends_with("/fromAmong")
+                && held.answer.as_ref().is_some_and(|answer| {
+                    matches!(&answer.entry, RefEntry::Ref(entry)
+                        if matches!(entry.r#ref.as_ref(), ResolvedRef::StepResult(result)
+                            if result.step == path))
+                })
+        })
+    })
+}
+
 /// CR 608.2c, 701.20a: the inspection variable of the step the account
 /// resolved `what` to, when that step's objects are the cards it inspected,
 /// and those cards' owner.

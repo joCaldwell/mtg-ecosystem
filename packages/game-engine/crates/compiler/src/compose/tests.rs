@@ -4674,7 +4674,13 @@ fn public_reveals_lower_from_typed_steps_and_reject_their_neighbours() {
     let [Instruction::Kernel { node, .. }] = program.instructions.as_slice() else {
         panic!("one kernel instruction");
     };
-    let kir::Node::RevealTop { count: 5, body, .. } = node else {
+    let kir::Node::Inspect {
+        source: kir::InspectSource::LibraryTop { count: 5, .. },
+        visibility: kir::InspectVisibility::Public,
+        body,
+        ..
+    } = node
+    else {
         panic!("{node:?}");
     };
     let kir::Node::Choose {
@@ -4767,7 +4773,13 @@ fn a_reveal_inside_an_enclosing_binder_takes_the_next_ids() {
         crate::rules::reveal::block(&sentences, Context::Spell, 0, &vars)
             .expect("the block begins with a public reveal")
             .unwrap();
-    let kir::Node::RevealTop { var: 1, body, .. } = node else {
+    let kir::Node::Inspect {
+        var: 1,
+        visibility: kir::InspectVisibility::Public,
+        body,
+        ..
+    } = node
+    else {
         panic!("{node:?}");
     };
     let kir::Node::Choose {
@@ -4826,7 +4838,13 @@ fn a_revealed_cards_otherwise_lowers_with_its_put_and_rejects_its_neighbours() {
     else {
         panic!("one kernel instruction");
     };
-    let kir::Node::RevealTop { count: 1, body, .. } = node else {
+    let kir::Node::Inspect {
+        source: kir::InspectSource::LibraryTop { count: 1, .. },
+        visibility: kir::InspectVisibility::Public,
+        body,
+        ..
+    } = node
+    else {
         panic!("{node:?}");
     };
     let kir::Node::Seq(steps) = body.as_ref() else {

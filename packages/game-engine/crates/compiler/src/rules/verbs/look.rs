@@ -423,6 +423,11 @@ pub(super) fn inspect(cx: &mut StepCx<'_>, step: &ast::Effect) -> Result<Instruc
         }
         kir::InspectSource::Objects { .. } => return Err(reject("object")),
     };
+    // CR 608.2d: choosing some of the looked-at cards is a selection over
+    // the inspected pool, which this lowering does not own.
+    if crate::references::selected_from(step) {
+        return Err(reject("selection_sequence"));
+    }
     let var = cx.vars.bind().hold();
     crate::references::inspected(step, var, owner);
     Ok(Instruction::Kernel {
