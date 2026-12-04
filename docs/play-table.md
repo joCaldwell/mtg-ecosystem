@@ -35,7 +35,8 @@ prompts, yields and dev mode, MTGO multiplayer layout.
   per opposing commander, energy, experience, rad, monarch, initiative,
   day/night. Commander tax derives from cast count.
 - **Layout.** You at the bottom, opponents on top in sections that shrink and
-  collapse. The player panel holds life, counters and a compact command zone
+  collapse. Playtest opponents are optional and start at none: solo
+  goldfishing is the baseline and leaves no opponent trace on the table. The player panel holds life, counters and a compact command zone
   (commander with tax badge). Library, graveyard and exile are piles at the edge
   of your area. Battlefield lanes (lands back, creatures front, others beside)
   are reorderable; identical permanents group until anything differs;

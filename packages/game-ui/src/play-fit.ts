@@ -80,6 +80,7 @@ export const FIT = {
   seatLone: 1.25, // a lone seat's cards, against several seats'
   seatHead: 272, // the narrowest live seat that shows its strip whole
   seatPill: 112, // a seat that left the game
+  seatPillHeight: 28,
   seatAdd: 32, // the add slot at the end of a seat's lane
   seatCaption: 16, // the name line under each seat card
   seatFoot: 5, // under an expanded seat's lane
@@ -212,7 +213,7 @@ function seatLayout(seats: readonly FitSeat[], width: number, target: number): S
     gaps.push(seat.open && !seat.out ? laneGaps([[seat.lane]], across, card)[0]![0]! : FIT.slotGap);
     band = Math.max(band, seat.open && !seat.out
       ? FIT.seatStrip + FIT.laneBlock + card * RATIO + seat.lane.tucked * peek(card) + FIT.seatCaption + FIT.seatFoot
-      : FIT.seatStrip);
+      : seat.out ? FIT.seatPillHeight : FIT.seatStrip);
   });
   return { cards, widths: widths.map((w) => Math.floor(w)), gaps, band: seats.length ? band + FIT.rowGap : 0 };
 }
