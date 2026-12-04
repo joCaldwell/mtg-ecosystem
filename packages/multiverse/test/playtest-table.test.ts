@@ -2,7 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { PlaytestAction, PlaytestView, TableCard, TableObject } from "../web/src/api/client.ts";
 import { playtestActions } from "../web/src/features/playtest/playAdapter.ts";
-import { buildModel, cardMaker, liveStats } from "../web/src/features/playtest/playModel.ts";
+import { buildModel, cardMaker, liveStats, publicNames, type ModelOptions } from "../web/src/features/playtest/playModel.ts";
+import { describe, lineText, logTurns, publicEntry, type LogEntry } from "../web/src/features/playtest/playLog.ts";
 
 // Placeholder cards: the adapter reads only type lines and face counts.
 const cards: Record<string, TableCard> = {
@@ -10,6 +11,9 @@ const cards: Record<string, TableCard> = {
   walker: { oracle_id: "walker", name: "Test Walker", type_line: "Legendary Planeswalker — Test", faces: [] },
   aura: { oracle_id: "aura", name: "Test Aura", type_line: "Enchantment — Aura", faces: [] },
   twoFaced: { oracle_id: "twoFaced", name: "Front // Back", faces: [{ name: "Front", type_line: "Creature" }, { name: "Back", type_line: "Creature" }] },
+  instant: { oracle_id: "instant", name: "Test Instant", type_line: "Instant", faces: [] },
+  sorcery: { oracle_id: "sorcery", name: "Test Sorcery", type_line: "Sorcery", faces: [] },
+  land: { oracle_id: "land", name: "Test Land", type_line: "Land", faces: [] },
 };
 
 function object(id: string, oracle_id: string, extra: Partial<TableObject> = {}): TableObject {
@@ -24,24 +28,28 @@ function table(objects: TableObject[], zones: Partial<PlaytestView["session"]["f
       format: 1, id: "session", deck_id: 1, deck_name: "Deck", deck_revision: 1, version: 1, updated_at: "", cards,
       frame: {
         objects: Object.fromEntries(objects.map((o) => [o.id, o])), zones: { ...empty, ...zones }, life: 40,
-        player: { counters: {}, monarch: false, initiative: false }, turn: 1,
+        player: { counters: {}, monarch: false, initiative: false, top_revealed: false }, turn: 1, step: 0, day_night: "neither",
+        revealed: null, stats: { drawn: 0, lands: 0, spells: 0, since_turn: null },
         opening: { stage: "playing", mode: "commander", mulligans: 0, bottom: [] },
       },
-      past: [], future: [], ui: { selected: [], pinned: null, viewer: null, draft: { text: "", oracle_id: null, request_id: "r" } },
+      past: [], future: [], log: [], ui: { selected: [], pinned: null, viewer: null, draft: { text: "", oracle_id: null, request_id: "r" } },
     },
     computed: { counts: {} as never, bottom_required: 0, can_keep: false, can_mulligan: false, can_undo: false, can_redo: false },
   } as PlaytestView;
 }
 
 function recorder(view: PlaytestView) {
-  const sent: PlaytestAction[] = [];
+  const sent: PlaytestAction[] = [], opened: string[] = [];
   const play = playtestActions(view, (action) => {
     const resolved = typeof action === "function" ? action(view) : action;
     if (resolved) sent.push(resolved);
-  }, () => {});
-  return { play, sent };
+  }, {
+    openViewer: (zone, search) => opened.push(search ? `${zone} search` : zone),
+    askCount: (kind) => opened.push(`count ${kind}`),
+  });
+  return { play, sent, opened };
 }
-const options = { playing: true, drawn: [], bottomRequired: 0 };
+const options: ModelOptions = { playing: true, drawn: [], bottomRequired: 0 };
 
 test("an attachment chain renders every link under its host", () => {
   // A is attached to B, and B to C.
@@ -77,7 +85,7 @@ test("dragging a mixed selection onto the hand reorders only the hand cards", ()
   const view = table([object("h1", "creature"), object("h2", "creature"), object("f1", "creature")], { hand: ["h1", "h2"], battlefield: ["f1"] });
   const { play, sent } = recorder(view);
   play.adapter.move(["h2", "f1"], { zone: "hand", before: "h1" });
-  assert.deepEqual(sent, [{ type: "move", ids: ["h2"], zone: "hand", row: undefined, index: 0, cast: undefined }]);
+  assert.deepEqual(sent, [{ type: "move", ids: ["h2"], zone: "hand", index: 0 }]);
 });
 
 test("F, X and +/- over a selection are one batch each, with a counter kind per target", () => {
@@ -119,4 +127,227 @@ test("live power/toughness follows +1/+1 and -1/-1 counters and set values", () 
   assert.equal(liveStats({ power: "*", toughness: "*" }, object("a", "creature", { counters: { p1p1: 1 } })), null);
   assert.equal(liveStats({ power: "*", toughness: "*" }, object("a", "creature", { power: "4", toughness: "4" })), "4/4");
   assert.equal(liveStats({}, object("a", "creature", { counters: { p1p1: 1 } })), null);
+});
+
+test("a face-down permanent is a numbered 2/2 that shows its real face only to you and never groups", () => {
+  const view = table([
+    object("down", "twoFaced", { face_down: true, counters: { p1p1: 1 } }),
+    object("down2", "walker", { face_down: true }),
+    object("up", "creature"),
+    object("aura", "aura", { row: "permanents", attached_to: "down" }),
+  ], { battlefield: ["down", "down2", "up", "aura"] });
+  const card = cardMaker(view, options);
+  const down = card("down");
+  assert.equal(down.faceDown, true);
+  // Each face-down permanent has its own public label (CR 708.6), never its name.
+  assert.equal(down.face.name, "Face-down 1");
+  assert.equal(card("down2").face.name, "Face-down 2");
+  assert.equal(down.face.image, null);
+  assert.equal(down.hiddenFace?.name, "Front");
+  assert.equal(down.otherFace, null);
+  assert.equal(down.stackKey, null);
+  assert.equal(card("down2").stackKey, null);
+  assert.deepEqual(card("aura").facts, ["Attached to Face-down 1"]);
+  assert.ok(!JSON.stringify(down.facts).includes("Front"));
+  // Proliferate and other public lists use the same labels.
+  const name = publicNames(view);
+  assert.deepEqual(["down", "down2", "up"].map(name), ["Face-down 1", "Face-down 2", "Test Creature"]);
+  // A face-down permanent is a 2/2 creature: creature row stays, + adds +1/+1 (not loyalty).
+  const { play, sent } = recorder(view);
+  const menu = play.adapter.menu({ id: "down", ids: ["down"], group: ["down"], zone: "battlefield" });
+  assert.ok(menu.some((item) => item.label === "Turn face up"));
+  assert.ok(!menu.some((item) => item.id === "flip"));
+  const auraMenu = play.adapter.menu({ id: "aura", ids: ["aura"], group: ["aura"], zone: "battlefield" });
+  const hosts = auraMenu.find((item) => item.id === "attach")!.items!.map((item) => item.label);
+  assert.deepEqual(hosts, ["Face-down 1", "Face-down 2", "Test Creature"]);
+  play.stepCounter(["down2"], 1);
+  // F keeps the menu's guard: a face-down two-faced card does not turn.
+  play.flip(["down"]);
+  // A mixed selection turns face down; an all-face-down one turns up.
+  play.faceDown(["down", "up"]);
+  play.faceDown(["down"]);
+  assert.deepEqual(sent, [
+    { type: "counter", ids: ["down2"], name: "p1p1", delta: 1 },
+    { type: "face-down", ids: ["down", "up"], face_down: true }, { type: "face-down", ids: ["down"], face_down: false },
+  ]);
+});
+
+test("double-click and Play/Cast carry the intent: lands are played, spells go to the stack and resolve to the graveyard", () => {
+  const view = table([
+    object("l", "land"), object("i", "instant"), object("c", "creature"), object("s", "sorcery"),
+    object("si", "instant"), object("sc", "creature"), object("cmd", "creature", { role: "commander" }),
+  ], { hand: ["l", "i", "c", "s"], stack: ["si", "sc"], command: ["cmd"] });
+  const { play, sent } = recorder(view);
+  const double = (id: string, zone: Parameters<typeof play.adapter.activate>[1]) => play.adapter.activate(id, zone, "double", false);
+  double("l", "hand");
+  double("i", "hand");
+  double("c", "hand");
+  double("si", "stack");
+  double("sc", "stack");
+  double("cmd", "command");
+  assert.deepEqual(sent.splice(0), [
+    { type: "move", ids: ["l"], zone: "battlefield", intent: "land" },
+    { type: "move", ids: ["i"], zone: "stack", intent: "cast" },
+    { type: "move", ids: ["c"], zone: "battlefield", intent: "cast" },
+    { type: "move", ids: ["si"], zone: "graveyard", intent: "resolve" },
+    { type: "move", ids: ["sc"], zone: "battlefield", intent: "resolve" },
+    { type: "move", ids: ["cmd"], zone: "battlefield", intent: "cast" },
+  ]);
+  // A mixed selection is one undo step: a batch of moves, each by its own route.
+  const items = play.adapter.menu({ id: "l", ids: ["l", "i", "c", "s"], group: ["l"], zone: "hand" });
+  items.find((item) => item.id === "cast")!.onSelect!();
+  // Only an explicit Put places a card without casting it.
+  items.find((item) => item.id === "put")!.onSelect!();
+  assert.deepEqual(sent.splice(0), [
+    { type: "batch", actions: [
+      { type: "move", ids: ["l"], zone: "battlefield", intent: "land" },
+      { type: "move", ids: ["i", "s"], zone: "stack", intent: "cast" },
+      { type: "move", ids: ["c"], zone: "battlefield", intent: "cast" },
+    ] },
+    { type: "move", ids: ["l", "i", "c", "s"], zone: "battlefield", index: undefined, row: undefined },
+  ]);
+  // Drags: a land or permanent from the hand is played or cast; an instant
+  // dragged to the battlefield is only put there; off the stack it resolves.
+  play.adapter.move(["l", "c", "i"], { zone: "battlefield", before: null, lane: "lands" });
+  play.adapter.move(["si"], { zone: "graveyard", before: null });
+  play.adapter.move(["c"], { zone: "stack", before: null });
+  assert.deepEqual(sent.splice(0), [
+    { type: "batch", actions: [
+      { type: "move", ids: ["l"], zone: "battlefield", row: "lands", intent: "land" },
+      { type: "move", ids: ["i"], zone: "battlefield", row: "lands" },
+      { type: "move", ids: ["c"], zone: "battlefield", row: "lands", intent: "cast" },
+    ] },
+    { type: "move", ids: ["si"], zone: "graveyard", intent: "resolve" },
+    { type: "move", ids: ["c"], zone: "stack", intent: "cast" },
+  ]);
+});
+
+test("the library opens on a count prompt; its top shows only when revealed, and never during a look", () => {
+  const view = table([object("a", "creature"), object("b", "walker")], { library: ["a", "b"] });
+  const library = (o = options) => buildModel(view, o).piles.find((p) => p.id === "library")!;
+  assert.equal(library().top ?? null, null);
+  // A one-off reveal is the frame's, bound to the card it showed.
+  view.session.frame.revealed = "a";
+  assert.equal(library().top?.id, "a");
+  assert.equal(library().revealed, true);
+  view.session.frame.revealed = "b";
+  assert.equal(library().top ?? null, null);
+  view.session.frame.revealed = null;
+  view.session.frame.player.top_revealed = true;
+  assert.equal(library().top?.id, "a");
+  assert.equal(library({ ...options, looking: true }).top ?? null, null);
+  assert.equal(library({ ...options, looking: true }).revealed, false);
+  const { play, sent, opened } = recorder(view);
+  const items = play.adapter.pileMenu!("library");
+  const pick = (id: string) => items.find((item) => item.id === id)!.onSelect!();
+  assert.equal(items.find((item) => item.id === "top-revealed")?.label, "Stop revealing the top card");
+  pick("mill"); pick("draw-bottom"); pick("reveal"); pick("top-revealed"); pick("look"); pick("search"); pick("mill-several");
+  play.adapter.openPile!("library");
+  play.adapter.openPile!("graveyard");
+  assert.deepEqual(sent, [
+    { type: "mill", count: 1 }, { type: "draw", count: 1, bottom: true }, { type: "reveal" }, { type: "top-revealed", value: false },
+  ]);
+  assert.deepEqual(opened, ["count look", "library search", "count mill", "count look", "graveyard"]);
+  assert.deepEqual(play.adapter.pileMenu!("graveyard"), []);
+});
+
+test("day and night are the game's, set from the header, not player toggles", () => {
+  const view = table([], {});
+  const model = buildModel(view, options);
+  assert.ok(!model.player.designations.some((d) => d.key === "day" || d.key === "night"));
+  const { play, sent } = recorder(view);
+  play.setDayNight("day");
+  view.session.frame.day_night = "day";
+  play.setDayNight("day");
+  play.setDayNight("night");
+  play.setDayNight("neither");
+  assert.deepEqual(sent, [{ type: "day-night", value: "day" }, { type: "day-night", value: "night" }, { type: "day-night", value: "neither" }]);
+});
+
+test("the log reads by turn with each turn's counts and hides undone steps", () => {
+  const view = table([], {});
+  const s = view.session;
+  s.frame.turn = 2;
+  s.frame.step = 4;
+  s.log = [
+    { step: 1, turn: 0, seat: 0, kind: "mulligan", value: 2, count: 6 },
+    { step: 1, turn: 0, seat: 0, kind: "keep", value: 6, count: 1, private: true },
+    { step: 2, turn: 1, seat: 0, kind: "land", cards: ["creature"], count: 1, from: "hand", to: "battlefield" },
+    { step: 3, turn: 2, seat: 0, kind: "draw", cards: ["walker"], count: 1, from: "library", to: "hand", private: true },
+    { step: 4, turn: 2, seat: 0, kind: "cast", cards: ["walker"], count: 1, from: "hand", to: "battlefield" },
+    // Undone: kept for redo, not shown.
+    { step: 5, turn: 2, seat: 0, kind: "mill", cards: ["aura"], count: 1, from: "library", to: "graveyard" },
+    // As another player sees a draw: no names.
+    { step: 4, turn: 2, seat: 1, kind: "draw", count: 2, from: "library", to: "hand", private: true },
+  ];
+  assert.deepEqual(logTurns(s).map((t) => [t.label, t.counts, t.lines.map((l) => l.text)]), [
+    ["Opening hand", { drawn: 0, lands: 0, spells: 0 }, ["Mulliganed to 6", "Kept 6, bottomed a card"]],
+    ["Turn 1", { drawn: 0, lands: 1, spells: 0 }, ["Played Test Creature"]],
+    // A private draw reads as a count, even to its owner.
+    ["Turn 2", { drawn: 3, lands: 0, spells: 1 }, ["Drew a card", "Cast Test Walker", "Drew 2 cards"]],
+  ]);
+});
+
+test("log lines lead with a verb and state what actually happened", () => {
+  const s = table([], {}).session;
+  const line = (entry: Omit<LogEntry, "step" | "turn" | "seat">) => lineText(describe(s, { step: 1, turn: 1, seat: 0, ...entry } as LogEntry));
+  // Several cards: one line, the count, then their names.
+  assert.equal(line({ kind: "mill", cards: ["land", "instant"], count: 2, from: "library", to: "graveyard" }), "Milled 2: Test Land, Test Instant");
+  assert.equal(line({ kind: "move", cards: ["land", "aura"], count: 2, from: "battlefield", to: "graveyard" }), "Put 2 cards into the graveyard from the battlefield: Test Land, Test Aura");
+  // The server records the position a card actually took.
+  assert.equal(line({ kind: "move", cards: ["aura"], count: 1, from: "hand", to: "library", position: 3 }), "Put Test Aura 3rd from the top of the library from your hand");
+  assert.equal(line({ kind: "move", cards: ["aura"], count: 1, from: "hand", to: "library", position: "bottom" }), "Put Test Aura on the bottom of the library from your hand");
+  assert.equal(line({ kind: "move", cards: ["aura"], count: 1, from: "battlefield", to: "exile" }), "Exiled Test Aura from the battlefield");
+  assert.equal(line({ kind: "draw", count: 1, from: "library", to: "hand", position: "bottom", private: true }), "Drew a card from the bottom");
+  assert.equal(line({ kind: "counter", cards: ["walker"], count: 1, name: "loyalty", delta: -3 }), "Removed 3 loyalty counters from Test Walker");
+  assert.equal(line({ kind: "counter", cards: ["creature"], count: 1, name: "p1p1", delta: 1 }), "Added 1 +1/+1 counter to Test Creature");
+  assert.equal(line({ kind: "proliferate", count: 0, on: true }), "Proliferated you");
+  assert.equal(line({ kind: "proliferate", cards: ["creature"], count: 1, on: false }), "Proliferated Test Creature");
+  assert.equal(line({ kind: "resolve", cards: ["instant"], count: 1, from: "stack", to: "graveyard" }), "Resolved Test Instant into the graveyard");
+  assert.equal(line({ kind: "life", value: 35, delta: -5 }), "Lost 5 life (35)");
+  assert.equal(line({ kind: "keep", value: 7 }), "Kept 7");
+});
+
+test("the log is worded from its public view: face-down permanents are never named", () => {
+  const s = table([], {}).session;
+  const entry = (e: Omit<LogEntry, "step" | "turn" | "seat">) => ({ step: 1, turn: 1, seat: 0, ...e } as LogEntry);
+  const down = entry({ kind: "face-down", cards: ["creature"], count: 1, private: true, labels: ["Face-down 1"] });
+  assert.equal(publicEntry(down).cards, undefined);
+  const parts = describe(s, down);
+  assert.equal(lineText(parts), "Turned a card face down (Face-down 1)");
+  assert.ok(parts.every((p) => typeof p === "string" && !p.includes("Test Creature")));
+  // An older session logged turning a card down as public: still unnamed.
+  assert.equal(lineText(describe(s, entry({ kind: "face-down", cards: ["creature"], count: 1 }))), "Turned a card face down");
+  // What happens to it while face down uses its label too.
+  assert.equal(lineText(describe(s, entry({ kind: "counter", cards: ["creature"], count: 1, name: "p1p1", delta: 1, private: true, labels: ["Face-down 1"] }))),
+    "Added 1 +1/+1 counter to a card (Face-down 1)");
+  // Turned face up, it is public and named, as a card the reader can point at.
+  const up = describe(s, entry({ kind: "face-up", cards: ["creature"], count: 1 }));
+  assert.equal(lineText(up), "Turned Test Creature face up");
+  assert.deepEqual(up.filter((p) => typeof p !== "string"), [{ oracle: "creature", name: "Test Creature" }]);
+});
+
+test("a land dragged onto the stack is only put there, never cast", () => {
+  const view = table([object("l", "land")], { hand: ["l"] });
+  const { play, sent } = recorder(view);
+  play.adapter.move(["l"], { zone: "stack", before: null });
+  assert.deepEqual(sent, [{ type: "move", ids: ["l"], zone: "stack" }]);
+});
+
+test("a face-down permanent saved in another lane renders in the creature row", () => {
+  const view = table([object("down", "land", { face_down: true, row: "lands" }), object("up", "land", { row: "lands" })], { battlefield: ["down", "up"] });
+  const lanes = buildModel(view, options).battlefield.flat();
+  const lane = (id: string) => lanes.find((l) => l.cards.some((c) => c.id === id))?.id;
+  assert.deepEqual([lane("down"), lane("up")], ["creatures", "lands"]);
+});
+
+test("a nameless token copy is described by what everyone sees, never an empty chip", () => {
+  const s = table([], {}).session;
+  s.cards["copy"] = { oracle_id: "copy", name: "", type_line: "Creature", power: "2", toughness: "2", faces: [] } as TableCard;
+  const entry = (e: Omit<LogEntry, "step" | "turn" | "seat">) => ({ step: 1, turn: 1, seat: 0, ...e } as LogEntry);
+  const one = describe(s, entry({ kind: "token", cards: ["copy"], count: 1, to: "battlefield" }));
+  assert.equal(lineText(one), "Created a nameless 2/2 creature");
+  assert.ok(one.every((p) => typeof p === "string"), "no chip without a name");
+  const two = describe(s, entry({ kind: "move", cards: ["copy", "creature"], count: 2, from: "battlefield", to: "graveyard" }));
+  assert.equal(lineText(two), "Put 2 cards into the graveyard from the battlefield: a nameless 2/2 creature, Test Creature");
 });
