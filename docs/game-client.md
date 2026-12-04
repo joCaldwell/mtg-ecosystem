@@ -24,7 +24,11 @@ is offline-produced from exact archived source with catalog/printing/face/source
 hashes; compiler source-to-ability labels are a separate producer gate. No Oracle
 heuristics, card-name dispatch, image API lookup or turn-time source fetch.
 Exact stored Scryfall printings illustrate the captured preview and public
-battlefield, command and stack cards, without referrer. Private live cards and
+battlefield, command and stack cards, without referrer. When the host supplies
+an own-origin image route (`cardImages`; the product uses deck-builder's
+authenticated `/api/card-images`, which fetches only exact `cards.scryfall.io`
+card paths and sends nothing about the viewer upstream), every live zone a seat
+sees, private hand included, uses it. Without one, private live cards and
 unavailable printings use source-backed text and observed characteristics. Invalid
 metadata hash/schema is a blocking protocol error, never fallback success. Never
 fabricate source labels, X meaning, mode labels, payment intent or clocks from wire

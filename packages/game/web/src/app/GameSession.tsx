@@ -1,7 +1,8 @@
-import { useEffect, useState, useSyncExternalStore } from 'react';
+import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { browserCommandSession } from '../session/effects/browser.ts';
 import { protocolSchemaHash } from '../../../generated/sdk-identity.ts';
 import { LiveSessionTable } from './LiveSessionTable.tsx';
+import { ownOriginImages } from '../presentation/live-play.ts';
 
 export interface GameSessionProps {
   readonly gameId: string;
@@ -12,14 +13,17 @@ export interface GameSessionProps {
   readonly interactive?: boolean;
   /** Host transport for the app-selected same-origin game proxy. */
   readonly requestFetch?: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
+  /** Same-origin card image route; without it only public zones show images. */
+  readonly cardImages?: string;
 }
-function OwnedGameSession({ gameId, bootstrapFile, headingLevel = 2, interactive = true, requestFetch }: GameSessionProps) {
+function OwnedGameSession({ gameId, bootstrapFile, headingLevel = 2, interactive = true, requestFetch, cardImages }: GameSessionProps) {
   const [session] = useState(() => browserCommandSession(protocolSchemaHash, {
     endpoint: `/api/games/${gameId}/native`, ...(requestFetch ? { requestFetch } : {}),
   }));
   const snapshot = useSyncExternalStore(session.subscribe, session.getSnapshot);
+  const images = useMemo(() => cardImages ? ownOriginImages(cardImages) : undefined, [cardImages]);
   useEffect(() => { void session.join(bootstrapFile); return () => session.stop(); }, [session, bootstrapFile]);
-  return <LiveSessionTable session={session} snapshot={snapshot} headingLevel={headingLevel} interactive={interactive} />;
+  return <LiveSessionTable session={session} snapshot={snapshot} headingLevel={headingLevel} interactive={interactive} {...(images ? { images } : {})} />;
 }
 /** Router-free real session, separate from the captured preview. An imported
  * bootstrap never selects a proxy target; the host explicitly selects gameId. */

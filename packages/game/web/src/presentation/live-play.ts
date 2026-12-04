@@ -19,6 +19,13 @@ type Printed = PresentationArtifact['cards'][number];
  * third party never learns a private card from an image request. */
 export type CardImages = (url: string, zone: ZoneName) => string | null;
 export const publicZoneImages: CardImages = (url, zone) => zone === 'battlefield' || zone === 'command' || zone === 'stack' ? url : null;
+const SCRYFALL_IMAGE = /^https:\/\/cards\.scryfall\.io\/((?:small|normal|large)\/(?:front|back)\/[0-9a-f]\/[0-9a-f]\/[0-9a-f-]{36}\.jpg(?:\?\d{1,12})?)$/;
+/** Every zone through the host's own-origin image route (deck-builder
+ * `/api/card-images`), so no third party learns which cards a seat sees,
+ * private hand included. Anything but an exact Scryfall card image stays text. */
+export function ownOriginImages(route: string): CardImages {
+  return (url) => { const path = SCRYFALL_IMAGE.exec(url)?.[1]; return path ? `${route}/${path}` : null; };
+}
 
 /** The permitted observation on the shared table, as this viewer sees it.
  * Core owns visibility, characteristics, combat and every legal choice; this
