@@ -1797,16 +1797,18 @@ impl Strategy<'_> {
     /// payment, which this policy always declines (no stack, so
     /// `optional_effect` is false), so a shockland counts as tapped; or an
     /// entry reveal with no other matching hand card. Conditional entry
-    /// (`EntersTappedIf`) is not predicted and counts as untapped.
+    /// counts as untapped for this estimate.
     fn land_enters_tapped(&self, v: &PermittedView, land: &VisibleObject) -> bool {
         use mtg_core::query::{in_view, matches_pred};
         let Ok(d) = definition(self.catalog, &land.oracle_id) else {
             return true;
         };
         d.static_abilities.iter().any(|a| match &a.effect {
-            kir::StaticEffect::EntersTapped | kir::StaticEffect::PayLifeOrEnterTapped { .. } => {
-                true
+            kir::StaticEffect::EntersTapped {
+                affects: kir::Scope::Source,
+                condition: None,
             }
+            | kir::StaticEffect::PayLifeOrEnterTapped { .. } => true,
             kir::StaticEffect::RevealOrEnterTapped { filter } => !v.objects.iter().any(|o| {
                 o.handle != land.handle
                     && in_viewers_hand(v, o)

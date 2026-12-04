@@ -648,10 +648,6 @@ export type SetExpr =
       slots: number[];
     }
   | {
-      role: EventObjectRole;
-      set: "event_members";
-    }
-  | {
       set: "captured";
     }
   | {
@@ -2361,10 +2357,15 @@ export type FaceLayout = "single" | "modal_double_faced" | "transforming" | "adv
  * via the `definition` "StaticEffect".
  */
 export type StaticEffect =
-  | "enters_tapped"
   | {
       choose_on_entry: {
         choice: EntryChoiceSpec;
+      };
+    }
+  | {
+      enters_tapped: {
+        affects: Scope;
+        condition?: Cond | null;
       };
     }
   | {
@@ -2375,11 +2376,6 @@ export type StaticEffect =
   | {
       reveal_or_enter_tapped: {
         filter: Pred;
-      };
-    }
-  | {
-      enters_tapped_if: {
-        condition: Cond;
       };
     }
   | {

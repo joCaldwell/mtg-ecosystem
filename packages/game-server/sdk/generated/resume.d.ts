@@ -1106,10 +1106,6 @@ export type SetExpr =
       slots: number[];
     }
   | {
-      role: EventObjectRole;
-      set: "event_members";
-    }
-  | {
       set: "captured";
     }
   | {
