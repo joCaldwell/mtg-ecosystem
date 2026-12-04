@@ -1636,7 +1636,7 @@ const ENCHANT_TERMS: [&str; 12] = [
 fn enchant_restriction(
     keyword: &ast::KeywordInstance,
 ) -> Result<(TargetDomain, PermanentFilter), Failure> {
-    let reject = |what: &str| unsupported("keyword", &format!("keyword:enchant:{what}"));
+    let reject = |what: &str| unsupported("keyword", format!("keyword:enchant:{what}"));
     let f = keyword.filter.as_deref().ok_or_else(|| reject("filter"))?;
     if parameters(keyword) != ["filter"] {
         return Err(reject("filter"));

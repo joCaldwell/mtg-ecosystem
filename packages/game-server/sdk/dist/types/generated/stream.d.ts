@@ -604,6 +604,10 @@ export type Atom =
       object: Ref;
     }
   | {
+      atom: "attached_to";
+      host: Ref;
+    }
+  | {
       alternatives: Pred[];
       atom: "any_of";
     };
