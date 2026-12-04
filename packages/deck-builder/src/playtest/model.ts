@@ -66,11 +66,19 @@ export interface TableObject {
    * the game takes only its own effects with it. */
   control: number[];
 }
-/** The most dummy opponents a table seats. */
+/** The most opponents a table seats. */
 export const MAX_OPPONENTS = 5;
-/** A dummy opponent: a target to attack, damage and hand permanents to. It
- * owns no cards, only the tokens created for it. Its seat is its index + 1;
- * seat 0 is you. */
+/** A player's opening hand, while it is chosen and once it is kept. */
+export interface Opening {
+  stage: "choosing" | "playing";
+  mulligans: number;
+  bottom: string[];
+}
+/** An opponent. Board-only, it is a target to attack, damage and hand
+ * permanents to, owning only the tokens created for it. Given a deck, it is
+ * a full player the one person at the table also plays: it owns that deck's
+ * cards, which share the table's zone lists and are told apart by owner. Its
+ * seat is its index + 1; seat 0 is you. */
 export interface Opponent {
   name: string;
   life: number;
@@ -81,6 +89,17 @@ export interface Opponent {
   commander_damage: Record<string, number>;
   /** The turn this player was marked out of the game, or null while playing. */
   defeated_turn: number | null;
+  /** The deck this seat plays, or null for a board-only seat. */
+  deck: { id: number; name: string } | null;
+  /** Null for a board-only seat. */
+  opening: Opening | null;
+  top_revealed: boolean;
+}
+/** A deck dealt to a seat: its cards with roles and quantities. */
+export interface SeatDeck {
+  id: number;
+  name: string;
+  cards: { card: TableCard; role: TableObject["role"]; quantity: number }[];
 }
 /** Counter kinds with canonical keys. Their labels are what a player types. */
 export const COUNTER_KINDS = {
@@ -164,13 +183,12 @@ export interface Frame {
   /** Running game totals, kept in each frame so undo and redo restore them
    * and trimming the log never changes them. */
   stats: GameStats;
+  /** Your turns; another seat's turns do not count. */
   turn: number;
-  opening: {
-    stage: "choosing" | "playing";
-    mode: Mode;
-    mulligans: number;
-    bottom: string[];
-  };
+  /** The seat whose turn it is: you, or an opponent playing a deck. */
+  active: number;
+  /** Your opening hand; the mode is the table's. */
+  opening: Opening & { mode: Mode };
 }
 export interface PlaytestUi {
   selected: string[];
@@ -185,10 +203,14 @@ export interface PlaytestUi {
 }
 /** Zones whose cards every player sees. Library and hand are hidden. */
 const PUBLIC_ZONES: ReadonlySet<Zone> = new Set(["battlefield", "command", "companion", "graveyard", "exile", "stack"]);
+/** Zones whose order is the whole table's. Each player has their own library,
+ * hand and graveyard (CR 400.1); exile and the command zone are shared but
+ * shown as each owner's pile, so their order is per owner too. */
+const SHARED_ZONES: ReadonlySet<Zone> = new Set(["battlefield", "stack"]);
 export const LOG_KINDS = [
   "draw", "mill", "reveal", "look", "land", "cast", "resolve", "move", "token", "shuffle", "face-down", "face-up",
   "counter", "proliferate", "player-counter", "life", "designation", "day-night", "top-revealed", "mulligan", "keep",
-  "opponents", "attack", "combat-damage", "commander-damage", "control", "defeat",
+  "opponents", "attack", "combat-damage", "commander-damage", "control", "defeat", "deck",
 ] as const;
 export type PlaytestLogKind = (typeof LOG_KINDS)[number];
 /** One thing that happened, as data; the client words it. Cards are oracle
@@ -255,12 +277,16 @@ export interface PlaytestView {
     can_mulligan: boolean;
     can_undo: boolean;
     can_redo: boolean;
+    /** Each opponent's opening, as the fields above are yours; null for a
+     * board-only seat. */
+    seats: (OpeningState | null)[];
     /** What Combat damage would do now, worked out by dealing it to a copy
      * of the table: each opponent's life and commander damage after it, or
      * the reason it would be refused. Null while nothing attacks. */
     combat?: CombatOutcome | null;
   };
 }
+export interface OpeningState { bottom_required: number; can_keep: boolean; can_mulligan: boolean }
 export type CombatOutcome =
   | { life: number; commander_damage: Record<string, number>; opponents: { life: number; commander_damage: Record<string, number> }[] }
   | { refused: string };
@@ -309,6 +335,7 @@ const arrangeAction = z
     hand: lookIds,
     graveyard: lookIds,
     exile: lookIds,
+    seat: seat.optional(),
   })
   .refine((a) => {
     const all = [...a.top, ...a.bottom, ...a.hand, ...a.graveyard, ...a.exile];
@@ -369,22 +396,23 @@ export const actionSchema = z.discriminatedUnion("type", [
     count: z.number().int().min(1).max(1000),
     /** Draw from the bottom of the library instead of the top. */
     bottom: z.boolean().optional(),
+    seat: seat.optional(),
   }),
   // CR 701.17a: mill N puts the top N cards into the graveyard.
-  z.object({ type: z.literal("mill"), count: z.number().int().min(1).max(1000) }),
+  z.object({ type: z.literal("mill"), count: z.number().int().min(1).max(1000), seat: seat.optional() }),
   // CR 701.20a: reveal shows the top card without moving it.
-  z.object({ type: z.literal("reveal") }),
-  z.object({ type: z.literal("top-revealed"), value: z.boolean() }),
+  z.object({ type: z.literal("reveal"), seat: seat.optional() }),
+  z.object({ type: z.literal("top-revealed"), value: z.boolean(), seat: seat.optional() }),
   arrangeAction,
   faceDownAction,
   z.object({ type: z.literal("day-night"), value: z.enum(DAY_NIGHT) }),
-  z.object({ type: z.literal("shuffle") }),
+  z.object({ type: z.literal("shuffle"), seat: seat.optional() }),
   z.object({ type: z.literal("next-turn") }),
-  z.object({ type: z.literal("untap-all") }),
+  z.object({ type: z.literal("untap-all"), seat: seat.optional() }),
   z.object({ type: z.literal("undo") }),
   z.object({ type: z.literal("redo") }),
-  z.object({ type: z.literal("mulligan") }),
-  z.object({ type: z.literal("keep") }),
+  z.object({ type: z.literal("mulligan"), seat: seat.optional() }),
+  z.object({ type: z.literal("keep"), seat: seat.optional() }),
   z.object({
     type: z.literal("mode"),
     mode: z.enum(["commander", "practice"]),
@@ -395,15 +423,21 @@ export const actionSchema = z.discriminatedUnion("type", [
       .array(z.string())
       .max(7)
       .refine((a) => new Set(a).size === a.length),
+    seat: seat.optional(),
   }),
+  /** An opponent plays one of your decks, or, with null, goes back to the
+   * board alone. */
+  z.object({ type: z.literal("seat-deck"), seat: opponentSeat, deck_id: z.number().int().min(1).nullable() }),
   moveAction,
   tapAction,
   counterAction,
-  // CR 701.34a: choose permanents and/or players; the solo player is one choice.
+  // CR 701.34a: choose permanents and/or players: you (`player`) and any
+  // opponents by seat.
   z.object({
     type: z.literal("proliferate"),
     ids: z.array(z.string()).max(1000).refine((a) => new Set(a).size === a.length, "Choose each permanent once"),
     player: z.boolean(),
+    seats: z.array(z.number().int().min(1).max(MAX_OPPONENTS)).max(MAX_OPPONENTS).refine((a) => new Set(a).size === a.length, "Choose each player once").optional(),
   }),
   z.object({ type: z.literal("player-counter"), name: z.enum(PLAYER_COUNTERS), delta: integer, seat: seat.optional() }),
   z.object({ type: z.literal("designation"), name: z.enum(["monarch", "initiative"]), value: z.boolean(), seat: seat.optional() }),
@@ -478,38 +512,100 @@ export function makeObject(
     control: [],
   };
 }
-/** A new dummy opponent: 40 life in Commander (CR 903.7). Each gets its own
- * counter and damage maps. */
+/** A new board-only opponent: 40 life in Commander (CR 903.7). Each gets its
+ * own counter and damage maps. */
 export function makeOpponent(seat: number): Opponent {
-  return { name: `Opponent ${seat}`, life: 40, counters: {}, monarch: false, initiative: false, commander_damage: {}, defeated_turn: null };
+  return { name: `Opponent ${seat}`, life: 40, counters: {}, monarch: false, initiative: false, commander_damage: {}, defeated_turn: null,
+    deck: null, opening: null, top_revealed: false };
 }
-export function bottomRequired(frame: Frame): number {
+function openingState(f: Frame, opening: Opening): OpeningState {
   // CR 103.5, 103.5c (2026-09-25): seven cards each time, first multiplayer mulligan free.
   // https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
-  return frame.opening.mode === "practice"
-    ? 0
-    : Math.max(0, frame.opening.mulligans - 1);
+  const required = f.opening.mode === "practice" ? 0 : Math.max(0, opening.mulligans - 1);
+  return {
+    bottom_required: required,
+    can_keep: opening.stage === "choosing" && opening.bottom.length === required,
+    can_mulligan: opening.stage === "choosing" && (f.opening.mode === "practice" || opening.mulligans < 8),
+  };
 }
 export function view(session: PlaytestSession): PlaytestView {
-  const f = session.frame,
-    required = bottomRequired(f);
+  const f = session.frame, mine = openingState(f, f.opening);
   return {
     session,
     computed: {
       counts: Object.fromEntries(
         ZONES.map((z) => [z, f.zones[z].length]),
       ) as Record<Zone, number>,
-      bottom_required: required,
-      can_keep:
-        f.opening.stage === "choosing" && f.opening.bottom.length === required,
-      can_mulligan:
-        f.opening.stage === "choosing" &&
-        (f.opening.mode === "practice" || f.opening.mulligans < 8),
+      ...mine,
       can_undo: session.past.length > 0,
       can_redo: session.future.length > 0,
+      seats: f.opponents.map((o) => (o.opening ? openingState(f, o.opening) : null)),
       combat: combatOutcome(session),
     },
   };
+}
+/** The cards a seat owns in one zone, in zone order. The table keeps one list
+ * per zone; each player's library, hand, graveyard, exile and command zone are
+ * the cards in it they own (CR 400.3). */
+export function owned(f: Frame, zone: Zone, seat: number): string[] {
+  return f.zones[zone].filter((id) => f.objects[id]!.owner === seat);
+}
+/** Whether a seat takes turns: you, and each opponent in the game playing a deck. */
+function takesTurns(f: Frame, seat: number): boolean {
+  const o = f.opponents[seat - 1];
+  return seat === 0 || (!!o?.deck && o.defeated_turn === null);
+}
+/** A seat's opening hand: yours, or a live opponent's playing a deck. */
+function openingOf(f: Frame, seat: number): Opening | null {
+  if (!seat) return f.opening;
+  const o = f.opponents[seat - 1];
+  return o && o.defeated_turn === null ? o.opening : null;
+}
+/** A player with a library: you, or a live opponent playing a deck. */
+function playing(f: Frame, seat: number): { holder: { top_revealed: boolean }; opening: Opening } {
+  if (!seat) return { holder: f.player, opening: f.opening };
+  const o = liveOpponent(f, seat);
+  if (!o.opening) throw new ServiceError(`${o.name} plays no deck`);
+  return { holder: o, opening: o.opening };
+}
+function topRevealed(f: Frame, seat: number): boolean {
+  return seat ? !!f.opponents[seat - 1]?.top_revealed : f.player.top_revealed;
+}
+/** Shuffles one seat's library in place among the others'. */
+function shuffleLibrary(f: Frame, seat: number) {
+  const order = shuffle(owned(f, "library", seat));
+  let next = 0;
+  f.zones.library = f.zones.library.map((id) => (f.objects[id]!.owner === seat ? order[next++]! : id));
+}
+/** A deck's cards for a seat, which owns and controls them: commanders in the
+ * command zone, the rest shuffled into the library, seven drawn as the
+ * opening hand (CR 103.2, 103.5). */
+export function dealDeck(f: Frame, cards: SeatDeck["cards"], seat: number) {
+  const library: string[] = [];
+  for (const { card, role, quantity } of cards)
+    for (let i = 0; i < quantity; i++) {
+      const obj = { ...makeObject(card, role), owner: seat, controller: seat };
+      f.objects[obj.id] = obj;
+      if (role === "card") library.push(obj.id);
+      else f.zones[role === "commander" ? "command" : "companion"].push(obj.id);
+    }
+  if (library.length < 7)
+    throw new ServiceError("Add at least seven non-commander cards before testing opening hands");
+  const shuffled = shuffle(library);
+  f.zones.hand.push(...shuffled.splice(0, 7));
+  f.zones.library.push(...shuffled);
+}
+/** Turns pass in seat order among the seats that take them. */
+function nextSeat(f: Frame): number {
+  let next = f.active;
+  do next = (next + 1) % (f.opponents.length + 1);
+  while (!takesTurns(f, next));
+  return next;
+}
+/** Whether a permanent untaps in this seat's untap step: its controller's
+ * (CR 502.3). Board-only seats take no turns, so theirs untap in yours. */
+function untapsFor(f: Frame, controller: number, seat: number): boolean {
+  return controller === seat || (seat === 0 && !takesTurns(f, controller));
 }
 /** Refuses a save that would take the session's version past what a stored
  * session reads back (a safe integer). */
@@ -583,13 +679,17 @@ function move(
   }
   for (const z of ZONES)
     frame.zones[z] = frame.zones[z].filter((id) => !ids.includes(id));
-  frame.zones[zone].splice(
-    index === undefined
-      ? frame.zones[zone].length
-      : Math.min(index, frame.zones[zone].length),
-    0,
-    ...ids,
-  );
+  const list = frame.zones[zone];
+  if (index === undefined || SHARED_ZONES.has(zone)) list.splice(index === undefined ? list.length : Math.min(index, list.length), 0, ...ids);
+  // Each card goes to its owner's zone (CR 400.3), where the index counts
+  // that owner's cards: before the owner's card at that position, or after
+  // the owner's last.
+  else for (const owner of new Set(ids.map((id) => frame.objects[id]!.owner))) {
+    let seen = 0, at = list.length;
+    for (const [i, id] of list.entries())
+      if (frame.objects[id]!.owner === owner && seen++ === index) { at = i; break; }
+    list.splice(at, 0, ...ids.filter((id) => frame.objects[id]!.owner === owner));
+  }
   // A token anywhere but the battlefield ceases to exist (CR 111.7, 704.5d).
   if (zone !== "battlefield") vanish(frame, ids.filter((id) => frame.objects[id].token));
 }
@@ -600,6 +700,12 @@ function vanish(frame: Frame, ids: readonly string[]) {
   for (const id of ids) delete frame.objects[id];
   for (const other of Object.values(frame.objects))
     if (other.attached_to && ids.includes(other.attached_to)) other.attached_to = null;
+  // Nothing else names a gone object: a commander's damage tally and a
+  // chosen bottom card go with it.
+  for (const p of [frame.player, ...frame.opponents])
+    for (const id of ids) delete p.commander_damage[id];
+  for (const o of [frame.opening, ...frame.opponents.map((p) => p.opening)])
+    if (o) o.bottom = o.bottom.filter((id) => !ids.includes(id));
 }
 /** An opponent still in the game, by seat. */
 function liveOpponent(frame: Frame, seat: number): Opponent {
@@ -612,7 +718,7 @@ function liveOpponent(frame: Frame, seat: number): Opponent {
 function livePlayer(frame: Frame, seat: number): PlayerState | Opponent {
   return seat === 0 ? frame.player : liveOpponent(frame, seat);
 }
-/** A seat marked out of the game: the objects it owns (only tokens) go,
+/** A seat marked out of the game: the objects it owns go,
  * control it took ends, so your permanents come back to you, and attack
  * marks by or on it clear. */
 function leave(frame: Frame, seat: number) {
@@ -647,10 +753,13 @@ function addCounter(counters: Record<string, number>, key: string, delta: number
   if (n) counters[key] = n;
   else delete counters[key];
 }
+/** Applies one action. The service loads what an action names from the
+ * database: a token's card, a seat's deck. */
 export function applyAction(
   session: PlaytestSession,
   action: PlaytestAction,
   tokenCard?: TableCard,
+  deck?: SeatDeck,
 ): void {
   if (action.type === "undo" || action.type === "redo") {
     const from = action.type === "undo" ? session.past : session.future;
@@ -665,7 +774,7 @@ export function applyAction(
   const entries: LogDraft[] = [];
   if (action.type === "batch")
     for (const one of action.actions) perform(session, one, undefined, entries);
-  else perform(session, action, tokenCard, entries);
+  else perform(session, action, tokenCard, entries, deck);
   if (action.type !== "reveal") session.frame.revealed = null;
   const stats = session.frame.stats;
   for (const entry of entries) {
@@ -712,8 +821,10 @@ function faceOf(session: PlaytestSession, obj: TableObject): CardFace {
  * public zone and face up, or it is the library's revealed top card. */
 function known(f: Frame, id: string): boolean {
   const zone = zoneOf(f, id);
-  if (zone === "library")
-    return id === f.revealed || (f.player.top_revealed && f.zones.library[0] === id);
+  if (zone === "library") {
+    const owner = object(f, id).owner;
+    return id === f.revealed || (topRevealed(f, owner) && owned(f, "library", owner)[0] === id);
+  }
   return PUBLIC_ZONES.has(zone) && !object(f, id).face_down;
 }
 /** A moving card stays private when nobody else knew it before and nobody
@@ -742,12 +853,18 @@ function moveEntries(
   // library left once they are lifted out of it.
   // Each card's own position: they go in as one run, so the nth card of the
   // run lands n - 1 places below the first.
-  const remaining = f.zones.library.filter((id) => !ids.includes(id)).length;
-  const positionOf = (i: number) => zone !== "library" ? undefined
-    : index === undefined ? "bottom" as const : Math.min(index, remaining) + 1 + i;
+  // Each owner's cards go into that owner's library as their own run.
+  const run = new Map<number, number>();
+  const positionOf = (owner: number) => {
+    const i = run.get(owner) ?? 0;
+    run.set(owner, i + 1);
+    if (zone !== "library") return undefined;
+    if (index === undefined) return "bottom" as const;
+    return Math.min(index, owned(f, "library", owner).filter((id) => !ids.includes(id)).length) + 1 + i;
+  };
   const kind: PlaytestLogKind = intent === "place" ? "move" : intent;
-  for (const [i, id] of ids.entries()) {
-    const obj = object(f, id), from = zoneOf(f, id), face = faceOf(session, obj);
+  for (const id of ids) {
+    const obj = object(f, id), from = zoneOf(f, id), face = faceOf(session, obj), position = positionOf(obj.owner);
     if (intent === "land" && (from !== "hand" || zone !== "battlefield" || !isLand(face)))
       throw new ServiceError("Only a land card from the hand is played onto the battlefield");
     if (intent === "cast" && (zone !== "stack" && zone !== "battlefield" || from === zone))
@@ -768,16 +885,19 @@ function moveEntries(
         : "A permanent spell resolves onto the battlefield");
     if (from === zone && zone !== "library") continue;
     const hidden = privateMove(f, id, zone, faceDown);
-    const last = out.at(-1), position = positionOf(i);
-    // Consecutive cards with the same route and visibility share an entry,
-    // unless each takes its own numbered library position.
-    if (last && last.from === from && !!last.private === hidden && typeof position !== "number") {
+    // The move is its controller's, who knows a private card: off the
+    // battlefield, its owner.
+    const by = obj.controller, last = out.at(-1);
+    // Consecutive cards with the same route, player and visibility share an
+    // entry, unless each takes its own numbered library position.
+    if (last && last.from === from && (last.seat ?? 0) === by && !!last.private === hidden && typeof position !== "number") {
       last.cards!.push(obj.oracle_id);
       last.count = last.cards!.length;
       continue;
     }
     out.push({
       kind, cards: [obj.oracle_id], count: 1, from, to: zone,
+      ...(by ? { seat: by } : {}),
       ...(position !== undefined ? { position } : {}),
       ...(hidden ? { private: true } : {}),
     });
@@ -806,7 +926,9 @@ function faceDownLabels(f: Frame, ids: readonly string[]): string[] | undefined 
   return labels.every((n) => n >= 0) ? labels.map((n) => `Face-down ${n + 1}`) : undefined;
 }
 type SingleAction = Exclude<PlaytestAction, { type: "batch" | "undo" | "redo" }>;
-function perform(session: PlaytestSession, action: SingleAction, tokenCard: TableCard | undefined, log: LogDraft[]): void {
+/** Actions on one player's library, hand or opening, for `seat` or you. */
+const SEATED: ReadonlySet<string> = new Set(["draw", "mill", "reveal", "top-revealed", "arrange-top", "shuffle", "untap-all", "mulligan", "keep", "bottom"]);
+function perform(session: PlaytestSession, action: SingleAction, tokenCard: TableCard | undefined, log: LogDraft[], deck?: SeatDeck): void {
   const f = session.frame;
   const named = (ids: readonly string[]) => ids.map((id) => object(f, id).oracle_id);
   const unknown = (id: string) => !known(f, id);
@@ -816,10 +938,17 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
     action.zone === "hand" &&
     action.row === undefined &&
     action.ids.every((id) => f.zones.hand.includes(id));
+  // The seat a library or opening action is for, and its entries' player.
+  const seat = "seat" in action && SEATED.has(action.type) ? action.seat ?? 0 : 0;
+  const mine = seat ? { seat } : {};
+  // Every player keeps an opening hand before the table is played.
+  const choosing = [0, ...f.opponents.map((_, i) => i + 1)].find((s) => openingOf(f, s)?.stage === "choosing");
+  const own = openingOf(f, seat);
   if (
-    f.opening.stage === "choosing" &&
+    choosing !== undefined &&
     !openingActions.includes(action.type) &&
     action.type !== "opponents" &&
+    action.type !== "seat-deck" &&
     !reorderingHand &&
     !(
       action.type === "edit" &&
@@ -829,54 +958,60 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
       action.cast_count === undefined
     )
   )
-    throw new ServiceError("Keep an opening hand before playing the table");
-  if (f.opening.stage === "playing" && openingActions.includes(action.type))
-    throw new ServiceError("Start a new opening test to change mulligan mode");
+    throw new ServiceError(choosing ? `Keep ${f.opponents[choosing - 1]!.name}'s opening hand before playing the table` : "Keep an opening hand before playing the table");
+  if (own?.stage === "playing" && openingActions.includes(action.type))
+    throw new ServiceError(seat ? `${f.opponents[seat - 1]!.name} has kept an opening hand` : "Start a new opening test to change mulligan mode");
+  // The player's library: refused for a seat without one.
+  const library = () => (playing(f, seat), owned(f, "library", seat));
   switch (action.type) {
     case "draw": {
-      const lib = f.zones.library;
+      const lib = library();
       const ids = action.bottom ? lib.slice(Math.max(0, lib.length - action.count)).reverse() : lib.slice(0, action.count);
       // Each card is public when it was known at the moment it was drawn:
       // the revealed card, or the top while the top is played revealed. Drawn
       // from the bottom, a card is the top only once it is the last left.
       const left = [...lib], seen = new Set<string>();
       for (const id of ids) {
-        if (id === f.revealed || (f.player.top_revealed && left[0] === id)) seen.add(id);
+        if (id === f.revealed || (topRevealed(f, seat) && left[0] === id)) seen.add(id);
         left.splice(left.indexOf(id), 1);
       }
       log.push(...byVisibility(f, ids, (id) => !seen.has(id),
-        { kind: "draw", from: "library", to: "hand", position: action.bottom ? "bottom" : 1 }));
+        { kind: "draw", from: "library", to: "hand", position: action.bottom ? "bottom" : 1, ...mine }));
       move(f, ids, "hand");
       break;
     }
     case "mill": {
-      const ids = f.zones.library.slice(0, action.count);
-      if (ids.length) log.push({ kind: "mill", cards: named(ids), count: ids.length, from: "library", to: "graveyard" });
+      const ids = library().slice(0, action.count);
+      if (ids.length) log.push({ kind: "mill", cards: named(ids), count: ids.length, from: "library", to: "graveyard", ...mine });
       move(f, ids, "graveyard");
       break;
     }
     case "reveal": {
-      const top = f.zones.library[0];
+      const top = library()[0];
       if (!top) throw new ServiceError("The library is empty");
-      log.push({ kind: "reveal", cards: named([top]), count: 1, from: "library" });
+      log.push({ kind: "reveal", cards: named([top]), count: 1, from: "library", ...mine });
       f.revealed = top;
       break;
     }
     case "top-revealed":
-      f.player.top_revealed = action.value;
-      log.push({ kind: "top-revealed", on: action.value });
+      playing(f, seat).holder.top_revealed = action.value;
+      log.push({ kind: "top-revealed", on: action.value, ...mine });
       break;
     case "arrange-top": {
       // The exact top cards in the order the look showed them.
-      const n = action.looked.length;
-      if (f.zones.library.length < n || action.looked.some((id, i) => f.zones.library[i] !== id))
+      const n = action.looked.length, lib = library();
+      if (lib.length < n || action.looked.some((id, i) => lib[i] !== id))
         throw new ServiceError("The top of the library changed; look again");
-      log.push({ kind: "look", count: n, from: "library" });
-      const rest = f.zones.library.slice(n);
-      log.push(...byVisibility(f, action.bottom, unknown, { kind: "move", from: "library", to: "library", position: "bottom" }));
+      log.push({ kind: "look", count: n, from: "library", ...mine });
+      log.push(...byVisibility(f, action.bottom, unknown, { kind: "move", from: "library", to: "library", position: "bottom", ...mine }));
       for (const zone of ["hand", "graveyard", "exile"] as const)
-        log.push(...byVisibility(f, action[zone], (id) => zone === "hand" && unknown(id), { kind: "move", from: "library", to: zone }));
-      f.zones.library = [...action.top, ...rest, ...action.bottom];
+        log.push(...byVisibility(f, action[zone], (id) => zone === "hand" && unknown(id), { kind: "move", from: "library", to: zone, ...mine }));
+      // The kept cards go back on top of this player's library, the bottom
+      // ones under everything.
+      const looked = new Set(action.looked), rest = f.zones.library.filter((id) => !looked.has(id));
+      const top = rest.findIndex((id) => f.objects[id]!.owner === seat);
+      rest.splice(top < 0 ? rest.length : top, 0, ...action.top);
+      f.zones.library = [...rest, ...action.bottom];
       for (const zone of ["hand", "graveyard", "exile"] as const) f.zones[zone].push(...action[zone]);
       break;
     }
@@ -907,16 +1042,27 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
       f.day_night = action.value;
       break;
     case "shuffle":
-      f.zones.library = shuffle(f.zones.library);
-      log.push({ kind: "shuffle" });
+      library();
+      shuffleLibrary(f, seat);
+      log.push({ kind: "shuffle", ...mine });
       break;
-    case "next-turn":
-      f.turn++;
-      // Combat ends with the turn (CR 511.3).
-      for (const id of f.zones.battlefield) Object.assign(f.objects[id], { tapped: false, attacking: null });
+    case "next-turn": {
+      // The turn passes to the next seat that takes turns; the count is yours.
+      const next = nextSeat(f);
+      if (next === 0) f.turn++;
+      f.active = next;
+      // Combat ends with the turn (CR 511.3); the new active player's
+      // permanents untap (CR 502.3).
+      for (const id of f.zones.battlefield) {
+        const obj = f.objects[id]!;
+        obj.attacking = null;
+        if (untapsFor(f, obj.controller, next)) obj.tapped = false;
+      }
       break;
+    }
     case "untap-all":
-      for (const id of f.zones.battlefield) f.objects[id].tapped = false;
+      playing(f, seat);
+      for (const id of f.zones.battlefield) if (untapsFor(f, f.objects[id]!.controller, seat)) f.objects[id]!.tapped = false;
       break;
     case "life": {
       const seat = action.seat ?? 0;
@@ -974,10 +1120,20 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
             player = true;
           }
       // The entry names what actually got counters: permanents, the player, or nothing.
+      // A chosen opponent's counters, each kind it has, as its own entries.
+      const theirs: LogDraft[] = [];
+      for (const s of action.seats ?? []) {
+        const counters = livePlayer(f, s).counters;
+        for (const name of PLAYER_COUNTERS)
+          if (counterValue(counters, name) > 0) {
+            addCounter(counters, name, 1);
+            theirs.push({ kind: "player-counter", name, delta: 1, target: s });
+          }
+      }
       const entries = byVisibility(f, hit, unknown, { kind: "proliferate" });
-      if (!entries.length) entries.push({ kind: "proliferate", count: 0 });
-      entries[0]!.on = player;
-      log.push(...entries);
+      if (!entries.length && (player || !theirs.length)) entries.push({ kind: "proliferate", count: 0 });
+      if (entries.length) entries[0]!.on = player;
+      log.push(...entries, ...theirs);
       break;
     }
     case "player-counter": {
@@ -1008,9 +1164,9 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
           throw new ServiceError(`${f.opponents[seat - 1]!.name} controls a permanent you own; take it back first`);
       for (let seat = had; seat > action.count; seat--) if (f.opponents[seat - 1]!.defeated_turn === null) leave(f, seat);
       f.opponents.length = Math.min(had, action.count);
+      // A removed seat's turn passes back to you.
+      if (f.active > action.count) f.active = 0;
       for (let seat = had + 1; seat <= action.count; seat++) f.opponents.push(makeOpponent(seat));
-      for (const o of [f.player, ...f.opponents])
-        for (const id of Object.keys(o.commander_damage)) if (!f.objects[id]) delete o.commander_damage[id];
       log.push({ kind: "opponents", value: action.count });
       break;
     }
@@ -1185,43 +1341,73 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
       break;
     }
     case "bottom": {
+      const { opening } = playing(f, seat), hand = owned(f, "hand", seat);
       if (
-        action.ids.length > bottomRequired(f) ||
-        action.ids.some((id) => !f.zones.hand.includes(id))
+        action.ids.length > openingState(f, opening).bottom_required ||
+        action.ids.some((id) => !hand.includes(id))
       )
         throw new ServiceError(
           "Choose the required bottom cards from this hand",
         );
-      f.opening.bottom = action.ids;
+      opening.bottom = action.ids;
       break;
     }
     case "keep": {
-      if (!view(session).computed.can_keep)
+      const { opening } = playing(f, seat);
+      if (!openingState(f, opening).can_keep)
         throw new ServiceError(
           "Choose all required bottom cards before keeping",
         );
-      log.push({ kind: "keep", value: f.zones.hand.length - f.opening.bottom.length,
-        ...(f.opening.bottom.length ? { cards: named(f.opening.bottom), count: f.opening.bottom.length, private: true } : {}) });
-      move(f, f.opening.bottom, "library");
-      f.opening.bottom = [];
-      f.opening.stage = "playing";
-      f.turn = 1;
+      log.push({ kind: "keep", value: owned(f, "hand", seat).length - opening.bottom.length, ...mine,
+        ...(opening.bottom.length ? { cards: named(opening.bottom), count: opening.bottom.length, private: true } : {}) });
+      move(f, opening.bottom, "library");
+      opening.bottom = [];
+      opening.stage = "playing";
+      if (!seat) f.turn = 1;
       break;
     }
     case "mode":
     case "mulligan": {
-      if (action.type === "mulligan" && !view(session).computed.can_mulligan)
+      const { opening } = playing(f, seat);
+      if (action.type === "mulligan" && !openingState(f, opening).can_mulligan)
         throw new ServiceError("The mulligan limit is reached; keep this hand");
-      move(f, [...f.zones.hand], "library");
-      f.zones.library = shuffle(f.zones.library);
-      f.opening.mode = action.type === "mode" ? action.mode : f.opening.mode;
-      f.opening.mulligans =
-        action.type === "mode" ? 0 : f.opening.mulligans + 1;
-      f.opening.bottom = [];
-      move(f, f.zones.library.slice(0, 7), "hand");
+      /** A fresh seven for a seat still choosing. */
+      const redeal = (s: number, o: Opening, mulligans: number) => {
+        move(f, owned(f, "hand", s), "library");
+        shuffleLibrary(f, s);
+        o.mulligans = mulligans;
+        o.bottom = [];
+        move(f, owned(f, "library", s).slice(0, 7), "hand");
+      };
+      if (action.type === "mode") {
+        // The mode is the table's: every seat still choosing starts over
+        // under it, so no hand is left with a count the new mode refuses.
+        f.opening.mode = action.mode;
+        for (let s = 0; s <= f.opponents.length; s++) {
+          const o = openingOf(f, s);
+          if (o?.stage === "choosing") redeal(s, o, 0);
+        }
+      } else redeal(seat, opening, opening.mulligans + 1);
       // The entry keeps the mulligan number and the hand it goes to once its
       // bottom cards are chosen.
-      if (action.type === "mulligan") log.push({ kind: "mulligan", value: f.opening.mulligans, count: f.zones.hand.length - bottomRequired(f) });
+      if (action.type === "mulligan")
+        log.push({ kind: "mulligan", value: opening.mulligans, count: owned(f, "hand", seat).length - openingState(f, opening).bottom_required, ...mine });
+      break;
+    }
+    case "seat-deck": {
+      const o = liveOpponent(f, action.seat);
+      if (action.deck_id !== null && deck?.id !== action.deck_id) throw new ServiceError("Choose one of your decks");
+      // The cards the seat owns leave with its deck (CR 400.3); tokens
+      // created for it stay.
+      vanish(f, Object.values(f.objects).filter((obj) => obj.owner === action.seat && !obj.token).map((obj) => obj.id));
+      Object.assign(o, { deck: null, opening: null, top_revealed: false });
+      if (deck) {
+        for (const { card } of deck.cards) session.cards[card.oracle_id] = card;
+        dealDeck(f, deck.cards, action.seat);
+        // A player starts at 40 life in Commander (CR 903.7).
+        Object.assign(o, { deck: { id: deck.id, name: deck.name }, life: 40, opening: { stage: "choosing", mulligans: 0, bottom: [] } });
+      }
+      log.push({ kind: "deck", target: action.seat, on: !!deck, ...(deck ? { name: deck.name.slice(0, 60) } : {}) });
       break;
     }
   }
@@ -1282,6 +1468,11 @@ const objectSchema = z.object({
   const control = obj.control.length === 0 && obj.controller !== obj.owner ? [obj.controller] : obj.control;
   return row === obj.row && control === obj.control ? obj : { ...obj, row, control };
 });
+const openingObject = z.object({
+  stage: z.enum(["choosing", "playing"]),
+  mulligans: z.number().int().min(0),
+  bottom: z.array(z.string()).max(7),
+});
 const frameObject = z.object({
   // Frames saved before the log are step 0: the log starts after them.
   step: z.number().int().min(0).default(0),
@@ -1316,6 +1507,10 @@ const frameObject = z.object({
     initiative: z.boolean().default(false),
     commander_damage: z.record(z.string(), z.number().int().min(0).max(COUNTER_LIMIT)).default(() => ({})),
     defeated_turn: z.number().int().min(0).nullable().default(null),
+    // Seats saved before decks are board-only.
+    deck: z.object({ id: z.number().int().min(1), name: z.string().max(200) }).nullable().default(null),
+    opening: openingObject.nullable().default(null),
+    top_revealed: z.boolean().default(false),
   })).max(MAX_OPPONENTS).default(() => []),
   day_night: z.enum(DAY_NIGHT).default("neither"),
   revealed: z.string().nullable().default(null),
@@ -1327,12 +1522,8 @@ const frameObject = z.object({
     since_turn: z.number().int().min(0).nullable(),
   }),
   turn: z.number().int().min(0),
-  opening: z.object({
-    stage: z.enum(["choosing", "playing"]),
-    mode: z.enum(["commander", "practice"]),
-    mulligans: z.number().int().min(0),
-    bottom: z.array(z.string()).max(7),
-  }),
+  active: z.number().int().min(0).max(MAX_OPPONENTS).default(0),
+  opening: openingObject.extend({ mode: z.enum(["commander", "practice"]) }),
 });
 // A frame saved before the game totals starts them at zero, counting from
 // its turn; one saved during the opening hand has missed nothing.

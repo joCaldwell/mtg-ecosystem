@@ -24,10 +24,13 @@ export function PlayerPanel({ player, seat, tone }: { player: PlayPlayer; seat?:
   const incoming = player.incoming;
   const outcome = incoming && 'life' in incoming ? incoming : null, refused = incoming && 'refused' in incoming ? incoming.refused : null;
   const who = seat ? `${player.name} ` : '';
-  return <section className={styles.panel} aria-label={`${player.name}: player`} data-play-keep="" data-seat={seat ? '' : undefined}
-    style={seat ? { '--game-seat': `var(--game-seat-${tone ?? 1})` } as CSSProperties : undefined}>
+  // A shown seat, or the player the viewer plays as, takes its colour.
+  const shade = seat ? tone ?? 1 : player.tone;
+  return <section className={styles.panel} aria-label={`${player.name}: player`} data-play-keep="" data-seat={shade !== undefined ? '' : undefined}
+    aria-current={player.active || undefined}
+    style={shade !== undefined ? { '--game-seat': `var(--game-seat-${shade})` } as CSSProperties : undefined}>
     <div className={styles.vitals}>
-      <span className={styles.name}>{player.name}</span>
+      <span className={styles.name} data-active={player.active || undefined}>{player.name}</span>
       <div className={styles.lifeRow}>
         <button type="button" className={styles.lifeStep} aria-label={seat ? `${who}loses one life` : 'Lose one life'} disabled={!setLife}
           onClick={() => setLife?.(player.life - 1, seat)}><PlayIcon name="minus" /></button>

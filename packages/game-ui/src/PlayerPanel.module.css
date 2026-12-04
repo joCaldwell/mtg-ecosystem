@@ -106,3 +106,14 @@
 .zone[data-empty] { padding-block: .625rem; }
 .zoneCards { display: flex; gap: .375rem; }
 .zoneLabel { color: var(--game-muted); font: 600 .6875rem/1.2 var(--game-sans); }
+/* The player taking the turn: a dot before the name. */
+.name[data-active]::before {
+  content: '';
+  display: inline-block;
+  inline-size: .375rem;
+  block-size: .375rem;
+  margin-inline-end: .3125rem;
+  border-radius: 50%;
+  background: var(--game-seat, var(--game-seat-0));
+  vertical-align: .0625rem;
+}
