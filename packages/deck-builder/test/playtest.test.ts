@@ -1136,3 +1136,133 @@ test("the combat preview is combat damage dealt to a copy: the same totals, or t
   assert.deepEqual([after[0].life, after[1].life], [36, 40]);
   assert.equal(combat(), null);
 });
+
+/** The ids a seat owns in one zone, in zone order. */
+function seatZone(view: PlaytestView, zone: keyof PlaytestView["session"]["frame"]["zones"], seat: number) {
+  const f = view.session.frame;
+  return f.zones[zone].filter((id) => f.objects[id].owner === seat);
+}
+function otherDeck(db: ReturnType<typeof testDb>) {
+  const deck = newDeck(db);
+  add(db, deck, "id-kenrith", { role: "commander" });
+  add(db, deck, "id-forest", { quantity: 15 });
+  add(db, deck, "id-rats", { quantity: 1 });
+  return deck;
+}
+
+test("an opponent plays one of your decks: its own library, hand, command zone and opening hand, at 40 life", () => {
+  const t = table([], 2), other = otherDeck(t.db);
+  const yourHand = seatZone(t.view, "hand", 0), yourLibrary = seatZone(t.view, "library", 0);
+  t.act({ type: "life", value: 31, seat: 1 });
+  t.act({ type: "seat-deck", seat: 1, deck_id: other });
+  let f = t.view.session.frame;
+  assert.deepEqual(f.opponents[0]!.deck, { id: other, name: f.opponents[0]!.deck!.name });
+  assert.equal(f.opponents[0]!.life, 40);
+  assert.deepEqual(f.opponents[0]!.opening, { stage: "choosing", mulligans: 0, bottom: [] });
+  assert.equal(seatZone(t.view, "hand", 1).length, 7);
+  assert.equal(seatZone(t.view, "library", 1).length, 9);
+  assert.deepEqual(seatZone(t.view, "command", 1).map((id) => f.objects[id].oracle_id), ["id-kenrith"]);
+  for (const id of [...seatZone(t.view, "hand", 1), ...seatZone(t.view, "library", 1)])
+    assert.deepEqual([f.objects[id].owner, f.objects[id].controller], [1, 1]);
+  // Your own zones are untouched; the seat's opening comes before play.
+  assert.deepEqual([seatZone(t.view, "hand", 0), seatZone(t.view, "library", 0)], [yourHand, yourLibrary]);
+  assert.deepEqual(t.view.computed.seats, [{ bottom_required: 0, can_keep: true, can_mulligan: true }, null]);
+  assert.throws(() => t.act({ type: "draw", count: 1 }), /Keep Opponent 1's opening hand/);
+  assert.throws(() => t.act({ type: "keep", seat: 2 }), /Opponent 2 plays no deck/);
+  t.act({ type: "mulligan", seat: 1 });
+  assert.equal(t.view.session.frame.opponents[0]!.opening!.mulligans, 1);
+  assert.equal(seatZone(t.view, "hand", 1).length, 7);
+  t.act({ type: "keep", seat: 1 });
+  assert.throws(() => t.act({ type: "mulligan", seat: 1 }), /Opponent 1 has kept an opening hand/);
+  // A draw is the seat's, private to it.
+  const top = seatZone(t.view, "library", 1)[0]!;
+  t.act({ type: "draw", count: 1, seat: 1 });
+  assert.ok(seatZone(t.view, "hand", 1).includes(top));
+  assert.deepEqual(seatZone(t.view, "hand", 0), yourHand);
+  const drew = t.view.session.log.at(-1)!;
+  assert.deepEqual([drew.kind, drew.seat, drew.private], ["draw", 1, true]);
+  // Each card goes to its owner's zone, whoever controls it (CR 400.3).
+  t.act({ type: "move", ids: [top], zone: "battlefield" });
+  t.act({ type: "control", ids: [top], seat: 0 });
+  t.act({ type: "move", ids: [top], zone: "graveyard" });
+  f = t.view.session.frame;
+  assert.deepEqual([f.objects[top].owner, f.objects[top].controller], [1, 1]);
+  assert.deepEqual(seatZone(t.view, "graveyard", 1), [top]);
+  // A library position counts the owner's cards.
+  t.act({ type: "move", ids: [top], zone: "library", index: 1 });
+  assert.equal(seatZone(t.view, "library", 1)[1], top);
+  t.act({ type: "shuffle", seat: 1 });
+  t.act({ type: "mill", count: 2, seat: 1 });
+  assert.deepEqual(seatZone(t.view, "library", 0), yourLibrary);
+  assert.equal(seatZone(t.view, "graveyard", 1).length, 2);
+});
+
+test("turns pass in seat order among you and deck seats; only your turns count, and the new active player's permanents untap", () => {
+  const t = table([], 2);
+  t.act({ type: "seat-deck", seat: 2, deck_id: t.deck });
+  t.act({ type: "keep", seat: 2 });
+  const [mine] = seatZone(t.view, "hand", 0), [theirs] = seatZone(t.view, "hand", 2);
+  t.act({ type: "move", ids: [mine!, theirs!], zone: "battlefield" });
+  t.act({ type: "token", oracle_id: "id-llanowar", for: 1 });
+  const token = t.view.session.frame.zones.battlefield.at(-1)!;
+  t.act({ type: "tap", ids: [mine!, theirs!, token], tapped: true });
+  const tapped = () => [mine!, theirs!, token].map((id) => t.view.session.frame.objects[id].tapped);
+  t.act({ type: "next-turn" });
+  assert.deepEqual([t.view.session.frame.active, t.view.session.frame.turn], [2, 1]);
+  assert.deepEqual(tapped(), [true, false, true]);
+  t.act({ type: "tap", ids: [theirs!], tapped: true });
+  t.act({ type: "untap-all", seat: 2 });
+  assert.deepEqual(tapped(), [true, false, true]);
+  t.act({ type: "next-turn" });
+  // Back to you: your permanents and the board-only seat's untap.
+  assert.deepEqual([t.view.session.frame.active, t.view.session.frame.turn], [0, 2]);
+  assert.deepEqual(tapped(), [false, false, false]);
+  t.act({ type: "undo" });
+  assert.deepEqual([t.view.session.frame.active, t.view.session.frame.turn], [2, 1]);
+  // A seat out of the game takes no more turns, and its cards leave.
+  t.act({ type: "redo" });
+  t.act({ type: "out", seat: 2 });
+  t.act({ type: "next-turn" });
+  assert.deepEqual([t.view.session.frame.active, t.view.session.frame.turn], [0, 3]);
+  assert.equal(Object.values(t.view.session.frame.objects).filter((o) => o.owner === 2).length, 0);
+});
+
+test("a seat's deck is one of yours: clearing it takes its cards and keeps its tokens; another user's deck is refused", () => {
+  const t = table([], 1);
+  t.act({ type: "seat-deck", seat: 1, deck_id: t.deck });
+  t.act({ type: "keep", seat: 1 });
+  t.act({ type: "token", oracle_id: "id-llanowar", for: 1 });
+  const commander = seatZone(t.view, "command", 1)[0]!;
+  t.act({ type: "move", ids: [commander], zone: "battlefield" });
+  t.act({ type: "attack", ids: [commander], defender: 0 });
+  t.act({ type: "combat-damage" });
+  assert.ok(t.view.session.frame.player.commander_damage[commander]);
+  t.act({ type: "seat-deck", seat: 1, deck_id: null });
+  const f = t.view.session.frame;
+  assert.deepEqual(Object.values(f.objects).filter((o) => o.owner === 1).map((o) => o.token), [true]);
+  assert.deepEqual([f.opponents[0]!.deck, f.opponents[0]!.opening], [null, null]);
+  assert.deepEqual(f.player.commander_damage, {});
+  assert.deepEqual(t.view.session.log.at(-1), { ...t.view.session.log.at(-1), kind: "deck", target: 1, on: false });
+  t.db.exec("INSERT INTO users (id,handle,display_name) VALUES (2,'second','Second')");
+  const theirs = newDeck(t.db);
+  t.db.prepare("UPDATE decks SET user_id = 2 WHERE id = ?").run(theirs);
+  assert.throws(() => t.act({ type: "seat-deck", seat: 1, deck_id: theirs }), /There is no deck/);
+  assert.throws(() => t.act({ type: "seat-deck", seat: 2, deck_id: t.deck }), /not at this table/);
+});
+
+test("a session saved before seat decks loads with board-only seats; a board-only seat owning a card is refused", () => {
+  const t = table([], 1);
+  t.act({ type: "draw", count: 1 });
+  store(t, (stored) => {
+    for (const f of [stored.frame, ...stored.past]) {
+      delete f.active;
+      for (const o of f.opponents) for (const key of ["deck", "opening", "top_revealed"]) delete o[key];
+    }
+  });
+  const read = getPlaytest(t.db, OWNER, t.deck)!.session;
+  assert.equal(read.frame.active, 0);
+  assert.deepEqual([read.frame.opponents[0]!.deck, read.frame.opponents[0]!.opening, read.frame.opponents[0]!.top_revealed], [null, null, false]);
+  t.act({ type: "seat-deck", seat: 1, deck_id: t.deck });
+  store(t, (stored) => { stored.frame.opponents[0].deck = null; });
+  assert.throws(() => getPlaytest(t.db, OWNER, t.deck), /start a new session/);
+});
