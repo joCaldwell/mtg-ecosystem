@@ -14,6 +14,8 @@ import {
   applyAction,
   actionSchema,
   makeObject,
+  makeOpponent,
+  MAX_OPPONENTS,
   shuffle,
   uiSchema,
   view,
@@ -32,6 +34,7 @@ export type {
   Row,
   Mode,
   PlayerState,
+  Opponent,
   PlayerCounter,
   CounterKind,
   DayNight,
@@ -114,16 +117,29 @@ function read(db: Database, actor: Actor, deckId: number): PlaytestSession | nul
         all.length !== Object.keys(f.objects).length
       )
         throw Error();
+      const seats = f.opponents.length;
       for (const id of all) {
         const o = f.objects[id];
+        const onField = f.zones.battlefield.includes(id);
         if (
           !o ||
           o.id !== id ||
           !s.cards[o.oracle_id] ||
-          (o.attached_to && !f.zones.battlefield.includes(o.attached_to))
+          (o.attached_to && !f.zones.battlefield.includes(o.attached_to)) ||
+          // Seats exist; dummies own only tokens; off the battlefield the
+          // owner controls; only your creatures attack, and a live opponent.
+          o.owner > seats ||
+          o.controller > seats ||
+          (o.owner !== 0 && (!o.token || !onField)) ||
+          (!onField && o.controller !== o.owner) ||
+          (o.attacking !== null &&
+            (!onField || o.controller !== 0 || o.attacking > seats || f.opponents[o.attacking - 1]!.defeated_turn !== null))
         )
           throw Error();
       }
+      for (const o of f.opponents)
+        for (const id of Object.keys(o.commander_damage))
+          if (f.objects[id]?.role !== "commander") throw Error();
     }
     uiSchema.parse(s.ui);
     return s;
@@ -154,6 +170,15 @@ const startSchema = z.object({
   session_id: z.string().optional(),
   expected_version: z.number().int().optional(),
 });
+function opponentCount(payload: string | undefined): number {
+  try {
+    const saved = payload ? JSON.parse(payload)?.frame?.opponents : undefined;
+    if (Array.isArray(saved) && saved.length <= MAX_OPPONENTS) return saved.length;
+  } catch {
+    // An unreadable session starts with the default.
+  }
+  return 3;
+}
 export function startPlaytest(
   db: Database,
   actor: Actor,
@@ -201,6 +226,9 @@ export function startPlaytest(
       ) as Frame["zones"],
       life: 40,
       player: { counters: {}, monarch: false, initiative: false, top_revealed: false },
+      // Three opponents, or as many as the replaced session had once it
+      // chose a number.
+      opponents: Array.from({ length: opponentCount(existingRow?.payload_json) }, (_, i) => makeOpponent(i + 1)),
       day_night: "neither",
       revealed: null,
       stats: { drawn: 0, lands: 0, spells: 0, since_turn: null },
