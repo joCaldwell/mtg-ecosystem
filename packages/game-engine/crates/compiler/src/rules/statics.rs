@@ -768,6 +768,16 @@ fn scope(what: &ast::ObjectRef, spell: bool) -> Result<Scope, Failure> {
             Ok(Scope::Source)
         }
         R::SelfObject(_) if !crate::references::in_quoted() => Ok(Scope::Source),
+        // CR 608.2c, 700.7: any other node the block account resolved to the
+        // unscoped source, such as "it" after "this creature". The account,
+        // not the wording, names it. `this` and `~` keep their own guards above.
+        other
+            if !spell
+                && !matches!(other, R::This(_) | R::SelfObject(_))
+                && crate::references::names_source(other) =>
+        {
+            Ok(Scope::Source)
+        }
         R::Each(x) => matching(&x.filter, spell),
         R::All(x) => matching(&x.filter, spell),
         // CR 301.5, 303.4: the host is whatever the source is attached to;

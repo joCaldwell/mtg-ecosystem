@@ -300,6 +300,15 @@ impl SampleBuildWork {
         {
             return Err(invalid("known bottom suffix/order"));
         }
+        for known in &data.known_library_tops {
+            if proposal.seats[known.library_owner.0 as usize]
+                .ordered_library
+                .get(known.position as usize - 1)
+                .is_none_or(|card| card.oracle_id != known.oracle_id)
+            {
+                return Err(invalid("remembered library position"));
+            }
+        }
         for known in &data.known_hands {
             if !proposal.seats[known.player.0 as usize]
                 .hidden_hand

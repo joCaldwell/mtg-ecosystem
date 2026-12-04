@@ -240,6 +240,8 @@ const liveGuards: CheckPhase[] = [
   { label: "generated-ast-guard", command: "python3", args: ["-B", "scripts/check-cached.py", "generated-ast"] },
   { label: "generated-step-visitor-guard", command: "node", args: ["scripts/generate-rust-step-visitor.ts", "--check"] },
   { label: "generated-field-inventory-guard", command: "node", args: ["scripts/generate-rust-field-inventory.ts", "--check"] },
+  // A change that regenerates the SDK refreshes the client's qualification pins with it.
+  { label: "sdk-qualification-guard", command: "node", args: ["packages/game/scripts/check-sdk-qualification.mjs"] },
 ];
 // Runs under the target lock this driver holds, so it may evict an over-budget target.
 export const cachePreflight: CheckPhase = { label: "cache-preflight", command: "python3", args: ["-B", "scripts/engine-cache.py", "check"], lock: true };

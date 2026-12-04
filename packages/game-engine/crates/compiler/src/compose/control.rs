@@ -990,7 +990,11 @@ impl Site<'_> {
                 search,
             }));
         }
-        if !kir::optional_feasible(&node) {
+        // A printed "may" over a condition is not offered: the kernel asks
+        // an `Optional` over an `If` without reading its condition, which
+        // is only the private match's question (`compose::inspection`,
+        // CR 402.3), made after this.
+        if matches!(*node, Node::If { .. }) || !kir::optional_feasible(&node) {
             return reject("optional_feasibility");
         }
         Ok(Node::Optional { chooser, node })
@@ -1304,6 +1308,24 @@ impl Site<'_> {
             return Ok(Some(check.query.compare(check.cmp, check.value)));
         }
         Ok(Some(match condition {
+            // CR 608.2c, 701.20a, 701.20e: "if it's a [card filter]" of the
+            // card an earlier inspection of this block looked at or revealed
+            // reads that card while it stays where it was inspected. With no
+            // card (an empty library) the condition is false.
+            C::IsFilter(is)
+                if path == top
+                    && is.time.is_none()
+                    && is.filter.cls == Some(ast::ObjectFilterCls::Card)
+                    && let Some((var, _)) = crate::references::inspection(&is.what) =>
+            {
+                Cond::Exists {
+                    set: SetExpr::Revealed {
+                        var,
+                        filter: crate::operands::lower_card_filter(&is.filter)?,
+                        except: None,
+                    },
+                }
+            }
             // CR 608.2h: "if it's a [card filter]" of the one object an
             // earlier step of this instruction exiled face up reads that
             // step's result: as it is in exile while it stays there, by its
@@ -1612,8 +1634,20 @@ fn units(instructions: &[Instruction]) -> Vec<(usize, &Node)> {
 /// their control. `count` lowers a prefix of the core sentences and returns
 /// its instructions; each wrap's range is read, in units, from the prefixes
 /// ending at its first and after its last step. A prefix must lower to the
-/// block's own first units, or a later sentence regrouped them.
+/// block's own first units, or a later sentence regrouped them. Then fold
+/// each inspection around its readers ([`super::inspection`]).
 pub(super) fn apply(
+    peeled: &Peeled,
+    site: &Site<'_>,
+    instructions: &mut Vec<Instruction>,
+    base: usize,
+    count: impl Fn(&[ast::Sentence]) -> Result<Vec<Instruction>, Failure>,
+) -> Result<(), Failure> {
+    wrap(peeled, site, instructions, base, count)?;
+    super::inspection::fold(instructions, base)
+}
+
+fn wrap(
     peeled: &Peeled,
     site: &Site<'_>,
     instructions: &mut Vec<Instruction>,
@@ -1998,7 +2032,7 @@ fn may_move(node: &Node) -> bool {
                     | ResolutionCost::Loyalty { .. } => false,
                 }
         }
-        Node::ForEach { body, .. } | Node::RevealTop { body, .. } => may_move(body),
+        Node::ForEach { body, .. } | Node::Inspect { body, .. } => may_move(body),
         Node::Choose { domain, body, .. } => {
             may_move(body)
                 || matches!(domain, kir::ChoiceDomain::Instructions { options }

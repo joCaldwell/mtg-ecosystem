@@ -66,7 +66,7 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
       ...(object.token ? { token: true } : {}),
       ...(object.face_down ? { faceDown: true } : {}),
       counters: counters(object),
-      marks: object.marked_damage !== '0' ? [{ key: 'damage', short: 'Dmg', label: 'Damage marked', value: Number(object.marked_damage), tone: 'bad' }] : [],
+      marks: object.marked_damage !== '0' ? [{ key: 'damage', short: 'Dmg', label: 'Damage marked', value: object.marked_damage, tone: 'bad' }] : [],
       ...(stats && object.zone.zone === 'battlefield' ? { liveStats: stats } : {}),
       ...(facts.length ? { facts } : {}),
       seat: seatHandle(object.controller),
@@ -79,7 +79,7 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
   const lanes = (controller: number): PlayLane[][] => {
     const mine = field.filter((object) => object.controller === controller);
     const kind = (object: VisibleObject) => object.characteristics?.kind;
-    const creature = (object: VisibleObject) => kind(object) === 'creature' || !!object.characteristics?.additional_types?.includes('creature') || !!object.face_down;
+    const creature = (object: VisibleObject) => kind(object) === 'creature' || !!object.characteristics?.additional_types?.includes('creature');
     return [
       [{ id: 'creatures', label: 'Creatures', cards: mine.filter(creature).map(card) }],
       [{ id: 'permanents', label: 'Other permanents', cards: mine.filter((o) => !creature(o) && kind(o) !== 'land').map(card) }],
@@ -90,29 +90,44 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
   const zone = (id: string, label: string, objects: readonly VisibleObject[]): PlayZone => ({ id, label, cards: objects.map(card) });
   const viewer = view.players.find((player) => player.player === view.viewer);
   const badges = (player: View['players'][number]): PlayBadge[] => [
-    ...(player.poison_counters && player.poison_counters !== '0' ? [{ key: 'poison', short: 'Poison', label: 'Poison counters', value: Number(player.poison_counters), icon: 'poison' as const, tone: 'bad' as const }] : []),
-    ...(player.energy_counters && player.energy_counters !== '0' ? [{ key: 'energy', short: 'Energy', label: 'Energy counters', value: Number(player.energy_counters), icon: 'energy' as const }] : []),
+    ...(player.poison_counters && player.poison_counters !== '0' ? [{ key: 'poison', short: 'Poison', label: 'Poison counters', value: player.poison_counters, icon: 'poison' as const, tone: 'bad' as const }] : []),
+    ...(player.energy_counters && player.energy_counters !== '0' ? [{ key: 'energy', short: 'Energy', label: 'Energy counters', value: player.energy_counters, icon: 'energy' as const }] : []),
     { key: 'hand', short: 'Hand', label: 'Cards in hand', value: player.hand_count },
-    ...Object.entries(player.mana).filter(([, n]) => n && n !== '0').map(([color, n]) => ({ key: `mana-${color}`, short: color, label: `${color} mana in pool`, value: Number(n), tone: 'accent' as const })),
+    ...Object.entries(player.mana).filter(([, n]) => n && n !== '0').map(([color, n]) => ({ key: `mana-${color}`, short: color, label: `${color} mana in pool`, value: n, tone: 'accent' as const })),
   ];
   const designations = (player: View['players'][number]) => player.monarch ? [{ key: 'monarch', short: 'Monarch', label: 'The monarch', icon: 'monarch' as const, active: true }] : [];
   const seats: PlaySeat[] = others.map((player) => {
     const rows = lanes(player.player);
     return {
-      id: seatHandle(player.player), name: name(player.player), life: Number(player.life), counters: badges(player), damage: [],
+      id: seatHandle(player.player), name: name(player.player), life: player.life, counters: badges(player), damage: [],
       designations: designations(player), cards: rows.flat().flatMap((lane) => lane.cards), battlefield: rows,
       tone: tones.get(player.player)!, active: view.active === player.player,
       attackers: view.combat.filter((attack) => attack.defender === player.player).length,
       ...(player.status === 'left' ? { out: { label: `${name(player.player)} left the game`, short: `Seat ${player.player + 1} · Out` } } : {}),
     };
   });
-  const stack: PlayZone = { id: 'stack', label: 'Stack', cards: view.stack.map((entry, index) => stackCard(entry, index, read.next, byHandle, printed, images, card)) };
-  const pile = (id: string, label: string, objects: readonly VisibleObject[], count = objects.length) =>
-    ({ id, label, count, top: objects.length ? card(objects[objects.length - 1]!) : null });
+  const named = (handle: string) => faceOf(byHandle.get(handle), printed, images).name;
+  const stackName = (handle: string) => {
+    const entry = view.stack.find((e) => e.handle === handle);
+    const spell = entry?.spell ? byHandle.get(entry.spell) : undefined;
+    return spell ? named(spell.handle) : entry?.ability ? `${named(entry.ability.source.current ?? '')}: ability` : 'A stack entry';
+  };
+  // Each target as core states it now; one that left is said to be gone.
+  const targetNames = (entry: View['stack'][number]) => [
+    ...entry.targets.map((t) => t.current ? named(t.current) : 'a target that is gone'),
+    ...(entry.player_targets ?? []).map(name),
+    ...(entry.stack_targets ?? []).map((t) => t.current ? stackName(t.current) : 'a stack target that is gone'),
+    ...(entry.entity_targets ?? []).map((t) => t.entity === 'player' ? name(t.player) : t.object.current ? named(t.object.current) : 'a target that is gone'),
+  ];
+  const stack: PlayZone = { id: 'stack', label: 'Stack', cards: view.stack.map((entry, index) => stackCard(entry, index, read.next, byHandle, printed, images, card, targetNames(entry))) };
+  // Core's view lists objects by handle, not zone order, and states no
+  // graveyard order: a pile shows a top card only when it holds just one.
+  const pile = (id: string, label: string, objects: readonly VisibleObject[]) =>
+    ({ id, label, count: objects.length, top: objects.length === 1 ? card(objects[0]!) : null });
   const exile = view.objects.filter((object) => object.zone.zone === 'exile' && object.owner === view.viewer);
   return {
     player: {
-      id: seatHandle(view.viewer), name: name(view.viewer), life: Number(viewer?.life ?? 0), counters: viewer ? badges(viewer) : [],
+      id: seatHandle(view.viewer), name: name(view.viewer), life: viewer?.life ?? '0', counters: viewer ? badges(viewer) : [],
       designations: viewer ? designations(viewer) : [], zones: [zone('command', 'Command', inZone('command', view.viewer))],
       attackers: view.combat.filter((attack) => attack.defender === view.viewer).length, active: view.active === view.viewer,
     },
@@ -136,7 +151,7 @@ function counters(object: VisibleObject): PlayBadge[] {
     const short = kind.counter === 'plus_one_plus_one' ? '+1/+1' : kind.counter === 'minus_one_minus_one' ? '−1/−1'
       : kind.counter === 'keyword' ? kind.keyword.replaceAll('_', ' ') : kind.counter === 'named' ? kind.name
       : kind.counter[0]!.toUpperCase() + kind.counter.slice(1);
-    return { key: JSON.stringify(kind), short, label: `${short} counters`, value: Number(counter.count),
+    return { key: JSON.stringify(kind), short, label: `${short} counters`, value: counter.count,
       ...(kind.counter === 'loyalty' ? { tone: 'loyalty' as const, icon: 'loyalty' as const } : {}) };
   });
 }
@@ -145,28 +160,30 @@ function counters(object: VisibleObject): PlayBadge[] {
  * name (CR 712.8); never guessed from text or array order. */
 function faceOf(object: VisibleObject | undefined, printed: ReadonlyMap<string, Printed>, images: CardImages): PlayFace {
   if (!object) return { name: 'Unavailable object' };
-  if (object.face_down) return { name: 'Face-down', typeLine: 'Creature', stats: '2/2' };
+  const c = object.characteristics;
+  // Only what core states: no characteristics leaves the face blank.
+  const typeLine = c ? [c.legendary ? 'Legendary' : null, c.kind[0]!.toUpperCase() + c.kind.slice(1)].filter(Boolean).join(' ') : null;
+  const stats = c && c.power !== null && c.toughness !== null ? `${c.power}/${c.toughness}` : c?.loyalty ?? null;
+  if (object.face_down) return { name: 'Face-down', typeLine, stats };
   const card = printed.get(object.oracle_id);
   const faces = object.faces ?? null;
   const active = faces ? (faces.active_face === 'back' ? faces.back_name : faces.front_name) : null;
   const face = active === null ? (card?.faces.length === 1 ? card.faces[0] : undefined) : card?.faces.find((f) => f.name === active);
-  const c = object.characteristics;
   const image = !object.token && face?.image_url ? images(face.image_url, object.zone.zone) : null;
   return {
     name: object.token?.name ?? face?.name ?? active ?? 'Unidentified card',
     image,
     manaCost: face?.mana_cost ?? null,
-    typeLine: face?.type_line ?? (c ? [c.legendary ? 'Legendary' : null, c.kind[0]!.toUpperCase() + c.kind.slice(1)].filter(Boolean).join(' ') : null),
+    typeLine: face?.type_line ?? typeLine,
     text: face?.oracle_text ?? null,
-    stats: c && c.power !== null && c.toughness !== null ? `${c.power}/${c.toughness}` : c?.loyalty ?? null,
+    stats,
   };
 }
 
 function stackCard(entry: View['stack'][number], index: number, cursor: string, byHandle: ReadonlyMap<string, VisibleObject>,
-  printed: ReadonlyMap<string, Printed>, images: CardImages, card: (object: VisibleObject) => PlayCard): PlayCard {
+  printed: ReadonlyMap<string, Printed>, images: CardImages, card: (object: VisibleObject) => PlayCard, targetNames: readonly string[]): PlayCard {
   const object = entry.spell ? byHandle.get(entry.spell) : undefined;
   const id = entry.handle ?? entry.spell ?? `stack:${cursor}:${index}`;
-  const targets = entry.targets.length + (entry.player_targets?.length ?? 0) + (entry.stack_targets?.length ?? 0);
   // The earlier qualified client schema supplied only distinct-mode masks.
   const mask = entry.mode_mask;
   const modes = entry.chosen_modes ?? (mask == null ? null : [...Array(8).keys()].filter((bit) => mask & (1 << bit)));
@@ -175,7 +192,7 @@ function stackCard(entry: View['stack'][number], index: number, cursor: string, 
     modes ? `Chosen modes: ${modes.length ? modes.map((mode) => `Mode ${mode + 1}`).join(' · ') : 'None'}` : null,
     entry.x != null ? `X = ${entry.x}` : null,
     entry.flashback ? 'Cast for its flashback cost' : null,
-    targets ? `${targets} target${targets > 1 ? 's' : ''}` : null,
+    targetNames.length ? `Target${targetNames.length > 1 ? 's' : ''}: ${targetNames.join(', ')}` : null,
     entry.cast_complete ? null : 'Being cast',
   ].filter((fact): fact is string => fact !== null);
   if (object) {

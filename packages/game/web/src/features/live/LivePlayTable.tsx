@@ -1,7 +1,7 @@
 import { useMemo, useState, type ReactNode } from 'react';
 import { PlayPrompt, PlayTable, type PlayAdapter, type PlayCard, type PlayPromptAction, type PlaySettings, type PlayTableModel } from '@multiverse/game-ui';
 import { bindingKey, type DecisionRequest, type ObjectLabel, type Option } from '../../decisions/controls.ts';
-import { emptyTableDraft, optionForHandle, seatHandle, tableDraftError, tablePick, toggleTablePick, type TableDraft, type TableOption } from '../../decisions/table-choice.ts';
+import { admitsTablePick, chooseTablePick, draftedTablePicks, emptyTableDraft, promptTableOptions, removeTablePick, seatHandle, tableDraftError, tablePick, type TableDraft, type TableOption } from '../../decisions/table-choice.ts';
 import type { DecisionIntent } from '../../session/command.ts';
 import { liveDecisionBinding, originalDecisionIntent, type LiveDecisionDraft } from '../../session/live-decision.ts';
 import type { View } from '../../presentation/live-play.ts';
@@ -31,6 +31,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
 }) {
   const own = seatHandle(view.viewer);
   const cards = useMemo(() => tableCards(model), [model]);
+  const reachable = useMemo(() => clickable(model), [model]);
   const labels = useMemo<ObjectLabel[]>(() => [...cards.values()].map((card) => ({ handle: card.id, name: card.face.name })), [cards]);
   const binding = draft && liveDecisionBinding(draft);
   const current = !!(enabled && draft && binding && request && request.token === draft.request.token && request.player === draft.request.player);
@@ -50,10 +51,13 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     const intent = originalDecisionIntent(draft, { binding: { ...binding }, response: { answer: 'pick', picks: picks.map((slot) => [...slot]) } });
     if (intent) onIntent(intent);
   }
-  function take(option: TableOption) {
+  /** A click offering these options: one completes a single pick; otherwise
+   * the draft takes the next pick core allows, or gives one back. */
+  function take(options: readonly TableOption[]) {
     if (!asked || !pick) return;
-    if (pick.single) { send([[option.index]]); return; }
-    setLocal({ ...state, picks: toggleTablePick(asked, state.picks, option), focus: null });
+    if (pick.single) { if (options.length === 1) send([[options[0]!.index]]); return; }
+    const next = chooseTablePick(asked, state.picks, options);
+    if (next) setLocal({ ...state, picks: next, focus: null });
   }
   const offered = (handle: string) => pick?.options.filter((option) => option.handle === handle) ?? [];
   const adapter = useMemo((): PlayAdapter => ({
@@ -68,8 +72,8 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       const here = offered(id);
       if (!here.length) return null;
       const picked = here.some((option) => state.picks[option.slot]?.includes(option.index));
-      // Every slot it fits is full: unlit until a pick is cleared.
-      if (!pick.single && !picked && !optionForHandle(asked!, pick, state.picks, id)) return null;
+      // No slot can take it and it holds no pick: unlit until a pick is removed.
+      if (!pick.single && !picked && !here.some((option) => admitsTablePick(asked!, state.picks, option))) return null;
       const verbs = [...new Set(here.map((option) => option.verb))];
       return { label: verbs.length === 1 ? verbs[0]! : `${here.length} choices`, picked };
     },
@@ -77,12 +81,11 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       if (!current || !pick || !asked) return;
       const here = offered(id);
       if (pick.single) {
-        if (here.length === 1) take(here[0]!);
+        if (here.length === 1) take(here);
         else if (here.length > 1) setLocal({ ...state, focus: id });
         return;
       }
-      const option = optionForHandle(asked, pick, state.picks, id);
-      if (option) take(option);
+      take(here);
     },
   }), [own, current, pick, asked, state, draft, binding]);
 
@@ -102,14 +105,21 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     const picked = (option: TableOption) => state.picks[option.slot]?.includes(option.index) ?? false;
     const button = (option: TableOption): PlayPromptAction => ({
       id: String(option.index), label: option.label, disabled: !current,
-      ...(pick.single ? {} : { pressed: picked(option) }), onSelect: () => take(option),
+      ...(pick.single ? {} : { pressed: picked(option) }), onSelect: () => take([option]),
     });
-    const onTable = pick.options.some((option) => option.handle !== null);
+    const onTable = pick.options.some((option) => option.handle !== null && reachable.has(option.handle));
+    // Each drafted pick has its own remove chip, so a click on a card can
+    // add it again where core allows repeats.
+    const chips = pick.single ? [] : draftedTablePicks(pick, state.picks).map(({ slot, position, option }): PlayPromptAction => ({
+      id: `remove:${slot}:${position}`, label: `Remove: ${option.label}`, disabled: !current, title: 'Remove this choice',
+      onSelect: () => setLocal({ ...state, picks: removeTablePick(state.picks, slot, position) }),
+    }));
     const error = pick.single ? null : tableDraftError(asked, state.picks);
     const actions: PlayPromptAction[] = focused?.length
       ? [...focused.map(button), { id: 'back', label: 'Back', onSelect: () => setLocal({ ...state, focus: null }) }]
       : [
-        ...pick.options.filter((option) => option.handle === null).map(button),
+        ...promptTableOptions(pick, (handle) => reachable.has(handle)).map(button),
+        ...chips,
         ...(pick.single ? [] : [
           { id: 'clear', label: 'Clear', disabled: !current || state.picks.every((slot) => !slot.length), onSelect: () => setLocal({ ...state, picks: emptyTableDraft(asked) }) },
           { id: 'confirm', label: 'Confirm', disabled: !current || error !== null, ...(error ? { title: error } : {}), onSelect: () => send(state.picks) },
@@ -125,6 +135,20 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   })();
   return <PlayTable model={model} adapter={adapter} settings={SETTINGS} label="Live table" prompt={prompt}
     selected={NONE} onSelectionChange={() => {}} />;
+}
+
+/** Handles a click on the visible table reaches: cards that take a choice
+ * and every seat. Pile tops only show; their choices are prompt buttons. */
+function clickable(model: PlayTableModel): Set<string> {
+  const all = new Set<string>();
+  const add = (card: PlayCard) => { all.add(card.id); card.attachments?.forEach(add); };
+  model.battlefield.flat().forEach((lane) => lane.cards.forEach(add));
+  model.opponents?.forEach((seat) => { all.add(seat.id); seat.cards.forEach(add); });
+  if (model.player.id) all.add(model.player.id);
+  model.hand.cards.forEach(add);
+  model.stack?.cards.forEach(add);
+  model.player.zones.forEach((zone) => zone.cards.forEach(add));
+  return all;
 }
 
 /** Every card on the table by handle, for names and images. */

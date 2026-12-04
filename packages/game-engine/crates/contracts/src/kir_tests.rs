@@ -401,16 +401,20 @@ fn a_binder_rejects_an_id_already_in_scope() {
     ));
     // CR 701.20a: a reveal's found subset is a second binder, under the
     // same rule.
-    let reveal = |found| Node::RevealTop {
+    let reveal = |found| Node::Inspect {
         var: 0,
-        player: PlayerExpr::you(Context::Spell),
-        count: 1,
-        until: Some(RevealUntil {
-            filter: Pred(vec![Atom::Type {
-                kind: CardKind::Creature,
-            }]),
-            found,
-        }),
+        viewer: PlayerExpr::you(Context::Spell),
+        source: InspectSource::LibraryTop {
+            player: PlayerExpr::you(Context::Spell),
+            count: 1,
+            until: Some(RevealUntil {
+                filter: Pred(vec![Atom::Type {
+                    kind: CardKind::Creature,
+                }]),
+                found,
+            }),
+        },
+        visibility: InspectVisibility::Public,
         body: Box::new(Node::Do(Verb::Move {
             what: SetExpr::Revealed {
                 var: found,

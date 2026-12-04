@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { Decision } from '@multiverse/game-server-sdk';
-import { emptyTableDraft, optionForHandle, seatHandle, tableDraftError, tablePick, toggleTablePick } from '../web/src/decisions/table-choice.ts';
+import { admitsTablePick, chooseTablePick, draftedTablePicks, emptyTableDraft, promptTableOptions, removeTablePick, seatHandle, tableDraftError, tablePick, type TableDraft } from '../web/src/decisions/table-choice.ts';
 import { seatHandle as tableSeat } from '../web/src/presentation/live-play.ts';
 
 // Hand-built requests with opaque handles: shape tests, not card facts.
@@ -29,7 +29,10 @@ test('priority lights castable cards and playable lands, keeps pass in the bar a
   assert.ok(pick.options.every(o => !o.label.includes('h-a') && !o.label.includes('b-c')));
 });
 
-test('targets draft into the first slot with room, toggle off where held and confirm only within slot counts and joint rules', () => {
+const click = (request: Decision, pick: NonNullable<ReturnType<typeof tablePick>>, draft: TableDraft, handle: string) =>
+  chooseTablePick(request, draft, pick.options.filter(o => o.handle === handle));
+
+test('targets draft into the first slot with room, give back a held pick and confirm only within slot counts and joint rules', () => {
   const request: Decision = {
     reason: { reason: 'targets', specs: [] } as unknown as Decision['reason'], player: 0, token: 't2',
     candidates: [{ candidate: 'object', object: 'h-a' }, { candidate: 'object', object: 'h-b' }, { candidate: 'player', player: 2 }],
@@ -45,29 +48,93 @@ test('targets draft into the first slot with room, toggle off where held and con
   assert.ok(pick.options.every(o => o.verb === 'Target'));
   let draft = emptyTableDraft(request);
   assert.ok(tableDraftError(request, draft));
-  draft = toggleTablePick(request, draft, optionForHandle(request, pick, draft, 'h-a')!);
-  draft = toggleTablePick(request, draft, optionForHandle(request, pick, draft, 'seat:2')!);
+  draft = click(request, pick, draft, 'h-a')!;
+  // Distinct: the same card cannot take the second slot.
+  assert.equal(pick.options.filter(o => o.handle === 'h-a').some(o => admitsTablePick(request, draft, o)), false);
+  draft = click(request, pick, draft, 'seat:2')!;
   assert.deepEqual(draft, [[0], [2]]);
   assert.equal(tableDraftError(request, draft), null);
   // Every slot is full: a third object has nowhere to go.
-  assert.equal(optionForHandle(request, pick, draft, 'h-b'), null);
-  // Clicking a held candidate removes it from its slot.
-  draft = toggleTablePick(request, draft, optionForHandle(request, pick, draft, 'h-a')!);
+  assert.equal(click(request, pick, draft, 'h-b'), null);
+  // Clicking a held candidate core will not take again gives it back.
+  draft = click(request, pick, draft, 'h-a')!;
   assert.deepEqual(draft, [[], [2]]);
   // A draft missing its slot lists still lands in the right slot.
-  assert.deepEqual(toggleTablePick(request, [], { index: 2, slot: 1 }), [[], [2]]);
+  assert.deepEqual(chooseTablePick(request, [], [pick.options.find(o => o.slot === 1 && o.index === 2)!]), [[], [2]]);
   // The same candidate in both slots breaks the distinct rule.
   assert.ok(tableDraftError(request, [[2], [2]]));
 });
 
-test('subject pairings, repeats and other shapes use the compact form', () => {
+test('without a distinct rule the same card fills the next slot; repeats follow the slot and rules; chips remove one pick', () => {
+  type Slot = Extract<Decision['shape'], { shape: 'pick' }>['slots'][number];
+  const slot = (spec: number): Slot => ({ role: { role: 'target', spec }, subject: null, allowed: [0, 1], min: 1, max: 1, repeat: false });
+  const request: Decision = {
+    reason: { reason: 'targets', specs: [] } as unknown as Decision['reason'], player: 0, token: 't4',
+    candidates: [{ candidate: 'object', object: 'h-a' }, { candidate: 'object', object: 'h-b' }],
+    shape: { shape: 'pick', slots: [slot(0), slot(1)], rules: [] },
+  };
+  const pick = tablePick(request, labels, null)!;
+  let draft = click(request, pick, emptyTableDraft(request), 'h-a')!;
+  draft = click(request, pick, draft, 'h-a')!;
+  assert.deepEqual(draft, [[0], [0]], 'a chosen card fills the next open slot');
+  assert.equal(tableDraftError(request, draft), null);
+  assert.deepEqual(draftedTablePicks(pick, draft).map(d => [d.slot, d.position, d.option.label]), [[0, 0, 'Card A'], [1, 0, 'Card A']]);
+  assert.deepEqual(removeTablePick(draft, 1, 0), [[0], []]);
+
+  // One slot that repeats, capped by core's picked_at_most rule.
+  const repeat: Decision = { ...request, token: 't5', shape: { shape: 'pick',
+    slots: [{ role: { role: 'choice' }, subject: null, allowed: [0, 1], min: 1, max: 3, repeat: true }],
+    rules: [{ rule: 'picked_at_most', candidates: [0], count: 2 }] } };
+  const many = tablePick(repeat, labels, null)!;
+  let picks = click(repeat, many, emptyTableDraft(repeat), 'h-a')!;
+  picks = click(repeat, many, picks, 'h-a')!;
+  assert.deepEqual(picks, [[0, 0]]);
+  // A third would break picked_at_most: the click gives the latest back instead.
+  assert.deepEqual(click(repeat, many, picks, 'h-a'), [[0]]);
+  // Without repeat the same candidate never doubles in one slot.
+  const once: Decision = { ...repeat, token: 't6', shape: { shape: 'pick', rules: [],
+    slots: [{ role: { role: 'choice' }, subject: null, allowed: [0, 1], min: 1, max: 3, repeat: false }] } };
+  assert.deepEqual(click(once, tablePick(once, labels, null)!, [[0]], 'h-a'), [[]]);
+});
+
+test('candidates nothing on the visible table reaches, such as a graveyard card, are prompt buttons', () => {
+  const request: Decision = {
+    reason: { reason: 'priority' }, player: 0, token: 't7',
+    candidates: [
+      { candidate: 'action', action: { action: 'pass' } },
+      { candidate: 'action', action: { action: 'cast', card: 'h-a' } },
+      { candidate: 'action', action: { action: 'cast', card: 'h-b' } },
+    ],
+    shape: { shape: 'pick', slots: [{ role: { role: 'choice' }, subject: null, allowed: [0, 1, 2], min: 1, max: 1, repeat: false }], rules: [] },
+  };
+  const pick = tablePick(request, labels, null)!;
+  // h-b sits in a graveyard pile, which shows at most its top card.
+  assert.deepEqual(promptTableOptions(pick, handle => handle === 'h-a').map(o => o.index), [0, 2]);
+});
+
+test('two abilities on one card read apart by core source text, or use the compact form', () => {
+  const ability = (index: number) => ({ candidate: 'action', action: { action: 'activate_ability', object: 'b-c', ability: { ability: 'printed', index } } }) as const;
+  const request: Decision = {
+    reason: { reason: 'priority' }, player: 0, token: 't8',
+    candidates: [ability(0), ability(1)],
+    shape: { shape: 'pick', slots: [{ role: { role: 'choice' }, subject: null, allowed: [0, 1], min: 1, max: 1, repeat: false }], rules: [] },
+  };
+  const same = { text: 'Activate ability' };
+  // Source texts here are opaque fixtures, not card text.
+  const context = { candidates: [{ ...same, source: { kind: 'activated', oracle_id: 'o', text: 'source one' } }, { ...same, source: { kind: 'activated', oracle_id: 'o', text: 'source two' } }] } as never;
+  const labelled = tablePick(request, labels, context)!;
+  const texts = labelled.options.map(o => o.label);
+  assert.equal(new Set(texts).size, 2);
+  assert.ok(texts[0]!.endsWith('source one') && texts[1]!.endsWith('source two'));
+  // Without source text the two would read the same: no one-click submit.
+  assert.equal(tablePick(request, labels, { candidates: [same, same] }), null);
+});
+
+test('subject pairings and other shapes use the compact form', () => {
   const base = { reason: { reason: 'priority' }, player: 0, token: 't3', candidates: [{ candidate: 'object', object: 'h-a' }, { candidate: 'player', player: 1 }] } as const;
   const attack: Decision = { ...base, candidates: [...base.candidates], shape: { shape: 'pick', rules: [],
     slots: [{ role: { role: 'attack_with' }, subject: 0, allowed: [1], min: 0, max: 1, repeat: false }] } };
   assert.equal(tablePick(attack, labels, null), null);
-  const repeat: Decision = { ...base, candidates: [...base.candidates], shape: { shape: 'pick', rules: [],
-    slots: [{ role: { role: 'choice' }, subject: null, allowed: [0, 1], min: 0, max: 3, repeat: true }] } };
-  assert.equal(tablePick(repeat, labels, null), null);
   const order: Decision = { ...base, candidates: [...base.candidates], shape: { shape: 'order', items: [0, 1], min: 2, max: 2 } };
   assert.equal(tablePick(order, labels, null), null);
 });

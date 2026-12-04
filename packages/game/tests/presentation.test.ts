@@ -79,10 +79,15 @@ test('live table model uses permitted data, exact totals and keeps private hand 
   if (changed.state.status !== 'available') assert.fail();
   const card = changed.state.observation.view.objects.find(object => object.zone.zone === 'hand')!;
   card.zone = { zone: 'graveyard', owner: 0 };
-  changed.state.observation.view.players[0]!.life = '40';
+  changed.state.observation.view.players[0]!.life = '9007199254740993';
+  changed.state.observation.view.players[1]!.poison_counters = '9007199254740993';
+  changed.state.observation.view.players[0]!.mana = { G: '9007199254740993' };
   changed.lifecycle = { status: 'faulted' };
   const table = livePlayModel(changed, metadata)!;
-  assert.equal(table.player.id, 'seat:0'); assert.equal(table.player.life, 40);
+  // Core's exact quantities are shown as given, never rounded through Number.
+  assert.equal(table.player.id, 'seat:0'); assert.equal(table.player.life, '9007199254740993');
+  assert.equal(table.player.counters.find(badge => badge.key === 'mana-G')?.value, '9007199254740993');
+  assert.equal(table.opponents?.[0]?.counters.find(badge => badge.key === 'poison')?.value, '9007199254740993');
   assert.equal(table.opponents?.length, 3); assert.deepEqual(table.opponents?.map(seat => seat.id), ['seat:1', 'seat:2', 'seat:3']);
   const graveyard = table.piles.find(pile => pile.id === 'graveyard')!;
   assert.equal(graveyard.count, 1); assert.equal(graveyard.top?.id, card.handle);
@@ -104,6 +109,40 @@ test('live table model uses permitted data, exact totals and keeps private hand 
     assert.equal(route(other, 'battlefield'), null, other);
   assert.equal(livePlayModel({ ...changed, state: { status: 'pending' } }, metadata), null);
   assert.ok(livePlayModel(changed, null)!.hand.cards.every(value => value.face.name === 'Unidentified card' && !value.face.image));
+});
+
+test('a graveyard shows a top card only when core order cannot matter; face-down shows only core characteristics', async () => {
+  const { livePlayModel } = await import('../web/src/presentation/live-play.ts');
+  const changed = structuredClone(resume);
+  if (changed.state.status !== 'available') assert.fail();
+  const { view } = changed.state.observation;
+  const [first, second, third] = view.objects.filter(object => object.zone.zone === 'hand');
+  // The view lists objects by handle, not graveyard order.
+  first!.zone = { zone: 'graveyard', owner: 0 }; second!.zone = { zone: 'graveyard', owner: 0 };
+  third!.zone = { zone: 'battlefield' }; third!.face_down = true; third!.characteristics = null;
+  const table = livePlayModel(changed, metadata)!;
+  const graveyard = table.piles.find(pile => pile.id === 'graveyard')!;
+  assert.equal(graveyard.count, 2); assert.equal(graveyard.top, null);
+  const down = table.battlefield.flat().flatMap(lane => lane.cards).find(card => card.id === third!.handle)!;
+  assert.deepEqual(down.face, { name: 'Face-down', typeLine: null, stats: null });
+  assert.equal(down.liveStats, undefined);
+  // Without characteristics core does not say it is a creature.
+  assert.ok(!table.battlefield[0]![0]!.cards.some(card => card.id === third!.handle));
+});
+
+test('stack entries state their targets, X and chosen modes for a response', async () => {
+  const { livePlayModel } = await import('../web/src/presentation/live-play.ts');
+  const changed = structuredClone(resume);
+  if (changed.state.status !== 'available') assert.fail();
+  const { view } = changed.state.observation;
+  const target = view.objects.find(object => object.zone.zone === 'command')!;
+  view.stack = [{ spell: null, controller: 1, cast_complete: true, x: '9007199254740993', chosen_modes: [1],
+    targets: [{ announced: target.handle, current: target.handle }, { announced: 'gone-1', current: null }], player_targets: [2] }];
+  const facts = livePlayModel(changed, metadata)!.stack!.cards[0]!.facts ?? [];
+  const name = livePlayModel(changed, metadata)!.player.zones[0]!.cards[0]!.face.name;
+  assert.ok(facts.includes(`Targets: ${name}, a target that is gone, Seat 3`), facts.join(' | '));
+  assert.ok(facts.includes('X = 9007199254740993'));
+  assert.ok(facts.includes('Chosen modes: Mode 2'));
 });
 
 test('live table model states core face, creature-type and stack facts', async () => {

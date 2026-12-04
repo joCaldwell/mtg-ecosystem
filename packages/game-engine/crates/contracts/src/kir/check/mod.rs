@@ -60,7 +60,8 @@ pub enum RefKind {
     Number,
     /// CR 608.2d: a value (not an object) a resolution choice named.
     ChosenValue,
-    RevealedLibrary,
+    /// CR 701.20a, 701.20e: the cards an inspection shows.
+    Inspected,
     Pool,
     /// CR 608.2d: the players a player choice chose together; it denotes
     /// a group, never one player.
@@ -315,6 +316,15 @@ pub fn step_reads(node: &Node) -> Option<BTreeSet<u32>> {
     Some(walk.step_reads)
 }
 
+/// The bound variables a node reads, nested ones included, whether or not
+/// the node binds them. `None` when the scan could not inspect an operand.
+pub fn bound_reads(node: &Node) -> Option<BTreeSet<u32>> {
+    let env = scan_env();
+    let mut walk = Walk::scan(&env, None);
+    walk.node(node, false).ok()?;
+    Some(walk.bound_reads)
+}
+
 /// Whether a program can distinguish the subjects of a grouped trigger
 /// (CR 603.2c). If an operand could not be inspected, the fold has no proof.
 pub fn reads_event_subject(program: &SpellProgram) -> bool {
@@ -414,7 +424,7 @@ struct Walk<'a, 'e> {
     /// earlier steps' results (core `enclosing_seq`).
     direct_sequence_member: bool,
     /// Whether the node being checked is inside an iteration or choice body
-    /// (`ForEach`, `Choose`, `RevealTop`), which may perform it once per
+    /// (`ForEach`, `Choose`, `Inspect`), which may perform it once per
     /// member or choice. A durable result's origin records only its node
     /// address (`Node::performed_once_at`), so it is admitted outside such
     /// bodies only.
@@ -576,6 +586,9 @@ impl<'a, 'e> Walk<'a, 'e> {
                     if let Some(found) = &mut self.event_subject {
                         *found = true;
                     }
+                }
+                Ref::BoundVar { id } => {
+                    self.bound_reads.insert(*id);
                 }
                 _ => {}
             }
@@ -974,13 +987,13 @@ impl<'a, 'e> Walk<'a, 'e> {
             } => {
                 self.expect(
                     &Ref::BoundVar { id: *var },
-                    &[RefKind::RevealedLibrary],
+                    &[RefKind::Inspected],
                     "revealed pool",
                 )?;
                 if let Some(id) = except {
                     self.expect(
                         &Ref::BoundVar { id: *id },
-                        &[RefKind::RevealedLibrary],
+                        &[RefKind::Inspected],
                         "excluded pool",
                     )?;
                 }
@@ -1758,7 +1771,7 @@ impl<'a, 'e> Walk<'a, 'e> {
 
     /// A child node with its own step numbering.
     ///
-    /// Every such body is a `ForEach`, `Choose` or `RevealTop` body. One
+    /// Every such body is a `ForEach`, `Choose` or `Inspect` body. One
     /// walked as direct (`in_control` false) is the top-level
     /// player-distributing `ForEach`, performed once across its members
     /// (CR 608.2e), or a per-player control change whose one step core
@@ -1968,31 +1981,72 @@ impl<'a, 'e> Walk<'a, 'e> {
                 }
                 Ok(())
             }
-            Node::RevealTop {
+            Node::Inspect {
                 var,
-                player,
-                count,
-                until,
+                viewer,
+                source,
+                visibility,
                 body,
             } => {
-                self.player(player)?;
-                if *count == 0
-                    || !(player.is_you()
+                self.single_player(viewer)?;
+                // CR 701.20e: a look shows cards only to the controller,
+                // who stays the one viewer while the body is performed.
+                if *visibility == InspectVisibility::Private && !viewer.is_you() {
+                    return unaudited("private inspection viewer");
+                }
+                // The inspected player is the controller or an announced
+                // target, or the owner of one (CR 115.1, 608.2c).
+                let inspected = |player: &PlayerExpr| {
+                    player.is_you()
+                        || player.target_slot().is_some()
                         || matches!(
                             player,
                             PlayerExpr::OwnerOf {
                                 object: Ref::Target { .. }
                             }
-                        ))
-                {
-                    return unaudited("reveal library subject or count");
-                }
-                self.bind(*var, RefKind::RevealedLibrary)?;
+                        )
+                };
+                let until = match source {
+                    InspectSource::LibraryTop {
+                        player,
+                        count,
+                        until,
+                    } => {
+                        self.single_player(player)?;
+                        if *count == 0 || !inspected(player) {
+                            return unaudited("inspected library subject or count");
+                        }
+                        // CR 701.20a: only a reveal runs "until" a match.
+                        if until.is_some() && *visibility != InspectVisibility::Public {
+                            return unaudited("private inspection until");
+                        }
+                        until.as_ref()
+                    }
+                    InspectSource::Hand { player } => {
+                        self.single_player(player)?;
+                        if !inspected(player) {
+                            return unaudited("inspected hand subject");
+                        }
+                        None
+                    }
+                    // CR 701.20a: revealing cards an enclosing inspection
+                    // already bound.
+                    InspectSource::Objects { set } => {
+                        if *visibility != InspectVisibility::Public
+                            || !matches!(set, SetExpr::Revealed { .. })
+                        {
+                            return unaudited("inspected objects");
+                        }
+                        self.control_set(set)?;
+                        None
+                    }
+                };
+                self.bind(*var, RefKind::Inspected)?;
                 // CR 701.20a: the found cards are revealed library cards
                 // matching a filter that reads no hidden or private state.
                 if let Some(until) = until {
                     let found = Self::library_card_filter(&until.filter)
-                        .and_then(|()| self.bind(until.found, RefKind::RevealedLibrary));
+                        .and_then(|()| self.bind(until.found, RefKind::Inspected));
                     if let Err(error) = found {
                         self.bound.pop();
                         return Err(error);
@@ -2112,7 +2166,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                 self.bind(
                     *var,
                     if revealed {
-                        RefKind::RevealedLibrary
+                        RefKind::Inspected
                     } else {
                         RefKind::Pool
                     },
@@ -3277,7 +3331,7 @@ fn visit_verbs_in<'a>(node: &'a Node, enter_triggers: bool, visit: &mut impl FnM
             }
             visit_verbs_in(body, enter_triggers, visit)
         }
-        Node::ForEach { body, .. } | Node::Choose { body, .. } | Node::RevealTop { body, .. } => {
+        Node::ForEach { body, .. } | Node::Choose { body, .. } | Node::Inspect { body, .. } => {
             visit_verbs_in(body, enter_triggers, visit)
         }
         Node::Delayed { program, .. } | Node::Reflexive { program, .. } if enter_triggers => {

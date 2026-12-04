@@ -18,7 +18,8 @@
 .detail, .status { margin: 0; font-size: var(--game-text-small); color: var(--game-muted); line-height: 1.4; }
 .status { color: var(--game-text); }
 .body { flex: 1 1 100%; min-inline-size: 0; max-block-size: 40vh; overflow: auto; }
-.actions { display: flex; flex-wrap: wrap; gap: .5rem; margin-inline-start: auto; }
+/* Long candidate lists scroll inside the bar instead of covering the table. */
+.actions { display: flex; flex-wrap: wrap; gap: .5rem; margin-inline-start: auto; max-block-size: min(12rem, 30vh); overflow-y: auto; overscroll-behavior: contain; }
 .action { display: inline-flex; align-items: center; gap: .5rem; }
 .action[data-primary] { border-color: var(--game-accent); background: rgb(106 163 255 / .18); font-weight: 600; }
 .action[data-pressed] { border-color: var(--game-good); background: rgb(74 222 128 / .16); }
