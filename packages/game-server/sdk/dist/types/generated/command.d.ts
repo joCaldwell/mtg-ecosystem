@@ -486,6 +486,7 @@ export type EventObjectRole =
       | "sacrificed"
       | "left_battlefield"
     )
+  | "mana_producer"
   | "blocker"
   | "zone_change_successor";
 /**

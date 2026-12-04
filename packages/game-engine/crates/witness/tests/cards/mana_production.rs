@@ -393,6 +393,7 @@ fn mana_events_regal_freezes_the_monarch_gate() {
             board
                 .permanent_or_hand("Regal Behemoth", 1, 1, false)
                 .permanent_or_hand("Forest", 1, 1, false)
+                .permanent_or_hand("Sol Ring", 0, 0, false)
                 .libraries("Forest", 4)
                 .prepare(),
         );
@@ -419,6 +420,9 @@ fn mana_events_regal_freezes_the_monarch_gate() {
         pick_color(&mut game, q, Color::U);
         assert_eq!(Driver::request(&mut game, q).reason, Reason::Priority);
         assert_eq!(mana(&game, Color::U), 1.into());
+        activate_mana(&mut game, q, 10);
+        assert_eq!(Driver::request(&mut game, q).reason, Reason::Priority);
+        assert_eq!(mana(&game, Color::C), 2.into());
         Driver::pass(&mut game);
         let opponent = Driver::request(&mut game, q).player;
         assert_eq!(opponent, PlayerId(1));

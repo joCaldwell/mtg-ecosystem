@@ -879,6 +879,7 @@ export type EventObjectRole =
       | "sacrificed"
       | "left_battlefield"
     )
+  | "mana_producer"
   | "blocker"
   | "zone_change_successor";
 /**
@@ -2578,6 +2579,11 @@ export type EventPattern =
       object: Pred;
     }
   | {
+      /**
+       * CR 106.12, 106.12a: qualify the tap by the mana it produced
+       * as its own ability's cost. Match at production, after the tap.
+       */
+      activator?: PlayerExpr | null;
       event: "becomes_tapped";
       object: Pred;
     }
