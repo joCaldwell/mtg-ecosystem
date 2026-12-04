@@ -505,3 +505,83 @@ test("log entries state what actually happened", () => {
   t.act({ type: "counter", ids: [b, c], name: "+1/+1", delta: 1 });
   assert.deepEqual(shown(t).slice(-2).map((e) => [e.cards, e.private ?? false, e.labels]), [[[oracle(t, b)], false, undefined], [[oracle(t, c)], true, ["Face-down 1"]]]);
 });
+
+test("the service enforces what each intent means, whatever the client sends", () => {
+  const t = table(["id-counterspell"]);
+  const spell = find(t, "hand", "id-counterspell"), ring = find(t, "hand", "id-solring");
+  const land = find(t, "hand", "id-forest");
+  const spells = () => t.view.session.frame.stats.spells;
+  const before = spells();
+  // A land is played, never cast: not onto the stack either (CR 305.1, 305.9).
+  assert.throws(() => t.act({ type: "move", ids: [land], zone: "stack", intent: "cast" }), /land is played/);
+  t.act({ type: "move", ids: [land], zone: "stack" });
+  assert.equal(spells(), before, "putting a land on the stack is not a spell");
+  // An instant resolves only into the graveyard (CR 608.2n); a permanent
+  // spell only onto the battlefield (CR 608.3).
+  t.act({ type: "move", ids: [spell, ring], zone: "stack", intent: "cast" });
+  assert.throws(() => t.act({ type: "move", ids: [spell], zone: "battlefield", intent: "resolve" }), /graveyard/);
+  assert.throws(() => t.act({ type: "move", ids: [ring], zone: "graveyard", intent: "resolve" }), /battlefield/);
+  assert.equal(ids(t).stack.includes(spell), true);
+  t.act({ type: "move", ids: [spell], zone: "graveyard", intent: "resolve" });
+  t.act({ type: "move", ids: [ring], zone: "battlefield", intent: "resolve" });
+  assert.equal(spells(), before + 2);
+});
+
+test("a face-down permanent saved in another lane reloads in the creature row", () => {
+  const t = table();
+  const land = find(t, "hand", "id-forest");
+  t.act({ type: "move", ids: [land], zone: "battlefield", intent: "land" });
+  t.act({ type: "face-down", ids: [land], face_down: true });
+  // An older build left it in the land lane.
+  store(t, (stored) => { stored.frame.objects[land].row = "lands"; });
+  assert.equal(reload(t).frame.objects[land].row, "creatures");
+  // Moving it to another lane keeps it with the creatures while face down.
+  t.act({ type: "move", ids: [land], zone: "battlefield", row: "lands" });
+  assert.equal(t.view.session.frame.objects[land].row, "creatures");
+  t.act({ type: "face-down", ids: [land], face_down: false });
+  assert.equal(t.view.session.frame.objects[land].row, "lands");
+});
+
+test("a token copy enters untapped with no counters (CR 707.2)", () => {
+  const t = table();
+  const ring = find(t, "hand", "id-solring");
+  t.act({ type: "move", ids: [ring], zone: "battlefield" });
+  t.act({ type: "tap", ids: [ring], tapped: true });
+  t.act({ type: "counter", id: ring, name: "p1p1", delta: 3 });
+  t.act({ type: "token", copy_id: ring });
+  const copy = t.view.session.frame.objects[ids(t).battlefield.at(-1)!];
+  assert.deepEqual([copy.oracle_id, copy.token, copy.tapped, { ...copy.counters }], [oracle(t, ring), true, false, {}]);
+  const original = t.view.session.frame.objects[ring];
+  assert.deepEqual([original.tapped, { ...original.counters }], [true, { p1p1: 3 }]);
+});
+
+test("cards inserted into the library together each log their own position", () => {
+  const t = table();
+  const [a, b] = ids(t).hand;
+  t.act({ type: "move", ids: [b], zone: "graveyard" });
+  t.act({ type: "move", ids: [a, b], zone: "library", index: 0 });
+  assert.deepEqual(ids(t).library.slice(0, 2), [a, b]);
+  assert.deepEqual(shown(t).slice(-2).map((e) => [e.from, e.cards, e.position]), [
+    ["hand", [oracle(t, a)], 1], ["graveyard", [oracle(t, b)], 2],
+  ]);
+});
+
+test("a card drawn from the bottom is public when it was known as it was drawn", () => {
+  const t = table();
+  t.act({ type: "mill", count: ids(t).library.length - 2 });
+  const [x, y] = ids(t).library;
+  // Played revealed, the bottom card is hidden; the last one left is the top.
+  t.act({ type: "top-revealed", value: true });
+  t.act({ type: "draw", count: 2, bottom: true });
+  assert.deepEqual(shown(t).slice(-2).map((e) => [e.cards, e.private ?? false]), [
+    [[oracle(t, x)], false], [[oracle(t, y)], true],
+  ]);
+  // A one-off reveal of the only card left: drawn from the bottom, it is public.
+  t.act({ type: "undo" });
+  t.act({ type: "top-revealed", value: false });
+  t.act({ type: "draw", count: 1 });
+  t.act({ type: "reveal" });
+  t.act({ type: "draw", count: 1, bottom: true });
+  assert.deepEqual(shown(t).at(-1)!.private ?? false, false);
+  assert.deepEqual(shown(t).at(-1)!.cards, [oracle(t, y)]);
+});

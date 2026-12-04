@@ -55,17 +55,24 @@ const MAX_NAMES = 5;
 /** The cards an entry acted on: one named card in the sentence; several as
  * a count, listed after a colon; unnamed cards as a count, their public
  * labels closing the line. `bare` drops "cards" after the count ("Milled 2: A, B"). */
-function subject(session: Session, entry: LogEntry, bare = false): { inline: LogPart[]; list: LogPart[] } {
+function subject(session: Session, entry: LogEntry, bare = false): { inline: LogPart[]; list: LogPart[]; listed: boolean } {
   const n = entry.count ?? entry.cards?.length ?? 0;
   if (entry.cards?.length) {
-    const chips: LogPart[] = entry.cards.map((oracle) => ({ oracle, name: session.cards[oracle]?.name ?? "a card" }));
-    if (chips.length === 1 && n <= 1) return { inline: chips, list: [] };
+    // A nameless card, such as a copy of a face-down permanent, is described
+    // by what everyone sees of it, never as an empty name.
+    const chips: LogPart[] = entry.cards.map((oracle) => {
+      const card = session.cards[oracle];
+      if (card?.name) return { oracle, name: card.name };
+      return card?.power != null && card.toughness != null
+        ? `a nameless ${card.power}/${card.toughness} ${(card.type_line || "card").toLowerCase()}` : "a card";
+    });
+    if (chips.length === 1 && n <= 1) return { inline: chips, list: [], listed: false };
     const shown = chips.slice(0, MAX_NAMES), more = chips.length - shown.length;
     const list = shown.flatMap((chip, i) => (i ? [", ", chip] : [chip]));
-    return { inline: [bare ? String(n) : `${n} cards`], list: more > 0 ? [...list, ` and ${more} more`] : list };
+    return { inline: [bare ? String(n) : `${n} cards`], list: more > 0 ? [...list, ` and ${more} more`] : list, listed: true };
   }
   const labels = entry.labels?.length ? ` (${entry.labels.join(", ")})` : "";
-  return { inline: [n === 1 ? "a card" : `${n} cards`], list: labels ? [labels] : [] };
+  return { inline: [n === 1 ? "a card" : `${n} cards`], list: labels ? [labels] : [], listed: false };
 }
 const the = (z: Zone) => (z === "hand" ? "your hand" : z === "command" ? "the command zone" : z === "companion" ? "the companion zone" : `the ${ZONE_LABELS[z].toLowerCase()}`);
 const ordinal = (n: number) => {
@@ -91,9 +98,8 @@ export function describe(session: Session, raw: LogEntry): LogPart[] {
   const n = entry.count ?? entry.cards?.length ?? 0;
   const from = entry.from && entry.from !== entry.to ? ` from ${the(entry.from)}` : "";
   const line = (before: string, after = "", bare = false): LogPart[] => {
-    const { inline, list } = subject(session, entry, bare);
-    const named = list.some((part) => typeof part !== "string");
-    return [before, ...inline, after, ...(named ? [": "] : []), ...list].filter((part) => part !== "");
+    const { inline, list, listed } = subject(session, entry, bare);
+    return [before, ...inline, after, ...(listed ? [": "] : []), ...list].filter((part) => part !== "");
   };
   switch (entry.kind) {
     case "draw": return line("Drew ", entry.position === "bottom" ? " from the bottom" : "", true);

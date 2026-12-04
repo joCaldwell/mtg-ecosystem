@@ -208,7 +208,8 @@ export function buildModel(view: PlaytestView, options: ModelOptions): PlayTable
     ? LANES.map((rows) => rows.map((row) => ({
       id: row,
       label: ROW_LABELS[row],
-      cards: fieldIds.filter((id) => f.objects[id].row === row).map(card),
+      // A face-down permanent is a 2/2 creature (CR 708.2a), whatever lane it was saved in.
+      cards: fieldIds.filter((id) => (f.objects[id].face_down ? "creatures" : f.objects[id].row) === row).map(card),
     })))
     : [];
   const top = (zone: Zone) => {

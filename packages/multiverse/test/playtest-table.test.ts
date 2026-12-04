@@ -326,3 +326,28 @@ test("the log is worded from its public view: face-down permanents are never nam
   assert.equal(lineText(up), "Turned Test Creature face up");
   assert.deepEqual(up.filter((p) => typeof p !== "string"), [{ oracle: "creature", name: "Test Creature" }]);
 });
+
+test("a land dragged onto the stack is only put there, never cast", () => {
+  const view = table([object("l", "land")], { hand: ["l"] });
+  const { play, sent } = recorder(view);
+  play.adapter.move(["l"], { zone: "stack", before: null });
+  assert.deepEqual(sent, [{ type: "move", ids: ["l"], zone: "stack" }]);
+});
+
+test("a face-down permanent saved in another lane renders in the creature row", () => {
+  const view = table([object("down", "land", { face_down: true, row: "lands" }), object("up", "land", { row: "lands" })], { battlefield: ["down", "up"] });
+  const lanes = buildModel(view, options).battlefield.flat();
+  const lane = (id: string) => lanes.find((l) => l.cards.some((c) => c.id === id))?.id;
+  assert.deepEqual([lane("down"), lane("up")], ["creatures", "lands"]);
+});
+
+test("a nameless token copy is described by what everyone sees, never an empty chip", () => {
+  const s = table([], {}).session;
+  s.cards["copy"] = { oracle_id: "copy", name: "", type_line: "Creature", power: "2", toughness: "2", faces: [] } as TableCard;
+  const entry = (e: Omit<LogEntry, "step" | "turn" | "seat">) => ({ step: 1, turn: 1, seat: 0, ...e } as LogEntry);
+  const one = describe(s, entry({ kind: "token", cards: ["copy"], count: 1, to: "battlefield" }));
+  assert.equal(lineText(one), "Created a nameless 2/2 creature");
+  assert.ok(one.every((p) => typeof p === "string"), "no chip without a name");
+  const two = describe(s, entry({ kind: "move", cards: ["copy", "creature"], count: 2, from: "battlefield", to: "graveyard" }));
+  assert.equal(lineText(two), "Put 2 cards into the graveyard from the battlefield: a nameless 2/2 creature, Test Creature");
+});

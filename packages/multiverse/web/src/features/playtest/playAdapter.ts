@@ -109,7 +109,8 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
     const from = zoneOf(id), kind = kindOf(id);
     if (from === to) return undefined;
     if (from === "stack") return (to === "battlefield" && kind !== "spell") || (to === "graveyard" && kind === "spell") ? "resolve" : undefined;
-    if (to === "stack") return "cast";
+    // A land is played, never cast (CR 305.9): onto the stack it is only put.
+    if (to === "stack") return kind === "land" ? undefined : "cast";
     if (from === "hand" && to === "battlefield") return kind === "land" ? "land" : kind === "permanent" ? "cast" : undefined;
     return undefined;
   }

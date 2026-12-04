@@ -5,6 +5,8 @@ import { Button, Icon, IconButton } from "../../ui/index.ts";
 import styles from "./LibraryLook.module.css";
 
 type Place = "top" | "bottom" | "hand" | "graveyard" | "exile";
+/** Where each looked-at card is placed so far. */
+export type LookPlaces = Record<Place, string[]>;
 type Arrange = Extract<PlaytestAction, { type: "arrange-top" }>;
 const PILES = ["hand", "graveyard", "exile"] as const;
 const PLACES: { place: Place; label: string; key: string }[] = [
@@ -22,19 +24,27 @@ const DRAG_TYPE = "application/x-playtest-look";
  * Bottom (the deepest last) take drags and arrow keys; hand, graveyard and
  * exile are a column of drop piles after them.
  * Done applies every placement as one action, sending the looked-at order so
- * the server refuses it if the library changed underneath. */
-export function LibraryLook({ looked, card, playing, height, onDone, onClose }: {
+ * the server refuses it if the library changed underneath. The placements are
+ * reported through `onStage` and restored from `staged`, so they outlive the
+ * strip giving way to another panel. */
+export function LibraryLook({ looked, staged, card, playing, height, onStage, onDone, onClose }: {
   /** The looked-at cards, top first. */
   looked: readonly string[];
   /** The strip's height in px, which sizes its cards. */
   height: number;
+  /** Placements from before the strip last unmounted, if any. */
+  staged: LookPlaces | null;
   card: (id: string) => PlayCard;
   playing: boolean;
+  onStage: (places: LookPlaces) => void;
   onDone: (action: Arrange) => void;
   onClose: () => void;
 }) {
   const play = usePlay();
-  const [lists, setLists] = useState<Record<Place, string[]>>(() => fresh(looked));
+  const [lists, setLists] = useState<LookPlaces>(() => staged ?? fresh(looked));
+  const stage = useRef(onStage);
+  stage.current = onStage;
+  useEffect(() => stage.current(lists), [lists]);
   const [chosen, setChosen] = useState<string | null>(looked[0] ?? null);
   const [menu, setMenu] = useState(false);
   const [dragging, setDragging] = useState<string | null>(null);

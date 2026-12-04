@@ -5,7 +5,7 @@ import { faceOf } from "../../domain/table.ts";
 import { Banner, Button, Menu, Segmented, Tabs, useHotkeys, useLocalStorage, useToast } from "../../ui/index.ts";
 import { CountPrompt } from "./CountPrompt.tsx";
 import { HotkeySheet } from "./HotkeySheet.tsx";
-import { LibraryLook } from "./LibraryLook.tsx";
+import { LibraryLook, type LookPlaces } from "./LibraryLook.tsx";
 import { NewGameDialog } from "./NewGameDialog.tsx";
 import { playtestActions, type DayNight, type Destination } from "./playAdapter.ts";
 import { buildModel, cardMaker, type ModelOptions } from "./playModel.ts";
@@ -56,7 +56,11 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
     // The side drawer: notes or the log, or closed.
     [drawer, setDrawer] = useState<"notes" | "log" | null>(null),
     // The cards out for a look at the top of the library, top first.
-    [look, setLook] = useState<string[] | null>(null);
+    [look, setLookState] = useState<string[] | null>(null);
+  // The look's placements so far: they outlive the strip while another panel,
+  // such as a count prompt, takes its place, and go with the look.
+  const staged = useRef<LookPlaces | null>(null);
+  const setLook = (ids: string[] | null) => { staged.current = null; setLookState(ids); };
   const [settings, setSettings] = useLocalStorage("playtest.table", decodeSettings, (x) => JSON.stringify(x));
   // How many cards to look at, and to draw or mill, are remembered.
   const [lookCount, setLookCount] = useLocalStorage("playtest.top", (raw) => raw ?? "3", (value) => value);
@@ -319,7 +323,8 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
               disabled={busy || !playing} onChange={counting === "look" ? setLookCount : setDrawCount} onSubmit={submitCount}
               onClose={(escaped) => { setDialog(null); if (escaped) returnFocus(); else lookOpener.current = null; }} />
           ) : look ? (
-            <LibraryLook key={look.join(" ")} looked={look} card={card} playing={playing} height={lookHeight}
+            <LibraryLook key={look.join(" ")} looked={look} staged={staged.current} card={card} playing={playing} height={lookHeight}
+              onStage={(places) => { staged.current = places; }}
               onDone={(action) => { closeLook(); act(action); }} onClose={closeLook} />
           ) : viewer && (
             <ZoneViewer key={viewer} zone={viewer} order={f.zones[viewer]} card={card} selected={selectedIds}

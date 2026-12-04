@@ -485,6 +485,8 @@ function move(
       obj.row = "creatures";
     }
     if (row) obj.row = row;
+    // A face-down permanent is a 2/2 creature (CR 708.2a): its lane follows.
+    if (obj.face_down) obj.row = "creatures";
   }
   for (const z of ZONES)
     frame.zones[z] = frame.zones[z].filter((id) => !ids.includes(id));
@@ -584,10 +586,13 @@ function moveEntries(
   const f = session.frame, out: LogDraft[] = [];
   // The position the cards actually take: the index is clamped to the
   // library left once they are lifted out of it.
+  // Each card's own position: they go in as one run, so the nth card of the
+  // run lands n - 1 places below the first.
   const remaining = f.zones.library.filter((id) => !ids.includes(id)).length;
-  const position = zone === "library" ? (index === undefined ? "bottom" as const : Math.min(index, remaining) + 1) : undefined;
+  const positionOf = (i: number) => zone !== "library" ? undefined
+    : index === undefined ? "bottom" as const : Math.min(index, remaining) + 1 + i;
   const kind: PlaytestLogKind = intent === "place" ? "move" : intent;
-  for (const id of ids) {
+  for (const [i, id] of ids.entries()) {
     const obj = object(f, id), from = zoneOf(f, id), face = faceOf(session, obj);
     if (intent === "land" && (from !== "hand" || zone !== "battlefield" || !isLand(face)))
       throw new ServiceError("Only a land card from the hand is played onto the battlefield");
@@ -595,12 +600,22 @@ function moveEntries(
       throw new ServiceError("A spell is cast onto the stack");
     if (intent === "cast" && zone === "battlefield" && !faceDown && (isLand(face) || isInstantOrSorcery(face)))
       throw new ServiceError("Instants and sorceries are cast onto the stack");
+    // A land is played, never cast, even with another card type (CR 305.1, 305.9).
+    if (intent === "cast" && !faceDown && isLand(face))
+      throw new ServiceError("A land is played, not cast");
     if (intent === "resolve" && from !== "stack")
       throw new ServiceError("Only a spell on the stack resolves");
+    // An instant or sorcery resolves into its owner's graveyard (CR 608.2n);
+    // a permanent spell onto the battlefield (CR 608.3).
+    if (intent === "resolve" && zone !== (isInstantOrSorcery(face) ? "graveyard" : "battlefield"))
+      throw new ServiceError(isInstantOrSorcery(face)
+        ? "An instant or sorcery resolves into the graveyard"
+        : "A permanent spell resolves onto the battlefield");
     if (from === zone && zone !== "library") continue;
     const hidden = privateMove(f, id, zone, faceDown);
-    const last = out.at(-1);
-    // Consecutive cards with the same route and visibility share an entry.
+    const last = out.at(-1), position = positionOf(i);
+    // Consecutive cards with the same route and visibility share an entry,
+    // which states the first card's position.
     if (last && last.from === from && !!last.private === hidden) {
       last.cards!.push(obj.oracle_id);
       last.count = last.cards!.length;
@@ -663,10 +678,15 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
     case "draw": {
       const lib = f.zones.library;
       const ids = action.bottom ? lib.slice(Math.max(0, lib.length - action.count)).reverse() : lib.slice(0, action.count);
-      // With the top revealed, each card is seen as it becomes the top
-      // before it is drawn; a card revealed once is known as it is drawn.
-      const seen = (id: string) => !action.bottom && (f.player.top_revealed || id === f.revealed);
-      log.push(...byVisibility(f, ids, (id) => !seen(id),
+      // Each card is public when it was known at the moment it was drawn:
+      // the revealed card, or the top while the top is played revealed. Drawn
+      // from the bottom, a card is the top only once it is the last left.
+      const left = [...lib], seen = new Set<string>();
+      for (const id of ids) {
+        if (id === f.revealed || (f.player.top_revealed && left[0] === id)) seen.add(id);
+        left.splice(left.indexOf(id), 1);
+      }
+      log.push(...byVisibility(f, ids, (id) => !seen.has(id),
         { kind: "draw", from: "library", to: "hand", position: action.bottom ? "bottom" : 1 }));
       move(f, ids, "hand");
       break;
@@ -852,6 +872,9 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
           attached_to: null,
           cast_count: 0,
           summoning_sick: false,
+          // Status and counters are not copiable values (CR 707.2).
+          tapped: false,
+          counters: {},
         };
         // A copy of a face-down permanent copies its face-down values: a
         // face-up nameless 2/2 that cannot be turned face up (CR 707.2, 708.2a).
@@ -966,7 +989,9 @@ const objectSchema = z.object({
   toughness: z.string().nullable(),
   attached_to: z.string().nullable(),
   cast_count: z.number().int().min(0),
-});
+  // A face-down permanent sits with the creatures (CR 708.2a), whatever lane
+  // an older session saved it in.
+}).transform((obj) => (obj.face_down && obj.row !== "creatures" ? { ...obj, row: "creatures" as const } : obj));
 const frameObject = z.object({
   // Frames saved before the log are step 0: the log starts after them.
   step: z.number().int().min(0).default(0),

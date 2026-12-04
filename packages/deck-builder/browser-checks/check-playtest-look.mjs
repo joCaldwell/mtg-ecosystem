@@ -2,8 +2,8 @@
 // looking at the top of the library asks for N first, in a popover by the
 // library that takes focus and confirms a quick number in one click, and
 // renders only those cards; Escape belongs to the innermost open thing, keeps staged placements
-// while focus is elsewhere, and returns focus to the opener; Done applies the
-// staged arrangement in one step.
+// while focus is elsewhere or another library prompt takes the strip's place,
+// and returns focus to the opener; Done applies the staged arrangement in one step.
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright-core';
 
@@ -112,6 +112,19 @@ try {
   await strip.waitFor();
   await strip.locator(`[data-look="${library[0]}"]`).focus();
   await page.keyboard.press('b');
+  const bottom = strip.locator('[data-place="bottom"] [data-look]');
+  assert.equal(await bottom.count(), 1);
+  // Another count prompt takes the strip's place; cancelled, the strip
+  // comes back with its placements.
+  await page.getByRole('button', { name: 'More' }).click();
+  await page.getByText('Draw several…', { exact: true }).click();
+  const drawPrompt = page.getByRole('dialog', { name: 'Draw cards' });
+  await drawPrompt.waitFor();
+  await page.keyboard.press('Escape');
+  await drawPrompt.waitFor({ state: 'detached' });
+  await strip.waitFor();
+  assert.equal(await bottom.count(), 1, 'staging survives the count prompt');
+  assert.equal(await bottom.first().getAttribute('data-look'), library[0]);
   await strip.getByRole('button', { name: 'Done' }).click();
   await strip.waitFor({ state: 'detached' });
   await page.waitForTimeout(500);
@@ -119,7 +132,7 @@ try {
   assert.deepEqual(after.slice(0, 2), library.slice(1, 3));
   assert.equal(after.at(-1), library[0]);
   assert.deepEqual(errors, []);
-  console.log('PASS: count popover before any card (focused, quick numbers), look at 1 renders one card, Escape scoped (menu, other input, panel), focus returns, Done arranges.');
+  console.log('PASS: count popover before any card (focused, quick numbers), look at 1 renders one card, Escape scoped (menu, other input, panel), focus returns, staging survives another count prompt, Done arranges.');
 } finally {
   await browser.close();
 }
