@@ -250,18 +250,15 @@ fn frozen_temporal_operands_carry_their_exact_window_and_fields() {
     assert!(turn_facts::spell_cast(&paid, kir::HistoryWindow::CastInProgress).is_none());
 }
 
-/// CR 603.2: a "while" gate on a player designation (CR 724.1) or on a cast
-/// event (CR 601.2) is not read on the event row; each rejects by name, classed
-/// by the lowered event or its condition. The archive's gates of both classes reject earlier
-/// (Emberwilde Captain; Tamiyo, Upriser Crowned; Regal Behemoth and Fire Lord
-/// Azula at the account; Social Snub and Ancestral Communion at the block
-/// kind), so each class is shown here on a fragment.
+/// CR 603.2 and 725.3: a source attack can read the monarch at match time.
+/// The opponent attack in Emberwilde Captain and cast events keep their
+/// located gate rejections.
 #[test]
-fn event_gates_reject_designations_and_casts_by_name() {
+fn event_gates_read_designations_on_supported_events() {
     let creature = card(CardKind::Creature);
     let attacks = json!({"trigger":"attacks","what":{"ref":"this","noun":"creature"}});
-    let gate = |condition| {
-        json!({"trigger":"event-gated","event":attacks,
+    let gate = |event, condition| {
+        json!({"trigger":"event-gated","event":event,
             "gate":{"gate":"condition","condition":condition}})
     };
     let read = |raw: serde_json::Value| {
@@ -270,19 +267,35 @@ fn event_gates_reject_designations_and_casts_by_name() {
         })
     };
     let monarch = json!({"condition":"designation","who":{"player":"you"},"designation":"monarch"});
+    let (pattern, condition) = read(gate(attacks.clone(), monarch.clone())).unwrap();
+    assert!(
+        matches!(pattern, EventPattern::Attacks { attacker, .. } if attacker == kir::Pred::source())
+    );
     assert_eq!(
-        read(gate(monarch)).unwrap_err().reason,
+        condition,
+        Some(kir::Cond::Designated {
+            players: kir::PlayerExpr::you(Context::Triggered),
+            designation: kir::PlayerDesignation::Monarch,
+        })
+    );
+    let opponent_attacks_you = json!({"trigger":"player-attacks","who":{"player":"an-opponent"},
+        "per":"declaration","whom":{"player":"you"}});
+    assert_eq!(
+        read(gate(opponent_attacks_you, monarch))
+            .unwrap_err()
+            .reason,
         "trigger:event_gated:designation"
     );
     let dinosaur = json!({"condition":"control","who":{"player":"you"},
         "what":{"ref":"filter","filter":{"subtypes":["Dinosaur"]},
             "count":{"amount":"fixed","value":1}}});
-    let (pattern, gate) = read(gate(dinosaur.clone())).unwrap();
-    assert!(matches!(pattern, EventPattern::Attacks { .. }) && gate.is_some());
-    let cast = json!({"trigger":"event-gated",
-        "event":{"trigger":"cast","who":{"player":"an-opponent"},"what":{"cls":"spell"}},
-        "gate":{"gate":"condition","condition":dinosaur}});
-    assert_eq!(read(cast).unwrap_err().reason, "trigger:event_gated:cast");
+    let (pattern, condition) = read(gate(attacks, dinosaur.clone())).unwrap();
+    assert!(matches!(pattern, EventPattern::Attacks { .. }) && condition.is_some());
+    let cast = json!({"trigger":"cast","who":{"player":"an-opponent"},"what":{"cls":"spell"}});
+    assert_eq!(
+        read(gate(cast, dinosaur)).unwrap_err().reason,
+        "trigger:event_gated:cast"
+    );
 }
 
 #[test]
