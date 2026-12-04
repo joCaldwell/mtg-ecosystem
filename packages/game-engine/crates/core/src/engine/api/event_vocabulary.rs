@@ -67,8 +67,8 @@ pub enum ProposedEvent {
         object: ObjectId,
         target: Option<ObjectId>,
     },
-    ReversePermanentMana {
-        receipt: Box<PermanentManaUndo>,
+    ReverseManaActivation {
+        receipt: Box<ManaActivationReceipt>,
     },
     DestroyPermanent {
         object: ObjectId,
@@ -198,23 +198,15 @@ pub enum ProposedEvent {
         next: TurnState,
         owner: PlayerId,
     },
-    ReverseMana {
-        player: PlayerId,
-        color: Color,
-        amount: Quantity,
-        source: Option<ObjectId>,
-        remove_zero: bool,
-    },
     Tap {
         object: ObjectId,
     },
     AddMana {
         player: PlayerId,
-        color: Color,
-        amount: Quantity,
         source: ObjectId,
+        buckets: Vec<ManaBucket>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        restriction: Option<ManaUnitRule>,
+        activation: Option<ManaActivationEvidence>,
     },
     Move {
         object: ObjectId,

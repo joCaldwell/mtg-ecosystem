@@ -353,7 +353,7 @@ fn relic_of_legends_taps_a_legendary_creature_with_the_source_already_tapped() {
 /// permanent is a nonlegendary creature, or which names the Relic's other
 /// ability (which has no written tap), fails state validation and restore.
 fn forged_relic_receipts_reject(game: &Game, helper: ObjectId) {
-    let edit = |forge: &dyn Fn(&mut mtg_core::PermanentManaUndo), board: &dyn Fn(&mut Game)| {
+    let edit = |forge: &dyn Fn(&mut mtg_core::ManaActivationReceipt), board: &dyn Fn(&mut Game)| {
         let mut forged = game.fork();
         let (Frame::Mana { cast } | Frame::Payment { cast, .. }) = &mut forged.state.rules.frame
         else {
@@ -362,7 +362,7 @@ fn forged_relic_receipts_reject(game: &Game, helper: ObjectId) {
         let receipt = cast
             .mana_activations
             .iter_mut()
-            .find_map(|a| a.permanent.as_mut())
+            .find(|a| a.tapped_other == Some(helper))
             .expect("the Relic's receipt");
         assert_eq!(receipt.tapped_other, Some(helper));
         forge(receipt);
@@ -389,7 +389,10 @@ fn forged_relic_receipts_reject(game: &Game, helper: ObjectId) {
         },
     );
     assert_eq!(err, "mana receipt ability evidence");
-    let err = edit(&|receipt| receipt.slot = Default::default(), &|_| {});
+    let err = edit(
+        &|receipt| receipt.ability = ManaAbilityIdentity::Printed { index: 0 },
+        &|_| {},
+    );
     assert_eq!(err, "mana receipt ability evidence");
 }
 

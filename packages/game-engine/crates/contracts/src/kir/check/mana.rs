@@ -105,6 +105,34 @@ impl Walk<'_, '_> {
         production: &ManaProduction,
         rule: Option<&crate::ManaUnitRule>,
     ) -> Result<(), KirError> {
+        if self
+            .env
+            .event
+            .is_some_and(|event| event.pattern().taps_for_mana())
+        {
+            // CR 605.4a, 608.2c: the one player instructed to add mana
+            // is the chooser. All role expressions are checked by the walk.
+            let recipient = player.is_you()
+                || matches!(
+                    player,
+                    PlayerExpr::Is {
+                        who: Ref::EventPlayer {
+                            role: EventPlayerRole::ActivatingPlayer
+                                | EventPlayerRole::ControllerOfEventObject
+                        }
+                    }
+                );
+            return if recipient
+                && rule.is_none()
+                && matches!(
+                    production,
+                    ManaProduction::AnyColor | ManaProduction::Fixed { symbols: _ }
+                ) {
+                Ok(())
+            } else {
+                unaudited("mana-production:immediate-body")
+            };
+        }
         if *player != PlayerExpr::you(self.env.context) {
             return unaudited("unbound mana recipient");
         }

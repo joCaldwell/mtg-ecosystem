@@ -252,6 +252,7 @@ fn frame_decision(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
         Frame::TurnFaceUp { payment } => txn.face_up_request(payment)?,
         Frame::AttackPayment { payment } => txn.attack_payment_request(payment)?,
         Frame::ManaAbility { activation } => return txn.permanent_mana_request(activation),
+        Frame::ManaTrigger { mana } => txn.mana_child_request(mana)?,
         Frame::CommanderReturn {
             object,
             destination,

@@ -128,7 +128,7 @@ fn tap_occurrences(g: &Game, target: ObjectId) -> usize {
         .actuals
         .iter()
         .filter(|a| {
-            matches!(a.facet(FacetKind::TapStatus), Some(Facet::TapStatus { object, tapped: true }) if *object == target)
+            matches!(a.facet(FacetKind::TapStatus), Some(Facet::TapStatus { object, tapped: true, .. }) if *object == target)
         })
         .count()
 }

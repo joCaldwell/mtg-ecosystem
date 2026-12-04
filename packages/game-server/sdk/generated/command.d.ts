@@ -476,6 +476,7 @@ export type ControllerRole =
  */
 export type EventObjectRole =
   | ("entered" | "died" | "dealt_damage" | "damaged" | "cast_spell" | "attacked" | "sacrificed" | "left_battlefield")
+  | "mana_producer"
   | "combat_counterpart"
   | "zone_change_successor";
 /**

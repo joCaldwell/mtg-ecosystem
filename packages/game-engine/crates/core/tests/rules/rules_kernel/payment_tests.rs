@@ -608,7 +608,11 @@ fn reversal_preserves_a_preexisting_zero_mana_entry() {
     let Frame::Mana { cast } = &game.state.rules.frame else {
         panic!()
     };
-    assert!(!cast.mana_activations[0].mana_was_absent);
+    assert!(
+        !cast.mana_activations[0].credits[0]
+            .absent
+            .contains(&Color::U)
+    );
     finish(&mut game, 0, true);
     assert_eq!(game.state.rules.players[0].mana, before);
     assert!(!game.state.rules.objects[&third_land].tapped);
@@ -632,10 +636,10 @@ fn restore_rejects_rehashed_forged_casting_mana_receipts() {
         };
         match mutation {
             0 => cast.mana_activations[0].player = PlayerId(1),
-            1 => cast.mana_activations[0].color = Color::G,
-            2 => cast.mana_activations[0].amount = Quantity::from(2),
-            3 => cast.mana_activations[0].object.incarnation = 1,
-            4 => cast.mana_activations[0].mana_was_absent = false,
+            1 => cast.mana_activations[0].credits[0].buckets[0].color = Color::G,
+            2 => cast.mana_activations[0].credits[0].buckets[0].amount = Quantity::from(2),
+            3 => cast.mana_activations[0].source.object.incarnation = 1,
+            4 => cast.mana_activations[0].credits[0].absent.clear(),
             5 => cast.undo_mana = true,
             _ => cast.mana_activations.clear(),
         }

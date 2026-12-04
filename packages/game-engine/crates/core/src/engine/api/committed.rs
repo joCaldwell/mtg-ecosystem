@@ -161,15 +161,7 @@ pub struct StackChange {
 #[serde(default, deny_unknown_fields)]
 pub struct ManaChange {
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub color: Option<Color>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub amount: Option<Quantity>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub source: Option<ObjectId>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub removed_entry: Option<bool>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub restriction: Option<ManaUnitRule>,
+    pub production: Option<ManaProductionFacts>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cost: Option<ManaCost>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
@@ -178,6 +170,40 @@ pub struct ManaChange {
     pub restricted: Vec<RestrictedMana>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub previous: BTreeMap<Color, Quantity>,
+}
+
+/// CR 106.1, 106.3: one type and spending rule within one mana production.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ManaBucket {
+    pub color: Color,
+    pub amount: Quantity,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub restriction: Option<ManaUnitRule>,
+}
+
+/// CR 106.12a: the activated ability and its own paid tap, when it had one.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ManaActivationEvidence {
+    pub ability: ManaAbilityIdentity<ObjectId>,
+    pub source: ObjectId,
+    pub activator: PlayerId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tap: Option<EventId>,
+}
+
+/// CR 106.3, 106.12: a single committed production, even with several types.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ManaProductionFacts {
+    pub source: ObjectId,
+    pub buckets: Vec<ManaBucket>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub activation: Option<ManaActivationEvidence>,
+    /// The permanent’s frozen appearance when its own tap cost committed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub producer_at_tap: Option<Box<ObjectBefore>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -81,7 +81,7 @@ macro_rules! frame_walk {
                 | Frame::Mana { cast: _ }
                 | Frame::Payment { .. } => {},
                 Frame::ResolutionPayment { frame, payment: _ } => visit($Held::Invocation(frame.stack_id)),
-                Frame::ManaAbility { activation: _ } => {}
+                Frame::ManaAbility { activation: _ } | Frame::ManaTrigger { mana: _ } => {}
                 Frame::TurnFaceUp { payment: _ } => {}
                 Frame::AttackPayment { payment: _ } => {}
                 Frame::CounterPlacement { transaction } => visit($Held::Invocation(transaction.frame.stack_id)),
@@ -171,6 +171,7 @@ macro_rules! frame_parent {
             Self::ReplacementOrder { order } => Some(&$($mutable)? order.resume),
             Self::ManaSourceChoice { resume, .. } => Some(resume),
             Self::ManaAbility { activation } => Some(&$($mutable)? activation.resume),
+            Self::ManaTrigger { mana } => Some(&$($mutable)? mana.resume),
             Self::SettleBatch { batch } => match &$($mutable)? batch.completion {
                 BatchCompletion::StateBased { resume, .. } => Some(resume),
                 BatchCompletion::Instruction { frame } => procedure_link!($($mutable)? frame),
@@ -306,6 +307,7 @@ impl Frame {
             | Frame::AttackPayment { payment: _ }
             | Frame::Kernel { task: _ }
             | Frame::ManaAbility { activation: _ }
+            | Frame::ManaTrigger { mana: _ }
             | Frame::Setup
             | Frame::CounterPlacement { transaction: _ }
             | Frame::TriggerOrder { placement: _ }
@@ -534,6 +536,7 @@ pub fn retained_effect_frame<'a>(frames: &'a [Frame], mut frame: &'a Frame) -> &
     loop {
         frame = match frame {
             Frame::ManaAbility { activation } => &frames[activation.resume.0],
+            Frame::ManaTrigger { mana } => &frames[mana.resume.0],
             Frame::SettleBatch { batch } => match &batch.completion {
                 BatchCompletion::Mana { activation } => &frames[activation.resume.0],
                 _ => return frame,

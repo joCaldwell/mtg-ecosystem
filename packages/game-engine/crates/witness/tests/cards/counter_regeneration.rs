@@ -643,7 +643,7 @@ fn counter_regeneration_shield_clears_damage_and_taps_only_its_recipient() {
         .iter()
         .find(|member| {
             matches!(member.facet(FacetKind::TapStatus),
-            Some(Facet::TapStatus { object, tapped: true }) if *object == target)
+            Some(Facet::TapStatus { object, tapped: true, .. }) if *object == target)
         })
         .expect("regeneration tapped the creature");
     assert_eq!(
