@@ -478,11 +478,13 @@ fn nested_draw_identity_and_order_forgeries_fail_rehashed_snapshot_restore() {
     for mutation in 0..4 {
         let mut snapshot: serde_json::Value =
             serde_json::from_str(&game.snapshot().unwrap()).unwrap();
+        let request = &mut snapshot["state"]["frame"]["order"]["request"];
+        assert_eq!(request["choice"]["offer"]["commander_consent"], true);
         match mutation {
             0 => snapshot["state"]["libraries"]["1"] = serde_json::json!([10, 4, 11]),
-            1 => snapshot["state"]["frame"]["object"]["incarnation"] = 99.into(),
+            1 => request["holder"]["incarnation"] = 99.into(),
             2 => {
-                snapshot["state"]["frame"]["destination"] =
+                request["choice"]["offer"]["original"] =
                     serde_json::json!({"zone":"hand","owner":2})
             }
             _ => {

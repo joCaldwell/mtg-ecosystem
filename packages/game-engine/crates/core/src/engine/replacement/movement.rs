@@ -7,7 +7,7 @@ use mtg_contracts::kir::{Atom, Destination, Pred, ReplacementRule, Scope, ZoneEx
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct MoveOffer {
-    pub occurrence: Option<OccurrenceId>,
+    address: Option<MoveAddress>,
     pub member: u32,
     pub original: Zone,
     pub proposed: Zone,
@@ -15,6 +15,13 @@ pub struct MoveOffer {
     pub commander_declined: bool,
     pub commander_consent: bool,
     pub candidates: Vec<MoveCandidate>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MoveAddress {
+    batch_offset: u64,
+    path: Vec<u32>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -74,11 +81,18 @@ pub(in crate::engine) fn settle_move(
     } else {
         owner
     };
-    let offer = MoveOffer {
-        occurrence: context.occurrence.map(|(batch, path)| OccurrenceId {
-            batch,
+    let address = if let Some((batch, path)) = context.occurrence {
+        Some(MoveAddress {
+            batch_offset: batch
+                .checked_sub(txn.step_first_batch.unwrap_or(batch))
+                .ok_or("move proposal predates its rule step")?,
             path: path.to_vec(),
-        }),
+        })
+    } else {
+        None
+    };
+    let offer = MoveOffer {
+        address,
         member: context.member,
         original,
         proposed: original,
@@ -199,7 +213,7 @@ fn commander_consent_is_reasked_only_after_an_actual_modification() {
     };
     for modified in [false, true] {
         let initial = MoveOffer {
-            occurrence: None,
+            address: None,
             member: 0,
             original: hand,
             proposed: hand,

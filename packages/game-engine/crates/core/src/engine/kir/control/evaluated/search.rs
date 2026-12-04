@@ -7,6 +7,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
 use crate::engine::kir::exec::library::{EntryQuestion, EntryReveals};
+use crate::engine::replacement::ReplacementChoice;
 use mtg_contracts::kir::{SearchSpec, SelectionZone};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -747,6 +748,17 @@ fn validate_search(txn: &RulesTxn, task: &Task, progress: &SearchProgress) -> Re
                 && lawful_answer(found)?
         }
         SearchPhase::Settle { found } => {
+            // The pending move must still name one of the frozen picks.
+            if let Frame::ReplacementOrder { order } = &txn.state.rules.frame
+                && let Some(request) = &order.request
+                && matches!(request.choice, ReplacementChoice::Move { .. })
+                && txn
+                    .active_kernel_task()
+                    .is_some_and(|saved| std::ptr::eq(saved, task))
+                && !found.contains(&request.holder)
+            {
+                return Err(invalid());
+            }
             !RulesTxn::search_enters(&search.to)
                 && lawful_answer(found)?
                 && found.windows(2).all(|w| w[0] < w[1])

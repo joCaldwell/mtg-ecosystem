@@ -331,7 +331,7 @@ fn begin_move(
             return txn.complete_evaluated(&task, None, [outcome]);
         }
     };
-    if let Destination::Battlefield { controller, .. } = to {
+    let controller = if let Destination::Battlefield { controller, .. } = to {
         // CR 110.2a, 800.4a: the mover is the invocation's controller;
         // printed text can designate another player (CR 110.2).
         let Resolved::Present(player) = txn.measured_player(&task, controller)? else {
@@ -355,17 +355,23 @@ fn begin_move(
         {
             return txn.commit_moves(&task, &objects, &[], &[], &[], block);
         }
-        task.stage = Stage::Step(StepProgress::Moves {
-            objects,
-            controller: player,
-            hosts: vec![],
-            paid: vec![],
-            revealed: vec![],
-        });
-        txn.install_kernel(task);
-        return Ok(());
-    }
-    txn.commit_moves(&task, &objects, &[], &[], &[], block)
+        Some(player)
+    } else if matches!(what, SetExpr::Matching { .. }) && !objects.is_empty() {
+        // CR 608.2c, 800.4a: a concession during replacement choice
+        // can change the predicate's current matches. Resume the same set.
+        None
+    } else {
+        return txn.commit_moves(&task, &objects, &[], &[], &[], block);
+    };
+    task.stage = Stage::Step(StepProgress::Moves {
+        objects,
+        controller,
+        hosts: vec![],
+        paid: vec![],
+        revealed: vec![],
+    });
+    txn.install_kernel(task);
+    Ok(())
 }
 
 fn move_request(txn: &RulesTxn, task: &Task) -> Result<Option<Decision<Rules>>, String> {
@@ -379,10 +385,9 @@ fn move_request(txn: &RulesTxn, task: &Task) -> Result<Option<Decision<Rules>>, 
     else {
         return Ok(None);
     };
-    let player = *controller;
-    if !txn.is_live(player) {
+    let Some(player) = controller.filter(|p| txn.is_live(*p)) else {
         return Ok(None);
-    }
+    };
     let entrants = txn.present_entrants(objects);
     Ok(txn
         .next_entry_question(player, &entrants, hosts, paid, revealed, Some(player))?
@@ -399,6 +404,9 @@ fn step_moves(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
     }) = task.stage.clone()
     else {
         return Err("missing move progress".into());
+    };
+    let Some(controller) = controller else {
+        return txn.commit_moves(&task, &objects, &[], &[], &[], block);
     };
     let input = txn.rules_mut().pending.take();
     let entrants = txn.present_entrants(&objects);
@@ -420,7 +428,7 @@ fn step_moves(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
     }
     task.stage = Stage::Step(StepProgress::Moves {
         objects: objects.clone(),
-        controller,
+        controller: Some(controller),
         hosts: hosts.clone(),
         paid: paid.clone(),
         revealed: revealed.clone(),
@@ -757,15 +765,7 @@ fn validate_moves(txn: &RulesTxn, task: &Task, progress: &StepProgress) -> Resul
                 Some(Binding::Revealed(members)) if members.contains(object)),
         _ => true,
     };
-    let Destination::Battlefield {
-        controller: intended,
-        ..
-    } = to
-    else {
-        return Err("entry questions outside a battlefield move".into());
-    };
-    if txn.measured_player(task, intended)? != Resolved::Present(*controller)
-        || objects.is_empty()
+    if objects.is_empty()
         || objects.len() > txn.event_group_limit()
         || objects.iter().collect::<BTreeSet<_>>().len() != objects.len()
         || objects
@@ -774,16 +774,38 @@ fn validate_moves(txn: &RulesTxn, task: &Task, progress: &StepProgress) -> Resul
     {
         return Err("invalid move progress".into());
     }
-    if txn.is_live(*controller) {
-        let entrants = txn.present_entrants(objects);
-        txn.next_entry_question(
-            *controller,
-            &entrants,
-            hosts,
-            paid,
-            revealed,
-            Some(*controller),
-        )?;
+    match (to, controller) {
+        (
+            Destination::Battlefield {
+                controller: intended,
+                ..
+            },
+            Some(controller),
+        ) => {
+            if txn.measured_player(task, intended)? != Resolved::Present(*controller) {
+                return Err("invalid move controller".into());
+            }
+            if txn.is_live(*controller) {
+                let entrants = txn.present_entrants(objects);
+                txn.next_entry_question(
+                    *controller,
+                    &entrants,
+                    hosts,
+                    paid,
+                    revealed,
+                    Some(*controller),
+                )?;
+            }
+        }
+        (Destination::Battlefield { .. }, None) => {
+            return Err("missing entry controller".into());
+        }
+        (_, None)
+            if matches!(what, SetExpr::Matching { .. })
+                && hosts.is_empty()
+                && paid.is_empty()
+                && revealed.is_empty() => {}
+        _ => return Err("entry questions outside a battlefield move".into()),
     }
     Ok(())
 }

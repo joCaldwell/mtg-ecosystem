@@ -671,9 +671,15 @@ fn nested_hand_resolution_cost_source_and_cursor_forgery_fail_independent_restor
         // The suspended move waits for the commander owner; the resolving
         // frame names its invocation, and the resolving stack entry is the
         // single owner of the invocation's cost and source.
+        let order = &snapshot["state"]["frame"]["order"];
+        let resume = order["resume"].as_u64().expect("saved move frame") as usize;
         assert_eq!(
-            snapshot["state"]["frame"]["task"]["stage"]["progress"],
-            "moves"
+            order["request"]["choice"]["offer"]["commander_consent"],
+            true
+        );
+        assert_eq!(
+            snapshot["state"]["frames"][resume]["task"]["stage"]["stage"],
+            "run"
         );
         let stack_id = snapshot["state"]["frames"][0]["frame"]["stack_id"].clone();
         let owner = snapshot["state"]["stack"]

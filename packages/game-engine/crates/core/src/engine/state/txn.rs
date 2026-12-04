@@ -108,6 +108,7 @@ fn commit_staged_state(txn: &mut RulesTxn, mut staged: RulesTxn) {
 }
 fn execute_step(txn: &mut RulesTxn, coalesce: bool) -> Result<(), RuleError> {
     txn.in_rule_step = coalesce;
+    txn.step_first_batch = Some(txn.state.rules.next_batch_id);
     txn.step()?;
     let rules = txn.rules_mut();
     rules.rule_steps = rules
@@ -263,6 +264,7 @@ fn pre_event(txn: &RulesTxn) -> PreEvent {
         published: None,
         actual_journal: None,
         prospective_entry: None,
+        step_first_batch: None,
         replacement_answers: Arc::new([]),
         replacement_request: None,
         quantity_log: vec![],
