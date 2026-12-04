@@ -3324,6 +3324,122 @@ fn printed_turn_history_keeps_each_condition_sites_admission() {
 }
 
 #[test]
+fn resolving_life_gain_uses_the_existing_history_sum_and_retains_the_target() {
+    use kir::{
+        Cmp, HistoryAggregate, HistoryEvent, HistoryField, HistoryPlayer, HistoryQuery,
+        HistoryWindow, Node,
+    };
+    let gained = |minimum: i64| {
+        HistoryQuery {
+            aggregate: HistoryAggregate::Sum {
+                field: HistoryField::Amount {},
+            },
+            ..HistoryQuery::count(
+                HistoryWindow::Turn,
+                HistoryEvent::Life { gain: true },
+                HistoryPlayer::Controller,
+            )
+        }
+        .compare(Cmp::AtLeast, minimum.into())
+    };
+    for (raw, minimum, intervening) in [
+        (
+            card_fixture!("b1c8fddb-d686-4b4a-8aff-d79ea747801c"),
+            1,
+            None,
+        ),
+        (
+            card_fixture!("d6cba688-faff-4d9f-8148-37d389fa5fb3"),
+            7,
+            Some(gained(1)),
+        ),
+    ] {
+        let definition = lower_current(raw).unwrap();
+        let [trigger] = definition.triggered.as_slice() else {
+            panic!("expected one trigger");
+        };
+        assert_eq!(trigger.condition.intervening_if(), intervening.as_ref());
+        let [target] = trigger.program.targets.as_slice() else {
+            panic!("expected one announced target");
+        };
+        assert_eq!(target.slot, 0);
+        let [
+            Instruction::Kernel {
+                node:
+                    Node::If {
+                        condition,
+                        then,
+                        otherwise: Some(otherwise),
+                    },
+                ..
+            },
+        ] = trigger.program.instructions.as_slice()
+        else {
+            panic!("expected the two return branches");
+        };
+        assert_eq!(condition, &gained(minimum));
+        let Node::Do(kir::Verb::Move {
+            what,
+            to: kir::Destination::Battlefield { tapped: false, .. },
+        }) = then.as_ref()
+        else {
+            panic!("expected return to the battlefield: {then:?}");
+        };
+        assert_eq!(what, &SetExpr::target(0));
+        assert_eq!(
+            otherwise.as_ref(),
+            &Node::Do(kir::Verb::Move {
+                what: SetExpr::target(0),
+                to: kir::Destination::OwnerHand,
+            })
+        );
+    }
+}
+
+#[test]
+fn resolving_life_gain_keeps_its_located_rejection_boundaries() {
+    let doctor = card_fixture!("b1c8fddb-d686-4b4a-8aff-d79ea747801c");
+    for (path, value, reason) in [
+        ("/change", json!("lost"), "condition_life_change"),
+        (
+            "/who",
+            json!({"player": "an-opponent"}),
+            "condition_life_change",
+        ),
+        ("/during", json!("last-turn"), "condition_life_change"),
+        (
+            "/comparison/value",
+            json!({"amount": "life-total", "of": {"player": "you"}}),
+            "condition_life_change",
+        ),
+        (
+            "",
+            json!({
+                "condition": "attacked",
+                "who": {"player": "you"},
+                "during": "this-turn",
+            }),
+            "condition_attacked",
+        ),
+    ] {
+        let edited = edit_source(doctor, |row| {
+            let result = &mut row["faces"][0]["result"];
+            let ability = &mut result["abilities"][1];
+            let condition = &mut ability["effects"][0]["steps"][0]["condition"];
+            *condition.pointer_mut(path).unwrap() = value;
+            result["lines"][1]["ability"] = result["abilities"][1].clone();
+        });
+        let failed = lower_current(&edited).unwrap_err();
+        assert_eq!(failed.path, "compose.control", "{path}: {failed:?}");
+        assert_eq!(
+            crate::coverage::reason_code(&failed.path, &failed.reason, None),
+            format!("compose.control:{reason}"),
+            "{path}",
+        );
+    }
+}
+
+#[test]
 fn delayed_registration_and_tokens_share_the_typed_effect_path() {
     let token = json!({
         "effect": "create-token", "count": {"amount": "fixed", "value": 2},

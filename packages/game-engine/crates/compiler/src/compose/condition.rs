@@ -34,8 +34,8 @@ pub(crate) enum ReadAt {
     /// and turn queries. CR 601.2: "if you cast it" names the source's own
     /// cast, admitted by the checker only on the source's own entry.
     Source,
-    /// CR 608.2c: a resolving condition reads the block's operands and
-    /// the supported origin of casts and activations this turn.
+    /// CR 608.2c: a resolving condition reads the block's operands,
+    /// life gained this turn, and the supported origin of casts and activations.
     Resolution,
     /// CR 611.2b: a duration condition reads the live game state.
     Duration,

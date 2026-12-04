@@ -36,6 +36,7 @@ mod object_roles;
 mod observed_events;
 mod pending_step_watches;
 mod resolution_triggers;
+mod resolving_life_gain;
 mod turn_history;
 mod upkeep_keywords;
 mod vocabulary;

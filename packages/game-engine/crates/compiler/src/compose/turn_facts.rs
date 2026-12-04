@@ -49,6 +49,34 @@ fn fixed_comparison(comparison: &ast::Comparison) -> Option<(Cmp, i64)> {
     })
 }
 
+fn life_gained(clause: &ast::ConditionLifeChange) -> Option<Check> {
+    let ast::ConditionLifeChange {
+        who,
+        change,
+        during,
+        comparison,
+    } = clause;
+    if !matches!(who.as_ref(), ast::PlayerRef::You(_))
+        || *during != ast::ConditionLifeChangeDuring::ThisTurn
+        || *change != ast::PlayerFilterLifeChangeChange::Gained
+    {
+        return None;
+    }
+    Check::compared(
+        HistoryQuery {
+            aggregate: HistoryAggregate::Sum {
+                field: HistoryField::Amount {},
+            },
+            ..HistoryQuery::count(
+                HistoryWindow::Turn,
+                HistoryEvent::Life { gain: true },
+                HistoryPlayer::Controller,
+            )
+        },
+        comparison,
+    )
+}
+
 pub(super) fn lower(condition: &ast::Condition) -> Option<Check> {
     use ast::Condition::*;
     match condition {
@@ -82,33 +110,7 @@ pub(super) fn lower(condition: &ast::Condition) -> Option<Check> {
                     })
                 })
         }
-        LifeChange(clause) => {
-            let ast::ConditionLifeChange {
-                who,
-                change,
-                during,
-                comparison,
-            } = clause.as_ref();
-            if !matches!(who.as_ref(), ast::PlayerRef::You(_))
-                || *during != ast::ConditionLifeChangeDuring::ThisTurn
-                || *change != ast::PlayerFilterLifeChangeChange::Gained
-            {
-                return None;
-            }
-            Check::compared(
-                HistoryQuery {
-                    aggregate: HistoryAggregate::Sum {
-                        field: HistoryField::Amount {},
-                    },
-                    ..HistoryQuery::count(
-                        HistoryWindow::Turn,
-                        HistoryEvent::Life { gain: true },
-                        HistoryPlayer::Controller,
-                    )
-                },
-                comparison,
-            )
-        }
+        LifeChange(clause) => life_gained(clause),
         PlayerActionHistory(clause) => {
             let ast::ConditionPlayerActionHistory {
                 who,
@@ -193,8 +195,8 @@ pub(super) fn lower(condition: &ast::Condition) -> Option<Check> {
 }
 
 /// CR 601.2i, 602.2b, 608.2c: the resolving condition reads committed
-/// casts and activations from a graveyard this turn. The block account
-/// proves whose actions the printed player names.
+/// life gains and casts or activations from a graveyard this turn.
+/// The block account proves whose life or actions the printed player names.
 pub(super) fn resolving(
     condition: &ast::Condition,
     controller: impl Fn() -> Result<bool, Failure>,
@@ -202,6 +204,12 @@ pub(super) fn resolving(
     use ast::{Condition as C, ObjectFilterCls as Class, PlayerRef};
     let reject = || unsupported("compose.control", "graveyard_history_shape");
     let (event, comparison) = match condition {
+        C::LifeChange(clause) => {
+            let Some(check) = life_gained(clause) else {
+                return Ok(None);
+            };
+            return Ok(controller()?.then_some(check));
+        }
         C::CastCount(clause)
             if matches!(
                 clause.who.as_ref(),
