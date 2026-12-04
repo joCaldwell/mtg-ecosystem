@@ -32,11 +32,11 @@ use std::collections::BTreeSet;
 
 const OBSERVATION_PIN: (u32, &str) = (
     119,
-    "04f48dec328fe36153fbab47f975311025a819a1311676e424c141d9877e0ac8",
+    "0a195d5eb6e75f9841c6049b19c370dfd4e5120c5506d78ecacefae58baa3511",
 );
 const SNAPSHOT_PIN: (u32, &str) = (
     151,
-    "0fa6cb10e02e8b57163e238f913fde98a694c5f3d22f2e8133f0e96d07e0aafb",
+    "e7565d74a5afa5a30b864f5cee3cf8fa9beb5468e4d5c4cef41b28645bf63baf",
 );
 const WORK_PIN: (u32, &str) = (
     71,
@@ -2666,7 +2666,7 @@ fn trigger_event_binding_shape() -> String {
     // source handles. Card witnesses exercise an actual handle capture.
     let handles = row["source_handles"].clone();
     assert_eq!(handles.as_array().unwrap().len(), 4);
-    row["binding"]["object_handles"] = handles;
+    row["binding"]["objects"]["died"]["handles"] = handles;
     // CR 603.4: the condition records its match evidence on the trigger.
     row["match_condition"] = serde_json::to_value(ConditionEvidence {
         passed: true,
@@ -3319,6 +3319,7 @@ fn source_grouped_damage_shape() -> Game {
                 source: Pred::source(),
                 combat: false,
                 recipient: None,
+                permanent_recipient: None,
             }),
             by: EventGroupBy::Source,
         }),

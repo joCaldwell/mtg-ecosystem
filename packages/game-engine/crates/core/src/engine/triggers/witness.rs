@@ -84,7 +84,7 @@ fn collect_trigger_witness_staged(
     } else {
         None
     };
-    let mut event_binding = None;
+    let mut damage_match_recipient = None;
     // Filled once per actual entry, only for observers that need its characteristics.
     let mut entry_facts = None;
     // CR 702.29c: the discarded card observes its own discard from the
@@ -152,7 +152,8 @@ fn collect_trigger_witness_staged(
                         enters && {
                             let subject = subject.ok_or("missing entrant identity")?;
                             if pred.reads_characteristics()
-                                || captures_event_object_handles(definition)
+                                || event_object_handle_roles(definition)
+                                    .contains(&EventObjectRole::Entered)
                             {
                                 if entry_facts.is_none() {
                                     entry_facts = Some(observers.object_before(subject)?);
@@ -283,16 +284,36 @@ fn collect_trigger_witness_staged(
                             if player_in(player, Some(*drawing), you))
                     }
                     EventPattern::StepBegins { .. } => step_pattern_holds(pattern, &witness, you),
-                    EventPattern::DealsDamage { .. } => {
-                        matches!(&witness, TriggerEventWitness::DamageDealt { kind, damage, .. }
-                        if grouping::damage_holds(
-                            pattern,
-                            *kind,
-                            damage,
-                            damage_match_source.as_deref().map(|facts| observers.frozen_event_fact(facts)),
-                            you,
-                            &identity,
-                        ))
+                    EventPattern::DealsDamage {
+                        permanent_recipient,
+                        ..
+                    } => {
+                        if let TriggerEventWitness::DamageDealt { kind, damage, .. } = &witness {
+                            if permanent_recipient.is_some()
+                                && damage_match_recipient.is_none()
+                                && let DamageRecipient::Permanent { object } = damage.recipient
+                            {
+                                damage_match_recipient =
+                                    Some(Box::new(observers.object_before(object)?));
+                            }
+                            grouping::damage_holds(
+                                pattern,
+                                *kind,
+                                damage,
+                                (
+                                    damage_match_source
+                                        .as_deref()
+                                        .map(|facts| observers.frozen_event_fact(facts)),
+                                    damage_match_recipient
+                                        .as_deref()
+                                        .map(|facts| observers.frozen_event_fact(facts)),
+                                ),
+                                you,
+                                &identity,
+                            )
+                        } else {
+                            false
+                        }
                     }
                     EventPattern::Grouped { pattern, by }
                         if (enters
@@ -511,17 +532,22 @@ fn collect_trigger_witness_staged(
                     {
                         *card = Some(Box::new(observers.object_before(movement.successor)?));
                     }
-                    if let TriggerEventWitness::DamageDealt { match_source, .. } =
-                        &mut matched_witness
+                    if let TriggerEventWitness::DamageDealt {
+                        match_source,
+                        match_recipient,
+                        ..
+                    } = &mut matched_witness
                     {
-                        // The appearance is evidence only when the pattern
-                        // read the source's characteristics.
-                        *match_source = if pattern.object().is_some_and(Pred::reads_characteristics)
-                        {
-                            damage_match_source.clone()
-                        } else {
-                            None
-                        };
+                        *match_source = damage_match_source.clone();
+                        if matches!(
+                            pattern,
+                            EventPattern::DealsDamage {
+                                permanent_recipient: Some(_),
+                                ..
+                            }
+                        ) {
+                            *match_recipient = damage_match_recipient.clone();
+                        }
                     }
                     if pattern.attack_defender().is_some_and(|test| {
                         test.player == Some(kir::AttackPlayerTest::AttachedPlayer)
@@ -539,21 +565,6 @@ fn collect_trigger_witness_staged(
                             }
                             _ => {}
                         }
-                    }
-                    if event_binding.is_none() {
-                        let object = damage_match_source
-                            .as_deref()
-                            .or_else(|| witness.bound_facts())
-                            .cloned()
-                            .map(Ok)
-                            .or_else(|| {
-                                witness
-                                    .binding_subject()
-                                    .map(|id| observers.object_before(id))
-                            })
-                            .transpose()?
-                            .map(Box::new);
-                        event_binding = Some(EventBinding::from_witness(&witness, object));
                     }
                     let source_facts = observers.object_before(object.id)?;
                     let member_key = before.as_ref().and_then(|context| {
@@ -624,30 +635,14 @@ fn collect_trigger_witness_staged(
                         return Err("trigger limit already used".into());
                     }
                     let mut binding =
-                        if matches!(matched_witness, TriggerEventWitness::Grouped { .. }) {
-                            txn.followup_event_binding(&matched_witness)?
-                        } else {
-                            event_binding
-                                .clone()
-                                .ok_or("missing collected event binding")?
-                        };
-                    if captures_event_object_handles(definition) {
-                        let facts = binding
-                            .object
-                            .as_ref()
-                            .filter(|facts| facts.zone == Zone::Battlefield)
+                        EventBinding::from_witness(&matched_witness, observers, &after)?;
+                    for role in event_object_handle_roles(definition) {
+                        let row = binding
+                            .objects
+                            .get_mut(&role)
+                            .filter(|row| row.facts.zone == Zone::Battlefield)
                             .ok_or("missing public event object binding")?;
-                        if !matches!(
-                            matched_witness,
-                            TriggerEventWitness::Entered { .. }
-                                | TriggerEventWitness::CreatureAttacked { .. }
-                                | TriggerEventWitness::BlockedByCreature { .. }
-                        ) || Some(facts.object) != matched_witness.subject()
-                        {
-                            return Err("bound event object has no typed witness".into());
-                        }
-                        binding.object_handles =
-                            txn.capture_trigger_source_handles(facts.object)?;
+                        row.handles = txn.capture_trigger_source_handles(row.facts.object)?;
                     }
                     // CR 113.7a: the grantor as the observers read it.
                     let grantor = ability

@@ -45,7 +45,8 @@ fn observed_events_warstorm_uses_the_entrants_departure_power() {
                 .permanent_or_hand("Regress", 1, 1, true)
                 .permanent_or_hand("Island", 1, 1, false)
                 .permanent_or_hand("Island", 1, 1, false)
-                .permanent_or_hand("Island", 1, 1, false),
+                .permanent_or_hand("Island", 1, 1, false)
+                .permanent_or_hand("Grizzly Bears", 0, 0, false),
         ),
         TraceMode::Detailed,
     );
@@ -84,9 +85,11 @@ fn observed_events_warstorm_uses_the_entrants_departure_power() {
         unreachable!();
     };
     let mut wire = serde_json::to_value(&*binding).unwrap();
-    wire["object"]["object"] = serde_json::to_value(Driver::object(&g, 0)).unwrap();
+    // Another copy has the same printed characteristics but did not enter.
+    wire["objects"]["entered"]["facts"]["object"] =
+        serde_json::to_value(Driver::object(&g, 10)).unwrap();
     *binding = serde_json::from_value(wire).unwrap();
-    assert_forgery_rejected(&g, wrong_subject, "invalid triggered event binding");
+    assert_forgery_rejected(&g, wrong_subject, "invalid triggered event object facts");
 
     Driver::cast(&mut g, CardId(2));
     Driver::pick_object(&mut g, entrant);

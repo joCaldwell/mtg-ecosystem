@@ -215,7 +215,7 @@ var manifestValidator = validate547;
 var schema442 = { "$schema": "http://json-schema.org/draft-07/schema#", "additionalProperties": false, "definitions": { "ActivatedAbility": { "additionalProperties": false, "properties": { "cost": { "items": { "$ref": "#/definitions/CostTerm" }, "type": "array" }, "cost_changes": { "description": 'CR 601.2f, 602.2b: "This ability costs [mana] more/less to activate",\nin printed order, locked into the total as the activation begins.', "items": { "$ref": "#/definitions/ActivationCostChange" }, "type": "array" }, "functioning_zone": { "$ref": "#/definitions/FunctioningZone" }, "hybrid_mana": { "description": "CR 107.4e-f, 602.2b: two-color hybrid and single-color Phyrexian\nsymbols of the mana cost, in printed order, each announced as one of\nits alternatives before targets.", "items": { "$ref": "#/definitions/ColorHybridSymbol" }, "type": "array" }, "modal": { "anyOf": [{ "$ref": "#/definitions/ModalSpell" }, { "type": "null" }], "description": "CR 602.2b, 700.2: a modal ability chooses its modes as it is\nactivated; `program` then carries timing only." }, "program": { "$ref": "#/definitions/SpellProgram" }, "restriction": { "anyOf": [{ "$ref": "#/definitions/ActivationRestriction" }, { "type": "null" }] }, "x_mana_cost": { "description": "CR 107.3a, 602.2b: the mana cost begins with one `{X}`, announced as\nthe ability is activated and added to its generic mana.", "type": "boolean" } }, "required": ["functioning_zone", "cost", "program"], "type": "object" }, "ActivationCostChange": { "additionalProperties": false, "description": 'CR 601.2f, 602.2b (2026-09-25): one printed change to an ability\'s own\nactivation cost. `multiplier` ("for each ...") and `condition` ("if ...")\nare read from the source as a static ability reads them, once, as the\ntotal cost is determined; increases apply before reductions, and generic\nmana is never reduced below zero (CR 118.7d).\nhttps://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt', "properties": { "change": { "$ref": "#/definitions/SpellCostChange" }, "condition": { "anyOf": [{ "$ref": "#/definitions/Cond" }, { "type": "null" }] }, "multiplier": { "anyOf": [{ "$ref": "#/definitions/Amount" }, { "type": "null" }] } }, "required": ["change"], "type": "object" }, "ActivationRestriction": { "additionalProperties": false, "description": "CR 602.5b-d (2026-09-25): restrictions on an individual printed stack\nactivation. Sorcery timing uses the program's existing timing field.\nhttps://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt", "properties": { "condition": { "anyOf": [{ "$ref": "#/definitions/Cond" }, { "type": "null" }], "description": 'CR 602.1b, 602.5: "Activate only if"; one\n[`kir::Cond`] read as the activation begins, admitted by\n[`kir::check_cond`] at the activation site.' }, "once_each_turn": { "type": "boolean" }, "times_each_turn": { "description": 'CR 602.5b: "Activate no more than [N] times each turn", N of at\nleast two; once is `once_each_turn`.', "format": "uint32", "minimum": 0, "type": ["integer", "null"] }, "window": { "anyOf": [{ "$ref": "#/definitions/ActivationWindow" }, { "type": "null" }] } }, "type": "object" }, "ActivationWindow": { "oneOf": [{ "enum": ["your_turn", "your_upkeep", "your_turn_before_attackers"], "type": "string" }, { "const": "combat", "description": "CR 506.1: any turn's combat phase, beginning of combat through end\nof combat.", "type": "string" }, { "const": "end_of_combat", "description": "CR 511: any turn's end of combat step.", "type": "string" }, { "const": "not_your_turn", "description": "CR 102.1: a turn whose active player is another player.", "type": "string" }] }, "Allowance": { "oneOf": [{ "enum": ["unlimited"], "type": "string" }, { "additionalProperties": false, "properties": { "additional": { "additionalProperties": false, "properties": { "count": { "$ref": "#/definitions/ExactQuantity" } }, "required": ["count"], "type": "object" } }, "required": ["additional"], "type": "object" }] }, "Amount": { "oneOf": [{ "additionalProperties": false, "properties": { "amount": { "const": "history", "type": "string" }, "query": { "$ref": "#/definitions/HistoryQuery" } }, "required": ["amount", "query"], "type": "object" }, { "additionalProperties": false, "properties": { "amount": { "const": "fixed", "type": "string" }, "value": { "$ref": "#/definitions/ExactQuantity" } }, "required": ["amount", "value"], "type": "object" }, { "additionalProperties": false, "description": "A number a reference denotes: announced X, a step result, a bound\nvariable.", "properties": { "amount": { "const": "var", "type": "string" }, "of": { "$ref": "#/definitions/Ref" } }, "required": ["amount", "of"], "type": "object" }, { "additionalProperties": false, "description": "CR 608.2h: the number of objects in a set as the verb is performed.", "properties": { "amount": { "const": "count", "type": "string" }, "set": { "$ref": "#/definitions/SetExpr" } }, "required": ["amount", "set"], "type": "object" }, { "additionalProperties": false, "description": "CR 102.2-102.3, 601.2f, 608.2h: the number of live players in a\nrelative player set as the cost locks or the verb reads it.", "properties": { "amount": { "const": "count_players", "type": "string" }, "players": { "$ref": "#/definitions/PlayerExpr" } }, "required": ["amount", "players"], "type": "object" }, { "additionalProperties": false, "description": "A characteristic of one object, using last known information if it\nhas left (CR 608.2h).", "properties": { "amount": { "const": "stat_of", "type": "string" }, "object": { "$ref": "#/definitions/Ref" }, "stat": { "$ref": "#/definitions/Stat" } }, "required": ["amount", "object", "stat"], "type": "object" }, { "additionalProperties": false, "description": "CR 608.2h: the greatest `stat` among the objects of a set as the verb\nis performed; zero when the set is empty.", "properties": { "amount": { "const": "greatest", "type": "string" }, "set": { "$ref": "#/definitions/SetExpr" }, "stat": { "$ref": "#/definitions/Stat" } }, "required": ["amount", "set", "stat"], "type": "object" }, { "additionalProperties": false, "description": 'CR 608.2h: "N for each [filter]": `factor` times a resolution count.', "properties": { "amount": { "const": "times", "type": "string" }, "factor": { "$ref": "#/definitions/ExactQuantity" }, "of": { "$ref": "#/definitions/Amount" } }, "required": ["amount", "factor", "of"], "type": "object" }, { "additionalProperties": false, "description": "CR 700.5: count matching mana symbols in permanents this player controls.", "properties": { "amount": { "const": "devotion", "type": "string" }, "colors": { "items": { "$ref": "#/definitions/Color" }, "type": "array" }, "player": { "$ref": "#/definitions/PlayerExpr" } }, "required": ["amount", "player", "colors"], "type": "object" }, { "additionalProperties": false, "description": "The life total of one player.", "properties": { "amount": { "const": "life_of", "type": "string" }, "player": { "$ref": "#/definitions/PlayerExpr" } }, "required": ["amount", "player"], "type": "object" }, { "additionalProperties": false, "description": "CR 122.1, 608.2h: how many counters of the named kind (or of all\nkinds) are on one object, using last known information if it has left.", "properties": { "amount": { "const": "counters_on", "type": "string" }, "counter": { "anyOf": [{ "$ref": "#/definitions/CounterKind" }, { "type": "null" }] }, "object": { "$ref": "#/definitions/Ref" } }, "required": ["amount", "object", "counter"], "type": "object" }, { "additionalProperties": false, "description": "CR 122.1, 608.2h: how many counters of the named kind (or of all\nkinds) one player has.", "properties": { "amount": { "const": "player_counters", "type": "string" }, "counter": { "anyOf": [{ "$ref": "#/definitions/PlayerCounterKind" }, { "type": "null" }] }, "player": { "$ref": "#/definitions/PlayerExpr" } }, "required": ["amount", "player", "counter"], "type": "object" }, { "additionalProperties": false, "description": "CR 509.1g, 702.23a: the number of creatures blocking `object` as the\nverb is performed, less `beyond`, never below zero.", "properties": { "amount": { "const": "blockers_of", "type": "string" }, "beyond": { "format": "uint32", "minimum": 0, "type": "integer" }, "object": { "$ref": "#/definitions/Ref" } }, "required": ["amount", "object", "beyond"], "type": "object" }, { "additionalProperties": false, "description": "CR 107.1, 208.2a: the sum of two or more numbers.", "properties": { "amount": { "const": "sum", "type": "string" }, "terms": { "items": { "$ref": "#/definitions/Amount" }, "type": "array" } }, "required": ["amount", "terms"], "type": "object" }, { "additionalProperties": false, "description": "CR 107.1b: `minuend` minus `subtrahend`. The difference stays signed\nuntil the verb that reads it applies its own quantity rule.", "properties": { "amount": { "const": "difference", "type": "string" }, "minuend": { "$ref": "#/definitions/Amount" }, "subtrahend": { "$ref": "#/definitions/Amount" } }, "required": ["amount", "minuend", "subtrahend"], "type": "object" }, { "additionalProperties": false, "description": "CR 107.1a: half of a number, rounded down or up as printed.", "properties": { "amount": { "const": "half", "type": "string" }, "of": { "$ref": "#/definitions/Amount" }, "round_up": { "type": "boolean" } }, "required": ["amount", "of"], "type": "object" }, { "additionalProperties": false, "description": 'CR 107.1, 208.1: the sum of `stat` over the objects of a set ("the\ntotal power of creatures you control"); zero when the set is empty.\nRead as a cost is determined (CR 601.2f) or an intervening comparison\nis checked (CR 603.4).', "properties": { "amount": { "const": "total", "type": "string" }, "set": { "$ref": "#/definitions/SetExpr" }, "stat": { "$ref": "#/definitions/Stat" } }, "required": ["amount", "set", "stat"], "type": "object" }, { "additionalProperties": false, "description": "CR 500, 608.2h, 702.30a: the upkeep beginnings since `player`\nbegan controlling this incarnation. Absent if that player does not\ncontrol it, using last known information once it leaves.", "properties": { "amount": { "const": "upkeeps_in_control", "type": "string" }, "object": { "$ref": "#/definitions/Ref" }, "player": { "$ref": "#/definitions/PlayerExpr" } }, "required": ["amount", "object", "player"], "type": "object" }, { "additionalProperties": false, "description": "CR 205.2a, 205.3i, 105.1: how many different card types, basic land\ntypes or colors the objects of a set have among them. Read only by a\ncharacteristic-defining ability (`kir::statics`).", "properties": { "amount": { "const": "distinct", "type": "string" }, "characteristic": { "$ref": "#/definitions/DistinctCharacteristic" }, "set": { "$ref": "#/definitions/SetExpr" } }, "required": ["amount", "set", "characteristic"], "type": "object" }] }, "Atom": { "description": "One conjunct of an object predicate. Card types, supertypes and subtypes\nare the object's current ones (CR 205, 613.1d); colors are current colors\n(CR 105, 613.1e); power, toughness and keywords are fully derived\n(CR 613.4, 613.1f).", "oneOf": [{ "additionalProperties": false, "properties": { "atom": { "const": "history", "type": "string" }, "cmp": { "$ref": "#/definitions/Cmp" }, "query": { "$ref": "#/definitions/HistoryQuery" }, "value": { "$ref": "#/definitions/ExactQuantity" } }, "required": ["atom", "query", "cmp", "value"], "type": "object" }, { "additionalProperties": false, "properties": { "atom": { "const": "type", "type": "string" }, "kind": { "$ref": "#/definitions/CardKind" } }, "required": ["atom", "kind"], "type": "object" }, { "additionalProperties": false, "properties": { "atom": { "const": "not_type", "type": "string" }, "kind": { "$ref": "#/definitions/CardKind" } }, "required": ["atom", "kind"], "type": "object" }, { "additionalProperties": false, "description": "Has at least one of the listed card types.", "properties": { "atom": { "const": "any_type", "type": "string" }, "kinds": { "items": { "$ref": "#/definitions/CardKind" }, "type": "array" } }, "required": ["atom", "kinds"], "type": "object" }, { "additionalProperties": false, "properties": { "atom": { "const": "subtype", "type": "string" }, "subtype": { "type": "string" } }, "required": ["atom", "subtype"], "type": "object" }, { "additionalProperties": false, "properties": { "atom": { "const": "not_subtype", "type": "string" }, "subtype": { "type": "string" } }, "required": ["atom", "subtype"], "type": "object" }, { "additionalProperties": false, "properties": { "atom": { "const": "legendary", "type": "string" } }, "required": ["atom"], "type": "object" }, { "additionalProperties": false, "properties": { "atom": { "const": "not_legendary", "type": "string" } }, "required": ["atom"], "type": "object" }, { "additionalProperties": false, "properties": { "atom": { "const": "basic", "type": "string" } }, "required": ["atom"], "type": "object" }, { "additionalProperties": false, "properties": { "atom": { "const": "not_basic", "type": "string" } }, "required": ["atom"], "type": "object" }, { "additionalProperties": false, "properties": { "atom": { "const": "color", "type": "string" }, "color": { "$ref": "#/definitions/Color" } }, "required": ["atom", "color"], "type": "object" }, { "additionalProperties": false, "properties": { "atom": { "const": "not_color", "type": "string" }, "color": { "$ref": "#/definitions/Color" } }, "required": ["atom", "color"], "type": "object" }, { "additionalProperties": false, "description": "CR 607.2d: read the source's linked choice in a continuous scope.", "properties": { "atom": { "const": "source_chosen_color", "type": "string" } }, "required": ["atom"], "type": "object" }, { "additionalProperties": false, "properties": { "atom": { "const": "source_chosen_creature_type", "type": "string" } }, "required": ["atom"], "type": "object" }, { "additionalProperties": false, "description": "CR 608.2c-d: has the value the enclosing [`Node::Choose`] bound as\n`var` ([`ChosenValue::atom`]).", "properties": { "atom": { "const": "chosen_value", "type": "string" }, "var": { "format": "uint32", "minimum": 0, "type": "integer" } }, "required": ["atom", "var"], "type": "object" }, { "additionalProperties": false, "description": "CR 109.5: controlled by one of the denoted players.", "properties": { "atom": { "const": "controlled_by", "type": "string" }, "player": { "$ref": "#/definitions/PlayerExpr" } }, "required": ["atom", "player"], "type": "object" }, { "additionalProperties": false, "properties": { "atom": { "const": "owned_by", "type": "string" }, "player": { "$ref": "#/definitions/PlayerExpr" } }, "required": ["atom", "player"], "type": "object" }, { "additionalProperties": false, "description": "CR 903.3: designation is an attribute of the card across zones and\ndoes not depend on its current characteristics or controller.", "properties": { "atom": { "const": "commander_of", "type": "string" }, "player": { "$ref": "#/definitions/PlayerExpr" } }, "required": ["atom", "player"], "type": "object" }, { "additionalProperties": false, "description": "CR 205.3d, 205.3m: at least one member shares a creature subtype\nwith the object being tested.", "properties": { "atom": { "const": "shares_creature_type_with", "type": "string" }, "set": { "$ref": "#/definitions/SetExpr" } }, "required": ["atom", "set"], "type": "object" }, { "additionalProperties": false, "properties": { "atom": { "const": "tapped", "type": "string" } }, "required": ["atom"], "type": "object" }, { "additionalProperties": false, "properties": { "atom": { "const": "untapped", "type": "string" } }, "required": ["atom"], "type": "object" }, { "additionalProperties": false, "description": "CR 506.4: an attacking creature.", "properties": { "atom": { "const": "attacking", "type": "string" } }, "required": ["atom"], "type": "object" }, { "additionalProperties": false, "properties": { "atom": { "const": "blocking", "type": "string" } }, "required": ["atom"], "type": "object" }, { "additionalProperties": false, "properties": { "atom": { "const": "token", "type": "string" } }, "required": ["atom"], "type": "object" }, { "additionalProperties": false, "properties": { "atom": { "const": "not_token", "type": "string" } }, "required": ["atom"], "type": "object" }, { "additionalProperties": false, "properties": { "atom": { "const": "keyword", "type": "string" }, "keyword": { "$ref": "#/definitions/KeywordAbility" } }, "required": ["atom", "keyword"], "type": "object" }, { "additionalProperties": false, "properties": { "atom": { "const": "not_keyword", "type": "string" }, "keyword": { "$ref": "#/definitions/KeywordAbility" } }, "required": ["atom", "keyword"], "type": "object" }, { "additionalProperties": false, "properties": { "atom": { "const": "power", "type": "string" }, "cmp": { "$ref": "#/definitions/Cmp" }, "value": { "$ref": "#/definitions/Amount" } }, "required": ["atom", "cmp", "value"], "type": "object" }, { "additionalProperties": false, "properties": { "atom": { "const": "toughness", "type": "string" }, "cmp": { "$ref": "#/definitions/Cmp" }, "value": { "$ref": "#/definitions/Amount" } }, "required": ["atom", "cmp", "value"], "type": "object" }, { "additionalProperties": false, "properties": { "atom": { "const": "mana_value", "type": "string" }, "cmp": { "$ref": "#/definitions/Cmp" }, "value": { "$ref": "#/definitions/Amount" } }, "required": ["atom", "cmp", "value"], "type": "object" }, { "additionalProperties": false, "description": "CR 122.1: compare the current count of one kind, or of all counters.", "properties": { "atom": { "const": "counters", "type": "string" }, "cmp": { "$ref": "#/definitions/Cmp" }, "counter": { "anyOf": [{ "$ref": "#/definitions/CounterKind" }, { "type": "null" }] }, "value": { "$ref": "#/definitions/ExactQuantity" } }, "required": ["atom", "counter", "cmp", "value"], "type": "object" }, { "additionalProperties": false, "description": "CR 201.5: the referenced object itself. Only an event pattern\ncompares its object with a reference this way.", "properties": { "atom": { "const": "is", "type": "string" }, "object": { "$ref": "#/definitions/Ref" } }, "required": ["atom", "object"], "type": "object" }, { "additionalProperties": false, "description": '"Other", "another": not the referenced object.', "properties": { "atom": { "const": "is_not", "type": "string" }, "object": { "$ref": "#/definitions/Ref" } }, "required": ["atom", "object"], "type": "object" }, { "additionalProperties": false, "description": "Satisfies at least one alternative.", "properties": { "alternatives": { "items": { "$ref": "#/definitions/Pred" }, "type": "array" }, "atom": { "const": "any_of", "type": "string" } }, "required": ["atom", "alternatives"], "type": "object" }] }, "AttackDefenderTest": { "additionalProperties": false, "description": "CR 508.1b, 508.3a\u2013e: the player or planeswalker that was actually\nattacked. The two branches are alternatives, each specific to its kind\nof destination. The planeswalker's controller is read at the event.", "properties": { "planeswalker_controller": { "anyOf": [{ "$ref": "#/definitions/PlayerExpr" }, { "type": "null" }] }, "player": { "anyOf": [{ "$ref": "#/definitions/AttackPlayerTest" }, { "type": "null" }] } }, "type": "object" }, "AttackPlayerTest": { "oneOf": [{ "additionalProperties": false, "properties": { "test": { "const": "player", "type": "string" }, "who": { "$ref": "#/definitions/PlayerExpr" } }, "required": ["test", "who"], "type": "object" }, { "additionalProperties": false, "properties": { "test": { "const": "attached_player", "type": "string" } }, "required": ["test"], "type": "object" }, { "additionalProperties": false, "description": "CR 702.105a: most life among all players still in the game, including ties.", "properties": { "test": { "const": "most_life", "type": "string" } }, "required": ["test"], "type": "object" }] }, "BeginningStep": { "description": "Exact step predicates; delayed and conditional boundaries are excluded.\nCR 503-507, 511-513: the beginning of the upkeep, draw, beginning of\ncombat, end of combat and end steps, and of the precombat and postcombat\nmain phases. A turn has one combat phase, so its postcombat main phase is\nits second main phase (CR 505.1a).", "enum": ["precombat_main", "upkeep", "draw", "end", "beginning_of_combat", "end_of_combat", "postcombat_main"], "type": "string" }, "BlockRestriction": { "description": "CR 509.1b: per-pair and per-attacker block restrictions.", "oneOf": [{ "additionalProperties": false, "description": "The affected attacker can't be blocked by creatures matching\n`filter` or, with `only`, except by them.", "properties": { "filter": { "$ref": "#/definitions/Pred" }, "only": { "type": "boolean" }, "restriction": { "const": "blockers", "type": "string" } }, "required": ["restriction", "only", "filter"], "type": "object" }, { "additionalProperties": false, "description": "The affected creature can't block attackers matching `filter` or,\nwith `only`, can block only them.", "properties": { "filter": { "$ref": "#/definitions/Pred" }, "only": { "type": "boolean" }, "restriction": { "const": "attackers", "type": "string" } }, "required": ["restriction", "only", "filter"], "type": "object" }, { "additionalProperties": false, "description": 'A nonempty block of the affected attacker uses at most `count`\ncreatures ("can\'t be blocked by more than one creature").', "properties": { "count": { "format": "uint32", "minimum": 0, "type": "integer" }, "restriction": { "const": "at_most", "type": "string" } }, "required": ["restriction", "count"], "type": "object" }, { "additionalProperties": false, "description": 'A nonempty block of the affected attacker uses at least `count`\ncreatures ("can\'t be blocked except by three or more creatures").', "properties": { "count": { "format": "uint32", "minimum": 0, "type": "integer" }, "restriction": { "const": "at_least", "type": "string" } }, "required": ["restriction", "count"], "type": "object" }] }, "BlockingSubject": { "enum": ["attacker", "blocker"], "type": "string" }, "Capability": { "oneOf": [{ "enum": ["predefined_artifact_tokens_v1", "player_graveyard_shuffle_v1", "protection_from_everything_v1", "basic_landwalk_v1", "evasion_keywords_v1", "fixed_color_protection_v1", "cast_history_v1", "cast_mana_value_sweep_v1", "cast_trigger_v1", "cast_color_predicate_v1", "cast_subtype_predicate_v1", "source_tap_trigger_v1", "attack_trigger_v1", "damage_trigger_v1", "source_damage_trigger_v2", "event_player_discard_v1", "event_player_sacrifice_v1", "filtered_damage_trigger_v1", "damage_controller_discard_v1", "event_player_recipient_v1", "untap_controller_lands_v1", "step_beginning_trigger_v1", "enters_tapped_v1", "entry_life_payment_v1", "entry_reveal_v1", "conditional_entry_tapped_v1", "entry_counters_v1", "entry_choice_v1", "typed_nonbasic_intrinsic_mana_v1", "flash_v1", "enter_as_copy_of_permanent_entered_this_turn_v1", "cast_artifact_v1", "permanent_mana_v1", "composite_activation_cost_v1", "order_costs_v1", "cast_enchantment_v1", "planeswalker_v1", "temporary_power_toughness_v1", "temporary_combat_prohibition_v1", "resolved_control_v1", "resolved_characteristics_v1", "normal_layout_v1", "modal_double_faced_v1", "basic_land_mana_v1", "land_play_v1", "base_creature_v1", "commander_identity_v1", "cast_instant_v1", "cast_creature_v1", "creature_target_v1", "tapped_permanent_target_v1", "power_filtered_removal_v1", "untap_permanent_v1", "optional_object_target_v1", "tap_permanent_v1", "activated_tap_permanent_v1", "activated_creature_tap_v1", "tap_source_destroy_v1", "tap_source_untap_creature_v1", "activated_permanent_owner_hand_v1", "activated_artifact_draw_v1", "owner_hand_move_v1", "permanent_owner_hand_move_v1", "cast_sorcery_v1", "owner_library_top_move_v1", "activated_ability_v1", "sacrifice_source_cost_v1", "controller_draw_v1", "fixed_mill_program_v1", "controller_counted_draw_v1", "controller_discard_v1", "opponent_target_v1", "target_player_sacrifice_creature_v1", "stack_spell_target_v1", "stack_ability_target_v1", "counter_stack_object_v1", "regeneration_shield_v1", "controlled_creature_spell_copy_v1", "tap_source_cost_v1", "pay_life_cost_v1", "mana_activation_cost_v1", "discard_source_cost_v1", "exile_source_cost_v1", "chosen_object_cost_v1", "vehicle_v1", "any_damage_target_v1", "player_or_planeswalker_target_v1", "any_player_target_v1", "noncombat_damage_v1", "life_gain_v1", "life_loss_v1", "kernel_control_v1", "resolution_object_choice_v1", "target_characteristics_v1", "optional_target_group_v1", "triggered_ability_v1", "self_enters_battlefield_v1", "other_creature_enters_battlefield_v1", "entry_graveyard_exile_v1", "controlled_land_entry_v1", "creature_dies_v1", "self_dies_v1", "intervening_if_v1", "resolution_trigger_v1", "modal_choice_v1", "defender_v1", "flying_v1", "reach_v1", "vigilance_v1", "haste_v1", "lifelink_v1", "deathtouch_v1", "indestructible_v1", "activated_source_keyword_grant_v1", "trample_v1", "first_strike_v1", "double_strike_v1", "menace_v1", "fight_v1", "populate_v1", "player_counters_v1", "proliferate_v1", "creature_tokens_v1", "multi_type_creature_tokens_v1", "plus_one_counters_v1", "saga_v1", "destroy_creature_v1", "graveyard_recursion_v1", "own_graveyard_card_return_v1", "graveyard_card_target_v1", "private_library_reorder_v1", "search_library_top_v1", "search_split_basic_lands_v1", "owner_library_bottom_move_v1", "owner_library_shuffle_move_v1", "private_library_selection_v1", "creature_anthem_v1", "continuous_statics_v1", "rule_statics_v1", "target_player_draw_v1", "attachments_v1", "permanent_removal_v1", "sacrifice_v1", "fixed_artifact_sacrifice_cost_v1", "board_wipes_v1", "self_spell_protection_v1", "stack_action_restriction_v1", "graveyard_play_permission_v1", "player_attachments_v1", "linked_zone_return_v1", "player_designation_v1", "announced_x_draw_v1", "announced_x_effects_v1", "target_player_discard_v1", "random_player_discard_v1", "composed_ability_v1"], "type": "string" }, { "const": "sacrifice_source_v1", "description": "CR 701.21a: a resolving sacrifice of the source permanent itself.", "type": "string" }, { "const": "face_down_cast_v1", "description": "CR 702.37, 708: cast face down as a 2/2 for {3} and turn face up for\nthe morph or megamorph cost as a special action.", "type": "string" }, { "const": "damage_prevention_v1", "description": "CR 615.1, 615.10: static and resolved damage prevention.", "type": "string" }, { "const": "damage_budget_prevention_v1", "description": 'CR 615.7: resolved "prevent the next N damage" shields.', "type": "string" }, { "const": "static_damage_replacement_v1", "description": "CR 614.1a: static damage-amount replacement.", "type": "string" }, { "const": "quantity_replacement_v1", "description": "CR 614.1a, 614.16, 616.1: static token-creation and counter-placement\nquantity replacements.", "type": "string" }, { "const": "unpreventable_damage_v1", "description": "CR 615.12: damage that can't be prevented.", "type": "string" }, { "const": "characteristic_power_toughness_v1", "description": "CR 604.3, 613.4a: a characteristic-defining ability that defines the\nsource's power and/or toughness in every zone.", "type": "string" }, { "const": "transforming_double_faced_v1", "description": "CR 712.2, 701.27: a nonmodal double-faced card that transforms.", "type": "string" }, { "const": "adventurer_v1", "description": "CR 715: an adventurer card and its Adventure spell.", "type": "string" }, { "const": "split_v1", "description": "CR 709.3\u20134: one split half on the stack, combined elsewhere.", "type": "string" }, { "const": "transform_source_v1", "description": "CR 701.27a,f: an ability of a permanent transforms that permanent.", "type": "string" }, { "const": "counted_target_group_v1", "description": "CR 115.3, 601.2c: one occurrence announces exactly N distinct objects.", "type": "string" }, { "const": "event_trigger_v1", "description": "CR 603.2: an admitted event pattern outside the reviewed event rows.", "type": "string" }, { "const": "trigger_turn_history_v1", "description": 'CR 603.2: a turn ordinal or "triggers only once each turn", read from\nthe public per-turn ledger.', "type": "string" }, { "const": "trigger_event_condition_v1", "description": 'CR 603.2: a printed "while" gate on the trigger event, read once as\nthe event occurs and never again at resolution.', "type": "string" }, { "const": "flanking_v1", "description": "CR 702.25a: the flanking marker and its block-pair trigger.", "type": "string" }, { "const": "source_relative_power_target_v1", "description": "CR 702.134a, 608.2b: a target whose power must be less than the\ntriggering source's, current or last known.", "type": "string" }, { "const": "minus_one_counters_v1", "description": "CR 122.1a, 122.3, 704.5q: -1/-1 counters and their annihilation.", "type": "string" }, { "const": "keyword_counters_v1", "description": "CR 122.1b, 613.1f, 613.7c: keyword counters in layer 6.", "type": "string" }, { "const": "stun_counters_v1", "description": "CR 122.1d: stun counters replace untapping.", "type": "string" }, { "const": "named_counters_v1", "description": "CR 122.1: counters without rules meaning, read by their cards.", "type": "string" }, { "const": "resolution_card_choice_v1", "description": "CR 608.2c-d: choose cards of your hand or graveyard while resolving.", "type": "string" }, { "const": "granted_mana_abilities_v1", "description": "CR 113.10, 613.1f: a battlefield static grants quoted mana abilities.", "type": "string" }, { "const": "granted_activated_abilities_v1", "description": "CR 113.10a, 602.1, 201.5a: a battlefield static grants quoted\nactivated abilities that use the stack.", "type": "string" }, { "const": "exile_play_permission_v1", "description": "CR 406.3, 611.2a-b: exile library cards and permit playing them.", "type": "string" }, { "const": "resolution_cast_v1", "description": "CR 608.2g, 305.2a: cast or play cards while an instruction resolves.", "type": "string" }, { "const": "library_exile_until_v1", "description": "CR 701.57a, 702.85a: exile library cards one at a time until an\nexiled card matches.", "type": "string" }] }, "CardFace": { "description": "CR 712.8a,d-f and 715.4: a two-part card has its front (or normal)\ncharacteristics until its back face (or Adventure) is chosen for the\nstack or battlefield, or the permanent transforms.", "enum": ["front", "back"], "type": "string" }, "CardKind": { "enum": ["land", "creature", "instant", "sorcery", "enchantment", "artifact", "planeswalker"], "type": "string" }, "CardTypeName": { "description": "CR 205.2a: the card types a Commander object can have, including those\nno admitted object has (battle and kindred cards are rejected at\nadmission, so naming one matches nothing).", "enum": ["artifact", "battle", "creature", "enchantment", "instant", "kindred", "land", "planeswalker", "sorcery"], "type": "string" }, "Catalog": { "additionalProperties": false, "properties": { "definitions": { "items": { "$ref": "#/definitions/Definition" }, "type": "array" }, "rules_edition": { "type": "string" }, "rules_sha256": { "type": "string" }, "schema_version": { "const": 1, "type": "integer" } }, "required": ["schema_version", "rules_edition", "rules_sha256", "definitions"], "type": "object" }, "Change": { "oneOf": [{ "additionalProperties": false, "description": "Layer 7c: a signed modification. A resolving effect reads each\namount once, as it begins (CR 608.2h, 611.2d); a negative delta is\n`Times { factor: -1 }`.", "properties": { "change": { "const": "power_toughness", "type": "string" }, "power": { "$ref": "#/definitions/Amount" }, "toughness": { "$ref": "#/definitions/Amount" } }, "required": ["change", "power", "toughness"], "type": "object" }, { "additionalProperties": false, "description": "Layer 7b (CR 613.4b): a setter can leave either characteristic alone.", "properties": { "change": { "const": "set_power_toughness", "type": "string" }, "power": { "anyOf": [{ "$ref": "#/definitions/Amount" }, { "type": "null" }] }, "toughness": { "anyOf": [{ "$ref": "#/definitions/Amount" }, { "type": "null" }] } }, "required": ["change"], "type": "object" }, { "additionalProperties": false, "description": "Layer 6.", "properties": { "change": { "const": "add_keywords", "type": "string" }, "keywords": { "items": { "$ref": "#/definitions/KeywordAbility" }, "type": "array" } }, "required": ["change", "keywords"], "type": "object" }, { "additionalProperties": false, "description": "Layer 6 (CR 113.10b): every instance of each listed keyword the\nrecipient has when the change applies.", "properties": { "change": { "const": "remove_keywords", "type": "string" }, "keywords": { "items": { "$ref": "#/definitions/KeywordAbility" }, "type": "array" } }, "required": ["change", "keywords"], "type": "object" }, { "additionalProperties": false, "description": 'Layer 6 (CR 113.10, 613.1f): every ability the recipient has when the\nchange applies, including intrinsic land mana abilities (CR 305.6).\nWith `except_own_grants`, the abilities the same effect grants\nsurvive ("loses all other abilities").', "properties": { "change": { "const": "remove_all_abilities", "type": "string" }, "except_own_grants": { "type": "boolean" } }, "required": ["change", "except_own_grants"], "type": "object" }, { "additionalProperties": false, "description": "Layer 6 (CR 613.1f): the recipient can't have the listed keywords,\nwhenever they would be granted.", "properties": { "change": { "const": "forbid_keywords", "type": "string" }, "keywords": { "items": { "$ref": "#/definitions/KeywordAbility" }, "type": "array" } }, "required": ["change", "keywords"], "type": "object" }, { "additionalProperties": false, "description": 'Layer 6 (CR 113.10, 113.10a, 613.1f): a quoted ability the\nrecipients have. It belongs to the object that has it: that object\npays its costs and "you" is whoever activates it (CR 109.5).', "properties": { "ability": { "$ref": "#/definitions/GrantedAbility" }, "change": { "const": "grant_ability", "type": "string" } }, "required": ["change", "ability"], "type": "object" }, { "additionalProperties": false, "description": "Layer 5.", "properties": { "change": { "const": "set_colors", "type": "string" }, "colors": { "items": { "$ref": "#/definitions/Color" }, "type": "array" } }, "required": ["change", "colors"], "type": "object" }, { "additionalProperties": false, "description": "Layer 4.", "properties": { "change": { "const": "add_types", "type": "string" }, "kinds": { "items": { "$ref": "#/definitions/CardKind" }, "type": "array" } }, "required": ["change", "kinds"], "type": "object" }, { "additionalProperties": false, "description": "Layer 4 (CR 205.1a-b, 205.3d): add subtypes of one family, keeping\nthe existing ones, or replace every subtype of that family. Only a\nrecipient of the family's card type has subtypes of it. Replacing\nevery land subtype with basic land types (CR 305.7) also removes the\nabilities the land's rules text generates and grants each new type's\nintrinsic mana ability (CR 305.6); granted abilities, other card\ntypes and supertypes stay.", "properties": { "change": { "const": "subtypes", "type": "string" }, "family": { "$ref": "#/definitions/SubtypeFamily" }, "op": { "$ref": "#/definitions/SubtypeOp" }, "subtypes": { "items": { "type": "string" }, "type": "array" } }, "required": ["change", "op", "family", "subtypes"], "type": "object" }, { "additionalProperties": false, "description": "Layer 4 (CR 205.1a): the new card types replace the existing ones,\nand subtypes no remaining card type correlates with are removed.\nSupertypes are kept (CR 205.4b).", "properties": { "change": { "const": "set_card_types", "type": "string" }, "kinds": { "items": { "$ref": "#/definitions/CardKind" }, "type": "array" } }, "required": ["change", "kinds"], "type": "object" }, { "additionalProperties": false, "description": "Layer 4 (CR 205.1a): remove card types with their correlated subtypes.", "properties": { "change": { "const": "remove_card_types", "type": "string" }, "kinds": { "items": { "$ref": "#/definitions/CardKind" }, "type": "array" } }, "required": ["change", "kinds"], "type": "object" }, { "additionalProperties": false, "description": "Layer 4 (CR 205.3m): the recipient is every creature type.", "properties": { "change": { "const": "all_creature_types", "type": "string" } }, "required": ["change"], "type": "object" }, { "additionalProperties": false, "description": "Layer 2.", "properties": { "change": { "const": "controller", "type": "string" }, "player": { "$ref": "#/definitions/PlayerExpr" } }, "required": ["change", "player"], "type": "object" }] }, "Characteristics": { "additionalProperties": false, "properties": { "additional_types": { "description": "Other simultaneous card types; empty preserves existing catalog bytes.", "items": { "$ref": "#/definitions/CardKind" }, "type": "array" }, "all_creature_types": { "description": 'CR 205.3m, 702.73a: this object is every creature type. Printed\nchangeling and "is every creature type" characteristic-defining\nabilities set it in every zone (CR 604.3); layer 4 effects set or\nclear it (CR 613.1d). Omitted when false.', "type": "boolean" }, "basic": { "type": "boolean" }, "color_identity": { "items": { "$ref": "#/definitions/Color" }, "type": "array" }, "colors": { "items": { "$ref": "#/definitions/Color" }, "type": "array" }, "front_face_mana_value": { "anyOf": [{ "$ref": "#/definitions/ExactQuantity" }, { "type": "null" }], "description": "CR 202.3b, 712.8e: the back face of a nonmodal double-faced card has\nno mana cost, but its mana value is calculated from its front face's\nmana cost. Present only on such a back face." }, "hybrid_mana": { "items": { "$ref": "#/definitions/ColorHybridSymbol" }, "type": "array" }, "kind": { "allOf": [{ "$ref": "#/definitions/CardKind" }], "description": "Canonical execution type: creature first, then land, artifact, enchantment." }, "legendary": { "type": "boolean" }, "loyalty": { "anyOf": [{ "$ref": "#/definitions/ExactQuantity" }, { "type": "null" }] }, "mana_cost": { "$ref": "#/definitions/ManaCost" }, "power": { "anyOf": [{ "$ref": "#/definitions/ExactQuantity" }, { "type": "null" }] }, "snow": { "description": "CR 205.4g; omitted for nonsnow characteristics.", "type": "boolean" }, "subtypes": { "items": { "type": "string" }, "type": "array" }, "toughness": { "anyOf": [{ "$ref": "#/definitions/ExactQuantity" }, { "type": "null" }] } }, "required": ["kind", "subtypes", "basic", "legendary", "mana_cost", "colors", "color_identity", "power", "toughness"], "type": "object" }, "ChoiceDomain": { "description": "CR 608.2d: what a resolving [`Node::Choose`] chooses from.", "oneOf": [{ "additionalProperties": false, "description": "Between `minimum` and `maximum` members of `set`.", "properties": { "domain": { "const": "objects", "type": "string" }, "maximum": { "$ref": "#/definitions/Amount" }, "minimum": { "$ref": "#/definitions/Amount" }, "set": { "$ref": "#/definitions/SetExpr" } }, "required": ["domain", "set", "minimum", "maximum"], "type": "object" }, { "additionalProperties": false, "description": "CR 608.2d: between `minimum` and `maximum` of the live players\n`players` denotes, chosen together and bound as one set.", "properties": { "domain": { "const": "players", "type": "string" }, "maximum": { "$ref": "#/definitions/Amount" }, "minimum": { "$ref": "#/definitions/Amount" }, "players": { "$ref": "#/definitions/PlayerExpr" } }, "required": ["domain", "players", "minimum", "maximum"], "type": "object" }, { "additionalProperties": false, "description": "One public value of a kind (CR 608.2d), not an object.", "properties": { "domain": { "const": "value", "type": "string" }, "kind": { "$ref": "#/definitions/ValueDomain" } }, "required": ["domain", "kind"], "type": "object" }, { "additionalProperties": false, "description": "CR 608.2d: one of `options`, each an instruction, chosen while\nresolving. Only an option that is possible now can be chosen; when\nnone is, the choice does nothing. The chosen option is performed;\nnothing is bound, so the enclosing `Choose`'s body is empty.", "properties": { "domain": { "const": "instructions", "type": "string" }, "options": { "items": { "$ref": "#/definitions/Node" }, "type": "array" } }, "required": ["domain", "options"], "type": "object" }] }, "Chooser": { "enum": ["controller"], "type": "string" }, "ChosenCostAction": { "description": "CR 118.1, 701.9, 701.13, 701.21, 701.26. Discard takes an owned hand\ncard, exile takes an owned graveyard card, and tap and sacrifice take a\ncontrolled battlefield permanent. Written tap also requires it untapped.", "enum": ["discard", "exile_from_graveyard", "sacrifice", "tap"], "type": "string" }, "Cmp": { "enum": ["at_least", "at_most", "exactly"], "type": "string" }, "Color": { "enum": ["W", "U", "B", "R", "G", "C"], "type": "string" }, "ColorHybridSymbol": { "additionalProperties": false, "properties": { "colors": { "items": { "$ref": "#/definitions/HybridPayment" }, "maxItems": 2, "minItems": 2, "type": "array" } }, "required": ["colors"], "type": "object" }, "CombatProhibitionScope": { "description": "CR 611.2c: a rules restriction can name one exact object or apply to a\nlive class of creatures. It does not grant or remove an ability.", "oneOf": [{ "additionalProperties": false, "properties": { "scope": { "const": "target", "type": "string" }, "target": { "$ref": "#/definitions/Ref" } }, "required": ["scope", "target"], "type": "object" }, { "additionalProperties": false, "properties": { "scope": { "const": "creatures", "type": "string" } }, "required": ["scope"], "type": "object" }, { "additionalProperties": false, "properties": { "scope": { "const": "creatures_without_flying", "type": "string" } }, "required": ["scope"], "type": "object" }] }, "CombatRequirement": { "oneOf": [{ "enum": ["cant_attack", "cant_block", "cant_attack_or_block", "cant_be_blocked", "can_block_only_flying", "attack_each_combat", "assign_combat_damage_with_toughness", "unlimited_blocks"], "type": "string" }, { "additionalProperties": false, "properties": { "additional_blocks": { "format": "uint32", "minimum": 0, "type": "integer" } }, "required": ["additional_blocks"], "type": "object" }, { "const": "attack_as_though_no_defender", "description": "CR 609.4, 702.3b: the creature can attack as though it didn't have\ndefender; it lifts no other restriction.", "type": "string" }] }, "Cond": { "description": "Conditions evaluated against the current invocation and its results.", "oneOf": [{ "additionalProperties": false, "properties": { "cmp": { "$ref": "#/definitions/Cmp" }, "cond": { "const": "compare", "type": "string" }, "left": { "$ref": "#/definitions/Amount" }, "right": { "$ref": "#/definitions/Amount" } }, "required": ["cond", "left", "cmp", "right"], "type": "object" }, { "additionalProperties": false, "description": "CR 102.1\u20133, 608.2h: whether one named player is in the denoted set.", "properties": { "cond": { "const": "among", "type": "string" }, "player": { "$ref": "#/definitions/PlayerExpr" }, "players": { "$ref": "#/definitions/PlayerExpr" } }, "required": ["cond", "player", "players"], "type": "object" }, { "additionalProperties": false, "properties": { "cond": { "const": "exists", "type": "string" }, "set": { "$ref": "#/definitions/SetExpr" } }, "required": ["cond", "set"], "type": "object" }, { "additionalProperties": false, "description": "CR 608.2h: the referenced object satisfies `filter`, using its last\nknown information once it has left its zone.", "properties": { "cond": { "const": "satisfies", "type": "string" }, "filter": { "$ref": "#/definitions/Pred" }, "object": { "$ref": "#/definitions/Ref" } }, "required": ["cond", "object", "filter"], "type": "object" }, { "additionalProperties": false, "description": "CR 102.2-102.3: some member of a player domain satisfies the\ncondition, with `var` referring to that individual player.", "properties": { "cond": { "const": "any_player", "type": "string" }, "condition": { "$ref": "#/definitions/Cond" }, "players": { "$ref": "#/definitions/PlayerExpr" }, "var": { "format": "uint32", "minimum": 0, "type": "integer" } }, "required": ["cond", "var", "players", "condition"], "type": "object" }, { "additionalProperties": false, "description": "CR 725.3, 702.131c, 702.195b: some player in `players` holds\n`designation`. A membership test over the holder set, which may be\nempty (CR 725.1); the reader never sees it absent.", "properties": { "cond": { "const": "designated", "type": "string" }, "designation": { "$ref": "#/definitions/PlayerDesignation" }, "players": { "$ref": "#/definitions/PlayerExpr" } }, "required": ["cond", "designation", "players"], "type": "object" }, { "additionalProperties": false, "description": "CR 602.5: a measurement only an activation condition reads, compared\nwith a fixed number ([`super::check_cond`]).", "properties": { "cmp": { "$ref": "#/definitions/Cmp" }, "cond": { "const": "measured", "type": "string" }, "measure": { "$ref": "#/definitions/Measure" }, "value": { "$ref": "#/definitions/ExactQuantity" } }, "required": ["cond", "measure", "cmp", "value"], "type": "object" }, { "additionalProperties": false, "description": "CR 118.12: \"If [a player] does, doesn't or can't\" after an earlier\nsibling decision step (an [`Node::Optional`], [`Node::IfPays`] or\n[`Node::UnlessPays`] of the same sequence) reads that step's\nrecorded decision, regardless of what events actually occurred.", "properties": { "cond": { "const": "decision", "type": "string" }, "is": { "$ref": "#/definitions/StepDecision" }, "step": { "format": "uint32", "minimum": 0, "type": "integer" } }, "required": ["cond", "step", "is"], "type": "object" }, { "additionalProperties": false, "properties": { "cond": { "const": "not", "type": "string" }, "condition": { "$ref": "#/definitions/Cond" } }, "required": ["cond", "condition"], "type": "object" }, { "additionalProperties": false, "properties": { "cond": { "const": "all", "type": "string" }, "conditions": { "items": { "$ref": "#/definitions/Cond" }, "type": "array" } }, "required": ["cond", "conditions"], "type": "object" }] }, "ControllerRole": { "description": 'Whose "you" a controller reference means (CR 109.5). The role is fixed by\nwhere the text is printed, so a reference states it instead of leaving the\nreader to infer it from the surrounding ability.', "oneOf": [{ "const": "spell_controller", "description": "CR 112.2: the player who cast the resolving spell.", "type": "string" }, { "const": "ability_controller", "description": "CR 113.8: the controller of the resolving activated or triggered ability.", "type": "string" }, { "const": "static_controller", "description": "CR 113.6: the controller of the object a static ability is printed on.", "type": "string" }, { "const": "entering_controller", "description": "CR 614.12: the player under whose control a permanent would enter.", "type": "string" }, { "const": "prospective_caster", "description": "CR 601.2: the player who would cast the card a permission applies to.", "type": "string" }, { "const": "special_action_player", "description": "CR 116: the player taking a special action.", "type": "string" }, { "const": "card_owner", "description": "CR 108.3: the owner of the card.", "type": "string" }, { "const": "ability_holder", "description": "The player who holds an ability outside the battlefield and stack.", "type": "string" }] }, "CostTerm": { "oneOf": [{ "additionalProperties": false, "description": "CR 601.2b,f: the printed base, before announcements and cost changes.", "properties": { "cost": { "$ref": "#/definitions/ManaCost" }, "term": { "const": "mana", "type": "string" } }, "required": ["term", "cost"], "type": "object" }, { "additionalProperties": false, "description": "CR 107.5, 302.6: a tap symbol uses its own activation permission.", "properties": { "term": { "const": "tap_source", "type": "string" } }, "required": ["term"], "type": "object" }, { "additionalProperties": false, "properties": { "cost": { "$ref": "#/definitions/ObjectCost" }, "term": { "const": "object", "type": "string" } }, "required": ["term", "cost"], "type": "object" }, { "additionalProperties": false, "description": "CR 119.4: a life payment, settled as loss of life.", "properties": { "amount": { "$ref": "#/definitions/ExactQuantity" }, "term": { "const": "pay_life", "type": "string" } }, "required": ["term", "amount"], "type": "object" }, { "additionalProperties": false, "description": "CR 122.1: remove a positive fixed quantity from the source.", "properties": { "cost": { "$ref": "#/definitions/RemoveCounterCost" }, "term": { "const": "remove_source_counters", "type": "string" } }, "required": ["term", "cost"], "type": "object" }, { "additionalProperties": false, "description": "CR 606.4: add or remove the printed loyalty from the source.", "properties": { "change": { "$ref": "#/definitions/ExactQuantity" }, "term": { "const": "loyalty", "type": "string" } }, "required": ["term", "change"], "type": "object" }] }, "CostTerm2": { "oneOf": [{ "additionalProperties": false, "description": "CR 601.2b,f: the printed base, before announcements and cost changes.", "properties": { "cost": { "$ref": "#/definitions/ManaRequirement" }, "term": { "const": "mana", "type": "string" } }, "required": ["term", "cost"], "type": "object" }, { "additionalProperties": false, "description": "CR 107.5, 302.6: a tap symbol uses its own activation permission.", "properties": { "term": { "const": "tap_source", "type": "string" } }, "required": ["term"], "type": "object" }, { "additionalProperties": false, "properties": { "cost": { "$ref": "#/definitions/ObjectCost" }, "term": { "const": "object", "type": "string" } }, "required": ["term", "cost"], "type": "object" }, { "additionalProperties": false, "description": "CR 119.4: a life payment, settled as loss of life.", "properties": { "amount": { "$ref": "#/definitions/Amount" }, "term": { "const": "pay_life", "type": "string" } }, "required": ["term", "amount"], "type": "object" }, { "additionalProperties": false, "description": "CR 122.1: remove a positive fixed quantity from the source.", "properties": { "cost": { "$ref": "#/definitions/RemoveCounterCost" }, "term": { "const": "remove_source_counters", "type": "string" } }, "required": ["term", "cost"], "type": "object" }, { "additionalProperties": false, "description": "CR 606.4: add or remove the printed loyalty from the source.", "properties": { "change": { "$ref": "#/definitions/ExactQuantity" }, "term": { "const": "loyalty", "type": "string" } }, "required": ["term", "change"], "type": "object" }] }, "CounterKind": { "oneOf": [{ "additionalProperties": false, "description": "CR 122.1a.", "properties": { "counter": { "const": "plus_one_plus_one", "type": "string" } }, "required": ["counter"], "type": "object" }, { "additionalProperties": false, "description": "CR 122.1e: intrinsic entry, loyalty payment, damage and proliferate.", "properties": { "counter": { "const": "loyalty", "type": "string" } }, "required": ["counter"], "type": "object" }, { "additionalProperties": false, "properties": { "counter": { "const": "minus_one_minus_one", "type": "string" } }, "required": ["counter"], "type": "object" }, { "additionalProperties": false, "description": "CR 122.1b: the permanent has this keyword.", "properties": { "counter": { "const": "keyword", "type": "string" }, "keyword": { "$ref": "#/definitions/KeywordAbility" } }, "required": ["counter", "keyword"], "type": "object" }, { "additionalProperties": false, "description": "CR 122.1d: untapping removes one instead.", "properties": { "counter": { "const": "stun", "type": "string" } }, "required": ["counter"], "type": "object" }, { "additionalProperties": false, "description": "CR 714.2b and 714.4.", "properties": { "counter": { "const": "lore", "type": "string" } }, "required": ["counter"], "type": "object" }, { "additionalProperties": false, "properties": { "counter": { "const": "named", "type": "string" }, "name": { "type": "string" } }, "required": ["counter", "name"], "type": "object" }] }, "CounterRecipients": { "description": "CR 122.1: the permanents whose counters a quantity replacement watches,\nalways among those the static's controller controls.", "enum": ["permanents", "creatures"], "type": "string" }, "CreaturePowerFilter": { "oneOf": [{ "additionalProperties": false, "properties": { "comparison": { "const": "at_least", "type": "string" }, "value": { "$ref": "#/definitions/ExactQuantity" } }, "required": ["comparison", "value"], "type": "object" }, { "additionalProperties": false, "properties": { "comparison": { "const": "at_most", "type": "string" }, "value": { "$ref": "#/definitions/ExactQuantity" } }, "required": ["comparison", "value"], "type": "object" }, { "additionalProperties": false, "description": "CR 702.134a, 608.2b: power less than the targeting ability's source's\npower, read from its current derived power at announcement and again\nat resolution, or from its last known information once it has left\nthe battlefield. Admitted only for a triggered ability's one target.", "properties": { "comparison": { "const": "less_than_source", "type": "string" } }, "required": ["comparison"], "type": "object" }] }, "CreatureToken": { "additionalProperties": false, "description": "CR 111.3\u20134: precisely defined creature tokens, never copied card definitions.", "properties": { "additional_types": { "items": { "$ref": "#/definitions/CardKind" }, "type": "array" }, "all_creature_types": { "description": "CR 702.73a: the token has changeling.", "type": "boolean" }, "colors": { "items": { "$ref": "#/definitions/Color" }, "type": "array" }, "keywords": { "items": { "$ref": "#/definitions/KeywordAbility" }, "type": "array" }, "power": { "$ref": "#/definitions/ExactQuantity" }, "subtypes": { "items": { "type": "string" }, "type": "array" }, "toughness": { "$ref": "#/definitions/ExactQuantity" } }, "required": ["colors", "subtypes", "power", "toughness", "keywords"], "type": "object" }, "DamageEvent": { "additionalProperties": false, "description": 'CR 609.7a, 615.1, 614.1a: the damage events a static damage rule watches,\nread when the damage would be dealt. `by` matches the damage source\'s\ndamage-time facts, `to` the recipient and `involving` either ("dealt to\nand dealt by"). Absent parts match every source or recipient.', "properties": { "by": { "anyOf": [{ "$ref": "#/definitions/Scope" }, { "type": "null" }] }, "involving": { "anyOf": [{ "$ref": "#/definitions/Scope" }, { "type": "null" }] }, "kind": { "$ref": "#/definitions/DamageKindFilter" }, "to": { "anyOf": [{ "$ref": "#/definitions/DamageRecipients" }, { "type": "null" }] } }, "required": ["kind"], "type": "object" }, "DamageKindFilter": { "description": "CR 120.2, 510.2: the damage a damage rule or prevention effect watches.", "enum": ["all", "combat", "noncombat"], "type": "string" }, "DamageModification": { "description": "CR 614.1a: the replaced damage amount.", "oneOf": [{ "additionalProperties": false, "properties": { "change": { "const": "multiply", "type": "string" }, "factor": { "$ref": "#/definitions/ExactQuantity" } }, "required": ["change", "factor"], "type": "object" }, { "additionalProperties": false, "properties": { "amount": { "$ref": "#/definitions/ExactQuantity" }, "change": { "const": "add", "type": "string" } }, "required": ["change", "amount"], "type": "object" }] }, "DamageRecipients": { "additionalProperties": false, "description": "CR 120.1: the recipients a damage rule names. A player matches\n`players`; a permanent (only creatures are dealt damage here) matches\n`permanents`. At least one is present.", "properties": { "permanents": { "anyOf": [{ "$ref": "#/definitions/Scope" }, { "type": "null" }] }, "players": { "anyOf": [{ "$ref": "#/definitions/PlayerExpr" }, { "type": "null" }] } }, "type": "object" }, "DamageTo": { "description": "Who or what damage is dealt to (CR 120.1-120.3).", "oneOf": [{ "additionalProperties": false, "description": "One object, player or any-target occurrence.", "properties": { "to": { "const": "ref", "type": "string" }, "who": { "$ref": "#/definitions/Ref" } }, "required": ["to", "who"], "type": "object" }, { "additionalProperties": false, "properties": { "players": { "$ref": "#/definitions/PlayerExpr" }, "to": { "const": "players", "type": "string" } }, "required": ["to", "players"], "type": "object" }, { "additionalProperties": false, "properties": { "set": { "$ref": "#/definitions/SetExpr" }, "to": { "const": "objects", "type": "string" } }, "required": ["to", "set"], "type": "object" }, { "additionalProperties": false, "description": "CR 120.2: every listed recipient is dealt the damage simultaneously.", "properties": { "parts": { "items": { "$ref": "#/definitions/DamageTo" }, "type": "array" }, "to": { "const": "all", "type": "string" } }, "required": ["to", "parts"], "type": "object" }] }, "DeckEntry": { "additionalProperties": false, "properties": { "count": { "format": "uint32", "minimum": 0, "type": "integer" }, "oracle_id": { "type": "string" } }, "required": ["oracle_id", "count"], "type": "object" }, "Decklist": { "additionalProperties": false, "properties": { "cards": { "items": { "$ref": "#/definitions/DeckEntry" }, "type": "array" }, "commander": { "description": "This physical designation is included in the hundred cards below.", "type": "string" } }, "required": ["commander", "cards"], "type": "object" }, "Definition": { "additionalProperties": false, "properties": { "activated": { "items": { "$ref": "#/definitions/ActivatedAbility" }, "type": "array" }, "alternative_cost": { "anyOf": [{ "$ref": "#/definitions/OptionalAdditionalManaCost" }, { "type": "null" }], "description": "CR 118.9, 601.2b: a printed alternative cost (evoke, CR 702.74a) the\ncaster may announce instead of the mana cost when casting from hand\nor the command zone, or under a normal exile-cast permission when the\nalternative changes the program. Its identity names the keyword." }, "alternative_spell": { "anyOf": [{ "$ref": "#/definitions/SpellProgram" }, { "type": "null" }], "description": "Instructions and targets for the same spell when its alternative\ncasting cost changes the rules text (CR 612, 702.96a)." }, "back_face": { "anyOf": [{ "$ref": "#/definitions/Definition" }, { "type": "null" }], "description": "The other printed part of a two-part card: a double-faced card's back\nface, an adventurer's Adventure, or a split card's right half. Only the root\ndefinition owns it." }, "capabilities": { "items": { "$ref": "#/definitions/Capability" }, "type": "array", "uniqueItems": true }, "characteristics": { "$ref": "#/definitions/Characteristics" }, "convoke": { "type": "boolean" }, "delve": { "type": "boolean" }, "escape": { "anyOf": [{ "$ref": "#/definitions/EscapeCost" }, { "type": "null" }], "description": "CR 702.138a: the escape cost of a cast from its owner's graveyard." }, "face_down": { "anyOf": [{ "$ref": "#/definitions/FaceDownCast" }, { "type": "null" }], "description": "CR 702.37a-b: the morph or megamorph ability of this card." }, "flashback": { "anyOf": [{ "$ref": "#/definitions/ManaCost" }, { "type": "null" }], "description": `CR 702.34a: "Flashback [cost]": this instant or sorcery may be cast
 from its owner's graveyard for this mana instead of its mana cost,
 and is exiled whenever it would leave the stack.` }, "graveyard_costs": { "description": "CR 601.2h, 702.34a, 702.133a: nonmana costs of the printed graveyard route.", "items": { "$ref": "#/definitions/CostTerm" }, "type": "array" }, "improvise": { "type": "boolean" }, "intrinsic_zone": { "anyOf": [{ "$ref": "#/definitions/FunctioningZone" }, { "type": "null" }] }, "keywords": { "items": { "$ref": "#/definitions/KeywordAbility" }, "type": "array" }, "layout": { "allOf": [{ "$ref": "#/definitions/FaceLayout" }], "description": "How `back_face` relates to this front face." }, "mana_abilities": { "items": { "$ref": "#/definitions/ManaAbility" }, "type": "array" }, "modal_spell": { "anyOf": [{ "$ref": "#/definitions/ModalSpell" }, { "type": "null" }] }, "name": { "type": "string" }, "oracle_id": { "type": "string" }, "provenance": { "$ref": "#/definitions/SourceProvenance" }, "retrace": { "description": "CR 702.81a: this instant or sorcery may also be cast from its owner's\ngraveyard by discarding a land card as an additional cost.", "type": "boolean" }, "source_labels": { "anyOf": [{ "$ref": "#/definitions/SourceLabels" }, { "type": "null" }], "description": "Offline compiler-owned labels; absent on historical IR and synthetic definitions." }, "spell": { "anyOf": [{ "$ref": "#/definitions/SpellProgram" }, { "type": "null" }] }, "static_abilities": { "items": { "$ref": "#/definitions/StaticAbility" }, "type": "array" }, "triggered": { "items": { "$ref": "#/definitions/TriggeredAbility" }, "type": "array" }, "x_mana_cost": { "type": "boolean" } }, "required": ["oracle_id", "name", "characteristics", "intrinsic_zone", "spell", "capabilities", "provenance"], "type": "object" }, "DelayedEvent": { "additionalProperties": false, "description": "CR 603.7b, 603.7c: a one-shot watch of an ordinary event pattern.", "properties": { "next_turn_only": { "type": "boolean" }, "pattern": { "$ref": "#/definitions/EventPattern" } }, "required": ["pattern"], "type": "object" }, "Destination": { "oneOf": [{ "additionalProperties": false, "properties": { "to": { "const": "exile", "type": "string" } }, "required": ["to"], "type": "object" }, { "additionalProperties": false, "description": "CR 610.3, 400.7: exile a battlefield object until the invocation's\nsource incarnation leaves. Then return the exiled incarnation.", "properties": { "to": { "const": "exile_until_source_leaves", "type": "string" } }, "required": ["to"], "type": "object" }, { "additionalProperties": false, "properties": { "to": { "const": "exile_linked_to_source", "type": "string" } }, "required": ["to"], "type": "object" }, { "additionalProperties": false, "description": "CR 400.3: an object goes to its owner's hand, library or graveyard.", "properties": { "to": { "const": "owner_hand", "type": "string" } }, "required": ["to"], "type": "object" }, { "additionalProperties": false, "properties": { "to": { "const": "owner_library_top", "type": "string" } }, "required": ["to"], "type": "object" }, { "additionalProperties": false, "properties": { "to": { "const": "owner_library_bottom", "type": "string" } }, "required": ["to"], "type": "object" }, { "additionalProperties": false, "description": "CR 401.4: several objects go to the bottom of their owners' libraries\nin a random order.", "properties": { "to": { "const": "owner_library_bottom_random", "type": "string" } }, "required": ["to"], "type": "object" }, { "additionalProperties": false, "description": "CR 701.24c: put one object into its owner's library and shuffle it,\neven when the object changes destination or is no longer present.", "properties": { "to": { "const": "owner_library_shuffled", "type": "string" } }, "required": ["to"], "type": "object" }, { "additionalProperties": false, "description": "Search only: choose one found card to enter tapped under the\nsearcher's control, then put the remainder into the owner's hand.", "properties": { "to": { "const": "one_tapped_rest_owner_hand", "type": "string" } }, "required": ["to"], "type": "object" }, { "additionalProperties": false, "properties": { "to": { "const": "owner_graveyard", "type": "string" } }, "required": ["to"], "type": "object" }, { "additionalProperties": false, "properties": { "controller": { "$ref": "#/definitions/PlayerExpr" }, "tapped": { "type": "boolean" }, "to": { "const": "battlefield", "type": "string" } }, "required": ["to", "controller"], "type": "object" }, { "additionalProperties": false, "description": "CR 400.7, 611.2c, 614.1a: effects on the entrant's incarnation.", "properties": { "exile_on_leave": { "type": "boolean" }, "haste": { "type": "boolean" }, "to": { "const": "battlefield_with_effects", "type": "string" } }, "required": ["to", "haste", "exile_on_leave"], "type": "object" }] }, "DistinctCharacteristic": { "description": "The characteristic an [`Amount::Distinct`] counts the values of.", "enum": ["card_type", "basic_land_type", "color"], "type": "string" }, "Domain": { "oneOf": [{ "additionalProperties": false, "properties": { "over": { "const": "players", "type": "string" }, "players": { "$ref": "#/definitions/PlayerExpr" } }, "required": ["over", "players"], "type": "object" }, { "additionalProperties": false, "properties": { "over": { "const": "objects", "type": "string" }, "set": { "$ref": "#/definitions/SetExpr" } }, "required": ["over", "set"], "type": "object" }] }, "EntryChoiceSpec": { "description": "CR 614.1c, 614.12: a public value chosen by the entering controller.", "oneOf": [{ "additionalProperties": false, "description": 'CR 105.1: one of the five colors other than those in `excluding`\n("choose a color other than green").', "properties": { "choose": { "const": "color", "type": "string" }, "excluding": { "items": { "$ref": "#/definitions/Color" }, "type": "array" } }, "required": ["choose"], "type": "object" }, { "additionalProperties": false, "properties": { "choose": { "const": "creature_type", "type": "string" } }, "required": ["choose"], "type": "object" }, { "additionalProperties": false, "properties": { "choose": { "const": "player", "type": "string" }, "opponent": { "type": "boolean" } }, "required": ["choose", "opponent"], "type": "object" }] }, "EscapeCost": { "additionalProperties": false, "description": `CR 702.138a: "Escape\u2014[mana], Exile [N] other cards from your graveyard":
-an alternative cost of a cast from its owner's graveyard.`, "properties": { "exile_other": { "format": "uint32", "minimum": 1, "type": "integer" }, "mana": { "$ref": "#/definitions/ManaCost" } }, "required": ["mana", "exile_other"], "type": "object" }, "EvaluationStage": { "enum": ["announcement"], "type": "string" }, "EventGroupBy": { "description": "CR 603.2c, 700.1: which matching members make one occurrence.", "enum": ["event", "recipient", "source"], "type": "string" }, "EventObjectRole": { "description": "The object an event reference names (CR 603.2, 603.10).", "oneOf": [{ "enum": ["entered", "died", "dealt_damage", "damaged", "cast_spell", "attacked", "blocked", "sacrificed", "left_battlefield"], "type": "string" }, { "const": "mana_producer", "description": "CR 106.12: the permanent whose own mana activation tapped it.", "type": "string" }, { "const": "blocker", "description": "CR 509.3d: the blocking creature of a declared blocking pair.", "type": "string" }, { "const": "zone_change_successor", "description": "CR 400.7d: the event object's exact successor in the public zone it reached.", "type": "string" }] }, "EventPattern": { "description": "One event an ordinary triggered ability triggers on (CR 603.2).", "oneOf": [{ "additionalProperties": false, "description": "CR 122.1, 122.6\u20137: one actual change crosses a specified count on a\npermanent, including counters the permanent was given as it entered.", "properties": { "counter": { "$ref": "#/definitions/CounterKind" }, "event": { "const": "counter_threshold", "type": "string" }, "increasing": { "type": "boolean" }, "object": { "$ref": "#/definitions/Pred" }, "threshold": { "format": "uint32", "minimum": 0, "type": "integer" } }, "required": ["event", "object", "counter", "threshold", "increasing"], "type": "object" }, { "additionalProperties": false, "description": "CR 603.6a: a permanent enters the battlefield. Its object is matched\non the battlefield the event results in.", "properties": { "event": { "const": "enters", "type": "string" }, "object": { "$ref": "#/definitions/Pred" } }, "required": ["event", "object"], "type": "object" }, { "additionalProperties": false, "description": "CR 700.4, 603.10a: a permanent is put into a graveyard from the\nbattlefield. Its object is matched on the battlefield immediately\nbefore the event, including a source that dies at the same time.", "properties": { "event": { "const": "dies", "type": "string" }, "object": { "$ref": "#/definitions/Pred" } }, "required": ["event", "object"], "type": "object" }, { "additionalProperties": false, "description": "CR 701.26a: a permanent actually changes from untapped to tapped.", "properties": { "activator": { "anyOf": [{ "$ref": "#/definitions/PlayerExpr" }, { "type": "null" }], "description": "CR 106.12, 106.12a: qualify the tap by the mana it produced\nas its own ability's cost. Match at production, after the tap." }, "event": { "const": "becomes_tapped", "type": "string" }, "object": { "$ref": "#/definitions/Pred" } }, "required": ["event", "object"], "type": "object" }, { "additionalProperties": false, "description": "CR 702.37e, 708.8: a face-down permanent is turned face up. It is\nmatched on its face-up characteristics.", "properties": { "event": { "const": "turned_face_up", "type": "string" }, "object": { "$ref": "#/definitions/Pred" } }, "required": ["event", "object"], "type": "object" }, { "additionalProperties": false, "description": "CR 508.3a: a creature is declared as an attacker. It is matched on its\nfacts immediately before the declaration.", "properties": { "attacker": { "$ref": "#/definitions/Pred" }, "defender": { "anyOf": [{ "$ref": "#/definitions/AttackDefenderTest" }, { "type": "null" }] }, "event": { "const": "attacks", "type": "string" } }, "required": ["event", "attacker"], "type": "object" }, { "additionalProperties": false, "description": "CR 508.3b, d\u2013e: count qualifying attackers in one declaration, or\ncount them separately for each exact attacked destination.", "properties": { "attackers": { "$ref": "#/definitions/Pred" }, "cmp": { "$ref": "#/definitions/Cmp" }, "count": { "format": "uint32", "minimum": 0, "type": "integer" }, "defender": { "anyOf": [{ "$ref": "#/definitions/AttackDefenderTest" }, { "type": "null" }] }, "event": { "const": "attack_declaration", "type": "string" }, "per_defender": { "type": "boolean" }, "player": { "$ref": "#/definitions/PlayerExpr" } }, "required": ["event", "player", "attackers", "cmp", "count"], "type": "object" }, { "additionalProperties": false, "description": "CR 506.5, 508.3a: a creature is the only creature declared as an\nattacker in its declaration. Matched like [`Self::Attacks`].", "properties": { "attacker": { "$ref": "#/definitions/Pred" }, "event": { "const": "attacks_alone", "type": "string" } }, "required": ["event", "attacker"], "type": "object" }, { "additionalProperties": false, "description": "CR 702.149a: a creature is declared as an attacker together with at\nleast one other creature of greater power, both read as they were\nbefore the declaration.", "properties": { "attacker": { "$ref": "#/definitions/Pred" }, "event": { "const": "attacks_with_greater_power", "type": "string" } }, "required": ["event", "attacker"], "type": "object" }, { "additionalProperties": false, "description": "CR 509.1h, 509.3g: no blockers were declared for this attacker.", "properties": { "attacker": { "$ref": "#/definitions/Pred" }, "event": { "const": "attacks_unblocked", "type": "string" } }, "required": ["event", "attacker"], "type": "object" }, { "additionalProperties": false, "description": "CR 601.2i: a player casts a spell. The spell is matched on its frozen\ncharacteristics on the stack.", "properties": { "caster": { "$ref": "#/definitions/PlayerExpr" }, "event": { "const": "cast", "type": "string" }, "spell": { "$ref": "#/definitions/Pred" }, "target": { "allOf": [{ "$ref": "#/definitions/Pred" }], "description": 'CR 115.1, 601.2c: "a spell that targets a [filtered permanent]":\nsome permanent the spell targets as it becomes cast matches.' }, "targets_source": { "description": 'CR 115.1, 601.2c: "a spell that targets this [permanent]": the\nsource is among the permanents the spell targets as it becomes\ncast.', "type": "boolean" } }, "required": ["event", "caster", "spell"], "type": "object" }, { "additionalProperties": false, "description": 'CR 106.6, 603.7: the delayed trigger a mana ability created for each\nunit, "when that mana is spent to cast [spell]". Only spending a unit\nwhose rule names this ability raises it (see\n[`crate::ManaSpendEffect::Trigger`]); no other event matches. The spell\nis matched on its frozen characteristics on the stack, as for\n[`Self::Cast`].', "properties": { "event": { "const": "mana_spent", "type": "string" }, "spell": { "$ref": "#/definitions/Pred" } }, "required": ["event", "spell"], "type": "object" }, { "additionalProperties": false, "description": "CR 115.1, 601.2c, 602.2b, 603.3d: a stack object targets a permanent.", "properties": { "by": { "$ref": "#/definitions/PlayerExpr" }, "event": { "const": "becomes_target", "type": "string" }, "kind": { "$ref": "#/definitions/TargetingKind" }, "object": { "$ref": "#/definitions/Pred" } }, "required": ["event", "object", "by", "kind"], "type": "object" }, { "additionalProperties": false, "description": "CR 121.1\u20132: a player successfully draws one card.", "properties": { "event": { "const": "draws", "type": "string" }, "player": { "$ref": "#/definitions/PlayerExpr" } }, "required": ["event", "player"], "type": "object" }, { "additionalProperties": false, "description": "CR 119.9, 120.3f: a source causes a player to gain a positive amount\nof life; each source's gain is its own event.", "properties": { "event": { "const": "gains_life", "type": "string" }, "player": { "$ref": "#/definitions/PlayerExpr" } }, "required": ["event", "player"], "type": "object" }, { "additionalProperties": false, "description": "CR 701.21a: a player sacrifices a permanent, matched on the\nbattlefield immediately before the event (CR 603.10a).", "properties": { "event": { "const": "sacrifices", "type": "string" }, "object": { "$ref": "#/definitions/Pred" }, "player": { "$ref": "#/definitions/PlayerExpr" } }, "required": ["event", "player", "object"], "type": "object" }, { "additionalProperties": false, "description": 'CR 701.9a: a player discards a card. `card` is matched on the\ndiscarded card in the zone it was put into (CR 603.10); with `cycled`\nonly a card discarded to pay its own cycling or typecycling cost\nmatches (CR 702.29a, 702.29f). "Cycles or discards" is one discard\nevent (CR 702.29d).', "properties": { "card": { "$ref": "#/definitions/Pred" }, "cycled": { "type": "boolean" }, "event": { "const": "discards", "type": "string" }, "player": { "$ref": "#/definitions/PlayerExpr" } }, "required": ["event", "player"], "type": "object" }, { "additionalProperties": false, "description": "CR 603.6c, 603.10a: a permanent moves from the battlefield to another\nzone, matched on the battlefield immediately before the move.", "properties": { "event": { "const": "leaves_battlefield", "type": "string" }, "object": { "$ref": "#/definitions/Pred" }, "without_dying": { "description": '"Leaves the battlefield without dying": not put into a graveyard\nfrom the battlefield (CR 700.4).', "type": "boolean" } }, "required": ["event", "object"], "type": "object" }, { "additionalProperties": false, "description": "CR 509.3a: a creature is declared as a blocker, once per declaration\nhowever many attackers it blocks; matched as it was before.", "properties": { "blocker": { "$ref": "#/definitions/Pred" }, "event": { "const": "blocks", "type": "string" } }, "required": ["event", "blocker"], "type": "object" }, { "additionalProperties": false, "description": "CR 509.3c: an unblocked attacking creature becomes blocked by the\ndeclared blockers, matched as it was before the declaration.", "properties": { "attacker": { "$ref": "#/definitions/Pred" }, "event": { "const": "becomes_blocked", "type": "string" } }, "required": ["event", "attacker"], "type": "object" }, { "additionalProperties": false, "description": "CR 509.3b, 509.3d, 509.3f: a declared attacker/blocker pair.\nBoth creatures are read as they were declared. The subject selects\nthe side whose blocking event is being observed.", "properties": { "attacker": { "$ref": "#/definitions/Pred" }, "blocker": { "$ref": "#/definitions/Pred" }, "event": { "const": "blocking_pair", "type": "string" }, "subject": { "$ref": "#/definitions/BlockingSubject" } }, "required": ["event", "subject", "attacker", "blocker"], "type": "object" }, { "additionalProperties": false, "description": "CR 120.3, 603.2c: a permanent is dealt positive damage, once per\nsimultaneous damage event however many sources dealt it. `combat`\nrestricts it to combat damage.", "properties": { "combat": { "type": "boolean" }, "event": { "const": "is_dealt_damage", "type": "string" }, "object": { "$ref": "#/definitions/Pred" } }, "required": ["event", "object", "combat"], "type": "object" }, { "additionalProperties": false, "description": "CR 503.1a, 504.1, 505.1, 513.1: a step begins in the turn of a player\nin `active`. Each player also matches a turn whose active player has\nleft the game (CR 800.4j).", "properties": { "active": { "$ref": "#/definitions/PlayerExpr" }, "event": { "const": "step_begins", "type": "string" }, "step": { "$ref": "#/definitions/BeginningStep" } }, "required": ["event", "step", "active"], "type": "object" }, { "additionalProperties": false, "description": "CR 120.3, 510.2: an object deals positive damage to a player in\n`recipient`, or to any player or permanent when it is absent.\n`combat` restricts it to combat damage. The source is matched on\nits battlefield appearance as the damage is dealt.", "properties": { "combat": { "type": "boolean" }, "event": { "const": "deals_damage", "type": "string" }, "recipient": { "anyOf": [{ "$ref": "#/definitions/PlayerExpr" }, { "type": "null" }] }, "source": { "$ref": "#/definitions/Pred" } }, "required": ["event", "source", "combat"], "type": "object" }, { "additionalProperties": false, "description": "CR 603.2c: one or more qualifying actual members form one event.", "properties": { "by": { "$ref": "#/definitions/EventGroupBy" }, "event": { "const": "grouped", "type": "string" }, "pattern": { "$ref": "#/definitions/EventPattern" } }, "required": ["event", "pattern", "by"], "type": "object" }, { "additionalProperties": false, "description": "CR 603.2c: one ability observes either alternative. A committed\noccurrence that matches both still triggers the ability once.", "properties": { "event": { "const": "any_of", "type": "string" }, "first": { "$ref": "#/definitions/EventPattern" }, "second": { "$ref": "#/definitions/EventPattern" } }, "required": ["event", "first", "second"], "type": "object" }] }, "EventPlayerRole": { "description": "The player an event reference names.", "oneOf": [{ "enum": ["damaged_player", "controller_of_event_object"], "type": "string" }, { "const": "caster", "description": "CR 601.2: the player who cast the triggering spell.", "type": "string" }, { "const": "activating_player", "description": "CR 602.2, 605.1: the player who activated the triggering ability.", "type": "string" }, { "const": "drawing_player", "description": "CR 121.1: the player who drew one card.", "type": "string" }, { "const": "defending_player", "description": "CR 509.3g: the player the unblocked creature is attacking.", "type": "string" }, { "const": "attacking_player", "description": "CR 508.1: the player who declared the triggering attack.", "type": "string" }, { "const": "attacking_opponent", "description": "CR 508.1: the declaring player, if an opponent of the ability's controller.", "type": "string" }, { "const": "active_player", "description": "CR 102.1, 500: the player whose beginning step triggered the ability.", "type": "string" }] }, "ExactQuantity": { "pattern": "^(0|[1-9][0-9]*|-[1-9][0-9]*)$", "type": "string" }, "FaceChange": { "oneOf": [{ "const": "other_printed_face", "description": "CR 701.27, 712.18: expose the other printed face on the same object.", "type": "string" }, { "const": "reveal_front", "description": "CR 708.8: reveal the front face of a face-down permanent.", "type": "string" }] }, "FaceDownCast": { "additionalProperties": false, "description": 'CR 702.37a-b, e: "[Morph] [cost]": the card may be cast as a 2/2\nface-down creature for {3} (CR 708.2a), and its controller may turn the\nface-down permanent face up any time they have priority by paying `cost`.', "properties": { "cost": { "$ref": "#/definitions/ManaCost" }, "kind": { "$ref": "#/definitions/FaceDownKind" } }, "required": ["kind", "cost"], "type": "object" }, "FaceDownKind": { "description": "The printed keyword that lets a card be cast face down (CR 702.37a-b).", "oneOf": [{ "const": "morph", "description": 'CR 702.37a: "Morph [cost]".', "type": "string" }, { "const": "megamorph", "description": 'CR 702.37b: "Megamorph [cost]"; a +1/+1 counter as it is turned face\nup for that cost.', "type": "string" }] }, "FaceLayout": { "description": "How the two printed parts of one physical card relate (CR 712, 715).\n<https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt>", "oneOf": [{ "const": "single", "description": "One printed face.", "type": "string" }, { "const": "modal_double_faced", "description": "CR 712.3, 712.11b, 712.12: either face may be cast or played.", "type": "string" }, { "const": "transforming", "description": "CR 712.2, 712.11, 712.14: cast and enters front face up; the\npermanent turns over only when it transforms (CR 701.27).", "type": "string" }, { "const": "adventurer", "description": "CR 715.3: cast normally or as its Adventure (the back part).", "type": "string" }, { "const": "split", "description": "CR 709.3\u20134: two spell halves on one card.", "type": "string" }] }, "FunctioningZone": { "oneOf": [{ "enum": ["hand", "graveyard", "battlefield", "stack"], "type": "string" }, { "const": "any", "description": "Reserved for the source card's own graveyard-move replacement and\ncharacteristic-defining abilities (CR 604.3).", "type": "string" }] }, "GrantedAbility": { "description": "A quoted ability a layer-6 effect grants (CR 113.10, 613.1f).", "oneOf": [{ "additionalProperties": false, "description": "CR 113.10a, 605.1a: a mana ability.", "properties": { "ability": { "$ref": "#/definitions/ManaAbility" }, "kind": { "const": "mana", "type": "string" } }, "required": ["kind", "ability"], "type": "object" }, { "additionalProperties": false, "description": "CR 113.10a, 602.1: an activated ability that uses the stack.", "properties": { "ability": { "$ref": "#/definitions/ActivatedAbility" }, "kind": { "const": "activated", "type": "string" } }, "required": ["kind", "ability"], "type": "object" }, { "additionalProperties": false, "description": "CR 113.10a, 603.1: a triggered ability; it functions on the\nbattlefield, and its source is the object that has it.", "properties": { "ability": { "$ref": "#/definitions/TriggeredAbility" }, "kind": { "const": "triggered", "type": "string" } }, "required": ["kind", "ability"], "type": "object" }] }, "HandSizeChange": { "oneOf": [{ "enum": ["unlimited"], "type": "string" }, { "additionalProperties": false, "properties": { "set": { "additionalProperties": false, "properties": { "size": { "$ref": "#/definitions/ExactQuantity" } }, "required": ["size"], "type": "object" } }, "required": ["set"], "type": "object" }, { "additionalProperties": false, "properties": { "adjust": { "additionalProperties": false, "properties": { "delta": { "$ref": "#/definitions/ExactQuantity" } }, "required": ["delta"], "type": "object" } }, "required": ["adjust"], "type": "object" }] }, "HistoryAggregate": { "oneOf": [{ "additionalProperties": false, "properties": { "aggregate": { "const": "exists", "type": "string" } }, "required": ["aggregate"], "type": "object" }, { "additionalProperties": false, "properties": { "aggregate": { "const": "count", "type": "string" } }, "required": ["aggregate"], "type": "object" }, { "additionalProperties": false, "properties": { "aggregate": { "const": "sum", "type": "string" }, "field": { "$ref": "#/definitions/HistoryField" } }, "required": ["aggregate", "field"], "type": "object" }, { "additionalProperties": false, "properties": { "aggregate": { "const": "distinct_defenders", "type": "string" } }, "required": ["aggregate"], "type": "object" }, { "additionalProperties": false, "properties": { "aggregate": { "const": "max_count_per_player", "type": "string" } }, "required": ["aggregate"], "type": "object" }] }, "HistoryCast": { "additionalProperties": false, "properties": { "exclude_invocation": { "type": "boolean" }, "from": { "anyOf": [{ "$ref": "#/definitions/HistoryZone" }, { "type": "null" }] }, "own_turn": { "type": "boolean" }, "paid_cost": { "type": ["string", "null"] }, "phase": { "anyOf": [{ "$ref": "#/definitions/HistoryPhase" }, { "type": "null" }] }, "spell": { "$ref": "#/definitions/Pred" } }, "type": "object" }, "HistoryCombatRole": { "enum": ["attacker", "blocker", "either"], "type": "string" }, "HistoryEvent": { "oneOf": [{ "additionalProperties": false, "properties": { "event": { "const": "cast", "type": "string" }, "filter": { "$ref": "#/definitions/HistoryCast" } }, "required": ["event", "filter"], "type": "object" }, { "additionalProperties": false, "properties": { "event": { "const": "activate", "type": "string" }, "from": { "$ref": "#/definitions/HistoryZone" } }, "required": ["event", "from"], "type": "object" }, { "additionalProperties": false, "properties": { "event": { "const": "move", "type": "string" }, "from": { "$ref": "#/definitions/HistoryZone" }, "object": { "$ref": "#/definitions/Pred" }, "to": { "$ref": "#/definitions/HistoryZone" } }, "required": ["event", "from", "to", "object"], "type": "object" }, { "additionalProperties": false, "properties": { "candidate": { "type": "boolean" }, "counterpart": { "anyOf": [{ "$ref": "#/definitions/Pred" }, { "type": "null" }] }, "defender": { "anyOf": [{ "$ref": "#/definitions/HistoryPlayer" }, { "type": "null" }] }, "event": { "const": "combat_declaration", "type": "string" }, "participant": { "$ref": "#/definitions/Pred" }, "role": { "$ref": "#/definitions/HistoryCombatRole" } }, "required": ["event", "role", "participant", "defender"], "type": "object" }, { "additionalProperties": false, "properties": { "combat": { "type": "boolean" }, "event": { "const": "damage", "type": "string" }, "source": { "$ref": "#/definitions/Pred" } }, "required": ["event", "source", "combat"], "type": "object" }, { "additionalProperties": false, "properties": { "event": { "const": "life", "type": "string" }, "gain": { "type": "boolean" } }, "required": ["event", "gain"], "type": "object" }, { "additionalProperties": false, "properties": { "event": { "const": "draw", "type": "string" } }, "required": ["event"], "type": "object" }, { "additionalProperties": false, "properties": { "cycled": { "type": "boolean" }, "event": { "const": "discard", "type": "string" } }, "required": ["event", "cycled"], "type": "object" }, { "additionalProperties": false, "properties": { "event": { "const": "create_token", "type": "string" } }, "required": ["event"], "type": "object" }] }, "HistoryField": { "oneOf": [{ "additionalProperties": false, "properties": { "field": { "const": "amount", "type": "string" } }, "required": ["field"], "type": "object" }, { "additionalProperties": false, "properties": { "field": { "const": "mana_value", "type": "string" } }, "required": ["field"], "type": "object" }, { "additionalProperties": false, "properties": { "color": { "$ref": "#/definitions/Color" }, "field": { "const": "mana_spent", "type": "string" } }, "required": ["field", "color"], "type": "object" }] }, "HistoryPhase": { "enum": ["beginning", "main", "precombat_main", "combat", "postcombat_main", "ending"], "type": "string" }, "HistoryPlayer": { "enum": ["any", "controller", "opponents", "event_player", "candidate_controller"], "type": "string" }, "HistoryQuery": { "additionalProperties": false, "properties": { "aggregate": { "$ref": "#/definitions/HistoryAggregate" }, "event": { "$ref": "#/definitions/HistoryEvent" }, "player": { "allOf": [{ "$ref": "#/definitions/HistoryPlayer" }], "description": "The occurrence's actor, or its recipient for damage (CR 120.2a)." }, "window": { "$ref": "#/definitions/HistoryWindow" } }, "required": ["window", "event", "player", "aggregate"], "type": "object" }, "HistoryWindow": { "enum": ["turn", "previous_turn", "combat", "event_prefix", "cast_in_progress", "committed_cast", "game"], "type": "string" }, "HistoryZone": { "enum": ["any", "battlefield", "hand", "own_hand", "graveyard", "exile", "command"], "type": "string" }, "HybridPayment": { "anyOf": [{ "enum": ["pay_two_life"], "type": "string" }, { "const": "pay_two_generic", "description": "CR 107.4e: the `{2}` half of a monocolored hybrid symbol `{2/C}`.", "type": "string" }, { "$ref": "#/definitions/Color" }] }, "Instruction": { "oneOf": [{ "additionalProperties": false, "description": "One Kernel IR node. `kir::check` is its whole admission decision and\nthe core kernel interpreter its only executor.", "properties": { "node": { "$ref": "#/definitions/Node" }, "op": { "const": "kernel", "type": "string" }, "source_block": { "format": "uint32", "minimum": 0, "type": "integer" } }, "required": ["op", "node", "source_block"], "type": "object" }] }, "KeywordAbility": { "enum": ["flash", "hexproof", "shroud", "defender", "flying", "reach", "vigilance", "haste", "lifelink", "deathtouch", "indestructible", "trample", "first strike", "double strike", "menace", "plainswalk", "islandwalk", "swampwalk", "mountainwalk", "forestwalk", "protection_from_white", "protection_from_blue", "protection_from_black", "protection_from_red", "protection_from_green", "protection_from_each_color", "protection_from_everything", "intimidate", "shadow", "horsemanship", "fear", "skulk", "flanking"], "type": "string" }, "LibraryPartitionDestination": { "enum": ["bottom", "graveyard"], "type": "string" }, "LookSelection": { "additionalProperties": false, "description": "A bounded selection from a privately inspected library prefix (CR 608.2d,\n701.20e). The complement goes to the bottom of that library (CR 401.4).", "properties": { "filter": { "$ref": "#/definitions/Pred" }, "maximum": { "format": "uint32", "minimum": 0, "type": "integer" }, "optional": { "type": "boolean" }, "random_bottom": { "type": "boolean" }, "reveal": { "type": "boolean" } }, "required": ["filter", "maximum", "optional", "reveal", "random_bottom"], "type": "object" }, "ManaAbility": { "additionalProperties": false, "properties": { "condition": { "anyOf": [{ "$ref": "#/definitions/Cond" }, { "type": "null" }], "description": 'CR 602.5, 605.3a: "Activate only if"; one\n[`kir::Cond`] read as the activation begins, admitted by\n[`kir::check_cond`] at the activation site.' }, "costs": { "items": { "$ref": "#/definitions/CostTerm" }, "type": "array" }, "hybrid_mana": { "description": "CR 107.4e, 602.2b, 605.3a: two-color hybrid symbols of the mana\ncost, in printed order, each announced as one of its colors before\nthe nested payment.", "items": { "$ref": "#/definitions/ColorHybridSymbol" }, "type": "array" }, "production": { "$ref": "#/definitions/ManaProduction" }, "restriction": { "anyOf": [{ "$ref": "#/definitions/ManaActivationRestriction" }, { "type": "null" }] }, "riders": { "description": "CR 605.1a, 605.3b: the ability's other printed instructions, Kernel\nnodes performed in order after the mana is added, while the ability\nresolves immediately and without the stack. A mana ability has no\ntargets; [`kir::mana_rider`] admits each node.", "items": { "$ref": "#/definitions/Node" }, "type": "array" }, "source_block": { "format": "uint32", "minimum": 0, "type": "integer" }, "spend_restriction": { "anyOf": [{ "$ref": "#/definitions/ManaUnitRule" }, { "type": "null" }] } }, "required": ["costs", "production", "source_block"], "type": "object" }, "ManaActivationRestriction": { "enum": ["once_each_turn"], "type": "string" }, "ManaCost": { "additionalProperties": false, "properties": { "colored": { "items": { "$ref": "#/definitions/Color" }, "type": "array" }, "generic": { "$ref": "#/definitions/ExactQuantity" } }, "required": ["generic", "colored"], "type": "object" }, "ManaLandController": { "description": `Whose lands a "could produce" ability inspects, relative to the mana
+an alternative cost of a cast from its owner's graveyard.`, "properties": { "exile_other": { "format": "uint32", "minimum": 1, "type": "integer" }, "mana": { "$ref": "#/definitions/ManaCost" } }, "required": ["mana", "exile_other"], "type": "object" }, "EvaluationStage": { "enum": ["announcement"], "type": "string" }, "EventGroupBy": { "description": "CR 603.2c, 700.1: which matching members make one occurrence.", "enum": ["event", "recipient", "source"], "type": "string" }, "EventObjectRole": { "description": "The object an event reference names (CR 603.2, 603.10).", "oneOf": [{ "enum": ["entered", "died", "dealt_damage", "damaged", "cast_spell", "attacked", "sacrificed", "left_battlefield"], "type": "string" }, { "const": "combat_counterpart", "description": "CR 509.3b, 509.3d: the other creature of a declared blocking pair.", "type": "string" }, { "const": "zone_change_successor", "description": "CR 400.7d: the event object's exact successor in the public zone it reached.", "type": "string" }] }, "EventPattern": { "description": "One event an ordinary triggered ability triggers on (CR 603.2).", "oneOf": [{ "additionalProperties": false, "description": "CR 122.1, 122.6\u20137: one actual change crosses a specified count on a\npermanent, including counters the permanent was given as it entered.", "properties": { "counter": { "$ref": "#/definitions/CounterKind" }, "event": { "const": "counter_threshold", "type": "string" }, "increasing": { "type": "boolean" }, "object": { "$ref": "#/definitions/Pred" }, "threshold": { "format": "uint32", "minimum": 0, "type": "integer" } }, "required": ["event", "object", "counter", "threshold", "increasing"], "type": "object" }, { "additionalProperties": false, "description": "CR 603.6a: a permanent enters the battlefield. Its object is matched\non the battlefield the event results in.", "properties": { "event": { "const": "enters", "type": "string" }, "object": { "$ref": "#/definitions/Pred" } }, "required": ["event", "object"], "type": "object" }, { "additionalProperties": false, "description": "CR 700.4, 603.10a: a permanent is put into a graveyard from the\nbattlefield. Its object is matched on the battlefield immediately\nbefore the event, including a source that dies at the same time.", "properties": { "event": { "const": "dies", "type": "string" }, "object": { "$ref": "#/definitions/Pred" } }, "required": ["event", "object"], "type": "object" }, { "additionalProperties": false, "description": "CR 701.26a: a permanent actually changes from untapped to tapped.", "properties": { "event": { "const": "becomes_tapped", "type": "string" }, "object": { "$ref": "#/definitions/Pred" } }, "required": ["event", "object"], "type": "object" }, { "additionalProperties": false, "description": "CR 702.37e, 708.8: a face-down permanent is turned face up. It is\nmatched on its face-up characteristics.", "properties": { "event": { "const": "turned_face_up", "type": "string" }, "object": { "$ref": "#/definitions/Pred" } }, "required": ["event", "object"], "type": "object" }, { "additionalProperties": false, "description": "CR 508.3a: a creature is declared as an attacker. It is matched on its\nfacts immediately before the declaration.", "properties": { "attacker": { "$ref": "#/definitions/Pred" }, "defender": { "anyOf": [{ "$ref": "#/definitions/AttackDefenderTest" }, { "type": "null" }] }, "event": { "const": "attacks", "type": "string" } }, "required": ["event", "attacker"], "type": "object" }, { "additionalProperties": false, "description": "CR 508.3b, d\u2013e: count qualifying attackers in one declaration, or\ncount them separately for each exact attacked destination.", "properties": { "attackers": { "$ref": "#/definitions/Pred" }, "cmp": { "$ref": "#/definitions/Cmp" }, "count": { "format": "uint32", "minimum": 0, "type": "integer" }, "defender": { "anyOf": [{ "$ref": "#/definitions/AttackDefenderTest" }, { "type": "null" }] }, "event": { "const": "attack_declaration", "type": "string" }, "per_defender": { "type": "boolean" }, "player": { "$ref": "#/definitions/PlayerExpr" } }, "required": ["event", "player", "attackers", "cmp", "count"], "type": "object" }, { "additionalProperties": false, "description": "CR 506.5, 508.3a: a creature is the only creature declared as an\nattacker in its declaration. Matched like [`Self::Attacks`].", "properties": { "attacker": { "$ref": "#/definitions/Pred" }, "event": { "const": "attacks_alone", "type": "string" } }, "required": ["event", "attacker"], "type": "object" }, { "additionalProperties": false, "description": "CR 702.149a: a creature is declared as an attacker together with at\nleast one other creature of greater power, both read as they were\nbefore the declaration.", "properties": { "attacker": { "$ref": "#/definitions/Pred" }, "event": { "const": "attacks_with_greater_power", "type": "string" } }, "required": ["event", "attacker"], "type": "object" }, { "additionalProperties": false, "description": "CR 509.1h, 509.3g: no blockers were declared for this attacker.", "properties": { "attacker": { "$ref": "#/definitions/Pred" }, "event": { "const": "attacks_unblocked", "type": "string" } }, "required": ["event", "attacker"], "type": "object" }, { "additionalProperties": false, "description": "CR 601.2i: a player casts a spell. The spell is matched on its frozen\ncharacteristics on the stack.", "properties": { "caster": { "$ref": "#/definitions/PlayerExpr" }, "event": { "const": "cast", "type": "string" }, "spell": { "$ref": "#/definitions/Pred" }, "target": { "allOf": [{ "$ref": "#/definitions/Pred" }], "description": 'CR 115.1, 601.2c: "a spell that targets a [filtered permanent]":\nsome permanent the spell targets as it becomes cast matches.' }, "targets_source": { "description": 'CR 115.1, 601.2c: "a spell that targets this [permanent]": the\nsource is among the permanents the spell targets as it becomes\ncast.', "type": "boolean" } }, "required": ["event", "caster", "spell"], "type": "object" }, { "additionalProperties": false, "description": 'CR 106.6, 603.7: the delayed trigger a mana ability created for each\nunit, "when that mana is spent to cast [spell]". Only spending a unit\nwhose rule names this ability raises it (see\n[`crate::ManaSpendEffect::Trigger`]); no other event matches. The spell\nis matched on its frozen characteristics on the stack, as for\n[`Self::Cast`].', "properties": { "event": { "const": "mana_spent", "type": "string" }, "spell": { "$ref": "#/definitions/Pred" } }, "required": ["event", "spell"], "type": "object" }, { "additionalProperties": false, "description": "CR 115.1, 601.2c, 602.2b, 603.3d: a stack object targets a permanent.", "properties": { "by": { "$ref": "#/definitions/PlayerExpr" }, "event": { "const": "becomes_target", "type": "string" }, "kind": { "$ref": "#/definitions/TargetingKind" }, "object": { "$ref": "#/definitions/Pred" } }, "required": ["event", "object", "by", "kind"], "type": "object" }, { "additionalProperties": false, "description": "CR 121.1\u20132: a player successfully draws one card.", "properties": { "event": { "const": "draws", "type": "string" }, "player": { "$ref": "#/definitions/PlayerExpr" } }, "required": ["event", "player"], "type": "object" }, { "additionalProperties": false, "description": "CR 119.9, 120.3f: a source causes a player to gain a positive amount\nof life; each source's gain is its own event.", "properties": { "event": { "const": "gains_life", "type": "string" }, "player": { "$ref": "#/definitions/PlayerExpr" } }, "required": ["event", "player"], "type": "object" }, { "additionalProperties": false, "description": "CR 701.21a: a player sacrifices a permanent, matched on the\nbattlefield immediately before the event (CR 603.10a).", "properties": { "event": { "const": "sacrifices", "type": "string" }, "object": { "$ref": "#/definitions/Pred" }, "player": { "$ref": "#/definitions/PlayerExpr" } }, "required": ["event", "player", "object"], "type": "object" }, { "additionalProperties": false, "description": 'CR 701.9a: a player discards a card. `card` is matched on the\ndiscarded card in the zone it was put into (CR 603.10); with `cycled`\nonly a card discarded to pay its own cycling or typecycling cost\nmatches (CR 702.29a, 702.29f). "Cycles or discards" is one discard\nevent (CR 702.29d).', "properties": { "card": { "$ref": "#/definitions/Pred" }, "cycled": { "type": "boolean" }, "event": { "const": "discards", "type": "string" }, "player": { "$ref": "#/definitions/PlayerExpr" } }, "required": ["event", "player"], "type": "object" }, { "additionalProperties": false, "description": "CR 603.6c, 603.10a: a permanent moves from the battlefield to another\nzone, matched on the battlefield immediately before the move.", "properties": { "event": { "const": "leaves_battlefield", "type": "string" }, "object": { "$ref": "#/definitions/Pred" }, "without_dying": { "description": '"Leaves the battlefield without dying": not put into a graveyard\nfrom the battlefield (CR 700.4).', "type": "boolean" } }, "required": ["event", "object"], "type": "object" }, { "additionalProperties": false, "description": "CR 509.3a: a creature is declared as a blocker, once per declaration\nhowever many attackers it blocks; matched as it was before.", "properties": { "blocker": { "$ref": "#/definitions/Pred" }, "event": { "const": "blocks", "type": "string" } }, "required": ["event", "blocker"], "type": "object" }, { "additionalProperties": false, "description": "CR 509.3c: an unblocked attacking creature becomes blocked by the\ndeclared blockers, matched as it was before the declaration.", "properties": { "attacker": { "$ref": "#/definitions/Pred" }, "event": { "const": "becomes_blocked", "type": "string" } }, "required": ["event", "attacker"], "type": "object" }, { "additionalProperties": false, "description": "CR 509.3b, 509.3d, 509.3f: a declared attacker/blocker pair.\nBoth creatures are read as they were declared. The subject selects\nthe side whose blocking event is being observed.", "properties": { "attacker": { "$ref": "#/definitions/Pred" }, "blocker": { "$ref": "#/definitions/Pred" }, "event": { "const": "blocking_pair", "type": "string" }, "subject": { "$ref": "#/definitions/BlockingSubject" } }, "required": ["event", "subject", "attacker", "blocker"], "type": "object" }, { "additionalProperties": false, "description": "CR 120.3, 603.2c: a permanent is dealt positive damage, once per\nsimultaneous damage event however many sources dealt it. `combat`\nrestricts it to combat damage.", "properties": { "combat": { "type": "boolean" }, "event": { "const": "is_dealt_damage", "type": "string" }, "object": { "$ref": "#/definitions/Pred" } }, "required": ["event", "object", "combat"], "type": "object" }, { "additionalProperties": false, "description": "CR 503.1a, 504.1, 505.1, 513.1: a step begins in the turn of a player\nin `active`. Each player also matches a turn whose active player has\nleft the game (CR 800.4j).", "properties": { "active": { "$ref": "#/definitions/PlayerExpr" }, "event": { "const": "step_begins", "type": "string" }, "step": { "$ref": "#/definitions/BeginningStep" } }, "required": ["event", "step", "active"], "type": "object" }, { "additionalProperties": false, "description": "CR 120.1, 120.3, 510.2: an object deals positive damage to a player\nin `recipient` or a permanent in `permanent_recipient`. With neither\nselector it counts all recipients in a source group.\n`combat` restricts it to combat damage. The source is matched on\nits battlefield appearance as the damage is dealt.", "properties": { "combat": { "type": "boolean" }, "event": { "const": "deals_damage", "type": "string" }, "permanent_recipient": { "anyOf": [{ "$ref": "#/definitions/Pred" }, { "type": "null" }] }, "recipient": { "anyOf": [{ "$ref": "#/definitions/PlayerExpr" }, { "type": "null" }] }, "source": { "$ref": "#/definitions/Pred" } }, "required": ["event", "source", "combat"], "type": "object" }, { "additionalProperties": false, "description": "CR 603.2c: one or more qualifying actual members form one event.", "properties": { "by": { "$ref": "#/definitions/EventGroupBy" }, "event": { "const": "grouped", "type": "string" }, "pattern": { "$ref": "#/definitions/EventPattern" } }, "required": ["event", "pattern", "by"], "type": "object" }, { "additionalProperties": false, "description": "CR 603.2c: one ability observes either alternative. A committed\noccurrence that matches both still triggers the ability once.", "properties": { "event": { "const": "any_of", "type": "string" }, "first": { "$ref": "#/definitions/EventPattern" }, "second": { "$ref": "#/definitions/EventPattern" } }, "required": ["event", "first", "second"], "type": "object" }] }, "EventPlayerRole": { "description": "The player an event reference names.", "oneOf": [{ "enum": ["damaged_player", "controller_of_event_object"], "type": "string" }, { "const": "caster", "description": "CR 601.2: the player who cast the triggering spell.", "type": "string" }, { "const": "activating_player", "description": "CR 602.2, 605.1: the player who activated the triggering ability.", "type": "string" }, { "const": "drawing_player", "description": "CR 121.1: the player who drew one card.", "type": "string" }, { "const": "defending_player", "description": "CR 509.3g: the player the unblocked creature is attacking.", "type": "string" }, { "const": "attacking_player", "description": "CR 508.1: the player who declared the triggering attack.", "type": "string" }, { "const": "attacking_opponent", "description": "CR 508.1: the declaring player, if an opponent of the ability's controller.", "type": "string" }, { "const": "active_player", "description": "CR 102.1, 500: the player whose beginning step triggered the ability.", "type": "string" }] }, "ExactQuantity": { "pattern": "^(0|[1-9][0-9]*|-[1-9][0-9]*)$", "type": "string" }, "FaceChange": { "oneOf": [{ "const": "other_printed_face", "description": "CR 701.27, 712.18: expose the other printed face on the same object.", "type": "string" }, { "const": "reveal_front", "description": "CR 708.8: reveal the front face of a face-down permanent.", "type": "string" }] }, "FaceDownCast": { "additionalProperties": false, "description": 'CR 702.37a-b, e: "[Morph] [cost]": the card may be cast as a 2/2\nface-down creature for {3} (CR 708.2a), and its controller may turn the\nface-down permanent face up any time they have priority by paying `cost`.', "properties": { "cost": { "$ref": "#/definitions/ManaCost" }, "kind": { "$ref": "#/definitions/FaceDownKind" } }, "required": ["kind", "cost"], "type": "object" }, "FaceDownKind": { "description": "The printed keyword that lets a card be cast face down (CR 702.37a-b).", "oneOf": [{ "const": "morph", "description": 'CR 702.37a: "Morph [cost]".', "type": "string" }, { "const": "megamorph", "description": 'CR 702.37b: "Megamorph [cost]"; a +1/+1 counter as it is turned face\nup for that cost.', "type": "string" }] }, "FaceLayout": { "description": "How the two printed parts of one physical card relate (CR 712, 715).\n<https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt>", "oneOf": [{ "const": "single", "description": "One printed face.", "type": "string" }, { "const": "modal_double_faced", "description": "CR 712.3, 712.11b, 712.12: either face may be cast or played.", "type": "string" }, { "const": "transforming", "description": "CR 712.2, 712.11, 712.14: cast and enters front face up; the\npermanent turns over only when it transforms (CR 701.27).", "type": "string" }, { "const": "adventurer", "description": "CR 715.3: cast normally or as its Adventure (the back part).", "type": "string" }, { "const": "split", "description": "CR 709.3\u20134: two spell halves on one card.", "type": "string" }] }, "FunctioningZone": { "oneOf": [{ "enum": ["hand", "graveyard", "battlefield", "stack"], "type": "string" }, { "const": "any", "description": "Reserved for the source card's own graveyard-move replacement and\ncharacteristic-defining abilities (CR 604.3).", "type": "string" }] }, "GrantedAbility": { "description": "A quoted ability a layer-6 effect grants (CR 113.10, 613.1f).", "oneOf": [{ "additionalProperties": false, "description": "CR 113.10a, 605.1a: a mana ability.", "properties": { "ability": { "$ref": "#/definitions/ManaAbility" }, "kind": { "const": "mana", "type": "string" } }, "required": ["kind", "ability"], "type": "object" }, { "additionalProperties": false, "description": "CR 113.10a, 602.1: an activated ability that uses the stack.", "properties": { "ability": { "$ref": "#/definitions/ActivatedAbility" }, "kind": { "const": "activated", "type": "string" } }, "required": ["kind", "ability"], "type": "object" }, { "additionalProperties": false, "description": "CR 113.10a, 603.1: a triggered ability; it functions on the\nbattlefield, and its source is the object that has it.", "properties": { "ability": { "$ref": "#/definitions/TriggeredAbility" }, "kind": { "const": "triggered", "type": "string" } }, "required": ["kind", "ability"], "type": "object" }] }, "HandSizeChange": { "oneOf": [{ "enum": ["unlimited"], "type": "string" }, { "additionalProperties": false, "properties": { "set": { "additionalProperties": false, "properties": { "size": { "$ref": "#/definitions/ExactQuantity" } }, "required": ["size"], "type": "object" } }, "required": ["set"], "type": "object" }, { "additionalProperties": false, "properties": { "adjust": { "additionalProperties": false, "properties": { "delta": { "$ref": "#/definitions/ExactQuantity" } }, "required": ["delta"], "type": "object" } }, "required": ["adjust"], "type": "object" }] }, "HistoryAggregate": { "oneOf": [{ "additionalProperties": false, "properties": { "aggregate": { "const": "exists", "type": "string" } }, "required": ["aggregate"], "type": "object" }, { "additionalProperties": false, "properties": { "aggregate": { "const": "count", "type": "string" } }, "required": ["aggregate"], "type": "object" }, { "additionalProperties": false, "properties": { "aggregate": { "const": "sum", "type": "string" }, "field": { "$ref": "#/definitions/HistoryField" } }, "required": ["aggregate", "field"], "type": "object" }, { "additionalProperties": false, "properties": { "aggregate": { "const": "distinct_defenders", "type": "string" } }, "required": ["aggregate"], "type": "object" }, { "additionalProperties": false, "properties": { "aggregate": { "const": "max_count_per_player", "type": "string" } }, "required": ["aggregate"], "type": "object" }] }, "HistoryCast": { "additionalProperties": false, "properties": { "exclude_invocation": { "type": "boolean" }, "from": { "anyOf": [{ "$ref": "#/definitions/HistoryZone" }, { "type": "null" }] }, "own_turn": { "type": "boolean" }, "paid_cost": { "type": ["string", "null"] }, "phase": { "anyOf": [{ "$ref": "#/definitions/HistoryPhase" }, { "type": "null" }] }, "spell": { "$ref": "#/definitions/Pred" } }, "type": "object" }, "HistoryCombatRole": { "enum": ["attacker", "blocker", "either"], "type": "string" }, "HistoryEvent": { "oneOf": [{ "additionalProperties": false, "properties": { "event": { "const": "cast", "type": "string" }, "filter": { "$ref": "#/definitions/HistoryCast" } }, "required": ["event", "filter"], "type": "object" }, { "additionalProperties": false, "properties": { "event": { "const": "activate", "type": "string" }, "from": { "$ref": "#/definitions/HistoryZone" } }, "required": ["event", "from"], "type": "object" }, { "additionalProperties": false, "properties": { "event": { "const": "move", "type": "string" }, "from": { "$ref": "#/definitions/HistoryZone" }, "object": { "$ref": "#/definitions/Pred" }, "to": { "$ref": "#/definitions/HistoryZone" } }, "required": ["event", "from", "to", "object"], "type": "object" }, { "additionalProperties": false, "properties": { "candidate": { "type": "boolean" }, "counterpart": { "anyOf": [{ "$ref": "#/definitions/Pred" }, { "type": "null" }] }, "defender": { "anyOf": [{ "$ref": "#/definitions/HistoryPlayer" }, { "type": "null" }] }, "event": { "const": "combat_declaration", "type": "string" }, "participant": { "$ref": "#/definitions/Pred" }, "role": { "$ref": "#/definitions/HistoryCombatRole" } }, "required": ["event", "role", "participant", "defender"], "type": "object" }, { "additionalProperties": false, "properties": { "combat": { "type": "boolean" }, "event": { "const": "damage", "type": "string" }, "source": { "$ref": "#/definitions/Pred" } }, "required": ["event", "source", "combat"], "type": "object" }, { "additionalProperties": false, "properties": { "event": { "const": "life", "type": "string" }, "gain": { "type": "boolean" } }, "required": ["event", "gain"], "type": "object" }, { "additionalProperties": false, "properties": { "event": { "const": "draw", "type": "string" } }, "required": ["event"], "type": "object" }, { "additionalProperties": false, "properties": { "cycled": { "type": "boolean" }, "event": { "const": "discard", "type": "string" } }, "required": ["event", "cycled"], "type": "object" }, { "additionalProperties": false, "properties": { "event": { "const": "create_token", "type": "string" } }, "required": ["event"], "type": "object" }] }, "HistoryField": { "oneOf": [{ "additionalProperties": false, "properties": { "field": { "const": "amount", "type": "string" } }, "required": ["field"], "type": "object" }, { "additionalProperties": false, "properties": { "field": { "const": "mana_value", "type": "string" } }, "required": ["field"], "type": "object" }, { "additionalProperties": false, "properties": { "color": { "$ref": "#/definitions/Color" }, "field": { "const": "mana_spent", "type": "string" } }, "required": ["field", "color"], "type": "object" }] }, "HistoryPhase": { "enum": ["beginning", "main", "precombat_main", "combat", "postcombat_main", "ending"], "type": "string" }, "HistoryPlayer": { "enum": ["any", "controller", "opponents", "event_player", "candidate_controller"], "type": "string" }, "HistoryQuery": { "additionalProperties": false, "properties": { "aggregate": { "$ref": "#/definitions/HistoryAggregate" }, "event": { "$ref": "#/definitions/HistoryEvent" }, "player": { "allOf": [{ "$ref": "#/definitions/HistoryPlayer" }], "description": "The occurrence's actor, or its recipient for damage (CR 120.2a)." }, "window": { "$ref": "#/definitions/HistoryWindow" } }, "required": ["window", "event", "player", "aggregate"], "type": "object" }, "HistoryWindow": { "enum": ["turn", "previous_turn", "combat", "event_prefix", "cast_in_progress", "committed_cast", "game"], "type": "string" }, "HistoryZone": { "enum": ["any", "battlefield", "hand", "own_hand", "graveyard", "exile", "command"], "type": "string" }, "HybridPayment": { "anyOf": [{ "enum": ["pay_two_life"], "type": "string" }, { "const": "pay_two_generic", "description": "CR 107.4e: the `{2}` half of a monocolored hybrid symbol `{2/C}`.", "type": "string" }, { "$ref": "#/definitions/Color" }] }, "Instruction": { "oneOf": [{ "additionalProperties": false, "description": "One Kernel IR node. `kir::check` is its whole admission decision and\nthe core kernel interpreter its only executor.", "properties": { "node": { "$ref": "#/definitions/Node" }, "op": { "const": "kernel", "type": "string" }, "source_block": { "format": "uint32", "minimum": 0, "type": "integer" } }, "required": ["op", "node", "source_block"], "type": "object" }] }, "KeywordAbility": { "enum": ["flash", "hexproof", "shroud", "defender", "flying", "reach", "vigilance", "haste", "lifelink", "deathtouch", "indestructible", "trample", "first strike", "double strike", "menace", "plainswalk", "islandwalk", "swampwalk", "mountainwalk", "forestwalk", "protection_from_white", "protection_from_blue", "protection_from_black", "protection_from_red", "protection_from_green", "protection_from_each_color", "protection_from_everything", "intimidate", "shadow", "horsemanship", "fear", "skulk", "flanking"], "type": "string" }, "LibraryPartitionDestination": { "enum": ["bottom", "graveyard"], "type": "string" }, "LookSelection": { "additionalProperties": false, "description": "A bounded selection from a privately inspected library prefix (CR 608.2d,\n701.20e). The complement goes to the bottom of that library (CR 401.4).", "properties": { "filter": { "$ref": "#/definitions/Pred" }, "maximum": { "format": "uint32", "minimum": 0, "type": "integer" }, "optional": { "type": "boolean" }, "random_bottom": { "type": "boolean" }, "reveal": { "type": "boolean" } }, "required": ["filter", "maximum", "optional", "reveal", "random_bottom"], "type": "object" }, "ManaAbility": { "additionalProperties": false, "properties": { "condition": { "anyOf": [{ "$ref": "#/definitions/Cond" }, { "type": "null" }], "description": 'CR 602.5, 605.3a: "Activate only if"; one\n[`kir::Cond`] read as the activation begins, admitted by\n[`kir::check_cond`] at the activation site.' }, "costs": { "items": { "$ref": "#/definitions/CostTerm" }, "type": "array" }, "hybrid_mana": { "description": "CR 107.4e, 602.2b, 605.3a: two-color hybrid symbols of the mana\ncost, in printed order, each announced as one of its colors before\nthe nested payment.", "items": { "$ref": "#/definitions/ColorHybridSymbol" }, "type": "array" }, "production": { "$ref": "#/definitions/ManaProduction" }, "restriction": { "anyOf": [{ "$ref": "#/definitions/ManaActivationRestriction" }, { "type": "null" }] }, "riders": { "description": "CR 605.1a, 605.3b: the ability's other printed instructions, Kernel\nnodes performed in order after the mana is added, while the ability\nresolves immediately and without the stack. A mana ability has no\ntargets; [`kir::mana_rider`] admits each node.", "items": { "$ref": "#/definitions/Node" }, "type": "array" }, "source_block": { "format": "uint32", "minimum": 0, "type": "integer" }, "spend_restriction": { "anyOf": [{ "$ref": "#/definitions/ManaUnitRule" }, { "type": "null" }] } }, "required": ["costs", "production", "source_block"], "type": "object" }, "ManaActivationRestriction": { "enum": ["once_each_turn"], "type": "string" }, "ManaCost": { "additionalProperties": false, "properties": { "colored": { "items": { "$ref": "#/definitions/Color" }, "type": "array" }, "generic": { "$ref": "#/definitions/ExactQuantity" } }, "required": ["generic", "colored"], "type": "object" }, "ManaLandController": { "description": `Whose lands a "could produce" ability inspects, relative to the mana
 ability's controller (CR 109.5, 102.3).`, "enum": ["you", "opponents"], "type": "string" }, "ManaOrigin": { "additionalProperties": false, "description": "CR 603.7e: the object whose mana ability produced a unit.", "properties": { "card": { "format": "uint32", "minimum": 0, "type": "integer" }, "face": { "$ref": "#/definitions/CardFace" }, "incarnation": { "format": "uint32", "minimum": 0, "type": "integer" } }, "required": ["card", "incarnation"], "type": "object" }, "ManaProduction": { "description": "CR 106.1, 106.4: the mana added by one resolving instruction.", "oneOf": [{ "additionalProperties": false, "properties": { "mana": { "const": "fixed", "type": "string" }, "symbols": { "items": { "$ref": "#/definitions/Color" }, "type": "array" } }, "required": ["mana", "symbols"], "type": "object" }, { "additionalProperties": false, "description": "CR 605.3b, 608.2h: add this bundle for each unit of the count\nread at the production step.", "properties": { "count": { "$ref": "#/definitions/Amount" }, "mana": { "const": "repeated", "type": "string" }, "symbols": { "items": { "$ref": "#/definitions/Color" }, "type": "array" } }, "required": ["mana", "symbols", "count"], "type": "object" }, { "additionalProperties": false, "properties": { "mana": { "const": "bundles", "type": "string" }, "options": { "items": { "items": { "$ref": "#/definitions/Color" }, "type": "array" }, "type": "array" } }, "required": ["mana", "options"], "type": "object" }, { "additionalProperties": false, "properties": { "mana": { "const": "any_color", "type": "string" } }, "required": ["mana"], "type": "object" }, { "additionalProperties": false, "description": "CR 607.2d: the linked public color chosen as the source entered.", "properties": { "mana": { "const": "source_chosen_color", "type": "string" } }, "required": ["mana"], "type": "object" }, { "additionalProperties": false, "properties": { "mana": { "const": "commander_color", "type": "string" } }, "required": ["mana"], "type": "object" }, { "additionalProperties": false, "description": '`amount` mana of one color its controller chooses from `colors` as\nthe ability resolves (CR 106.1a, 605.3b): "Add {W} or {U}" and "Add\nthree mana of any one color". With `source_chosen`, the linked\ncolor chosen as the source entered is also an option (CR 607.2d:\n"Add {G} or one mana of the chosen color"); like\n[`Self::SourceChosenColor`], such a choice is bound by\n[`Self::bind_color`] before anything adds or plans its mana.', "properties": { "amount": { "$ref": "#/definitions/ExactQuantity" }, "colors": { "items": { "$ref": "#/definitions/Color" }, "type": "array" }, "mana": { "const": "choose", "type": "string" }, "source_chosen": { "type": "boolean" } }, "required": ["mana", "colors", "amount"], "type": "object" }, { "additionalProperties": false, "description": "CR 700.5, 605.3b: choose a color and add its current devotion in mana.", "properties": { "mana": { "const": "choose_devotion", "type": "string" } }, "required": ["mana"], "type": "object" }, { "additionalProperties": false, "description": 'CR 106.7: one mana of a type that a land controlled by `controller`\ncould produce, chosen as the ability resolves. `colors_only` reads\n"any color" and excludes colorless; otherwise "any type".', "properties": { "colors_only": { "type": "boolean" }, "controller": { "$ref": "#/definitions/ManaLandController" }, "mana": { "const": "lands_could_produce", "type": "string" } }, "required": ["mana", "controller", "colors_only"], "type": "object" }, { "additionalProperties": false, "description": "CR 614.15, 605.3b: a self-replacement changes the production before\nany mana is added. For CR 106.7 the same selection ignores costs.", "properties": { "condition": { "$ref": "#/definitions/ManaReplacementCondition" }, "mana": { "const": "instead", "type": "string" }, "original": { "$ref": "#/definitions/ManaProduction" }, "replacement": { "$ref": "#/definitions/ManaProduction" } }, "required": ["mana", "condition", "original", "replacement"], "type": "object" }] }, "ManaReplacementCondition": { "oneOf": [{ "additionalProperties": false, "description": "A count of controlled permanents using the audited board predicate.", "properties": { "condition": { "$ref": "#/definitions/Cond" }, "test": { "const": "controlled", "type": "string" } }, "required": ["test", "condition"], "type": "object" }, { "additionalProperties": false, "description": "Whether this ability's controller has played a land this turn.", "properties": { "test": { "const": "land_played_this_turn", "type": "string" } }, "required": ["test"], "type": "object" }] }, "ManaRequirement": { "additionalProperties": false, "description": "CR 118.12 and 608.2h: the mana the resolving instruction asks for.", "properties": { "colored": { "items": { "$ref": "#/definitions/Color" }, "type": "array" }, "generic": { "$ref": "#/definitions/Amount" }, "hybrid_mana": { "items": { "$ref": "#/definitions/ColorHybridSymbol" }, "type": "array" } }, "required": ["generic", "colored"], "type": "object" }, "ManaSpendEffect": { "description": "CR 106.6, 101.2: an effect on the spell the unit was spent to cast.", "oneOf": [{ "additionalProperties": false, "properties": { "effect": { "const": "cannot_be_countered", "type": "string" }, "spell": { "$ref": "#/definitions/Pred" } }, "required": ["effect", "spell"], "type": "object" }, { "additionalProperties": false, "description": "CR 106.6, 603.7a: the one-unit mana ability created a delayed\ntriggered ability, \"when that mana is spent \u2026\". `ability` indexes the\nproducing face's triggered abilities; that ability's\n[`crate::kir::EventPattern::ManaSpent`] states the purchase. `origin` is the\nproducing object, bound as the mana is added: the trigger's source\n(CR 603.7e).", "properties": { "ability": { "format": "uint32", "minimum": 0, "type": "integer" }, "effect": { "const": "trigger", "type": "string" }, "origin": { "anyOf": [{ "$ref": "#/definitions/ManaOrigin" }, { "type": "null" }] } }, "required": ["effect", "ability"], "type": "object" }] }, "ManaSpendPermit": { "description": "CR 601.2h, 602.2b, 608.2d: purchases whose cost a mana unit can pay.", "oneOf": [{ "additionalProperties": false, "properties": { "filter": { "$ref": "#/definitions/Pred" }, "purchase": { "const": "spell", "type": "string" } }, "required": ["purchase", "filter"], "type": "object" }, { "additionalProperties": false, "properties": { "battlefield": { "type": "boolean" }, "purchase": { "const": "activation", "type": "string" }, "source": { "$ref": "#/definitions/Pred" } }, "required": ["purchase", "source", "battlefield"], "type": "object" }, { "additionalProperties": false, "properties": { "purchase": { "const": "resolution", "type": "string" } }, "required": ["purchase"], "type": "object" }] }, "ManaUnitRule": { "additionalProperties": false, "description": "CR 106.6: permissions form a disjunction over purchases. A spend effect\napplies to the paid spell only when this exact unit pays part of its cost.", "properties": { "on_spend": { "anyOf": [{ "$ref": "#/definitions/ManaSpendEffect" }, { "type": "null" }] }, "permit": { "items": { "$ref": "#/definitions/ManaSpendPermit" }, "type": "array" } }, "required": ["permit"], "type": "object" }, "Measure": { "description": "A measurement read only as an activation begins (CR 602.5); its\nfilters contain only the atoms [`super::check_cond`] admits for it.", "oneOf": [{ "additionalProperties": false, "description": "CR 102.2-102.3, 109.5: the most phased-in permanents satisfying\n`filter` that any one opponent of the activator controls.", "properties": { "filter": { "$ref": "#/definitions/Pred" }, "measure": { "const": "opponent_controls", "type": "string" } }, "required": ["measure", "filter"], "type": "object" }, { "additionalProperties": false, "description": "CR 201.2: the most phased-in permanents the activator controls\nsatisfying `filter` that share one name.", "properties": { "filter": { "$ref": "#/definitions/Pred" }, "measure": { "const": "shared_name", "type": "string" } }, "required": ["measure", "filter"], "type": "object" }, { "additionalProperties": false, "description": "CR 103.4: how much the activator's life total exceeds their starting\nlife total; zero when it does not.", "properties": { "measure": { "const": "life_above_starting", "type": "string" } }, "required": ["measure"], "type": "object" }, { "additionalProperties": false, "description": "CR 400.7: one when the source entered the battlefield this turn.", "properties": { "measure": { "const": "source_entered_this_turn", "type": "string" } }, "required": ["measure"], "type": "object" }] }, "ModalSpell": { "additionalProperties": false, "description": "CR 601.2b, 602.2b, 603.3c and 700.2a\u2013d: one announcement or placement\nchooses distinct modes. Each admitted selection is an ordinary program in\nprinted order with only its own target occurrences. Distinct selections\nuse a bitmask. Repeating selections use one-based ordinals of sorted\nmode lists. Spells, activated and triggered abilities share the declaration.\nhttps://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt", "properties": { "labels": { "items": { "type": "string" }, "type": "array" }, "max": { "format": "uint32", "minimum": 0, "type": "integer" }, "min": { "format": "uint32", "minimum": 0, "type": "integer" }, "mode_cost": { "anyOf": [{ "$ref": "#/definitions/ModeCost" }, { "type": "null" }] }, "repeat": { "type": "boolean" }, "selections": { "additionalProperties": false, "patternProperties": { "^\\d+$": { "$ref": "#/definitions/SpellProgram" } }, "type": "object" }, "source_block": { "format": "uint32", "minimum": 0, "type": "integer" } }, "required": ["source_block", "min", "max", "labels", "selections"], "type": "object" }, "ModeCost": { "description": "Mana added to the spell's total for its mode announcement (CR 601.2b,\n601.2f, 702.42, 702.120).", "oneOf": [{ "additionalProperties": false, "properties": { "for": { "const": "all", "type": "string" }, "mana": { "$ref": "#/definitions/ManaCost" } }, "required": ["for", "mana"], "type": "object" }, { "additionalProperties": false, "properties": { "for": { "const": "each_beyond_first", "type": "string" }, "mana": { "$ref": "#/definitions/ManaCost" } }, "required": ["for", "mana"], "type": "object" }] }, "Node": { "description": "Control over verbs. A node is performed in written order (CR 608.2c).", "oneOf": [{ "additionalProperties": false, "properties": { "do": { "$ref": "#/definitions/Verb" } }, "required": ["do"], "type": "object" }, { "additionalProperties": false, "properties": { "seq": { "items": { "$ref": "#/definitions/Node" }, "type": "array" } }, "required": ["seq"], "type": "object" }, { "additionalProperties": false, "properties": { "if": { "additionalProperties": false, "properties": { "condition": { "$ref": "#/definitions/Cond" }, "otherwise": { "anyOf": [{ "$ref": "#/definitions/Node" }, { "type": "null" }] }, "then": { "$ref": "#/definitions/Node" } }, "required": ["condition", "then"], "type": "object" } }, "required": ["if"], "type": "object" }, { "additionalProperties": false, "description": "CR 608.2d: `chooser` decides during resolution whether to perform it.", "properties": { "optional": { "additionalProperties": false, "properties": { "chooser": { "$ref": "#/definitions/PlayerExpr" }, "node": { "$ref": "#/definitions/Node" } }, "required": ["chooser", "node"], "type": "object" } }, "required": ["optional"], "type": "object" }, { "additionalProperties": false, "description": "Performs `body` once per member, binding `BoundVar { id: var }`.", "properties": { "for_each": { "additionalProperties": false, "properties": { "body": { "$ref": "#/definitions/Node" }, "over": { "$ref": "#/definitions/Domain" }, "var": { "format": "uint32", "minimum": 0, "type": "integer" } }, "required": ["var", "over", "body"], "type": "object" } }, "required": ["for_each"], "type": "object" }, { "additionalProperties": false, "description": "CR 608.2d: `chooser` chooses from `domain` while resolving; the\nanswer is bound as `var` while `body` is performed (objects as\n`BoundVar { id: var }`, a value through [`Atom::ChosenValue`]). An\ninstruction choice performs the chosen option and binds nothing.\nTargets never come from a choice (CR 601.2c, 115).", "properties": { "choose": { "additionalProperties": false, "properties": { "body": { "$ref": "#/definitions/Node" }, "chooser": { "$ref": "#/definitions/PlayerExpr" }, "domain": { "$ref": "#/definitions/ChoiceDomain" }, "var": { "format": "uint32", "minimum": 0, "type": "integer" } }, "required": ["var", "chooser", "domain", "body"], "type": "object" } }, "required": ["choose"], "type": "object" }, { "additionalProperties": false, "description": "CR 701.20a, 701.20b: publicly reveal a library prefix in place and\nbind the cards named by the following instructions. With `until`,\nthe prefix runs through the `count`th card matching its filter, or\nis the whole library when fewer match.", "properties": { "reveal_top": { "additionalProperties": false, "properties": { "body": { "$ref": "#/definitions/Node" }, "count": { "format": "uint32", "minimum": 0, "type": "integer" }, "player": { "$ref": "#/definitions/PlayerExpr" }, "until": { "anyOf": [{ "$ref": "#/definitions/RevealUntil" }, { "type": "null" }] }, "var": { "format": "uint32", "minimum": 0, "type": "integer" } }, "required": ["var", "player", "count", "body"], "type": "object" } }, "required": ["reveal_top"], "type": "object" }, { "additionalProperties": false, "description": "CR 118.12a: perform `node` unless `payer` pays.", "properties": { "unless_pays": { "additionalProperties": false, "properties": { "node": { "$ref": "#/definitions/Node" }, "payer": { "$ref": "#/definitions/PlayerExpr" }, "payment": { "$ref": "#/definitions/CostTerm2" } }, "required": ["payer", "payment", "node"], "type": "object" } }, "required": ["unless_pays"], "type": "object" }, { "additionalProperties": false, "description": "CR 118.12, 608.2c: perform `node` if `payer` starts to pay the cost.", "properties": { "if_pays": { "additionalProperties": false, "properties": { "node": { "$ref": "#/definitions/Node" }, "payer": { "$ref": "#/definitions/PlayerExpr" }, "payment": { "$ref": "#/definitions/CostTerm2" }, "required": { "description": "A player who can pay must start payment.", "type": "boolean" } }, "required": ["payer", "payment", "node"], "type": "object" } }, "required": ["if_pays"], "type": "object" }, { "additionalProperties": false, "description": "CR 603.7: perform `node` when the delayed event next occurs.", "properties": { "delayed": { "additionalProperties": false, "properties": { "capture_from": { "description": "Index of the preceding instruction whose actual result supplies\nthe captured incarnations: the source its entry move returned, or\neach token its creation made (CR 111.1, 400.7, 603.7c).", "format": "uint32", "minimum": 0, "type": ["integer", "null"] }, "event": { "$ref": "#/definitions/DelayedEvent" }, "program": { "$ref": "#/definitions/SpellProgram" } }, "required": ["event", "program"], "type": "object" } }, "required": ["delayed"], "type": "object" }, { "additionalProperties": false, "description": "CR 603.12: create a separate trigger upon performing an action.", "properties": { "reflexive": { "additionalProperties": false, "properties": { "program": { "$ref": "#/definitions/SpellProgram" }, "when": { "$ref": "#/definitions/ReflexiveWhen" } }, "required": ["when", "program"], "type": "object" } }, "required": ["reflexive"], "type": "object" }] }, "ObjectCost": { "oneOf": [{ "additionalProperties": false, "description": "Only the exact incarnation whose ability is being activated.", "properties": { "action": { "$ref": "#/definitions/ChosenCostAction" }, "subject": { "const": "source", "type": "string" } }, "required": ["subject", "action"], "type": "object" }, { "additionalProperties": false, "properties": { "action": { "$ref": "#/definitions/ChosenCostAction" }, "another": { "description": `CR 109.1: "another" excludes the paying ability's source.`, "type": "boolean" }, "count": { "format": "uint32", "minimum": 1, "type": "integer" }, "filter": { "$ref": "#/definitions/Pred" }, "minimum_power": { "description": "CR 702.122a: if set, choose any positive number with this total power.", "format": "uint32", "minimum": 0, "type": ["integer", "null"] }, "subject": { "const": "chosen", "type": "string" } }, "required": ["subject", "action", "filter", "count", "another"], "type": "object" }] }, "OptionalAdditionalManaCost": { "additionalProperties": false, "description": "CR 702.33a/e: one source-bound optional fixed mana declaration. The\nidentity names the exact archived keyword; conditions cannot link by position.", "properties": { "identity": { "type": "string" }, "mana": { "$ref": "#/definitions/ManaCost" }, "permanent_completion": { "anyOf": [{ "$ref": "#/definitions/PermanentCompletion" }, { "type": "null" }], "description": "An effect of resolving a permanent spell whose alternative cost was paid." }, "repeatable": { "description": "CR 601.2b, 702.33c: the caster may announce this cost more than once.", "type": "boolean" }, "source_block": { "format": "uint32", "minimum": 0, "type": "integer" } }, "required": ["identity", "source_block", "mana"], "type": "object" }, "PermanentCompletion": { "additionalProperties": false, "description": "CR 603.7c, 608.3: effects on the battlefield incarnation produced by the spell.", "properties": { "delayed": { "$ref": "#/definitions/Node" }, "grant_haste": { "type": "boolean" } }, "required": ["grant_haste", "delayed"], "type": "object" }, "PermanentFilter": { "additionalProperties": false, "description": "Finite CR 115 filters; an empty type set means any permanent. Types are\nalternatives; exclusions, controller and tapped restrictions are intersections.", "properties": { "non_colors": { "items": { "$ref": "#/definitions/Color" }, "type": "array" }, "non_types": { "items": { "$ref": "#/definitions/CardKind" }, "type": "array" }, "opponent": { "type": "boolean" }, "power": { "allOf": [{ "$ref": "#/definitions/CreaturePowerFilter" }], "description": "Derived creature power at target selection and resolution (CR 601.2c, 608.2b)." }, "predicate": { "anyOf": [{ "$ref": "#/definitions/Pred" }, { "type": "null" }], "description": "Additional fixed characteristic tests at announcement and resolution." }, "tapped": { "description": "Require the current battlefield incarnation to be tapped (CR 110.5,\n601.2c, 608.2b). False imposes no tap-status restriction.", "type": "boolean" }, "types": { "items": { "$ref": "#/definitions/CardKind" }, "type": "array" } }, "required": ["types", "non_types", "non_colors", "opponent"], "type": "object" }, "PlayAction": { "description": "CR 305.1, 601.2, 611.2: what a permission to play an exiled card allows.", "oneOf": [{ "const": "play", "description": "Play a land or cast a spell (CR 305.1, 601.2).", "type": "string" }, { "const": "cast", "description": "Cast a spell only (CR 601.2).", "type": "string" }] }, "PlayZone": { "description": "CR 400.7, 611.2: zone from which a resolved play permission applies.", "enum": ["exile", "own_graveyard"], "type": "string" }, "PlayerCounterKind": { "description": "Player counters for poison and energy (CR 107.14, 122.1f, 704.5c).", "enum": ["poison", "energy"], "type": "string" }, "PlayerDesignation": { "description": "CR 725.1: a designation belongs to a player, independently of any card.", "enum": ["monarch"], "type": "string" }, "PlayerExpr": { "oneOf": [{ "additionalProperties": false, "description": "The player a reference denotes.", "properties": { "player": { "const": "is", "type": "string" }, "who": { "$ref": "#/definitions/Ref" } }, "required": ["player", "who"], "type": "object" }, { "additionalProperties": false, "description": "CR 109.4-109.5: the current or last known controller of an object.", "properties": { "object": { "$ref": "#/definitions/Ref" }, "player": { "const": "controller_of", "type": "string" } }, "required": ["player", "object"], "type": "object" }, { "additionalProperties": false, "description": "CR 108.3: the owner of an object.", "properties": { "object": { "$ref": "#/definitions/Ref" }, "player": { "const": "owner_of", "type": "string" } }, "required": ["player", "object"], "type": "object" }, { "additionalProperties": false, "description": "CR 102.2-102.3: the live opponents of one player.", "properties": { "of": { "$ref": "#/definitions/PlayerExpr" }, "player": { "const": "opponents_of", "type": "string" } }, "required": ["player", "of"], "type": "object" }, { "additionalProperties": false, "description": "Each player, in APNAP order.", "properties": { "player": { "const": "each_player", "type": "string" } }, "required": ["player"], "type": "object" }, { "additionalProperties": false, "description": "CR 608.2c, 608.2f: the distinct players named by a list of operands.", "properties": { "members": { "items": { "$ref": "#/definitions/PlayerExpr" }, "type": "array" }, "player": { "const": "union", "type": "string" } }, "required": ["player", "members"], "type": "object" }, { "additionalProperties": false, "description": "CR 608.2h: the members for whom the condition holds, with `var`\nreferring to the individual member during the test.", "properties": { "condition": { "$ref": "#/definitions/Cond" }, "player": { "const": "where", "type": "string" }, "players": { "$ref": "#/definitions/PlayerExpr" }, "var": { "format": "uint32", "minimum": 0, "type": "integer" } }, "required": ["player", "players", "var", "condition"], "type": "object" }] }, "Pred": { "description": "A conjunction of atoms. The empty predicate admits every object of the\nzone it is evaluated in.", "items": { "$ref": "#/definitions/Atom" }, "type": "array" }, "PredefinedToken": { "enum": ["treasure", "gold", "food", "clue"], "type": "string" }, "PreventionAmount": { "description": "CR 615.1, 615.10: how much of one damage event a prevention prevents.", "oneOf": [{ "additionalProperties": false, "properties": { "prevent": { "const": "all", "type": "string" } }, "required": ["prevent"], "type": "object" }, { "additionalProperties": false, "properties": { "amount": { "$ref": "#/definitions/ExactQuantity" }, "prevent": { "const": "up_to", "type": "string" } }, "required": ["prevent", "amount"], "type": "object" }, { "additionalProperties": false, "properties": { "prevent": { "const": "half", "type": "string" }, "round_up": { "type": "boolean" } }, "required": ["prevent", "round_up"], "type": "object" }] }, "PreventionShield": { "oneOf": [{ "additionalProperties": false, "description": "Prevent all matching damage until the effect expires.", "properties": { "shield": { "const": "all", "type": "string" } }, "required": ["shield"], "type": "object" }, { "additionalProperties": false, "description": "CR 615.7: prevent the next `amount` damage.", "properties": { "amount": { "$ref": "#/definitions/ExactQuantity" }, "shield": { "const": "next", "type": "string" } }, "required": ["shield", "amount"], "type": "object" }] }, "PreventionSources": { "description": "CR 609.7a, 611.2c: the sources whose damage a resolved prevention\nprevents. `One` is an announced object, bound at resolution; `Matching`\nis read from the damage source when the damage would be dealt, since\nprevention modifies no characteristics.", "oneOf": [{ "additionalProperties": false, "properties": { "object": { "$ref": "#/definitions/Ref" }, "sources": { "const": "one", "type": "string" } }, "required": ["sources", "object"], "type": "object" }, { "additionalProperties": false, "properties": { "filter": { "$ref": "#/definitions/Pred" }, "sources": { "const": "matching", "type": "string" } }, "required": ["sources", "filter"], "type": "object" }] }, "QuantityEvent": { "description": "The event a quantity replacement watches (CR 111.1, 121.2a, 122.6, 614.1a).", "oneOf": [{ "additionalProperties": false, "description": "The number of cards the controller is instructed to draw. The hand\nlimit, when present, is checked before the individual draws.", "properties": { "event": { "const": "draw_cards", "type": "string" }, "max_hand_size": { "format": "uint32", "minimum": 0, "type": ["integer", "null"] } }, "required": ["event"], "type": "object" }, { "additionalProperties": false, "description": "One draw the controller would attempt when their library is empty.", "properties": { "event": { "const": "draw_from_empty_library", "type": "string" } }, "required": ["event"], "type": "object" }, { "additionalProperties": false, "description": "Positive life a single source would cause the controller to gain.", "properties": { "event": { "const": "gain_life", "type": "string" } }, "required": ["event"], "type": "object" }, { "additionalProperties": false, "description": "Tokens created under the static's controller's control.", "properties": { "event": { "const": "create_tokens", "type": "string" }, "origin": { "$ref": "#/definitions/ReplacementOrigin" } }, "required": ["event", "origin"], "type": "object" }, { "additionalProperties": false, "description": "Counters put on a controlled permanent: one kind, or any kind when\n`counter` is absent. An entering permanent's counters count (CR 122.6).", "properties": { "counter": { "anyOf": [{ "$ref": "#/definitions/CounterKind" }, { "type": "null" }] }, "event": { "const": "put_counters", "type": "string" }, "origin": { "$ref": "#/definitions/ReplacementOrigin" }, "recipients": { "$ref": "#/definitions/CounterRecipients" } }, "required": ["event", "recipients", "origin"], "type": "object" }] }, "QuantityModification": { "description": "CR 614.1a, 614.5: a quantity change a replacement makes to the\nnumber of cards drawn, tokens created, counters put or life gained.", "oneOf": [{ "additionalProperties": false, "description": '"that many plus N"', "properties": { "amount": { "$ref": "#/definitions/ExactQuantity" }, "operation": { "const": "add", "type": "string" } }, "required": ["operation", "amount"], "type": "object" }, { "additionalProperties": false, "description": '"twice/three times that many"', "properties": { "factor": { "$ref": "#/definitions/ExactQuantity" }, "operation": { "const": "multiply", "type": "string" } }, "required": ["operation", "factor"], "type": "object" }, { "additionalProperties": false, "description": "Skip the individual draw that would otherwise be attempted.", "properties": { "operation": { "const": "skip", "type": "string" } }, "required": ["operation"], "type": "object" }] }, "Ref": { "description": "The closed reference vocabulary. Every operand that is not a literal is\nbuilt from these, and the reference binder emits exactly these.", "oneOf": [{ "additionalProperties": false, "description": "CR 201.5, 400.7, 113.7a: the exact incarnation the ability is printed\non, or its last known information once it has left.", "properties": { "ref": { "const": "source", "type": "string" } }, "required": ["ref"], "type": "object" }, { "additionalProperties": false, "properties": { "ref": { "const": "controller", "type": "string" }, "role": { "$ref": "#/definitions/ControllerRole" } }, "required": ["ref", "role"], "type": "object" }, { "additionalProperties": false, "description": "CR 102.1: the player whose turn it is when this reference is read.", "properties": { "ref": { "const": "active_player", "type": "string" } }, "required": ["ref"], "type": "object" }, { "additionalProperties": false, "description": "CR 601.2c, 115.1: the announced target occurrence `slot`.", "properties": { "ref": { "const": "target", "type": "string" }, "slot": { "format": "uint32", "minimum": 0, "type": "integer" } }, "required": ["ref", "slot"], "type": "object" }, { "additionalProperties": false, "description": "CR 301.5, 303.4: the permanent the source is attached to.", "properties": { "ref": { "const": "attached_to", "type": "string" } }, "required": ["ref"], "type": "object" }, { "additionalProperties": false, "properties": { "ref": { "const": "event_object", "type": "string" }, "role": { "$ref": "#/definitions/EventObjectRole" } }, "required": ["ref", "role"], "type": "object" }, { "additionalProperties": false, "properties": { "ref": { "const": "event_player", "type": "string" }, "role": { "$ref": "#/definitions/EventPlayerRole" } }, "required": ["ref", "role"], "type": "object" }, { "additionalProperties": false, "properties": { "ref": { "const": "step_result", "type": "string" }, "role": { "$ref": "#/definitions/StepRole" }, "step": { "format": "uint32", "minimum": 0, "type": "integer" } }, "required": ["ref", "step", "role"], "type": "object" }, { "additionalProperties": false, "description": "CR 601.2h, 602.2b, 608.2h: the actual single selected object\nsacrificed to pay an activation cost, its payer, or the number paid.", "properties": { "ref": { "const": "cost_result", "type": "string" }, "role": { "$ref": "#/definitions/StepRole" } }, "required": ["ref", "role"], "type": "object" }, { "additionalProperties": false, "description": "A variable bound by an enclosing [`Node::ForEach`] or [`Node::Choose`].", "properties": { "id": { "format": "uint32", "minimum": 0, "type": "integer" }, "ref": { "const": "bound_var", "type": "string" } }, "required": ["ref", "id"], "type": "object" }, { "additionalProperties": false, "description": "CR 107.3, 601.2b: the value announced for X.", "properties": { "ref": { "const": "announced_x", "type": "string" } }, "required": ["ref"], "type": "object" }, { "additionalProperties": false, "description": 'CR 603.2, 608.2h: the number the triggering event carried, such as\nthe damage dealt or the life gained ("that much", "that many").', "properties": { "ref": { "const": "event_amount", "type": "string" } }, "required": ["ref"], "type": "object" }, { "additionalProperties": false, "description": 'CR 115.1, 603.2, 702.21a: the spell or ability whose announcement\nmade a permanent a target, named by its "becomes the target" event\n("that spell or ability"). A stack object, never a card.', "properties": { "ref": { "const": "event_stack_object", "type": "string" } }, "required": ["ref"], "type": "object" }, { "additionalProperties": false, "description": "CR 201.5a, 113.10, 608.2h: inside an activated ability a static\ngrants in quotes, the object whose static grants it, named by the\ncard's name in the quotation: the incarnation the activation recorded,\nor its last known information once it has left.", "properties": { "ref": { "const": "grantor", "type": "string" } }, "required": ["ref"], "type": "object" }] }, "ReflexiveWhen": { "oneOf": [{ "additionalProperties": false, "description": "CR 118.12, 603.12: the enclosing `IfPays` payment was made. Its\ndecision is the event, so this is admitted only as that body.", "properties": { "performed": { "const": "paid", "type": "string" } }, "required": ["performed"], "type": "object" }, { "additionalProperties": false, "properties": { "performed": { "const": "moved", "type": "string" }, "step": { "format": "uint32", "minimum": 0, "type": "integer" }, "to": { "$ref": "#/definitions/ResultZone" } }, "required": ["performed", "step", "to"], "type": "object" }] }, "RemoveCounterCost": { "additionalProperties": false, "description": "CR 118.3, 122.1, 602.2b: remove exactly this many counters from the source.", "properties": { "amount": { "$ref": "#/definitions/ExactQuantity" }, "kind": { "$ref": "#/definitions/CounterKind" } }, "required": ["kind", "amount"], "type": "object" }, "ReplacementOrigin": { "description": "CR 614.16: whether a quantity replacement watches only events a resolving\nspell or ability, or another replacement, produces, or any event\nincluding costs and rules actions.", "enum": ["effect", "any"], "type": "string" }, "ReplacementRule": { "description": "One game action. A verb acts on every member of its operands as one\nA replacement effect installed by a resolving instruction.", "oneOf": [{ "additionalProperties": false, "description": "CR 615.1, 615.7: prevent damage matching the given scope.", "properties": { "event": { "const": "damage", "type": "string" }, "prevention": { "$ref": "#/definitions/ResolvedPrevention" } }, "required": ["event", "prevention"], "type": "object" }, { "additionalProperties": false, "description": "CR 701.19: replace the next destruction with tapping, damage clearing\nand removal from combat.", "properties": { "event": { "const": "destruction", "type": "string" }, "what": { "$ref": "#/definitions/SetExpr" } }, "required": ["event", "what"], "type": "object" }, { "additionalProperties": false, "description": "CR 614.1a: redirect a move before its proposed destination is reached.", "properties": { "affects": { "$ref": "#/definitions/Scope" }, "event": { "const": "move", "type": "string" }, "from": { "anyOf": [{ "$ref": "#/definitions/ZoneExpr" }, { "type": "null" }] }, "instead": { "$ref": "#/definitions/Destination" }, "to": { "$ref": "#/definitions/ZoneExpr" } }, "required": ["event", "affects", "to", "instead"], "type": "object" }] }, "ResolvedPrevention": { "additionalProperties": false, "description": "CR 615.1, 615.7, 611.2a: a prevention effect a resolving spell or\nability creates. `to` names an announced recipient and `by` the damage\nsource; absent parts match every recipient or source. `Next` is the\nCR 615.7 shield for exactly one recipient.", "properties": { "by": { "anyOf": [{ "$ref": "#/definitions/PreventionSources" }, { "type": "null" }] }, "kind": { "$ref": "#/definitions/DamageKindFilter" }, "shield": { "$ref": "#/definitions/PreventionShield" }, "to": { "anyOf": [{ "$ref": "#/definitions/Ref" }, { "type": "null" }] } }, "required": ["kind", "shield"], "type": "object" }, "ResultZone": { "description": "The public destination whose exact successor a later instruction names.", "enum": ["battlefield", "exile"], "type": "string" }, "RevealUntil": { "additionalProperties": false, "description": 'CR 701.20a, 608.2c: reveal "until" cards matching `filter` are found;\nthe found cards are also bound as `BoundVar { id: found }`.', "properties": { "filter": { "$ref": "#/definitions/Pred" }, "found": { "format": "uint32", "minimum": 0, "type": "integer" } }, "required": ["filter", "found"], "type": "object" }, "Scope": { "oneOf": [{ "additionalProperties": false, "description": "The source itself in the zone named by the rule.", "properties": { "scope": { "const": "source", "type": "string" } }, "required": ["scope"], "type": "object" }, { "additionalProperties": false, "properties": { "filter": { "$ref": "#/definitions/Pred" }, "member": { "description": 'CR 611.3a, 613.1: the variable bound to each object a static\ncontinuous effect applies to while its changes are read\n(`Ref::BoundVar`), as in "its mana value". Only a static\n`Continuous` effect\'s `affects` binds one.', "format": "uint32", "minimum": 0, "type": ["integer", "null"] }, "scope": { "const": "matching", "type": "string" } }, "required": ["scope", "filter"], "type": "object" }] }, "SearchGroup": { "description": "Additional criteria for the cards found in one hidden library search\n(CR 608.2c, 701.23a\u2013b, 701.23h).", "oneOf": [{ "const": "different_names", "description": "Each card has a name, and no two found cards share one (CR 201.2b).", "type": "string" }, { "additionalProperties": false, "description": "Each found card fills a different slot with its own printed quality.\nA single card cannot fill two slots. Unfilled slots are permitted.", "properties": { "separate": { "additionalProperties": false, "properties": { "slots": { "items": { "$ref": "#/definitions/Pred" }, "type": "array" } }, "required": ["slots"], "type": "object" } }, "required": ["separate"], "type": "object" }, { "const": "shared_land_type", "description": 'Any two found cards share a land type (CR 205.3i), as in "up to two\nbasic land cards that share a land type". One card forms no pair.', "type": "string" }] }, "SearchSpec": { "additionalProperties": false, "description": 'CR 701.23: what a search looks for and where the found cards go. An\nempty filter is a search "simply for a quantity of cards": the searcher\nmust find `maximum`, or as many as the library holds (CR 701.23d). With a\nstated quality they may find any number up to `maximum` (CR 701.23b). The\nfound cards move together to `to`; `reveal` shows them first (CR 701.23e).', "properties": { "filter": { "$ref": "#/definitions/Pred" }, "from": { "allOf": [{ "$ref": "#/definitions/SelectionZone" }], "description": "The searcher's zone the cards come from. Only a library choice is a\nsearch; a hand or graveyard choice is the instruction's own choice\nat resolution (CR 608.2c-d), which never fails to find." }, "group": { "anyOf": [{ "$ref": "#/definitions/SearchGroup" }, { "type": "null" }] }, "maximum": { "$ref": "#/definitions/Amount" }, "optional": { "description": 'Hand and graveyard only: "may" or "up to", so the chooser may choose\nfewer than `maximum`, including none (CR 608.2d). Otherwise they\nchoose as many matching cards as they can up to `maximum`.', "type": "boolean" }, "random": { "description": "Graveyard only: the cards are selected at random among the matching\ncards rather than chosen (CR 608.2d), so no player decides.", "type": "boolean" }, "reveal": { "type": "boolean" }, "to": { "$ref": "#/definitions/Destination" } }, "required": ["filter", "maximum", "to"], "type": "object" }, "SelectionZone": { "description": "The zone of its chooser that a [`SearchSpec`] selects from (CR 400.1).", "oneOf": [{ "const": "library", "description": "A hidden zone even from its owner (CR 401.2, 701.23).", "type": "string" }, { "const": "hand", "description": "Hidden from every other player (CR 402.3).", "type": "string" }, { "const": "graveyard", "description": "Public (CR 404.2).", "type": "string" }] }, "SetExpr": { "oneOf": [{ "additionalProperties": false, "description": "The single object a reference denotes.", "properties": { "object": { "$ref": "#/definitions/Ref" }, "set": { "const": "one", "type": "string" } }, "required": ["set", "object"], "type": "object" }, { "additionalProperties": false, "description": "CR 608.2h: every object of `zone` that satisfies `filter` at the\nmoment the verb is performed.", "properties": { "filter": { "$ref": "#/definitions/Pred" }, "set": { "const": "matching", "type": "string" }, "zone": { "$ref": "#/definitions/ZoneExpr" } }, "required": ["set", "zone", "filter"], "type": "object" }, { "additionalProperties": false, "description": "The cards of a linked pool.", "properties": { "pool": { "$ref": "#/definitions/Ref" }, "set": { "const": "pool", "type": "string" } }, "required": ["set", "pool"], "type": "object" }, { "additionalProperties": false, "description": "CR 115.3, 608.2b: the still-legal announced objects, acted on\ntogether. A variable occurrence's sole slot supplies every member.", "properties": { "set": { "const": "targets", "type": "string" }, "slots": { "items": { "format": "uint32", "minimum": 0, "type": "integer" }, "type": "array" } }, "required": ["set", "slots"], "type": "object" }, { "additionalProperties": false, "description": "CR 400.7, 603.7c: the incarnations captured when this ability was\ncreated, restricted to members still in the producer's expected zone.", "properties": { "set": { "const": "captured", "type": "string" } }, "required": ["set"], "type": "object" }, { "additionalProperties": false, "description": "CR 400.7j: live successors that reached this public destination,\nand that match `filter` as the verb is performed (CR 608.2h).", "properties": { "filter": { "$ref": "#/definitions/Pred" }, "set": { "const": "live_result", "type": "string" }, "step": { "format": "uint32", "minimum": 0, "type": "integer" }, "zone": { "$ref": "#/definitions/ResultZone" } }, "required": ["set", "step", "zone"], "type": "object" }, { "additionalProperties": false, "description": "A public reveal's exact library incarnations, or a choice from them.", "properties": { "except": { "format": "uint32", "minimum": 0, "type": ["integer", "null"] }, "filter": { "$ref": "#/definitions/Pred" }, "set": { "const": "revealed", "type": "string" }, "var": { "format": "uint32", "minimum": 0, "type": "integer" } }, "required": ["set", "var", "filter"], "type": "object" }, { "additionalProperties": false, "description": "Characteristic reads of the actual publicly moved cards (CR 608.2h).\nOnly count and existence readers accept this set.", "properties": { "destination": { "anyOf": [{ "$ref": "#/definitions/ZoneExpr" }, { "type": "null" }], "description": "The destination recorded by the action, even if the object later left it." }, "filter": { "$ref": "#/definitions/Pred" }, "set": { "const": "result", "type": "string" }, "step": { "format": "uint32", "minimum": 0, "type": "integer" } }, "required": ["set", "step", "filter"], "type": "object" }] }, "SourceLabels": { "additionalProperties": false, "description": "CR702.3: defender is a static prohibition on declaring this creature as\nan attacker. Power and continuous-control eligibility do not override it.\nExact normalized source blocks and compiler index bindings, never executable text.", "properties": { "activated": { "items": { "format": "uint32", "minimum": 0, "type": "integer" }, "type": "array" }, "blocks": { "items": { "type": "string" }, "type": "array" }, "mana": { "items": { "format": "uint32", "minimum": 0, "type": "integer" }, "type": "array" }, "statics": { "default": [], "items": { "format": "uint32", "minimum": 0, "type": "integer" }, "type": "array" }, "text": { "type": "string" }, "triggered": { "items": { "format": "uint32", "minimum": 0, "type": "integer" }, "type": "array" } }, "required": ["text", "blocks", "activated", "triggered", "mana", "statics"], "type": "object" }, "SourceProvenance": { "additionalProperties": false, "properties": { "abilities_json": { "type": "string" }, "archive_manifest_sha256": { "type": "string" }, "ast_sha256": { "type": "string" }, "parser_sha256": { "type": "string" }, "printing_id": { "type": "string" }, "source_index": { "format": "uint32", "minimum": 0, "type": "integer" }, "source_json": { "description": "Exact compact archive subvalues, not executable text.", "type": "string" }, "source_sha256": { "type": "string" } }, "required": ["printing_id", "source_index", "source_sha256", "ast_sha256", "archive_manifest_sha256", "parser_sha256", "source_json", "abilities_json"], "type": "object" }, "SpellCostChange": { "oneOf": [{ "additionalProperties": false, "properties": { "increase": { "additionalProperties": false, "properties": { "mana": { "$ref": "#/definitions/ManaCost" } }, "required": ["mana"], "type": "object" } }, "required": ["increase"], "type": "object" }, { "additionalProperties": false, "properties": { "reduce": { "additionalProperties": false, "properties": { "mana": { "$ref": "#/definitions/ManaCost" } }, "required": ["mana"], "type": "object" } }, "required": ["reduce"], "type": "object" }] }, "SpellProgram": { "additionalProperties": false, "properties": { "additional_costs": { "description": "CR 601.2f\u2013h: required printed additional costs on every cast.", "items": { "$ref": "#/definitions/CostTerm" }, "type": "array" }, "functioning_zone": { "$ref": "#/definitions/FunctioningZone" }, "instructions": { "items": { "$ref": "#/definitions/Instruction" }, "type": "array" }, "optional_additional_costs": { "items": { "$ref": "#/definitions/OptionalAdditionalManaCost" }, "type": "array" }, "resolution": { "$ref": "#/definitions/SpellResolution" }, "targets": { "items": { "$ref": "#/definitions/TargetSpec" }, "type": "array" }, "timing": { "$ref": "#/definitions/SpellTiming" }, "variable_target_count": { "anyOf": [{ "$ref": "#/definitions/VariableTargetCount" }, { "type": "null" }], "description": "CR 115.3, 601.2b\u2013c: cardinality of the sole announced occurrence.\nIts one target specification applies to every distinct chosen member." } }, "required": ["timing", "resolution", "functioning_zone", "targets", "instructions"], "type": "object" }, "SpellResolution": { "description": "Permanent resolution is distinct from an empty instruction program.", "enum": ["instructions", "permanent"], "type": "string" }, "SpellTiming": { "description": "Supported announcement timing; permissions are checked by the runtime.", "enum": ["instant", "main_phase"], "type": "string" }, "StackTargetClass": { "description": "CR 112.1, 113.1c, 115.1: the sorts of objects that may be targets on the\nstack. An activated mana ability never becomes a stack object (CR 605.3b).", "enum": ["spell", "activated_ability", "triggered_ability"], "type": "string" }, "Stat": { "enum": ["power", "toughness", "mana_value"], "type": "string" }, "StaticAbility": { "additionalProperties": false, "properties": { "effect": { "$ref": "#/definitions/StaticEffect" }, "functioning_zone": { "$ref": "#/definitions/FunctioningZone" } }, "required": ["functioning_zone", "effect"], "type": "object" }, "StaticEffect": { "oneOf": [{ "enum": ["enters_tapped"], "type": "string" }, { "additionalProperties": false, "properties": { "choose_on_entry": { "additionalProperties": false, "properties": { "choice": { "$ref": "#/definitions/EntryChoiceSpec" } }, "required": ["choice"], "type": "object" } }, "required": ["choose_on_entry"], "type": "object" }, { "additionalProperties": false, "properties": { "pay_life_or_enter_tapped": { "additionalProperties": false, "properties": { "amount": { "$ref": "#/definitions/ExactQuantity" } }, "required": ["amount"], "type": "object" } }, "required": ["pay_life_or_enter_tapped"], "type": "object" }, { "additionalProperties": false, "description": "CR 614.12, 701.20a: the entering controller may reveal one card\nmatching `filter` from their hand; otherwise it enters tapped.", "properties": { "reveal_or_enter_tapped": { "additionalProperties": false, "properties": { "filter": { "$ref": "#/definitions/Pred" } }, "required": ["filter"], "type": "object" } }, "required": ["reveal_or_enter_tapped"], "type": "object" }, { "additionalProperties": false, "description": 'CR 614.12: enters tapped when `condition` holds against the\npre-entry battlefield, with the incoming controller as "you".', "properties": { "enters_tapped_if": { "additionalProperties": false, "properties": { "condition": { "$ref": "#/definitions/Cond" } }, "required": ["condition"], "type": "object" } }, "required": ["enters_tapped_if"], "type": "object" }, { "additionalProperties": false, "description": "CR 122.6, 614.1c: the placement is part of the modified entry.", "properties": { "enters_with_counters": { "additionalProperties": false, "properties": { "count": { "$ref": "#/definitions/ExactQuantity" }, "kind": { "$ref": "#/definitions/CounterKind" }, "per": { "anyOf": [{ "$ref": "#/definitions/SetExpr" }, { "type": "null" }] } }, "required": ["kind", "count"], "type": "object" } }, "required": ["enters_with_counters"], "type": "object" }, { "additionalProperties": false, "description": "CR 107.3m, 122.6: X comes from the resolving permanent spell.", "properties": { "enters_with_announced_x_counters": { "additionalProperties": false, "properties": { "kind": { "$ref": "#/definitions/CounterKind" } }, "required": ["kind"], "type": "object" } }, "required": ["enters_with_announced_x_counters"], "type": "object" }, { "additionalProperties": false, "description": "CR 400.7d, 614.12: read one declared cost on the spell this\npermanent resolves from. Other entries have no payment to read.", "properties": { "enters_with_cost_counters": { "additionalProperties": false, "properties": { "count": { "$ref": "#/definitions/ExactQuantity" }, "identity": { "type": "string" }, "kind": { "$ref": "#/definitions/CounterKind" }, "per_payment": { "type": "boolean" } }, "required": ["kind", "count", "identity", "per_payment"], "type": "object" } }, "required": ["enters_with_cost_counters"], "type": "object" }, { "additionalProperties": false, "properties": { "continuous": { "additionalProperties": false, "properties": { "affects": { "$ref": "#/definitions/Scope" }, "changes": { "items": { "$ref": "#/definitions/Change" }, "type": "array" }, "condition": { "anyOf": [{ "$ref": "#/definitions/Cond" }, { "type": "null" }] } }, "required": ["affects", "changes"], "type": "object" } }, "required": ["continuous"], "type": "object" }, { "additionalProperties": false, "properties": { "rule": { "additionalProperties": false, "properties": { "condition": { "anyOf": [{ "$ref": "#/definitions/Cond" }, { "type": "null" }] }, "rule": { "$ref": "#/definitions/StaticRule" } }, "required": ["rule"], "type": "object" } }, "required": ["rule"], "type": "object" }, { "additionalProperties": false, "description": "CR 604.3, 613.4a, 208.2a: a characteristic-defining ability that\nsets the source's power and/or toughness in layer 7a. It functions\nin every zone (`FunctioningZone::Any`) and is read whenever the value\nis looked at, never locked in. An absent stat keeps its printed value.", "properties": { "define_power_toughness": { "additionalProperties": false, "properties": { "power": { "anyOf": [{ "$ref": "#/definitions/Amount" }, { "type": "null" }] }, "toughness": { "anyOf": [{ "$ref": "#/definitions/Amount" }, { "type": "null" }] } }, "type": "object" } }, "required": ["define_power_toughness"], "type": "object" }] }, "StaticRule": { "oneOf": [{ "additionalProperties": false, "properties": { "affects": { "$ref": "#/definitions/Scope" }, "requirement": { "$ref": "#/definitions/CombatRequirement" }, "rule": { "const": "combat", "type": "string" } }, "required": ["rule", "affects", "requirement"], "type": "object" }, { "additionalProperties": false, "properties": { "affects": { "$ref": "#/definitions/Scope" }, "rule": { "const": "cant_be_countered", "type": "string" } }, "required": ["rule", "affects"], "type": "object" }, { "additionalProperties": false, "properties": { "rule": { "const": "restrict_stack_actions", "type": "string" } }, "required": ["rule"], "type": "object" }, { "additionalProperties": false, "properties": { "effect": { "$ref": "#/definitions/ReplacementRule" }, "rule": { "const": "replacement", "type": "string" } }, "required": ["rule", "effect"], "type": "object" }, { "additionalProperties": false, "properties": { "affects": { "$ref": "#/definitions/Scope" }, "caster": { "$ref": "#/definitions/PlayerExpr" }, "change": { "$ref": "#/definitions/SpellCostChange" }, "multiplier": { "anyOf": [{ "$ref": "#/definitions/Amount" }, { "type": "null" }] }, "rule": { "const": "spell_cost", "type": "string" } }, "required": ["rule", "affects", "caster", "change"], "type": "object" }, { "additionalProperties": false, "properties": { "change": { "$ref": "#/definitions/HandSizeChange" }, "player": { "$ref": "#/definitions/PlayerExpr" }, "rule": { "const": "maximum_hand_size", "type": "string" } }, "required": ["rule", "player", "change"], "type": "object" }, { "additionalProperties": false, "properties": { "allowance": { "$ref": "#/definitions/Allowance" }, "player": { "$ref": "#/definitions/PlayerExpr" }, "rule": { "const": "additional_land_plays", "type": "string" } }, "required": ["rule", "player", "allowance"], "type": "object" }, { "additionalProperties": false, "description": "CR 113.6m, 611.3: permit playing cards in the stated zone.", "properties": { "action": { "$ref": "#/definitions/PlayAction" }, "affects": { "$ref": "#/definitions/Scope" }, "rule": { "const": "play_permission", "type": "string" }, "use_limit": { "anyOf": [{ "$ref": "#/definitions/TurnUseLimit" }, { "type": "null" }] }, "zone": { "$ref": "#/definitions/PlayZone" } }, "required": ["rule", "zone", "affects", "action"], "type": "object" }, { "additionalProperties": false, "properties": { "affects": { "$ref": "#/definitions/Scope" }, "caster": { "$ref": "#/definitions/PlayerExpr" }, "rule": { "const": "cast_as_though_flash", "type": "string" } }, "required": ["rule", "affects", "caster"], "type": "object" }, { "additionalProperties": false, "description": "CR 509.1b, 613.11: a block restriction on the affected creatures,\nread from current characteristics (including keywords and power) of\nthe affected creature and its counterpart at each declaration.", "properties": { "affects": { "$ref": "#/definitions/Scope" }, "restriction": { "$ref": "#/definitions/BlockRestriction" }, "rule": { "const": "block", "type": "string" } }, "required": ["rule", "affects", "restriction"], "type": "object" }, { "additionalProperties": false, "description": "CR 508.1b-c: the affected creatures can't attack `defender` or,\nwhen printed, planeswalkers that player controls.", "properties": { "affects": { "$ref": "#/definitions/Scope" }, "defender": { "$ref": "#/definitions/PlayerExpr" }, "planeswalkers": { "type": "boolean" }, "rule": { "const": "attack_restriction", "type": "string" } }, "required": ["rule", "affects", "defender"], "type": "object" }, { "additionalProperties": false, "description": "CR 508.1d, 508.1h-j: the affected creatures can't attack `defender`\nor, when printed, a planeswalker that player controls, unless the\nattacking player pays `mana` (times `multiplier`, read as the cost is\ndetermined) for each such creature. The declaration's total is locked\nin once determined and paid before any creature becomes an attacker.", "properties": { "affects": { "$ref": "#/definitions/Scope" }, "defender": { "$ref": "#/definitions/PlayerExpr" }, "mana": { "$ref": "#/definitions/ManaCost" }, "multiplier": { "anyOf": [{ "$ref": "#/definitions/Amount" }, { "type": "null" }] }, "planeswalkers": { "type": "boolean" }, "rule": { "const": "attack_cost", "type": "string" } }, "required": ["rule", "affects", "defender", "mana"], "type": "object" }, { "additionalProperties": false, "description": "CR 615.1, 615.10: a static prevention effect applied to each matching\ndamage event once, under the affected recipient's choice (CR 616.1).", "properties": { "event": { "$ref": "#/definitions/DamageEvent" }, "prevent": { "$ref": "#/definitions/PreventionAmount" }, "rule": { "const": "prevent_damage", "type": "string" } }, "required": ["rule", "event", "prevent"], "type": "object" }, { "additionalProperties": false, "description": 'CR 614.1a, 120.8: "deals double/that much plus N damage instead" for\neach matching nonzero damage event, ordered with prevention under\nCR 616.1.', "properties": { "change": { "$ref": "#/definitions/DamageModification" }, "event": { "$ref": "#/definitions/DamageEvent" }, "rule": { "const": "modify_damage", "type": "string" } }, "required": ["rule", "event", "change"], "type": "object" }, { "additionalProperties": false, "description": 'CR 614.1a, 614.16: "If [an effect] would create one or more tokens\n/ put one or more counters ..., [it creates/puts] [changed] that many\ninstead." Each instance applies once to each event (CR 614.5); the\naffected player or controller orders several (CR 616.1).', "properties": { "change": { "$ref": "#/definitions/QuantityModification" }, "event": { "$ref": "#/definitions/QuantityEvent" }, "rule": { "const": "modify_quantity", "type": "string" } }, "required": ["rule", "event", "change"], "type": "object" }, { "additionalProperties": false, "description": "CR 615.12: matching damage can't be prevented. No admitted\nprevention effect has an additional effect, so none applies and no\nprevention shield is reduced.", "properties": { "event": { "$ref": "#/definitions/DamageEvent" }, "rule": { "const": "damage_cant_be_prevented", "type": "string" } }, "required": ["rule", "event"], "type": "object" }] }, "StepDecision": { "description": 'CR 118.3, 118.12: the decision a resolving optional action or cost\nrecorded. "Does" is `Accepted`; "doesn\'t" is anything else (for a\nmandatory cost, the player could not start it); "can\'t" is `Unable`.', "oneOf": [{ "const": "accepted", "description": "The player chose to take the action or pay the cost and could start\nit (CR 118.12), whatever replacement then changed (CR 118.11).", "type": "string" }, { "const": "declined", "description": "The player could and chose not to.", "type": "string" }, { "const": "unable", "description": "The player could not start it: no choice was offered (CR 118.3,\n608.2d), or the player had left the game (CR 800.4a).", "type": "string" }] }, "StepRole": { "description": "What an earlier step of the same node produced.", "oneOf": [{ "const": "objects", "description": 'The objects the step actually affected (CR 608.2c "this way").', "type": "string" }, { "const": "player", "description": "The player who acted in the step.", "type": "string" }, { "const": "amount", "description": "The number the step actually produced (cards drawn, damage dealt).", "type": "string" }] }, "SubtypeFamily": { "description": "The card type a subtype correlates with (CR 205.3d, 205.3i).", "enum": ["creature", "land"], "type": "string" }, "SubtypeOp": { "description": "Whether a subtype change adds to or replaces a family's subtypes.", "enum": ["add", "set"], "type": "string" }, "TargetAnnouncement": { "additionalProperties": false, "description": "Additional constraints on the choice ordered by CR 601.2c (CR 115.3).", "properties": { "distinct_from": { "description": 'Earlier slots that "other" requires to name distinct objects (CR 115.3).', "items": { "format": "uint32", "minimum": 0, "type": "integer" }, "type": "array" }, "optional": { "description": '"Up to one" allows the slot to be left empty (CR 601.2c).', "type": "boolean" } }, "type": "object" }, "TargetDomain": { "oneOf": [{ "enum": ["battlefield_permanent", "controlled_battlefield_permanent", "own_graveyard_creature_card", "own_graveyard_card", "opponent_player", "player_or_planeswalker", "any_player"], "type": "string" }, { "additionalProperties": false, "properties": { "player_graveyard_cards": { "additionalProperties": false, "properties": { "maximum": { "format": "uint8", "maximum": 255, "minimum": 0, "type": "integer" }, "owner_slot": { "format": "uint32", "minimum": 0, "type": "integer" } }, "required": ["owner_slot", "maximum"], "type": "object" } }, "required": ["player_graveyard_cards"], "type": "object" }, { "additionalProperties": false, "description": "CR 404.1: a card in any graveyard, or only an opponent's.", "properties": { "graveyard_card": { "additionalProperties": false, "properties": { "opponents_only": { "type": "boolean" } }, "required": ["opponents_only"], "type": "object" } }, "required": ["graveyard_card"], "type": "object" }, { "additionalProperties": false, "properties": { "stack": { "additionalProperties": false, "properties": { "classes": { "items": { "$ref": "#/definitions/StackTargetClass" }, "type": "array" }, "predicate": { "anyOf": [{ "$ref": "#/definitions/Pred" }, { "type": "null" }], "description": "A restriction on the spell alternative (CR 115.1, 202.3).\nAbility alternatives have no spell characteristics." } }, "required": ["classes"], "type": "object" } }, "required": ["stack"], "type": "object" }, { "const": "any_damage_target", "description": "CR 115.4: creatures, players, planeswalkers and battles. The closed\nscenario admits creature, player and planeswalker inhabitants.", "type": "string" }] }, "TargetSpec": { "additionalProperties": false, "properties": { "announcement": { "$ref": "#/definitions/TargetAnnouncement" }, "chooser": { "$ref": "#/definitions/Chooser" }, "domain": { "$ref": "#/definitions/TargetDomain" }, "filter": { "anyOf": [{ "$ref": "#/definitions/PermanentFilter" }, { "type": "null" }] }, "selection_id": { "type": "string" }, "slot": { "format": "uint32", "minimum": 0, "type": "integer" }, "stage": { "$ref": "#/definitions/EvaluationStage" } }, "required": ["slot", "selection_id", "chooser", "stage", "domain"], "type": "object" }, "TargetingKind": { "description": "CR 115.1: the kind of stack object that announced a target.", "enum": ["spell", "ability", "spell_or_ability"], "type": "string" }, "TokenSpec": { "oneOf": [{ "additionalProperties": false, "description": "CR 111.3-111.4: a creature token with exactly these characteristics.", "properties": { "spec": { "$ref": "#/definitions/CreatureToken" }, "token": { "const": "creature", "type": "string" } }, "required": ["token", "spec"], "type": "object" }, { "additionalProperties": false, "description": "CR 111.10: a predefined token.", "properties": { "kind": { "$ref": "#/definitions/PredefinedToken" }, "token": { "const": "predefined", "type": "string" } }, "required": ["token", "kind"], "type": "object" }, { "additionalProperties": false, "description": "CR 111.1, 707.2: a token that's a copy of one token on the\nbattlefield, read as the step is performed. Its copiable values\nare the original's definition; counters, status and other\neffects are not copied. An original that has left is not copied\n(CR 608.2b).", "properties": { "original": { "$ref": "#/definitions/Ref" }, "token": { "const": "copy", "type": "string" } }, "required": ["token", "original"], "type": "object" }] }, "TriggerCondition": { "description": 'CR 603.2: an ordinary triggered ability\'s event, and the intervening\n"if" it checks when the event occurs and again as it resolves (CR 603.4).\n[`kir::check_event`] admits the pattern and [`kir::check_cond`] at the\ntrigger site the condition.', "oneOf": [{ "additionalProperties": false, "properties": { "event": { "additionalProperties": false, "properties": { "intervening_if": { "anyOf": [{ "$ref": "#/definitions/Cond" }, { "type": "null" }] }, "match_if": { "anyOf": [{ "$ref": "#/definitions/Cond" }, { "type": "null" }], "description": 'CR 603.2: a condition of the triggering occurrence itself, read\nonce as the event occurs: a turn ordinal, or a printed "while"\n([`kir::check_trigger_gate`]). Never beside `intervening_if`.' }, "once_each_turn": { "description": '"This ability triggers only once each turn": each incarnation of\nthe source triggers this ability at most once per turn (CR 400.7).', "type": "boolean" }, "pattern": { "$ref": "#/definitions/EventPattern" }, "your_turn": { "description": `"[Event] during your turn": the event occurs while the ability's
 controller is the active player (CR 102.1, 500.1).`, "type": "boolean" } }, "required": ["pattern"], "type": "object" } }, "required": ["event"], "type": "object" }] }, "TriggeredAbility": { "additionalProperties": false, "properties": { "chapter": { "description": "CR 714.2d, 714.4: the printed chapter of this ability.", "format": "uint32", "minimum": 0, "type": ["integer", "null"] }, "condition": { "$ref": "#/definitions/TriggerCondition" }, "functioning_zone": { "$ref": "#/definitions/FunctioningZone" }, "modal": { "anyOf": [{ "$ref": "#/definitions/ModalSpell" }, { "type": "null" }], "description": "CR 603.3c, 700.2: a modal trigger's modes are chosen as it is put on\nthe stack; `program` then carries timing only." }, "program": { "allOf": [{ "$ref": "#/definitions/SpellProgram" }], "description": "This mandatory stack program is placed by the rules, never cast or\nactivated. Its existing Instant shape carries no timing permission." } }, "required": ["functioning_zone", "condition", "program"], "type": "object" }, "TurnUseLimit": { "additionalProperties": false, "description": "CR 601.2i: an allowance is used when the authorized action completes.", "properties": { "maximum": { "format": "uint32", "minimum": 0, "type": "integer" }, "only_your_turn": { "type": "boolean" } }, "required": ["maximum", "only_your_turn"], "type": "object" }, "Until": { "description": "How long a continuous effect lasts (CR 611.2a-b).", "oneOf": [{ "enum": ["end_of_combat"], "type": "string" }, { "const": "end_of_turn", "description": "CR 514.2: until the cleanup step of the turn it was created in.", "type": "string" }, { "const": "controller_next_turn", "description": "Until the controller's next turn begins.", "type": "string" }, { "const": "end_of_controller_next_turn", "description": `CR 514.2, 611.2a: through the cleanup step of the controller's next
 turn ("until the end of your next turn").`, "type": "string" }, { "additionalProperties": false, "description": "CR 611.2b: for as long as `cond` holds, read by\n[`super::check_cond`] at [`super::CondSite::Duration`]. It ends the\nfirst time `cond` is false and never starts again; if `cond` is false\nas the effect is created, it starts only if `cond` becomes true\nbefore its spell or ability finishes resolving.", "properties": { "as_long_as": { "additionalProperties": false, "properties": { "cond": { "$ref": "#/definitions/Cond" } }, "required": ["cond"], "type": "object" } }, "required": ["as_long_as"], "type": "object" }, { "const": "indefinite", "description": "No stated duration (CR 611.2a).", "type": "string" }] }, "ValueDomain": { "description": "The kinds of value a resolution choice names.", "oneOf": [{ "additionalProperties": false, "description": "CR 205.3m: one creature type.", "properties": { "value": { "const": "creature_type", "type": "string" } }, "required": ["value"], "type": "object" }, { "additionalProperties": false, "description": 'CR 205.2a: one card type among `among`; "a permanent type" is the\nCR 110.4 list.', "properties": { "among": { "items": { "$ref": "#/definitions/CardTypeName" }, "type": "array" }, "value": { "const": "card_type", "type": "string" } }, "required": ["value", "among"], "type": "object" }] }, "VariableTargetCount": { "description": "CR 601.2b-c: the sole occurrence's cardinality at announcement.", "enum": ["any", "exactly_x", "up_to_x"], "type": "string" }, "Verb": { "description": "simultaneous event unless its rule says otherwise (CR 608.2c, 101.4).", "oneOf": [{ "additionalProperties": false, "description": "CR 707.10: put copies of the named spell on the stack without casting.", "properties": { "copier": { "$ref": "#/definitions/PlayerExpr" }, "count": { "$ref": "#/definitions/Amount" }, "may_retarget": { "type": "boolean" }, "verb": { "const": "copy_spell", "type": "string" }, "what": { "$ref": "#/definitions/Ref" } }, "required": ["verb", "what", "copier", "count", "may_retarget"], "type": "object" }, { "additionalProperties": false, "properties": { "verb": { "const": "return_from_linked_exile", "type": "string" } }, "required": ["verb"], "type": "object" }, { "additionalProperties": false, "properties": { "designation": { "$ref": "#/definitions/PlayerDesignation" }, "holder": { "$ref": "#/definitions/PlayerExpr" }, "verb": { "const": "set_designation", "type": "string" } }, "required": ["verb", "designation", "holder"], "type": "object" }, { "additionalProperties": false, "description": "CR 121.1-121.2.", "properties": { "amount": { "$ref": "#/definitions/Amount" }, "player": { "$ref": "#/definitions/PlayerExpr" }, "verb": { "const": "draw", "type": "string" } }, "required": ["verb", "player", "amount"], "type": "object" }, { "additionalProperties": false, "description": "CR 119.3.", "properties": { "amount": { "$ref": "#/definitions/Amount" }, "player": { "$ref": "#/definitions/PlayerExpr" }, "verb": { "const": "gain_life", "type": "string" } }, "required": ["verb", "player", "amount"], "type": "object" }, { "additionalProperties": false, "description": "CR 119.3.", "properties": { "amount": { "$ref": "#/definitions/Amount" }, "player": { "$ref": "#/definitions/PlayerExpr" }, "verb": { "const": "lose_life", "type": "string" } }, "required": ["verb", "player", "amount"], "type": "object" }, { "additionalProperties": false, "description": "CR 120: `source` deals `amount` damage to each recipient.", "properties": { "first": { "$ref": "#/definitions/Ref" }, "second": { "$ref": "#/definitions/Ref" }, "verb": { "const": "fight", "type": "string" } }, "required": ["verb", "first", "second"], "type": "object" }, { "additionalProperties": false, "properties": { "amount": { "$ref": "#/definitions/Amount" }, "source": { "$ref": "#/definitions/Ref" }, "to": { "$ref": "#/definitions/DamageTo" }, "verb": { "const": "damage", "type": "string" } }, "required": ["verb", "source", "to", "amount"], "type": "object" }, { "additionalProperties": false, "description": "CR 701.8.", "properties": { "regeneration_forbidden": { "description": "CR 701.19c.", "type": "boolean" }, "verb": { "const": "destroy", "type": "string" }, "what": { "$ref": "#/definitions/SetExpr" } }, "required": ["verb", "what"], "type": "object" }, { "additionalProperties": false, "description": "CR 400.3, 400.7: a zone change.", "properties": { "to": { "$ref": "#/definitions/Destination" }, "verb": { "const": "move", "type": "string" }, "what": { "$ref": "#/definitions/SetExpr" } }, "required": ["verb", "what", "to"], "type": "object" }, { "additionalProperties": false, "description": "CR 701.26a.", "properties": { "verb": { "const": "tap", "type": "string" }, "what": { "$ref": "#/definitions/SetExpr" } }, "required": ["verb", "what"], "type": "object" }, { "additionalProperties": false, "description": "CR 701.26b.", "properties": { "verb": { "const": "untap", "type": "string" }, "what": { "$ref": "#/definitions/SetExpr" } }, "required": ["verb", "what"], "type": "object" }, { "additionalProperties": false, "description": "CR 122.", "properties": { "amount": { "$ref": "#/definitions/Amount" }, "counter": { "$ref": "#/definitions/PlayerCounterKind" }, "player": { "$ref": "#/definitions/PlayerExpr" }, "verb": { "const": "give_counters", "type": "string" } }, "required": ["verb", "player", "counter", "amount"], "type": "object" }, { "additionalProperties": false, "properties": { "amount": { "$ref": "#/definitions/Amount" }, "counter": { "$ref": "#/definitions/CounterKind" }, "on": { "$ref": "#/definitions/SetExpr" }, "verb": { "const": "put_counters", "type": "string" } }, "required": ["verb", "on", "counter", "amount"], "type": "object" }, { "additionalProperties": false, "description": "CR 701.34a: each permanent in `on` and each player `players`\ndenotes gets `amount` more counters of each kind already there.\nCR 122.1: players have counters as permanents do.", "properties": { "amount": { "$ref": "#/definitions/Amount" }, "on": { "$ref": "#/definitions/SetExpr" }, "players": { "$ref": "#/definitions/PlayerExpr" }, "verb": { "const": "add_existing_counters", "type": "string" } }, "required": ["verb", "on", "players", "amount"], "type": "object" }, { "additionalProperties": false, "description": "CR 122.1, 609.3: remove up to the specified count from a legal target.", "properties": { "amount": { "$ref": "#/definitions/ExactQuantity" }, "counter": { "$ref": "#/definitions/CounterKind" }, "from": { "$ref": "#/definitions/Ref" }, "verb": { "const": "remove_counters", "type": "string" } }, "required": ["verb", "from", "counter", "amount"], "type": "object" }, { "additionalProperties": false, "description": "CR 111.", "properties": { "controller": { "$ref": "#/definitions/PlayerExpr" }, "count": { "$ref": "#/definitions/Amount" }, "tapped": { "description": "CR 111.1, 614.1c: the tokens enter tapped.", "type": "boolean" }, "token": { "$ref": "#/definitions/TokenSpec" }, "verb": { "const": "create_tokens", "type": "string" } }, "required": ["verb", "controller", "count", "token"], "type": "object" }, { "additionalProperties": false, "description": "CR 701.17.", "properties": { "amount": { "$ref": "#/definitions/Amount" }, "player": { "$ref": "#/definitions/PlayerExpr" }, "verb": { "const": "mill", "type": "string" } }, "required": ["verb", "player", "amount"], "type": "object" }, { "additionalProperties": false, "description": "CR 401.2, 406.3: exile the top cards of the player's library face up.\nThe moved cards are the step's public result (CR 400.7). With\n`until`, cards are exiled one at a time until `amount` exiled cards\nmatch it or the library is empty; each card is tested as it is in\nexile (CR 701.57a, 702.85a).", "properties": { "amount": { "$ref": "#/definitions/Amount" }, "player": { "$ref": "#/definitions/PlayerExpr" }, "until": { "anyOf": [{ "$ref": "#/definitions/Pred" }, { "type": "null" }] }, "verb": { "const": "exile_library_top", "type": "string" } }, "required": ["verb", "player", "amount"], "type": "object" }, { "additionalProperties": false, "description": "CR 611.2a-b: from resolution, the controller may play or cast the\nexact exiled cards of `what` until `until`. A card that leaves exile\nis a new object the permission does not name (CR 400.7).", "properties": { "action": { "$ref": "#/definitions/PlayAction" }, "until": { "$ref": "#/definitions/Until" }, "verb": { "const": "grant_play", "type": "string" }, "what": { "$ref": "#/definitions/SetExpr" } }, "required": ["verb", "what", "action", "until"], "type": "object" }, { "additionalProperties": false, "description": "CR 608.2g, 601.2a-i, 305.2a-b: the controller may cast (or play) one\ncard of `what`, or with `any_number` each in turn, while this\ninstruction resolves. A cast spell becomes the topmost object and no\nplayer receives priority; without its mana cost, X is 0 and no other\nalternative cost applies (CR 107.3b, 118.9a).", "properties": { "action": { "$ref": "#/definitions/PlayAction" }, "any_number": { "type": "boolean" }, "graveyard_exile": { "description": 'CR 614.1a: "if that spell would be put into a graveyard, exile it\ninstead" for each spell cast this way.', "type": "boolean" }, "verb": { "const": "play", "type": "string" }, "what": { "$ref": "#/definitions/SetExpr" }, "without_mana_cost": { "type": "boolean" } }, "required": ["verb", "what", "action"], "type": "object" }, { "additionalProperties": false, "description": "CR 701.9.", "properties": { "amount": { "anyOf": [{ "$ref": "#/definitions/Amount" }, { "type": "null" }], "description": "Omitting the count discards the entire hand without a choice." }, "player": { "$ref": "#/definitions/PlayerExpr" }, "random": { "type": "boolean" }, "verb": { "const": "discard", "type": "string" } }, "required": ["verb", "player"], "type": "object" }, { "additionalProperties": false, "description": 'CR 701.21: each denoted player chooses and sacrifices. Omitting the\ncount sacrifices every qualifying permanent each denoted player\ncontrols, without a choice, in one event (CR 701.21a: "sacrifices\nall ... they control").', "properties": { "count": { "anyOf": [{ "$ref": "#/definitions/Amount" }, { "type": "null" }] }, "greatest_power": { "description": "CR 608.2h: only the highest-power members of each chooser's\ncontrolled set are eligible, including every tied member.", "type": "boolean" }, "player": { "$ref": "#/definitions/PlayerExpr" }, "verb": { "const": "sacrifice", "type": "string" }, "what": { "$ref": "#/definitions/SetExpr" } }, "required": ["verb", "player", "what"], "type": "object" }, { "additionalProperties": false, "description": "CR 106.4.", "properties": { "player": { "$ref": "#/definitions/PlayerExpr" }, "production": { "$ref": "#/definitions/ManaProduction" }, "spend_restriction": { "anyOf": [{ "$ref": "#/definitions/ManaUnitRule" }, { "type": "null" }] }, "verb": { "const": "add_mana", "type": "string" } }, "required": ["verb", "player", "production"], "type": "object" }, { "additionalProperties": false, "description": "CR 701.23.", "properties": { "player": { "$ref": "#/definitions/PlayerExpr" }, "search": { "$ref": "#/definitions/SearchSpec" }, "verb": { "const": "search", "type": "string" } }, "required": ["verb", "player", "search"], "type": "object" }, { "additionalProperties": false, "description": "CR 701.6.", "properties": { "verb": { "const": "counter", "type": "string" }, "what": { "$ref": "#/definitions/Ref" } }, "required": ["verb", "what"], "type": "object" }, { "additionalProperties": false, "description": "CR 305.2, 514.2, 613.11: increase the controller's land-play allowance this turn.", "properties": { "amount": { "$ref": "#/definitions/Amount" }, "player": { "$ref": "#/definitions/PlayerExpr" }, "verb": { "const": "additional_land_plays", "type": "string" } }, "required": ["verb", "player", "amount"], "type": "object" }, { "additionalProperties": false, "description": "CR 701.3.", "properties": { "to": { "$ref": "#/definitions/Ref" }, "verb": { "const": "attach", "type": "string" }, "what": { "$ref": "#/definitions/Ref" } }, "required": ["verb", "what", "to"], "type": "object" }, { "additionalProperties": false, "description": "CR 611.2a-c, 613.1, 613.7b: one resolving continuous effect. Its\nchanges apply, each in its own layer, to the set captured as the verb\nis performed, for the stated duration.", "properties": { "changes": { "items": { "$ref": "#/definitions/Change" }, "type": "array" }, "until": { "$ref": "#/definitions/Until" }, "verb": { "const": "continuous", "type": "string" }, "what": { "$ref": "#/definitions/SetExpr" } }, "required": ["verb", "what", "changes", "until"], "type": "object" }, { "additionalProperties": false, "description": "CR 508.1c, 509.1b: a combat declaration restriction.", "properties": { "affects": { "$ref": "#/definitions/CombatProhibitionScope" }, "restriction": { "$ref": "#/definitions/CombatRequirement" }, "until": { "$ref": "#/definitions/Until" }, "verb": { "const": "restrict_combat", "type": "string" } }, "required": ["verb", "affects", "restriction", "until"], "type": "object" }, { "additionalProperties": false, "description": "CR 614.1, 615.1, 611.2a: a resolving replacement effect.", "properties": { "rule": { "$ref": "#/definitions/ReplacementRule" }, "until": { "$ref": "#/definitions/Until" }, "verb": { "const": "install_replacement", "type": "string" } }, "required": ["verb", "rule", "until"], "type": "object" }, { "additionalProperties": false, "description": "CR 701.27.", "properties": { "change": { "$ref": "#/definitions/FaceChange" }, "verb": { "const": "change_face", "type": "string" }, "what": { "$ref": "#/definitions/Ref" } }, "required": ["verb", "what", "change"], "type": "object" }, { "additionalProperties": false, "description": "CR 701.22.", "properties": { "amount": { "$ref": "#/definitions/Amount" }, "player": { "$ref": "#/definitions/PlayerExpr" }, "verb": { "const": "reorder_library_top", "type": "string" } }, "required": ["verb", "player", "amount"], "type": "object" }, { "additionalProperties": false, "description": "CR 401.2, 608.2d, 701.20e: privately inspect a library prefix,\nchoose cards for hand, and put the remainder on the bottom.", "properties": { "amount": { "$ref": "#/definitions/Amount" }, "player": { "$ref": "#/definitions/PlayerExpr" }, "selection": { "$ref": "#/definitions/LookSelection" }, "verb": { "const": "look_choose_hand", "type": "string" } }, "required": ["verb", "player", "amount"], "type": "object" }, { "additionalProperties": false, "description": "CR 701.22a, 701.25a: privately partition a library prefix. Order\nthe unchosen cards on top and send the chosen cards to `destination`.", "properties": { "amount": { "$ref": "#/definitions/Amount" }, "destination": { "$ref": "#/definitions/LibraryPartitionDestination" }, "player": { "$ref": "#/definitions/PlayerExpr" }, "verb": { "const": "partition_library_top", "type": "string" } }, "required": ["verb", "player", "amount", "destination"], "type": "object" }, { "additionalProperties": false, "description": "CR 701.24.", "properties": { "player": { "$ref": "#/definitions/PlayerExpr" }, "verb": { "const": "shuffle", "type": "string" } }, "required": ["verb", "player"], "type": "object" }] }, "ZoneExpr": { "oneOf": [{ "additionalProperties": false, "description": "No zone restriction. Readers must separately audit hidden-zone access (CR 400.2).", "properties": { "zone": { "const": "anywhere", "type": "string" } }, "required": ["zone"], "type": "object" }, { "additionalProperties": false, "description": "CR 110.1, 702.26b: phased-in permanents.", "properties": { "zone": { "const": "battlefield", "type": "string" } }, "required": ["zone"], "type": "object" }, { "additionalProperties": false, "description": "Every graveyard (CR 404).", "properties": { "zone": { "const": "graveyards", "type": "string" } }, "required": ["zone"], "type": "object" }, { "additionalProperties": false, "properties": { "of": { "$ref": "#/definitions/PlayerExpr" }, "zone": { "const": "graveyard", "type": "string" } }, "required": ["zone", "of"], "type": "object" }, { "additionalProperties": false, "properties": { "of": { "$ref": "#/definitions/PlayerExpr" }, "zone": { "const": "hand", "type": "string" } }, "required": ["zone", "of"], "type": "object" }, { "additionalProperties": false, "properties": { "of": { "$ref": "#/definitions/PlayerExpr" }, "zone": { "const": "library", "type": "string" } }, "required": ["zone", "of"], "type": "object" }, { "additionalProperties": false, "properties": { "zone": { "const": "exile", "type": "string" } }, "required": ["zone"], "type": "object" }, { "additionalProperties": false, "properties": { "zone": { "const": "stack", "type": "string" } }, "required": ["zone"], "type": "object" }] } }, "description": "Only public open-decklist facts. No seed, private profile digest or state ID.", "properties": { "catalog": { "$ref": "#/definitions/Catalog" }, "catalog_sha256": { "type": "string" }, "decks": { "items": { "$ref": "#/definitions/Decklist" }, "maxItems": 4, "minItems": 4, "type": "array" }, "engine_build_id": { "type": "string" }, "match_id": { "type": "string" }, "profile": { "type": "string" }, "protocol_version": { "format": "uint32", "maximum": 2, "minimum": 2, "type": "integer" }, "server_build_id": { "type": "string" }, "starting_player": { "format": "uint8", "maximum": 255, "minimum": 0, "type": "integer" } }, "required": ["protocol_version", "match_id", "engine_build_id", "server_build_id", "catalog_sha256", "profile", "decks", "starting_player", "catalog"], "title": "PublicManifest", "type": "object" };
@@ -2282,7 +2282,7 @@ function validate557(data, { instancePath = "", parentData, parentDataProperty, 
   validate557.errors = vErrors;
   return errors === 0;
 }
-var schema480 = { "description": "The object an event reference names (CR 603.2, 603.10).", "oneOf": [{ "enum": ["entered", "died", "dealt_damage", "damaged", "cast_spell", "attacked", "blocked", "sacrificed", "left_battlefield"], "type": "string" }, { "const": "mana_producer", "description": "CR 106.12: the permanent whose own mana activation tapped it.", "type": "string" }, { "const": "blocker", "description": "CR 509.3d: the blocking creature of a declared blocking pair.", "type": "string" }, { "const": "zone_change_successor", "description": "CR 400.7d: the event object's exact successor in the public zone it reached.", "type": "string" }] };
+var schema480 = { "description": "The object an event reference names (CR 603.2, 603.10).", "oneOf": [{ "enum": ["entered", "died", "dealt_damage", "damaged", "cast_spell", "attacked", "sacrificed", "left_battlefield"], "type": "string" }, { "const": "combat_counterpart", "description": "CR 509.3b, 509.3d: the other creature of a declared blocking pair.", "type": "string" }, { "const": "zone_change_successor", "description": "CR 400.7d: the event object's exact successor in the public zone it reached.", "type": "string" }] };
 var schema481 = { "description": "The player an event reference names.", "oneOf": [{ "enum": ["damaged_player", "controller_of_event_object"], "type": "string" }, { "const": "caster", "description": "CR 601.2: the player who cast the triggering spell.", "type": "string" }, { "const": "activating_player", "description": "CR 602.2, 605.1: the player who activated the triggering ability.", "type": "string" }, { "const": "drawing_player", "description": "CR 121.1: the player who drew one card.", "type": "string" }, { "const": "defending_player", "description": "CR 509.3g: the player the unblocked creature is attacking.", "type": "string" }, { "const": "attacking_player", "description": "CR 508.1: the player who declared the triggering attack.", "type": "string" }, { "const": "attacking_opponent", "description": "CR 508.1: the declaring player, if an opponent of the ability's controller.", "type": "string" }, { "const": "active_player", "description": "CR 102.1, 500: the player whose beginning step triggered the ability.", "type": "string" }] };
 function validate568(data, { instancePath = "", parentData, parentDataProperty, rootData = data } = {}) {
   let vErrors = null;
@@ -3006,7 +3006,7 @@ function validate568(data, { instancePath = "", parentData, parentDataProperty, 
                         }
                         errors++;
                       }
-                      if (!(data8 === "entered" || data8 === "died" || data8 === "dealt_damage" || data8 === "damaged" || data8 === "cast_spell" || data8 === "attacked" || data8 === "blocked" || data8 === "sacrificed" || data8 === "left_battlefield")) {
+                      if (!(data8 === "entered" || data8 === "died" || data8 === "dealt_damage" || data8 === "damaged" || data8 === "cast_spell" || data8 === "attacked" || data8 === "sacrificed" || data8 === "left_battlefield")) {
                         const err50 = { instancePath: instancePath + "/role", schemaPath: "#/definitions/EventObjectRole/oneOf/0/enum", keyword: "enum", params: { allowedValues: schema480.oneOf[0].enum }, message: "must be equal to one of the allowed values" };
                         if (vErrors === null) {
                           vErrors = [err50];
@@ -3030,8 +3030,8 @@ function validate568(data, { instancePath = "", parentData, parentDataProperty, 
                         }
                         errors++;
                       }
-                      if ("mana_producer" !== data8) {
-                        const err52 = { instancePath: instancePath + "/role", schemaPath: "#/definitions/EventObjectRole/oneOf/1/const", keyword: "const", params: { allowedValue: "mana_producer" }, message: "must be equal to constant" };
+                      if ("combat_counterpart" !== data8) {
+                        const err52 = { instancePath: instancePath + "/role", schemaPath: "#/definitions/EventObjectRole/oneOf/1/const", keyword: "const", params: { allowedValue: "combat_counterpart" }, message: "must be equal to constant" };
                         if (vErrors === null) {
                           vErrors = [err52];
                         } else {
@@ -3058,8 +3058,8 @@ function validate568(data, { instancePath = "", parentData, parentDataProperty, 
                           }
                           errors++;
                         }
-                        if ("blocker" !== data8) {
-                          const err54 = { instancePath: instancePath + "/role", schemaPath: "#/definitions/EventObjectRole/oneOf/2/const", keyword: "const", params: { allowedValue: "blocker" }, message: "must be equal to constant" };
+                        if ("zone_change_successor" !== data8) {
+                          const err54 = { instancePath: instancePath + "/role", schemaPath: "#/definitions/EventObjectRole/oneOf/2/const", keyword: "const", params: { allowedValue: "zone_change_successor" }, message: "must be equal to constant" };
                           if (vErrors === null) {
                             vErrors = [err54];
                           } else {
@@ -3076,43 +3076,14 @@ function validate568(data, { instancePath = "", parentData, parentDataProperty, 
                             valid10 = true;
                             passing2 = 2;
                           }
-                          const _errs61 = errors;
-                          if (typeof data8 !== "string") {
-                            const err55 = { instancePath: instancePath + "/role", schemaPath: "#/definitions/EventObjectRole/oneOf/3/type", keyword: "type", params: { type: "string" }, message: "must be string" };
-                            if (vErrors === null) {
-                              vErrors = [err55];
-                            } else {
-                              vErrors.push(err55);
-                            }
-                            errors++;
-                          }
-                          if ("zone_change_successor" !== data8) {
-                            const err56 = { instancePath: instancePath + "/role", schemaPath: "#/definitions/EventObjectRole/oneOf/3/const", keyword: "const", params: { allowedValue: "zone_change_successor" }, message: "must be equal to constant" };
-                            if (vErrors === null) {
-                              vErrors = [err56];
-                            } else {
-                              vErrors.push(err56);
-                            }
-                            errors++;
-                          }
-                          var _valid2 = _errs61 === errors;
-                          if (_valid2 && valid10) {
-                            valid10 = false;
-                            passing2 = [passing2, 3];
-                          } else {
-                            if (_valid2) {
-                              valid10 = true;
-                              passing2 = 3;
-                            }
-                          }
                         }
                       }
                       if (!valid10) {
-                        const err57 = { instancePath: instancePath + "/role", schemaPath: "#/definitions/EventObjectRole/oneOf", keyword: "oneOf", params: { passingSchemas: passing2 }, message: "must match exactly one schema in oneOf" };
+                        const err55 = { instancePath: instancePath + "/role", schemaPath: "#/definitions/EventObjectRole/oneOf", keyword: "oneOf", params: { passingSchemas: passing2 }, message: "must match exactly one schema in oneOf" };
                         if (vErrors === null) {
-                          vErrors = [err57];
+                          vErrors = [err55];
                         } else {
-                          vErrors.push(err57);
+                          vErrors.push(err55);
                         }
                         errors++;
                       } else {
@@ -3133,11 +3104,11 @@ function validate568(data, { instancePath = "", parentData, parentDataProperty, 
                 }
               }
             } else {
-              const err58 = { instancePath, schemaPath: "#/oneOf/5/type", keyword: "type", params: { type: "object" }, message: "must be object" };
+              const err56 = { instancePath, schemaPath: "#/oneOf/5/type", keyword: "type", params: { type: "object" }, message: "must be object" };
               if (vErrors === null) {
-                vErrors = [err58];
+                vErrors = [err56];
               } else {
-                vErrors.push(err58);
+                vErrors.push(err56);
               }
               errors++;
             }
@@ -3151,68 +3122,92 @@ function validate568(data, { instancePath = "", parentData, parentDataProperty, 
               valid0 = true;
               passing0 = 5;
             }
-            const _errs63 = errors;
-            if (errors === _errs63) {
+            const _errs61 = errors;
+            if (errors === _errs61) {
               if (data && typeof data == "object" && !Array.isArray(data)) {
                 let missing6;
                 if (data.ref === void 0 && (missing6 = "ref") || data.role === void 0 && (missing6 = "role")) {
-                  const err59 = { instancePath, schemaPath: "#/oneOf/6/required", keyword: "required", params: { missingProperty: missing6 }, message: "must have required property '" + missing6 + "'" };
+                  const err57 = { instancePath, schemaPath: "#/oneOf/6/required", keyword: "required", params: { missingProperty: missing6 }, message: "must have required property '" + missing6 + "'" };
                   if (vErrors === null) {
-                    vErrors = [err59];
+                    vErrors = [err57];
                   } else {
-                    vErrors.push(err59);
+                    vErrors.push(err57);
                   }
                   errors++;
                 } else {
-                  const _errs65 = errors;
+                  const _errs63 = errors;
                   for (const key6 in data) {
                     if (!(key6 === "ref" || key6 === "role")) {
-                      const err60 = { instancePath, schemaPath: "#/oneOf/6/additionalProperties", keyword: "additionalProperties", params: { additionalProperty: key6 }, message: "must NOT have additional properties" };
+                      const err58 = { instancePath, schemaPath: "#/oneOf/6/additionalProperties", keyword: "additionalProperties", params: { additionalProperty: key6 }, message: "must NOT have additional properties" };
                       if (vErrors === null) {
-                        vErrors = [err60];
+                        vErrors = [err58];
                       } else {
-                        vErrors.push(err60);
+                        vErrors.push(err58);
                       }
                       errors++;
                       break;
                     }
                   }
-                  if (_errs65 === errors) {
+                  if (_errs63 === errors) {
                     if (data.ref !== void 0) {
                       let data9 = data.ref;
-                      const _errs66 = errors;
+                      const _errs64 = errors;
                       if (typeof data9 !== "string") {
-                        const err61 = { instancePath: instancePath + "/ref", schemaPath: "#/oneOf/6/properties/ref/type", keyword: "type", params: { type: "string" }, message: "must be string" };
+                        const err59 = { instancePath: instancePath + "/ref", schemaPath: "#/oneOf/6/properties/ref/type", keyword: "type", params: { type: "string" }, message: "must be string" };
                         if (vErrors === null) {
-                          vErrors = [err61];
+                          vErrors = [err59];
                         } else {
-                          vErrors.push(err61);
+                          vErrors.push(err59);
                         }
                         errors++;
                       }
                       if ("event_player" !== data9) {
-                        const err62 = { instancePath: instancePath + "/ref", schemaPath: "#/oneOf/6/properties/ref/const", keyword: "const", params: { allowedValue: "event_player" }, message: "must be equal to constant" };
+                        const err60 = { instancePath: instancePath + "/ref", schemaPath: "#/oneOf/6/properties/ref/const", keyword: "const", params: { allowedValue: "event_player" }, message: "must be equal to constant" };
                         if (vErrors === null) {
-                          vErrors = [err62];
+                          vErrors = [err60];
                         } else {
-                          vErrors.push(err62);
+                          vErrors.push(err60);
                         }
                         errors++;
                       }
-                      var valid11 = _errs66 === errors;
+                      var valid11 = _errs64 === errors;
                     } else {
                       var valid11 = true;
                     }
                     if (valid11) {
                       if (data.role !== void 0) {
                         let data10 = data.role;
+                        const _errs66 = errors;
                         const _errs68 = errors;
-                        const _errs70 = errors;
                         let valid13 = false;
                         let passing3 = null;
+                        const _errs69 = errors;
+                        if (typeof data10 !== "string") {
+                          const err61 = { instancePath: instancePath + "/role", schemaPath: "#/definitions/EventPlayerRole/oneOf/0/type", keyword: "type", params: { type: "string" }, message: "must be string" };
+                          if (vErrors === null) {
+                            vErrors = [err61];
+                          } else {
+                            vErrors.push(err61);
+                          }
+                          errors++;
+                        }
+                        if (!(data10 === "damaged_player" || data10 === "controller_of_event_object")) {
+                          const err62 = { instancePath: instancePath + "/role", schemaPath: "#/definitions/EventPlayerRole/oneOf/0/enum", keyword: "enum", params: { allowedValues: schema481.oneOf[0].enum }, message: "must be equal to one of the allowed values" };
+                          if (vErrors === null) {
+                            vErrors = [err62];
+                          } else {
+                            vErrors.push(err62);
+                          }
+                          errors++;
+                        }
+                        var _valid3 = _errs69 === errors;
+                        if (_valid3) {
+                          valid13 = true;
+                          passing3 = 0;
+                        }
                         const _errs71 = errors;
                         if (typeof data10 !== "string") {
-                          const err63 = { instancePath: instancePath + "/role", schemaPath: "#/definitions/EventPlayerRole/oneOf/0/type", keyword: "type", params: { type: "string" }, message: "must be string" };
+                          const err63 = { instancePath: instancePath + "/role", schemaPath: "#/definitions/EventPlayerRole/oneOf/1/type", keyword: "type", params: { type: "string" }, message: "must be string" };
                           if (vErrors === null) {
                             vErrors = [err63];
                           } else {
@@ -3220,8 +3215,8 @@ function validate568(data, { instancePath = "", parentData, parentDataProperty, 
                           }
                           errors++;
                         }
-                        if (!(data10 === "damaged_player" || data10 === "controller_of_event_object")) {
-                          const err64 = { instancePath: instancePath + "/role", schemaPath: "#/definitions/EventPlayerRole/oneOf/0/enum", keyword: "enum", params: { allowedValues: schema481.oneOf[0].enum }, message: "must be equal to one of the allowed values" };
+                        if ("caster" !== data10) {
+                          const err64 = { instancePath: instancePath + "/role", schemaPath: "#/definitions/EventPlayerRole/oneOf/1/const", keyword: "const", params: { allowedValue: "caster" }, message: "must be equal to constant" };
                           if (vErrors === null) {
                             vErrors = [err64];
                           } else {
@@ -3230,30 +3225,6 @@ function validate568(data, { instancePath = "", parentData, parentDataProperty, 
                           errors++;
                         }
                         var _valid3 = _errs71 === errors;
-                        if (_valid3) {
-                          valid13 = true;
-                          passing3 = 0;
-                        }
-                        const _errs73 = errors;
-                        if (typeof data10 !== "string") {
-                          const err65 = { instancePath: instancePath + "/role", schemaPath: "#/definitions/EventPlayerRole/oneOf/1/type", keyword: "type", params: { type: "string" }, message: "must be string" };
-                          if (vErrors === null) {
-                            vErrors = [err65];
-                          } else {
-                            vErrors.push(err65);
-                          }
-                          errors++;
-                        }
-                        if ("caster" !== data10) {
-                          const err66 = { instancePath: instancePath + "/role", schemaPath: "#/definitions/EventPlayerRole/oneOf/1/const", keyword: "const", params: { allowedValue: "caster" }, message: "must be equal to constant" };
-                          if (vErrors === null) {
-                            vErrors = [err66];
-                          } else {
-                            vErrors.push(err66);
-                          }
-                          errors++;
-                        }
-                        var _valid3 = _errs73 === errors;
                         if (_valid3 && valid13) {
                           valid13 = false;
                           passing3 = [passing3, 1];
@@ -3262,26 +3233,26 @@ function validate568(data, { instancePath = "", parentData, parentDataProperty, 
                             valid13 = true;
                             passing3 = 1;
                           }
-                          const _errs75 = errors;
+                          const _errs73 = errors;
                           if (typeof data10 !== "string") {
-                            const err67 = { instancePath: instancePath + "/role", schemaPath: "#/definitions/EventPlayerRole/oneOf/2/type", keyword: "type", params: { type: "string" }, message: "must be string" };
+                            const err65 = { instancePath: instancePath + "/role", schemaPath: "#/definitions/EventPlayerRole/oneOf/2/type", keyword: "type", params: { type: "string" }, message: "must be string" };
                             if (vErrors === null) {
-                              vErrors = [err67];
+                              vErrors = [err65];
                             } else {
-                              vErrors.push(err67);
+                              vErrors.push(err65);
                             }
                             errors++;
                           }
                           if ("activating_player" !== data10) {
-                            const err68 = { instancePath: instancePath + "/role", schemaPath: "#/definitions/EventPlayerRole/oneOf/2/const", keyword: "const", params: { allowedValue: "activating_player" }, message: "must be equal to constant" };
+                            const err66 = { instancePath: instancePath + "/role", schemaPath: "#/definitions/EventPlayerRole/oneOf/2/const", keyword: "const", params: { allowedValue: "activating_player" }, message: "must be equal to constant" };
                             if (vErrors === null) {
-                              vErrors = [err68];
+                              vErrors = [err66];
                             } else {
-                              vErrors.push(err68);
+                              vErrors.push(err66);
                             }
                             errors++;
                           }
-                          var _valid3 = _errs75 === errors;
+                          var _valid3 = _errs73 === errors;
                           if (_valid3 && valid13) {
                             valid13 = false;
                             passing3 = [passing3, 2];
@@ -3290,26 +3261,26 @@ function validate568(data, { instancePath = "", parentData, parentDataProperty, 
                               valid13 = true;
                               passing3 = 2;
                             }
-                            const _errs77 = errors;
+                            const _errs75 = errors;
                             if (typeof data10 !== "string") {
-                              const err69 = { instancePath: instancePath + "/role", schemaPath: "#/definitions/EventPlayerRole/oneOf/3/type", keyword: "type", params: { type: "string" }, message: "must be string" };
+                              const err67 = { instancePath: instancePath + "/role", schemaPath: "#/definitions/EventPlayerRole/oneOf/3/type", keyword: "type", params: { type: "string" }, message: "must be string" };
                               if (vErrors === null) {
-                                vErrors = [err69];
+                                vErrors = [err67];
                               } else {
-                                vErrors.push(err69);
+                                vErrors.push(err67);
                               }
                               errors++;
                             }
                             if ("drawing_player" !== data10) {
-                              const err70 = { instancePath: instancePath + "/role", schemaPath: "#/definitions/EventPlayerRole/oneOf/3/const", keyword: "const", params: { allowedValue: "drawing_player" }, message: "must be equal to constant" };
+                              const err68 = { instancePath: instancePath + "/role", schemaPath: "#/definitions/EventPlayerRole/oneOf/3/const", keyword: "const", params: { allowedValue: "drawing_player" }, message: "must be equal to constant" };
                               if (vErrors === null) {
-                                vErrors = [err70];
+                                vErrors = [err68];
                               } else {
-                                vErrors.push(err70);
+                                vErrors.push(err68);
                               }
                               errors++;
                             }
-                            var _valid3 = _errs77 === errors;
+                            var _valid3 = _errs75 === errors;
                             if (_valid3 && valid13) {
                               valid13 = false;
                               passing3 = [passing3, 3];
@@ -3318,26 +3289,26 @@ function validate568(data, { instancePath = "", parentData, parentDataProperty, 
                                 valid13 = true;
                                 passing3 = 3;
                               }
-                              const _errs79 = errors;
+                              const _errs77 = errors;
                               if (typeof data10 !== "string") {
-                                const err71 = { instancePath: instancePath + "/role", schemaPath: "#/definitions/EventPlayerRole/oneOf/4/type", keyword: "type", params: { type: "string" }, message: "must be string" };
+                                const err69 = { instancePath: instancePath + "/role", schemaPath: "#/definitions/EventPlayerRole/oneOf/4/type", keyword: "type", params: { type: "string" }, message: "must be string" };
                                 if (vErrors === null) {
-                                  vErrors = [err71];
+                                  vErrors = [err69];
                                 } else {
-                                  vErrors.push(err71);
+                                  vErrors.push(err69);
                                 }
                                 errors++;
                               }
                               if ("defending_player" !== data10) {
-                                const err72 = { instancePath: instancePath + "/role", schemaPath: "#/definitions/EventPlayerRole/oneOf/4/const", keyword: "const", params: { allowedValue: "defending_player" }, message: "must be equal to constant" };
+                                const err70 = { instancePath: instancePath + "/role", schemaPath: "#/definitions/EventPlayerRole/oneOf/4/const", keyword: "const", params: { allowedValue: "defending_player" }, message: "must be equal to constant" };
                                 if (vErrors === null) {
-                                  vErrors = [err72];
+                                  vErrors = [err70];
                                 } else {
-                                  vErrors.push(err72);
+                                  vErrors.push(err70);
                                 }
                                 errors++;
                               }
-                              var _valid3 = _errs79 === errors;
+                              var _valid3 = _errs77 === errors;
                               if (_valid3 && valid13) {
                                 valid13 = false;
                                 passing3 = [passing3, 4];
@@ -3346,26 +3317,26 @@ function validate568(data, { instancePath = "", parentData, parentDataProperty, 
                                   valid13 = true;
                                   passing3 = 4;
                                 }
-                                const _errs81 = errors;
+                                const _errs79 = errors;
                                 if (typeof data10 !== "string") {
-                                  const err73 = { instancePath: instancePath + "/role", schemaPath: "#/definitions/EventPlayerRole/oneOf/5/type", keyword: "type", params: { type: "string" }, message: "must be string" };
+                                  const err71 = { instancePath: instancePath + "/role", schemaPath: "#/definitions/EventPlayerRole/oneOf/5/type", keyword: "type", params: { type: "string" }, message: "must be string" };
                                   if (vErrors === null) {
-                                    vErrors = [err73];
+                                    vErrors = [err71];
                                   } else {
-                                    vErrors.push(err73);
+                                    vErrors.push(err71);
                                   }
                                   errors++;
                                 }
                                 if ("attacking_player" !== data10) {
-                                  const err74 = { instancePath: instancePath + "/role", schemaPath: "#/definitions/EventPlayerRole/oneOf/5/const", keyword: "const", params: { allowedValue: "attacking_player" }, message: "must be equal to constant" };
+                                  const err72 = { instancePath: instancePath + "/role", schemaPath: "#/definitions/EventPlayerRole/oneOf/5/const", keyword: "const", params: { allowedValue: "attacking_player" }, message: "must be equal to constant" };
                                   if (vErrors === null) {
-                                    vErrors = [err74];
+                                    vErrors = [err72];
                                   } else {
-                                    vErrors.push(err74);
+                                    vErrors.push(err72);
                                   }
                                   errors++;
                                 }
-                                var _valid3 = _errs81 === errors;
+                                var _valid3 = _errs79 === errors;
                                 if (_valid3 && valid13) {
                                   valid13 = false;
                                   passing3 = [passing3, 5];
@@ -3374,26 +3345,26 @@ function validate568(data, { instancePath = "", parentData, parentDataProperty, 
                                     valid13 = true;
                                     passing3 = 5;
                                   }
-                                  const _errs83 = errors;
+                                  const _errs81 = errors;
                                   if (typeof data10 !== "string") {
-                                    const err75 = { instancePath: instancePath + "/role", schemaPath: "#/definitions/EventPlayerRole/oneOf/6/type", keyword: "type", params: { type: "string" }, message: "must be string" };
+                                    const err73 = { instancePath: instancePath + "/role", schemaPath: "#/definitions/EventPlayerRole/oneOf/6/type", keyword: "type", params: { type: "string" }, message: "must be string" };
                                     if (vErrors === null) {
-                                      vErrors = [err75];
+                                      vErrors = [err73];
                                     } else {
-                                      vErrors.push(err75);
+                                      vErrors.push(err73);
                                     }
                                     errors++;
                                   }
                                   if ("attacking_opponent" !== data10) {
-                                    const err76 = { instancePath: instancePath + "/role", schemaPath: "#/definitions/EventPlayerRole/oneOf/6/const", keyword: "const", params: { allowedValue: "attacking_opponent" }, message: "must be equal to constant" };
+                                    const err74 = { instancePath: instancePath + "/role", schemaPath: "#/definitions/EventPlayerRole/oneOf/6/const", keyword: "const", params: { allowedValue: "attacking_opponent" }, message: "must be equal to constant" };
                                     if (vErrors === null) {
-                                      vErrors = [err76];
+                                      vErrors = [err74];
                                     } else {
-                                      vErrors.push(err76);
+                                      vErrors.push(err74);
                                     }
                                     errors++;
                                   }
-                                  var _valid3 = _errs83 === errors;
+                                  var _valid3 = _errs81 === errors;
                                   if (_valid3 && valid13) {
                                     valid13 = false;
                                     passing3 = [passing3, 6];
@@ -3402,26 +3373,26 @@ function validate568(data, { instancePath = "", parentData, parentDataProperty, 
                                       valid13 = true;
                                       passing3 = 6;
                                     }
-                                    const _errs85 = errors;
+                                    const _errs83 = errors;
                                     if (typeof data10 !== "string") {
-                                      const err77 = { instancePath: instancePath + "/role", schemaPath: "#/definitions/EventPlayerRole/oneOf/7/type", keyword: "type", params: { type: "string" }, message: "must be string" };
+                                      const err75 = { instancePath: instancePath + "/role", schemaPath: "#/definitions/EventPlayerRole/oneOf/7/type", keyword: "type", params: { type: "string" }, message: "must be string" };
                                       if (vErrors === null) {
-                                        vErrors = [err77];
+                                        vErrors = [err75];
                                       } else {
-                                        vErrors.push(err77);
+                                        vErrors.push(err75);
                                       }
                                       errors++;
                                     }
                                     if ("active_player" !== data10) {
-                                      const err78 = { instancePath: instancePath + "/role", schemaPath: "#/definitions/EventPlayerRole/oneOf/7/const", keyword: "const", params: { allowedValue: "active_player" }, message: "must be equal to constant" };
+                                      const err76 = { instancePath: instancePath + "/role", schemaPath: "#/definitions/EventPlayerRole/oneOf/7/const", keyword: "const", params: { allowedValue: "active_player" }, message: "must be equal to constant" };
                                       if (vErrors === null) {
-                                        vErrors = [err78];
+                                        vErrors = [err76];
                                       } else {
-                                        vErrors.push(err78);
+                                        vErrors.push(err76);
                                       }
                                       errors++;
                                     }
-                                    var _valid3 = _errs85 === errors;
+                                    var _valid3 = _errs83 === errors;
                                     if (_valid3 && valid13) {
                                       valid13 = false;
                                       passing3 = [passing3, 7];
@@ -3438,24 +3409,24 @@ function validate568(data, { instancePath = "", parentData, parentDataProperty, 
                           }
                         }
                         if (!valid13) {
-                          const err79 = { instancePath: instancePath + "/role", schemaPath: "#/definitions/EventPlayerRole/oneOf", keyword: "oneOf", params: { passingSchemas: passing3 }, message: "must match exactly one schema in oneOf" };
+                          const err77 = { instancePath: instancePath + "/role", schemaPath: "#/definitions/EventPlayerRole/oneOf", keyword: "oneOf", params: { passingSchemas: passing3 }, message: "must match exactly one schema in oneOf" };
                           if (vErrors === null) {
-                            vErrors = [err79];
+                            vErrors = [err77];
                           } else {
-                            vErrors.push(err79);
+                            vErrors.push(err77);
                           }
                           errors++;
                         } else {
-                          errors = _errs70;
+                          errors = _errs68;
                           if (vErrors !== null) {
-                            if (_errs70) {
-                              vErrors.length = _errs70;
+                            if (_errs68) {
+                              vErrors.length = _errs68;
                             } else {
                               vErrors = null;
                             }
                           }
                         }
-                        var valid11 = _errs68 === errors;
+                        var valid11 = _errs66 === errors;
                       } else {
                         var valid11 = true;
                       }
@@ -3463,16 +3434,16 @@ function validate568(data, { instancePath = "", parentData, parentDataProperty, 
                   }
                 }
               } else {
-                const err80 = { instancePath, schemaPath: "#/oneOf/6/type", keyword: "type", params: { type: "object" }, message: "must be object" };
+                const err78 = { instancePath, schemaPath: "#/oneOf/6/type", keyword: "type", params: { type: "object" }, message: "must be object" };
                 if (vErrors === null) {
-                  vErrors = [err80];
+                  vErrors = [err78];
                 } else {
-                  vErrors.push(err80);
+                  vErrors.push(err78);
                 }
                 errors++;
               }
             }
-            var _valid0 = _errs63 === errors;
+            var _valid0 = _errs61 === errors;
             if (_valid0 && valid0) {
               valid0 = false;
               passing0 = [passing0, 6];
@@ -3481,68 +3452,92 @@ function validate568(data, { instancePath = "", parentData, parentDataProperty, 
                 valid0 = true;
                 passing0 = 6;
               }
-              const _errs87 = errors;
-              if (errors === _errs87) {
+              const _errs85 = errors;
+              if (errors === _errs85) {
                 if (data && typeof data == "object" && !Array.isArray(data)) {
                   let missing7;
                   if (data.ref === void 0 && (missing7 = "ref") || data.step === void 0 && (missing7 = "step") || data.role === void 0 && (missing7 = "role")) {
-                    const err81 = { instancePath, schemaPath: "#/oneOf/7/required", keyword: "required", params: { missingProperty: missing7 }, message: "must have required property '" + missing7 + "'" };
+                    const err79 = { instancePath, schemaPath: "#/oneOf/7/required", keyword: "required", params: { missingProperty: missing7 }, message: "must have required property '" + missing7 + "'" };
                     if (vErrors === null) {
-                      vErrors = [err81];
+                      vErrors = [err79];
                     } else {
-                      vErrors.push(err81);
+                      vErrors.push(err79);
                     }
                     errors++;
                   } else {
-                    const _errs89 = errors;
+                    const _errs87 = errors;
                     for (const key7 in data) {
                       if (!(key7 === "ref" || key7 === "role" || key7 === "step")) {
-                        const err82 = { instancePath, schemaPath: "#/oneOf/7/additionalProperties", keyword: "additionalProperties", params: { additionalProperty: key7 }, message: "must NOT have additional properties" };
+                        const err80 = { instancePath, schemaPath: "#/oneOf/7/additionalProperties", keyword: "additionalProperties", params: { additionalProperty: key7 }, message: "must NOT have additional properties" };
                         if (vErrors === null) {
-                          vErrors = [err82];
+                          vErrors = [err80];
                         } else {
-                          vErrors.push(err82);
+                          vErrors.push(err80);
                         }
                         errors++;
                         break;
                       }
                     }
-                    if (_errs89 === errors) {
+                    if (_errs87 === errors) {
                       if (data.ref !== void 0) {
                         let data11 = data.ref;
-                        const _errs90 = errors;
+                        const _errs88 = errors;
                         if (typeof data11 !== "string") {
-                          const err83 = { instancePath: instancePath + "/ref", schemaPath: "#/oneOf/7/properties/ref/type", keyword: "type", params: { type: "string" }, message: "must be string" };
+                          const err81 = { instancePath: instancePath + "/ref", schemaPath: "#/oneOf/7/properties/ref/type", keyword: "type", params: { type: "string" }, message: "must be string" };
                           if (vErrors === null) {
-                            vErrors = [err83];
+                            vErrors = [err81];
                           } else {
-                            vErrors.push(err83);
+                            vErrors.push(err81);
                           }
                           errors++;
                         }
                         if ("step_result" !== data11) {
-                          const err84 = { instancePath: instancePath + "/ref", schemaPath: "#/oneOf/7/properties/ref/const", keyword: "const", params: { allowedValue: "step_result" }, message: "must be equal to constant" };
+                          const err82 = { instancePath: instancePath + "/ref", schemaPath: "#/oneOf/7/properties/ref/const", keyword: "const", params: { allowedValue: "step_result" }, message: "must be equal to constant" };
                           if (vErrors === null) {
-                            vErrors = [err84];
+                            vErrors = [err82];
                           } else {
-                            vErrors.push(err84);
+                            vErrors.push(err82);
                           }
                           errors++;
                         }
-                        var valid14 = _errs90 === errors;
+                        var valid14 = _errs88 === errors;
                       } else {
                         var valid14 = true;
                       }
                       if (valid14) {
                         if (data.role !== void 0) {
                           let data12 = data.role;
+                          const _errs90 = errors;
                           const _errs92 = errors;
-                          const _errs94 = errors;
                           let valid16 = false;
                           let passing4 = null;
+                          const _errs93 = errors;
+                          if (typeof data12 !== "string") {
+                            const err83 = { instancePath: instancePath + "/role", schemaPath: "#/definitions/StepRole/oneOf/0/type", keyword: "type", params: { type: "string" }, message: "must be string" };
+                            if (vErrors === null) {
+                              vErrors = [err83];
+                            } else {
+                              vErrors.push(err83);
+                            }
+                            errors++;
+                          }
+                          if ("objects" !== data12) {
+                            const err84 = { instancePath: instancePath + "/role", schemaPath: "#/definitions/StepRole/oneOf/0/const", keyword: "const", params: { allowedValue: "objects" }, message: "must be equal to constant" };
+                            if (vErrors === null) {
+                              vErrors = [err84];
+                            } else {
+                              vErrors.push(err84);
+                            }
+                            errors++;
+                          }
+                          var _valid4 = _errs93 === errors;
+                          if (_valid4) {
+                            valid16 = true;
+                            passing4 = 0;
+                          }
                           const _errs95 = errors;
                           if (typeof data12 !== "string") {
-                            const err85 = { instancePath: instancePath + "/role", schemaPath: "#/definitions/StepRole/oneOf/0/type", keyword: "type", params: { type: "string" }, message: "must be string" };
+                            const err85 = { instancePath: instancePath + "/role", schemaPath: "#/definitions/StepRole/oneOf/1/type", keyword: "type", params: { type: "string" }, message: "must be string" };
                             if (vErrors === null) {
                               vErrors = [err85];
                             } else {
@@ -3550,8 +3545,8 @@ function validate568(data, { instancePath = "", parentData, parentDataProperty, 
                             }
                             errors++;
                           }
-                          if ("objects" !== data12) {
-                            const err86 = { instancePath: instancePath + "/role", schemaPath: "#/definitions/StepRole/oneOf/0/const", keyword: "const", params: { allowedValue: "objects" }, message: "must be equal to constant" };
+                          if ("player" !== data12) {
+                            const err86 = { instancePath: instancePath + "/role", schemaPath: "#/definitions/StepRole/oneOf/1/const", keyword: "const", params: { allowedValue: "player" }, message: "must be equal to constant" };
                             if (vErrors === null) {
                               vErrors = [err86];
                             } else {
@@ -3560,30 +3555,6 @@ function validate568(data, { instancePath = "", parentData, parentDataProperty, 
                             errors++;
                           }
                           var _valid4 = _errs95 === errors;
-                          if (_valid4) {
-                            valid16 = true;
-                            passing4 = 0;
-                          }
-                          const _errs97 = errors;
-                          if (typeof data12 !== "string") {
-                            const err87 = { instancePath: instancePath + "/role", schemaPath: "#/definitions/StepRole/oneOf/1/type", keyword: "type", params: { type: "string" }, message: "must be string" };
-                            if (vErrors === null) {
-                              vErrors = [err87];
-                            } else {
-                              vErrors.push(err87);
-                            }
-                            errors++;
-                          }
-                          if ("player" !== data12) {
-                            const err88 = { instancePath: instancePath + "/role", schemaPath: "#/definitions/StepRole/oneOf/1/const", keyword: "const", params: { allowedValue: "player" }, message: "must be equal to constant" };
-                            if (vErrors === null) {
-                              vErrors = [err88];
-                            } else {
-                              vErrors.push(err88);
-                            }
-                            errors++;
-                          }
-                          var _valid4 = _errs97 === errors;
                           if (_valid4 && valid16) {
                             valid16 = false;
                             passing4 = [passing4, 1];
@@ -3592,26 +3563,26 @@ function validate568(data, { instancePath = "", parentData, parentDataProperty, 
                               valid16 = true;
                               passing4 = 1;
                             }
-                            const _errs99 = errors;
+                            const _errs97 = errors;
                             if (typeof data12 !== "string") {
-                              const err89 = { instancePath: instancePath + "/role", schemaPath: "#/definitions/StepRole/oneOf/2/type", keyword: "type", params: { type: "string" }, message: "must be string" };
+                              const err87 = { instancePath: instancePath + "/role", schemaPath: "#/definitions/StepRole/oneOf/2/type", keyword: "type", params: { type: "string" }, message: "must be string" };
                               if (vErrors === null) {
-                                vErrors = [err89];
+                                vErrors = [err87];
                               } else {
-                                vErrors.push(err89);
+                                vErrors.push(err87);
                               }
                               errors++;
                             }
                             if ("amount" !== data12) {
-                              const err90 = { instancePath: instancePath + "/role", schemaPath: "#/definitions/StepRole/oneOf/2/const", keyword: "const", params: { allowedValue: "amount" }, message: "must be equal to constant" };
+                              const err88 = { instancePath: instancePath + "/role", schemaPath: "#/definitions/StepRole/oneOf/2/const", keyword: "const", params: { allowedValue: "amount" }, message: "must be equal to constant" };
                               if (vErrors === null) {
-                                vErrors = [err90];
+                                vErrors = [err88];
                               } else {
-                                vErrors.push(err90);
+                                vErrors.push(err88);
                               }
                               errors++;
                             }
-                            var _valid4 = _errs99 === errors;
+                            var _valid4 = _errs97 === errors;
                             if (_valid4 && valid16) {
                               valid16 = false;
                               passing4 = [passing4, 2];
@@ -3623,64 +3594,64 @@ function validate568(data, { instancePath = "", parentData, parentDataProperty, 
                             }
                           }
                           if (!valid16) {
-                            const err91 = { instancePath: instancePath + "/role", schemaPath: "#/definitions/StepRole/oneOf", keyword: "oneOf", params: { passingSchemas: passing4 }, message: "must match exactly one schema in oneOf" };
+                            const err89 = { instancePath: instancePath + "/role", schemaPath: "#/definitions/StepRole/oneOf", keyword: "oneOf", params: { passingSchemas: passing4 }, message: "must match exactly one schema in oneOf" };
                             if (vErrors === null) {
-                              vErrors = [err91];
+                              vErrors = [err89];
                             } else {
-                              vErrors.push(err91);
+                              vErrors.push(err89);
                             }
                             errors++;
                           } else {
-                            errors = _errs94;
+                            errors = _errs92;
                             if (vErrors !== null) {
-                              if (_errs94) {
-                                vErrors.length = _errs94;
+                              if (_errs92) {
+                                vErrors.length = _errs92;
                               } else {
                                 vErrors = null;
                               }
                             }
                           }
-                          var valid14 = _errs92 === errors;
+                          var valid14 = _errs90 === errors;
                         } else {
                           var valid14 = true;
                         }
                         if (valid14) {
                           if (data.step !== void 0) {
                             let data13 = data.step;
-                            const _errs101 = errors;
+                            const _errs99 = errors;
                             if (!(typeof data13 == "number" && (!(data13 % 1) && !isNaN(data13)) && isFinite(data13))) {
-                              const err92 = { instancePath: instancePath + "/step", schemaPath: "#/oneOf/7/properties/step/type", keyword: "type", params: { type: "integer" }, message: "must be integer" };
+                              const err90 = { instancePath: instancePath + "/step", schemaPath: "#/oneOf/7/properties/step/type", keyword: "type", params: { type: "integer" }, message: "must be integer" };
                               if (vErrors === null) {
-                                vErrors = [err92];
+                                vErrors = [err90];
                               } else {
-                                vErrors.push(err92);
+                                vErrors.push(err90);
                               }
                               errors++;
                             }
-                            if (errors === _errs101) {
+                            if (errors === _errs99) {
                               if (typeof data13 == "number" && isFinite(data13)) {
                                 if (data13 < 0 || isNaN(data13)) {
-                                  const err93 = { instancePath: instancePath + "/step", schemaPath: "#/oneOf/7/properties/step/minimum", keyword: "minimum", params: { comparison: ">=", limit: 0 }, message: "must be >= 0" };
+                                  const err91 = { instancePath: instancePath + "/step", schemaPath: "#/oneOf/7/properties/step/minimum", keyword: "minimum", params: { comparison: ">=", limit: 0 }, message: "must be >= 0" };
                                   if (vErrors === null) {
-                                    vErrors = [err93];
+                                    vErrors = [err91];
                                   } else {
-                                    vErrors.push(err93);
+                                    vErrors.push(err91);
                                   }
                                   errors++;
                                 } else {
                                   if (!formats0.validate(data13)) {
-                                    const err94 = { instancePath: instancePath + "/step", schemaPath: "#/oneOf/7/properties/step/format", keyword: "format", params: { format: "uint32" }, message: 'must match format "uint32"' };
+                                    const err92 = { instancePath: instancePath + "/step", schemaPath: "#/oneOf/7/properties/step/format", keyword: "format", params: { format: "uint32" }, message: 'must match format "uint32"' };
                                     if (vErrors === null) {
-                                      vErrors = [err94];
+                                      vErrors = [err92];
                                     } else {
-                                      vErrors.push(err94);
+                                      vErrors.push(err92);
                                     }
                                     errors++;
                                   }
                                 }
                               }
                             }
-                            var valid14 = _errs101 === errors;
+                            var valid14 = _errs99 === errors;
                           } else {
                             var valid14 = true;
                           }
@@ -3689,16 +3660,16 @@ function validate568(data, { instancePath = "", parentData, parentDataProperty, 
                     }
                   }
                 } else {
-                  const err95 = { instancePath, schemaPath: "#/oneOf/7/type", keyword: "type", params: { type: "object" }, message: "must be object" };
+                  const err93 = { instancePath, schemaPath: "#/oneOf/7/type", keyword: "type", params: { type: "object" }, message: "must be object" };
                   if (vErrors === null) {
-                    vErrors = [err95];
+                    vErrors = [err93];
                   } else {
-                    vErrors.push(err95);
+                    vErrors.push(err93);
                   }
                   errors++;
                 }
               }
-              var _valid0 = _errs87 === errors;
+              var _valid0 = _errs85 === errors;
               if (_valid0 && valid0) {
                 valid0 = false;
                 passing0 = [passing0, 7];
@@ -3707,68 +3678,92 @@ function validate568(data, { instancePath = "", parentData, parentDataProperty, 
                   valid0 = true;
                   passing0 = 7;
                 }
-                const _errs103 = errors;
-                if (errors === _errs103) {
+                const _errs101 = errors;
+                if (errors === _errs101) {
                   if (data && typeof data == "object" && !Array.isArray(data)) {
                     let missing8;
                     if (data.ref === void 0 && (missing8 = "ref") || data.role === void 0 && (missing8 = "role")) {
-                      const err96 = { instancePath, schemaPath: "#/oneOf/8/required", keyword: "required", params: { missingProperty: missing8 }, message: "must have required property '" + missing8 + "'" };
+                      const err94 = { instancePath, schemaPath: "#/oneOf/8/required", keyword: "required", params: { missingProperty: missing8 }, message: "must have required property '" + missing8 + "'" };
                       if (vErrors === null) {
-                        vErrors = [err96];
+                        vErrors = [err94];
                       } else {
-                        vErrors.push(err96);
+                        vErrors.push(err94);
                       }
                       errors++;
                     } else {
-                      const _errs105 = errors;
+                      const _errs103 = errors;
                       for (const key8 in data) {
                         if (!(key8 === "ref" || key8 === "role")) {
-                          const err97 = { instancePath, schemaPath: "#/oneOf/8/additionalProperties", keyword: "additionalProperties", params: { additionalProperty: key8 }, message: "must NOT have additional properties" };
+                          const err95 = { instancePath, schemaPath: "#/oneOf/8/additionalProperties", keyword: "additionalProperties", params: { additionalProperty: key8 }, message: "must NOT have additional properties" };
                           if (vErrors === null) {
-                            vErrors = [err97];
+                            vErrors = [err95];
                           } else {
-                            vErrors.push(err97);
+                            vErrors.push(err95);
                           }
                           errors++;
                           break;
                         }
                       }
-                      if (_errs105 === errors) {
+                      if (_errs103 === errors) {
                         if (data.ref !== void 0) {
                           let data14 = data.ref;
-                          const _errs106 = errors;
+                          const _errs104 = errors;
                           if (typeof data14 !== "string") {
-                            const err98 = { instancePath: instancePath + "/ref", schemaPath: "#/oneOf/8/properties/ref/type", keyword: "type", params: { type: "string" }, message: "must be string" };
+                            const err96 = { instancePath: instancePath + "/ref", schemaPath: "#/oneOf/8/properties/ref/type", keyword: "type", params: { type: "string" }, message: "must be string" };
                             if (vErrors === null) {
-                              vErrors = [err98];
+                              vErrors = [err96];
                             } else {
-                              vErrors.push(err98);
+                              vErrors.push(err96);
                             }
                             errors++;
                           }
                           if ("cost_result" !== data14) {
-                            const err99 = { instancePath: instancePath + "/ref", schemaPath: "#/oneOf/8/properties/ref/const", keyword: "const", params: { allowedValue: "cost_result" }, message: "must be equal to constant" };
+                            const err97 = { instancePath: instancePath + "/ref", schemaPath: "#/oneOf/8/properties/ref/const", keyword: "const", params: { allowedValue: "cost_result" }, message: "must be equal to constant" };
                             if (vErrors === null) {
-                              vErrors = [err99];
+                              vErrors = [err97];
                             } else {
-                              vErrors.push(err99);
+                              vErrors.push(err97);
                             }
                             errors++;
                           }
-                          var valid17 = _errs106 === errors;
+                          var valid17 = _errs104 === errors;
                         } else {
                           var valid17 = true;
                         }
                         if (valid17) {
                           if (data.role !== void 0) {
                             let data15 = data.role;
+                            const _errs106 = errors;
                             const _errs108 = errors;
-                            const _errs110 = errors;
                             let valid19 = false;
                             let passing5 = null;
+                            const _errs109 = errors;
+                            if (typeof data15 !== "string") {
+                              const err98 = { instancePath: instancePath + "/role", schemaPath: "#/definitions/StepRole/oneOf/0/type", keyword: "type", params: { type: "string" }, message: "must be string" };
+                              if (vErrors === null) {
+                                vErrors = [err98];
+                              } else {
+                                vErrors.push(err98);
+                              }
+                              errors++;
+                            }
+                            if ("objects" !== data15) {
+                              const err99 = { instancePath: instancePath + "/role", schemaPath: "#/definitions/StepRole/oneOf/0/const", keyword: "const", params: { allowedValue: "objects" }, message: "must be equal to constant" };
+                              if (vErrors === null) {
+                                vErrors = [err99];
+                              } else {
+                                vErrors.push(err99);
+                              }
+                              errors++;
+                            }
+                            var _valid5 = _errs109 === errors;
+                            if (_valid5) {
+                              valid19 = true;
+                              passing5 = 0;
+                            }
                             const _errs111 = errors;
                             if (typeof data15 !== "string") {
-                              const err100 = { instancePath: instancePath + "/role", schemaPath: "#/definitions/StepRole/oneOf/0/type", keyword: "type", params: { type: "string" }, message: "must be string" };
+                              const err100 = { instancePath: instancePath + "/role", schemaPath: "#/definitions/StepRole/oneOf/1/type", keyword: "type", params: { type: "string" }, message: "must be string" };
                               if (vErrors === null) {
                                 vErrors = [err100];
                               } else {
@@ -3776,8 +3771,8 @@ function validate568(data, { instancePath = "", parentData, parentDataProperty, 
                               }
                               errors++;
                             }
-                            if ("objects" !== data15) {
-                              const err101 = { instancePath: instancePath + "/role", schemaPath: "#/definitions/StepRole/oneOf/0/const", keyword: "const", params: { allowedValue: "objects" }, message: "must be equal to constant" };
+                            if ("player" !== data15) {
+                              const err101 = { instancePath: instancePath + "/role", schemaPath: "#/definitions/StepRole/oneOf/1/const", keyword: "const", params: { allowedValue: "player" }, message: "must be equal to constant" };
                               if (vErrors === null) {
                                 vErrors = [err101];
                               } else {
@@ -3786,30 +3781,6 @@ function validate568(data, { instancePath = "", parentData, parentDataProperty, 
                               errors++;
                             }
                             var _valid5 = _errs111 === errors;
-                            if (_valid5) {
-                              valid19 = true;
-                              passing5 = 0;
-                            }
-                            const _errs113 = errors;
-                            if (typeof data15 !== "string") {
-                              const err102 = { instancePath: instancePath + "/role", schemaPath: "#/definitions/StepRole/oneOf/1/type", keyword: "type", params: { type: "string" }, message: "must be string" };
-                              if (vErrors === null) {
-                                vErrors = [err102];
-                              } else {
-                                vErrors.push(err102);
-                              }
-                              errors++;
-                            }
-                            if ("player" !== data15) {
-                              const err103 = { instancePath: instancePath + "/role", schemaPath: "#/definitions/StepRole/oneOf/1/const", keyword: "const", params: { allowedValue: "player" }, message: "must be equal to constant" };
-                              if (vErrors === null) {
-                                vErrors = [err103];
-                              } else {
-                                vErrors.push(err103);
-                              }
-                              errors++;
-                            }
-                            var _valid5 = _errs113 === errors;
                             if (_valid5 && valid19) {
                               valid19 = false;
                               passing5 = [passing5, 1];
@@ -3818,26 +3789,26 @@ function validate568(data, { instancePath = "", parentData, parentDataProperty, 
                                 valid19 = true;
                                 passing5 = 1;
                               }
-                              const _errs115 = errors;
+                              const _errs113 = errors;
                               if (typeof data15 !== "string") {
-                                const err104 = { instancePath: instancePath + "/role", schemaPath: "#/definitions/StepRole/oneOf/2/type", keyword: "type", params: { type: "string" }, message: "must be string" };
+                                const err102 = { instancePath: instancePath + "/role", schemaPath: "#/definitions/StepRole/oneOf/2/type", keyword: "type", params: { type: "string" }, message: "must be string" };
                                 if (vErrors === null) {
-                                  vErrors = [err104];
+                                  vErrors = [err102];
                                 } else {
-                                  vErrors.push(err104);
+                                  vErrors.push(err102);
                                 }
                                 errors++;
                               }
                               if ("amount" !== data15) {
-                                const err105 = { instancePath: instancePath + "/role", schemaPath: "#/definitions/StepRole/oneOf/2/const", keyword: "const", params: { allowedValue: "amount" }, message: "must be equal to constant" };
+                                const err103 = { instancePath: instancePath + "/role", schemaPath: "#/definitions/StepRole/oneOf/2/const", keyword: "const", params: { allowedValue: "amount" }, message: "must be equal to constant" };
                                 if (vErrors === null) {
-                                  vErrors = [err105];
+                                  vErrors = [err103];
                                 } else {
-                                  vErrors.push(err105);
+                                  vErrors.push(err103);
                                 }
                                 errors++;
                               }
-                              var _valid5 = _errs115 === errors;
+                              var _valid5 = _errs113 === errors;
                               if (_valid5 && valid19) {
                                 valid19 = false;
                                 passing5 = [passing5, 2];
@@ -3849,24 +3820,24 @@ function validate568(data, { instancePath = "", parentData, parentDataProperty, 
                               }
                             }
                             if (!valid19) {
-                              const err106 = { instancePath: instancePath + "/role", schemaPath: "#/definitions/StepRole/oneOf", keyword: "oneOf", params: { passingSchemas: passing5 }, message: "must match exactly one schema in oneOf" };
+                              const err104 = { instancePath: instancePath + "/role", schemaPath: "#/definitions/StepRole/oneOf", keyword: "oneOf", params: { passingSchemas: passing5 }, message: "must match exactly one schema in oneOf" };
                               if (vErrors === null) {
-                                vErrors = [err106];
+                                vErrors = [err104];
                               } else {
-                                vErrors.push(err106);
+                                vErrors.push(err104);
                               }
                               errors++;
                             } else {
-                              errors = _errs110;
+                              errors = _errs108;
                               if (vErrors !== null) {
-                                if (_errs110) {
-                                  vErrors.length = _errs110;
+                                if (_errs108) {
+                                  vErrors.length = _errs108;
                                 } else {
                                   vErrors = null;
                                 }
                               }
                             }
-                            var valid17 = _errs108 === errors;
+                            var valid17 = _errs106 === errors;
                           } else {
                             var valid17 = true;
                           }
@@ -3874,16 +3845,16 @@ function validate568(data, { instancePath = "", parentData, parentDataProperty, 
                       }
                     }
                   } else {
-                    const err107 = { instancePath, schemaPath: "#/oneOf/8/type", keyword: "type", params: { type: "object" }, message: "must be object" };
+                    const err105 = { instancePath, schemaPath: "#/oneOf/8/type", keyword: "type", params: { type: "object" }, message: "must be object" };
                     if (vErrors === null) {
-                      vErrors = [err107];
+                      vErrors = [err105];
                     } else {
-                      vErrors.push(err107);
+                      vErrors.push(err105);
                     }
                     errors++;
                   }
                 }
-                var _valid0 = _errs103 === errors;
+                var _valid0 = _errs101 === errors;
                 if (_valid0 && valid0) {
                   valid0 = false;
                   passing0 = [passing0, 8];
@@ -3892,95 +3863,95 @@ function validate568(data, { instancePath = "", parentData, parentDataProperty, 
                     valid0 = true;
                     passing0 = 8;
                   }
-                  const _errs117 = errors;
-                  if (errors === _errs117) {
+                  const _errs115 = errors;
+                  if (errors === _errs115) {
                     if (data && typeof data == "object" && !Array.isArray(data)) {
                       let missing9;
                       if (data.ref === void 0 && (missing9 = "ref") || data.id === void 0 && (missing9 = "id")) {
-                        const err108 = { instancePath, schemaPath: "#/oneOf/9/required", keyword: "required", params: { missingProperty: missing9 }, message: "must have required property '" + missing9 + "'" };
+                        const err106 = { instancePath, schemaPath: "#/oneOf/9/required", keyword: "required", params: { missingProperty: missing9 }, message: "must have required property '" + missing9 + "'" };
                         if (vErrors === null) {
-                          vErrors = [err108];
+                          vErrors = [err106];
                         } else {
-                          vErrors.push(err108);
+                          vErrors.push(err106);
                         }
                         errors++;
                       } else {
-                        const _errs119 = errors;
+                        const _errs117 = errors;
                         for (const key9 in data) {
                           if (!(key9 === "id" || key9 === "ref")) {
-                            const err109 = { instancePath, schemaPath: "#/oneOf/9/additionalProperties", keyword: "additionalProperties", params: { additionalProperty: key9 }, message: "must NOT have additional properties" };
+                            const err107 = { instancePath, schemaPath: "#/oneOf/9/additionalProperties", keyword: "additionalProperties", params: { additionalProperty: key9 }, message: "must NOT have additional properties" };
                             if (vErrors === null) {
-                              vErrors = [err109];
+                              vErrors = [err107];
                             } else {
-                              vErrors.push(err109);
+                              vErrors.push(err107);
                             }
                             errors++;
                             break;
                           }
                         }
-                        if (_errs119 === errors) {
+                        if (_errs117 === errors) {
                           if (data.id !== void 0) {
                             let data16 = data.id;
-                            const _errs120 = errors;
+                            const _errs118 = errors;
                             if (!(typeof data16 == "number" && (!(data16 % 1) && !isNaN(data16)) && isFinite(data16))) {
-                              const err110 = { instancePath: instancePath + "/id", schemaPath: "#/oneOf/9/properties/id/type", keyword: "type", params: { type: "integer" }, message: "must be integer" };
+                              const err108 = { instancePath: instancePath + "/id", schemaPath: "#/oneOf/9/properties/id/type", keyword: "type", params: { type: "integer" }, message: "must be integer" };
                               if (vErrors === null) {
-                                vErrors = [err110];
+                                vErrors = [err108];
                               } else {
-                                vErrors.push(err110);
+                                vErrors.push(err108);
                               }
                               errors++;
                             }
-                            if (errors === _errs120) {
+                            if (errors === _errs118) {
                               if (typeof data16 == "number" && isFinite(data16)) {
                                 if (data16 < 0 || isNaN(data16)) {
-                                  const err111 = { instancePath: instancePath + "/id", schemaPath: "#/oneOf/9/properties/id/minimum", keyword: "minimum", params: { comparison: ">=", limit: 0 }, message: "must be >= 0" };
+                                  const err109 = { instancePath: instancePath + "/id", schemaPath: "#/oneOf/9/properties/id/minimum", keyword: "minimum", params: { comparison: ">=", limit: 0 }, message: "must be >= 0" };
                                   if (vErrors === null) {
-                                    vErrors = [err111];
+                                    vErrors = [err109];
                                   } else {
-                                    vErrors.push(err111);
+                                    vErrors.push(err109);
                                   }
                                   errors++;
                                 } else {
                                   if (!formats0.validate(data16)) {
-                                    const err112 = { instancePath: instancePath + "/id", schemaPath: "#/oneOf/9/properties/id/format", keyword: "format", params: { format: "uint32" }, message: 'must match format "uint32"' };
+                                    const err110 = { instancePath: instancePath + "/id", schemaPath: "#/oneOf/9/properties/id/format", keyword: "format", params: { format: "uint32" }, message: 'must match format "uint32"' };
                                     if (vErrors === null) {
-                                      vErrors = [err112];
+                                      vErrors = [err110];
                                     } else {
-                                      vErrors.push(err112);
+                                      vErrors.push(err110);
                                     }
                                     errors++;
                                   }
                                 }
                               }
                             }
-                            var valid20 = _errs120 === errors;
+                            var valid20 = _errs118 === errors;
                           } else {
                             var valid20 = true;
                           }
                           if (valid20) {
                             if (data.ref !== void 0) {
                               let data17 = data.ref;
-                              const _errs122 = errors;
+                              const _errs120 = errors;
                               if (typeof data17 !== "string") {
-                                const err113 = { instancePath: instancePath + "/ref", schemaPath: "#/oneOf/9/properties/ref/type", keyword: "type", params: { type: "string" }, message: "must be string" };
+                                const err111 = { instancePath: instancePath + "/ref", schemaPath: "#/oneOf/9/properties/ref/type", keyword: "type", params: { type: "string" }, message: "must be string" };
                                 if (vErrors === null) {
-                                  vErrors = [err113];
+                                  vErrors = [err111];
                                 } else {
-                                  vErrors.push(err113);
+                                  vErrors.push(err111);
                                 }
                                 errors++;
                               }
                               if ("bound_var" !== data17) {
-                                const err114 = { instancePath: instancePath + "/ref", schemaPath: "#/oneOf/9/properties/ref/const", keyword: "const", params: { allowedValue: "bound_var" }, message: "must be equal to constant" };
+                                const err112 = { instancePath: instancePath + "/ref", schemaPath: "#/oneOf/9/properties/ref/const", keyword: "const", params: { allowedValue: "bound_var" }, message: "must be equal to constant" };
                                 if (vErrors === null) {
-                                  vErrors = [err114];
+                                  vErrors = [err112];
                                 } else {
-                                  vErrors.push(err114);
+                                  vErrors.push(err112);
                                 }
                                 errors++;
                               }
-                              var valid20 = _errs122 === errors;
+                              var valid20 = _errs120 === errors;
                             } else {
                               var valid20 = true;
                             }
@@ -3988,16 +3959,16 @@ function validate568(data, { instancePath = "", parentData, parentDataProperty, 
                         }
                       }
                     } else {
-                      const err115 = { instancePath, schemaPath: "#/oneOf/9/type", keyword: "type", params: { type: "object" }, message: "must be object" };
+                      const err113 = { instancePath, schemaPath: "#/oneOf/9/type", keyword: "type", params: { type: "object" }, message: "must be object" };
                       if (vErrors === null) {
-                        vErrors = [err115];
+                        vErrors = [err113];
                       } else {
-                        vErrors.push(err115);
+                        vErrors.push(err113);
                       }
                       errors++;
                     }
                   }
-                  var _valid0 = _errs117 === errors;
+                  var _valid0 = _errs115 === errors;
                   if (_valid0 && valid0) {
                     valid0 = false;
                     passing0 = [passing0, 9];
@@ -4006,50 +3977,50 @@ function validate568(data, { instancePath = "", parentData, parentDataProperty, 
                       valid0 = true;
                       passing0 = 9;
                     }
-                    const _errs124 = errors;
-                    if (errors === _errs124) {
+                    const _errs122 = errors;
+                    if (errors === _errs122) {
                       if (data && typeof data == "object" && !Array.isArray(data)) {
                         let missing10;
                         if (data.ref === void 0 && (missing10 = "ref")) {
-                          const err116 = { instancePath, schemaPath: "#/oneOf/10/required", keyword: "required", params: { missingProperty: missing10 }, message: "must have required property '" + missing10 + "'" };
+                          const err114 = { instancePath, schemaPath: "#/oneOf/10/required", keyword: "required", params: { missingProperty: missing10 }, message: "must have required property '" + missing10 + "'" };
                           if (vErrors === null) {
-                            vErrors = [err116];
+                            vErrors = [err114];
                           } else {
-                            vErrors.push(err116);
+                            vErrors.push(err114);
                           }
                           errors++;
                         } else {
-                          const _errs126 = errors;
+                          const _errs124 = errors;
                           for (const key10 in data) {
                             if (!(key10 === "ref")) {
-                              const err117 = { instancePath, schemaPath: "#/oneOf/10/additionalProperties", keyword: "additionalProperties", params: { additionalProperty: key10 }, message: "must NOT have additional properties" };
+                              const err115 = { instancePath, schemaPath: "#/oneOf/10/additionalProperties", keyword: "additionalProperties", params: { additionalProperty: key10 }, message: "must NOT have additional properties" };
                               if (vErrors === null) {
-                                vErrors = [err117];
+                                vErrors = [err115];
                               } else {
-                                vErrors.push(err117);
+                                vErrors.push(err115);
                               }
                               errors++;
                               break;
                             }
                           }
-                          if (_errs126 === errors) {
+                          if (_errs124 === errors) {
                             if (data.ref !== void 0) {
                               let data18 = data.ref;
                               if (typeof data18 !== "string") {
-                                const err118 = { instancePath: instancePath + "/ref", schemaPath: "#/oneOf/10/properties/ref/type", keyword: "type", params: { type: "string" }, message: "must be string" };
+                                const err116 = { instancePath: instancePath + "/ref", schemaPath: "#/oneOf/10/properties/ref/type", keyword: "type", params: { type: "string" }, message: "must be string" };
                                 if (vErrors === null) {
-                                  vErrors = [err118];
+                                  vErrors = [err116];
                                 } else {
-                                  vErrors.push(err118);
+                                  vErrors.push(err116);
                                 }
                                 errors++;
                               }
                               if ("announced_x" !== data18) {
-                                const err119 = { instancePath: instancePath + "/ref", schemaPath: "#/oneOf/10/properties/ref/const", keyword: "const", params: { allowedValue: "announced_x" }, message: "must be equal to constant" };
+                                const err117 = { instancePath: instancePath + "/ref", schemaPath: "#/oneOf/10/properties/ref/const", keyword: "const", params: { allowedValue: "announced_x" }, message: "must be equal to constant" };
                                 if (vErrors === null) {
-                                  vErrors = [err119];
+                                  vErrors = [err117];
                                 } else {
-                                  vErrors.push(err119);
+                                  vErrors.push(err117);
                                 }
                                 errors++;
                               }
@@ -4057,16 +4028,16 @@ function validate568(data, { instancePath = "", parentData, parentDataProperty, 
                           }
                         }
                       } else {
-                        const err120 = { instancePath, schemaPath: "#/oneOf/10/type", keyword: "type", params: { type: "object" }, message: "must be object" };
+                        const err118 = { instancePath, schemaPath: "#/oneOf/10/type", keyword: "type", params: { type: "object" }, message: "must be object" };
                         if (vErrors === null) {
-                          vErrors = [err120];
+                          vErrors = [err118];
                         } else {
-                          vErrors.push(err120);
+                          vErrors.push(err118);
                         }
                         errors++;
                       }
                     }
-                    var _valid0 = _errs124 === errors;
+                    var _valid0 = _errs122 === errors;
                     if (_valid0 && valid0) {
                       valid0 = false;
                       passing0 = [passing0, 10];
@@ -4075,50 +4046,50 @@ function validate568(data, { instancePath = "", parentData, parentDataProperty, 
                         valid0 = true;
                         passing0 = 10;
                       }
-                      const _errs129 = errors;
-                      if (errors === _errs129) {
+                      const _errs127 = errors;
+                      if (errors === _errs127) {
                         if (data && typeof data == "object" && !Array.isArray(data)) {
                           let missing11;
                           if (data.ref === void 0 && (missing11 = "ref")) {
-                            const err121 = { instancePath, schemaPath: "#/oneOf/11/required", keyword: "required", params: { missingProperty: missing11 }, message: "must have required property '" + missing11 + "'" };
+                            const err119 = { instancePath, schemaPath: "#/oneOf/11/required", keyword: "required", params: { missingProperty: missing11 }, message: "must have required property '" + missing11 + "'" };
                             if (vErrors === null) {
-                              vErrors = [err121];
+                              vErrors = [err119];
                             } else {
-                              vErrors.push(err121);
+                              vErrors.push(err119);
                             }
                             errors++;
                           } else {
-                            const _errs131 = errors;
+                            const _errs129 = errors;
                             for (const key11 in data) {
                               if (!(key11 === "ref")) {
-                                const err122 = { instancePath, schemaPath: "#/oneOf/11/additionalProperties", keyword: "additionalProperties", params: { additionalProperty: key11 }, message: "must NOT have additional properties" };
+                                const err120 = { instancePath, schemaPath: "#/oneOf/11/additionalProperties", keyword: "additionalProperties", params: { additionalProperty: key11 }, message: "must NOT have additional properties" };
                                 if (vErrors === null) {
-                                  vErrors = [err122];
+                                  vErrors = [err120];
                                 } else {
-                                  vErrors.push(err122);
+                                  vErrors.push(err120);
                                 }
                                 errors++;
                                 break;
                               }
                             }
-                            if (_errs131 === errors) {
+                            if (_errs129 === errors) {
                               if (data.ref !== void 0) {
                                 let data19 = data.ref;
                                 if (typeof data19 !== "string") {
-                                  const err123 = { instancePath: instancePath + "/ref", schemaPath: "#/oneOf/11/properties/ref/type", keyword: "type", params: { type: "string" }, message: "must be string" };
+                                  const err121 = { instancePath: instancePath + "/ref", schemaPath: "#/oneOf/11/properties/ref/type", keyword: "type", params: { type: "string" }, message: "must be string" };
                                   if (vErrors === null) {
-                                    vErrors = [err123];
+                                    vErrors = [err121];
                                   } else {
-                                    vErrors.push(err123);
+                                    vErrors.push(err121);
                                   }
                                   errors++;
                                 }
                                 if ("event_amount" !== data19) {
-                                  const err124 = { instancePath: instancePath + "/ref", schemaPath: "#/oneOf/11/properties/ref/const", keyword: "const", params: { allowedValue: "event_amount" }, message: "must be equal to constant" };
+                                  const err122 = { instancePath: instancePath + "/ref", schemaPath: "#/oneOf/11/properties/ref/const", keyword: "const", params: { allowedValue: "event_amount" }, message: "must be equal to constant" };
                                   if (vErrors === null) {
-                                    vErrors = [err124];
+                                    vErrors = [err122];
                                   } else {
-                                    vErrors.push(err124);
+                                    vErrors.push(err122);
                                   }
                                   errors++;
                                 }
@@ -4126,16 +4097,16 @@ function validate568(data, { instancePath = "", parentData, parentDataProperty, 
                             }
                           }
                         } else {
-                          const err125 = { instancePath, schemaPath: "#/oneOf/11/type", keyword: "type", params: { type: "object" }, message: "must be object" };
+                          const err123 = { instancePath, schemaPath: "#/oneOf/11/type", keyword: "type", params: { type: "object" }, message: "must be object" };
                           if (vErrors === null) {
-                            vErrors = [err125];
+                            vErrors = [err123];
                           } else {
-                            vErrors.push(err125);
+                            vErrors.push(err123);
                           }
                           errors++;
                         }
                       }
-                      var _valid0 = _errs129 === errors;
+                      var _valid0 = _errs127 === errors;
                       if (_valid0 && valid0) {
                         valid0 = false;
                         passing0 = [passing0, 11];
@@ -4144,50 +4115,50 @@ function validate568(data, { instancePath = "", parentData, parentDataProperty, 
                           valid0 = true;
                           passing0 = 11;
                         }
-                        const _errs134 = errors;
-                        if (errors === _errs134) {
+                        const _errs132 = errors;
+                        if (errors === _errs132) {
                           if (data && typeof data == "object" && !Array.isArray(data)) {
                             let missing12;
                             if (data.ref === void 0 && (missing12 = "ref")) {
-                              const err126 = { instancePath, schemaPath: "#/oneOf/12/required", keyword: "required", params: { missingProperty: missing12 }, message: "must have required property '" + missing12 + "'" };
+                              const err124 = { instancePath, schemaPath: "#/oneOf/12/required", keyword: "required", params: { missingProperty: missing12 }, message: "must have required property '" + missing12 + "'" };
                               if (vErrors === null) {
-                                vErrors = [err126];
+                                vErrors = [err124];
                               } else {
-                                vErrors.push(err126);
+                                vErrors.push(err124);
                               }
                               errors++;
                             } else {
-                              const _errs136 = errors;
+                              const _errs134 = errors;
                               for (const key12 in data) {
                                 if (!(key12 === "ref")) {
-                                  const err127 = { instancePath, schemaPath: "#/oneOf/12/additionalProperties", keyword: "additionalProperties", params: { additionalProperty: key12 }, message: "must NOT have additional properties" };
+                                  const err125 = { instancePath, schemaPath: "#/oneOf/12/additionalProperties", keyword: "additionalProperties", params: { additionalProperty: key12 }, message: "must NOT have additional properties" };
                                   if (vErrors === null) {
-                                    vErrors = [err127];
+                                    vErrors = [err125];
                                   } else {
-                                    vErrors.push(err127);
+                                    vErrors.push(err125);
                                   }
                                   errors++;
                                   break;
                                 }
                               }
-                              if (_errs136 === errors) {
+                              if (_errs134 === errors) {
                                 if (data.ref !== void 0) {
                                   let data20 = data.ref;
                                   if (typeof data20 !== "string") {
-                                    const err128 = { instancePath: instancePath + "/ref", schemaPath: "#/oneOf/12/properties/ref/type", keyword: "type", params: { type: "string" }, message: "must be string" };
+                                    const err126 = { instancePath: instancePath + "/ref", schemaPath: "#/oneOf/12/properties/ref/type", keyword: "type", params: { type: "string" }, message: "must be string" };
                                     if (vErrors === null) {
-                                      vErrors = [err128];
+                                      vErrors = [err126];
                                     } else {
-                                      vErrors.push(err128);
+                                      vErrors.push(err126);
                                     }
                                     errors++;
                                   }
                                   if ("event_stack_object" !== data20) {
-                                    const err129 = { instancePath: instancePath + "/ref", schemaPath: "#/oneOf/12/properties/ref/const", keyword: "const", params: { allowedValue: "event_stack_object" }, message: "must be equal to constant" };
+                                    const err127 = { instancePath: instancePath + "/ref", schemaPath: "#/oneOf/12/properties/ref/const", keyword: "const", params: { allowedValue: "event_stack_object" }, message: "must be equal to constant" };
                                     if (vErrors === null) {
-                                      vErrors = [err129];
+                                      vErrors = [err127];
                                     } else {
-                                      vErrors.push(err129);
+                                      vErrors.push(err127);
                                     }
                                     errors++;
                                   }
@@ -4195,16 +4166,16 @@ function validate568(data, { instancePath = "", parentData, parentDataProperty, 
                               }
                             }
                           } else {
-                            const err130 = { instancePath, schemaPath: "#/oneOf/12/type", keyword: "type", params: { type: "object" }, message: "must be object" };
+                            const err128 = { instancePath, schemaPath: "#/oneOf/12/type", keyword: "type", params: { type: "object" }, message: "must be object" };
                             if (vErrors === null) {
-                              vErrors = [err130];
+                              vErrors = [err128];
                             } else {
-                              vErrors.push(err130);
+                              vErrors.push(err128);
                             }
                             errors++;
                           }
                         }
-                        var _valid0 = _errs134 === errors;
+                        var _valid0 = _errs132 === errors;
                         if (_valid0 && valid0) {
                           valid0 = false;
                           passing0 = [passing0, 12];
@@ -4213,50 +4184,50 @@ function validate568(data, { instancePath = "", parentData, parentDataProperty, 
                             valid0 = true;
                             passing0 = 12;
                           }
-                          const _errs139 = errors;
-                          if (errors === _errs139) {
+                          const _errs137 = errors;
+                          if (errors === _errs137) {
                             if (data && typeof data == "object" && !Array.isArray(data)) {
                               let missing13;
                               if (data.ref === void 0 && (missing13 = "ref")) {
-                                const err131 = { instancePath, schemaPath: "#/oneOf/13/required", keyword: "required", params: { missingProperty: missing13 }, message: "must have required property '" + missing13 + "'" };
+                                const err129 = { instancePath, schemaPath: "#/oneOf/13/required", keyword: "required", params: { missingProperty: missing13 }, message: "must have required property '" + missing13 + "'" };
                                 if (vErrors === null) {
-                                  vErrors = [err131];
+                                  vErrors = [err129];
                                 } else {
-                                  vErrors.push(err131);
+                                  vErrors.push(err129);
                                 }
                                 errors++;
                               } else {
-                                const _errs141 = errors;
+                                const _errs139 = errors;
                                 for (const key13 in data) {
                                   if (!(key13 === "ref")) {
-                                    const err132 = { instancePath, schemaPath: "#/oneOf/13/additionalProperties", keyword: "additionalProperties", params: { additionalProperty: key13 }, message: "must NOT have additional properties" };
+                                    const err130 = { instancePath, schemaPath: "#/oneOf/13/additionalProperties", keyword: "additionalProperties", params: { additionalProperty: key13 }, message: "must NOT have additional properties" };
                                     if (vErrors === null) {
-                                      vErrors = [err132];
+                                      vErrors = [err130];
                                     } else {
-                                      vErrors.push(err132);
+                                      vErrors.push(err130);
                                     }
                                     errors++;
                                     break;
                                   }
                                 }
-                                if (_errs141 === errors) {
+                                if (_errs139 === errors) {
                                   if (data.ref !== void 0) {
                                     let data21 = data.ref;
                                     if (typeof data21 !== "string") {
-                                      const err133 = { instancePath: instancePath + "/ref", schemaPath: "#/oneOf/13/properties/ref/type", keyword: "type", params: { type: "string" }, message: "must be string" };
+                                      const err131 = { instancePath: instancePath + "/ref", schemaPath: "#/oneOf/13/properties/ref/type", keyword: "type", params: { type: "string" }, message: "must be string" };
                                       if (vErrors === null) {
-                                        vErrors = [err133];
+                                        vErrors = [err131];
                                       } else {
-                                        vErrors.push(err133);
+                                        vErrors.push(err131);
                                       }
                                       errors++;
                                     }
                                     if ("grantor" !== data21) {
-                                      const err134 = { instancePath: instancePath + "/ref", schemaPath: "#/oneOf/13/properties/ref/const", keyword: "const", params: { allowedValue: "grantor" }, message: "must be equal to constant" };
+                                      const err132 = { instancePath: instancePath + "/ref", schemaPath: "#/oneOf/13/properties/ref/const", keyword: "const", params: { allowedValue: "grantor" }, message: "must be equal to constant" };
                                       if (vErrors === null) {
-                                        vErrors = [err134];
+                                        vErrors = [err132];
                                       } else {
-                                        vErrors.push(err134);
+                                        vErrors.push(err132);
                                       }
                                       errors++;
                                     }
@@ -4264,16 +4235,16 @@ function validate568(data, { instancePath = "", parentData, parentDataProperty, 
                                 }
                               }
                             } else {
-                              const err135 = { instancePath, schemaPath: "#/oneOf/13/type", keyword: "type", params: { type: "object" }, message: "must be object" };
+                              const err133 = { instancePath, schemaPath: "#/oneOf/13/type", keyword: "type", params: { type: "object" }, message: "must be object" };
                               if (vErrors === null) {
-                                vErrors = [err135];
+                                vErrors = [err133];
                               } else {
-                                vErrors.push(err135);
+                                vErrors.push(err133);
                               }
                               errors++;
                             }
                           }
-                          var _valid0 = _errs139 === errors;
+                          var _valid0 = _errs137 === errors;
                           if (_valid0 && valid0) {
                             valid0 = false;
                             passing0 = [passing0, 13];
@@ -4296,11 +4267,11 @@ function validate568(data, { instancePath = "", parentData, parentDataProperty, 
     }
   }
   if (!valid0) {
-    const err136 = { instancePath, schemaPath: "#/oneOf", keyword: "oneOf", params: { passingSchemas: passing0 }, message: "must match exactly one schema in oneOf" };
+    const err134 = { instancePath, schemaPath: "#/oneOf", keyword: "oneOf", params: { passingSchemas: passing0 }, message: "must match exactly one schema in oneOf" };
     if (vErrors === null) {
-      vErrors = [err136];
+      vErrors = [err134];
     } else {
-      vErrors.push(err136);
+      vErrors.push(err134);
     }
     errors++;
     validate568.errors = vErrors;
@@ -20717,7 +20688,7 @@ var schema574 = { "description": "CR 115.1: the kind of stack object that announ
 var schema575 = { "enum": ["attacker", "blocker"], "type": "string" };
 var schema576 = { "description": "Exact step predicates; delayed and conditional boundaries are excluded.\nCR 503-507, 511-513: the beginning of the upkeep, draw, beginning of\ncombat, end of combat and end steps, and of the precombat and postcombat\nmain phases. A turn has one combat phase, so its postcombat main phase is\nits second main phase (CR 505.1a).", "enum": ["precombat_main", "upkeep", "draw", "end", "beginning_of_combat", "end_of_combat", "postcombat_main"], "type": "string" };
 var schema577 = { "description": "CR 603.2c, 700.1: which matching members make one occurrence.", "enum": ["event", "recipient", "source"], "type": "string" };
-function validate756(data, { instancePath = "", parentData, parentDataProperty, rootData = data } = {}) {
+function validate755(data, { instancePath = "", parentData, parentDataProperty, rootData = data } = {}) {
   let vErrors = null;
   let errors = 0;
   const _errs0 = errors;
@@ -20952,7 +20923,7 @@ function validate756(data, { instancePath = "", parentData, parentDataProperty, 
       vErrors.push(err15);
     }
     errors++;
-    validate756.errors = vErrors;
+    validate755.errors = vErrors;
     return false;
   } else {
     errors = _errs0;
@@ -20964,10 +20935,10 @@ function validate756(data, { instancePath = "", parentData, parentDataProperty, 
       }
     }
   }
-  validate756.errors = vErrors;
+  validate755.errors = vErrors;
   return errors === 0;
 }
-function validate754(data, { instancePath = "", parentData, parentDataProperty, rootData = data } = {}) {
+function validate753(data, { instancePath = "", parentData, parentDataProperty, rootData = data } = {}) {
   let vErrors = null;
   let errors = 0;
   if (errors === 0) {
@@ -20975,7 +20946,7 @@ function validate754(data, { instancePath = "", parentData, parentDataProperty, 
       const _errs1 = errors;
       for (const key0 in data) {
         if (!(key0 === "planeswalker_controller" || key0 === "player")) {
-          validate754.errors = [{ instancePath, schemaPath: "#/additionalProperties", keyword: "additionalProperties", params: { additionalProperty: key0 }, message: "must NOT have additional properties" }];
+          validate753.errors = [{ instancePath, schemaPath: "#/additionalProperties", keyword: "additionalProperties", params: { additionalProperty: key0 }, message: "must NOT have additional properties" }];
           return false;
           break;
         }
@@ -21015,7 +20986,7 @@ function validate754(data, { instancePath = "", parentData, parentDataProperty, 
               vErrors.push(err1);
             }
             errors++;
-            validate754.errors = vErrors;
+            validate753.errors = vErrors;
             return false;
           } else {
             errors = _errs3;
@@ -21038,8 +21009,8 @@ function validate754(data, { instancePath = "", parentData, parentDataProperty, 
             const _errs8 = errors;
             let valid2 = false;
             const _errs9 = errors;
-            if (!validate756(data1, { instancePath: instancePath + "/player", parentData: data, parentDataProperty: "player", rootData })) {
-              vErrors = vErrors === null ? validate756.errors : vErrors.concat(validate756.errors);
+            if (!validate755(data1, { instancePath: instancePath + "/player", parentData: data, parentDataProperty: "player", rootData })) {
+              vErrors = vErrors === null ? validate755.errors : vErrors.concat(validate755.errors);
               errors = vErrors.length;
             }
             var _valid1 = _errs9 === errors;
@@ -21066,7 +21037,7 @@ function validate754(data, { instancePath = "", parentData, parentDataProperty, 
                 vErrors.push(err3);
               }
               errors++;
-              validate754.errors = vErrors;
+              validate753.errors = vErrors;
               return false;
             } else {
               errors = _errs8;
@@ -21085,11 +21056,11 @@ function validate754(data, { instancePath = "", parentData, parentDataProperty, 
         }
       }
     } else {
-      validate754.errors = [{ instancePath, schemaPath: "#/type", keyword: "type", params: { type: "object" }, message: "must be object" }];
+      validate753.errors = [{ instancePath, schemaPath: "#/type", keyword: "type", params: { type: "object" }, message: "must be object" }];
       return false;
     }
   }
-  validate754.errors = vErrors;
+  validate753.errors = vErrors;
   return errors === 0;
 }
 var wrapper132 = { validate: validate745 };
@@ -21435,7 +21406,7 @@ function validate745(data, { instancePath = "", parentData, parentDataProperty, 
           } else {
             const _errs26 = errors;
             for (const key3 in data) {
-              if (!(key3 === "activator" || key3 === "event" || key3 === "object")) {
+              if (!(key3 === "event" || key3 === "object")) {
                 const err20 = { instancePath, schemaPath: "#/oneOf/3/additionalProperties", keyword: "additionalProperties", params: { additionalProperty: key3 }, message: "must NOT have additional properties" };
                 if (vErrors === null) {
                   vErrors = [err20];
@@ -21447,101 +21418,51 @@ function validate745(data, { instancePath = "", parentData, parentDataProperty, 
               }
             }
             if (_errs26 === errors) {
-              if (data.activator !== void 0) {
-                let data9 = data.activator;
+              if (data.event !== void 0) {
+                let data9 = data.event;
                 const _errs27 = errors;
-                const _errs28 = errors;
-                let valid5 = false;
-                const _errs29 = errors;
-                if (!validate567(data9, { instancePath: instancePath + "/activator", parentData: data, parentDataProperty: "activator", rootData })) {
-                  vErrors = vErrors === null ? validate567.errors : vErrors.concat(validate567.errors);
-                  errors = vErrors.length;
-                }
-                var _valid1 = _errs29 === errors;
-                valid5 = valid5 || _valid1;
-                if (!valid5) {
-                  const _errs30 = errors;
-                  if (data9 !== null) {
-                    const err21 = { instancePath: instancePath + "/activator", schemaPath: "#/oneOf/3/properties/activator/anyOf/1/type", keyword: "type", params: { type: "null" }, message: "must be null" };
-                    if (vErrors === null) {
-                      vErrors = [err21];
-                    } else {
-                      vErrors.push(err21);
-                    }
-                    errors++;
+                if (typeof data9 !== "string") {
+                  const err21 = { instancePath: instancePath + "/event", schemaPath: "#/oneOf/3/properties/event/type", keyword: "type", params: { type: "string" }, message: "must be string" };
+                  if (vErrors === null) {
+                    vErrors = [err21];
+                  } else {
+                    vErrors.push(err21);
                   }
-                  var _valid1 = _errs30 === errors;
-                  valid5 = valid5 || _valid1;
+                  errors++;
                 }
-                if (!valid5) {
-                  const err22 = { instancePath: instancePath + "/activator", schemaPath: "#/oneOf/3/properties/activator/anyOf", keyword: "anyOf", params: {}, message: "must match a schema in anyOf" };
+                if ("becomes_tapped" !== data9) {
+                  const err22 = { instancePath: instancePath + "/event", schemaPath: "#/oneOf/3/properties/event/const", keyword: "const", params: { allowedValue: "becomes_tapped" }, message: "must be equal to constant" };
                   if (vErrors === null) {
                     vErrors = [err22];
                   } else {
                     vErrors.push(err22);
                   }
                   errors++;
-                } else {
-                  errors = _errs28;
-                  if (vErrors !== null) {
-                    if (_errs28) {
-                      vErrors.length = _errs28;
-                    } else {
-                      vErrors = null;
-                    }
-                  }
                 }
                 var valid4 = _errs27 === errors;
               } else {
                 var valid4 = true;
               }
               if (valid4) {
-                if (data.event !== void 0) {
-                  let data10 = data.event;
-                  const _errs32 = errors;
-                  if (typeof data10 !== "string") {
-                    const err23 = { instancePath: instancePath + "/event", schemaPath: "#/oneOf/3/properties/event/type", keyword: "type", params: { type: "string" }, message: "must be string" };
-                    if (vErrors === null) {
-                      vErrors = [err23];
-                    } else {
-                      vErrors.push(err23);
-                    }
-                    errors++;
+                if (data.object !== void 0) {
+                  const _errs29 = errors;
+                  if (!validate555(data.object, { instancePath: instancePath + "/object", parentData: data, parentDataProperty: "object", rootData })) {
+                    vErrors = vErrors === null ? validate555.errors : vErrors.concat(validate555.errors);
+                    errors = vErrors.length;
                   }
-                  if ("becomes_tapped" !== data10) {
-                    const err24 = { instancePath: instancePath + "/event", schemaPath: "#/oneOf/3/properties/event/const", keyword: "const", params: { allowedValue: "becomes_tapped" }, message: "must be equal to constant" };
-                    if (vErrors === null) {
-                      vErrors = [err24];
-                    } else {
-                      vErrors.push(err24);
-                    }
-                    errors++;
-                  }
-                  var valid4 = _errs32 === errors;
+                  var valid4 = _errs29 === errors;
                 } else {
                   var valid4 = true;
-                }
-                if (valid4) {
-                  if (data.object !== void 0) {
-                    const _errs34 = errors;
-                    if (!validate555(data.object, { instancePath: instancePath + "/object", parentData: data, parentDataProperty: "object", rootData })) {
-                      vErrors = vErrors === null ? validate555.errors : vErrors.concat(validate555.errors);
-                      errors = vErrors.length;
-                    }
-                    var valid4 = _errs34 === errors;
-                  } else {
-                    var valid4 = true;
-                  }
                 }
               }
             }
           }
         } else {
-          const err25 = { instancePath, schemaPath: "#/oneOf/3/type", keyword: "type", params: { type: "object" }, message: "must be object" };
+          const err23 = { instancePath, schemaPath: "#/oneOf/3/type", keyword: "type", params: { type: "object" }, message: "must be object" };
           if (vErrors === null) {
-            vErrors = [err25];
+            vErrors = [err23];
           } else {
-            vErrors.push(err25);
+            vErrors.push(err23);
           }
           errors++;
         }
@@ -21555,83 +21476,83 @@ function validate745(data, { instancePath = "", parentData, parentDataProperty, 
           valid0 = true;
           passing0 = 3;
         }
-        const _errs35 = errors;
-        if (errors === _errs35) {
+        const _errs30 = errors;
+        if (errors === _errs30) {
           if (data && typeof data == "object" && !Array.isArray(data)) {
             let missing4;
             if (data.event === void 0 && (missing4 = "event") || data.object === void 0 && (missing4 = "object")) {
-              const err26 = { instancePath, schemaPath: "#/oneOf/4/required", keyword: "required", params: { missingProperty: missing4 }, message: "must have required property '" + missing4 + "'" };
+              const err24 = { instancePath, schemaPath: "#/oneOf/4/required", keyword: "required", params: { missingProperty: missing4 }, message: "must have required property '" + missing4 + "'" };
               if (vErrors === null) {
-                vErrors = [err26];
+                vErrors = [err24];
               } else {
-                vErrors.push(err26);
+                vErrors.push(err24);
               }
               errors++;
             } else {
-              const _errs37 = errors;
+              const _errs32 = errors;
               for (const key4 in data) {
                 if (!(key4 === "event" || key4 === "object")) {
-                  const err27 = { instancePath, schemaPath: "#/oneOf/4/additionalProperties", keyword: "additionalProperties", params: { additionalProperty: key4 }, message: "must NOT have additional properties" };
+                  const err25 = { instancePath, schemaPath: "#/oneOf/4/additionalProperties", keyword: "additionalProperties", params: { additionalProperty: key4 }, message: "must NOT have additional properties" };
                   if (vErrors === null) {
-                    vErrors = [err27];
+                    vErrors = [err25];
                   } else {
-                    vErrors.push(err27);
+                    vErrors.push(err25);
                   }
                   errors++;
                   break;
                 }
               }
-              if (_errs37 === errors) {
+              if (_errs32 === errors) {
                 if (data.event !== void 0) {
-                  let data12 = data.event;
-                  const _errs38 = errors;
-                  if (typeof data12 !== "string") {
-                    const err28 = { instancePath: instancePath + "/event", schemaPath: "#/oneOf/4/properties/event/type", keyword: "type", params: { type: "string" }, message: "must be string" };
+                  let data11 = data.event;
+                  const _errs33 = errors;
+                  if (typeof data11 !== "string") {
+                    const err26 = { instancePath: instancePath + "/event", schemaPath: "#/oneOf/4/properties/event/type", keyword: "type", params: { type: "string" }, message: "must be string" };
                     if (vErrors === null) {
-                      vErrors = [err28];
+                      vErrors = [err26];
                     } else {
-                      vErrors.push(err28);
+                      vErrors.push(err26);
                     }
                     errors++;
                   }
-                  if ("turned_face_up" !== data12) {
-                    const err29 = { instancePath: instancePath + "/event", schemaPath: "#/oneOf/4/properties/event/const", keyword: "const", params: { allowedValue: "turned_face_up" }, message: "must be equal to constant" };
+                  if ("turned_face_up" !== data11) {
+                    const err27 = { instancePath: instancePath + "/event", schemaPath: "#/oneOf/4/properties/event/const", keyword: "const", params: { allowedValue: "turned_face_up" }, message: "must be equal to constant" };
                     if (vErrors === null) {
-                      vErrors = [err29];
+                      vErrors = [err27];
                     } else {
-                      vErrors.push(err29);
+                      vErrors.push(err27);
                     }
                     errors++;
                   }
-                  var valid6 = _errs38 === errors;
+                  var valid5 = _errs33 === errors;
                 } else {
-                  var valid6 = true;
+                  var valid5 = true;
                 }
-                if (valid6) {
+                if (valid5) {
                   if (data.object !== void 0) {
-                    const _errs40 = errors;
+                    const _errs35 = errors;
                     if (!validate555(data.object, { instancePath: instancePath + "/object", parentData: data, parentDataProperty: "object", rootData })) {
                       vErrors = vErrors === null ? validate555.errors : vErrors.concat(validate555.errors);
                       errors = vErrors.length;
                     }
-                    var valid6 = _errs40 === errors;
+                    var valid5 = _errs35 === errors;
                   } else {
-                    var valid6 = true;
+                    var valid5 = true;
                   }
                 }
               }
             }
           } else {
-            const err30 = { instancePath, schemaPath: "#/oneOf/4/type", keyword: "type", params: { type: "object" }, message: "must be object" };
+            const err28 = { instancePath, schemaPath: "#/oneOf/4/type", keyword: "type", params: { type: "object" }, message: "must be object" };
             if (vErrors === null) {
-              vErrors = [err30];
+              vErrors = [err28];
             } else {
-              vErrors.push(err30);
+              vErrors.push(err28);
             }
             errors++;
           }
         }
-        var _valid0 = _errs35 === errors;
+        var _valid0 = _errs30 === errors;
         if (_valid0 && valid0) {
           valid0 = false;
           passing0 = [passing0, 4];
@@ -21640,60 +21561,98 @@ function validate745(data, { instancePath = "", parentData, parentDataProperty, 
             valid0 = true;
             passing0 = 4;
           }
-          const _errs41 = errors;
-          if (errors === _errs41) {
+          const _errs36 = errors;
+          if (errors === _errs36) {
             if (data && typeof data == "object" && !Array.isArray(data)) {
               let missing5;
               if (data.event === void 0 && (missing5 = "event") || data.attacker === void 0 && (missing5 = "attacker")) {
-                const err31 = { instancePath, schemaPath: "#/oneOf/5/required", keyword: "required", params: { missingProperty: missing5 }, message: "must have required property '" + missing5 + "'" };
+                const err29 = { instancePath, schemaPath: "#/oneOf/5/required", keyword: "required", params: { missingProperty: missing5 }, message: "must have required property '" + missing5 + "'" };
                 if (vErrors === null) {
-                  vErrors = [err31];
+                  vErrors = [err29];
                 } else {
-                  vErrors.push(err31);
+                  vErrors.push(err29);
                 }
                 errors++;
               } else {
-                const _errs43 = errors;
+                const _errs38 = errors;
                 for (const key5 in data) {
                   if (!(key5 === "attacker" || key5 === "defender" || key5 === "event")) {
-                    const err32 = { instancePath, schemaPath: "#/oneOf/5/additionalProperties", keyword: "additionalProperties", params: { additionalProperty: key5 }, message: "must NOT have additional properties" };
+                    const err30 = { instancePath, schemaPath: "#/oneOf/5/additionalProperties", keyword: "additionalProperties", params: { additionalProperty: key5 }, message: "must NOT have additional properties" };
                     if (vErrors === null) {
-                      vErrors = [err32];
+                      vErrors = [err30];
                     } else {
-                      vErrors.push(err32);
+                      vErrors.push(err30);
                     }
                     errors++;
                     break;
                   }
                 }
-                if (_errs43 === errors) {
+                if (_errs38 === errors) {
                   if (data.attacker !== void 0) {
-                    const _errs44 = errors;
+                    const _errs39 = errors;
                     if (!validate555(data.attacker, { instancePath: instancePath + "/attacker", parentData: data, parentDataProperty: "attacker", rootData })) {
                       vErrors = vErrors === null ? validate555.errors : vErrors.concat(validate555.errors);
                       errors = vErrors.length;
                     }
-                    var valid7 = _errs44 === errors;
+                    var valid6 = _errs39 === errors;
                   } else {
-                    var valid7 = true;
+                    var valid6 = true;
                   }
-                  if (valid7) {
+                  if (valid6) {
                     if (data.defender !== void 0) {
-                      let data15 = data.defender;
-                      const _errs45 = errors;
-                      const _errs46 = errors;
-                      let valid8 = false;
-                      const _errs47 = errors;
-                      if (!validate754(data15, { instancePath: instancePath + "/defender", parentData: data, parentDataProperty: "defender", rootData })) {
-                        vErrors = vErrors === null ? validate754.errors : vErrors.concat(validate754.errors);
+                      let data14 = data.defender;
+                      const _errs40 = errors;
+                      const _errs41 = errors;
+                      let valid7 = false;
+                      const _errs42 = errors;
+                      if (!validate753(data14, { instancePath: instancePath + "/defender", parentData: data, parentDataProperty: "defender", rootData })) {
+                        vErrors = vErrors === null ? validate753.errors : vErrors.concat(validate753.errors);
                         errors = vErrors.length;
                       }
-                      var _valid2 = _errs47 === errors;
-                      valid8 = valid8 || _valid2;
-                      if (!valid8) {
-                        const _errs48 = errors;
-                        if (data15 !== null) {
-                          const err33 = { instancePath: instancePath + "/defender", schemaPath: "#/oneOf/5/properties/defender/anyOf/1/type", keyword: "type", params: { type: "null" }, message: "must be null" };
+                      var _valid1 = _errs42 === errors;
+                      valid7 = valid7 || _valid1;
+                      if (!valid7) {
+                        const _errs43 = errors;
+                        if (data14 !== null) {
+                          const err31 = { instancePath: instancePath + "/defender", schemaPath: "#/oneOf/5/properties/defender/anyOf/1/type", keyword: "type", params: { type: "null" }, message: "must be null" };
+                          if (vErrors === null) {
+                            vErrors = [err31];
+                          } else {
+                            vErrors.push(err31);
+                          }
+                          errors++;
+                        }
+                        var _valid1 = _errs43 === errors;
+                        valid7 = valid7 || _valid1;
+                      }
+                      if (!valid7) {
+                        const err32 = { instancePath: instancePath + "/defender", schemaPath: "#/oneOf/5/properties/defender/anyOf", keyword: "anyOf", params: {}, message: "must match a schema in anyOf" };
+                        if (vErrors === null) {
+                          vErrors = [err32];
+                        } else {
+                          vErrors.push(err32);
+                        }
+                        errors++;
+                      } else {
+                        errors = _errs41;
+                        if (vErrors !== null) {
+                          if (_errs41) {
+                            vErrors.length = _errs41;
+                          } else {
+                            vErrors = null;
+                          }
+                        }
+                      }
+                      var valid6 = _errs40 === errors;
+                    } else {
+                      var valid6 = true;
+                    }
+                    if (valid6) {
+                      if (data.event !== void 0) {
+                        let data15 = data.event;
+                        const _errs45 = errors;
+                        if (typeof data15 !== "string") {
+                          const err33 = { instancePath: instancePath + "/event", schemaPath: "#/oneOf/5/properties/event/type", keyword: "type", params: { type: "string" }, message: "must be string" };
                           if (vErrors === null) {
                             vErrors = [err33];
                           } else {
@@ -21701,72 +21660,34 @@ function validate745(data, { instancePath = "", parentData, parentDataProperty, 
                           }
                           errors++;
                         }
-                        var _valid2 = _errs48 === errors;
-                        valid8 = valid8 || _valid2;
-                      }
-                      if (!valid8) {
-                        const err34 = { instancePath: instancePath + "/defender", schemaPath: "#/oneOf/5/properties/defender/anyOf", keyword: "anyOf", params: {}, message: "must match a schema in anyOf" };
-                        if (vErrors === null) {
-                          vErrors = [err34];
-                        } else {
-                          vErrors.push(err34);
-                        }
-                        errors++;
-                      } else {
-                        errors = _errs46;
-                        if (vErrors !== null) {
-                          if (_errs46) {
-                            vErrors.length = _errs46;
-                          } else {
-                            vErrors = null;
-                          }
-                        }
-                      }
-                      var valid7 = _errs45 === errors;
-                    } else {
-                      var valid7 = true;
-                    }
-                    if (valid7) {
-                      if (data.event !== void 0) {
-                        let data16 = data.event;
-                        const _errs50 = errors;
-                        if (typeof data16 !== "string") {
-                          const err35 = { instancePath: instancePath + "/event", schemaPath: "#/oneOf/5/properties/event/type", keyword: "type", params: { type: "string" }, message: "must be string" };
+                        if ("attacks" !== data15) {
+                          const err34 = { instancePath: instancePath + "/event", schemaPath: "#/oneOf/5/properties/event/const", keyword: "const", params: { allowedValue: "attacks" }, message: "must be equal to constant" };
                           if (vErrors === null) {
-                            vErrors = [err35];
+                            vErrors = [err34];
                           } else {
-                            vErrors.push(err35);
+                            vErrors.push(err34);
                           }
                           errors++;
                         }
-                        if ("attacks" !== data16) {
-                          const err36 = { instancePath: instancePath + "/event", schemaPath: "#/oneOf/5/properties/event/const", keyword: "const", params: { allowedValue: "attacks" }, message: "must be equal to constant" };
-                          if (vErrors === null) {
-                            vErrors = [err36];
-                          } else {
-                            vErrors.push(err36);
-                          }
-                          errors++;
-                        }
-                        var valid7 = _errs50 === errors;
+                        var valid6 = _errs45 === errors;
                       } else {
-                        var valid7 = true;
+                        var valid6 = true;
                       }
                     }
                   }
                 }
               }
             } else {
-              const err37 = { instancePath, schemaPath: "#/oneOf/5/type", keyword: "type", params: { type: "object" }, message: "must be object" };
+              const err35 = { instancePath, schemaPath: "#/oneOf/5/type", keyword: "type", params: { type: "object" }, message: "must be object" };
               if (vErrors === null) {
-                vErrors = [err37];
+                vErrors = [err35];
               } else {
-                vErrors.push(err37);
+                vErrors.push(err35);
               }
               errors++;
             }
           }
-          var _valid0 = _errs41 === errors;
+          var _valid0 = _errs36 === errors;
           if (_valid0 && valid0) {
             valid0 = false;
             passing0 = [passing0, 5];
@@ -21775,126 +21696,164 @@ function validate745(data, { instancePath = "", parentData, parentDataProperty, 
               valid0 = true;
               passing0 = 5;
             }
-            const _errs52 = errors;
-            if (errors === _errs52) {
+            const _errs47 = errors;
+            if (errors === _errs47) {
               if (data && typeof data == "object" && !Array.isArray(data)) {
                 let missing6;
                 if (data.event === void 0 && (missing6 = "event") || data.player === void 0 && (missing6 = "player") || data.attackers === void 0 && (missing6 = "attackers") || data.cmp === void 0 && (missing6 = "cmp") || data.count === void 0 && (missing6 = "count")) {
-                  const err38 = { instancePath, schemaPath: "#/oneOf/6/required", keyword: "required", params: { missingProperty: missing6 }, message: "must have required property '" + missing6 + "'" };
+                  const err36 = { instancePath, schemaPath: "#/oneOf/6/required", keyword: "required", params: { missingProperty: missing6 }, message: "must have required property '" + missing6 + "'" };
                   if (vErrors === null) {
-                    vErrors = [err38];
+                    vErrors = [err36];
                   } else {
-                    vErrors.push(err38);
+                    vErrors.push(err36);
                   }
                   errors++;
                 } else {
-                  const _errs54 = errors;
+                  const _errs49 = errors;
                   for (const key6 in data) {
                     if (!(key6 === "attackers" || key6 === "cmp" || key6 === "count" || key6 === "defender" || key6 === "event" || key6 === "per_defender" || key6 === "player")) {
-                      const err39 = { instancePath, schemaPath: "#/oneOf/6/additionalProperties", keyword: "additionalProperties", params: { additionalProperty: key6 }, message: "must NOT have additional properties" };
+                      const err37 = { instancePath, schemaPath: "#/oneOf/6/additionalProperties", keyword: "additionalProperties", params: { additionalProperty: key6 }, message: "must NOT have additional properties" };
                       if (vErrors === null) {
-                        vErrors = [err39];
+                        vErrors = [err37];
                       } else {
-                        vErrors.push(err39);
+                        vErrors.push(err37);
                       }
                       errors++;
                       break;
                     }
                   }
-                  if (_errs54 === errors) {
+                  if (_errs49 === errors) {
                     if (data.attackers !== void 0) {
-                      const _errs55 = errors;
+                      const _errs50 = errors;
                       if (!validate555(data.attackers, { instancePath: instancePath + "/attackers", parentData: data, parentDataProperty: "attackers", rootData })) {
                         vErrors = vErrors === null ? validate555.errors : vErrors.concat(validate555.errors);
                         errors = vErrors.length;
                       }
-                      var valid9 = _errs55 === errors;
+                      var valid8 = _errs50 === errors;
                     } else {
-                      var valid9 = true;
+                      var valid8 = true;
                     }
-                    if (valid9) {
+                    if (valid8) {
                       if (data.cmp !== void 0) {
-                        let data18 = data.cmp;
-                        const _errs56 = errors;
-                        if (typeof data18 !== "string") {
-                          const err40 = { instancePath: instancePath + "/cmp", schemaPath: "#/definitions/Cmp/type", keyword: "type", params: { type: "string" }, message: "must be string" };
+                        let data17 = data.cmp;
+                        const _errs51 = errors;
+                        if (typeof data17 !== "string") {
+                          const err38 = { instancePath: instancePath + "/cmp", schemaPath: "#/definitions/Cmp/type", keyword: "type", params: { type: "string" }, message: "must be string" };
                           if (vErrors === null) {
-                            vErrors = [err40];
+                            vErrors = [err38];
                           } else {
-                            vErrors.push(err40);
+                            vErrors.push(err38);
                           }
                           errors++;
                         }
-                        if (!(data18 === "at_least" || data18 === "at_most" || data18 === "exactly")) {
-                          const err41 = { instancePath: instancePath + "/cmp", schemaPath: "#/definitions/Cmp/enum", keyword: "enum", params: { allowedValues: schema455.enum }, message: "must be equal to one of the allowed values" };
+                        if (!(data17 === "at_least" || data17 === "at_most" || data17 === "exactly")) {
+                          const err39 = { instancePath: instancePath + "/cmp", schemaPath: "#/definitions/Cmp/enum", keyword: "enum", params: { allowedValues: schema455.enum }, message: "must be equal to one of the allowed values" };
                           if (vErrors === null) {
-                            vErrors = [err41];
+                            vErrors = [err39];
                           } else {
-                            vErrors.push(err41);
+                            vErrors.push(err39);
                           }
                           errors++;
                         }
-                        var valid9 = _errs56 === errors;
+                        var valid8 = _errs51 === errors;
                       } else {
-                        var valid9 = true;
+                        var valid8 = true;
                       }
-                      if (valid9) {
+                      if (valid8) {
                         if (data.count !== void 0) {
-                          let data19 = data.count;
-                          const _errs59 = errors;
-                          if (!(typeof data19 == "number" && (!(data19 % 1) && !isNaN(data19)) && isFinite(data19))) {
-                            const err42 = { instancePath: instancePath + "/count", schemaPath: "#/oneOf/6/properties/count/type", keyword: "type", params: { type: "integer" }, message: "must be integer" };
+                          let data18 = data.count;
+                          const _errs54 = errors;
+                          if (!(typeof data18 == "number" && (!(data18 % 1) && !isNaN(data18)) && isFinite(data18))) {
+                            const err40 = { instancePath: instancePath + "/count", schemaPath: "#/oneOf/6/properties/count/type", keyword: "type", params: { type: "integer" }, message: "must be integer" };
                             if (vErrors === null) {
-                              vErrors = [err42];
+                              vErrors = [err40];
                             } else {
-                              vErrors.push(err42);
+                              vErrors.push(err40);
                             }
                             errors++;
                           }
-                          if (errors === _errs59) {
-                            if (typeof data19 == "number" && isFinite(data19)) {
-                              if (data19 < 0 || isNaN(data19)) {
-                                const err43 = { instancePath: instancePath + "/count", schemaPath: "#/oneOf/6/properties/count/minimum", keyword: "minimum", params: { comparison: ">=", limit: 0 }, message: "must be >= 0" };
+                          if (errors === _errs54) {
+                            if (typeof data18 == "number" && isFinite(data18)) {
+                              if (data18 < 0 || isNaN(data18)) {
+                                const err41 = { instancePath: instancePath + "/count", schemaPath: "#/oneOf/6/properties/count/minimum", keyword: "minimum", params: { comparison: ">=", limit: 0 }, message: "must be >= 0" };
                                 if (vErrors === null) {
-                                  vErrors = [err43];
+                                  vErrors = [err41];
                                 } else {
-                                  vErrors.push(err43);
+                                  vErrors.push(err41);
                                 }
                                 errors++;
                               } else {
-                                if (!formats0.validate(data19)) {
-                                  const err44 = { instancePath: instancePath + "/count", schemaPath: "#/oneOf/6/properties/count/format", keyword: "format", params: { format: "uint32" }, message: 'must match format "uint32"' };
+                                if (!formats0.validate(data18)) {
+                                  const err42 = { instancePath: instancePath + "/count", schemaPath: "#/oneOf/6/properties/count/format", keyword: "format", params: { format: "uint32" }, message: 'must match format "uint32"' };
                                   if (vErrors === null) {
-                                    vErrors = [err44];
+                                    vErrors = [err42];
                                   } else {
-                                    vErrors.push(err44);
+                                    vErrors.push(err42);
                                   }
                                   errors++;
                                 }
                               }
                             }
                           }
-                          var valid9 = _errs59 === errors;
+                          var valid8 = _errs54 === errors;
                         } else {
-                          var valid9 = true;
+                          var valid8 = true;
                         }
-                        if (valid9) {
+                        if (valid8) {
                           if (data.defender !== void 0) {
-                            let data20 = data.defender;
-                            const _errs61 = errors;
-                            const _errs62 = errors;
-                            let valid11 = false;
-                            const _errs63 = errors;
-                            if (!validate754(data20, { instancePath: instancePath + "/defender", parentData: data, parentDataProperty: "defender", rootData })) {
-                              vErrors = vErrors === null ? validate754.errors : vErrors.concat(validate754.errors);
+                            let data19 = data.defender;
+                            const _errs56 = errors;
+                            const _errs57 = errors;
+                            let valid10 = false;
+                            const _errs58 = errors;
+                            if (!validate753(data19, { instancePath: instancePath + "/defender", parentData: data, parentDataProperty: "defender", rootData })) {
+                              vErrors = vErrors === null ? validate753.errors : vErrors.concat(validate753.errors);
                               errors = vErrors.length;
                             }
-                            var _valid3 = _errs63 === errors;
-                            valid11 = valid11 || _valid3;
-                            if (!valid11) {
-                              const _errs64 = errors;
-                              if (data20 !== null) {
-                                const err45 = { instancePath: instancePath + "/defender", schemaPath: "#/oneOf/6/properties/defender/anyOf/1/type", keyword: "type", params: { type: "null" }, message: "must be null" };
+                            var _valid2 = _errs58 === errors;
+                            valid10 = valid10 || _valid2;
+                            if (!valid10) {
+                              const _errs59 = errors;
+                              if (data19 !== null) {
+                                const err43 = { instancePath: instancePath + "/defender", schemaPath: "#/oneOf/6/properties/defender/anyOf/1/type", keyword: "type", params: { type: "null" }, message: "must be null" };
+                                if (vErrors === null) {
+                                  vErrors = [err43];
+                                } else {
+                                  vErrors.push(err43);
+                                }
+                                errors++;
+                              }
+                              var _valid2 = _errs59 === errors;
+                              valid10 = valid10 || _valid2;
+                            }
+                            if (!valid10) {
+                              const err44 = { instancePath: instancePath + "/defender", schemaPath: "#/oneOf/6/properties/defender/anyOf", keyword: "anyOf", params: {}, message: "must match a schema in anyOf" };
+                              if (vErrors === null) {
+                                vErrors = [err44];
+                              } else {
+                                vErrors.push(err44);
+                              }
+                              errors++;
+                            } else {
+                              errors = _errs57;
+                              if (vErrors !== null) {
+                                if (_errs57) {
+                                  vErrors.length = _errs57;
+                                } else {
+                                  vErrors = null;
+                                }
+                              }
+                            }
+                            var valid8 = _errs56 === errors;
+                          } else {
+                            var valid8 = true;
+                          }
+                          if (valid8) {
+                            if (data.event !== void 0) {
+                              let data20 = data.event;
+                              const _errs61 = errors;
+                              if (typeof data20 !== "string") {
+                                const err45 = { instancePath: instancePath + "/event", schemaPath: "#/oneOf/6/properties/event/type", keyword: "type", params: { type: "string" }, message: "must be string" };
                                 if (vErrors === null) {
                                   vErrors = [err45];
                                 } else {
@@ -21902,83 +21861,45 @@ function validate745(data, { instancePath = "", parentData, parentDataProperty, 
                                 }
                                 errors++;
                               }
-                              var _valid3 = _errs64 === errors;
-                              valid11 = valid11 || _valid3;
-                            }
-                            if (!valid11) {
-                              const err46 = { instancePath: instancePath + "/defender", schemaPath: "#/oneOf/6/properties/defender/anyOf", keyword: "anyOf", params: {}, message: "must match a schema in anyOf" };
-                              if (vErrors === null) {
-                                vErrors = [err46];
-                              } else {
-                                vErrors.push(err46);
-                              }
-                              errors++;
-                            } else {
-                              errors = _errs62;
-                              if (vErrors !== null) {
-                                if (_errs62) {
-                                  vErrors.length = _errs62;
-                                } else {
-                                  vErrors = null;
-                                }
-                              }
-                            }
-                            var valid9 = _errs61 === errors;
-                          } else {
-                            var valid9 = true;
-                          }
-                          if (valid9) {
-                            if (data.event !== void 0) {
-                              let data21 = data.event;
-                              const _errs66 = errors;
-                              if (typeof data21 !== "string") {
-                                const err47 = { instancePath: instancePath + "/event", schemaPath: "#/oneOf/6/properties/event/type", keyword: "type", params: { type: "string" }, message: "must be string" };
+                              if ("attack_declaration" !== data20) {
+                                const err46 = { instancePath: instancePath + "/event", schemaPath: "#/oneOf/6/properties/event/const", keyword: "const", params: { allowedValue: "attack_declaration" }, message: "must be equal to constant" };
                                 if (vErrors === null) {
-                                  vErrors = [err47];
+                                  vErrors = [err46];
                                 } else {
-                                  vErrors.push(err47);
+                                  vErrors.push(err46);
                                 }
                                 errors++;
                               }
-                              if ("attack_declaration" !== data21) {
-                                const err48 = { instancePath: instancePath + "/event", schemaPath: "#/oneOf/6/properties/event/const", keyword: "const", params: { allowedValue: "attack_declaration" }, message: "must be equal to constant" };
-                                if (vErrors === null) {
-                                  vErrors = [err48];
-                                } else {
-                                  vErrors.push(err48);
-                                }
-                                errors++;
-                              }
-                              var valid9 = _errs66 === errors;
+                              var valid8 = _errs61 === errors;
                             } else {
-                              var valid9 = true;
+                              var valid8 = true;
                             }
-                            if (valid9) {
+                            if (valid8) {
                               if (data.per_defender !== void 0) {
-                                const _errs68 = errors;
+                                const _errs63 = errors;
                                 if (typeof data.per_defender !== "boolean") {
-                                  const err49 = { instancePath: instancePath + "/per_defender", schemaPath: "#/oneOf/6/properties/per_defender/type", keyword: "type", params: { type: "boolean" }, message: "must be boolean" };
+                                  const err47 = { instancePath: instancePath + "/per_defender", schemaPath: "#/oneOf/6/properties/per_defender/type", keyword: "type", params: { type: "boolean" }, message: "must be boolean" };
                                   if (vErrors === null) {
-                                    vErrors = [err49];
+                                    vErrors = [err47];
                                   } else {
-                                    vErrors.push(err49);
+                                    vErrors.push(err47);
                                   }
                                   errors++;
                                 }
-                                var valid9 = _errs68 === errors;
+                                var valid8 = _errs63 === errors;
                               } else {
-                                var valid9 = true;
+                                var valid8 = true;
                               }
-                              if (valid9) {
+                              if (valid8) {
                                 if (data.player !== void 0) {
-                                  const _errs70 = errors;
+                                  const _errs65 = errors;
                                   if (!validate567(data.player, { instancePath: instancePath + "/player", parentData: data, parentDataProperty: "player", rootData })) {
                                     vErrors = vErrors === null ? validate567.errors : vErrors.concat(validate567.errors);
                                     errors = vErrors.length;
                                   }
-                                  var valid9 = _errs70 === errors;
+                                  var valid8 = _errs65 === errors;
                                 } else {
-                                  var valid9 = true;
+                                  var valid8 = true;
                                 }
                               }
                             }
@@ -21989,16 +21910,16 @@ function validate745(data, { instancePath = "", parentData, parentDataProperty, 
                   }
                 }
               } else {
-                const err50 = { instancePath, schemaPath: "#/oneOf/6/type", keyword: "type", params: { type: "object" }, message: "must be object" };
+                const err48 = { instancePath, schemaPath: "#/oneOf/6/type", keyword: "type", params: { type: "object" }, message: "must be object" };
                 if (vErrors === null) {
-                  vErrors = [err50];
+                  vErrors = [err48];
                 } else {
-                  vErrors.push(err50);
+                  vErrors.push(err48);
                 }
                 errors++;
               }
             }
-            var _valid0 = _errs52 === errors;
+            var _valid0 = _errs47 === errors;
             if (_valid0 && valid0) {
               valid0 = false;
               passing0 = [passing0, 6];
@@ -22007,83 +21928,83 @@ function validate745(data, { instancePath = "", parentData, parentDataProperty, 
                 valid0 = true;
                 passing0 = 6;
               }
-              const _errs71 = errors;
-              if (errors === _errs71) {
+              const _errs66 = errors;
+              if (errors === _errs66) {
                 if (data && typeof data == "object" && !Array.isArray(data)) {
                   let missing7;
                   if (data.event === void 0 && (missing7 = "event") || data.attacker === void 0 && (missing7 = "attacker")) {
-                    const err51 = { instancePath, schemaPath: "#/oneOf/7/required", keyword: "required", params: { missingProperty: missing7 }, message: "must have required property '" + missing7 + "'" };
+                    const err49 = { instancePath, schemaPath: "#/oneOf/7/required", keyword: "required", params: { missingProperty: missing7 }, message: "must have required property '" + missing7 + "'" };
                     if (vErrors === null) {
-                      vErrors = [err51];
+                      vErrors = [err49];
                     } else {
-                      vErrors.push(err51);
+                      vErrors.push(err49);
                     }
                     errors++;
                   } else {
-                    const _errs73 = errors;
+                    const _errs68 = errors;
                     for (const key7 in data) {
                       if (!(key7 === "attacker" || key7 === "event")) {
-                        const err52 = { instancePath, schemaPath: "#/oneOf/7/additionalProperties", keyword: "additionalProperties", params: { additionalProperty: key7 }, message: "must NOT have additional properties" };
+                        const err50 = { instancePath, schemaPath: "#/oneOf/7/additionalProperties", keyword: "additionalProperties", params: { additionalProperty: key7 }, message: "must NOT have additional properties" };
                         if (vErrors === null) {
-                          vErrors = [err52];
+                          vErrors = [err50];
                         } else {
-                          vErrors.push(err52);
+                          vErrors.push(err50);
                         }
                         errors++;
                         break;
                       }
                     }
-                    if (_errs73 === errors) {
+                    if (_errs68 === errors) {
                       if (data.attacker !== void 0) {
-                        const _errs74 = errors;
+                        const _errs69 = errors;
                         if (!validate555(data.attacker, { instancePath: instancePath + "/attacker", parentData: data, parentDataProperty: "attacker", rootData })) {
                           vErrors = vErrors === null ? validate555.errors : vErrors.concat(validate555.errors);
                           errors = vErrors.length;
                         }
-                        var valid12 = _errs74 === errors;
+                        var valid11 = _errs69 === errors;
                       } else {
-                        var valid12 = true;
+                        var valid11 = true;
                       }
-                      if (valid12) {
+                      if (valid11) {
                         if (data.event !== void 0) {
-                          let data25 = data.event;
-                          const _errs75 = errors;
-                          if (typeof data25 !== "string") {
-                            const err53 = { instancePath: instancePath + "/event", schemaPath: "#/oneOf/7/properties/event/type", keyword: "type", params: { type: "string" }, message: "must be string" };
+                          let data24 = data.event;
+                          const _errs70 = errors;
+                          if (typeof data24 !== "string") {
+                            const err51 = { instancePath: instancePath + "/event", schemaPath: "#/oneOf/7/properties/event/type", keyword: "type", params: { type: "string" }, message: "must be string" };
                             if (vErrors === null) {
-                              vErrors = [err53];
+                              vErrors = [err51];
                             } else {
-                              vErrors.push(err53);
+                              vErrors.push(err51);
                             }
                             errors++;
                           }
-                          if ("attacks_alone" !== data25) {
-                            const err54 = { instancePath: instancePath + "/event", schemaPath: "#/oneOf/7/properties/event/const", keyword: "const", params: { allowedValue: "attacks_alone" }, message: "must be equal to constant" };
+                          if ("attacks_alone" !== data24) {
+                            const err52 = { instancePath: instancePath + "/event", schemaPath: "#/oneOf/7/properties/event/const", keyword: "const", params: { allowedValue: "attacks_alone" }, message: "must be equal to constant" };
                             if (vErrors === null) {
-                              vErrors = [err54];
+                              vErrors = [err52];
                             } else {
-                              vErrors.push(err54);
+                              vErrors.push(err52);
                             }
                             errors++;
                           }
-                          var valid12 = _errs75 === errors;
+                          var valid11 = _errs70 === errors;
                         } else {
-                          var valid12 = true;
+                          var valid11 = true;
                         }
                       }
                     }
                   }
                 } else {
-                  const err55 = { instancePath, schemaPath: "#/oneOf/7/type", keyword: "type", params: { type: "object" }, message: "must be object" };
+                  const err53 = { instancePath, schemaPath: "#/oneOf/7/type", keyword: "type", params: { type: "object" }, message: "must be object" };
                   if (vErrors === null) {
-                    vErrors = [err55];
+                    vErrors = [err53];
                   } else {
-                    vErrors.push(err55);
+                    vErrors.push(err53);
                   }
                   errors++;
                 }
               }
-              var _valid0 = _errs71 === errors;
+              var _valid0 = _errs66 === errors;
               if (_valid0 && valid0) {
                 valid0 = false;
                 passing0 = [passing0, 7];
@@ -22092,83 +22013,83 @@ function validate745(data, { instancePath = "", parentData, parentDataProperty, 
                   valid0 = true;
                   passing0 = 7;
                 }
-                const _errs77 = errors;
-                if (errors === _errs77) {
+                const _errs72 = errors;
+                if (errors === _errs72) {
                   if (data && typeof data == "object" && !Array.isArray(data)) {
                     let missing8;
                     if (data.event === void 0 && (missing8 = "event") || data.attacker === void 0 && (missing8 = "attacker")) {
-                      const err56 = { instancePath, schemaPath: "#/oneOf/8/required", keyword: "required", params: { missingProperty: missing8 }, message: "must have required property '" + missing8 + "'" };
+                      const err54 = { instancePath, schemaPath: "#/oneOf/8/required", keyword: "required", params: { missingProperty: missing8 }, message: "must have required property '" + missing8 + "'" };
                       if (vErrors === null) {
-                        vErrors = [err56];
+                        vErrors = [err54];
                       } else {
-                        vErrors.push(err56);
+                        vErrors.push(err54);
                       }
                       errors++;
                     } else {
-                      const _errs79 = errors;
+                      const _errs74 = errors;
                       for (const key8 in data) {
                         if (!(key8 === "attacker" || key8 === "event")) {
-                          const err57 = { instancePath, schemaPath: "#/oneOf/8/additionalProperties", keyword: "additionalProperties", params: { additionalProperty: key8 }, message: "must NOT have additional properties" };
+                          const err55 = { instancePath, schemaPath: "#/oneOf/8/additionalProperties", keyword: "additionalProperties", params: { additionalProperty: key8 }, message: "must NOT have additional properties" };
                           if (vErrors === null) {
-                            vErrors = [err57];
+                            vErrors = [err55];
                           } else {
-                            vErrors.push(err57);
+                            vErrors.push(err55);
                           }
                           errors++;
                           break;
                         }
                       }
-                      if (_errs79 === errors) {
+                      if (_errs74 === errors) {
                         if (data.attacker !== void 0) {
-                          const _errs80 = errors;
+                          const _errs75 = errors;
                           if (!validate555(data.attacker, { instancePath: instancePath + "/attacker", parentData: data, parentDataProperty: "attacker", rootData })) {
                             vErrors = vErrors === null ? validate555.errors : vErrors.concat(validate555.errors);
                             errors = vErrors.length;
                           }
-                          var valid13 = _errs80 === errors;
+                          var valid12 = _errs75 === errors;
                         } else {
-                          var valid13 = true;
+                          var valid12 = true;
                         }
-                        if (valid13) {
+                        if (valid12) {
                           if (data.event !== void 0) {
-                            let data27 = data.event;
-                            const _errs81 = errors;
-                            if (typeof data27 !== "string") {
-                              const err58 = { instancePath: instancePath + "/event", schemaPath: "#/oneOf/8/properties/event/type", keyword: "type", params: { type: "string" }, message: "must be string" };
+                            let data26 = data.event;
+                            const _errs76 = errors;
+                            if (typeof data26 !== "string") {
+                              const err56 = { instancePath: instancePath + "/event", schemaPath: "#/oneOf/8/properties/event/type", keyword: "type", params: { type: "string" }, message: "must be string" };
                               if (vErrors === null) {
-                                vErrors = [err58];
+                                vErrors = [err56];
                               } else {
-                                vErrors.push(err58);
+                                vErrors.push(err56);
                               }
                               errors++;
                             }
-                            if ("attacks_with_greater_power" !== data27) {
-                              const err59 = { instancePath: instancePath + "/event", schemaPath: "#/oneOf/8/properties/event/const", keyword: "const", params: { allowedValue: "attacks_with_greater_power" }, message: "must be equal to constant" };
+                            if ("attacks_with_greater_power" !== data26) {
+                              const err57 = { instancePath: instancePath + "/event", schemaPath: "#/oneOf/8/properties/event/const", keyword: "const", params: { allowedValue: "attacks_with_greater_power" }, message: "must be equal to constant" };
                               if (vErrors === null) {
-                                vErrors = [err59];
+                                vErrors = [err57];
                               } else {
-                                vErrors.push(err59);
+                                vErrors.push(err57);
                               }
                               errors++;
                             }
-                            var valid13 = _errs81 === errors;
+                            var valid12 = _errs76 === errors;
                           } else {
-                            var valid13 = true;
+                            var valid12 = true;
                           }
                         }
                       }
                     }
                   } else {
-                    const err60 = { instancePath, schemaPath: "#/oneOf/8/type", keyword: "type", params: { type: "object" }, message: "must be object" };
+                    const err58 = { instancePath, schemaPath: "#/oneOf/8/type", keyword: "type", params: { type: "object" }, message: "must be object" };
                     if (vErrors === null) {
-                      vErrors = [err60];
+                      vErrors = [err58];
                     } else {
-                      vErrors.push(err60);
+                      vErrors.push(err58);
                     }
                     errors++;
                   }
                 }
-                var _valid0 = _errs77 === errors;
+                var _valid0 = _errs72 === errors;
                 if (_valid0 && valid0) {
                   valid0 = false;
                   passing0 = [passing0, 8];
@@ -22177,83 +22098,83 @@ function validate745(data, { instancePath = "", parentData, parentDataProperty, 
                     valid0 = true;
                     passing0 = 8;
                   }
-                  const _errs83 = errors;
-                  if (errors === _errs83) {
+                  const _errs78 = errors;
+                  if (errors === _errs78) {
                     if (data && typeof data == "object" && !Array.isArray(data)) {
                       let missing9;
                       if (data.event === void 0 && (missing9 = "event") || data.attacker === void 0 && (missing9 = "attacker")) {
-                        const err61 = { instancePath, schemaPath: "#/oneOf/9/required", keyword: "required", params: { missingProperty: missing9 }, message: "must have required property '" + missing9 + "'" };
+                        const err59 = { instancePath, schemaPath: "#/oneOf/9/required", keyword: "required", params: { missingProperty: missing9 }, message: "must have required property '" + missing9 + "'" };
                         if (vErrors === null) {
-                          vErrors = [err61];
+                          vErrors = [err59];
                         } else {
-                          vErrors.push(err61);
+                          vErrors.push(err59);
                         }
                         errors++;
                       } else {
-                        const _errs85 = errors;
+                        const _errs80 = errors;
                         for (const key9 in data) {
                           if (!(key9 === "attacker" || key9 === "event")) {
-                            const err62 = { instancePath, schemaPath: "#/oneOf/9/additionalProperties", keyword: "additionalProperties", params: { additionalProperty: key9 }, message: "must NOT have additional properties" };
+                            const err60 = { instancePath, schemaPath: "#/oneOf/9/additionalProperties", keyword: "additionalProperties", params: { additionalProperty: key9 }, message: "must NOT have additional properties" };
                             if (vErrors === null) {
-                              vErrors = [err62];
+                              vErrors = [err60];
                             } else {
-                              vErrors.push(err62);
+                              vErrors.push(err60);
                             }
                             errors++;
                             break;
                           }
                         }
-                        if (_errs85 === errors) {
+                        if (_errs80 === errors) {
                           if (data.attacker !== void 0) {
-                            const _errs86 = errors;
+                            const _errs81 = errors;
                             if (!validate555(data.attacker, { instancePath: instancePath + "/attacker", parentData: data, parentDataProperty: "attacker", rootData })) {
                               vErrors = vErrors === null ? validate555.errors : vErrors.concat(validate555.errors);
                               errors = vErrors.length;
                             }
-                            var valid14 = _errs86 === errors;
+                            var valid13 = _errs81 === errors;
                           } else {
-                            var valid14 = true;
+                            var valid13 = true;
                           }
-                          if (valid14) {
+                          if (valid13) {
                             if (data.event !== void 0) {
-                              let data29 = data.event;
-                              const _errs87 = errors;
-                              if (typeof data29 !== "string") {
-                                const err63 = { instancePath: instancePath + "/event", schemaPath: "#/oneOf/9/properties/event/type", keyword: "type", params: { type: "string" }, message: "must be string" };
+                              let data28 = data.event;
+                              const _errs82 = errors;
+                              if (typeof data28 !== "string") {
+                                const err61 = { instancePath: instancePath + "/event", schemaPath: "#/oneOf/9/properties/event/type", keyword: "type", params: { type: "string" }, message: "must be string" };
                                 if (vErrors === null) {
-                                  vErrors = [err63];
+                                  vErrors = [err61];
                                 } else {
-                                  vErrors.push(err63);
+                                  vErrors.push(err61);
                                 }
                                 errors++;
                               }
-                              if ("attacks_unblocked" !== data29) {
-                                const err64 = { instancePath: instancePath + "/event", schemaPath: "#/oneOf/9/properties/event/const", keyword: "const", params: { allowedValue: "attacks_unblocked" }, message: "must be equal to constant" };
+                              if ("attacks_unblocked" !== data28) {
+                                const err62 = { instancePath: instancePath + "/event", schemaPath: "#/oneOf/9/properties/event/const", keyword: "const", params: { allowedValue: "attacks_unblocked" }, message: "must be equal to constant" };
                                 if (vErrors === null) {
-                                  vErrors = [err64];
+                                  vErrors = [err62];
                                 } else {
-                                  vErrors.push(err64);
+                                  vErrors.push(err62);
                                 }
                                 errors++;
                               }
-                              var valid14 = _errs87 === errors;
+                              var valid13 = _errs82 === errors;
                             } else {
-                              var valid14 = true;
+                              var valid13 = true;
                             }
                           }
                         }
                       }
                     } else {
-                      const err65 = { instancePath, schemaPath: "#/oneOf/9/type", keyword: "type", params: { type: "object" }, message: "must be object" };
+                      const err63 = { instancePath, schemaPath: "#/oneOf/9/type", keyword: "type", params: { type: "object" }, message: "must be object" };
                       if (vErrors === null) {
-                        vErrors = [err65];
+                        vErrors = [err63];
                       } else {
-                        vErrors.push(err65);
+                        vErrors.push(err63);
                       }
                       errors++;
                     }
                   }
-                  var _valid0 = _errs83 === errors;
+                  var _valid0 = _errs78 === errors;
                   if (_valid0 && valid0) {
                     valid0 = false;
                     passing0 = [passing0, 9];
@@ -22262,106 +22183,106 @@ function validate745(data, { instancePath = "", parentData, parentDataProperty, 
                       valid0 = true;
                       passing0 = 9;
                     }
-                    const _errs89 = errors;
-                    if (errors === _errs89) {
+                    const _errs84 = errors;
+                    if (errors === _errs84) {
                       if (data && typeof data == "object" && !Array.isArray(data)) {
                         let missing10;
                         if (data.event === void 0 && (missing10 = "event") || data.caster === void 0 && (missing10 = "caster") || data.spell === void 0 && (missing10 = "spell")) {
-                          const err66 = { instancePath, schemaPath: "#/oneOf/10/required", keyword: "required", params: { missingProperty: missing10 }, message: "must have required property '" + missing10 + "'" };
+                          const err64 = { instancePath, schemaPath: "#/oneOf/10/required", keyword: "required", params: { missingProperty: missing10 }, message: "must have required property '" + missing10 + "'" };
                           if (vErrors === null) {
-                            vErrors = [err66];
+                            vErrors = [err64];
                           } else {
-                            vErrors.push(err66);
+                            vErrors.push(err64);
                           }
                           errors++;
                         } else {
-                          const _errs91 = errors;
+                          const _errs86 = errors;
                           for (const key10 in data) {
                             if (!(key10 === "caster" || key10 === "event" || key10 === "spell" || key10 === "target" || key10 === "targets_source")) {
-                              const err67 = { instancePath, schemaPath: "#/oneOf/10/additionalProperties", keyword: "additionalProperties", params: { additionalProperty: key10 }, message: "must NOT have additional properties" };
+                              const err65 = { instancePath, schemaPath: "#/oneOf/10/additionalProperties", keyword: "additionalProperties", params: { additionalProperty: key10 }, message: "must NOT have additional properties" };
                               if (vErrors === null) {
-                                vErrors = [err67];
+                                vErrors = [err65];
                               } else {
-                                vErrors.push(err67);
+                                vErrors.push(err65);
                               }
                               errors++;
                               break;
                             }
                           }
-                          if (_errs91 === errors) {
+                          if (_errs86 === errors) {
                             if (data.caster !== void 0) {
-                              const _errs92 = errors;
+                              const _errs87 = errors;
                               if (!validate567(data.caster, { instancePath: instancePath + "/caster", parentData: data, parentDataProperty: "caster", rootData })) {
                                 vErrors = vErrors === null ? validate567.errors : vErrors.concat(validate567.errors);
                                 errors = vErrors.length;
                               }
-                              var valid15 = _errs92 === errors;
+                              var valid14 = _errs87 === errors;
                             } else {
-                              var valid15 = true;
+                              var valid14 = true;
                             }
-                            if (valid15) {
+                            if (valid14) {
                               if (data.event !== void 0) {
-                                let data31 = data.event;
-                                const _errs93 = errors;
-                                if (typeof data31 !== "string") {
-                                  const err68 = { instancePath: instancePath + "/event", schemaPath: "#/oneOf/10/properties/event/type", keyword: "type", params: { type: "string" }, message: "must be string" };
+                                let data30 = data.event;
+                                const _errs88 = errors;
+                                if (typeof data30 !== "string") {
+                                  const err66 = { instancePath: instancePath + "/event", schemaPath: "#/oneOf/10/properties/event/type", keyword: "type", params: { type: "string" }, message: "must be string" };
                                   if (vErrors === null) {
-                                    vErrors = [err68];
+                                    vErrors = [err66];
                                   } else {
-                                    vErrors.push(err68);
+                                    vErrors.push(err66);
                                   }
                                   errors++;
                                 }
-                                if ("cast" !== data31) {
-                                  const err69 = { instancePath: instancePath + "/event", schemaPath: "#/oneOf/10/properties/event/const", keyword: "const", params: { allowedValue: "cast" }, message: "must be equal to constant" };
+                                if ("cast" !== data30) {
+                                  const err67 = { instancePath: instancePath + "/event", schemaPath: "#/oneOf/10/properties/event/const", keyword: "const", params: { allowedValue: "cast" }, message: "must be equal to constant" };
                                   if (vErrors === null) {
-                                    vErrors = [err69];
+                                    vErrors = [err67];
                                   } else {
-                                    vErrors.push(err69);
+                                    vErrors.push(err67);
                                   }
                                   errors++;
                                 }
-                                var valid15 = _errs93 === errors;
+                                var valid14 = _errs88 === errors;
                               } else {
-                                var valid15 = true;
+                                var valid14 = true;
                               }
-                              if (valid15) {
+                              if (valid14) {
                                 if (data.spell !== void 0) {
-                                  const _errs95 = errors;
+                                  const _errs90 = errors;
                                   if (!validate555(data.spell, { instancePath: instancePath + "/spell", parentData: data, parentDataProperty: "spell", rootData })) {
                                     vErrors = vErrors === null ? validate555.errors : vErrors.concat(validate555.errors);
                                     errors = vErrors.length;
                                   }
-                                  var valid15 = _errs95 === errors;
+                                  var valid14 = _errs90 === errors;
                                 } else {
-                                  var valid15 = true;
+                                  var valid14 = true;
                                 }
-                                if (valid15) {
+                                if (valid14) {
                                   if (data.target !== void 0) {
-                                    const _errs96 = errors;
+                                    const _errs91 = errors;
                                     if (!validate555(data.target, { instancePath: instancePath + "/target", parentData: data, parentDataProperty: "target", rootData })) {
                                       vErrors = vErrors === null ? validate555.errors : vErrors.concat(validate555.errors);
                                       errors = vErrors.length;
                                     }
-                                    var valid15 = _errs96 === errors;
+                                    var valid14 = _errs91 === errors;
                                   } else {
-                                    var valid15 = true;
+                                    var valid14 = true;
                                   }
-                                  if (valid15) {
+                                  if (valid14) {
                                     if (data.targets_source !== void 0) {
-                                      const _errs98 = errors;
+                                      const _errs93 = errors;
                                       if (typeof data.targets_source !== "boolean") {
-                                        const err70 = { instancePath: instancePath + "/targets_source", schemaPath: "#/oneOf/10/properties/targets_source/type", keyword: "type", params: { type: "boolean" }, message: "must be boolean" };
+                                        const err68 = { instancePath: instancePath + "/targets_source", schemaPath: "#/oneOf/10/properties/targets_source/type", keyword: "type", params: { type: "boolean" }, message: "must be boolean" };
                                         if (vErrors === null) {
-                                          vErrors = [err70];
+                                          vErrors = [err68];
                                         } else {
-                                          vErrors.push(err70);
+                                          vErrors.push(err68);
                                         }
                                         errors++;
                                       }
-                                      var valid15 = _errs98 === errors;
+                                      var valid14 = _errs93 === errors;
                                     } else {
-                                      var valid15 = true;
+                                      var valid14 = true;
                                     }
                                   }
                                 }
@@ -22370,16 +22291,16 @@ function validate745(data, { instancePath = "", parentData, parentDataProperty, 
                           }
                         }
                       } else {
-                        const err71 = { instancePath, schemaPath: "#/oneOf/10/type", keyword: "type", params: { type: "object" }, message: "must be object" };
+                        const err69 = { instancePath, schemaPath: "#/oneOf/10/type", keyword: "type", params: { type: "object" }, message: "must be object" };
                         if (vErrors === null) {
-                          vErrors = [err71];
+                          vErrors = [err69];
                         } else {
-                          vErrors.push(err71);
+                          vErrors.push(err69);
                         }
                         errors++;
                       }
                     }
-                    var _valid0 = _errs89 === errors;
+                    var _valid0 = _errs84 === errors;
                     if (_valid0 && valid0) {
                       valid0 = false;
                       passing0 = [passing0, 10];
@@ -22388,83 +22309,83 @@ function validate745(data, { instancePath = "", parentData, parentDataProperty, 
                         valid0 = true;
                         passing0 = 10;
                       }
-                      const _errs100 = errors;
-                      if (errors === _errs100) {
+                      const _errs95 = errors;
+                      if (errors === _errs95) {
                         if (data && typeof data == "object" && !Array.isArray(data)) {
                           let missing11;
                           if (data.event === void 0 && (missing11 = "event") || data.spell === void 0 && (missing11 = "spell")) {
-                            const err72 = { instancePath, schemaPath: "#/oneOf/11/required", keyword: "required", params: { missingProperty: missing11 }, message: "must have required property '" + missing11 + "'" };
+                            const err70 = { instancePath, schemaPath: "#/oneOf/11/required", keyword: "required", params: { missingProperty: missing11 }, message: "must have required property '" + missing11 + "'" };
                             if (vErrors === null) {
-                              vErrors = [err72];
+                              vErrors = [err70];
                             } else {
-                              vErrors.push(err72);
+                              vErrors.push(err70);
                             }
                             errors++;
                           } else {
-                            const _errs102 = errors;
+                            const _errs97 = errors;
                             for (const key11 in data) {
                               if (!(key11 === "event" || key11 === "spell")) {
-                                const err73 = { instancePath, schemaPath: "#/oneOf/11/additionalProperties", keyword: "additionalProperties", params: { additionalProperty: key11 }, message: "must NOT have additional properties" };
+                                const err71 = { instancePath, schemaPath: "#/oneOf/11/additionalProperties", keyword: "additionalProperties", params: { additionalProperty: key11 }, message: "must NOT have additional properties" };
                                 if (vErrors === null) {
-                                  vErrors = [err73];
+                                  vErrors = [err71];
                                 } else {
-                                  vErrors.push(err73);
+                                  vErrors.push(err71);
                                 }
                                 errors++;
                                 break;
                               }
                             }
-                            if (_errs102 === errors) {
+                            if (_errs97 === errors) {
                               if (data.event !== void 0) {
-                                let data35 = data.event;
-                                const _errs103 = errors;
-                                if (typeof data35 !== "string") {
-                                  const err74 = { instancePath: instancePath + "/event", schemaPath: "#/oneOf/11/properties/event/type", keyword: "type", params: { type: "string" }, message: "must be string" };
+                                let data34 = data.event;
+                                const _errs98 = errors;
+                                if (typeof data34 !== "string") {
+                                  const err72 = { instancePath: instancePath + "/event", schemaPath: "#/oneOf/11/properties/event/type", keyword: "type", params: { type: "string" }, message: "must be string" };
                                   if (vErrors === null) {
-                                    vErrors = [err74];
+                                    vErrors = [err72];
                                   } else {
-                                    vErrors.push(err74);
+                                    vErrors.push(err72);
                                   }
                                   errors++;
                                 }
-                                if ("mana_spent" !== data35) {
-                                  const err75 = { instancePath: instancePath + "/event", schemaPath: "#/oneOf/11/properties/event/const", keyword: "const", params: { allowedValue: "mana_spent" }, message: "must be equal to constant" };
+                                if ("mana_spent" !== data34) {
+                                  const err73 = { instancePath: instancePath + "/event", schemaPath: "#/oneOf/11/properties/event/const", keyword: "const", params: { allowedValue: "mana_spent" }, message: "must be equal to constant" };
                                   if (vErrors === null) {
-                                    vErrors = [err75];
+                                    vErrors = [err73];
                                   } else {
-                                    vErrors.push(err75);
+                                    vErrors.push(err73);
                                   }
                                   errors++;
                                 }
-                                var valid17 = _errs103 === errors;
+                                var valid16 = _errs98 === errors;
                               } else {
-                                var valid17 = true;
+                                var valid16 = true;
                               }
-                              if (valid17) {
+                              if (valid16) {
                                 if (data.spell !== void 0) {
-                                  const _errs105 = errors;
+                                  const _errs100 = errors;
                                   if (!validate555(data.spell, { instancePath: instancePath + "/spell", parentData: data, parentDataProperty: "spell", rootData })) {
                                     vErrors = vErrors === null ? validate555.errors : vErrors.concat(validate555.errors);
                                     errors = vErrors.length;
                                   }
-                                  var valid17 = _errs105 === errors;
+                                  var valid16 = _errs100 === errors;
                                 } else {
-                                  var valid17 = true;
+                                  var valid16 = true;
                                 }
                               }
                             }
                           }
                         } else {
-                          const err76 = { instancePath, schemaPath: "#/oneOf/11/type", keyword: "type", params: { type: "object" }, message: "must be object" };
+                          const err74 = { instancePath, schemaPath: "#/oneOf/11/type", keyword: "type", params: { type: "object" }, message: "must be object" };
                           if (vErrors === null) {
-                            vErrors = [err76];
+                            vErrors = [err74];
                           } else {
-                            vErrors.push(err76);
+                            vErrors.push(err74);
                           }
                           errors++;
                         }
                       }
-                      var _valid0 = _errs100 === errors;
+                      var _valid0 = _errs95 === errors;
                       if (_valid0 && valid0) {
                         valid0 = false;
                         passing0 = [passing0, 11];
@@ -22473,105 +22394,105 @@ function validate745(data, { instancePath = "", parentData, parentDataProperty, 
                           valid0 = true;
                           passing0 = 11;
                         }
-                        const _errs106 = errors;
-                        if (errors === _errs106) {
+                        const _errs101 = errors;
+                        if (errors === _errs101) {
                           if (data && typeof data == "object" && !Array.isArray(data)) {
                             let missing12;
                             if (data.event === void 0 && (missing12 = "event") || data.object === void 0 && (missing12 = "object") || data.by === void 0 && (missing12 = "by") || data.kind === void 0 && (missing12 = "kind")) {
-                              const err77 = { instancePath, schemaPath: "#/oneOf/12/required", keyword: "required", params: { missingProperty: missing12 }, message: "must have required property '" + missing12 + "'" };
+                              const err75 = { instancePath, schemaPath: "#/oneOf/12/required", keyword: "required", params: { missingProperty: missing12 }, message: "must have required property '" + missing12 + "'" };
                               if (vErrors === null) {
-                                vErrors = [err77];
+                                vErrors = [err75];
                               } else {
-                                vErrors.push(err77);
+                                vErrors.push(err75);
                               }
                               errors++;
                             } else {
-                              const _errs108 = errors;
+                              const _errs103 = errors;
                               for (const key12 in data) {
                                 if (!(key12 === "by" || key12 === "event" || key12 === "kind" || key12 === "object")) {
-                                  const err78 = { instancePath, schemaPath: "#/oneOf/12/additionalProperties", keyword: "additionalProperties", params: { additionalProperty: key12 }, message: "must NOT have additional properties" };
+                                  const err76 = { instancePath, schemaPath: "#/oneOf/12/additionalProperties", keyword: "additionalProperties", params: { additionalProperty: key12 }, message: "must NOT have additional properties" };
                                   if (vErrors === null) {
-                                    vErrors = [err78];
+                                    vErrors = [err76];
                                   } else {
-                                    vErrors.push(err78);
+                                    vErrors.push(err76);
                                   }
                                   errors++;
                                   break;
                                 }
                               }
-                              if (_errs108 === errors) {
+                              if (_errs103 === errors) {
                                 if (data.by !== void 0) {
-                                  const _errs109 = errors;
+                                  const _errs104 = errors;
                                   if (!validate567(data.by, { instancePath: instancePath + "/by", parentData: data, parentDataProperty: "by", rootData })) {
                                     vErrors = vErrors === null ? validate567.errors : vErrors.concat(validate567.errors);
                                     errors = vErrors.length;
                                   }
-                                  var valid18 = _errs109 === errors;
+                                  var valid17 = _errs104 === errors;
                                 } else {
-                                  var valid18 = true;
+                                  var valid17 = true;
                                 }
-                                if (valid18) {
+                                if (valid17) {
                                   if (data.event !== void 0) {
-                                    let data38 = data.event;
-                                    const _errs110 = errors;
-                                    if (typeof data38 !== "string") {
-                                      const err79 = { instancePath: instancePath + "/event", schemaPath: "#/oneOf/12/properties/event/type", keyword: "type", params: { type: "string" }, message: "must be string" };
+                                    let data37 = data.event;
+                                    const _errs105 = errors;
+                                    if (typeof data37 !== "string") {
+                                      const err77 = { instancePath: instancePath + "/event", schemaPath: "#/oneOf/12/properties/event/type", keyword: "type", params: { type: "string" }, message: "must be string" };
                                       if (vErrors === null) {
-                                        vErrors = [err79];
+                                        vErrors = [err77];
                                       } else {
-                                        vErrors.push(err79);
+                                        vErrors.push(err77);
                                       }
                                       errors++;
                                     }
-                                    if ("becomes_target" !== data38) {
-                                      const err80 = { instancePath: instancePath + "/event", schemaPath: "#/oneOf/12/properties/event/const", keyword: "const", params: { allowedValue: "becomes_target" }, message: "must be equal to constant" };
+                                    if ("becomes_target" !== data37) {
+                                      const err78 = { instancePath: instancePath + "/event", schemaPath: "#/oneOf/12/properties/event/const", keyword: "const", params: { allowedValue: "becomes_target" }, message: "must be equal to constant" };
                                       if (vErrors === null) {
-                                        vErrors = [err80];
+                                        vErrors = [err78];
                                       } else {
-                                        vErrors.push(err80);
+                                        vErrors.push(err78);
                                       }
                                       errors++;
                                     }
-                                    var valid18 = _errs110 === errors;
+                                    var valid17 = _errs105 === errors;
                                   } else {
-                                    var valid18 = true;
+                                    var valid17 = true;
                                   }
-                                  if (valid18) {
+                                  if (valid17) {
                                     if (data.kind !== void 0) {
-                                      let data39 = data.kind;
-                                      const _errs112 = errors;
-                                      if (typeof data39 !== "string") {
-                                        const err81 = { instancePath: instancePath + "/kind", schemaPath: "#/definitions/TargetingKind/type", keyword: "type", params: { type: "string" }, message: "must be string" };
+                                      let data38 = data.kind;
+                                      const _errs107 = errors;
+                                      if (typeof data38 !== "string") {
+                                        const err79 = { instancePath: instancePath + "/kind", schemaPath: "#/definitions/TargetingKind/type", keyword: "type", params: { type: "string" }, message: "must be string" };
                                         if (vErrors === null) {
-                                          vErrors = [err81];
+                                          vErrors = [err79];
                                         } else {
-                                          vErrors.push(err81);
+                                          vErrors.push(err79);
                                         }
                                         errors++;
                                       }
-                                      if (!(data39 === "spell" || data39 === "ability" || data39 === "spell_or_ability")) {
-                                        const err82 = { instancePath: instancePath + "/kind", schemaPath: "#/definitions/TargetingKind/enum", keyword: "enum", params: { allowedValues: schema574.enum }, message: "must be equal to one of the allowed values" };
+                                      if (!(data38 === "spell" || data38 === "ability" || data38 === "spell_or_ability")) {
+                                        const err80 = { instancePath: instancePath + "/kind", schemaPath: "#/definitions/TargetingKind/enum", keyword: "enum", params: { allowedValues: schema574.enum }, message: "must be equal to one of the allowed values" };
                                         if (vErrors === null) {
-                                          vErrors = [err82];
+                                          vErrors = [err80];
                                         } else {
-                                          vErrors.push(err82);
+                                          vErrors.push(err80);
                                         }
                                         errors++;
                                       }
-                                      var valid18 = _errs112 === errors;
+                                      var valid17 = _errs107 === errors;
                                     } else {
-                                      var valid18 = true;
+                                      var valid17 = true;
                                     }
-                                    if (valid18) {
+                                    if (valid17) {
                                       if (data.object !== void 0) {
-                                        const _errs115 = errors;
+                                        const _errs110 = errors;
                                         if (!validate555(data.object, { instancePath: instancePath + "/object", parentData: data, parentDataProperty: "object", rootData })) {
                                           vErrors = vErrors === null ? validate555.errors : vErrors.concat(validate555.errors);
                                           errors = vErrors.length;
                                         }
-                                        var valid18 = _errs115 === errors;
+                                        var valid17 = _errs110 === errors;
                                       } else {
-                                        var valid18 = true;
+                                        var valid17 = true;
                                       }
                                     }
                                   }
@@ -22579,16 +22500,16 @@ function validate745(data, { instancePath = "", parentData, parentDataProperty, 
                               }
                             }
                           } else {
-                            const err83 = { instancePath, schemaPath: "#/oneOf/12/type", keyword: "type", params: { type: "object" }, message: "must be object" };
+                            const err81 = { instancePath, schemaPath: "#/oneOf/12/type", keyword: "type", params: { type: "object" }, message: "must be object" };
                             if (vErrors === null) {
-                              vErrors = [err83];
+                              vErrors = [err81];
                             } else {
-                              vErrors.push(err83);
+                              vErrors.push(err81);
                             }
                             errors++;
                           }
                         }
-                        var _valid0 = _errs106 === errors;
+                        var _valid0 = _errs101 === errors;
                         if (_valid0 && valid0) {
                           valid0 = false;
                           passing0 = [passing0, 12];
@@ -22597,83 +22518,83 @@ function validate745(data, { instancePath = "", parentData, parentDataProperty, 
                             valid0 = true;
                             passing0 = 12;
                           }
-                          const _errs116 = errors;
-                          if (errors === _errs116) {
+                          const _errs111 = errors;
+                          if (errors === _errs111) {
                             if (data && typeof data == "object" && !Array.isArray(data)) {
                               let missing13;
                               if (data.event === void 0 && (missing13 = "event") || data.player === void 0 && (missing13 = "player")) {
-                                const err84 = { instancePath, schemaPath: "#/oneOf/13/required", keyword: "required", params: { missingProperty: missing13 }, message: "must have required property '" + missing13 + "'" };
+                                const err82 = { instancePath, schemaPath: "#/oneOf/13/required", keyword: "required", params: { missingProperty: missing13 }, message: "must have required property '" + missing13 + "'" };
                                 if (vErrors === null) {
-                                  vErrors = [err84];
+                                  vErrors = [err82];
                                 } else {
-                                  vErrors.push(err84);
+                                  vErrors.push(err82);
                                 }
                                 errors++;
                               } else {
-                                const _errs118 = errors;
+                                const _errs113 = errors;
                                 for (const key13 in data) {
                                   if (!(key13 === "event" || key13 === "player")) {
-                                    const err85 = { instancePath, schemaPath: "#/oneOf/13/additionalProperties", keyword: "additionalProperties", params: { additionalProperty: key13 }, message: "must NOT have additional properties" };
+                                    const err83 = { instancePath, schemaPath: "#/oneOf/13/additionalProperties", keyword: "additionalProperties", params: { additionalProperty: key13 }, message: "must NOT have additional properties" };
                                     if (vErrors === null) {
-                                      vErrors = [err85];
+                                      vErrors = [err83];
                                     } else {
-                                      vErrors.push(err85);
+                                      vErrors.push(err83);
                                     }
                                     errors++;
                                     break;
                                   }
                                 }
-                                if (_errs118 === errors) {
+                                if (_errs113 === errors) {
                                   if (data.event !== void 0) {
-                                    let data41 = data.event;
-                                    const _errs119 = errors;
-                                    if (typeof data41 !== "string") {
-                                      const err86 = { instancePath: instancePath + "/event", schemaPath: "#/oneOf/13/properties/event/type", keyword: "type", params: { type: "string" }, message: "must be string" };
+                                    let data40 = data.event;
+                                    const _errs114 = errors;
+                                    if (typeof data40 !== "string") {
+                                      const err84 = { instancePath: instancePath + "/event", schemaPath: "#/oneOf/13/properties/event/type", keyword: "type", params: { type: "string" }, message: "must be string" };
                                       if (vErrors === null) {
-                                        vErrors = [err86];
+                                        vErrors = [err84];
                                       } else {
-                                        vErrors.push(err86);
+                                        vErrors.push(err84);
                                       }
                                       errors++;
                                     }
-                                    if ("draws" !== data41) {
-                                      const err87 = { instancePath: instancePath + "/event", schemaPath: "#/oneOf/13/properties/event/const", keyword: "const", params: { allowedValue: "draws" }, message: "must be equal to constant" };
+                                    if ("draws" !== data40) {
+                                      const err85 = { instancePath: instancePath + "/event", schemaPath: "#/oneOf/13/properties/event/const", keyword: "const", params: { allowedValue: "draws" }, message: "must be equal to constant" };
                                       if (vErrors === null) {
-                                        vErrors = [err87];
+                                        vErrors = [err85];
                                       } else {
-                                        vErrors.push(err87);
+                                        vErrors.push(err85);
                                       }
                                       errors++;
                                     }
-                                    var valid20 = _errs119 === errors;
+                                    var valid19 = _errs114 === errors;
                                   } else {
-                                    var valid20 = true;
+                                    var valid19 = true;
                                   }
-                                  if (valid20) {
+                                  if (valid19) {
                                     if (data.player !== void 0) {
-                                      const _errs121 = errors;
+                                      const _errs116 = errors;
                                       if (!validate567(data.player, { instancePath: instancePath + "/player", parentData: data, parentDataProperty: "player", rootData })) {
                                         vErrors = vErrors === null ? validate567.errors : vErrors.concat(validate567.errors);
                                         errors = vErrors.length;
                                       }
-                                      var valid20 = _errs121 === errors;
+                                      var valid19 = _errs116 === errors;
                                     } else {
-                                      var valid20 = true;
+                                      var valid19 = true;
                                     }
                                   }
                                 }
                               }
                             } else {
-                              const err88 = { instancePath, schemaPath: "#/oneOf/13/type", keyword: "type", params: { type: "object" }, message: "must be object" };
+                              const err86 = { instancePath, schemaPath: "#/oneOf/13/type", keyword: "type", params: { type: "object" }, message: "must be object" };
                               if (vErrors === null) {
-                                vErrors = [err88];
+                                vErrors = [err86];
                               } else {
-                                vErrors.push(err88);
+                                vErrors.push(err86);
                               }
                               errors++;
                             }
                           }
-                          var _valid0 = _errs116 === errors;
+                          var _valid0 = _errs111 === errors;
                           if (_valid0 && valid0) {
                             valid0 = false;
                             passing0 = [passing0, 13];
@@ -22682,83 +22603,83 @@ function validate745(data, { instancePath = "", parentData, parentDataProperty, 
                               valid0 = true;
                               passing0 = 13;
                             }
-                            const _errs122 = errors;
-                            if (errors === _errs122) {
+                            const _errs117 = errors;
+                            if (errors === _errs117) {
                               if (data && typeof data == "object" && !Array.isArray(data)) {
                                 let missing14;
                                 if (data.event === void 0 && (missing14 = "event") || data.player === void 0 && (missing14 = "player")) {
-                                  const err89 = { instancePath, schemaPath: "#/oneOf/14/required", keyword: "required", params: { missingProperty: missing14 }, message: "must have required property '" + missing14 + "'" };
+                                  const err87 = { instancePath, schemaPath: "#/oneOf/14/required", keyword: "required", params: { missingProperty: missing14 }, message: "must have required property '" + missing14 + "'" };
                                   if (vErrors === null) {
-                                    vErrors = [err89];
+                                    vErrors = [err87];
                                   } else {
-                                    vErrors.push(err89);
+                                    vErrors.push(err87);
                                   }
                                   errors++;
                                 } else {
-                                  const _errs124 = errors;
+                                  const _errs119 = errors;
                                   for (const key14 in data) {
                                     if (!(key14 === "event" || key14 === "player")) {
-                                      const err90 = { instancePath, schemaPath: "#/oneOf/14/additionalProperties", keyword: "additionalProperties", params: { additionalProperty: key14 }, message: "must NOT have additional properties" };
+                                      const err88 = { instancePath, schemaPath: "#/oneOf/14/additionalProperties", keyword: "additionalProperties", params: { additionalProperty: key14 }, message: "must NOT have additional properties" };
                                       if (vErrors === null) {
-                                        vErrors = [err90];
+                                        vErrors = [err88];
                                       } else {
-                                        vErrors.push(err90);
+                                        vErrors.push(err88);
                                       }
                                       errors++;
                                       break;
                                     }
                                   }
-                                  if (_errs124 === errors) {
+                                  if (_errs119 === errors) {
                                     if (data.event !== void 0) {
-                                      let data43 = data.event;
-                                      const _errs125 = errors;
-                                      if (typeof data43 !== "string") {
-                                        const err91 = { instancePath: instancePath + "/event", schemaPath: "#/oneOf/14/properties/event/type", keyword: "type", params: { type: "string" }, message: "must be string" };
+                                      let data42 = data.event;
+                                      const _errs120 = errors;
+                                      if (typeof data42 !== "string") {
+                                        const err89 = { instancePath: instancePath + "/event", schemaPath: "#/oneOf/14/properties/event/type", keyword: "type", params: { type: "string" }, message: "must be string" };
                                         if (vErrors === null) {
-                                          vErrors = [err91];
+                                          vErrors = [err89];
                                         } else {
-                                          vErrors.push(err91);
+                                          vErrors.push(err89);
                                         }
                                         errors++;
                                       }
-                                      if ("gains_life" !== data43) {
-                                        const err92 = { instancePath: instancePath + "/event", schemaPath: "#/oneOf/14/properties/event/const", keyword: "const", params: { allowedValue: "gains_life" }, message: "must be equal to constant" };
+                                      if ("gains_life" !== data42) {
+                                        const err90 = { instancePath: instancePath + "/event", schemaPath: "#/oneOf/14/properties/event/const", keyword: "const", params: { allowedValue: "gains_life" }, message: "must be equal to constant" };
                                         if (vErrors === null) {
-                                          vErrors = [err92];
+                                          vErrors = [err90];
                                         } else {
-                                          vErrors.push(err92);
+                                          vErrors.push(err90);
                                         }
                                         errors++;
                                       }
-                                      var valid21 = _errs125 === errors;
+                                      var valid20 = _errs120 === errors;
                                     } else {
-                                      var valid21 = true;
+                                      var valid20 = true;
                                     }
-                                    if (valid21) {
+                                    if (valid20) {
                                       if (data.player !== void 0) {
-                                        const _errs127 = errors;
+                                        const _errs122 = errors;
                                         if (!validate567(data.player, { instancePath: instancePath + "/player", parentData: data, parentDataProperty: "player", rootData })) {
                                           vErrors = vErrors === null ? validate567.errors : vErrors.concat(validate567.errors);
                                           errors = vErrors.length;
                                         }
-                                        var valid21 = _errs127 === errors;
+                                        var valid20 = _errs122 === errors;
                                       } else {
-                                        var valid21 = true;
+                                        var valid20 = true;
                                       }
                                     }
                                   }
                                 }
                               } else {
-                                const err93 = { instancePath, schemaPath: "#/oneOf/14/type", keyword: "type", params: { type: "object" }, message: "must be object" };
+                                const err91 = { instancePath, schemaPath: "#/oneOf/14/type", keyword: "type", params: { type: "object" }, message: "must be object" };
                                 if (vErrors === null) {
-                                  vErrors = [err93];
+                                  vErrors = [err91];
                                 } else {
-                                  vErrors.push(err93);
+                                  vErrors.push(err91);
                                 }
                                 errors++;
                               }
                             }
-                            var _valid0 = _errs122 === errors;
+                            var _valid0 = _errs117 === errors;
                             if (_valid0 && valid0) {
                               valid0 = false;
                               passing0 = [passing0, 14];
@@ -22767,95 +22688,95 @@ function validate745(data, { instancePath = "", parentData, parentDataProperty, 
                                 valid0 = true;
                                 passing0 = 14;
                               }
-                              const _errs128 = errors;
-                              if (errors === _errs128) {
+                              const _errs123 = errors;
+                              if (errors === _errs123) {
                                 if (data && typeof data == "object" && !Array.isArray(data)) {
                                   let missing15;
                                   if (data.event === void 0 && (missing15 = "event") || data.player === void 0 && (missing15 = "player") || data.object === void 0 && (missing15 = "object")) {
-                                    const err94 = { instancePath, schemaPath: "#/oneOf/15/required", keyword: "required", params: { missingProperty: missing15 }, message: "must have required property '" + missing15 + "'" };
+                                    const err92 = { instancePath, schemaPath: "#/oneOf/15/required", keyword: "required", params: { missingProperty: missing15 }, message: "must have required property '" + missing15 + "'" };
                                     if (vErrors === null) {
-                                      vErrors = [err94];
+                                      vErrors = [err92];
                                     } else {
-                                      vErrors.push(err94);
+                                      vErrors.push(err92);
                                     }
                                     errors++;
                                   } else {
-                                    const _errs130 = errors;
+                                    const _errs125 = errors;
                                     for (const key15 in data) {
                                       if (!(key15 === "event" || key15 === "object" || key15 === "player")) {
-                                        const err95 = { instancePath, schemaPath: "#/oneOf/15/additionalProperties", keyword: "additionalProperties", params: { additionalProperty: key15 }, message: "must NOT have additional properties" };
+                                        const err93 = { instancePath, schemaPath: "#/oneOf/15/additionalProperties", keyword: "additionalProperties", params: { additionalProperty: key15 }, message: "must NOT have additional properties" };
                                         if (vErrors === null) {
-                                          vErrors = [err95];
+                                          vErrors = [err93];
                                         } else {
-                                          vErrors.push(err95);
+                                          vErrors.push(err93);
                                         }
                                         errors++;
                                         break;
                                       }
                                     }
-                                    if (_errs130 === errors) {
+                                    if (_errs125 === errors) {
                                       if (data.event !== void 0) {
-                                        let data45 = data.event;
-                                        const _errs131 = errors;
-                                        if (typeof data45 !== "string") {
-                                          const err96 = { instancePath: instancePath + "/event", schemaPath: "#/oneOf/15/properties/event/type", keyword: "type", params: { type: "string" }, message: "must be string" };
+                                        let data44 = data.event;
+                                        const _errs126 = errors;
+                                        if (typeof data44 !== "string") {
+                                          const err94 = { instancePath: instancePath + "/event", schemaPath: "#/oneOf/15/properties/event/type", keyword: "type", params: { type: "string" }, message: "must be string" };
                                           if (vErrors === null) {
-                                            vErrors = [err96];
+                                            vErrors = [err94];
                                           } else {
-                                            vErrors.push(err96);
+                                            vErrors.push(err94);
                                           }
                                           errors++;
                                         }
-                                        if ("sacrifices" !== data45) {
-                                          const err97 = { instancePath: instancePath + "/event", schemaPath: "#/oneOf/15/properties/event/const", keyword: "const", params: { allowedValue: "sacrifices" }, message: "must be equal to constant" };
+                                        if ("sacrifices" !== data44) {
+                                          const err95 = { instancePath: instancePath + "/event", schemaPath: "#/oneOf/15/properties/event/const", keyword: "const", params: { allowedValue: "sacrifices" }, message: "must be equal to constant" };
                                           if (vErrors === null) {
-                                            vErrors = [err97];
+                                            vErrors = [err95];
                                           } else {
-                                            vErrors.push(err97);
+                                            vErrors.push(err95);
                                           }
                                           errors++;
                                         }
-                                        var valid22 = _errs131 === errors;
+                                        var valid21 = _errs126 === errors;
                                       } else {
-                                        var valid22 = true;
+                                        var valid21 = true;
                                       }
-                                      if (valid22) {
+                                      if (valid21) {
                                         if (data.object !== void 0) {
-                                          const _errs133 = errors;
+                                          const _errs128 = errors;
                                           if (!validate555(data.object, { instancePath: instancePath + "/object", parentData: data, parentDataProperty: "object", rootData })) {
                                             vErrors = vErrors === null ? validate555.errors : vErrors.concat(validate555.errors);
                                             errors = vErrors.length;
                                           }
-                                          var valid22 = _errs133 === errors;
+                                          var valid21 = _errs128 === errors;
                                         } else {
-                                          var valid22 = true;
+                                          var valid21 = true;
                                         }
-                                        if (valid22) {
+                                        if (valid21) {
                                           if (data.player !== void 0) {
-                                            const _errs134 = errors;
+                                            const _errs129 = errors;
                                             if (!validate567(data.player, { instancePath: instancePath + "/player", parentData: data, parentDataProperty: "player", rootData })) {
                                               vErrors = vErrors === null ? validate567.errors : vErrors.concat(validate567.errors);
                                               errors = vErrors.length;
                                             }
-                                            var valid22 = _errs134 === errors;
+                                            var valid21 = _errs129 === errors;
                                           } else {
-                                            var valid22 = true;
+                                            var valid21 = true;
                                           }
                                         }
                                       }
                                     }
                                   }
                                 } else {
-                                  const err98 = { instancePath, schemaPath: "#/oneOf/15/type", keyword: "type", params: { type: "object" }, message: "must be object" };
+                                  const err96 = { instancePath, schemaPath: "#/oneOf/15/type", keyword: "type", params: { type: "object" }, message: "must be object" };
                                   if (vErrors === null) {
-                                    vErrors = [err98];
+                                    vErrors = [err96];
                                   } else {
-                                    vErrors.push(err98);
+                                    vErrors.push(err96);
                                   }
                                   errors++;
                                 }
                               }
-                              var _valid0 = _errs128 === errors;
+                              var _valid0 = _errs123 === errors;
                               if (_valid0 && valid0) {
                                 valid0 = false;
                                 passing0 = [passing0, 15];
@@ -22864,95 +22785,95 @@ function validate745(data, { instancePath = "", parentData, parentDataProperty, 
                                   valid0 = true;
                                   passing0 = 15;
                                 }
-                                const _errs135 = errors;
-                                if (errors === _errs135) {
+                                const _errs130 = errors;
+                                if (errors === _errs130) {
                                   if (data && typeof data == "object" && !Array.isArray(data)) {
                                     let missing16;
                                     if (data.event === void 0 && (missing16 = "event") || data.player === void 0 && (missing16 = "player")) {
-                                      const err99 = { instancePath, schemaPath: "#/oneOf/16/required", keyword: "required", params: { missingProperty: missing16 }, message: "must have required property '" + missing16 + "'" };
+                                      const err97 = { instancePath, schemaPath: "#/oneOf/16/required", keyword: "required", params: { missingProperty: missing16 }, message: "must have required property '" + missing16 + "'" };
                                       if (vErrors === null) {
-                                        vErrors = [err99];
+                                        vErrors = [err97];
                                       } else {
-                                        vErrors.push(err99);
+                                        vErrors.push(err97);
                                       }
                                       errors++;
                                     } else {
-                                      const _errs137 = errors;
+                                      const _errs132 = errors;
                                       for (const key16 in data) {
                                         if (!(key16 === "card" || key16 === "cycled" || key16 === "event" || key16 === "player")) {
-                                          const err100 = { instancePath, schemaPath: "#/oneOf/16/additionalProperties", keyword: "additionalProperties", params: { additionalProperty: key16 }, message: "must NOT have additional properties" };
+                                          const err98 = { instancePath, schemaPath: "#/oneOf/16/additionalProperties", keyword: "additionalProperties", params: { additionalProperty: key16 }, message: "must NOT have additional properties" };
                                           if (vErrors === null) {
-                                            vErrors = [err100];
+                                            vErrors = [err98];
                                           } else {
-                                            vErrors.push(err100);
+                                            vErrors.push(err98);
                                           }
                                           errors++;
                                           break;
                                         }
                                       }
-                                      if (_errs137 === errors) {
+                                      if (_errs132 === errors) {
                                         if (data.card !== void 0) {
-                                          const _errs138 = errors;
+                                          const _errs133 = errors;
                                           if (!validate555(data.card, { instancePath: instancePath + "/card", parentData: data, parentDataProperty: "card", rootData })) {
                                             vErrors = vErrors === null ? validate555.errors : vErrors.concat(validate555.errors);
                                             errors = vErrors.length;
                                           }
-                                          var valid23 = _errs138 === errors;
+                                          var valid22 = _errs133 === errors;
                                         } else {
-                                          var valid23 = true;
+                                          var valid22 = true;
                                         }
-                                        if (valid23) {
+                                        if (valid22) {
                                           if (data.cycled !== void 0) {
-                                            const _errs139 = errors;
+                                            const _errs134 = errors;
                                             if (typeof data.cycled !== "boolean") {
-                                              const err101 = { instancePath: instancePath + "/cycled", schemaPath: "#/oneOf/16/properties/cycled/type", keyword: "type", params: { type: "boolean" }, message: "must be boolean" };
+                                              const err99 = { instancePath: instancePath + "/cycled", schemaPath: "#/oneOf/16/properties/cycled/type", keyword: "type", params: { type: "boolean" }, message: "must be boolean" };
                                               if (vErrors === null) {
-                                                vErrors = [err101];
+                                                vErrors = [err99];
                                               } else {
-                                                vErrors.push(err101);
+                                                vErrors.push(err99);
                                               }
                                               errors++;
                                             }
-                                            var valid23 = _errs139 === errors;
+                                            var valid22 = _errs134 === errors;
                                           } else {
-                                            var valid23 = true;
+                                            var valid22 = true;
                                           }
-                                          if (valid23) {
+                                          if (valid22) {
                                             if (data.event !== void 0) {
-                                              let data50 = data.event;
-                                              const _errs141 = errors;
-                                              if (typeof data50 !== "string") {
-                                                const err102 = { instancePath: instancePath + "/event", schemaPath: "#/oneOf/16/properties/event/type", keyword: "type", params: { type: "string" }, message: "must be string" };
+                                              let data49 = data.event;
+                                              const _errs136 = errors;
+                                              if (typeof data49 !== "string") {
+                                                const err100 = { instancePath: instancePath + "/event", schemaPath: "#/oneOf/16/properties/event/type", keyword: "type", params: { type: "string" }, message: "must be string" };
                                                 if (vErrors === null) {
-                                                  vErrors = [err102];
+                                                  vErrors = [err100];
                                                 } else {
-                                                  vErrors.push(err102);
+                                                  vErrors.push(err100);
                                                 }
                                                 errors++;
                                               }
-                                              if ("discards" !== data50) {
-                                                const err103 = { instancePath: instancePath + "/event", schemaPath: "#/oneOf/16/properties/event/const", keyword: "const", params: { allowedValue: "discards" }, message: "must be equal to constant" };
+                                              if ("discards" !== data49) {
+                                                const err101 = { instancePath: instancePath + "/event", schemaPath: "#/oneOf/16/properties/event/const", keyword: "const", params: { allowedValue: "discards" }, message: "must be equal to constant" };
                                                 if (vErrors === null) {
-                                                  vErrors = [err103];
+                                                  vErrors = [err101];
                                                 } else {
-                                                  vErrors.push(err103);
+                                                  vErrors.push(err101);
                                                 }
                                                 errors++;
                                               }
-                                              var valid23 = _errs141 === errors;
+                                              var valid22 = _errs136 === errors;
                                             } else {
-                                              var valid23 = true;
+                                              var valid22 = true;
                                             }
-                                            if (valid23) {
+                                            if (valid22) {
                                               if (data.player !== void 0) {
-                                                const _errs143 = errors;
+                                                const _errs138 = errors;
                                                 if (!validate567(data.player, { instancePath: instancePath + "/player", parentData: data, parentDataProperty: "player", rootData })) {
                                                   vErrors = vErrors === null ? validate567.errors : vErrors.concat(validate567.errors);
                                                   errors = vErrors.length;
                                                 }
-                                                var valid23 = _errs143 === errors;
+                                                var valid22 = _errs138 === errors;
                                               } else {
-                                                var valid23 = true;
+                                                var valid22 = true;
                                               }
                                             }
                                           }
@@ -22960,16 +22881,16 @@ function validate745(data, { instancePath = "", parentData, parentDataProperty, 
                                       }
                                     }
                                   } else {
-                                    const err104 = { instancePath, schemaPath: "#/oneOf/16/type", keyword: "type", params: { type: "object" }, message: "must be object" };
+                                    const err102 = { instancePath, schemaPath: "#/oneOf/16/type", keyword: "type", params: { type: "object" }, message: "must be object" };
                                     if (vErrors === null) {
-                                      vErrors = [err104];
+                                      vErrors = [err102];
                                     } else {
-                                      vErrors.push(err104);
+                                      vErrors.push(err102);
                                     }
                                     errors++;
                                   }
                                 }
-                                var _valid0 = _errs135 === errors;
+                                var _valid0 = _errs130 === errors;
                                 if (_valid0 && valid0) {
                                   valid0 = false;
                                   passing0 = [passing0, 16];
@@ -22978,100 +22899,100 @@ function validate745(data, { instancePath = "", parentData, parentDataProperty, 
                                     valid0 = true;
                                     passing0 = 16;
                                   }
-                                  const _errs144 = errors;
-                                  if (errors === _errs144) {
+                                  const _errs139 = errors;
+                                  if (errors === _errs139) {
                                     if (data && typeof data == "object" && !Array.isArray(data)) {
                                       let missing17;
                                       if (data.event === void 0 && (missing17 = "event") || data.object === void 0 && (missing17 = "object")) {
-                                        const err105 = { instancePath, schemaPath: "#/oneOf/17/required", keyword: "required", params: { missingProperty: missing17 }, message: "must have required property '" + missing17 + "'" };
+                                        const err103 = { instancePath, schemaPath: "#/oneOf/17/required", keyword: "required", params: { missingProperty: missing17 }, message: "must have required property '" + missing17 + "'" };
                                         if (vErrors === null) {
-                                          vErrors = [err105];
+                                          vErrors = [err103];
                                         } else {
-                                          vErrors.push(err105);
+                                          vErrors.push(err103);
                                         }
                                         errors++;
                                       } else {
-                                        const _errs146 = errors;
+                                        const _errs141 = errors;
                                         for (const key17 in data) {
                                           if (!(key17 === "event" || key17 === "object" || key17 === "without_dying")) {
-                                            const err106 = { instancePath, schemaPath: "#/oneOf/17/additionalProperties", keyword: "additionalProperties", params: { additionalProperty: key17 }, message: "must NOT have additional properties" };
+                                            const err104 = { instancePath, schemaPath: "#/oneOf/17/additionalProperties", keyword: "additionalProperties", params: { additionalProperty: key17 }, message: "must NOT have additional properties" };
                                             if (vErrors === null) {
-                                              vErrors = [err106];
+                                              vErrors = [err104];
                                             } else {
-                                              vErrors.push(err106);
+                                              vErrors.push(err104);
                                             }
                                             errors++;
                                             break;
                                           }
                                         }
-                                        if (_errs146 === errors) {
+                                        if (_errs141 === errors) {
                                           if (data.event !== void 0) {
-                                            let data52 = data.event;
-                                            const _errs147 = errors;
-                                            if (typeof data52 !== "string") {
-                                              const err107 = { instancePath: instancePath + "/event", schemaPath: "#/oneOf/17/properties/event/type", keyword: "type", params: { type: "string" }, message: "must be string" };
+                                            let data51 = data.event;
+                                            const _errs142 = errors;
+                                            if (typeof data51 !== "string") {
+                                              const err105 = { instancePath: instancePath + "/event", schemaPath: "#/oneOf/17/properties/event/type", keyword: "type", params: { type: "string" }, message: "must be string" };
                                               if (vErrors === null) {
-                                                vErrors = [err107];
+                                                vErrors = [err105];
                                               } else {
-                                                vErrors.push(err107);
+                                                vErrors.push(err105);
                                               }
                                               errors++;
                                             }
-                                            if ("leaves_battlefield" !== data52) {
-                                              const err108 = { instancePath: instancePath + "/event", schemaPath: "#/oneOf/17/properties/event/const", keyword: "const", params: { allowedValue: "leaves_battlefield" }, message: "must be equal to constant" };
+                                            if ("leaves_battlefield" !== data51) {
+                                              const err106 = { instancePath: instancePath + "/event", schemaPath: "#/oneOf/17/properties/event/const", keyword: "const", params: { allowedValue: "leaves_battlefield" }, message: "must be equal to constant" };
                                               if (vErrors === null) {
-                                                vErrors = [err108];
+                                                vErrors = [err106];
                                               } else {
-                                                vErrors.push(err108);
+                                                vErrors.push(err106);
                                               }
                                               errors++;
                                             }
-                                            var valid24 = _errs147 === errors;
+                                            var valid23 = _errs142 === errors;
                                           } else {
-                                            var valid24 = true;
+                                            var valid23 = true;
                                           }
-                                          if (valid24) {
+                                          if (valid23) {
                                             if (data.object !== void 0) {
-                                              const _errs149 = errors;
+                                              const _errs144 = errors;
                                               if (!validate555(data.object, { instancePath: instancePath + "/object", parentData: data, parentDataProperty: "object", rootData })) {
                                                 vErrors = vErrors === null ? validate555.errors : vErrors.concat(validate555.errors);
                                                 errors = vErrors.length;
                                               }
-                                              var valid24 = _errs149 === errors;
+                                              var valid23 = _errs144 === errors;
                                             } else {
-                                              var valid24 = true;
+                                              var valid23 = true;
                                             }
-                                            if (valid24) {
+                                            if (valid23) {
                                               if (data.without_dying !== void 0) {
-                                                const _errs150 = errors;
+                                                const _errs145 = errors;
                                                 if (typeof data.without_dying !== "boolean") {
-                                                  const err109 = { instancePath: instancePath + "/without_dying", schemaPath: "#/oneOf/17/properties/without_dying/type", keyword: "type", params: { type: "boolean" }, message: "must be boolean" };
+                                                  const err107 = { instancePath: instancePath + "/without_dying", schemaPath: "#/oneOf/17/properties/without_dying/type", keyword: "type", params: { type: "boolean" }, message: "must be boolean" };
                                                   if (vErrors === null) {
-                                                    vErrors = [err109];
+                                                    vErrors = [err107];
                                                   } else {
-                                                    vErrors.push(err109);
+                                                    vErrors.push(err107);
                                                   }
                                                   errors++;
                                                 }
-                                                var valid24 = _errs150 === errors;
+                                                var valid23 = _errs145 === errors;
                                               } else {
-                                                var valid24 = true;
+                                                var valid23 = true;
                                               }
                                             }
                                           }
                                         }
                                       }
                                     } else {
-                                      const err110 = { instancePath, schemaPath: "#/oneOf/17/type", keyword: "type", params: { type: "object" }, message: "must be object" };
+                                      const err108 = { instancePath, schemaPath: "#/oneOf/17/type", keyword: "type", params: { type: "object" }, message: "must be object" };
                                       if (vErrors === null) {
-                                        vErrors = [err110];
+                                        vErrors = [err108];
                                       } else {
-                                        vErrors.push(err110);
+                                        vErrors.push(err108);
                                       }
                                       errors++;
                                     }
                                   }
-                                  var _valid0 = _errs144 === errors;
+                                  var _valid0 = _errs139 === errors;
                                   if (_valid0 && valid0) {
                                     valid0 = false;
                                     passing0 = [passing0, 17];
@@ -23080,83 +23001,83 @@ function validate745(data, { instancePath = "", parentData, parentDataProperty, 
                                       valid0 = true;
                                       passing0 = 17;
                                     }
-                                    const _errs152 = errors;
-                                    if (errors === _errs152) {
+                                    const _errs147 = errors;
+                                    if (errors === _errs147) {
                                       if (data && typeof data == "object" && !Array.isArray(data)) {
                                         let missing18;
                                         if (data.event === void 0 && (missing18 = "event") || data.blocker === void 0 && (missing18 = "blocker")) {
-                                          const err111 = { instancePath, schemaPath: "#/oneOf/18/required", keyword: "required", params: { missingProperty: missing18 }, message: "must have required property '" + missing18 + "'" };
+                                          const err109 = { instancePath, schemaPath: "#/oneOf/18/required", keyword: "required", params: { missingProperty: missing18 }, message: "must have required property '" + missing18 + "'" };
                                           if (vErrors === null) {
-                                            vErrors = [err111];
+                                            vErrors = [err109];
                                           } else {
-                                            vErrors.push(err111);
+                                            vErrors.push(err109);
                                           }
                                           errors++;
                                         } else {
-                                          const _errs154 = errors;
+                                          const _errs149 = errors;
                                           for (const key18 in data) {
                                             if (!(key18 === "blocker" || key18 === "event")) {
-                                              const err112 = { instancePath, schemaPath: "#/oneOf/18/additionalProperties", keyword: "additionalProperties", params: { additionalProperty: key18 }, message: "must NOT have additional properties" };
+                                              const err110 = { instancePath, schemaPath: "#/oneOf/18/additionalProperties", keyword: "additionalProperties", params: { additionalProperty: key18 }, message: "must NOT have additional properties" };
                                               if (vErrors === null) {
-                                                vErrors = [err112];
+                                                vErrors = [err110];
                                               } else {
-                                                vErrors.push(err112);
+                                                vErrors.push(err110);
                                               }
                                               errors++;
                                               break;
                                             }
                                           }
-                                          if (_errs154 === errors) {
+                                          if (_errs149 === errors) {
                                             if (data.blocker !== void 0) {
-                                              const _errs155 = errors;
+                                              const _errs150 = errors;
                                               if (!validate555(data.blocker, { instancePath: instancePath + "/blocker", parentData: data, parentDataProperty: "blocker", rootData })) {
                                                 vErrors = vErrors === null ? validate555.errors : vErrors.concat(validate555.errors);
                                                 errors = vErrors.length;
                                               }
-                                              var valid25 = _errs155 === errors;
+                                              var valid24 = _errs150 === errors;
                                             } else {
-                                              var valid25 = true;
+                                              var valid24 = true;
                                             }
-                                            if (valid25) {
+                                            if (valid24) {
                                               if (data.event !== void 0) {
-                                                let data56 = data.event;
-                                                const _errs156 = errors;
-                                                if (typeof data56 !== "string") {
-                                                  const err113 = { instancePath: instancePath + "/event", schemaPath: "#/oneOf/18/properties/event/type", keyword: "type", params: { type: "string" }, message: "must be string" };
+                                                let data55 = data.event;
+                                                const _errs151 = errors;
+                                                if (typeof data55 !== "string") {
+                                                  const err111 = { instancePath: instancePath + "/event", schemaPath: "#/oneOf/18/properties/event/type", keyword: "type", params: { type: "string" }, message: "must be string" };
                                                   if (vErrors === null) {
-                                                    vErrors = [err113];
+                                                    vErrors = [err111];
                                                   } else {
-                                                    vErrors.push(err113);
+                                                    vErrors.push(err111);
                                                   }
                                                   errors++;
                                                 }
-                                                if ("blocks" !== data56) {
-                                                  const err114 = { instancePath: instancePath + "/event", schemaPath: "#/oneOf/18/properties/event/const", keyword: "const", params: { allowedValue: "blocks" }, message: "must be equal to constant" };
+                                                if ("blocks" !== data55) {
+                                                  const err112 = { instancePath: instancePath + "/event", schemaPath: "#/oneOf/18/properties/event/const", keyword: "const", params: { allowedValue: "blocks" }, message: "must be equal to constant" };
                                                   if (vErrors === null) {
-                                                    vErrors = [err114];
+                                                    vErrors = [err112];
                                                   } else {
-                                                    vErrors.push(err114);
+                                                    vErrors.push(err112);
                                                   }
                                                   errors++;
                                                 }
-                                                var valid25 = _errs156 === errors;
+                                                var valid24 = _errs151 === errors;
                                               } else {
-                                                var valid25 = true;
+                                                var valid24 = true;
                                               }
                                             }
                                           }
                                         }
                                       } else {
-                                        const err115 = { instancePath, schemaPath: "#/oneOf/18/type", keyword: "type", params: { type: "object" }, message: "must be object" };
+                                        const err113 = { instancePath, schemaPath: "#/oneOf/18/type", keyword: "type", params: { type: "object" }, message: "must be object" };
                                         if (vErrors === null) {
-                                          vErrors = [err115];
+                                          vErrors = [err113];
                                         } else {
-                                          vErrors.push(err115);
+                                          vErrors.push(err113);
                                         }
                                         errors++;
                                       }
                                     }
-                                    var _valid0 = _errs152 === errors;
+                                    var _valid0 = _errs147 === errors;
                                     if (_valid0 && valid0) {
                                       valid0 = false;
                                       passing0 = [passing0, 18];
@@ -23165,83 +23086,83 @@ function validate745(data, { instancePath = "", parentData, parentDataProperty, 
                                         valid0 = true;
                                         passing0 = 18;
                                       }
-                                      const _errs158 = errors;
-                                      if (errors === _errs158) {
+                                      const _errs153 = errors;
+                                      if (errors === _errs153) {
                                         if (data && typeof data == "object" && !Array.isArray(data)) {
                                           let missing19;
                                           if (data.event === void 0 && (missing19 = "event") || data.attacker === void 0 && (missing19 = "attacker")) {
-                                            const err116 = { instancePath, schemaPath: "#/oneOf/19/required", keyword: "required", params: { missingProperty: missing19 }, message: "must have required property '" + missing19 + "'" };
+                                            const err114 = { instancePath, schemaPath: "#/oneOf/19/required", keyword: "required", params: { missingProperty: missing19 }, message: "must have required property '" + missing19 + "'" };
                                             if (vErrors === null) {
-                                              vErrors = [err116];
+                                              vErrors = [err114];
                                             } else {
-                                              vErrors.push(err116);
+                                              vErrors.push(err114);
                                             }
                                             errors++;
                                           } else {
-                                            const _errs160 = errors;
+                                            const _errs155 = errors;
                                             for (const key19 in data) {
                                               if (!(key19 === "attacker" || key19 === "event")) {
-                                                const err117 = { instancePath, schemaPath: "#/oneOf/19/additionalProperties", keyword: "additionalProperties", params: { additionalProperty: key19 }, message: "must NOT have additional properties" };
+                                                const err115 = { instancePath, schemaPath: "#/oneOf/19/additionalProperties", keyword: "additionalProperties", params: { additionalProperty: key19 }, message: "must NOT have additional properties" };
                                                 if (vErrors === null) {
-                                                  vErrors = [err117];
+                                                  vErrors = [err115];
                                                 } else {
-                                                  vErrors.push(err117);
+                                                  vErrors.push(err115);
                                                 }
                                                 errors++;
                                                 break;
                                               }
                                             }
-                                            if (_errs160 === errors) {
+                                            if (_errs155 === errors) {
                                               if (data.attacker !== void 0) {
-                                                const _errs161 = errors;
+                                                const _errs156 = errors;
                                                 if (!validate555(data.attacker, { instancePath: instancePath + "/attacker", parentData: data, parentDataProperty: "attacker", rootData })) {
                                                   vErrors = vErrors === null ? validate555.errors : vErrors.concat(validate555.errors);
                                                   errors = vErrors.length;
                                                 }
-                                                var valid26 = _errs161 === errors;
+                                                var valid25 = _errs156 === errors;
                                               } else {
-                                                var valid26 = true;
+                                                var valid25 = true;
                                               }
-                                              if (valid26) {
+                                              if (valid25) {
                                                 if (data.event !== void 0) {
-                                                  let data58 = data.event;
-                                                  const _errs162 = errors;
-                                                  if (typeof data58 !== "string") {
-                                                    const err118 = { instancePath: instancePath + "/event", schemaPath: "#/oneOf/19/properties/event/type", keyword: "type", params: { type: "string" }, message: "must be string" };
+                                                  let data57 = data.event;
+                                                  const _errs157 = errors;
+                                                  if (typeof data57 !== "string") {
+                                                    const err116 = { instancePath: instancePath + "/event", schemaPath: "#/oneOf/19/properties/event/type", keyword: "type", params: { type: "string" }, message: "must be string" };
                                                     if (vErrors === null) {
-                                                      vErrors = [err118];
+                                                      vErrors = [err116];
                                                     } else {
-                                                      vErrors.push(err118);
+                                                      vErrors.push(err116);
                                                     }
                                                     errors++;
                                                   }
-                                                  if ("becomes_blocked" !== data58) {
-                                                    const err119 = { instancePath: instancePath + "/event", schemaPath: "#/oneOf/19/properties/event/const", keyword: "const", params: { allowedValue: "becomes_blocked" }, message: "must be equal to constant" };
+                                                  if ("becomes_blocked" !== data57) {
+                                                    const err117 = { instancePath: instancePath + "/event", schemaPath: "#/oneOf/19/properties/event/const", keyword: "const", params: { allowedValue: "becomes_blocked" }, message: "must be equal to constant" };
                                                     if (vErrors === null) {
-                                                      vErrors = [err119];
+                                                      vErrors = [err117];
                                                     } else {
-                                                      vErrors.push(err119);
+                                                      vErrors.push(err117);
                                                     }
                                                     errors++;
                                                   }
-                                                  var valid26 = _errs162 === errors;
+                                                  var valid25 = _errs157 === errors;
                                                 } else {
-                                                  var valid26 = true;
+                                                  var valid25 = true;
                                                 }
                                               }
                                             }
                                           }
                                         } else {
-                                          const err120 = { instancePath, schemaPath: "#/oneOf/19/type", keyword: "type", params: { type: "object" }, message: "must be object" };
+                                          const err118 = { instancePath, schemaPath: "#/oneOf/19/type", keyword: "type", params: { type: "object" }, message: "must be object" };
                                           if (vErrors === null) {
-                                            vErrors = [err120];
+                                            vErrors = [err118];
                                           } else {
-                                            vErrors.push(err120);
+                                            vErrors.push(err118);
                                           }
                                           errors++;
                                         }
                                       }
-                                      var _valid0 = _errs158 === errors;
+                                      var _valid0 = _errs153 === errors;
                                       if (_valid0 && valid0) {
                                         valid0 = false;
                                         passing0 = [passing0, 19];
@@ -23250,105 +23171,105 @@ function validate745(data, { instancePath = "", parentData, parentDataProperty, 
                                           valid0 = true;
                                           passing0 = 19;
                                         }
-                                        const _errs164 = errors;
-                                        if (errors === _errs164) {
+                                        const _errs159 = errors;
+                                        if (errors === _errs159) {
                                           if (data && typeof data == "object" && !Array.isArray(data)) {
                                             let missing20;
                                             if (data.event === void 0 && (missing20 = "event") || data.subject === void 0 && (missing20 = "subject") || data.attacker === void 0 && (missing20 = "attacker") || data.blocker === void 0 && (missing20 = "blocker")) {
-                                              const err121 = { instancePath, schemaPath: "#/oneOf/20/required", keyword: "required", params: { missingProperty: missing20 }, message: "must have required property '" + missing20 + "'" };
+                                              const err119 = { instancePath, schemaPath: "#/oneOf/20/required", keyword: "required", params: { missingProperty: missing20 }, message: "must have required property '" + missing20 + "'" };
                                               if (vErrors === null) {
-                                                vErrors = [err121];
+                                                vErrors = [err119];
                                               } else {
-                                                vErrors.push(err121);
+                                                vErrors.push(err119);
                                               }
                                               errors++;
                                             } else {
-                                              const _errs166 = errors;
+                                              const _errs161 = errors;
                                               for (const key20 in data) {
                                                 if (!(key20 === "attacker" || key20 === "blocker" || key20 === "event" || key20 === "subject")) {
-                                                  const err122 = { instancePath, schemaPath: "#/oneOf/20/additionalProperties", keyword: "additionalProperties", params: { additionalProperty: key20 }, message: "must NOT have additional properties" };
+                                                  const err120 = { instancePath, schemaPath: "#/oneOf/20/additionalProperties", keyword: "additionalProperties", params: { additionalProperty: key20 }, message: "must NOT have additional properties" };
                                                   if (vErrors === null) {
-                                                    vErrors = [err122];
+                                                    vErrors = [err120];
                                                   } else {
-                                                    vErrors.push(err122);
+                                                    vErrors.push(err120);
                                                   }
                                                   errors++;
                                                   break;
                                                 }
                                               }
-                                              if (_errs166 === errors) {
+                                              if (_errs161 === errors) {
                                                 if (data.attacker !== void 0) {
-                                                  const _errs167 = errors;
+                                                  const _errs162 = errors;
                                                   if (!validate555(data.attacker, { instancePath: instancePath + "/attacker", parentData: data, parentDataProperty: "attacker", rootData })) {
                                                     vErrors = vErrors === null ? validate555.errors : vErrors.concat(validate555.errors);
                                                     errors = vErrors.length;
                                                   }
-                                                  var valid27 = _errs167 === errors;
+                                                  var valid26 = _errs162 === errors;
                                                 } else {
-                                                  var valid27 = true;
+                                                  var valid26 = true;
                                                 }
-                                                if (valid27) {
+                                                if (valid26) {
                                                   if (data.blocker !== void 0) {
-                                                    const _errs168 = errors;
+                                                    const _errs163 = errors;
                                                     if (!validate555(data.blocker, { instancePath: instancePath + "/blocker", parentData: data, parentDataProperty: "blocker", rootData })) {
                                                       vErrors = vErrors === null ? validate555.errors : vErrors.concat(validate555.errors);
                                                       errors = vErrors.length;
                                                     }
-                                                    var valid27 = _errs168 === errors;
+                                                    var valid26 = _errs163 === errors;
                                                   } else {
-                                                    var valid27 = true;
+                                                    var valid26 = true;
                                                   }
-                                                  if (valid27) {
+                                                  if (valid26) {
                                                     if (data.event !== void 0) {
-                                                      let data61 = data.event;
-                                                      const _errs169 = errors;
-                                                      if (typeof data61 !== "string") {
-                                                        const err123 = { instancePath: instancePath + "/event", schemaPath: "#/oneOf/20/properties/event/type", keyword: "type", params: { type: "string" }, message: "must be string" };
+                                                      let data60 = data.event;
+                                                      const _errs164 = errors;
+                                                      if (typeof data60 !== "string") {
+                                                        const err121 = { instancePath: instancePath + "/event", schemaPath: "#/oneOf/20/properties/event/type", keyword: "type", params: { type: "string" }, message: "must be string" };
                                                         if (vErrors === null) {
-                                                          vErrors = [err123];
+                                                          vErrors = [err121];
                                                         } else {
-                                                          vErrors.push(err123);
+                                                          vErrors.push(err121);
                                                         }
                                                         errors++;
                                                       }
-                                                      if ("blocking_pair" !== data61) {
-                                                        const err124 = { instancePath: instancePath + "/event", schemaPath: "#/oneOf/20/properties/event/const", keyword: "const", params: { allowedValue: "blocking_pair" }, message: "must be equal to constant" };
+                                                      if ("blocking_pair" !== data60) {
+                                                        const err122 = { instancePath: instancePath + "/event", schemaPath: "#/oneOf/20/properties/event/const", keyword: "const", params: { allowedValue: "blocking_pair" }, message: "must be equal to constant" };
                                                         if (vErrors === null) {
-                                                          vErrors = [err124];
+                                                          vErrors = [err122];
                                                         } else {
-                                                          vErrors.push(err124);
+                                                          vErrors.push(err122);
                                                         }
                                                         errors++;
                                                       }
-                                                      var valid27 = _errs169 === errors;
+                                                      var valid26 = _errs164 === errors;
                                                     } else {
-                                                      var valid27 = true;
+                                                      var valid26 = true;
                                                     }
-                                                    if (valid27) {
+                                                    if (valid26) {
                                                       if (data.subject !== void 0) {
-                                                        let data62 = data.subject;
-                                                        const _errs171 = errors;
-                                                        if (typeof data62 !== "string") {
-                                                          const err125 = { instancePath: instancePath + "/subject", schemaPath: "#/definitions/BlockingSubject/type", keyword: "type", params: { type: "string" }, message: "must be string" };
+                                                        let data61 = data.subject;
+                                                        const _errs166 = errors;
+                                                        if (typeof data61 !== "string") {
+                                                          const err123 = { instancePath: instancePath + "/subject", schemaPath: "#/definitions/BlockingSubject/type", keyword: "type", params: { type: "string" }, message: "must be string" };
                                                           if (vErrors === null) {
-                                                            vErrors = [err125];
+                                                            vErrors = [err123];
                                                           } else {
-                                                            vErrors.push(err125);
+                                                            vErrors.push(err123);
                                                           }
                                                           errors++;
                                                         }
-                                                        if (!(data62 === "attacker" || data62 === "blocker")) {
-                                                          const err126 = { instancePath: instancePath + "/subject", schemaPath: "#/definitions/BlockingSubject/enum", keyword: "enum", params: { allowedValues: schema575.enum }, message: "must be equal to one of the allowed values" };
+                                                        if (!(data61 === "attacker" || data61 === "blocker")) {
+                                                          const err124 = { instancePath: instancePath + "/subject", schemaPath: "#/definitions/BlockingSubject/enum", keyword: "enum", params: { allowedValues: schema575.enum }, message: "must be equal to one of the allowed values" };
                                                           if (vErrors === null) {
-                                                            vErrors = [err126];
+                                                            vErrors = [err124];
                                                           } else {
-                                                            vErrors.push(err126);
+                                                            vErrors.push(err124);
                                                           }
                                                           errors++;
                                                         }
-                                                        var valid27 = _errs171 === errors;
+                                                        var valid26 = _errs166 === errors;
                                                       } else {
-                                                        var valid27 = true;
+                                                        var valid26 = true;
                                                       }
                                                     }
                                                   }
@@ -23356,16 +23277,16 @@ function validate745(data, { instancePath = "", parentData, parentDataProperty, 
                                               }
                                             }
                                           } else {
-                                            const err127 = { instancePath, schemaPath: "#/oneOf/20/type", keyword: "type", params: { type: "object" }, message: "must be object" };
+                                            const err125 = { instancePath, schemaPath: "#/oneOf/20/type", keyword: "type", params: { type: "object" }, message: "must be object" };
                                             if (vErrors === null) {
-                                              vErrors = [err127];
+                                              vErrors = [err125];
                                             } else {
-                                              vErrors.push(err127);
+                                              vErrors.push(err125);
                                             }
                                             errors++;
                                           }
                                         }
-                                        var _valid0 = _errs164 === errors;
+                                        var _valid0 = _errs159 === errors;
                                         if (_valid0 && valid0) {
                                           valid0 = false;
                                           passing0 = [passing0, 20];
@@ -23374,100 +23295,100 @@ function validate745(data, { instancePath = "", parentData, parentDataProperty, 
                                             valid0 = true;
                                             passing0 = 20;
                                           }
-                                          const _errs174 = errors;
-                                          if (errors === _errs174) {
+                                          const _errs169 = errors;
+                                          if (errors === _errs169) {
                                             if (data && typeof data == "object" && !Array.isArray(data)) {
                                               let missing21;
                                               if (data.event === void 0 && (missing21 = "event") || data.object === void 0 && (missing21 = "object") || data.combat === void 0 && (missing21 = "combat")) {
-                                                const err128 = { instancePath, schemaPath: "#/oneOf/21/required", keyword: "required", params: { missingProperty: missing21 }, message: "must have required property '" + missing21 + "'" };
+                                                const err126 = { instancePath, schemaPath: "#/oneOf/21/required", keyword: "required", params: { missingProperty: missing21 }, message: "must have required property '" + missing21 + "'" };
                                                 if (vErrors === null) {
-                                                  vErrors = [err128];
+                                                  vErrors = [err126];
                                                 } else {
-                                                  vErrors.push(err128);
+                                                  vErrors.push(err126);
                                                 }
                                                 errors++;
                                               } else {
-                                                const _errs176 = errors;
+                                                const _errs171 = errors;
                                                 for (const key21 in data) {
                                                   if (!(key21 === "combat" || key21 === "event" || key21 === "object")) {
-                                                    const err129 = { instancePath, schemaPath: "#/oneOf/21/additionalProperties", keyword: "additionalProperties", params: { additionalProperty: key21 }, message: "must NOT have additional properties" };
+                                                    const err127 = { instancePath, schemaPath: "#/oneOf/21/additionalProperties", keyword: "additionalProperties", params: { additionalProperty: key21 }, message: "must NOT have additional properties" };
                                                     if (vErrors === null) {
-                                                      vErrors = [err129];
+                                                      vErrors = [err127];
                                                     } else {
-                                                      vErrors.push(err129);
+                                                      vErrors.push(err127);
                                                     }
                                                     errors++;
                                                     break;
                                                   }
                                                 }
-                                                if (_errs176 === errors) {
+                                                if (_errs171 === errors) {
                                                   if (data.combat !== void 0) {
-                                                    const _errs177 = errors;
+                                                    const _errs172 = errors;
                                                     if (typeof data.combat !== "boolean") {
-                                                      const err130 = { instancePath: instancePath + "/combat", schemaPath: "#/oneOf/21/properties/combat/type", keyword: "type", params: { type: "boolean" }, message: "must be boolean" };
+                                                      const err128 = { instancePath: instancePath + "/combat", schemaPath: "#/oneOf/21/properties/combat/type", keyword: "type", params: { type: "boolean" }, message: "must be boolean" };
                                                       if (vErrors === null) {
-                                                        vErrors = [err130];
+                                                        vErrors = [err128];
                                                       } else {
-                                                        vErrors.push(err130);
+                                                        vErrors.push(err128);
                                                       }
                                                       errors++;
                                                     }
-                                                    var valid29 = _errs177 === errors;
+                                                    var valid28 = _errs172 === errors;
                                                   } else {
-                                                    var valid29 = true;
+                                                    var valid28 = true;
                                                   }
-                                                  if (valid29) {
+                                                  if (valid28) {
                                                     if (data.event !== void 0) {
-                                                      let data64 = data.event;
-                                                      const _errs179 = errors;
-                                                      if (typeof data64 !== "string") {
-                                                        const err131 = { instancePath: instancePath + "/event", schemaPath: "#/oneOf/21/properties/event/type", keyword: "type", params: { type: "string" }, message: "must be string" };
+                                                      let data63 = data.event;
+                                                      const _errs174 = errors;
+                                                      if (typeof data63 !== "string") {
+                                                        const err129 = { instancePath: instancePath + "/event", schemaPath: "#/oneOf/21/properties/event/type", keyword: "type", params: { type: "string" }, message: "must be string" };
                                                         if (vErrors === null) {
-                                                          vErrors = [err131];
+                                                          vErrors = [err129];
                                                         } else {
-                                                          vErrors.push(err131);
+                                                          vErrors.push(err129);
                                                         }
                                                         errors++;
                                                       }
-                                                      if ("is_dealt_damage" !== data64) {
-                                                        const err132 = { instancePath: instancePath + "/event", schemaPath: "#/oneOf/21/properties/event/const", keyword: "const", params: { allowedValue: "is_dealt_damage" }, message: "must be equal to constant" };
+                                                      if ("is_dealt_damage" !== data63) {
+                                                        const err130 = { instancePath: instancePath + "/event", schemaPath: "#/oneOf/21/properties/event/const", keyword: "const", params: { allowedValue: "is_dealt_damage" }, message: "must be equal to constant" };
                                                         if (vErrors === null) {
-                                                          vErrors = [err132];
+                                                          vErrors = [err130];
                                                         } else {
-                                                          vErrors.push(err132);
+                                                          vErrors.push(err130);
                                                         }
                                                         errors++;
                                                       }
-                                                      var valid29 = _errs179 === errors;
+                                                      var valid28 = _errs174 === errors;
                                                     } else {
-                                                      var valid29 = true;
+                                                      var valid28 = true;
                                                     }
-                                                    if (valid29) {
+                                                    if (valid28) {
                                                       if (data.object !== void 0) {
-                                                        const _errs181 = errors;
+                                                        const _errs176 = errors;
                                                         if (!validate555(data.object, { instancePath: instancePath + "/object", parentData: data, parentDataProperty: "object", rootData })) {
                                                           vErrors = vErrors === null ? validate555.errors : vErrors.concat(validate555.errors);
                                                           errors = vErrors.length;
                                                         }
-                                                        var valid29 = _errs181 === errors;
+                                                        var valid28 = _errs176 === errors;
                                                       } else {
-                                                        var valid29 = true;
+                                                        var valid28 = true;
                                                       }
                                                     }
                                                   }
                                                 }
                                               }
                                             } else {
-                                              const err133 = { instancePath, schemaPath: "#/oneOf/21/type", keyword: "type", params: { type: "object" }, message: "must be object" };
+                                              const err131 = { instancePath, schemaPath: "#/oneOf/21/type", keyword: "type", params: { type: "object" }, message: "must be object" };
                                               if (vErrors === null) {
-                                                vErrors = [err133];
+                                                vErrors = [err131];
                                               } else {
-                                                vErrors.push(err133);
+                                                vErrors.push(err131);
                                               }
                                               errors++;
                                             }
                                           }
-                                          var _valid0 = _errs174 === errors;
+                                          var _valid0 = _errs169 === errors;
                                           if (_valid0 && valid0) {
                                             valid0 = false;
                                             passing0 = [passing0, 21];
@@ -23476,110 +23397,110 @@ function validate745(data, { instancePath = "", parentData, parentDataProperty, 
                                               valid0 = true;
                                               passing0 = 21;
                                             }
-                                            const _errs182 = errors;
-                                            if (errors === _errs182) {
+                                            const _errs177 = errors;
+                                            if (errors === _errs177) {
                                               if (data && typeof data == "object" && !Array.isArray(data)) {
                                                 let missing22;
                                                 if (data.event === void 0 && (missing22 = "event") || data.step === void 0 && (missing22 = "step") || data.active === void 0 && (missing22 = "active")) {
-                                                  const err134 = { instancePath, schemaPath: "#/oneOf/22/required", keyword: "required", params: { missingProperty: missing22 }, message: "must have required property '" + missing22 + "'" };
+                                                  const err132 = { instancePath, schemaPath: "#/oneOf/22/required", keyword: "required", params: { missingProperty: missing22 }, message: "must have required property '" + missing22 + "'" };
                                                   if (vErrors === null) {
-                                                    vErrors = [err134];
+                                                    vErrors = [err132];
                                                   } else {
-                                                    vErrors.push(err134);
+                                                    vErrors.push(err132);
                                                   }
                                                   errors++;
                                                 } else {
-                                                  const _errs184 = errors;
+                                                  const _errs179 = errors;
                                                   for (const key22 in data) {
                                                     if (!(key22 === "active" || key22 === "event" || key22 === "step")) {
-                                                      const err135 = { instancePath, schemaPath: "#/oneOf/22/additionalProperties", keyword: "additionalProperties", params: { additionalProperty: key22 }, message: "must NOT have additional properties" };
+                                                      const err133 = { instancePath, schemaPath: "#/oneOf/22/additionalProperties", keyword: "additionalProperties", params: { additionalProperty: key22 }, message: "must NOT have additional properties" };
                                                       if (vErrors === null) {
-                                                        vErrors = [err135];
+                                                        vErrors = [err133];
                                                       } else {
-                                                        vErrors.push(err135);
+                                                        vErrors.push(err133);
                                                       }
                                                       errors++;
                                                       break;
                                                     }
                                                   }
-                                                  if (_errs184 === errors) {
+                                                  if (_errs179 === errors) {
                                                     if (data.active !== void 0) {
-                                                      const _errs185 = errors;
+                                                      const _errs180 = errors;
                                                       if (!validate567(data.active, { instancePath: instancePath + "/active", parentData: data, parentDataProperty: "active", rootData })) {
                                                         vErrors = vErrors === null ? validate567.errors : vErrors.concat(validate567.errors);
                                                         errors = vErrors.length;
                                                       }
-                                                      var valid30 = _errs185 === errors;
+                                                      var valid29 = _errs180 === errors;
                                                     } else {
-                                                      var valid30 = true;
+                                                      var valid29 = true;
                                                     }
-                                                    if (valid30) {
+                                                    if (valid29) {
                                                       if (data.event !== void 0) {
-                                                        let data67 = data.event;
-                                                        const _errs186 = errors;
-                                                        if (typeof data67 !== "string") {
-                                                          const err136 = { instancePath: instancePath + "/event", schemaPath: "#/oneOf/22/properties/event/type", keyword: "type", params: { type: "string" }, message: "must be string" };
+                                                        let data66 = data.event;
+                                                        const _errs181 = errors;
+                                                        if (typeof data66 !== "string") {
+                                                          const err134 = { instancePath: instancePath + "/event", schemaPath: "#/oneOf/22/properties/event/type", keyword: "type", params: { type: "string" }, message: "must be string" };
                                                           if (vErrors === null) {
-                                                            vErrors = [err136];
+                                                            vErrors = [err134];
                                                           } else {
-                                                            vErrors.push(err136);
+                                                            vErrors.push(err134);
                                                           }
                                                           errors++;
                                                         }
-                                                        if ("step_begins" !== data67) {
-                                                          const err137 = { instancePath: instancePath + "/event", schemaPath: "#/oneOf/22/properties/event/const", keyword: "const", params: { allowedValue: "step_begins" }, message: "must be equal to constant" };
+                                                        if ("step_begins" !== data66) {
+                                                          const err135 = { instancePath: instancePath + "/event", schemaPath: "#/oneOf/22/properties/event/const", keyword: "const", params: { allowedValue: "step_begins" }, message: "must be equal to constant" };
                                                           if (vErrors === null) {
-                                                            vErrors = [err137];
+                                                            vErrors = [err135];
                                                           } else {
-                                                            vErrors.push(err137);
+                                                            vErrors.push(err135);
                                                           }
                                                           errors++;
                                                         }
-                                                        var valid30 = _errs186 === errors;
+                                                        var valid29 = _errs181 === errors;
                                                       } else {
-                                                        var valid30 = true;
+                                                        var valid29 = true;
                                                       }
-                                                      if (valid30) {
+                                                      if (valid29) {
                                                         if (data.step !== void 0) {
-                                                          let data68 = data.step;
-                                                          const _errs188 = errors;
-                                                          if (typeof data68 !== "string") {
-                                                            const err138 = { instancePath: instancePath + "/step", schemaPath: "#/definitions/BeginningStep/type", keyword: "type", params: { type: "string" }, message: "must be string" };
+                                                          let data67 = data.step;
+                                                          const _errs183 = errors;
+                                                          if (typeof data67 !== "string") {
+                                                            const err136 = { instancePath: instancePath + "/step", schemaPath: "#/definitions/BeginningStep/type", keyword: "type", params: { type: "string" }, message: "must be string" };
                                                             if (vErrors === null) {
-                                                              vErrors = [err138];
+                                                              vErrors = [err136];
                                                             } else {
-                                                              vErrors.push(err138);
+                                                              vErrors.push(err136);
                                                             }
                                                             errors++;
                                                           }
-                                                          if (!(data68 === "precombat_main" || data68 === "upkeep" || data68 === "draw" || data68 === "end" || data68 === "beginning_of_combat" || data68 === "end_of_combat" || data68 === "postcombat_main")) {
-                                                            const err139 = { instancePath: instancePath + "/step", schemaPath: "#/definitions/BeginningStep/enum", keyword: "enum", params: { allowedValues: schema576.enum }, message: "must be equal to one of the allowed values" };
+                                                          if (!(data67 === "precombat_main" || data67 === "upkeep" || data67 === "draw" || data67 === "end" || data67 === "beginning_of_combat" || data67 === "end_of_combat" || data67 === "postcombat_main")) {
+                                                            const err137 = { instancePath: instancePath + "/step", schemaPath: "#/definitions/BeginningStep/enum", keyword: "enum", params: { allowedValues: schema576.enum }, message: "must be equal to one of the allowed values" };
                                                             if (vErrors === null) {
-                                                              vErrors = [err139];
+                                                              vErrors = [err137];
                                                             } else {
-                                                              vErrors.push(err139);
+                                                              vErrors.push(err137);
                                                             }
                                                             errors++;
                                                           }
-                                                          var valid30 = _errs188 === errors;
+                                                          var valid29 = _errs183 === errors;
                                                         } else {
-                                                          var valid30 = true;
+                                                          var valid29 = true;
                                                         }
                                                       }
                                                     }
                                                   }
                                                 }
                                               } else {
-                                                const err140 = { instancePath, schemaPath: "#/oneOf/22/type", keyword: "type", params: { type: "object" }, message: "must be object" };
+                                                const err138 = { instancePath, schemaPath: "#/oneOf/22/type", keyword: "type", params: { type: "object" }, message: "must be object" };
                                                 if (vErrors === null) {
-                                                  vErrors = [err140];
+                                                  vErrors = [err138];
                                                 } else {
-                                                  vErrors.push(err140);
+                                                  vErrors.push(err138);
                                                 }
                                                 errors++;
                                               }
                                             }
-                                            var _valid0 = _errs182 === errors;
+                                            var _valid0 = _errs177 === errors;
                                             if (_valid0 && valid0) {
                                               valid0 = false;
                                               passing0 = [passing0, 22];
@@ -23588,133 +23509,183 @@ function validate745(data, { instancePath = "", parentData, parentDataProperty, 
                                                 valid0 = true;
                                                 passing0 = 22;
                                               }
-                                              const _errs191 = errors;
-                                              if (errors === _errs191) {
+                                              const _errs186 = errors;
+                                              if (errors === _errs186) {
                                                 if (data && typeof data == "object" && !Array.isArray(data)) {
                                                   let missing23;
                                                   if (data.event === void 0 && (missing23 = "event") || data.source === void 0 && (missing23 = "source") || data.combat === void 0 && (missing23 = "combat")) {
-                                                    const err141 = { instancePath, schemaPath: "#/oneOf/23/required", keyword: "required", params: { missingProperty: missing23 }, message: "must have required property '" + missing23 + "'" };
+                                                    const err139 = { instancePath, schemaPath: "#/oneOf/23/required", keyword: "required", params: { missingProperty: missing23 }, message: "must have required property '" + missing23 + "'" };
                                                     if (vErrors === null) {
-                                                      vErrors = [err141];
+                                                      vErrors = [err139];
                                                     } else {
-                                                      vErrors.push(err141);
+                                                      vErrors.push(err139);
                                                     }
                                                     errors++;
                                                   } else {
-                                                    const _errs193 = errors;
+                                                    const _errs188 = errors;
                                                     for (const key23 in data) {
-                                                      if (!(key23 === "combat" || key23 === "event" || key23 === "recipient" || key23 === "source")) {
-                                                        const err142 = { instancePath, schemaPath: "#/oneOf/23/additionalProperties", keyword: "additionalProperties", params: { additionalProperty: key23 }, message: "must NOT have additional properties" };
+                                                      if (!(key23 === "combat" || key23 === "event" || key23 === "permanent_recipient" || key23 === "recipient" || key23 === "source")) {
+                                                        const err140 = { instancePath, schemaPath: "#/oneOf/23/additionalProperties", keyword: "additionalProperties", params: { additionalProperty: key23 }, message: "must NOT have additional properties" };
                                                         if (vErrors === null) {
-                                                          vErrors = [err142];
+                                                          vErrors = [err140];
                                                         } else {
-                                                          vErrors.push(err142);
+                                                          vErrors.push(err140);
                                                         }
                                                         errors++;
                                                         break;
                                                       }
                                                     }
-                                                    if (_errs193 === errors) {
+                                                    if (_errs188 === errors) {
                                                       if (data.combat !== void 0) {
-                                                        const _errs194 = errors;
+                                                        const _errs189 = errors;
                                                         if (typeof data.combat !== "boolean") {
-                                                          const err143 = { instancePath: instancePath + "/combat", schemaPath: "#/oneOf/23/properties/combat/type", keyword: "type", params: { type: "boolean" }, message: "must be boolean" };
+                                                          const err141 = { instancePath: instancePath + "/combat", schemaPath: "#/oneOf/23/properties/combat/type", keyword: "type", params: { type: "boolean" }, message: "must be boolean" };
                                                           if (vErrors === null) {
-                                                            vErrors = [err143];
+                                                            vErrors = [err141];
                                                           } else {
-                                                            vErrors.push(err143);
+                                                            vErrors.push(err141);
                                                           }
                                                           errors++;
                                                         }
-                                                        var valid32 = _errs194 === errors;
+                                                        var valid31 = _errs189 === errors;
                                                       } else {
-                                                        var valid32 = true;
+                                                        var valid31 = true;
                                                       }
-                                                      if (valid32) {
+                                                      if (valid31) {
                                                         if (data.event !== void 0) {
-                                                          let data70 = data.event;
-                                                          const _errs196 = errors;
-                                                          if (typeof data70 !== "string") {
-                                                            const err144 = { instancePath: instancePath + "/event", schemaPath: "#/oneOf/23/properties/event/type", keyword: "type", params: { type: "string" }, message: "must be string" };
+                                                          let data69 = data.event;
+                                                          const _errs191 = errors;
+                                                          if (typeof data69 !== "string") {
+                                                            const err142 = { instancePath: instancePath + "/event", schemaPath: "#/oneOf/23/properties/event/type", keyword: "type", params: { type: "string" }, message: "must be string" };
                                                             if (vErrors === null) {
-                                                              vErrors = [err144];
+                                                              vErrors = [err142];
                                                             } else {
-                                                              vErrors.push(err144);
+                                                              vErrors.push(err142);
                                                             }
                                                             errors++;
                                                           }
-                                                          if ("deals_damage" !== data70) {
-                                                            const err145 = { instancePath: instancePath + "/event", schemaPath: "#/oneOf/23/properties/event/const", keyword: "const", params: { allowedValue: "deals_damage" }, message: "must be equal to constant" };
+                                                          if ("deals_damage" !== data69) {
+                                                            const err143 = { instancePath: instancePath + "/event", schemaPath: "#/oneOf/23/properties/event/const", keyword: "const", params: { allowedValue: "deals_damage" }, message: "must be equal to constant" };
                                                             if (vErrors === null) {
-                                                              vErrors = [err145];
+                                                              vErrors = [err143];
                                                             } else {
-                                                              vErrors.push(err145);
+                                                              vErrors.push(err143);
                                                             }
                                                             errors++;
                                                           }
-                                                          var valid32 = _errs196 === errors;
+                                                          var valid31 = _errs191 === errors;
                                                         } else {
-                                                          var valid32 = true;
+                                                          var valid31 = true;
                                                         }
-                                                        if (valid32) {
-                                                          if (data.recipient !== void 0) {
-                                                            let data71 = data.recipient;
-                                                            const _errs198 = errors;
-                                                            const _errs199 = errors;
-                                                            let valid33 = false;
-                                                            const _errs200 = errors;
-                                                            if (!validate567(data71, { instancePath: instancePath + "/recipient", parentData: data, parentDataProperty: "recipient", rootData })) {
-                                                              vErrors = vErrors === null ? validate567.errors : vErrors.concat(validate567.errors);
+                                                        if (valid31) {
+                                                          if (data.permanent_recipient !== void 0) {
+                                                            let data70 = data.permanent_recipient;
+                                                            const _errs193 = errors;
+                                                            const _errs194 = errors;
+                                                            let valid32 = false;
+                                                            const _errs195 = errors;
+                                                            if (!validate555(data70, { instancePath: instancePath + "/permanent_recipient", parentData: data, parentDataProperty: "permanent_recipient", rootData })) {
+                                                              vErrors = vErrors === null ? validate555.errors : vErrors.concat(validate555.errors);
                                                               errors = vErrors.length;
                                                             }
-                                                            var _valid4 = _errs200 === errors;
-                                                            valid33 = valid33 || _valid4;
-                                                            if (!valid33) {
-                                                              const _errs201 = errors;
-                                                              if (data71 !== null) {
-                                                                const err146 = { instancePath: instancePath + "/recipient", schemaPath: "#/oneOf/23/properties/recipient/anyOf/1/type", keyword: "type", params: { type: "null" }, message: "must be null" };
+                                                            var _valid3 = _errs195 === errors;
+                                                            valid32 = valid32 || _valid3;
+                                                            if (!valid32) {
+                                                              const _errs196 = errors;
+                                                              if (data70 !== null) {
+                                                                const err144 = { instancePath: instancePath + "/permanent_recipient", schemaPath: "#/oneOf/23/properties/permanent_recipient/anyOf/1/type", keyword: "type", params: { type: "null" }, message: "must be null" };
                                                                 if (vErrors === null) {
-                                                                  vErrors = [err146];
+                                                                  vErrors = [err144];
                                                                 } else {
-                                                                  vErrors.push(err146);
+                                                                  vErrors.push(err144);
                                                                 }
                                                                 errors++;
                                                               }
-                                                              var _valid4 = _errs201 === errors;
-                                                              valid33 = valid33 || _valid4;
+                                                              var _valid3 = _errs196 === errors;
+                                                              valid32 = valid32 || _valid3;
                                                             }
-                                                            if (!valid33) {
-                                                              const err147 = { instancePath: instancePath + "/recipient", schemaPath: "#/oneOf/23/properties/recipient/anyOf", keyword: "anyOf", params: {}, message: "must match a schema in anyOf" };
+                                                            if (!valid32) {
+                                                              const err145 = { instancePath: instancePath + "/permanent_recipient", schemaPath: "#/oneOf/23/properties/permanent_recipient/anyOf", keyword: "anyOf", params: {}, message: "must match a schema in anyOf" };
                                                               if (vErrors === null) {
-                                                                vErrors = [err147];
+                                                                vErrors = [err145];
                                                               } else {
-                                                                vErrors.push(err147);
+                                                                vErrors.push(err145);
                                                               }
                                                               errors++;
                                                             } else {
-                                                              errors = _errs199;
+                                                              errors = _errs194;
                                                               if (vErrors !== null) {
-                                                                if (_errs199) {
-                                                                  vErrors.length = _errs199;
+                                                                if (_errs194) {
+                                                                  vErrors.length = _errs194;
                                                                 } else {
                                                                   vErrors = null;
                                                                 }
                                                               }
                                                             }
-                                                            var valid32 = _errs198 === errors;
+                                                            var valid31 = _errs193 === errors;
                                                           } else {
-                                                            var valid32 = true;
+                                                            var valid31 = true;
                                                           }
-                                                          if (valid32) {
-                                                            if (data.source !== void 0) {
-                                                              const _errs203 = errors;
-                                                              if (!validate555(data.source, { instancePath: instancePath + "/source", parentData: data, parentDataProperty: "source", rootData })) {
-                                                                vErrors = vErrors === null ? validate555.errors : vErrors.concat(validate555.errors);
+                                                          if (valid31) {
+                                                            if (data.recipient !== void 0) {
+                                                              let data71 = data.recipient;
+                                                              const _errs198 = errors;
+                                                              const _errs199 = errors;
+                                                              let valid33 = false;
+                                                              const _errs200 = errors;
+                                                              if (!validate567(data71, { instancePath: instancePath + "/recipient", parentData: data, parentDataProperty: "recipient", rootData })) {
+                                                                vErrors = vErrors === null ? validate567.errors : vErrors.concat(validate567.errors);
                                                                 errors = vErrors.length;
                                                               }
-                                                              var valid32 = _errs203 === errors;
+                                                              var _valid4 = _errs200 === errors;
+                                                              valid33 = valid33 || _valid4;
+                                                              if (!valid33) {
+                                                                const _errs201 = errors;
+                                                                if (data71 !== null) {
+                                                                  const err146 = { instancePath: instancePath + "/recipient", schemaPath: "#/oneOf/23/properties/recipient/anyOf/1/type", keyword: "type", params: { type: "null" }, message: "must be null" };
+                                                                  if (vErrors === null) {
+                                                                    vErrors = [err146];
+                                                                  } else {
+                                                                    vErrors.push(err146);
+                                                                  }
+                                                                  errors++;
+                                                                }
+                                                                var _valid4 = _errs201 === errors;
+                                                                valid33 = valid33 || _valid4;
+                                                              }
+                                                              if (!valid33) {
+                                                                const err147 = { instancePath: instancePath + "/recipient", schemaPath: "#/oneOf/23/properties/recipient/anyOf", keyword: "anyOf", params: {}, message: "must match a schema in anyOf" };
+                                                                if (vErrors === null) {
+                                                                  vErrors = [err147];
+                                                                } else {
+                                                                  vErrors.push(err147);
+                                                                }
+                                                                errors++;
+                                                              } else {
+                                                                errors = _errs199;
+                                                                if (vErrors !== null) {
+                                                                  if (_errs199) {
+                                                                    vErrors.length = _errs199;
+                                                                  } else {
+                                                                    vErrors = null;
+                                                                  }
+                                                                }
+                                                              }
+                                                              var valid31 = _errs198 === errors;
                                                             } else {
-                                                              var valid32 = true;
+                                                              var valid31 = true;
+                                                            }
+                                                            if (valid31) {
+                                                              if (data.source !== void 0) {
+                                                                const _errs203 = errors;
+                                                                if (!validate555(data.source, { instancePath: instancePath + "/source", parentData: data, parentDataProperty: "source", rootData })) {
+                                                                  vErrors = vErrors === null ? validate555.errors : vErrors.concat(validate555.errors);
+                                                                  errors = vErrors.length;
+                                                                }
+                                                                var valid31 = _errs203 === errors;
+                                                              } else {
+                                                                var valid31 = true;
+                                                              }
                                                             }
                                                           }
                                                         }
@@ -23731,7 +23702,7 @@ function validate745(data, { instancePath = "", parentData, parentDataProperty, 
                                                   errors++;
                                                 }
                                               }
-                                              var _valid0 = _errs191 === errors;
+                                              var _valid0 = _errs186 === errors;
                                               if (_valid0 && valid0) {
                                                 valid0 = false;
                                                 passing0 = [passing0, 23];

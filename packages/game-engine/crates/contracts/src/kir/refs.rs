@@ -46,13 +46,28 @@ pub enum EventObjectRole {
     /// CR 106.12: the permanent whose own mana activation tapped it.
     ManaProducer,
     Attacked,
-    /// CR 509.3d: the blocking creature of a declared blocking pair.
-    Blocker,
-    Blocked,
+    /// CR 509.3b, 509.3d: the other creature of a declared blocking pair.
+    CombatCounterpart,
     Sacrificed,
     LeftBattlefield,
     /// CR 400.7d: the event object's exact successor in the public zone it reached.
     ZoneChangeSuccessor,
+}
+
+impl EventObjectRole {
+    pub const ALL: [Self; 11] = [
+        Self::Entered,
+        Self::Died,
+        Self::DealtDamage,
+        Self::Damaged,
+        Self::CastSpell,
+        Self::ManaProducer,
+        Self::Attacked,
+        Self::CombatCounterpart,
+        Self::Sacrificed,
+        Self::LeftBattlefield,
+        Self::ZoneChangeSuccessor,
+    ];
 }
 
 /// The player an event reference names.

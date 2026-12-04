@@ -160,8 +160,13 @@ fn continuous_kind(
             ]
         }
         SetExpr::One {
-            object: Ref::EventObject { .. },
-        } => vec![txn.event_object_target(frame)?],
+            object: Ref::EventObject { role },
+        } => entry
+            .kind
+            .event_binding()?
+            .live_object(txn, *role)
+            .into_iter()
+            .collect(),
         SetExpr::One {
             object: Ref::AttachedTo,
         } => txn.source_host(entry)?.into_iter().collect(),

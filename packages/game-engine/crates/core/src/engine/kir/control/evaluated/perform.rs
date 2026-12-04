@@ -469,14 +469,10 @@ fn damage_source_facts(
     let entry = txn.entry(frame.stack_id)?;
     Ok(Some(match source {
         Ref::Source => (txn.source_facts(entry)?, entry.controller),
-        Ref::EventObject { .. } => {
-            let binding = entry.kind.event_binding()?;
-            let Some(facts) = binding.object.as_deref() else {
+        Ref::EventObject { role } => {
+            let Some(facts) = entry.kind.event_binding()?.measured_object(txn, *role) else {
                 return Ok(None);
             };
-            let facts = txn
-                .current_source_facts(facts.object)
-                .unwrap_or_else(|_| binding.last_known.as_deref().unwrap_or(facts).clone());
             let controller = facts.controller;
             (facts, controller)
         }
@@ -621,13 +617,9 @@ fn damage_source_handles(
         });
     }
     if let StackKind::Triggered { binding, .. } = &entry.kind
-        && !binding.object_handles.is_empty()
-        && binding
-            .object
-            .as_ref()
-            .is_some_and(|facts| facts.object == source.object)
+        && let Some(handles) = binding.handles(source.object)
     {
-        return Ok(binding.object_handles.clone());
+        return Ok(handles.to_vec());
     }
     txn.capture_trigger_source_handles(source.object)
 }
@@ -758,16 +750,25 @@ fn validate_evaluated_damage(
         return Err("invalid kernel damage transaction".into());
     }
     let invocation = txn.entry(frame.stack_id)?;
-    let (source_id, controller) = if matches!(source, Ref::Source) {
-        (invocation.source, Some(invocation.controller))
-    } else {
-        (
+    let (source_id, controller) = match source {
+        Ref::Source => (invocation.source, Some(invocation.controller)),
+        // CR 608.2h: a departed participant can still deal the damage.
+        // Check its original identity through the same read used to deal it.
+        Ref::EventObject { role } => (
+            invocation
+                .kind
+                .event_binding()?
+                .measured_object(txn, *role)
+                .map(|facts| facts.object),
+            None,
+        ),
+        _ => (
             match txn.evaluated_object(task, source)? {
                 Resolved::Present(object) => Some(object),
                 Resolved::Absent(_) => None,
             },
             None,
-        )
+        ),
     };
     for (n, (entry, recipient)) in tx.entries.iter().zip(recipients).enumerate() {
         if entry.id != DamageId(n as u32)

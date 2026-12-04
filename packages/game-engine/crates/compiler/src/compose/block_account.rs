@@ -96,8 +96,8 @@
 //! Two of these at once, or a per-player "each opponent … that player",
 //! rejects. An object a move put into a library is hidden (CR 400.2) and
 //! is no later instruction's or card test's antecedent. Each alternative of
-//! "this creature or another creature … enters/dies" describes the one
-//! event's object (`resolution::event_tag`).
+//! "this creature or another creature … enters/dies" proves the same
+//! event-object role at its printed subject.
 //!
 //! **Proof.** Steps are every step's effect, structural effects scoped as
 //! members, nested abilities, iterations, replacements or continuous
@@ -581,8 +581,12 @@ fn target_ref(slot: i64) -> ResolvedRef {
     ResolvedRef::Target(Box::new(ResolvedRefTarget { slot }))
 }
 
-fn event_object(role: &str) -> ResolvedRef {
-    ResolvedRef::EventObject(Box::new(ResolvedRefEventObject { role: role.into() }))
+use mtg_contracts::kir::EventObjectRole;
+
+fn event_object(role: EventObjectRole) -> ResolvedRef {
+    ResolvedRef::EventObject(Box::new(ResolvedRefEventObject {
+        role: crate::resolution::object_role_label(role).into(),
+    }))
 }
 
 fn event_player_ref(role: &str) -> ResolvedRef {
@@ -1479,16 +1483,12 @@ struct Walker<'a> {
     /// The trigger is the source leaving the battlefield.
     left: bool,
     named: Vec<(Named, String)>,
-    /// The class of the event's object a trigger describes without a
-    /// reference ("whenever you cast a spell").
-    event_class: Option<ast::ObjectFilterCls>,
+    event_objects: Vec<(String, EventObjectRole)>,
     /// The selections the block's sacrifices choose (CR 701.21a).
     sacrificed: Vec<String>,
     /// The instructions and intervening conditions of delayed triggers
     /// whose events have objects.
     delayed_events: Vec<String>,
-    /// The trigger names the creature blocking the source.
-    blocked_by: bool,
     /// The instructions that moved an object they named, in order.
     moves: Vec<String>,
     /// The objects instructions moved into a library, and those
@@ -1654,6 +1654,78 @@ fn event_mention(path: &str) -> bool {
     path.starts_with("/trigger") && !path.starts_with("/trigger/gate/")
 }
 
+/// CR 603.2: the exact printed fields that name a role in each
+/// alternative. A reference can read only a role supplied by every branch.
+fn trigger_object_mentions(trigger: &ast::Trigger, at: &str) -> Vec<(String, EventObjectRole)> {
+    use EventObjectRole as Role;
+    use ast::Trigger as T;
+    if let T::EventGated(gated) = trigger {
+        return trigger_object_mentions(&gated.event, &format!("{at}/event"));
+    }
+    if let T::AnyOf(any) = trigger {
+        if any.grouping.is_some() {
+            return Vec::new();
+        }
+        let branches: Vec<_> = any
+            .events
+            .iter()
+            .enumerate()
+            .map(|(index, event)| trigger_object_mentions(event, &format!("{at}/events/{index}")))
+            .collect();
+        let common = |role| {
+            branches
+                .iter()
+                .all(|branch| branch.iter().any(|(_, candidate)| *candidate == role))
+        };
+        return branches
+            .iter()
+            .flatten()
+            .filter(|(_, role)| common(*role))
+            .cloned()
+            .collect();
+    }
+    let fields: &[(&str, Role)] = match trigger {
+        T::Enters(_) => &[("what", Role::Entered)],
+        T::Dies(_) => &[("what", Role::Died)],
+        T::PutIntoGraveyard(put)
+            if matches!(
+                *put.from,
+                ast::TriggerPutIntoGraveyardFrom::Zone(ast::Zone::Battlefield)
+            ) =>
+        {
+            &[("what", Role::Died)]
+        }
+        T::Leaves(_) => &[("what", Role::LeftBattlefield)],
+        T::Sacrifices(_) => &[("what", Role::Sacrificed)],
+        T::Cast(_) => &[("what", Role::CastSpell)],
+        T::TapsForMana(_) => &[("what", Role::ManaProducer)],
+        T::Attacks(_) => &[("what", Role::Attacked)],
+        T::PlayerAttacks(attack)
+            if attack.per == ast::TriggerPlayerAttacksPer::Attacker && attack.with.is_some() =>
+        {
+            &[("with", Role::Attacked)]
+        }
+        T::IsDealtDamage(_) => &[("what", Role::Damaged)],
+        T::Blocks(event) if event.blocking.is_some() => &[("blocking", Role::CombatCounterpart)],
+        T::BecomesBlocked(event) if event.by.is_some() => &[("by", Role::CombatCounterpart)],
+        T::DealsDamage(event)
+            if matches!(
+                event.to.as_deref(),
+                Some(ast::TriggerDealsDamageTo::ObjectRef(_))
+            ) && event.grouping.is_none()
+                && event.recipients.is_none() =>
+        {
+            &[("what", Role::DealtDamage), ("to", Role::Damaged)]
+        }
+        T::DealsDamage(_) => &[("what", Role::DealtDamage)],
+        _ => &[],
+    };
+    fields
+        .iter()
+        .map(|(field, role)| (format!("{at}/{field}"), *role))
+        .collect()
+}
+
 /// CR 603.2, 608.2c: the participants the printed event actually names.
 fn trigger_player_mentions(
     paths: &AbilityPaths<'_>,
@@ -1807,8 +1879,27 @@ fn refs(
         }),
         _ => permanent && x_cost && entering,
     };
-    let attacker = matches!(trigger, Some(ast::Trigger::PlayerAttacks(attack))
-        if attack.per == ast::TriggerPlayerAttacksPer::Attacker && attack.with.is_some());
+    let event_objects = trigger.map_or_else(Vec::new, |trigger| {
+        trigger_object_mentions(trigger, "/trigger")
+    });
+    // A cast's printed spell filter can be an ObjectFilter rather than
+    // an ObjectRef. It still names the cast spell (CR 601.2i).
+    let named = event_objects
+        .iter()
+        .filter(|(path, role)| {
+            matches!(role, EventObjectRole::CastSpell | EventObjectRole::Attacked)
+                && paths.object(path).is_none()
+        })
+        .map(|(path, role)| {
+            (
+                Named::TriggerRole {
+                    role: *role,
+                    alias: false,
+                },
+                path.clone(),
+            )
+        })
+        .collect();
     let mut walker = Walker {
         paths,
         tree,
@@ -1836,23 +1927,10 @@ fn refs(
         moved: object_evidence::moves_source(paths, true),
         instruction_moved: object_evidence::moves_source(paths, false),
         left: trigger.is_some_and(object_evidence::departure),
-        named: attacker
-            .then(|| {
-                (
-                    Named::EventObject { alias: false },
-                    "/trigger/with".to_owned(),
-                )
-            })
-            .into_iter()
-            .collect(),
-        event_class: if attacker {
-            paths.filter_class("/trigger/with")
-        } else {
-            None
-        },
+        named,
+        event_objects,
         delayed_events: vec![],
         sacrificed: vec![],
-        blocked_by: matches!(trigger, Some(ast::Trigger::BecomesBlocked(t)) if t.by.is_some()),
         moves: vec![],
         hidden: vec![],
         introduced: vec![],
@@ -2310,8 +2388,10 @@ impl<'a> Walker<'a> {
             body.player_anaphors.clear();
             body.copies.clear();
             body.permanent_targets.clear();
-            body.named
-                .retain(|(named, _)| matches!(named, Named::EventObject { .. }));
+            body.named.retain(|(named, at)| {
+                matches!(named, Named::TriggerRole { .. })
+                    || (matches!(named, Named::Source) && at == "/trigger/what")
+            });
             let before = body.out.len();
             body.object(index, you)?;
             body.resolve_players()?;
@@ -2324,7 +2404,7 @@ impl<'a> Walker<'a> {
                             // the creating ability's. Where the trigger's
                             // event object is that source (CR 603.2), it
                             // names it.
-                            ResolvedRef::EventObject(_) if self.source_event => {
+                            ResolvedRef::EventObject(event) if self.is_event_source(event) => {
                                 *row.r#ref = source()
                             }
                             ResolvedRef::Controller(_)
@@ -2666,6 +2746,21 @@ impl<'a> Walker<'a> {
         }
     }
 
+    fn source_event_role(&self) -> Option<EventObjectRole> {
+        if !self.source_event {
+            return None;
+        }
+        self.event_objects
+            .iter()
+            .find(|(path, _)| path == "/trigger/what")
+            .map(|(_, role)| *role)
+    }
+
+    fn is_event_source(&self, event: &ResolvedRefEventObject) -> bool {
+        self.source_event_role()
+            .is_some_and(|role| crate::resolution::object_role_label(role) == event.role)
+    }
+
     fn object(&mut self, index: usize, mut you: You) -> Proof<()> {
         use ast::{AbilityNode, ObjectRef};
         use object_evidence::{self as evidence, Reference};
@@ -2879,23 +2974,13 @@ impl<'a> Walker<'a> {
             self.source_moved = true;
         }
         let in_trigger = event_mention(path);
-        // CR 603.2: each alternative of "this creature or another creature
-        // you control enters" describes the one event's object.
-        let subject = path == "/trigger/what"
-            || (self
-                .trigger
-                .is_some_and(|t| crate::resolution::union_subject(t).is_some())
-                && path
-                    .strip_prefix("/trigger/events/")
-                    .and_then(|rest| rest.strip_suffix("/what"))
-                    .is_some_and(|index| index.parse::<usize>().is_ok()));
+        let role = self
+            .event_objects
+            .iter()
+            .find(|(at, _)| at == path)
+            .map(|(_, role)| *role);
         let printed_ref = tree.word(index, "ref");
         let reference = evidence::reference(self.paths, path);
-        // CR 603.2: "whenever you cast a Spirit spell" describes the event's
-        // object without a reference.
-        if path == "/trigger/what" {
-            self.event_class = self.paths.filter_class(path);
-        }
         // CR 109.2, 603.2: a pronoun for the source names no other object.
         let mut names_source = false;
         if let Some(reference) = reference {
@@ -2906,12 +2991,15 @@ impl<'a> Walker<'a> {
                     // CR 603.2, 603.6c: the event names the source; the
                     // source a trigger mentions otherwise is still the source.
                     // In a union the event's object may be another.
-                    let named = if path == "/trigger/what" {
-                        Named::EventObject { alias: true }
-                    } else if subject {
-                        Named::EventObject { alias: false }
-                    } else {
-                        Named::Source
+                    let named = match role {
+                        // A condition gates this one printed subject, which
+                        // remains the explicit source (CR 201.5, 603.4).
+                        Some(_) if path == "/trigger/event/what" => Named::Source,
+                        Some(role) => Named::TriggerRole {
+                            role,
+                            alias: path == "/trigger/what",
+                        },
+                        None => Named::Source,
                     };
                     self.named.push((named, path.to_owned()));
                     // CR 113.7a, 608.2h, 603.10a: a source that left through
@@ -2923,12 +3011,9 @@ impl<'a> Walker<'a> {
                     if self.left
                         && !in_trigger
                         && acts_on(path)
-                        && let Some(trigger) = self.trigger
+                        && let Some(role) = self.source_event_role()
                     {
-                        self.refer(
-                            path.to_owned(),
-                            event_object(crate::resolution::event_tag(trigger)),
-                        );
+                        self.refer(path.to_owned(), event_object(role));
                     } else {
                         self.refer(path.to_owned(), source());
                     }
@@ -2955,7 +3040,7 @@ impl<'a> Walker<'a> {
                     }
                     self.refer(path.to_owned(), target_ref(slot));
                     let named = if in_trigger {
-                        Named::Event
+                        Named::UnprovedTriggerObject
                     } else {
                         Named::Target(slot)
                     };
@@ -2973,28 +3058,23 @@ impl<'a> Walker<'a> {
                         path.to_owned(),
                         ResolvedRef::AttachedTo(Box::new(ResolvedRefAttachedTo {})),
                     );
-                    let named = if path == "/trigger/what" {
-                        Named::EventObject { alias: true }
-                    } else if in_trigger {
-                        Named::Event
-                    } else {
-                        Named::Attached
+                    let named = match role {
+                        Some(role) => Named::TriggerRole {
+                            role,
+                            alias: path == "/trigger/what",
+                        },
+                        // An explicitly attached host names that host even
+                        // when the pattern supplies no event-object role.
+                        None => Named::Attached,
                     };
                     self.named.push((named, path.to_owned()));
                 }
                 Reference::Object(object) if evidence::evaluated(object) => {
                     self.evaluated(path.to_owned());
-                    // CR 509.1h: the creature a "becomes blocked by"
-                    // trigger names is its event's object, the blocker.
-                    let named = if subject
-                        || (path == "/trigger/by"
-                            && matches!(self.trigger, Some(ast::Trigger::BecomesBlocked(_))))
-                    {
-                        Named::EventObject { alias: false }
-                    } else if in_trigger {
-                        Named::Event
-                    } else {
-                        Named::Selection
+                    let named = match role {
+                        Some(role) => Named::TriggerRole { role, alias: false },
+                        None if in_trigger => Named::UnprovedTriggerObject,
+                        None => Named::Selection,
                     };
                     self.named.push((named, path.to_owned()));
                 }
@@ -3027,6 +3107,18 @@ impl<'a> Walker<'a> {
                             one,
                             cls,
                             types,
+                            described: description.is_some_and(|filter| {
+                                cls.is_some()
+                                    || !types.is_empty()
+                                    || filter
+                                        .all_of
+                                        .as_ref()
+                                        .is_some_and(|group| !group.is_empty())
+                                    || filter
+                                        .any_of
+                                        .as_ref()
+                                        .is_some_and(|group| !group.is_empty())
+                            }),
                         })?,
                     };
                     // CR 608.2c: "reveal a card from among them" ("put one
@@ -3041,7 +3133,7 @@ impl<'a> Walker<'a> {
                         self.refined.push(result.step.clone());
                     }
                     names_source = matches!(named, ResolvedRef::Source(_))
-                        || (self.source_event && matches!(named, ResolvedRef::EventObject(_)));
+                        || matches!(&named, ResolvedRef::EventObject(event) if self.is_event_source(event));
                     self.refer(path.to_owned(), named);
                 }
                 // CR 608.2c: "the rest" are the objects of the one group a
@@ -3125,6 +3217,7 @@ impl<'a> Walker<'a> {
                         one: false,
                         cls: None,
                         types: &[],
+                        described: false,
                     })?;
                     self.refer(path.to_owned(), named);
                     return Ok(());

@@ -335,6 +335,7 @@ fn collect_triggers(
                     transaction: *transaction,
                     damage: hit.clone(),
                     match_source: None,
+                    match_recipient: None,
                 });
             }
         }

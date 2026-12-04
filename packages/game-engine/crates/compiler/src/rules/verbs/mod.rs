@@ -1376,7 +1376,7 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
         }
         E::AddMana(e) => {
             uncounted(cx)?;
-            let mana_child = cx.event.object == Some(kir::EventObjectRole::ManaProducer);
+            let mana_child = cx.event.supplies_object(kir::EventObjectRole::ManaProducer);
             let player = if mana_child {
                 match &*e.mana {
                     ast::ManaProduction::What(what)

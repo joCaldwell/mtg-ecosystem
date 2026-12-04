@@ -2853,6 +2853,7 @@ fn unqualified_damage_groups_supply_amount_without_a_recipient_or_object() {
         source: Pred::source(),
         combat: true,
         recipient,
+        permanent_recipient: None,
     };
     let grouped = |by, pattern| EventPattern::Grouped {
         by,
@@ -2876,6 +2877,35 @@ fn unqualified_damage_groups_supply_amount_without_a_recipient_or_object() {
         )
         .is_err()
     );
+}
+
+#[test]
+fn permanent_damage_roles_require_an_ordinary_hit_with_one_recipient_selector() {
+    let hit = |recipient| EventPattern::DealsDamage {
+        source: Pred::source(),
+        combat: false,
+        recipient,
+        permanent_recipient: Some(Pred::default()),
+    };
+    let permanent = hit(None);
+    check_event(&permanent, false).unwrap();
+    assert!(permanent.supplies_object(EventObjectRole::DealtDamage));
+    assert!(permanent.supplies_object(EventObjectRole::Damaged));
+    assert!(!permanent.supplies_player(EventPlayerRole::DamagedPlayer));
+    assert!(matches!(
+        check_event(&hit(Some(PlayerExpr::EachPlayer)), false),
+        Err(KirError::Scope(reason)) if reason == "competing damage recipient selectors"
+    ));
+    for by in [
+        EventGroupBy::Event,
+        EventGroupBy::Recipient,
+        EventGroupBy::Source,
+    ] {
+        assert!(matches!(
+            check_event(&EventPattern::Grouped { by, pattern: Box::new(permanent.clone()) }, false),
+            Err(KirError::Scope(reason)) if reason == "grouped permanent damage recipient"
+        ));
+    }
 }
 
 /// CR 102.2–3, 608.2b,c,h: group membership is checked in its lexical

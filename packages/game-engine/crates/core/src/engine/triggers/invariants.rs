@@ -41,7 +41,7 @@ impl RulesTxn {
         ability: EffectiveTriggerAbility,
         controller: PlayerId,
         death_controller: Option<PlayerId>,
-        evidence: (&TriggerEventWitness, bool),
+        evidence: (&TriggerEventWitness, &BTreeSet<EventObjectRole>),
     ) -> Result<(), String> {
         validate_trigger_witness(
             self,
@@ -63,7 +63,7 @@ impl RulesTxn {
         arg3: (
             &TriggeredAbility,
             &EventPattern,
-            (&TriggerEventWitness, bool),
+            (&TriggerEventWitness, &BTreeSet<EventObjectRole>),
         ),
     ) -> Result<(), String> {
         validate_trigger_branch(self, source, controller, death_controller, arg3)
@@ -394,7 +394,7 @@ fn validate_trigger_witness(
     ability: EffectiveTriggerAbility,
     controller: PlayerId,
     death_controller: Option<PlayerId>,
-    evidence: (&TriggerEventWitness, bool),
+    evidence: (&TriggerEventWitness, &BTreeSet<EventObjectRole>),
 ) -> Result<(), String> {
     let definition = txn.effective_trigger(source, face, ability)?;
     // CR 107.3m: a suspended entry trigger that may read the spell's X
@@ -435,10 +435,10 @@ fn validate_trigger_branch(
     source: ObjectId,
     controller: PlayerId,
     death_controller: Option<PlayerId>,
-    (definition, pattern, (witness, has_object_handles)): (
+    (definition, pattern, (witness, handle_roles)): (
         &TriggeredAbility,
         &EventPattern,
-        (&TriggerEventWitness, bool),
+        (&TriggerEventWitness, &BTreeSet<EventObjectRole>),
     ),
 ) -> Result<(), String> {
     // CR 500.1: no turn ends while the ability waits or is on the stack,
@@ -472,18 +472,10 @@ fn validate_trigger_branch(
     };
     // CR 603.10a: exactly the reviewed opponent-death row freezes the
     // dying creature's controller, pending or on the stack alike.
-    let binds_object = captures_event_object_handles(definition);
-    if binds_object != has_object_handles
-        || (binds_object
-            && !matches!(
-                witness,
-                TriggerEventWitness::Entered { .. }
-                    | TriggerEventWitness::CreatureAttacked { .. }
-                    | TriggerEventWitness::BlockedByCreature { .. }
-            ))
-    {
+    if event_object_handle_roles(definition) != *handle_roles {
         return Err("snapshot event object handles invariant".into());
     }
+    let binds_object = handle_roles.contains(&EventObjectRole::Entered);
     let binds = binds_death_controller(definition);
     if death_controller.is_some() != binds
         || death_controller.is_some_and(|p| p.0 >= 4 || p == controller)
@@ -537,6 +529,7 @@ fn validate_trigger_branch(
             transaction,
             damage,
             match_source,
+            match_recipient,
         } => {
             let fact = &damage.source;
             txn.validate_fact_identity(fact)?;
@@ -550,6 +543,17 @@ fn validate_trigger_branch(
                     || appearance.marked_damage.is_negative()
                 {
                     return Err("snapshot damage match appearance invariant".into());
+                }
+            }
+            if let Some(recipient) = match_recipient {
+                txn.validate_fact_identity(recipient)?;
+                if recipient.zone != Zone::Battlefield
+                    || damage.recipient
+                        != (DamageRecipient::Permanent {
+                            object: recipient.object,
+                        })
+                {
+                    return Err("snapshot damage recipient appearance invariant".into());
                 }
             }
             transaction.0 < txn.state.rules.next_damage_transaction_id
@@ -586,12 +590,12 @@ fn validate_trigger_branch(
                                     .is_none_or(|current| object.incarnation <= current.id.incarnation)
                         }
                     }
-                    && pattern.object().is_some_and(Pred::reads_characteristics) == match_source.is_some()
+                    && matches!(pattern, EventPattern::DealsDamage { permanent_recipient: Some(_), .. }) == match_recipient.is_some()
                     && grouping::damage_holds(
                         pattern,
                         *kind,
                         damage,
-                        match_source.as_deref().map(frozen),
+                        (match_source.as_deref().map(frozen), match_recipient.as_deref().map(frozen)),
                         controller,
                         &identity(fact.object),
                     )
@@ -1442,7 +1446,7 @@ fn validate_trigger_entry(
             event,
             witness,
         )?;
-        if entry.death_controller.is_some() || !binding.object_handles.is_empty() {
+        if entry.death_controller.is_some() || !binding.handle_roles().is_empty() {
             return Err("resolution trigger has intrinsic event facts".into());
         }
     } else {
@@ -1452,7 +1456,7 @@ fn validate_trigger_entry(
             *ability,
             entry.controller,
             entry.death_controller,
-            (witness, !binding.object_handles.is_empty()),
+            (witness, &binding.handle_roles()),
         )?;
     }
     if trigger_id.0 >= txn.state.rules.next_trigger_id
@@ -1591,7 +1595,7 @@ fn validate_trigger_state(txn: &RulesTxn) -> Result<(), String> {
                     &trigger.event,
                     &trigger.witness,
                 )?;
-                if trigger.death_controller.is_some() || !trigger.binding.object_handles.is_empty()
+                if trigger.death_controller.is_some() || !trigger.binding.handle_roles().is_empty()
                 {
                     return Err("resolution trigger has intrinsic event facts".into());
                 }
@@ -1602,7 +1606,7 @@ fn validate_trigger_state(txn: &RulesTxn) -> Result<(), String> {
                     trigger.ability,
                     trigger.controller,
                     trigger.death_controller,
-                    (&trigger.witness, !trigger.binding.object_handles.is_empty()),
+                    (&trigger.witness, &trigger.binding.handle_roles()),
                 )?;
             }
             txn.validate_match_condition(&trigger.instance(), trigger.match_condition.as_ref())?;
