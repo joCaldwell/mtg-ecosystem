@@ -17,6 +17,16 @@ impl Walk<'_, '_> {
             SetExpr::One {
                 object: Ref::AttachedTo,
             } => Ok(Tiers::EXECUTES),
+            // CR 120.1, 400.7, 701.8: the dealt-damage event named a
+            // permanent. Destroy its original incarnation if still present.
+            SetExpr::One {
+                object:
+                    Ref::EventObject {
+                        role: EventObjectRole::Damaged,
+                    },
+            } if self.env.context == Context::Triggered && !regeneration_forbidden => {
+                Ok(Tiers::EXECUTES)
+            }
             // CR 701.8, 608.2b: destroy one announced permanent or creature.
             // CR 701.19c: forbidding regeneration is audited for a permanent.
             SetExpr::One {

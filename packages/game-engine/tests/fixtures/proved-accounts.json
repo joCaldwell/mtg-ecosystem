@@ -1911,7 +1911,7 @@
         "path": "/effects/0/steps/0/who/of",
         "ref": {
          "ref": "event-object",
-         "role": "becomes-blocked"
+         "role": "combat-counterpart"
         }
        },
        {
@@ -1982,7 +1982,7 @@
         "path": "/effects/0/steps/0/on",
         "ref": {
          "ref": "event-object",
-         "role": "becomes-blocked"
+         "role": "combat-counterpart"
         }
        },
        {

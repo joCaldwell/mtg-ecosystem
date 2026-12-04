@@ -1,5 +1,5 @@
 //! Event witnesses identify what happened. The trigger invocation's event
-//! binding owns the captured object, its frozen facts and its seat handles.
+//! binding owns the captured objects, their frozen facts and their seat handles.
 use super::*;
 mod collect;
 mod invariants;
@@ -7,7 +7,7 @@ mod placement;
 mod witness;
 use crate::query::{self, ObjectFacts, Tri};
 use history_query::{HistoryFact, HistoryId};
-use mtg_contracts::kir::{self, Atom, EventPattern, PlayerExpr, Pred, Ref};
+use mtg_contracts::kir::{self, Atom, EventObjectRole, EventPattern, PlayerExpr, Pred, Ref};
 use std::borrow::Cow;
 
 mod grouping;
@@ -294,30 +294,127 @@ fn type_comparison_sets(spell: &Pred) -> impl Iterator<Item = &kir::SetExpr> {
 pub struct EventBinding {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     players: BTreeMap<kir::EventPlayerRole, PlayerId>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) object: Option<Box<ObjectBefore>>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    objects: BTreeMap<EventObjectRole, EventObjectBinding>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) amount: Option<Quantity>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EventObjectBinding {
+    facts: Box<ObjectBefore>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) last_known: Option<Box<ObjectBefore>>,
-    /// Per-seat handles for a public event object used by the resolving body.
+    last_known: Option<Box<ObjectBefore>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(super) object_handles: Vec<publish::StoredObjectHandle>,
+    handles: Vec<publish::StoredObjectHandle>,
+}
+
+struct EventObjectEvidence<'a> {
+    id: ObjectId,
+    zone: Zone,
+    facts: Option<&'a ObjectBefore>,
+}
+
+impl<'a> From<&'a ObjectBefore> for EventObjectEvidence<'a> {
+    fn from(facts: &'a ObjectBefore) -> Self {
+        Self {
+            id: facts.object,
+            zone: facts.zone,
+            facts: Some(facts),
+        }
+    }
 }
 
 impl EventBinding {
-    fn from_witness(witness: &TriggerEventWitness, object: Option<Box<ObjectBefore>>) -> Self {
-        Self {
-            players: witness.player_bindings(object.as_deref()),
-            amount: witness.event_amount(),
-            object,
-            ..Self::default()
+    fn from_witness(
+        witness: &TriggerEventWitness,
+        observers: &RulesTxn,
+        after: &RulesTxn,
+    ) -> Result<Self, String> {
+        let mut binding = Self::default();
+        for role in EventObjectRole::ALL {
+            let Some(evidence) = witness.object_evidence(role) else {
+                continue;
+            };
+            let facts = match evidence.facts {
+                Some(facts) => facts.clone(),
+                None if role == EventObjectRole::ZoneChangeSuccessor => {
+                    after.object_before(evidence.id)?
+                }
+                None => observers.object_before(evidence.id)?,
+            };
+            binding.objects.insert(
+                role,
+                EventObjectBinding {
+                    facts: Box::new(facts),
+                    last_known: None,
+                    handles: Vec::new(),
+                },
+            );
         }
+        binding.players = witness.player_bindings(binding.frozen_controller(witness));
+        binding.amount = witness.event_amount();
+        Ok(binding)
     }
 
-    /// CR 603.2, 608.2h: the named participant as the event occurred.
+    /// CR 603.2: a relation printed in the trigger freezes its player.
+    fn frozen_controller(&self, witness: &TriggerEventWitness) -> Option<PlayerId> {
+        use EventObjectRole as Role;
+        let role = match witness {
+            TriggerEventWitness::ZoneChange { .. } if witness.dies() => Role::Died,
+            TriggerEventWitness::ZoneChange { .. } if witness.leaves() => Role::LeftBattlefield,
+            TriggerEventWitness::ZoneChange { .. } | TriggerEventWitness::TokenEntered { .. } => {
+                Role::Entered
+            }
+            TriggerEventWitness::PermanentLeftGame { .. } => Role::LeftBattlefield,
+            _ => return witness.bound_facts().map(|facts| facts.controller),
+        };
+        self.objects.get(&role).map(|row| row.facts.controller)
+    }
+
     pub(super) fn role_player(&self, role: kir::EventPlayerRole) -> Option<PlayerId> {
         self.players.get(&role).copied()
+    }
+
+    /// CR 608.2h: information refers to the object in its expected zone,
+    /// then to its last-known facts when that incarnation has left.
+    pub(super) fn measured_object(
+        &self,
+        txn: &RulesTxn,
+        role: EventObjectRole,
+    ) -> Option<ObjectBefore> {
+        let row = self.objects.get(&role)?;
+        Some(
+            txn.current_source_facts(row.facts.object)
+                .ok()
+                .filter(|facts| facts.zone == row.facts.zone)
+                .unwrap_or_else(|| row.last_known.as_deref().unwrap_or(&row.facts).clone()),
+        )
+    }
+
+    /// CR 400.7: acting on an event object requires the same incarnation
+    /// in its expected zone, even when the card has since returned.
+    pub(super) fn live_object(&self, txn: &RulesTxn, role: EventObjectRole) -> Option<ObjectId> {
+        let facts = &self.objects.get(&role)?.facts;
+        txn.current(facts.object)
+            .ok()
+            .filter(|current| current.zone == facts.zone && current.phased_out.is_none())
+            .map(|current| current.id)
+    }
+
+    pub(super) fn handles(&self, object: ObjectId) -> Option<&[publish::StoredObjectHandle]> {
+        self.objects
+            .values()
+            .find(|row| row.facts.object == object && !row.handles.is_empty())
+            .map(|row| row.handles.as_slice())
+    }
+
+    fn handle_roles(&self) -> BTreeSet<EventObjectRole> {
+        self.objects
+            .iter()
+            .filter_map(|(role, row)| (!row.handles.is_empty()).then_some(*role))
+            .collect()
     }
 
     pub(super) fn reads_departure(
@@ -325,23 +422,33 @@ impl EventBinding {
         witness: &TriggerEventWitness,
         facts: &ObjectBefore,
     ) -> bool {
-        !witness.looks_back()
-            && self.object.as_ref().is_some_and(|object| {
-                object.object == facts.object && object.zone == Zone::Battlefield
-            })
+        self.objects
+            .iter()
+            .any(|(role, row)| Self::tracks_departure(witness, *role, row, facts))
+    }
+
+    fn tracks_departure(
+        witness: &TriggerEventWitness,
+        role: EventObjectRole,
+        row: &EventObjectBinding,
+        facts: &ObjectBefore,
+    ) -> bool {
+        row.facts.object == facts.object
+            && row.facts.zone == Zone::Battlefield
+            && (!witness.looks_back() || role == EventObjectRole::ZoneChangeSuccessor)
     }
 
     pub(super) fn refresh(&mut self, witness: &TriggerEventWitness, facts: &ObjectBefore) {
-        if self.reads_departure(witness, facts) {
-            self.last_known = Some(Box::new(facts.clone()));
+        for (role, row) in &mut self.objects {
+            if Self::tracks_departure(witness, *role, row, facts) {
+                row.last_known = Some(Box::new(facts.clone()));
+            }
         }
     }
 
     fn validate(&self, game: &RulesTxn, witness: &TriggerEventWitness) -> Result<(), String> {
-        let expected = witness.binding_subject();
-        if self.players != witness.player_bindings(self.object.as_deref())
+        if self.players != witness.player_bindings(self.frozen_controller(witness))
             || self.amount != witness.event_amount()
-            || self.object.as_ref().map(|facts| facts.object) != expected
             || self
                 .players
                 .values()
@@ -349,47 +456,66 @@ impl EventBinding {
         {
             return Err("invalid triggered event binding".into());
         }
-        if let Some(facts) = &self.object {
+        for role in EventObjectRole::ALL {
+            let (row, evidence) = (self.objects.get(&role), witness.object_evidence(role));
+            let (row, evidence) = match (row, evidence) {
+                (None, None) => continue,
+                (Some(row), Some(evidence)) => (row, evidence),
+                _ => return Err("invalid triggered event object roles".into()),
+            };
+            let facts = &row.facts;
             game.validate_fact_identity(facts)?;
-            if (witness.looks_back() && facts.zone != Zone::Battlefield)
+            if facts.object != evidence.id
+                || facts.zone != evidence.zone
+                || evidence
+                    .facts
+                    .is_some_and(|expected| expected != facts.as_ref())
                 || game
                     .state
                     .rules
                     .cards
                     .get(&facts.object.card)
                     .is_none_or(|card| card.owner != facts.owner)
+                || !game
+                    .state
+                    .rules
+                    .original_seating
+                    .contains(&facts.controller)
+                || !game
+                    .state
+                    .rules
+                    .original_seating
+                    .contains(&facts.default_controller)
             {
                 return Err("invalid triggered event object facts".into());
             }
-        }
-        if let Some(facts) = &self.last_known {
-            if self.object.as_ref().is_none_or(|original| {
-                original.object != facts.object || original.zone != Zone::Battlefield
-            }) || facts.zone != Zone::Battlefield
-                || witness.looks_back()
-            {
-                return Err("invalid event object last-known facts".into());
+            if let Some(last) = &row.last_known {
+                if !Self::tracks_departure(witness, role, row, last)
+                    || last.zone != Zone::Battlefield
+                    || last.owner != facts.owner
+                    || last.default_controller != facts.default_controller
+                {
+                    return Err("invalid event object last-known facts".into());
+                }
+                game.validate_fact_identity(last)?;
             }
-            game.validate_fact_identity(facts)?;
-        }
-        if !self.object_handles.is_empty()
-            && (self.object_handles.len() != 4
-                || self.object.as_ref().is_none_or(|facts| {
-                    Some(facts.object) != witness.subject()
-                        || facts.zone != Zone::Battlefield
-                        || !game
-                            .state
-                            .rules
-                            .original_seating
-                            .contains(&facts.controller)
-                        || !game
-                            .state
-                            .rules
-                            .original_seating
-                            .contains(&facts.default_controller)
-                }))
-        {
-            return Err("invalid event object handles".into());
+            if !row.handles.is_empty()
+                && (row.handles.len() != 4
+                    || facts.zone != Zone::Battlefield
+                    || row
+                        .handles
+                        .iter()
+                        .zip(&game.state.knowledge.visibility)
+                        .any(|(handle, visibility)| {
+                            visibility
+                                .handles
+                                .entries
+                                .get(handle)
+                                .is_some_and(|object| *object != facts.object)
+                        }))
+            {
+                return Err("invalid event object handles".into());
+            }
         }
         Ok(())
     }
@@ -502,6 +628,9 @@ pub enum TriggerEventWitness {
         /// the damage event, separately from assigned damage-source LKI.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         match_source: Option<Box<ObjectBefore>>,
+        /// CR 603.10: the damaged permanent before state-based actions.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        match_recipient: Option<Box<ObjectBefore>>,
     },
     CreatureAttacked {
         attacker: Box<ObjectBefore>,
@@ -817,13 +946,66 @@ impl TriggerEventWitness {
             | Self::ResolutionMoved { .. } => None,
         }
     }
-    fn binding_subject(&self) -> Option<ObjectId> {
-        match self {
-            Self::SpellCast { cast } => Some(cast.spell.object),
-            Self::Discarded { movement, .. } => Some(movement.successor),
-            Self::ZoneChange { change, .. } if !self.looks_back() => Some(change.successor),
-            _ => self.subject(),
-        }
+    fn object_evidence(&self, role: EventObjectRole) -> Option<EventObjectEvidence<'_>> {
+        use EventObjectRole as Role;
+        let appearance = |id, zone| EventObjectEvidence {
+            id,
+            zone,
+            facts: None,
+        };
+        let facts: &ObjectBefore = match (self, role) {
+            (Self::Entered { entrant, .. }, Role::Entered) => entrant,
+            (Self::TokenEntered { object }, Role::Entered) => {
+                return Some(appearance(*object, Zone::Battlefield));
+            }
+            (Self::ZoneChange { change, .. }, Role::Entered) if self.enters() => {
+                return Some(appearance(change.successor, Zone::Battlefield));
+            }
+            (Self::ZoneChange { change, .. }, Role::Died) if self.dies() => {
+                return Some(appearance(change.previous, Zone::Battlefield));
+            }
+            (Self::ZoneChange { change, .. }, Role::LeftBattlefield) if self.leaves() => {
+                return Some(appearance(change.previous, Zone::Battlefield));
+            }
+            (Self::PermanentLeftGame { object, .. }, Role::LeftBattlefield) => {
+                return Some(appearance(*object, Zone::Battlefield));
+            }
+            (Self::ZoneChange { change, .. }, Role::ZoneChangeSuccessor)
+                if self.enters() || self.dies() =>
+            {
+                return Some(appearance(change.successor, change.destination));
+            }
+            (
+                Self::Entered {
+                    entrant,
+                    movement: Some(_),
+                },
+                Role::ZoneChangeSuccessor,
+            ) => entrant,
+            (Self::SpellCast { cast }, Role::CastSpell) => &cast.spell,
+            (Self::Sacrificed { object, .. }, Role::Sacrificed) => object,
+            (Self::CreatureAttacked { attacker, .. }, Role::Attacked) => attacker,
+            (Self::BlockedCreature { attacker, .. }, Role::CombatCounterpart) => attacker,
+            (Self::BlockedByCreature { blocker, .. }, Role::CombatCounterpart) => blocker,
+            (
+                Self::DamageDealt {
+                    damage,
+                    match_source,
+                    ..
+                },
+                Role::DealtDamage,
+            ) => match_source.as_deref().unwrap_or(&damage.source),
+            (
+                Self::DamageDealt {
+                    match_recipient: Some(recipient),
+                    ..
+                },
+                Role::Damaged,
+            )
+            | (Self::PermanentDamaged { recipient, .. }, Role::Damaged) => recipient,
+            _ => return None,
+        };
+        Some(facts.into())
     }
 
     fn bound_facts(&self) -> Option<&ObjectBefore> {
@@ -852,12 +1034,12 @@ impl TriggerEventWitness {
 
     fn player_bindings(
         &self,
-        object: Option<&ObjectBefore>,
+        frozen_controller: Option<PlayerId>,
     ) -> BTreeMap<kir::EventPlayerRole, PlayerId> {
         kir::EventPlayerRole::ALL
             .into_iter()
             .filter_map(|role| {
-                self.player_for_role(role, object)
+                self.player_for_role(role, frozen_controller)
                     .map(|player| (role, player))
             })
             .collect()
@@ -869,11 +1051,11 @@ impl TriggerEventWitness {
     fn player_for_role(
         &self,
         role: kir::EventPlayerRole,
-        object: Option<&ObjectBefore>,
+        frozen_controller: Option<PlayerId>,
     ) -> Option<PlayerId> {
         use kir::EventPlayerRole as Role;
         match (self, role) {
-            (_, Role::ControllerOfEventObject) => object.map(|facts| facts.controller),
+            (_, Role::ControllerOfEventObject) => frozen_controller,
             (Self::StepBegan { active, .. }, Role::ActivePlayer) => *active,
             (Self::SpellCast { cast }, Role::Caster) => Some(cast.caster),
             (Self::CardDrawn { player, .. }, Role::DrawingPlayer) => Some(*player),
@@ -1197,7 +1379,14 @@ pub fn damage_matches(
             live: true,
         });
         pattern.object().is_some_and(Pred::reads_characteristics) == appearance.is_some()
-            && grouping::damage_holds(pattern, kind, damage, appearance, controller, &identity)
+            && grouping::damage_holds(
+                pattern,
+                kind,
+                damage,
+                (appearance, None),
+                controller,
+                &identity,
+            )
     })
 }
 
@@ -1208,25 +1397,30 @@ pub(crate) fn binds_death_controller(ability: &TriggeredAbility) -> bool {
 }
 
 /// A resolving modifier can name a public object from the event (CR 603.10).
-fn captures_event_object_handles(ability: &TriggeredAbility) -> bool {
-    ability.programs().any(|program| {
-        program.instructions.iter().any(|i| {
-            matches!(
-                i.verb(),
-                Some(kir::Verb::Continuous {
-                    what: kir::SetExpr::One {
-                        object: Ref::EventObject { .. }
-                    },
-                    ..
+fn event_object_handle_roles(ability: &TriggeredAbility) -> BTreeSet<EventObjectRole> {
+    ability
+        .programs()
+        .flat_map(|program| {
+            program
+                .instructions
+                .iter()
+                .filter_map(|instruction| match instruction.verb() {
+                    Some(kir::Verb::Continuous {
+                        what:
+                            kir::SetExpr::One {
+                                object: Ref::EventObject { role },
+                            },
+                        ..
+                    }) => Some(*role),
+                    _ => None,
                 })
-            )
         })
-    })
+        .collect()
 }
 
 impl TriggerEventWitness {
     pub(super) fn comparison_player(&self, role: kir::EventPlayerRole) -> Option<PlayerId> {
-        self.player_for_role(role, self.bound_facts())
+        self.player_for_role(role, self.bound_facts().map(|facts| facts.controller))
     }
 }
 

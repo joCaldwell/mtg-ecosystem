@@ -155,16 +155,18 @@ pub(super) fn successor(
     let Some(resolved) = references::object(object) else {
         return Ok(None);
     };
-    let Ok(ResolvedRef::EventObject(_)) = referent(&resolved) else {
+    let Ok(ResolvedRef::EventObject(row)) = referent(&resolved) else {
         return Ok(None);
     };
-    let Some(role) = cx.event.object else {
-        return Ok(None);
-    };
+    let role = accounted_event_object(cx, row)?;
     if !departed(role) {
         return Ok(None);
     }
-    if role != kir::EventObjectRole::Died {
+    if role != kir::EventObjectRole::Died
+        || !cx
+            .event
+            .supplies_object(kir::EventObjectRole::ZoneChangeSuccessor)
+    {
         return Err(operand("object", "successor:event"));
     }
     if !names_card {
@@ -324,15 +326,21 @@ fn related(cx: &StepCx<'_>, of: &ResolvedRef) -> Result<Ref, Failure> {
             slot: slot(cx, target.slot)?,
         },
         ResolvedRef::AttachedTo(_) => Ref::AttachedTo,
-        ResolvedRef::EventObject(_) => Ref::EventObject {
-            role: cx
-                .event
-                .object
-                .ok_or_else(|| operand("object", "event_object:unbound"))?,
+        ResolvedRef::EventObject(object) => Ref::EventObject {
+            role: accounted_event_object(cx, object)?,
         },
         ResolvedRef::StepResult(_) => return Err(operand("player", "related:step_result")),
         _ => return Err(operand("player", "related:referent")),
     })
+}
+
+fn accounted_event_object(
+    cx: &StepCx<'_>,
+    row: &crate::resolution::vocabulary::ResolvedRefEventObject,
+) -> Result<kir::EventObjectRole, Failure> {
+    crate::resolution::object_role(&row.role)
+        .filter(|&role| cx.event.supplies_object(role))
+        .ok_or_else(|| operand("object", "event_object:unbound"))
 }
 
 fn convert(cx: &StepCx<'_>, object: &ast::ObjectRef, acting: bool) -> Result<Ref, Failure> {
@@ -348,11 +356,8 @@ fn convert(cx: &StepCx<'_>, object: &ast::ObjectRef, acting: bool) -> Result<Ref
             slot: slot(cx, target.slot)?,
         },
         ResolvedRef::AttachedTo(_) => Ref::AttachedTo,
-        ResolvedRef::EventObject(_) => {
-            let role = cx
-                .event
-                .object
-                .ok_or_else(|| operand("object", "event_object:unbound"))?;
+        ResolvedRef::EventObject(object) => {
+            let role = accounted_event_object(cx, object)?;
             // CR 110.1: a permanent action never acts on a spell.
             if acting && role == kir::EventObjectRole::CastSpell {
                 return Err(operand("object", "pronoun:nonpermanent_event"));
@@ -414,7 +419,7 @@ pub(super) fn record(cx: &StepCx<'_>, object: &ast::ObjectRef, resolved: &Ref) {
             },
             Ref::EventObject { role } => reference_trace::Resolved::EventObject {
                 role: format!("{role:?}"),
-                is_source: cx.event_is_source,
+                is_source: cx.event.source_object(role),
             },
             Ref::Source => reference_trace::Resolved::Source,
             other => reference_trace::Resolved::Other {

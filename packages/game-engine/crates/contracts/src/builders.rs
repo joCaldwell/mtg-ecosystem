@@ -343,7 +343,7 @@ impl TriggeredAbility {
             node: kir::Node::Do(kir::Verb::Continuous {
                 what: kir::SetExpr::One {
                     object: kir::Ref::EventObject {
-                        role: kir::EventObjectRole::Blocker,
+                        role: kir::EventObjectRole::CombatCounterpart,
                     },
                 },
                 changes: vec![kir::Change::PowerToughness {

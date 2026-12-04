@@ -31,6 +31,7 @@ mod intervening_history;
 mod intervening_reads;
 mod keyword_triggers;
 mod object_events;
+mod object_roles;
 mod observed_events;
 mod pending_step_watches;
 mod resolution_triggers;
@@ -609,6 +610,7 @@ fn enchantment_damage_observer(base: &Definition) -> Definition {
             kind: CardKind::Enchantment,
         }]),
         combat: false,
+        permanent_recipient: None,
         recipient: Some(PlayerExpr::opponents(
             mtg_contracts::kir::Context::Triggered,
         )),
@@ -678,6 +680,7 @@ fn other_source_damage_observer(base: &Definition) -> Definition {
             object: kir::Ref::Source,
         }]),
         combat: false,
+        permanent_recipient: None,
         recipient: Some(PlayerExpr::opponents(
             mtg_contracts::kir::Context::Triggered,
         )),
