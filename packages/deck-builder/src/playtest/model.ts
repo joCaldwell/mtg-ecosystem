@@ -345,12 +345,15 @@ const tokenAction = z
     (a) => !!a.oracle_id !== !!a.copy_id,
     "Choose a card or an object to copy",
   );
+/** Control of battlefield permanents passes to a player (CR 108.4). */
+const controlAction = z.object({ type: z.literal("control"), ids, seat });
 /** Several table edits as one undo step, such as a hotkey over a mixed
  * selection, or a double-click over cards that go to different zones. */
 const batchAction = z.object({
   type: z.literal("batch"),
   actions: z
-    .array(z.discriminatedUnion("type", [tapAction, counterAction, editAction, attachAction, tokenAction, moveObject]))
+    // A card put onto another player's board is a move, then control.
+    .array(z.discriminatedUnion("type", [tapAction, counterAction, editAction, attachAction, tokenAction, moveObject, controlAction]))
     .min(1)
     .max(1000)
     .refine((a) => a.every((x) => x.type !== "token" || !!x.copy_id), "A batch copies objects; it cannot add cards")
@@ -406,7 +409,7 @@ export const actionSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("attack"), ids, defender: seat.nullable() }),
   z.object({ type: z.literal("combat-damage") }),
   z.object({ type: z.literal("commander-damage"), seat: opponentSeat, id: z.string().min(1), delta: integer }),
-  z.object({ type: z.literal("control"), ids, seat }),
+  controlAction,
   editAction,
   attachAction,
   tokenAction,

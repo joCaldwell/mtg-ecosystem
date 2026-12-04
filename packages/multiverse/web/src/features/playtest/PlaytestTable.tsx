@@ -8,7 +8,7 @@ import { HotkeySheet } from "./HotkeySheet.tsx";
 import { LibraryLook, type LookPlaces } from "./LibraryLook.tsx";
 import { NewGameDialog } from "./NewGameDialog.tsx";
 import { playtestActions, type DayNight, type Destination } from "./playAdapter.ts";
-import { buildModel, cardMaker, opponentsOf, seatId, type ModelOptions } from "./playModel.ts";
+import { buildModel, cardMaker, opponentsOf, seatId, seatName, seatOf, type ModelOptions } from "./playModel.ts";
 import { PlaytestHeader } from "./PlaytestHeader.tsx";
 import { PlaytestLog } from "./PlaytestLog.tsx";
 import { PlaytestNotes } from "./PlaytestNotes.tsx";
@@ -60,7 +60,9 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
     // The seat a token is made for, from a seat's add slot (0 is you).
     [tokenSeat, setTokenSeat] = useState(0),
     // A stack dropped on a seat: how many of it attack.
-    [splitting, setSplitting] = useState<{ ids: readonly string[]; seat: number; value: string } | null>(null);
+    [splitting, setSplitting] = useState<{ ids: readonly string[]; seat: number; value: string } | null>(null),
+    // The seat whose board is shown at full size; view state only, never saved.
+    [focus, setFocus] = useState<string | null>(null);
   // The look's placements so far: they outlive the strip while another panel,
   // such as a count prompt, takes its place, and go with the look.
   const staged = useRef<LookPlaces | null>(null);
@@ -166,7 +168,16 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
   };
   const openToken = (seat: number) => { setTokenSeat(seat); setDialog("token"); };
   const askAttack = (ids: readonly string[], seat: number) => { setDialog(null); setSplitting({ ids, seat, value: String(ids.length) }); };
-  const play = playtestActions(v, act, { openViewer, askCount, openToken, askAttack });
+  // A seat that left the game (or an undo that removed it) shows your board again.
+  const focusSeat = focus === null ? 0 : seatOf(focus) ?? 0;
+  const focusLive = focusSeat > 0 && playing && opponentsOf(v)[focusSeat - 1]?.defeated_turn === null;
+  useEffect(() => { if (focus !== null && !focusLive) setFocus(null); }, [focus, focusLive]);
+  const play = playtestActions(v, act, { openViewer, askCount, openToken, askAttack }, focusLive ? focusSeat : 0);
+  /** Shows a dummy's board by its seat number, or yours with 0. */
+  const showSeat = (seat: number) => () => {
+    if (seat === 0) setFocus(null);
+    else if (playing && opponentsOf(v)[seat - 1]?.defeated_turn === null) setFocus(seatId(seat));
+  };
   const closeLook = useCallback(() => {
     setLook(null);
     returnFocus();
@@ -236,7 +247,13 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
     "shift+z": redo,
     "mod+z": (e) => { e.preventDefault(); undo(); },
     "mod+shift+z": (e) => { e.preventDefault(); redo(); },
-    escape: () => (c.ui.viewer ? c.editUi({ viewer: null }) : setSelection([])),
+    escape: () => (c.ui.viewer ? c.editUi({ viewer: null }) : selectedIds.length || focus === null ? setSelection([]) : setFocus(null)),
+    0: showSeat(0),
+    1: showSeat(1),
+    2: showSeat(2),
+    3: showSeat(3),
+    4: showSeat(4),
+    5: showSeat(5),
   });
 
   const required = v.computed.bottom_required;
@@ -327,11 +344,13 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
           onHoverChange={(id) => { hovered.current = id; }}
           alternate={alternate}
           prompt={prompt}
+          focus={focusLive ? focus : null}
+          onFocusChange={setFocus}
           overlayAnchor={splitting ? seatId(splitting.seat) : look || counting ? "library" : viewer}
           overlayPlacement={look && !splitting ? "dock" : counting || splitting ? "popover" : "pile"}
           dockHeight={lookHeight}
           overlay={splitting ? (
-            <CountPrompt key={`attack ${splitting.seat}`} title={`Attack ${seats[splitting.seat - 1]?.name ?? "this player"}`} verb="Attack"
+            <CountPrompt key={`attack ${splitting.seat}`} title={splitting.seat ? `Attack ${seatName(v, splitting.seat)}` : "Attack you"} verb="Attack"
               field="Number of creatures that attack" max={splitting.ids.length} value={splitting.value} disabled={busy || !playing}
               onChange={(value) => setSplitting({ ...splitting, value })}
               onSubmit={(n) => { setSplitting(null); play.attack(splitting.ids.slice(-n), splitting.seat); }}

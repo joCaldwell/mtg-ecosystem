@@ -178,8 +178,8 @@ export function cardMaker(view: PlaytestView, options: ModelOptions): (id: strin
       tapped: onField && obj.tapped,
       token: obj.token,
       // Each seat has its colour; an attacker wears its seat's number in it.
-      attack: onField && obj.attacking ? { seat: seatId(obj.attacking), short: `→ ${obj.attacking}`,
-        label: `Attacking ${seatName(view, obj.attacking)}`, tone: obj.attacking } : null,
+      attack: onField && obj.attacking !== null ? { seat: seatId(obj.attacking), short: obj.attacking ? `→ ${obj.attacking}` : "→ You",
+        label: obj.attacking ? `Attacking ${seatName(view, obj.attacking)}` : "Attacking you", tone: obj.attacking } : null,
       counters,
       marks,
       manualStats: manual,
@@ -210,9 +210,14 @@ export function opponentsOf(view: PlaytestView): PlaytestView["session"]["frame"
 export function seatName(view: PlaytestView, seat: number): string {
   return seat === 0 ? "You" : opponentsOf(view)[seat - 1]?.name ?? `Opponent ${seat}`;
 }
-/** The seat handle the table uses for an opponent: drops arrive as this zone. */
-export const seatId = (seat: number) => `opponent:${seat}`;
+/** Your seat handle: drops on your strip (another player's creature
+ * attacking you) arrive as this zone. */
+export const PLAYER_SEAT = "player";
+/** The seat handle the table uses for a player: drops arrive as this zone. */
+export const seatId = (seat: number) => seat === 0 ? PLAYER_SEAT : `opponent:${seat}`;
+/** A seat's number from its handle: 0 is you; null when it is no seat. */
 export function seatOf(id: string): number | null {
+  if (id === PLAYER_SEAT) return 0;
   const match = /^opponent:([1-9]\d*)$/.exec(id);
   return match ? Number(match[1]) : null;
 }
@@ -228,9 +233,13 @@ export function commandersOf(view: PlaytestView): string[] {
  * this seat. */
 export function combatPreview(view: PlaytestView, seat: number):
   { life: number; damage: number; commander: { id: string; value: number }[] } | { refused: string } | null {
-  const f = view.session.frame, o = opponentsOf(view)[seat - 1], outcome = view.computed.combat;
-  if (!o || !outcome || !f.zones.battlefield.some((id) => f.objects[id].attacking === seat)) return null;
+  const f = view.session.frame, outcome = view.computed.combat;
+  if (!outcome || !f.zones.battlefield.some((id) => f.objects[id].attacking === seat)) return null;
   if ("refused" in outcome) return { refused: outcome.refused };
+  // You take damage but no commander damage here: the dummies have no commanders.
+  if (seat === 0) return "life" in outcome ? { life: outcome.life, damage: f.life - outcome.life, commander: [] } : null;
+  const o = opponentsOf(view)[seat - 1];
+  if (!o) return null;
   const after = outcome.opponents[seat - 1];
   if (!after) return null;
   const commander = Object.entries(after.commander_damage).flatMap(([id, value]) => {
@@ -253,7 +262,13 @@ export function buildModel(view: PlaytestView, options: ModelOptions): PlayTable
   };
   // Each player's lanes hold what they control; an attachment rides with its host.
   const roots = f.zones.battlefield.filter((id) => !attachedOnField(id));
-  const fieldIds = roots.filter((id) => f.objects[id].controller === 0);
+  /** A player's permanents in battlefield rows. A face-down permanent is a
+   * 2/2 creature (CR 708.2a), whatever lane it was saved in. */
+  const lanes = (seat: number): PlayLane[][] => LANES.map((rows) => rows.map((row) => ({
+    id: row,
+    label: ROW_LABELS[row],
+    cards: roots.filter((id) => f.objects[id].controller === seat && (f.objects[id].face_down ? "creatures" : f.objects[id].row) === row).map(card),
+  })));
   const commanders = commandersOf(view);
   // A face-down commander is still that commander for its damage tally, but
   // other players see only its public label until it turns face up (CR 708.5).
@@ -283,6 +298,9 @@ export function buildModel(view: PlaytestView, options: ModelOptions): PlayTable
         { key: "initiative", short: "Initiative", label: `${o.name} has the initiative`, icon: "initiative", active: o.initiative },
       ],
       cards: options.playing ? roots.filter((id) => f.objects[id].controller === seat).map(card) : [],
+      // A dummy's board can be shown at full size; only its battlefield exists.
+      ...(options.playing ? { battlefield: lanes(seat) } : {}),
+      hint: String(seat),
       attackers: f.zones.battlefield.filter((id) => f.objects[id].attacking === seat).length,
       incoming: preview && ("refused" in preview ? preview : {
         life: preview.life,
@@ -294,14 +312,8 @@ export function buildModel(view: PlaytestView, options: ModelOptions): PlayTable
         : { label: `${o.name}, defeated turn ${o.defeated_turn}`, short: `${pillName(o.name)} · Defeated T${o.defeated_turn}` },
     };
   });
-  const battlefield: PlayLane[][] = options.playing
-    ? LANES.map((rows) => rows.map((row) => ({
-      id: row,
-      label: ROW_LABELS[row],
-      // A face-down permanent is a 2/2 creature (CR 708.2a), whatever lane it was saved in.
-      cards: fieldIds.filter((id) => (f.objects[id].face_down ? "creatures" : f.objects[id].row) === row).map(card),
-    })))
-    : [];
+  const battlefield: PlayLane[][] = options.playing ? lanes(0) : [];
+  const incoming = options.playing ? combatPreview(view, 0) : null;
   const top = (zone: Zone) => {
     const ids = f.zones[zone];
     return ids.length ? card(ids[ids.length - 1]) : null;
@@ -315,6 +327,8 @@ export function buildModel(view: PlaytestView, options: ModelOptions): PlayTable
     (player.top_revealed || f.revealed === library[0]);
   return {
     player: {
+      id: PLAYER_SEAT,
+      hint: "0",
       name: "You",
       life: f.life,
       counters: PLAYER_COUNTERS.map(({ key, label, icon }) => ({
@@ -329,6 +343,8 @@ export function buildModel(view: PlaytestView, options: ModelOptions): PlayTable
       zones: (["command", "companion"] as const)
         .filter((zone) => zone === "command" || hasCompanion(view))
         .map((zone) => ({ id: zone, label: zone === "command" ? "Command" : "Companion", cards: f.zones[zone].map(card) })),
+      attackers: f.zones.battlefield.filter((id) => f.objects[id].attacking === 0).length,
+      incoming: incoming && ("refused" in incoming ? incoming : { life: incoming.life, damage: incoming.damage, commander: [] }),
     },
     opponents,
     battlefield,

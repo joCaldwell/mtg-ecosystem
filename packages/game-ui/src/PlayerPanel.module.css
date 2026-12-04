@@ -7,6 +7,23 @@
   border-radius: .75rem;
   background: rgb(8 8 8 / .82);
 }
+/* A shown seat's panel stands in the viewer's place in the seat's colour. */
+.panel[data-seat] .vitals {
+  border-color: color-mix(in srgb, var(--game-seat) 55%, transparent);
+  box-shadow: inset 0 3px 0 var(--game-seat);
+}
+.panel[data-seat] .name { color: var(--game-seat); }
+/* What combat damage would do: "→ 37 · 3 damage", or why it is refused. */
+.outcome {
+  overflow: hidden;
+  color: #ffb4b4;
+  font: 700 .75rem/1.2 var(--game-sans);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.outcome[data-refused] { color: var(--game-muted); font-weight: 600; }
 .name { color: var(--game-muted); font: 600 .75rem/1.2 var(--game-sans); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lifeRow { display: flex; align-items: center; justify-content: space-between; gap: .25rem; }
 .lifeValue, .lifeInput {

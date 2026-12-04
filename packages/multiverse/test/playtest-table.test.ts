@@ -42,7 +42,7 @@ function table(objects: TableObject[], zones: Partial<Frame["zones"]>, opponents
   } as PlaytestView;
 }
 
-function recorder(view: PlaytestView) {
+function recorder(view: PlaytestView, shown = 0) {
   const sent: PlaytestAction[] = [], opened: string[] = [];
   const play = playtestActions(view, (action) => {
     const resolved = typeof action === "function" ? action(view) : action;
@@ -52,7 +52,7 @@ function recorder(view: PlaytestView) {
     askCount: (kind) => opened.push(`count ${kind}`),
     openToken: (seat) => opened.push(`token ${seat}`),
     askAttack: (ids, seat) => opened.push(`attack ${seat}: ${ids.join(" ")}`),
-  });
+  }, shown);
   return { play, sent, opened };
 }
 const options: ModelOptions = { playing: true, drawn: [], bottomRequired: 0 };
@@ -373,7 +373,8 @@ test("dragging creatures you control onto an opponent's seat declares them as it
   assert.equal(play.adapter.canDrop!(["animated"], at(2)), true);
   assert.equal(play.adapter.canDrop!(["land"], at(2)), false);
   assert.equal(play.adapter.canDrop!(["tired"], at(2)), false, "tapped creatures cannot attack");
-  assert.equal(play.adapter.canDrop!(["lent"], at(2)), false, "only your creatures attack");
+  assert.equal(play.adapter.canDrop!(["lent"], at(1)), false, "never its own controller (CR 508.1b)");
+  assert.equal(play.adapter.canDrop!(["bear"], { zone: "player" }), false);
   assert.equal(play.adapter.canDrop!(["bear"], at(3)), false, "a defeated player is out of the game");
   play.adapter.move(["bear", "animated"], at(2));
   assert.deepEqual(sent, [{ type: "attack", ids: ["bear", "animated"], defender: 2 }]);
@@ -386,6 +387,50 @@ test("dragging creatures you control onto an opponent's seat declares them as it
   assert.deepEqual(menu.find((item) => item.id === "control")?.items?.map((item) => item.label), ["Opponent 1", "Opponent 2"]);
 });
 
+test("a dummy's board shows at full size, its creatures attack you or another dummy, and cards dropped on it are its", () => {
+  const view = table([
+    object("bear", "creature"),
+    object("lent", "creature", { controller: 1, control: [1] }),
+    object("wall", "creature", { controller: 1, control: [1], row: "permanents", tapped: true, attacking: 0, power: "2", toughness: "2" }),
+    object("tired", "creature", { controller: 2, control: [2], tapped: true }),
+    object("held", "creature"),
+  ], { battlefield: ["bear", "lent", "wall", "tired"], hand: ["held"] }, [opponent(1), opponent(2), opponent(3, { defeated_turn: 2 })]);
+  view.computed.combat = { life: 38, opponents: [{ life: 40, commander_damage: {} }, { life: 40, commander_damage: {} }, { life: 40, commander_damage: {} }] };
+  const model = buildModel(view, options);
+  // The dummy's board in the viewer's three rows, by the same lane rule.
+  assert.deepEqual(model.opponents![0].battlefield!.map((row) => row.flatMap((lane) => lane.cards.map((c) => c.id))), [["lent"], ["wall"], []]);
+  assert.deepEqual([model.opponents![0].hint, model.player.id, model.player.hint], ["1", "player", "0"]);
+  // An attack on you wears your colour, and your vitals preview it.
+  assert.deepEqual(cardMaker(view, options)("wall").attack, { seat: "player", short: "→ You", label: "Attacking you", tone: 0 });
+  assert.deepEqual([model.player.attackers, model.player.incoming], [1, { life: 38, damage: 2, commander: [] }]);
+  const { play, sent } = recorder(view, 1);
+  assert.equal(play.adapter.canDrop!(["lent"], { zone: "player" }), true);
+  assert.equal(play.adapter.canDrop!(["lent"], { zone: "opponent:2" }), true);
+  assert.equal(play.adapter.canDrop!(["tired"], { zone: "player" }), false, "tapped");
+  play.adapter.move(["lent"], { zone: "player" });
+  const menu = play.adapter.menu({ id: "lent", ids: ["lent"], group: ["lent"], zone: "battlefield" });
+  assert.deepEqual(menu.find((item) => item.id === "attack")?.items?.map((item) => item.label), ["You", "Opponent 2"]);
+  assert.deepEqual(menu.find((item) => item.id === "control")?.items?.map((item) => item.label), ["Opponent 2"]);
+  // With seat 1's board shown, a seat's attack-all sends seat 1's creatures.
+  play.adapter.seatMenu!("player").find((item) => item.id === "attack-all")!.onSelect!();
+  // On the shown board: your permanent comes under its control; a card from
+  // your hand is put there (not cast) and comes under its control in one step.
+  play.adapter.move(["bear"], { zone: "battlefield", lane: "creatures", seat: "opponent:1" });
+  play.adapter.move(["held"], { zone: "battlefield", lane: "creatures", seat: "opponent:1" });
+  assert.equal(play.adapter.canDrop!(["held"], { zone: "battlefield", seat: "opponent:3" }), false, "a defeated seat takes nothing");
+  assert.deepEqual(sent, [
+    { type: "attack", ids: ["lent"], defender: 0 },
+    { type: "attack", ids: ["lent"], defender: 0 },
+    { type: "control", ids: ["bear"], seat: 1 },
+    { type: "batch", actions: [{ type: "move", ids: ["held"], zone: "battlefield", row: "creatures" }, { type: "control", ids: ["held"], seat: 1 }] },
+  ]);
+  const line = (entry: Partial<LogEntry>) => lineText(describe(view.session, { step: 1, turn: 3, seat: 0, ...entry } as LogEntry));
+  assert.equal(line({ kind: "attack", seat: 1, cards: ["creature"] }), "Opponent 1 attacked you with Test Creature");
+  assert.equal(line({ kind: "attack", seat: 1, target: 2, cards: ["creature"] }), "Opponent 1 attacked Opponent 2 with Test Creature");
+  assert.equal(line({ kind: "attack", seat: 1, on: false, cards: ["creature"] }), "Opponent 1 removed Test Creature from combat");
+  assert.equal(line({ kind: "combat-damage", seat: 1, value: 2 }), "Opponent 1 dealt 2 combat damage to you");
+});
+
 test("attackers show their defender, seats count them, and combat damage reads in the log", () => {
   const view = table([
     object("bear", "creature", { tapped: true, attacking: 2, power: "3", toughness: "3" }),
@@ -393,7 +438,7 @@ test("attackers show their defender, seats count them, and combat damage reads i
     object("theirs", "creature", { controller: 1, owner: 1, token: true }),
   ], { battlefield: ["bear", "cmdr", "theirs"] }, [opponent(1), opponent(2, { life: 33, commander_damage: { cmdr: 16 } })]);
   // The server deals combat damage to a copy and sends the outcome.
-  view.computed.combat = { opponents: [{ life: 40, commander_damage: {} }, { life: 25, commander_damage: { cmdr: 21 } }] };
+  view.computed.combat = { life: 40, opponents: [{ life: 40, commander_damage: {} }, { life: 25, commander_damage: { cmdr: 21 } }] };
   const model = buildModel(view, options);
   assert.deepEqual(model.battlefield.flat().flatMap((lane) => lane.cards).map((c) => c.id), ["bear", "cmdr"]);
   const [one, two] = model.opponents!;

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { attachmentTree, decodeHandles, encodeHandles, groupCards, liveSeatChoices, seatOpen } from "../src/play-model.ts";
+import { attachmentTree, decodeHandles, encodeHandles, groupCards, liveSeatChoices, seatAccess, seatOpen } from "../src/play-model.ts";
 
 const card = (id, attachments = []) => ({ id, face: { name: id }, attachments });
 
@@ -47,4 +47,35 @@ test("a stack split between seats counts each seat's attackers", () => {
   assert.deepEqual(group.ids, ["a", "b", "c"]);
   assert.deepEqual(group.attacks.map(({ attack: a, count }) => [a.seat, count]), [["seat:1", 2], ["seat:3", 1]]);
   assert.deepEqual(groupCards([hawk("d", 0)])[0].attacks, []);
+});
+
+test("a seat the viewer may not act for shows read-only: public faces, no drag, drop, menu or edit", () => {
+  const secret = { name: "Secret Commander" };
+  const hidden = { id: "fd", face: { name: "Face-down 1" }, faceDown: true, hiddenFace: secret,
+    attachments: [{ id: "aura", face: { name: "Aura" }, faceDown: true, hiddenFace: secret }] };
+  const seat = { id: "opponent:1", name: "Opponent 1", life: 40, counters: [], damage: [], designations: [],
+    cards: [hidden], battlefield: [[{ id: "creatures", label: "Creatures", cards: [hidden] }]] };
+  const calls = [];
+  const adapter = {
+    activate: () => false, menu: () => [{ id: "tap", label: "Tap" }], canDrag: () => true, canDrop: () => true,
+    move: () => calls.push("move"), setLife: () => calls.push("life"), adjustPlayer: () => {}, toggleDesignation: () => {},
+    counterKinds: () => [], adjustCounter: () => {}, addToSeat: () => {},
+  };
+  // Absent, every seat is granted, as in a playtest.
+  assert.equal(seatAccess(adapter, seat).readOnly, false);
+  assert.equal(seatAccess(adapter, seat).seat, seat);
+  const view = seatAccess({ ...adapter, canAct: (id) => id !== "opponent:1" }, seat);
+  assert.equal(view.readOnly, true);
+  // Nothing anywhere in the view names a hidden face (CR 708.5).
+  assert.doesNotMatch(JSON.stringify(view.seat), /Secret Commander|hiddenFace/);
+  assert.equal(view.seat.cards[0].face.name, "Face-down 1");
+  const ro = view.adapter;
+  assert.equal(ro.activate("fd", "battlefield", "click", true), true, "a click is handled as nothing, never an action or a selection");
+  assert.deepEqual(ro.menu({ id: "fd", ids: ["fd"], group: ["fd"], zone: "battlefield" }), []);
+  assert.equal(ro.canDrag("fd", "battlefield"), false);
+  assert.equal(ro.canDrop(["x"], { zone: "battlefield", seat: "opponent:1" }), false);
+  for (const edit of ["setLife", "adjustPlayer", "toggleDesignation", "counterKinds", "adjustCounter", "addToSeat", "seatMenu"])
+    assert.equal(ro[edit], undefined, edit);
+  ro.move(["x"], { zone: "battlefield" });
+  assert.deepEqual(calls, []);
 });

@@ -35,8 +35,8 @@ prompts, yields and dev mode, MTGO multiplayer layout.
   per opposing commander, energy, experience, rad, monarch, initiative,
   day/night. Commander tax derives from cast count.
 - **Layout.** You at the bottom, opponents on top in sections that shrink and
-  collapse. Playtest opponents are optional and start at none: solo
-  goldfishing is the baseline and leaves no opponent trace on the table. The player panel holds life, counters and a compact command zone
+  collapse. Playtest opponents are optional and start at none; solo
+  goldfishing leaves no opponent trace. The player panel holds life, counters and a compact command zone
   (commander with tax badge). Library, graveyard and exile are piles at the edge
   of your area. Battlefield lanes (lands back, creatures front, others beside)
   are reorderable; identical permanents group until anything differs;
@@ -47,15 +47,15 @@ prompts, yields and dev mode, MTGO multiplayer layout.
 
 Saved playtest sessions stay readable across every phase: new fields get
 defaults, older sessions are migrated or explicitly restarted, never misread.
-The shared table, playtester depth and dummy opponents have landed; what
-follows is open.
+The shared table, playtester depth and dummy opponents have landed.
 
 3. **Live client on the table.** Own-origin images; lift the private-hand image
    restriction in the [client contract](game-client.md#package-privacy-and-presentation-boundaries).
    Highlight legal candidates, click to cast and target, one prompt bar with a
    contextual Space action, compact forms only for distribute, order and number
    (with images, never raw handles), phase stops, visible yields, auto-pay
-   preview. Agree SDK decision shapes with the engine lanes first.
+   preview. Agree SDK decision shapes with the engine lanes first. Playtest
+   opponents become full hot-seat players with deck, hand and library.
 4. **Engine on/off (future goal).** Build a board by hand, then let the engine
    resolve from it. Needs an engine entry point that loads a manual state (an
    engine plan item then). Two verbs as in Forge: *place* without triggers and

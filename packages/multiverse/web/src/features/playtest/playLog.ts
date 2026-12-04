@@ -101,6 +101,8 @@ const LOSSES: Record<string, string> = { life: "at 0 life or less", poison: "to 
 export function describe(session: Session, raw: LogEntry): LogPart[] {
   const entry = publicEntry(raw);
   const who = entry.target ? seatName(session, entry.target) : null;
+  // The player who acted, when it is not you.
+  const by = entry.seat ? seatName(session, entry.seat) : null;
   /** The entry's cards as a plain list: "A, B". */
   const names = (): LogPart[] => {
     const { inline, list, listed } = subject(session, entry);
@@ -156,9 +158,14 @@ export function describe(session: Session, raw: LogEntry): LogPart[] {
       return [who ? `${who} ${text}` : text[0]!.toUpperCase() + text.slice(1)];
     }
     case "opponents": return [`Set the table to ${plural(entry.value ?? 0, "opponent")}`];
-    case "attack": return who ? [`Attacked ${who} with `, ...names()] : ["Removed ", ...names(), " from combat"];
+    // A dummy's own attack and combat damage lead with its name.
+    case "attack": {
+      const text = entry.on === false ? "removed " : `attacked ${who ?? "you"} with `;
+      return [by ? `${by} ${text}` : text[0]!.toUpperCase() + text.slice(1), ...names(), ...(entry.on === false ? [" from combat"] : [])];
+    }
     case "combat-damage": {
-      const parts: LogPart[] = [`Dealt ${entry.value ?? 0} combat damage to ${who ?? "a player"}`];
+      const text = `dealt ${entry.value ?? 0} combat damage to ${who ?? "you"}`;
+      const parts: LogPart[] = [by ? `${by} ${text}` : text[0]!.toUpperCase() + text.slice(1)];
       const amounts = entry.amounts ?? [], cards = entry.cards ?? [];
       // Each commander's part, unless a face-down commander keeps it private.
       if (cards.length && cards.length === amounts.length) {

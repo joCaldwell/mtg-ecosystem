@@ -748,6 +748,12 @@ test("a dummy's creatures attack you or another dummy; combat damage resolves ev
   t.act({ type: "tap", ids: [hawk], tapped: false });
   t.act({ type: "attack", ids: [hawk], defender: 0 });
   assert.equal(reload(t).frame.objects[hawk].attacking, 0);
+  // A card put onto a dummy's board is a move, then control, as one step.
+  const card = ids(t).hand[0]!;
+  const steps = t.view.session.log.length;
+  t.act({ type: "batch", actions: [{ type: "move", ids: [card], zone: "battlefield" }, { type: "control", ids: [card], seat: 3 }] });
+  assert.equal(t.view.session.frame.objects[card].controller, 3);
+  assert.equal(new Set(t.view.session.log.slice(steps).map((e) => e.step)).size, 1);
 });
 
 test("partner commanders' damage is tracked separately; 21 from one defeats (CR 704.6c)", () => {

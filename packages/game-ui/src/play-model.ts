@@ -102,12 +102,21 @@ export interface PlayZone {
 }
 
 export interface PlayPlayer {
+  /** The viewer's seat handle: drops on the viewer's strip arrive as
+   * `{ zone: id }`, such as another player's creature attacking. */
+  readonly id?: string;
   readonly name: string;
   readonly life: number;
   readonly counters: readonly PlayBadge[];
   readonly designations: readonly (PlayBadge & { readonly active: boolean })[];
   /** Command zone and similar small zones beside the player panel. */
   readonly zones: readonly PlayZone[];
+  /** How many creatures attack the viewer now, and what combat damage would
+   * do, as on a seat. */
+  readonly attackers?: number;
+  readonly incoming?: PlayIncoming | null;
+  /** A key hint for showing the viewer's board, such as "0". */
+  readonly hint?: string;
 }
 
 /** Another player at the table, shown in the band above the battlefield:
@@ -124,6 +133,12 @@ export interface PlaySeat {
   readonly designations: readonly (PlayBadge & { readonly active: boolean })[];
   /** Battlefield permanents this player controls; their zone is `battlefield`. */
   readonly cards: readonly PlayCard[];
+  /** The same permanents in battlefield rows, as `PlayTableModel.battlefield`.
+   * Present, the seat's board can be shown at full size in place of the
+   * viewer's; its lane drops carry `seat`. */
+  readonly battlefield?: readonly (readonly PlayLane[])[];
+  /** A key hint for showing this seat's board, such as "1". */
+  readonly hint?: string;
   /** How many creatures attack this player now. */
   readonly attackers?: number;
   /** The seat's colour, 1–5: its attackers carry it. */
@@ -183,6 +198,8 @@ export interface PlayPlace {
   readonly before?: string | null;
   /** The drop carries a whole stack dragged by one of its cards. */
   readonly stack?: boolean;
+  /** The seat whose full-size board took the drop; absent is the viewer's. */
+  readonly seat?: string;
 }
 
 export interface PlayMenuItem {
@@ -219,6 +236,11 @@ export type PlayGesture = 'click' | 'double';
 
 /** The host's meaning for each gesture. The table never decides what is allowed. */
 export interface PlayAdapter {
+  /** Whether the viewer may act for this seat. A seat it may not act for is
+   * shown read-only: its board previews but offers no drag, menu or edit,
+   * and face-down cards show no hidden face. Absent, every seat is granted,
+   * as in a playtest where one person plays the whole table. */
+  canAct?(seat: string): boolean;
   /** A click or double-click. `primary` is true when it is the card's primary
    * action under the current setting. Return true when handled; an unhandled
    * single click selects the card. */
@@ -263,6 +285,36 @@ export interface PlayDrawer {
   /** The content fills the drawer and scrolls itself, so its sticky headings
    * belong to its own scroll container. */
   readonly fill?: boolean;
+}
+
+/** What a read-only seat offers: previews only. Clicks are handled as
+ * nothing, so they neither act nor select; nothing drags, drops or edits. */
+export function readOnlyAdapter(adapter: PlayAdapter): PlayAdapter {
+  return {
+    activate: () => true,
+    menu: () => [],
+    canDrag: () => false,
+    canDrop: () => false,
+    move: () => {},
+    ...(adapter.openPile ? { openPile: adapter.openPile } : {}),
+  };
+}
+/** A card as every player sees it: a face-down card keeps only its public
+ * face, with or without what is attached to it (CR 708.5). */
+export function publicCard(card: PlayCard): PlayCard {
+  const { hiddenFace: _, ...rest } = card;
+  return { ...rest, ...(card.attachments ? { attachments: card.attachments.map(publicCard) } : {}) };
+}
+export function publicSeat(seat: PlaySeat): PlaySeat {
+  return { ...seat, cards: seat.cards.map(publicCard),
+    ...(seat.battlefield ? { battlefield: seat.battlefield.map((row) => row.map((lane) => ({ ...lane, cards: lane.cards.map(publicCard) }))) } : {}) };
+}
+
+/** How the table shows a seat: as the host gave it when the viewer may act
+ * for it, otherwise its public view with a read-only adapter. */
+export function seatAccess(adapter: PlayAdapter, seat: PlaySeat): { seat: PlaySeat; adapter: PlayAdapter; readOnly: boolean } {
+  if (!adapter.canAct || adapter.canAct(seat.id)) return { seat, adapter, readOnly: false };
+  return { seat: publicSeat(seat), adapter: readOnlyAdapter(adapter), readOnly: true };
 }
 
 /** Every card attached to this one, directly or through a chain, host-first. */
