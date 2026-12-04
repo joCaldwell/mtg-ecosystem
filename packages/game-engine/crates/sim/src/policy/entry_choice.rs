@@ -25,7 +25,10 @@ fn harmful_filter<'a>(source: &'a Definition, choice: &Atom) -> Option<&'a [Atom
         // CR 301.5, 303.4: an attachment's host is one chosen permanent,
         // not a board the linked choice weakens.
         if affects.attachment().is_some()
-            || filter.0.iter().any(|atom| matches!(atom, Atom::AttachedTo { .. }))
+            || filter
+                .0
+                .iter()
+                .any(|atom| matches!(atom, Atom::AttachedTo { .. }))
         {
             return None;
         }

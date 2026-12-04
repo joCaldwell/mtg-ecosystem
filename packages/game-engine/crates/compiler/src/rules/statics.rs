@@ -1132,10 +1132,7 @@ fn attached_to_source(_: &str, clause: &ast::Condition) -> Result<Option<Cond>, 
         return Ok(None);
     };
     // A quoted static's "this" would name the holder, a host no reader binds.
-    if time.is_some()
-        || crate::references::in_quoted()
-        || !crate::references::names_source(what)
-    {
+    if time.is_some() || crate::references::in_quoted() || !crate::references::names_source(what) {
         return Err(gap("conditional:status"));
     }
     Ok(Some(Cond::Exists {

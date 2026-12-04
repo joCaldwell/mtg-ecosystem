@@ -18,6 +18,8 @@ macro_rules! fixture {
 const PATRIOT: &str = fixture!("6c44d62f-52de-446c-9824-6b474534a612");
 const GATE_HOUND: &str = fixture!("762e01d8-c16a-44b8-8ba0-052d1a2f312f");
 const ENCHANTMENTIZE: &str = fixture!("c1ad6624-ec54-48ce-b874-528a62e593a9");
+const PACIFISM: &str = fixture!("5f5e0b10-c8cf-450c-bfd3-bcb0528ec330");
+const SWIFTFOOT_BOOTS: &str = fixture!("c8b143ad-43ec-4e0d-a440-e348daa31391");
 
 fn host(g: &Game, attachment: ObjectId) -> Option<AttachmentHost> {
     g.current(attachment).unwrap().attached_to
@@ -40,7 +42,8 @@ fn equip(g: &mut Game, gear: ObjectId, creature: ObjectId) {
         },
     );
     let r = Driver::request(g, u64::MAX);
-    g.respond(r.player, r.id, r.targets(vec![creature])).unwrap();
+    g.respond(r.player, r.id, r.targets(vec![creature]))
+        .unwrap();
     mtg_witness::equipped::pay_and_resolve(g, u64::MAX, vec![]);
     checked(g);
 }
@@ -53,7 +56,7 @@ fn equip(g: &mut Game, gear: ObjectId, creature: ObjectId) {
 #[test]
 fn patriot_pumps_other_creatures_only_while_an_equipment_is_attached() {
     let mut g = with(
-        board(&[PATRIOT, ENCHANTMENTIZE]).seats(2),
+        board(&[PATRIOT, ENCHANTMENTIZE, PACIFISM, SWIFTFOOT_BOOTS]).seats(2),
         &[
             ("Patriot, Young Avenger", 0, false),
             ("Grizzly Bears", 0, false),
@@ -73,7 +76,10 @@ fn patriot_pumps_other_creatures_only_while_an_equipment_is_attached() {
     assert_eq!(power(&g, bears), Some(2.into()));
 
     cast_on(&mut g, 3, &[target(patriot)], &[5, 6]);
-    assert_eq!(host(&g, object(&g, 3)), Some(AttachmentHost::Object(patriot)));
+    assert_eq!(
+        host(&g, object(&g, 3)),
+        Some(AttachmentHost::Object(patriot))
+    );
     assert_eq!(power(&g, bears), Some(2.into()));
     let own = power(&g, patriot);
 
@@ -82,9 +88,16 @@ fn patriot_pumps_other_creatures_only_while_an_equipment_is_attached() {
     assert_eq!(power(&g, bears), Some(3.into()));
     assert_eq!(power(&g, patriot), own);
 
-    cast_on(&mut g, 4, &[target(patriot)], &[7, 8, 9, 10]);
-    assert_eq!(host(&g, object(&g, 4)), Some(AttachmentHost::Object(patriot)));
-    assert!(!g.characteristics(patriot).unwrap().has_type(CardKind::Creature));
+    cast_on(&mut g, 4, &[target(patriot)], &[8, 9, 10, 11]);
+    assert_eq!(
+        host(&g, object(&g, 4)),
+        Some(AttachmentHost::Object(patriot))
+    );
+    assert!(
+        !g.characteristics(patriot)
+            .unwrap()
+            .has_type(CardKind::Creature)
+    );
     assert_eq!(host(&g, boots), None);
     assert_eq!(g.zone(boots), Some(Zone::Battlefield));
     assert_eq!(power(&g, bears), Some(2.into()));
@@ -100,7 +113,7 @@ fn patriot_pumps_other_creatures_only_while_an_equipment_is_attached() {
 #[test]
 fn gate_hound_grants_vigilance_while_any_aura_is_attached_even_as_a_noncreature() {
     let mut g = with(
-        board(&[GATE_HOUND, ENCHANTMENTIZE]).seats(2),
+        board(&[GATE_HOUND, ENCHANTMENTIZE, PACIFISM, SWIFTFOOT_BOOTS]).seats(2),
         &[
             ("Gate Hound", 0, false),
             ("Grizzly Bears", 0, false),
@@ -122,17 +135,19 @@ fn gate_hound_grants_vigilance_while_any_aura_is_attached_even_as_a_noncreature(
     equip(&mut g, boots, hound);
     assert!(!vigilant(&g, bears) && !vigilant(&g, hound));
 
-    cast_on(&mut g, 3, &[target(hound)], &[5, 6]);
+    cast_on(&mut g, 3, &[target(hound)], &[6, 11]);
     assert!(vigilant(&g, bears) && vigilant(&g, hound));
 
     cast_on(&mut g, 4, &[target(hound)], &[7, 8, 9, 10]);
-    assert!(!g.characteristics(hound).unwrap().has_type(CardKind::Creature));
+    assert!(
+        !g.characteristics(hound)
+            .unwrap()
+            .has_type(CardKind::Creature)
+    );
     assert_eq!(host(&g, object(&g, 4)), Some(AttachmentHost::Object(hound)));
     assert_eq!(
         g.zone(object(&g, 3)),
-        Some(Zone::Graveyard {
-            owner: PlayerId(0)
-        })
+        Some(Zone::Graveyard { owner: PlayerId(0) })
     );
     assert_eq!(host(&g, boots), None);
     assert!(vigilant(&g, bears));

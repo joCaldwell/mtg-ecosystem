@@ -605,17 +605,15 @@ fn attached_to_source(set: &SetExpr) -> Option<SetExpr> {
     else {
         return None;
     };
-    let host = |atom: &Atom| {
-        matches!(
-            atom,
-            Atom::AttachedTo {
-                host: Ref::Source
-            }
-        )
-    };
+    let host = |atom: &Atom| matches!(atom, Atom::AttachedTo { host: Ref::Source });
     (filter.0.iter().filter(|atom| host(atom)).count() == 1).then(|| {
         SetExpr::battlefield(Pred(
-            filter.0.iter().filter(|atom| !host(atom)).cloned().collect(),
+            filter
+                .0
+                .iter()
+                .filter(|atom| !host(atom))
+                .cloned()
+                .collect(),
         ))
     })
 }
