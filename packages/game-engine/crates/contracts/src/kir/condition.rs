@@ -113,11 +113,9 @@ pub fn check_cond(site: CondSite<'_>, cond: &Cond) -> Result<(), KirError> {
 /// resolves. The rules core reads it once, as it checks the event
 /// (CR 603.10: the game state immediately after the event).
 ///
-/// Admitted: this object attacking or blocking (CR 508.3a, 509.3a), gated on
-/// what "you" control: an object exists, does not exist, or a number of
-/// such objects compared with a fixed number. Once the declaration is
-/// complete, its costs are paid (CR 508.1g-h), so the board read is the one
-/// the declaration left. Every other gate is unaudited.
+/// A source attack or block (CR 508.3a, 509.3a), or a paid tap for mana
+/// (CR 106.12a), can read the controller's permanent count or a designation
+/// at matching. The declaration or activation has paid its costs by then.
 pub fn check_trigger_gate(pattern: &EventPattern, cond: &Cond) -> Result<(), KirError> {
     require(pattern.supports_trigger_gate(), "trigger gate event")?;
     check_cond(CondSite::Trigger { pattern }, cond)?;

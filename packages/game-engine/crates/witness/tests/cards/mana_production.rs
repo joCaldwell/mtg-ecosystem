@@ -303,6 +303,11 @@ fn mana_events_match_activations_and_printed_land_filters() {
         assert_eq!(game.state.rules.stack.len(), 2);
         assert_eq!(production_rows(&game).last().unwrap().buckets.len(), 2);
         activate_mana(&mut game, q, 7);
+        let order = Driver::request(&mut game, q);
+        assert_eq!(order.reason, Reason::OrderTriggers);
+        assert_eq!(order.candidates.len(), 2);
+        game.respond(order.player, order.id, Answer::Order { order: vec![0, 1] })
+            .unwrap();
         assert_eq!(Driver::request(&mut game, q).reason, Reason::Priority);
         // The Island adds one Manabarbs and one Scald trigger.
         assert_eq!(game.state.rules.stack.len(), 4);
@@ -488,7 +493,22 @@ fn mana_events_reverse_bundled_children_through_nested_payment() {
             );
             put_aura_on_land(&mut game, 0, 1, &[2]);
             pass_round(&mut game);
-            assert_eq!(Driver::request(&mut game, q).reason, Reason::Priority);
+            // Leave the main phase where Wild Growth was paid for, so the
+            // test starts with no vacant green entry left by that payment.
+            for _ in 0..20 {
+                let decision = Driver::request(&mut game, q);
+                if game.state.rules.turn.step == TurnStep::PostcombatMain {
+                    assert_eq!(decision.reason, Reason::Priority);
+                    break;
+                }
+                let answer = match decision.reason {
+                    Reason::Priority => decision.pass(),
+                    Reason::Attackers => decision.attack(vec![]),
+                    other => panic!("advance to main phase: {other:?}"),
+                };
+                game.respond(decision.player, decision.id, answer).unwrap();
+            }
+            assert_eq!(game.state.rules.turn.step, TurnStep::PostcombatMain);
 
             activate_mana(&mut game, q, 5);
             assert_eq!(Driver::request(&mut game, q).reason, Reason::Priority);
@@ -508,8 +528,13 @@ fn mana_events_reverse_bundled_children_through_nested_payment() {
             // The spell still needs green.
             Driver::pay(&mut game, &[]);
             assert_eq!(Driver::request(&mut game, q).reason, Reason::Priority);
-            assert_eq!(game.mana(P0, Color::G), None);
-            assert_eq!(game.mana(P0, Color::U), kept.then(|| 1.into()));
+            assert_eq!(mana(&game, Color::G), 0.into());
+            assert_eq!(mana(&game, Color::U), i64::from(kept).into());
+            if !kept {
+                let pool = &game.state.rules.players[0].mana;
+                assert!(!pool.contains_key(&Color::G));
+                assert!(!pool.contains_key(&Color::U));
+            }
             assert_eq!(mana(&game, Color::C), 2.into());
             assert_eq!(game.current(Driver::object(&game, 1)).unwrap().tapped, kept);
             assert_eq!(game.current(Driver::object(&game, 3)).unwrap().tapped, kept);
@@ -543,6 +568,11 @@ fn mana_events_reverse_bundled_children_through_nested_payment() {
                     Driver::request(&mut game, q).shape,
                     Shape::Pay { .. }
                 ));
+            } else {
+                assert!(
+                    game.respond(decision.player, decision.id, decision.activate_mana(signet))
+                        .is_err()
+                );
             }
             assert_recoverable((&game).into());
         }
