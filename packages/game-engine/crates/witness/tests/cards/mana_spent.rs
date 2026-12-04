@@ -394,6 +394,62 @@ fn mana_events_multiplied_path_of_ancestry_triggers_per_spent_unit() {
     }
 }
 
+/// CR 106.6, 605.4a: Mana Flare chooses a type from the parent. Spending
+/// the child's green unit does not fire Path of Ancestry's trigger.
+#[test]
+fn mana_flare_copies_the_type_without_copying_the_spend_effect() {
+    use super::mana_production::MANA_FLARE;
+
+    for q in [1, u64::MAX] {
+        let mut game = Game::new(
+            command(
+                board_with(&[PATH_OF_ANCESTRY, EZURI, MANA_FLARE]),
+                "Ezuri, Renegade Leader",
+            )
+            .commander(CardId(0))
+            .permanent_or_hand("Path of Ancestry", 0, 0, false)
+            .permanent_or_hand("Mana Flare", 1, 1, false)
+            .permanent_or_hand("Llanowar Elves", 0, 0, true)
+            .libraries("Forest", 4)
+            .prepare(),
+        );
+        let path = Driver::object(&game, 1);
+        tap(&mut game, q, 1, Color::G);
+        assert_eq!(Driver::request(&mut game, q).reason, Reason::Priority);
+        let pool = &game.state.rules.players[0];
+        assert_eq!(pool.mana.get(&Color::G), Some(&1.into()));
+        let [unit] = pool.restricted_mana.as_slice() else {
+            panic!("expected only the parent's spend-trigger bucket");
+        };
+        assert_eq!(unit.amount, 1.into());
+        let unit = unit.clone();
+
+        Driver::cast(&mut game, CardId(3));
+        Driver::answer(
+            &mut game,
+            q,
+            Answer::Pay {
+                pay: PayAnswer::Finish {
+                    undo_on_failure: true,
+                },
+            },
+        );
+        Driver::answer(
+            &mut game,
+            q,
+            Answer::Pay {
+                pay: PayAnswer::Spend {
+                    unrestricted: BTreeMap::from([(Color::G, 1.into())]),
+                },
+            },
+        );
+        assert_eq!(Driver::request(&mut game, q).reason, Reason::Priority);
+        assert_eq!(game.state.rules.players[0].restricted_mana, [unit]);
+        assert_eq!(triggers_from(&game, path), 0);
+        assert_recoverable((&game).into());
+    }
+}
+
 /// CR 601.2g, 605.3b, 603.7a: an immediate activation during payment
 /// carries its restricted unit through a suspension and into the cast.
 #[test]

@@ -128,7 +128,8 @@ function read(db: Database, actor: Actor, deckId: number): PlaytestSession | nul
           !s.cards[o.oracle_id] ||
           (o.attached_to && !f.zones.battlefield.includes(o.attached_to)) ||
           // Seats exist; dummies own only tokens; off the battlefield the
-          // owner controls; only your creatures attack, and a live opponent.
+          // owner controls; a creature attacks a live player other than its
+          // controller (CR 508.1b).
           o.owner > seats ||
           o.controller > seats ||
           o.control.some((seat) => seat > seats) ||
@@ -136,11 +137,12 @@ function read(db: Database, actor: Actor, deckId: number): PlaytestSession | nul
           (o.owner !== 0 && (!o.token || !onField)) ||
           (!onField && o.controller !== o.owner) ||
           (o.attacking !== null &&
-            (!onField || o.controller !== 0 || o.attacking > seats || f.opponents[o.attacking - 1]!.defeated_turn !== null))
+            (!onField || o.attacking === o.controller || o.attacking > seats ||
+              (o.attacking > 0 && f.opponents[o.attacking - 1]!.defeated_turn !== null)))
         )
           throw Error();
       }
-      for (const o of f.opponents)
+      for (const o of [f.player, ...f.opponents])
         for (const id of Object.keys(o.commander_damage))
           if (f.objects[id]?.role !== "commander") throw Error();
     }
@@ -227,7 +229,7 @@ export function startPlaytest(
         ZONES.map((z) => [z, [] as string[]]),
       ) as Frame["zones"],
       life: 40,
-      player: { counters: {}, monarch: false, initiative: false, top_revealed: false },
+      player: { counters: {}, monarch: false, initiative: false, top_revealed: false, commander_damage: {} },
       opponents: Array.from({ length: opponentCount(db, actor) }, (_, i) => makeOpponent(i + 1)),
       day_night: "neither",
       revealed: null,

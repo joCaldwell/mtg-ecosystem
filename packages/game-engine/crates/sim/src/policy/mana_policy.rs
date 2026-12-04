@@ -545,7 +545,7 @@ fn production_colors(
     match active_production(view, controller, mana) {
         ManaProduction::Fixed { symbols } => symbols.clone(),
         ManaProduction::SourceChosenColor => vec![],
-        ManaProduction::Instead { .. } => vec![],
+        ManaProduction::Instead { .. } | ManaProduction::EventProducedType {} => vec![],
         // Counted board sources may become productive as earlier sources
         // tap. The planner checks their live projected count before use.
         ManaProduction::Repeated { symbols, count } => {
