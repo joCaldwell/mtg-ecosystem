@@ -133,7 +133,12 @@ pub(super) fn own_graveyard_card(
     let Ok(Ref::Target { slot }) = convert(cx, object, true) else {
         return Ok(None);
     };
-    match cx.program.targets.get(slot as usize).map(|target| &target.domain) {
+    match cx
+        .program
+        .targets
+        .get(slot as usize)
+        .map(|target| &target.domain)
+    {
         Some(TargetDomain::OwnGraveyardCard | TargetDomain::OwnGraveyardCreatureCard) => {}
         Some(TargetDomain::GraveyardCard { .. } | TargetDomain::PlayerGraveyardCards { .. }) => {
             return Err(operand("object", "pronoun:graveyard_entry_owner"));

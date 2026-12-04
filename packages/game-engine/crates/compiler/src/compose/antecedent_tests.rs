@@ -995,8 +995,14 @@ fn that_card_enters_only_from_your_graveyard_unmoved() {
         ]);
     });
     for (edited, expected) in [
-        (foreign(false), "operand:object:pronoun:graveyard_entry_owner"),
-        (foreign(true), "operand:object:pronoun:graveyard_entry_owner"),
+        (
+            foreign(false),
+            "operand:object:pronoun:graveyard_entry_owner",
+        ),
+        (
+            foreign(true),
+            "operand:object:pronoun:graveyard_entry_owner",
+        ),
         (permanent, "operand:object:pronoun:noncard_entry"),
         (moved, "account:ref:moved"),
     ] {

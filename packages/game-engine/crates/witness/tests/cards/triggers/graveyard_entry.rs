@@ -21,14 +21,7 @@ fn announced(monarch: bool, returned: &str, bears: bool) -> Game {
         TurnStep::PostcombatMain,
     )
     .permanent_or_hand("Court of Ardenvale", 0, 0, monarch)
-    .card(
-        returned,
-        0,
-        0,
-        Zone::Graveyard {
-            owner: PlayerId(0),
-        },
-    );
+    .card(returned, 0, 0, Zone::Graveyard { owner: PlayerId(0) });
     for _ in 0..4 {
         setup = setup.permanent_or_hand("Plains", 0, 0, false);
     }
@@ -91,9 +84,7 @@ fn court_of_ardenvale_returns_the_announced_card_by_the_monarch_read() {
         let expected = if monarch {
             Zone::Battlefield
         } else {
-            Zone::Hand {
-                owner: PlayerId(0),
-            }
+            Zone::Hand { owner: PlayerId(0) }
         };
         assert_eq!(g.zone(card), Some(expected), "{monarch} {returned}");
         assert_eq!(g.current(card).unwrap().controller, PlayerId(0));
@@ -136,9 +127,7 @@ fn court_of_ardenvale_returns_an_aura_only_with_a_host() {
     assert!(resolve(&mut g).is_none());
     assert_eq!(
         g.zone(Driver::object(&g, 1)),
-        Some(Zone::Graveyard {
-            owner: PlayerId(0)
-        })
+        Some(Zone::Graveyard { owner: PlayerId(0) })
     );
     assert_eq!(hand(&g, 0), held);
     assert_recoverable((&g).into());
