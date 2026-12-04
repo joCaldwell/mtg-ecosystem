@@ -53,32 +53,12 @@ pub(crate) fn cast_trigger(cast: &ast::TriggerCast) -> Result<EventPattern, Fail
 /// CR 201.5, 700.7, 603.2: the trigger's event roles, and whether its event
 /// object is the source itself ("when this creature enters").
 pub(crate) fn trigger_scope(condition: &TriggerCondition) -> Scope {
-    let event = event_roles(condition);
+    let event = EventRoles::of(condition.pattern());
     Scope {
         event,
         event_is_source: event.has_source_object(),
         ..Scope::default()
     }
-}
-
-/// CR 603.2: the roles the trigger's lowered pattern supplies.
-pub(crate) fn event_roles(condition: &TriggerCondition) -> EventRoles {
-    let pattern = condition.pattern();
-    let damaged = pattern.supplies_player(kir::EventPlayerRole::DamagedPlayer);
-    let opponents_object = pattern.object().is_some_and(|object| {
-        object.0.contains(&Atom::ControlledBy {
-            player: PlayerExpr::opponents(Context::Triggered),
-        })
-    });
-    // CR 608.2c: "that much" is the event's amount where the event's only
-    // amount is the damage dealt to its player or object, the life gained,
-    // or a grouped source's damage; any other "that much" counts a step.
-    let amount = damaged
-        || matches!(pattern, EventPattern::GainsLife { .. })
-        || (!opponents_object
-            && !pattern.supplies_object(kir::EventObjectRole::DealtDamage)
-            && pattern.supplies_amount());
-    EventRoles::of(pattern, amount)
 }
 
 /// CR 603.2, 608.2: the typed effects of a triggered ability, lowered once

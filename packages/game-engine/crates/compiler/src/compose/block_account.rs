@@ -76,9 +76,10 @@
 //! Victimize). A move or introduced object hides earlier antecedents only
 //! within its own mode (CR 700.2). "That many" after one player's discard
 //! counts the cards that instruction discarded (CR 608.2c; Tolarian Winds,
-//! Heartwarming Redemption). The first instruction of a measured trigger
-//! can name the event's amount, and another mention after that reader
-//! keeps its antecedent. An each-player producer needs per-player results.
+//! Heartwarming Redemption). The first instruction of an ordinary trigger
+//! can name the event's amount if its checked pattern supplies one. Another
+//! mention after that reader keeps its antecedent. An each-player producer
+//! needs per-player results.
 //!
 //! "That player" names one player (CR 603.2, 603.10a, 608.2c, 608.2h):
 //!
@@ -1346,20 +1347,6 @@ fn keyword_cost(keyword: &str) -> KeywordCost {
         "ward" => KeywordCost::Ward,
         _ => KeywordCost::Static,
     }
-}
-
-/// Triggers whose event measures a quantity: damage dealt or life changed.
-fn measured(trigger: &ast::Trigger) -> bool {
-    use ast::Trigger;
-    matches!(
-        trigger,
-        Trigger::DealsDamage(_)
-            | Trigger::GainsLife(_)
-            | Trigger::IsDealtDamage(_)
-            | Trigger::LosesLife(_)
-            | Trigger::PaysLife(_)
-            | Trigger::PlayerDealtDamage(_)
-    )
 }
 
 /// The block's first instruction, or the first member of it.
@@ -2632,7 +2619,9 @@ impl<'a> Walker<'a> {
     /// own actual could differ (for example, when a replacement doubles
     /// the counters placed).
     fn quantity_antecedent(&self, path: &str) -> Proof<String> {
-        let event = self.kind == "triggered" && self.trigger.is_some_and(measured) && !self.grouped;
+        // This proves the lexical producer. The lowered event pattern must
+        // supply its amount before the body can read it.
+        let event = self.kind == "triggered" && self.trigger.is_some() && !self.grouped;
         if event && step_of(path).is_some_and(first_instruction) {
             return Ok("/trigger".to_owned());
         }
@@ -4892,9 +4881,9 @@ mod tests {
             .0,
             "amount:quantity:unproved"
         );
-        // An entry event has no amount; a measured event also cannot fill
-        // in for a preceding quantity producer that has no checked read.
-        assert_eq!(
+        // The first instruction names the event. The lowerer checks whether
+        // this entry event supplies a quantity.
+        assert!(
             test_refs(
                 json!({"kind":"triggered",
                     "trigger":{"trigger":"enters","what":{"ref":"this","noun":"creature"}},
@@ -4902,10 +4891,14 @@ mod tests {
                 }),
                 true
             )
-            .unwrap_err()
-            .0,
-            "amount:quantity:unproved"
+            .unwrap()
+            .contains(&json!({
+                "path": "/effects/0/steps/0/amount",
+                "ref": {"ref":"step-result","step":"/trigger","role":"quantity"}
+            }))
         );
+        // The event cannot fill in for a preceding instruction with no
+        // checked quantity read.
         assert_eq!(
             test_refs(json!({"kind":"triggered",
                 "trigger":{"trigger":"gains-life","who":{"player":"you"}},

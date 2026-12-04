@@ -7,7 +7,9 @@ mod placement;
 mod witness;
 use crate::query::{self, ObjectFacts, Tri};
 use history_query::{HistoryFact, HistoryId};
-use mtg_contracts::kir::{self, Atom, EventObjectRole, EventPattern, PlayerExpr, Pred, Ref};
+use mtg_contracts::kir::{
+    self, Atom, EventAmountRole, EventObjectRole, EventPattern, PlayerExpr, Pred, Ref,
+};
 use std::borrow::Cow;
 
 mod grouping;
@@ -288,7 +290,7 @@ fn type_comparison_sets(spell: &Pred) -> impl Iterator<Item = &kir::SetExpr> {
         _ => None,
     })
 }
-/// The occurrence's player and object facts as the ability triggered.
+/// The occurrence's roles as the ability triggered.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct EventBinding {
@@ -296,8 +298,8 @@ pub struct EventBinding {
     players: BTreeMap<kir::EventPlayerRole, PlayerId>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     objects: BTreeMap<EventObjectRole, EventObjectBinding>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) amount: Option<Quantity>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    amounts: BTreeMap<EventAmountRole, Quantity>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -354,7 +356,7 @@ impl EventBinding {
             );
         }
         binding.players = witness.player_bindings(binding.frozen_controller(witness));
-        binding.amount = witness.event_amount();
+        binding.amounts = witness.amount_bindings();
         Ok(binding)
     }
 
@@ -375,6 +377,10 @@ impl EventBinding {
 
     pub(super) fn role_player(&self, role: kir::EventPlayerRole) -> Option<PlayerId> {
         self.players.get(&role).copied()
+    }
+
+    pub(super) fn role_amount(&self, role: EventAmountRole) -> Option<&Quantity> {
+        self.amounts.get(&role)
     }
 
     /// CR 608.2h: information refers to the object in its expected zone,
@@ -448,7 +454,7 @@ impl EventBinding {
 
     fn validate(&self, game: &RulesTxn, witness: &TriggerEventWitness) -> Result<(), String> {
         if self.players != witness.player_bindings(self.frozen_controller(witness))
-            || self.amount != witness.event_amount()
+            || self.amounts != witness.amount_bindings()
             || self
                 .players
                 .values()
@@ -1083,9 +1089,19 @@ impl TriggerEventWitness {
     }
 
     /// CR 603.2, 608.2h: the number the event carried ("that much").
-    pub(super) fn event_amount(&self) -> Option<Quantity> {
+    fn amount_bindings(&self) -> BTreeMap<EventAmountRole, Quantity> {
+        self.occurrence_amount()
+            .map(|amount| (EventAmountRole::Occurrence, amount))
+            .into_iter()
+            .collect()
+    }
+
+    fn occurrence_amount(&self) -> Option<Quantity> {
         match self {
             Self::DamageDealt { damage, .. } => Some(damage.amount.clone()),
+            Self::CounterChanged { change, .. } if change.current > change.previous => {
+                Some(change.delta())
+            }
             Self::PermanentDamaged { amount, .. } | Self::LifeGained { amount, .. } => {
                 Some(amount.clone())
             }
@@ -1213,6 +1229,40 @@ pub(super) fn holds<F: ObjectFacts>(
     predicate_holds(pred, Some(subject), identity, &|atom| {
         facts.is_some_and(|f| query::matches_atom(f, you, atom) == Tri::Yes)
     })
+}
+
+/// CR 122.6, 603.2c, 614.6: the settled placement has its own actor and
+/// quantity. A threshold checks the old and new balances of the same member.
+fn counter_pattern_holds(
+    pattern: &EventPattern,
+    change: &CounterChange,
+    facts: &Frozen<'_>,
+    you: PlayerId,
+    identity: &impl Fn(&Ref) -> Option<ObjectId>,
+) -> bool {
+    let (pred, counter) = match pattern {
+        EventPattern::CounterThreshold {
+            object,
+            counter,
+            threshold,
+            increasing,
+        } if change.crosses(*threshold, *increasing) => (object, counter),
+        EventPattern::CountersPlaced {
+            object,
+            counter,
+            placer,
+        } if change.current > change.previous
+            && change.placed_by.is_some_and(|player| {
+                placer
+                    .as_ref()
+                    .is_none_or(|who| player_in(who, Some(player), you))
+            }) =>
+        {
+            (object, counter)
+        }
+        _ => return false,
+    };
+    change.counter == *counter && holds(pred, Some(facts), you, facts.facts.object, identity)
 }
 
 pub(super) fn predicate_holds(

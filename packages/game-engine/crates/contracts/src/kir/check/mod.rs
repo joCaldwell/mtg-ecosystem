@@ -643,7 +643,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                 else {
                     return scope("event amount outside a triggered ability");
                 };
-                if !event_supplies_amount(event) {
+                if !event.pattern().supplies_amount(EventAmountRole::Occurrence) {
                     return scope("event carries no amount");
                 }
                 RefKind::Number
@@ -3288,10 +3288,6 @@ fn visit_verbs_in<'a>(node: &'a Node, enter_triggers: bool, visit: &mut impl FnM
 
 fn event_supplies(event: &TriggerCondition, role: EventPlayerRole) -> bool {
     event.pattern().supplies_player(role)
-}
-
-pub fn event_supplies_amount(event: &TriggerCondition) -> bool {
-    event.pattern().supplies_amount()
 }
 
 /// Whether `id` is a player variable in `bound`, innermost binding first.

@@ -3,6 +3,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
 use crate::engine::publish::stored_history::StoredRow;
+use actuals::CounterPlacementRoute;
 use mtg_contracts::kir::{
     HistoryAggregate, HistoryCast, HistoryCombatRole, HistoryEvent, HistoryField, HistoryPhase,
     HistoryPlayer, HistoryQuery, HistoryWindow, HistoryZone, Pred, Ref,
@@ -105,6 +106,11 @@ pub enum HistoryFact {
         cycled: bool,
     },
     CreatedToken {},
+    CountersPlaced {
+        change: Box<CounterChange>,
+        holder: Option<Box<ObjectBefore>>,
+        route: CounterPlacementRoute,
+    },
 }
 
 /// CR 107.3m, 608.3f, 707.10: the resolving spell that became a permanent
@@ -602,6 +608,58 @@ fn validate_history(txn: &RulesTxn) -> Result<(), String> {
                     HistoryFact::Drew {} => 3,
                     HistoryFact::Discarded { .. } => 4,
                     HistoryFact::CreatedToken {} => 5,
+                    HistoryFact::CountersPlaced {
+                        change,
+                        holder,
+                        route,
+                    } => {
+                        let valid_holder = match (change.holder, holder.as_deref()) {
+                            (CounterHolder::Permanent { object, controller }, Some(facts)) => {
+                                txn.validate_fact_identity(facts)?;
+                                object == facts.object
+                                    && valid_player(controller)
+                                    && facts.zone == Zone::Battlefield
+                                    && (*route != CounterPlacementRoute::Entry
+                                        || record.player == controller)
+                            }
+                            (CounterHolder::Player { player }, None) => {
+                                valid_player(player) && *route == CounterPlacementRoute::Instruction
+                            }
+                            _ => false,
+                        };
+                        use mtg_contracts::kir::CounterKind;
+                        let valid_kind = match route {
+                            CounterPlacementRoute::MainPhaseLore => {
+                                change.counter == CounterKind::Lore
+                            }
+                            CounterPlacementRoute::Megamorph => {
+                                change.counter == CounterKind::PlusOnePlusOne
+                            }
+                            CounterPlacementRoute::LoyaltyCost => {
+                                change.counter == CounterKind::Loyalty
+                            }
+                            CounterPlacementRoute::Entry | CounterPlacementRoute::Instruction => {
+                                true
+                            }
+                        };
+                        if !valid_holder
+                            || !valid_kind
+                            || change.placed_by != Some(record.player)
+                            || change.previous.is_negative()
+                            || change.current <= change.previous
+                            || change.timestamp.is_some_and(|t| t >= rules.next_batch_id)
+                            || (change.with_entry.is_some()
+                                != (*route == CounterPlacementRoute::Entry))
+                            || change.with_entry.as_ref().is_some_and(|entry| {
+                                change.previous != Quantity::zero()
+                                    || entry.occurrence != id.occurrence
+                                    || entry.member >= id.member
+                            })
+                        {
+                            return Err(invalid());
+                        }
+                        6
+                    }
                     _ => return Err(invalid()),
                 };
                 seen.insert((&record.id, kind))

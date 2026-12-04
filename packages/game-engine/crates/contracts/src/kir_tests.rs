@@ -2853,7 +2853,7 @@ fn unqualified_damage_groups_supply_amount_without_a_recipient_or_object() {
     };
     let source = grouped(EventGroupBy::Source, damage(None));
     check_event(&source, false).unwrap();
-    assert!(source.supplies_amount());
+    assert!(source.supplies_amount(EventAmountRole::Occurrence));
     assert!(!source.supplies_player(EventPlayerRole::DamagedPlayer));
     assert!(!source.supplies_object(EventObjectRole::DealtDamage));
 

@@ -450,6 +450,9 @@ fn project_sampled_world(
         .records
         .iter()
         .enumerate()
+        // Private receipts only support pending and stacked trigger restore.
+        // Sampled worlds rebuild their own events and have no such triggers.
+        .filter(|(_, row)| !matches!(row.fact, HistoryFact::CountersPlaced { .. }))
         .map(|(i, row)| {
             let project = |fact: &HistoryAppearance, kind: &str| {
                 let handle = fact.object.and_then(|id| known_objects.get(&id));
@@ -492,6 +495,7 @@ fn project_sampled_world(
                     ProjectedHistoryFact::Discarded { cycled: *cycled }
                 }
                 HistoryFact::CreatedToken {} => ProjectedHistoryFact::CreatedToken {},
+                HistoryFact::CountersPlaced { .. } => unreachable!("filtered private receipt"),
                 HistoryFact::Activated { from } => ProjectedHistoryFact::Activated { from: *from },
                 HistoryFact::Moved {
                     from,
