@@ -3409,7 +3409,7 @@ fn resolving_life_gain_keeps_its_located_rejection_boundaries() {
         ("/during", json!("last-turn"), "condition_life_change"),
         (
             "/comparison/value",
-            json!({"amount": "x"}),
+            json!({"amount": "life-total", "of": {"player": "you"}}),
             "condition_life_change",
         ),
         (
