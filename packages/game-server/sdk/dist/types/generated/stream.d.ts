@@ -841,18 +841,8 @@ export type ControllerRole =
  * via the `definition` "EventObjectRole".
  */
 export type EventObjectRole =
-  | (
-      | "entered"
-      | "died"
-      | "dealt_damage"
-      | "damaged"
-      | "cast_spell"
-      | "attacked"
-      | "blocked"
-      | "sacrificed"
-      | "left_battlefield"
-    )
-  | "blocker"
+  | ("entered" | "died" | "dealt_damage" | "damaged" | "cast_spell" | "attacked" | "sacrificed" | "left_battlefield")
+  | "combat_counterpart"
   | "zone_change_successor";
 /**
  * The player an event reference names.
@@ -2665,6 +2655,7 @@ export type EventPattern =
   | {
       combat: boolean;
       event: "deals_damage";
+      permanent_recipient?: Pred | null;
       recipient?: PlayerExpr | null;
       source: Pred;
     }
