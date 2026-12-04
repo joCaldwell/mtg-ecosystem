@@ -209,3 +209,14 @@ button.name:hover, button.name:focus-visible { color: var(--game-text); text-dec
 @media (prefers-reduced-motion: reduce) {
   .seat, .toggle svg { transition: none; }
 }
+/* The player taking the turn: a dot before the name. */
+.name[data-active]::before {
+  content: '';
+  display: inline-block;
+  inline-size: .375rem;
+  block-size: .375rem;
+  margin-inline-end: .3125rem;
+  border-radius: 50%;
+  background: var(--game-seat);
+  vertical-align: .0625rem;
+}
