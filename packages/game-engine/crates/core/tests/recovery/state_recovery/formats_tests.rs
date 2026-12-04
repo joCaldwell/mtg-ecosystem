@@ -34,7 +34,7 @@ const OBSERVATION_PIN: (u32, &str) = (
 );
 const SNAPSHOT_PIN: (u32, &str) = (
     151,
-    "5b9cd8971e5d738ae9de8062e30a14865f1750e5fa922e1c585cc8dadb2108d9",
+    "68f2c3be02e74610454efc177331a3bd57a35d8b35a173b481141a9f75d6704a",
 );
 const WORK_PIN: (u32, &str) = (
     71,
@@ -2562,7 +2562,7 @@ fn suspended_turn_draw() -> Game {
     panic!("expected a suspended turn draw instruction")
 }
 
-/// Fingerprint a retained zone change and the trigger's event-object binding.
+/// Fingerprint a retained zone change and the trigger's object and role bindings.
 fn trigger_event_binding_shape() -> String {
     let prepared = Board::new(FixtureCatalog::Match.get().clone(), "trigger-event-shape")
         .permanent_or_hand("Blood Artist", 0, 0, false)
@@ -2583,6 +2583,7 @@ fn trigger_event_binding_shape() -> String {
     let mut sample: Value = serde_json::from_str(&game.snapshot().unwrap()).unwrap();
     let row = &mut sample["state"]["pending_triggers"][0];
     assert_eq!(row["witness"]["event"], "zone_change");
+    assert_eq!(row["binding"]["players"]["controller_of_event_object"], 1);
     // The captured handles use the same per-seat representation as the
     // source handles. Card witnesses exercise an actual handle capture.
     let handles = row["source_handles"].clone();

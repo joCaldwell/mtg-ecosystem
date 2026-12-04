@@ -77,15 +77,10 @@ pub(crate) fn trigger_scope(condition: &TriggerCondition) -> Scope {
     }
 }
 
-/// CR 603.2: the roles the trigger's lowered pattern supplies. The player
-/// is the one the event names in its own right, or the player a damage
-/// event dealt damage to.
+/// CR 603.2: the roles the trigger's lowered pattern supplies.
 pub(crate) fn event_roles(condition: &TriggerCondition) -> EventRoles {
     let pattern = condition.pattern();
-    let named = kir::event_player_role(condition);
-    let damaged = pattern
-        .supplies_player(kir::EventPlayerRole::DamagedPlayer)
-        .then_some(kir::EventPlayerRole::DamagedPlayer);
+    let damaged = pattern.supplies_player(kir::EventPlayerRole::DamagedPlayer);
     let opponents_object = pattern.object().is_some_and(|object| {
         object.0.contains(&Atom::ControlledBy {
             player: PlayerExpr::opponents(Context::Triggered),
@@ -94,19 +89,14 @@ pub(crate) fn event_roles(condition: &TriggerCondition) -> EventRoles {
     // CR 608.2c: "that much" is the event's amount where the event's only
     // amount is the damage dealt to its player or object, the life gained,
     // or a grouped source's damage; any other "that much" counts a step.
-    let amount = named.is_none()
-        && (damaged.is_some()
-            || matches!(pattern, EventPattern::GainsLife { .. })
-            || (!opponents_object
-                && match pattern.object_role() {
-                    Some(role) => role == kir::EventObjectRole::Damaged,
-                    None => pattern.supplies_amount(),
-                }));
-    EventRoles {
-        player: named.or(damaged),
-        object: pattern.object_role(),
-        amount,
-    }
+    let amount = damaged
+        || matches!(pattern, EventPattern::GainsLife { .. })
+        || (!opponents_object
+            && match pattern.object_role() {
+                Some(role) => role == kir::EventObjectRole::Damaged,
+                None => pattern.supplies_amount(),
+            });
+    EventRoles::of(pattern, amount)
 }
 
 /// CR 603.2, 608.2: the typed effects of a triggered ability, lowered once

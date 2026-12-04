@@ -29,6 +29,19 @@ pub(crate) struct Resolved {
     pub entry: RefEntry,
 }
 
+impl Resolved {
+    /// The event participant proved for this exact mention.
+    pub(crate) fn event_role(&self) -> Option<mtg_contracts::kir::EventPlayerRole> {
+        let RefEntry::Ref(entry) = &self.entry else {
+            return None;
+        };
+        let ResolvedRef::EventPlayer(player) = entry.r#ref.as_ref() else {
+            return None;
+        };
+        crate::resolution::player_role(&player.role)
+    }
+}
+
 /// A typed node of the block lowering now, held by the address it has in
 /// the tree being lowered, with a copy of its value. A lookup at an address
 /// whose node is no longer equal to the held copy (a dropped lowerer copy

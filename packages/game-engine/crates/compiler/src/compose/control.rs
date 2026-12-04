@@ -980,7 +980,7 @@ impl Site<'_> {
         let site = super::condition::Site {
             you: PlayerExpr::you(self.context),
             resolved: Some(&resolved),
-            event_player: None,
+            event_pattern: None,
             set: &set,
             amount: &|_| reject("condition:compare"),
             reject: &|what| unsupported("compose.control", format!("condition:{what}")),

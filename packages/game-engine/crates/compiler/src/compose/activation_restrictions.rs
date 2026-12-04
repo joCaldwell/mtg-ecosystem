@@ -157,7 +157,7 @@ pub(super) fn condition(
     let site = condition::Site {
         you: PlayerExpr::you(kir::Context::Activated),
         resolved: Some(player),
-        event_player: None,
+        event_pattern: None,
         set: &set,
         amount: &|_| Err(reject()),
         reject: &|_| reject(),

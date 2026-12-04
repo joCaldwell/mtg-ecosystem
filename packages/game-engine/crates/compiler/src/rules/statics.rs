@@ -971,7 +971,7 @@ fn entry_condition(value: &ast::Condition) -> Result<Cond, Failure> {
     let site = crate::compose::condition::Site {
         you: PlayerExpr::static_controller(),
         resolved: None,
-        event_player: None,
+        event_pattern: None,
         set: &counted_set,
         amount: &amount,
         reject: &|what| gap(&format!("enters-tapped:{what}")),
@@ -1106,7 +1106,7 @@ fn condition(value: &ast::Condition) -> Result<Cond, Failure> {
     let site = crate::compose::condition::Site {
         you: PlayerExpr::static_controller(),
         resolved: None,
-        event_player: None,
+        event_pattern: None,
         set: &counted_set,
         amount: &amount,
         reject: &|what| gap(&format!("conditional:{what}")),
