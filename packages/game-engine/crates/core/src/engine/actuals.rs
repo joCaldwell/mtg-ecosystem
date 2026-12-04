@@ -1092,6 +1092,15 @@ fn member_lineage(
             .quantities
             .iter()
             .find(|q| q.player == Some(change.player) && q.holder == change.source),
+        // All buckets share one replacement sequence. The facet and the
+        // original proposal retain the per-bucket amounts (CR 614.5, 616.1f).
+        Facet::ManaProduced {
+            recipient,
+            production,
+        } => occurrence
+            .quantities
+            .iter()
+            .find(|q| q.player == Some(*recipient) && q.holder == Some(production.source)),
         Facet::Counters(change) => {
             let CounterHolder::Permanent { object, .. } = change.holder else {
                 return None;

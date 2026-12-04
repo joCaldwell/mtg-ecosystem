@@ -252,6 +252,9 @@ pub enum QuantityEvent {
         recipients: CounterRecipients,
         origin: ReplacementOrigin,
     },
+    /// Mana produced when the static's controller taps a permanent for mana
+    /// (CR 106.12a–b). A resolving mana effect or triggered child has no tap.
+    ProduceMana,
 }
 
 /// CR 120.2, 510.2: the damage a damage rule or prevention effect watches.
@@ -2026,6 +2029,11 @@ impl crate::StaticAbility {
                     // CR 614.1a: tokens only multiply in the first tranche;
                     // counter kinds are object counters (CR 122.1).
                     StaticRule::ModifyQuantity { event, change } => {
+                        if matches!(event, QuantityEvent::ProduceMana)
+                            && !matches!(change, crate::QuantityModification::Multiply { .. })
+                        {
+                            return invalid("replacement:mana-noncommuting");
+                        }
                         on_battlefield
                             && condition.is_none()
                             && change.validate().is_ok()
@@ -2036,7 +2044,9 @@ impl crate::StaticAbility {
                                 QuantityEvent::DrawFromEmptyLibrary => {
                                     matches!(change, crate::QuantityModification::Skip)
                                 }
-                                QuantityEvent::CreateTokens { .. } | QuantityEvent::GainLife => {
+                                QuantityEvent::CreateTokens { .. }
+                                | QuantityEvent::GainLife
+                                | QuantityEvent::ProduceMana => {
                                     matches!(change, crate::QuantityModification::Multiply { .. })
                                 }
                                 QuantityEvent::PutCounters { counter, .. } => {

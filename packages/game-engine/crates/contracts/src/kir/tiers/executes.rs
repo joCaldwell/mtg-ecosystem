@@ -2319,9 +2319,8 @@ fn mana_spent_triggers(d: &Definition) -> Result<(), String> {
     }) {
         return cell("trigger", "mana_spent:sacrifice");
     }
-    // CR 603.7a: each activation creates one delayed trigger. An admitted
-    // creator adds one unit and no effect here increases it (CR 106.6a),
-    // so each spent unit is one activation's trigger.
+    // CR 603.7a, 106.6a: the printed creator adds one unit, and each
+    // additional unit from a multiplier carries the same spend effect.
     let one_unit = |p: &ManaProduction| match p {
         ManaProduction::Fixed { symbols } => symbols.len() == 1,
         ManaProduction::AnyColor
