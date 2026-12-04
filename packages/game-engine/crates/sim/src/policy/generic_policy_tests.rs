@@ -2242,7 +2242,7 @@ fn generic_policy_pays_an_opponents_ward_it_can_afford() {
 
 #[test]
 fn mana_policy_stops_when_a_triggered_addition_pays_the_cost() {
-    use mtg_core::testkit::{Board, Driver, FixtureCatalog, GameTestkit, TurnStep};
+    use mtg_core::testkit::{Board, CardId, Driver, FixtureCatalog, GameTestkit, TurnStep};
 
     let mut catalog = FixtureCatalog::Witness.get().clone();
     let mtg_compiler::CompileResult::Lowered { definition } = compile_fixture(
@@ -2269,22 +2269,13 @@ fn mana_policy_stops_when_a_triggered_addition_pays_the_cost() {
     );
     let enchanted = Driver::object(&game, 1);
     let spare = Driver::object(&game, 2);
-    let cast = |game: &mut Game, card: u32, name: &str| {
-        let card = Driver::object(game, card);
-        let request = Driver::request(game, 1);
-        let answer = request
-            .pick_one(&Candidate::Action {
-                action: Action::Cast { card },
-            })
-            .unwrap_or_else(|error| panic!("cast {name}: {error} at {request:?}"));
-        game.respond(request.player, request.id, answer).unwrap();
-    };
-    cast(&mut game, 0, "Wild Growth");
+    Driver::cast(&mut game, CardId(0));
     Driver::pick_object(&mut game, enchanted);
     Driver::pay(&mut game, &[3]);
-    Driver::pass(&mut game);
-    Driver::pass(&mut game);
-    cast(&mut game, 4, "Grizzly Bears");
+    for _ in game.live_players() {
+        Driver::pass(&mut game);
+    }
+    Driver::cast(&mut game, CardId(4));
 
     let mut strategy = strategy(&catalog);
     let mut choose = |game: &mut Game| {
