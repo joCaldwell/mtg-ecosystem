@@ -678,10 +678,17 @@ fn nested_hand_resolution_cost_source_and_cursor_forgery_fail_independent_restor
             true
         );
         assert_eq!(
-            snapshot["state"]["frames"][resume]["task"]["stage"]["stage"],
-            "run"
+            order["request"]["holder"],
+            serde_json::to_value(game.object_id(CardId(0)).unwrap()).unwrap()
         );
-        let stack_id = snapshot["state"]["frames"][0]["frame"]["stack_id"].clone();
+        let frames = snapshot["state"]["frames"].as_array().unwrap();
+        assert_eq!(resume + 1, frames.len());
+        let resolving = frames
+            .iter()
+            .position(|frame| frame["stage"] == "resolve")
+            .expect("resolving invocation");
+        let stack_id = frames[resolving]["frame"]["stack_id"].clone();
+        assert_eq!(frames[resolving]["frame"]["legal_targets"][0], true);
         let owner = snapshot["state"]["stack"]
             .as_array_mut()
             .unwrap()
@@ -700,10 +707,10 @@ fn nested_hand_resolution_cost_source_and_cursor_forgery_fail_independent_restor
                 owner["source"]["incarnation"] = 999.into();
             }
             3 => {
-                snapshot["state"]["frames"][0]["frame"]["legal_targets"][0] = false.into();
+                snapshot["state"]["frames"][resolving]["frame"]["legal_targets"][0] = false.into();
             }
             _ => {
-                snapshot["state"]["frames"][0]["frame"]["cursor"] = 1.into();
+                snapshot["state"]["frames"][resolving]["frame"]["cursor"] = 1.into();
             }
         }
         snapshot["state_sha256"] = mtg_contracts::digest(&snapshot["state"]).unwrap().into();
