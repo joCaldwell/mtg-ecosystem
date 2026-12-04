@@ -12,6 +12,8 @@ export type { PlayTableProps } from './PlayTable.tsx';
 export { PlayBadgeView, PlayCardView, PlayFaceView } from './PlayCard.tsx';
 export type { PlayCardSize } from './PlayCard.tsx';
 export { PlayIcon } from './PlayIcon.tsx';
+export { PlayPrompt } from './PlayPrompt.tsx';
+export type { PlayPromptAction } from './PlayPrompt.tsx';
 export { PLAY_DRAG_TYPE, usePlay } from './play-context.ts';
 export type * from './play-model.ts';
 export { guardAdapter, readOnlyAdapter, viewerModel } from './play-model.ts';

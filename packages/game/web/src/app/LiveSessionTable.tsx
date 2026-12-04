@@ -1,20 +1,21 @@
 import { useMemo, useState, type ReactNode } from 'react';
 import type { ReadSession, ReadSnapshot } from '../session/controller.ts';
-import { immutable } from '../session/read-state.ts';
-import { liveTable } from '../presentation/live-table.ts';
+import { livePlayModel, publicZoneImages, type CardImages } from '../presentation/live-play.ts';
 import { SessionStatus } from '../features/table/SessionStatus.tsx';
-import { GameSurface, GameTable as Table } from '@multiverse/game-ui';
-import { LiveDecision } from '../features/live/LiveDecision.tsx';
+import { GameSurface } from '@multiverse/game-ui';
+import { LivePlayTable } from '../features/live/LivePlayTable.tsx';
 import type { LiveDecisionDraft } from '../session/live-decision.ts';
 import { CommandStatus } from '../features/opening/CommandStatus.tsx';
 import styles from './LiveSessionTable.module.css';
 
 /** Shared standalone/product composition. Host owns routing; one session owns
  * all authorization, reads, discovery, journal and command effects. */
-export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyActions, diagnostics = false, interactive = true }: {
+export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyActions, diagnostics = false, interactive = true, images = publicZoneImages }: {
   readonly session: ReadSession<File>; readonly snapshot: ReadSnapshot;
   readonly headingLevel?: 1 | 2; readonly emptyActions?: ReactNode; readonly diagnostics?: boolean;
   readonly interactive?: boolean;
+  /** Where card images come from: the product's own origin, or public zones only. */
+  readonly images?: CardImages;
 }) {
   const Heading = headingLevel === 1 ? 'h1' : 'h2';
   const currentContext = session.commandContext();
@@ -30,13 +31,10 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
     draft = { context: currentContext, request, explanation: observation?.decision_context ?? null }; setCaptured(draft);
   }
   const openingEnabled = interactive && currentContext !== null && JSON.stringify(currentContext) === JSON.stringify(draft?.context);
-  const table = useMemo(() => snapshot.read ? immutable(liveTable(snapshot.read, snapshot.metadata)) : null, [snapshot.read, snapshot.metadata]);
-  const decisionLabels = useMemo(() => {
-    const cards = table ? [...table.hand, ...table.commandZone, ...table.stack, ...(table.otherObjects ?? []), ...table.seats.flatMap(seat => [...seat.battlefield, ...seat.commandZone])] : [];
-    const labels = cards.map(card => ({ handle: card.inspectionId, name: card.name }));
-    return immutable([...new Map(labels.map(label => [label.handle, label])).values()]);
-  }, [table]);
-  return <GameSurface className={styles.liveSurface}><SessionStatus diagnostics={diagnostics} snapshot={snapshot} onStop={session.stop} />{table ? <Table diagnostics={diagnostics} table={table} headingLevel={headingLevel}
-        choiceStatus={<CommandStatus command={snapshot.command} connected={interactive && snapshot.connection === 'ready'} onRetry={() => { if (interactive) void session.retryCommand(); }} />}
-        decisionControls={<LiveDecision draft={draft} request={request} labels={decisionLabels} enabled={openingEnabled} onIntent={intent => { void session.submitIntent(intent); }} />} /> : <section className={styles.page}><Heading>Live table</Heading><p>{snapshot.connection === 'pending' ? 'Waiting for the first committed observation.' : 'Import a single-seat file to open your permitted view.'}</p><CommandStatus command={snapshot.command} connected={interactive && snapshot.connection === 'ready'} onRetry={() => { if (interactive) void session.retryCommand(); }} />{emptyActions}</section>}</GameSurface>;
+  const model = useMemo(() => snapshot.read ? livePlayModel(snapshot.read, snapshot.metadata, images) : null, [snapshot.read, snapshot.metadata, images]);
+  const command = <CommandStatus command={snapshot.command} connected={interactive && snapshot.connection === 'ready'} onRetry={() => { if (interactive) void session.retryCommand(); }} />;
+  return <GameSurface className={styles.liveSurface}><SessionStatus diagnostics={diagnostics} snapshot={snapshot} onStop={session.stop} />{model && observation
+    ? <div className={styles.table}><LivePlayTable model={model} view={observation.view} draft={draft} request={request} enabled={openingEnabled}
+        status={command} onIntent={intent => { void session.submitIntent(intent); }} /></div>
+    : <section className={styles.page}><Heading>Live table</Heading><p>{snapshot.connection === 'pending' ? 'Waiting for the first committed observation.' : 'Import a single-seat file to open your permitted view.'}</p>{command}{emptyActions}</section>}</GameSurface>;
 }

@@ -120,6 +120,20 @@ viewer may see.
 Confirmation goes through the durable command journal with the captured context;
 replacing the decision invalidates its indices. The host validates the complete answer.
 
+The live game renders on the shared game-ui table, which only the viewer's seat
+acts on. A pick whose slots are plain choices or targets (no subject) lights
+exactly its candidates on the table; a click chooses one, or fills the next slot
+the supplied repeat policy and joint rules allow, and each drafted pick has its
+own remove chip. A bare Space with focus in the table passes or confirms; never
+from the page, a modified key or an open dialog. Candidates no click on the
+visible table reaches (pile cards, players' choices) become prompt-bar buttons;
+choices that would read the same even with core's source text use the compact
+form. The client checks only the supplied counts and joint rules, never legality.
+Other shapes use the compact form in the prompt bar, labelled with names and
+permitted images rather than handles. Display keeps core's exact quantities and
+states only supplied characteristics, targets, X and modes; the view gives no
+graveyard order, so a pile shows a top card only when it holds one.
+
 ## Native delivery and operator procedure
 
 `GET /client-config.json` is Rust-generated public no-store origin configuration.
