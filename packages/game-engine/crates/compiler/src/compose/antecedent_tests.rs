@@ -1089,3 +1089,19 @@ fn it_naming_another_object_in_a_static_keeps_its_rejection() {
         }
     }
 }
+
+const GRACEBLADE_ARTISAN: &str = record!("2fa4e241-6b2f-4372-8bb6-a876e5ae7c50");
+const GOLEM_SKIN_GAUNTLETS: &str = record!("2a956224-8bdb-40d8-8405-2aa29eb228e0");
+const MYR_ADAPTER: &str = record!("714f916a-10ac-4c54-b1c7-a97b7ad8b9e5");
+
+/// CR 301.5a, 303.4b: "This creature gets +2/+2 for each Aura attached to
+/// it" (Graceblade Artisan, Myr Adapter) counts permanents attached to the
+/// source; "Equipped creature gets +1/+0 for each Equipment attached to it"
+/// (Golem-Skin Gauntlets) counts those attached to the equipped creature.
+/// The account names each host, and the count lowers.
+#[test]
+fn an_attachment_count_names_the_host_the_account_resolves() {
+    for raw in [GRACEBLADE_ARTISAN, MYR_ADAPTER, GOLEM_SKIN_GAUNTLETS] {
+        assert_eq!(compiled(raw), Ok(()));
+    }
+}

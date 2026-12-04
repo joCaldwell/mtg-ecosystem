@@ -1938,12 +1938,11 @@ fn refs(
     }
     walker.walk(0, role)?;
     walker.resolve_players()?;
-    // CR 113.10: a granted ability's references belong to its own scope.
-    if walker
-        .out
-        .iter()
-        .any(|row| entry_path(row).contains("/abilities/"))
-    {
+    // CR 113.10: a quoted granted ability's references belong to its own
+    // scope (`walker.granted`). A keyword grant's operands ("protection
+    // from its own colors") and a cost change's `abilities` scope are not
+    // quoted bodies and stay in the block's.
+    if walker.out.iter().any(|row| in_quoted(entry_path(row))) {
         return Err(no("scope:granted-ability"));
     }
     walker.out.append(&mut walker.granted);

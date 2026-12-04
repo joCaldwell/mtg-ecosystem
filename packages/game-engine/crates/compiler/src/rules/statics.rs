@@ -120,7 +120,7 @@ fn cda_value(value: &ast::Amount) -> Result<Amount, Failure> {
     Ok(match value {
         A::Fixed(n) if n.value >= 0 => Amount::fixed(n.value),
         A::Count(n) => Amount::Count {
-            set: cda_set(&n.of)?,
+            set: count_set(&n.of)?,
         },
         A::Plus(x) => {
             let mut terms = Vec::new();
@@ -186,6 +186,46 @@ fn cda_value(value: &ast::Amount) -> Result<Amount, Failure> {
         }
         other => return Err(gap(&format!("cda-pt:amount:{}", variant(other)))),
     })
+}
+
+/// CR 301.5a, 303.4b: a count may name one attachment host at its top,
+/// "each Aura attached to it": the source, or the permanent the source is
+/// attached to, as the block account resolves the host. Any other host
+/// (a player, a target, a recipient, an unresolved "it") keeps
+/// `cda-pt:filter:attached_to`.
+fn count_set(filter: &ast::ObjectFilter) -> Result<SetExpr, Failure> {
+    // The account's table is keyed by the printed node, so the host is
+    // read from `filter` itself, not from the copy without it.
+    let Some(host) = filter.attached_to.as_deref() else {
+        return cda_set(filter);
+    };
+    let mut terms = filter.clone();
+    terms.attached_to = None;
+    // A quoted static's source is its holder, a host no count binds.
+    let host = match host {
+        ast::DamageHistoryPredicateSourceTo::ObjectRef(node)
+            if !crate::references::in_quoted() =>
+        {
+            if crate::references::names_source(node) {
+                kir::Ref::Source
+            } else if crate::references::names_attached_host(node) {
+                kir::Ref::AttachedTo
+            } else {
+                return Err(gap("cda-pt:filter:attached_to"));
+            }
+        }
+        _ => return Err(gap("cda-pt:filter:attached_to")),
+    };
+    match cda_set(&terms)? {
+        SetExpr::Matching {
+            zone: ZoneExpr::Battlefield,
+            mut filter,
+        } => {
+            filter.0.push(kir::Atom::AttachedTo { host });
+            Ok(SetExpr::battlefield(filter))
+        }
+        _ => Err(gap("cda-pt:filter:attached_to")),
+    }
 }
 
 /// CR 400.2, 404.2: the public objects a characteristic-defining count
@@ -1853,7 +1893,7 @@ fn modify(
                         && m.condition.is_none()
                         && m.condition_scope.is_none() =>
                 {
-                    let set = cda_set(each).map_err(|e| {
+                    let set = count_set(each).map_err(|e| {
                         gap(&format!(
                             "modifier:for-each:{}",
                             e.reason.strip_prefix("static:cda-pt:").unwrap_or(&e.reason)

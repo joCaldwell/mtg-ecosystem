@@ -865,6 +865,34 @@ fn cda_set(set: &SetExpr) -> bool {
     }
 }
 
+/// CR 301.5, 303.4: a battlefield count whose filter names one top-level
+/// attachment host, the source or what the source is attached to ("each
+/// Aura attached to it"), without that atom; `None` for any other set.
+/// Attachment is public battlefield state, not a characteristic, so the
+/// host adds no layer read to the count.
+fn attachment_count(set: &SetExpr) -> Option<SetExpr> {
+    let SetExpr::Matching {
+        zone: ZoneExpr::Battlefield,
+        filter,
+    } = set
+    else {
+        return None;
+    };
+    let host = |atom: &Atom| {
+        matches!(
+            atom,
+            Atom::AttachedTo {
+                host: Ref::Source | Ref::AttachedTo
+            }
+        )
+    };
+    (filter.0.iter().filter(|atom| host(atom)).count() == 1).then(|| {
+        SetExpr::battlefield(Pred(
+            filter.0.iter().filter(|atom| !host(atom)).cloned().collect(),
+        ))
+    })
+}
+
 /// The CR 208.2a values a characteristic-defining ability can define:
 /// nonnegative fixed terms, counts, multiples and sums of those, the
 /// greatest mana value among permanents or graveyard cards, devotion (CR 700.5) and the number
@@ -872,7 +900,7 @@ fn cda_set(set: &SetExpr) -> bool {
 fn cda_amount(amount: &Amount) -> bool {
     match amount {
         Amount::Fixed { value } => !value.is_negative(),
-        Amount::Count { set } => cda_set(set),
+        Amount::Count { set } => attachment_count(set).map_or_else(|| cda_set(set), |s| cda_set(&s)),
         Amount::Times { factor, of } => *factor > Quantity::zero() && cda_amount(of),
         Amount::Sum { terms } => terms.len() >= 2 && terms.iter().all(cda_amount),
         Amount::Greatest {
