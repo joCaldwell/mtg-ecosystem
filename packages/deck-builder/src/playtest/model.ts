@@ -60,6 +60,11 @@ export interface TableObject {
   cast_count: number;
   /** The opponent seat this creature is attacking, or null (CR 508.1b). */
   attacking: number | null;
+  /** The seats that control effects still in force gave this permanent,
+   * oldest first, each seat once at its latest timestamp (CR 613.7). The
+   * controller is the last, or the owner when none is left; a seat leaving
+   * the game takes only its own effects with it (CR 800.4a). */
+  control: number[];
 }
 /** The most dummy opponents a table seats. */
 export const MAX_OPPONENTS = 5;
@@ -453,6 +458,7 @@ export function makeObject(
     attached_to: null,
     cast_count: 0,
     attacking: null,
+    control: [],
   };
 }
 /** A new dummy opponent: 40 life in Commander (CR 903.7). Each gets its own
@@ -522,6 +528,7 @@ function move(
       // A new object in its owner's zone (CR 400.3, 400.7), out of combat
       // (CR 506.4).
       obj.controller = obj.owner;
+      obj.control = [];
       obj.attacking = null;
       for (const other of Object.values(frame.objects))
         if (other.attached_to === id) other.attached_to = null;
@@ -573,8 +580,10 @@ function leave(frame: Frame, seat: number) {
   const o = frame.opponents[seat - 1]!;
   vanish(frame, Object.values(frame.objects).filter((obj) => obj.owner === seat).map((obj) => obj.id));
   for (const obj of Object.values(frame.objects)) {
+    obj.control = obj.control.filter((s) => s !== seat);
     if (obj.controller === seat) {
-      obj.controller = obj.owner;
+      // The newest control effect still in force decides (CR 613.7).
+      obj.controller = obj.control.at(-1) ?? obj.owner;
       obj.attacking = null;
     }
     if (obj.attacking === seat) obj.attacking = null;
@@ -641,6 +650,12 @@ export function applyAction(
   if (action.type === "batch")
     for (const one of action.actions) perform(session, one, undefined, entries);
   else perform(session, action, tokenCard, entries);
+  // A permanent that stops being a creature, or that you stop controlling,
+  // leaves combat (CR 506.4).
+  for (const id of session.frame.zones.battlefield) {
+    const obj = session.frame.objects[id]!;
+    if (obj.attacking !== null && (obj.controller !== 0 || !isCreature(session, obj))) obj.attacking = null;
+  }
   checkLosses(session.frame, entries);
   if (action.type !== "reveal") session.frame.revealed = null;
   const stats = session.frame.stats;
@@ -649,6 +664,14 @@ export function applyAction(
     if (entry.kind === "draw") stats.drawn += n;
     else if (entry.kind === "land") stats.lands += n;
     else if (entry.kind === "cast") stats.spells += n;
+  }
+  // Every value has a stored bound; an action that would cross one (a
+  // million-power attacker, say) is refused whole, so the saved session
+  // always reads back.
+  const drafts = entries.map((entry) => ({ step: before.step + 1, turn: before.turn, seat: 0, ...entry }));
+  if (!frameSchema.safeParse(session.frame).success || !z.array(logSchema).safeParse(drafts).success) {
+    session.frame = before;
+    throw new ServiceError("That would take a value past what the table can track");
   }
   session.past.push(before);
   if (session.past.length > 100) session.past.shift();
@@ -663,8 +686,7 @@ export function applyAction(
   // entries go exactly as the redo frames do.
   session.frame.step = before.step + 1;
   session.log = session.log.filter((entry) => entry.step <= before.step);
-  for (const entry of entries)
-    session.log.push({ step: session.frame.step, turn: before.turn, seat: 0, ...entry });
+  session.log.push(...drafts);
   if (session.log.length > LOG_LIMIT) session.log.splice(0, session.log.length - LOG_LIMIT);
 }
 function faceOf(session: PlaytestSession, obj: TableObject): CardFace {
@@ -963,6 +985,10 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
       if (action.count === had) break;
       // Removed seats leave the game from the highest down; added seats join
       // at 40 life.
+      // Your permanents never leave with a removed seat: take them back first.
+      for (let seat = had; seat > action.count; seat--)
+        if (f.zones.battlefield.some((id) => f.objects[id]!.owner === 0 && f.objects[id]!.controller === seat))
+          throw new ServiceError(`${f.opponents[seat - 1]!.name} controls a permanent you own; take it back first`);
       for (let seat = had; seat > action.count; seat--) if (f.opponents[seat - 1]!.defeated_turn === null) leave(f, seat);
       f.opponents.length = Math.min(had, action.count);
       for (let seat = had + 1; seat <= action.count; seat++) f.opponents.push(makeOpponent(seat));
@@ -996,6 +1022,12 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
       break;
     }
     case "combat-damage": {
+      // Only a creature you still control deals combat damage (CR 506.4,
+      // 510.1); anything else has already left combat.
+      for (const id of f.zones.battlefield) {
+        const obj = f.objects[id]!;
+        if (obj.attacking !== null && (obj.controller !== 0 || !isCreature(session, obj))) obj.attacking = null;
+      }
       const attackers = f.zones.battlefield.filter((id) => f.objects[id].attacking !== null);
       if (!attackers.length) throw new ServiceError("No creature is attacking");
       const powers = new Map(attackers.map((id) => [id, combatPower(session, object(f, id))]));
@@ -1027,7 +1059,8 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
       if (now > COUNTER_LIMIT) throw new ServiceError("Commander damage is too large");
       if (now) o.commander_damage[action.id] = now;
       else delete o.commander_damage[action.id];
-      if (now !== was) log.push({ kind: "commander-damage", target: action.seat, cards: named([action.id]), delta: now - was });
+      // A face-down commander stays unnamed to the others, as in combat damage.
+      if (now !== was) log.push(...byVisibility(f, [action.id], unknown, { kind: "commander-damage", target: action.seat, delta: now - was }));
       break;
     }
     case "control": {
@@ -1038,7 +1071,10 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
       const changed = action.ids.filter((id) => object(f, id).controller !== action.seat);
       // Control changes never change the owner, and remove the permanent
       // from combat (CR 108.3, 506.4).
-      for (const id of changed) Object.assign(object(f, id), { controller: action.seat, attacking: null });
+      for (const id of changed) {
+        const obj = object(f, id);
+        Object.assign(obj, { controller: action.seat, attacking: null, control: [...obj.control.filter((s) => s !== action.seat), action.seat] });
+      }
       if (changed.length) log.push(...byVisibility(f, changed, unknown, { kind: "control", ...(action.seat ? { target: action.seat } : {}) }));
       break;
     }
@@ -1094,6 +1130,7 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
           tapped: false,
           counters: {},
           attacking: null,
+          control: [],
         };
         // A copy of a face-down permanent copies its face-down values: a
         // face-up nameless 2/2 that cannot be turned face up (CR 707.2, 708.2a).
@@ -1208,6 +1245,7 @@ const objectSchema = z.object({
   attached_to: z.string().nullable(),
   cast_count: z.number().int().min(0),
   attacking: z.number().int().min(1).max(MAX_OPPONENTS).nullable().default(null),
+  control: z.array(z.number().int().min(0).max(MAX_OPPONENTS)).max(MAX_OPPONENTS + 1).default(() => []),
   // A face-down permanent sits with the creatures (CR 708.2a), whatever lane
   // an older session saved it in.
 }).transform((obj) => (obj.face_down && obj.row !== "creatures" ? { ...obj, row: "creatures" as const } : obj));
@@ -1290,7 +1328,7 @@ const logSchema = z.object({
   private: z.boolean().optional(),
   labels: z.array(z.string().max(60)).max(1000).optional(),
   target: z.number().int().min(1).max(MAX_OPPONENTS).optional(),
-  amounts: z.array(z.number().int().min(0)).max(1000).optional(),
+  amounts: z.array(z.number().int().min(0).max(COUNTER_LIMIT)).max(1000).optional(),
 });
 export const sessionSchema = z.object({
   format: z.literal(1),
