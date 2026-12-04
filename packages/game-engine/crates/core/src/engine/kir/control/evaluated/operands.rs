@@ -173,6 +173,16 @@ impl RulesTxn {
     }
 
     #[inline]
+    pub(in crate::engine) fn nested_effect(
+        &mut self,
+        task: Task,
+        verb: &Verb,
+        block: u32,
+    ) -> Result<(), String> {
+        nested_effect(self, task, verb, block)
+    }
+
+    #[inline]
     pub(in crate::engine) fn nested_attach(
         &mut self,
         task: Task,
@@ -690,21 +700,7 @@ fn measured_object(
             .clone()
             .map(Some)
             .ok_or_else(|| "missing sacrifice cost result".into()),
-        Ref::EventObject { .. } => {
-            let binding = entry.kind.event_binding()?;
-            let Some(object) = binding.object.as_deref() else {
-                return Ok(None);
-            };
-            // CR 608.2h: the event object is read as it is now while
-            // that incarnation exists. Once it has left (always, after a
-            // leaves-the-battlefield event, CR 603.10a) it is read from
-            // last known information, which for such an event is the
-            // object as it last existed on the battlefield.
-            Ok(Some(
-                txn.current_source_facts(object.object)
-                    .unwrap_or_else(|_| binding.last_known.as_deref().unwrap_or(object).clone()),
-            ))
-        }
+        Ref::EventObject { role } => Ok(entry.kind.event_binding()?.measured_object(txn, *role)),
         // CR 608.2h: "If the effect requires information from a specific
         // object, including the source of the ability itself, the effect
         // uses the current information of that object if it's in the
@@ -793,23 +789,8 @@ fn evaluated_object(
                 None => return Ok(Resolved::Absent(AbsentReason::NotChosen)),
             }
         }
-        Ref::EventObject {
-            role: kir::EventObjectRole::ZoneChangeSuccessor,
-        } => {
-            let StackKind::Triggered {
-                witness: TriggerEventWitness::ZoneChange { change, .. },
-                ..
-            } = &entry.kind
-            else {
-                return Ok(Resolved::Absent(AbsentReason::NoEventMember));
-            };
-            if txn.zone(change.successor) != Some(change.destination) {
-                return Ok(Resolved::Absent(AbsentReason::NoEventMember));
-            }
-            change.successor
-        }
-        Ref::EventObject { .. } => match entry.kind.event_binding()?.object.as_deref() {
-            Some(facts) => facts.object,
+        Ref::EventObject { role } => match entry.kind.event_binding()?.live_object(txn, *role) {
+            Some(object) => object,
             None => return Ok(Resolved::Absent(AbsentReason::NoEventMember)),
         },
         Ref::BoundVar { id } => match task.bindings.get(id) {
@@ -898,7 +879,7 @@ fn grant_play(
     }
     let frame = txn.kernel_root()?.clone();
     let actual = txn.create_resolved_effect(
-        &frame,
+        (&frame, &task.path),
         ResolvedEffectKind::PlayPermission {
             zone,
             objects,
@@ -1022,7 +1003,7 @@ fn nested_continuous(
         });
     }
     let frame = txn.kernel_root()?.clone();
-    let actual = txn.create_resolved_effect(&frame, kind, until, block)?;
+    let actual = txn.create_resolved_effect((&frame, &task.path), kind, until, block)?;
     txn.complete_evaluated(
         &task,
         Some(result),
@@ -1030,6 +1011,33 @@ fn nested_continuous(
             actual: Some(actual),
         }],
     )
+}
+
+/// CR 506.4, 611.2, 614.1: a combat restriction or a resolving replacement
+/// at a nested address, read as at top level from the instruction's
+/// resolving frame. Its origin records the task's address; the checker
+/// admits it only where each enclosing node performs it at most once.
+fn nested_effect(txn: &mut RulesTxn, task: Task, verb: &Verb, block: u32) -> Result<(), String> {
+    let frame = txn.kernel_root()?.clone();
+    let (kind, until) = match verb {
+        Verb::RestrictCombat {
+            affects,
+            restriction,
+            until,
+        } => (
+            txn.combat_prohibition_kind(&frame, affects, *restriction)?,
+            until,
+        ),
+        Verb::InstallReplacement { rule, until } => {
+            (txn.instruction_replacement(&frame, rule)?, until)
+        }
+        _ => return Err("unexpected nested effect".into()),
+    };
+    let actual = match kind {
+        Some(kind) => Some(txn.create_resolved_effect((&frame, &task.path), kind, until, block)?),
+        None => None,
+    };
+    txn.complete_evaluated(&task, None, [InstructionOutcome::Effect { actual }])
 }
 
 /// CR 701.3a-b: attach the source to the object an enclosing choice
@@ -1648,7 +1656,7 @@ fn evaluate_step(txn: &mut RulesTxn, task: Task, verb: &Verb, block: u32) -> Res
                 return Err("invalid additional land-play recipient".into());
             }
             let actual = txn.create_resolved_effect(
-                &frame,
+                (&frame, &task.path),
                 ResolvedEffectKind::AdditionalLandPlays { count: amount },
                 &Until::EndOfTurn,
                 block,

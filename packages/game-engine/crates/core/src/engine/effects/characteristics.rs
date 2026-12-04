@@ -108,17 +108,8 @@ impl RulesTxn {
         live_effect_keys(self)
     }
 
-    /// CR 603.10: the exact incarnation the resolving trigger's event bound.
     #[inline]
-    pub(in crate::engine) fn event_object_target(
-        &self,
-        frame: &Resolving,
-    ) -> Result<ObjectId, String> {
-        event_object_target(self, frame)
-    }
-
-    #[inline]
-    pub(super) fn instruction_replacement(
+    pub(in crate::engine) fn instruction_replacement(
         &self,
         frame: &Resolving,
         rule: &mtg_contracts::kir::ReplacementRule,
@@ -151,12 +142,12 @@ impl RulesTxn {
     #[inline]
     pub(in crate::engine) fn create_resolved_effect(
         &mut self,
-        frame: &Resolving,
+        origin: (&Resolving, &[u32]),
         kind: ResolvedEffectKind,
         until: &Until,
         block: u32,
     ) -> Result<EventFacts, String> {
-        create_resolved_effect(self, frame, kind, until, block)
+        create_resolved_effect(self, origin, kind, until, block)
     }
 }
 
@@ -523,16 +514,6 @@ fn live_effect_keys(txn: &RulesTxn) -> Vec<EffectKey> {
         .collect()
 }
 
-fn event_object_target(txn: &RulesTxn, frame: &Resolving) -> Result<ObjectId, String> {
-    txn.entry(frame.stack_id)?
-        .kind
-        .event_binding()?
-        .object
-        .as_ref()
-        .map(|facts| facts.object)
-        .ok_or_else(|| "missing event object binding".into())
-}
-
 fn instruction_replacement(
     txn: &RulesTxn,
     frame: &Resolving,
@@ -568,7 +549,7 @@ fn commit_resolved_effect(
     until: &Until,
     block: u32,
 ) -> Result<(), String> {
-    let actual = txn.create_resolved_effect(&frame, kind, until, block)?;
+    let actual = txn.create_resolved_effect((&frame, &[]), kind, until, block)?;
     txn.finish_instruction(
         frame,
         InstructionOutcome::Effect {
@@ -577,9 +558,12 @@ fn commit_resolved_effect(
     )
 }
 
+/// CR 611.2: `path` is the node address of the performing step in the
+/// instruction at `frame.cursor` ([`mtg_contracts::kir::Node::performed_once_at`]),
+/// empty for a top-level instruction.
 fn create_resolved_effect(
     txn: &mut RulesTxn,
-    frame: &Resolving,
+    (frame, path): (&Resolving, &[u32]),
     kind: ResolvedEffectKind,
     until: &Until,
     block: u32,
@@ -634,6 +618,7 @@ fn create_resolved_effect(
             controller: txn.entry(frame.stack_id)?.controller,
             source_handles: handles,
             cursor: frame.cursor,
+            path: path.to_vec(),
             source_block: block,
         },
         duration: EffectDuration {

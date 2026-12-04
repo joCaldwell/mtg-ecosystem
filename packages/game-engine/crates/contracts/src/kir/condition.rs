@@ -283,7 +283,7 @@ impl Checker<'_> {
             PlayerExpr::Is {
                 who: Ref::EventPlayer { role },
             } => match self.site {
-                CondSite::Trigger { pattern } => event_player(pattern, *role),
+                CondSite::Trigger { pattern } => pattern.supplies_condition_player(*role),
                 _ => false,
             },
             _ => false,
@@ -580,16 +580,6 @@ fn committed_cast<'a>(
         }
         _ => None,
     }
-}
-
-/// CR 603.2, 603.4: the event players the core records for every
-/// alternative of `pattern`.
-fn event_player(pattern: &EventPattern, role: EventPlayerRole) -> bool {
-    pattern.alternatives().all(|event| match role {
-        EventPlayerRole::ControllerOfEventObject => matches!(event, EventPattern::Enters { .. }),
-        EventPlayerRole::ActivePlayer => matches!(event, EventPattern::StepBegins { .. }),
-        _ => false,
-    })
 }
 
 fn collect_controllers<'p>(filter: &'p Pred, out: &mut Vec<&'p PlayerExpr>) {

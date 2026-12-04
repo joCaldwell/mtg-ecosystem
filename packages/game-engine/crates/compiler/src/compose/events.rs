@@ -537,6 +537,25 @@ pub(super) fn pattern(
         {
             grouped_damage(damage, kir::EventGroupBy::Source)
         }
+        T::DealsDamage(damage)
+            if only(trigger, &["what", "combat", "to"])
+                && damage.combat != Some(false)
+                && matches!(
+                    damage.to.as_deref(),
+                    Some(ast::TriggerDealsDamageTo::ObjectRef(_))
+                ) =>
+        {
+            let Some(ast::TriggerDealsDamageTo::ObjectRef(to)) = damage.to.as_deref() else {
+                unreachable!("object recipient checked");
+            };
+            let to = one(to).ok_or_else(|| trigger_field("deals-damage", "to"))?;
+            Ok(EventPattern::DealsDamage {
+                source: subject(&damage.what)?,
+                combat: damage.combat == Some(true),
+                recipient: None,
+                permanent_recipient: Some(lower_event_filter(to)?),
+            })
+        }
         T::DealsDamage(damage) => {
             let to_any = matches!(damage.to.as_deref(), Some(ast::TriggerDealsDamageTo::Any));
             let to_opponent = matches!(
@@ -566,6 +585,7 @@ pub(super) fn pattern(
                         source: lower_damage_subject(&what)?,
                         combat: combat_any,
                         recipient: Some(PlayerExpr::EachPlayer),
+                        permanent_recipient: None,
                     })
                 })
             } else if damage.combat.is_none() && damage.grouping.is_none() && to_opponent {
@@ -574,6 +594,7 @@ pub(super) fn pattern(
                         source: lower_damage_subject(&what)?,
                         combat: false,
                         recipient: Some(PlayerExpr::opponents(Context::Triggered)),
+                        permanent_recipient: None,
                     })
                 })
             } else {
@@ -592,6 +613,7 @@ pub(super) fn pattern(
                     source: subject(&damage.what)?,
                     combat: true,
                     recipient: Some(PlayerExpr::EachPlayer),
+                    permanent_recipient: None,
                 }))
             })
         }
@@ -913,7 +935,10 @@ fn grouped_damage(
     let recipient = match damage.to.as_deref() {
         Some(ast::TriggerDealsDamageTo::Any) => Some(PlayerExpr::EachPlayer),
         Some(ast::TriggerDealsDamageTo::PlayerRef(player)) => player_match(player),
-        _ => None,
+        Some(ast::TriggerDealsDamageTo::ObjectRef(_)) => {
+            return Err(trigger_field("deals-damage", "grouped_permanent_recipient"));
+        }
+        None => None,
     };
     if recipient.is_none() && by != kir::EventGroupBy::Source {
         return Err(trigger_field("deals-damage", "to"));
@@ -923,6 +948,7 @@ fn grouped_damage(
             source: subject(&damage.what)?,
             combat: damage.combat == Some(true),
             recipient,
+            permanent_recipient: None,
         }),
         by,
     })
@@ -1001,6 +1027,7 @@ fn attached_event(
             source: object,
             combat: true,
             recipient: Some(PlayerExpr::EachPlayer),
+            permanent_recipient: None,
         },
     })
 }

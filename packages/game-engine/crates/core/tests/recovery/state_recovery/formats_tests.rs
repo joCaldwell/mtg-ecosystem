@@ -30,11 +30,11 @@ use std::collections::BTreeSet;
 
 const OBSERVATION_PIN: (u32, &str) = (
     119,
-    "f4077194ebb66e715393153fce0df03d35553de42c876de739a12f19a6de6d86",
+    "0a195d5eb6e75f9841c6049b19c370dfd4e5120c5506d78ecacefae58baa3511",
 );
 const SNAPSHOT_PIN: (u32, &str) = (
     151,
-    "68f2c3be02e74610454efc177331a3bd57a35d8b35a173b481141a9f75d6704a",
+    "e7565d74a5afa5a30b864f5cee3cf8fa9beb5468e4d5c4cef41b28645bf63baf",
 );
 const WORK_PIN: (u32, &str) = (
     71,
@@ -2384,7 +2384,11 @@ fn token_identity_shapes() -> String {
         },
         "100001": TokenIdentity {
             source: original,
-            origin: Some(TokenOrigin { stack_id: StackId(42), instruction: 0 }),
+            origin: Some(TokenOrigin {
+                stack_id: StackId(42),
+                instruction: 0,
+                path: Vec::new(),
+            }),
             spec: TokenTemplate::Predefined { kind: mtg_contracts::PredefinedToken::Treasure },
             definition: FixtureCatalog::Base.get().definitions[0].clone(),
         }
@@ -2588,7 +2592,7 @@ fn trigger_event_binding_shape() -> String {
     // source handles. Card witnesses exercise an actual handle capture.
     let handles = row["source_handles"].clone();
     assert_eq!(handles.as_array().unwrap().len(), 4);
-    row["binding"]["object_handles"] = handles;
+    row["binding"]["objects"]["died"]["handles"] = handles;
     // CR 603.4: the condition records its match evidence on the trigger.
     row["match_condition"] = serde_json::to_value(ConditionEvidence {
         passed: true,
@@ -3241,6 +3245,7 @@ fn source_grouped_damage_shape() -> Game {
                 source: Pred::source(),
                 combat: false,
                 recipient: None,
+                permanent_recipient: None,
             }),
             by: EventGroupBy::Source,
         }),

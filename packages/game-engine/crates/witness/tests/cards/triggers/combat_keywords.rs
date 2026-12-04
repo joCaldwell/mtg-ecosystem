@@ -101,16 +101,16 @@ fn exalted_instances_each_pump_the_creature_attacking_alone() {
     assert_eq!(triggers_of(&g, cathedral), 1);
     assert_eq!(triggers_of(&g, noble), 0);
     let mut forged: serde_json::Value = strict_read(&g.snapshot().unwrap()).unwrap();
-    let binding = &mut forged["state"]["stack"][0]["kind"]["binding"];
+    let binding = &mut forged["state"]["stack"][0]["kind"]["binding"]["objects"]["attacked"];
     assert_eq!(
-        binding["object"]["object"],
+        binding["facts"]["object"],
         serde_json::to_value(bears).unwrap()
     );
     assert_eq!(
         binding
             .as_object_mut()
             .unwrap()
-            .remove("object_handles")
+            .remove("handles")
             .unwrap()
             .as_array()
             .unwrap()

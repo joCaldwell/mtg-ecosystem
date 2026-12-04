@@ -475,18 +475,8 @@ export type ControllerRole =
  * via the `definition` "EventObjectRole".
  */
 export type EventObjectRole =
-  | (
-      | "entered"
-      | "died"
-      | "dealt_damage"
-      | "damaged"
-      | "cast_spell"
-      | "attacked"
-      | "blocked"
-      | "sacrificed"
-      | "left_battlefield"
-    )
-  | "blocker"
+  | ("entered" | "died" | "dealt_damage" | "damaged" | "cast_spell" | "attacked" | "sacrificed" | "left_battlefield")
+  | "combat_counterpart"
   | "zone_change_successor";
 /**
  * The player an event reference names.

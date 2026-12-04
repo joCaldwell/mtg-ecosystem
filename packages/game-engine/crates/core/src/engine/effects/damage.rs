@@ -514,22 +514,21 @@ fn apply_effect_event(
             {
                 return Err("invalid effect creation identity".into());
             }
-            // A play permission may follow an earlier step of its own
-            // kernel instruction, and a control change may be one
-            // member of a `ForEach`; each is created from the node at
-            // the task's address.
-            let (frame, nested, member) = match (&txn.state.rules.frame, &effect.kind) {
-                (Frame::Resolve { frame }, _) => (frame, None, None),
-                (Frame::Kernel { task }, ResolvedEffectKind::PlayPermission { .. }) => {
-                    (txn.kernel_root()?, Some(txn.node_at(task)?), None)
-                }
-                (Frame::Kernel { task }, ResolvedEffectKind::Continuous { .. }) => (
+            // CR 611.2: an effect a kernel task performs is created from
+            // the node at the task's address, which its origin records;
+            // a top-level instruction's effect has the empty address.
+            let (frame, nested, member) = match &txn.state.rules.frame {
+                Frame::Resolve { frame } => (frame, None, None),
+                Frame::Kernel { task } => (
                     txn.kernel_root()?,
                     Some(txn.node_at(task)?),
                     Some(task.as_ref()),
                 ),
                 _ => return Err("effect outside resolving instruction".into()),
             };
+            if effect.origin.path != member.map_or(&[][..], |task| task.path()) {
+                return Err("unbound continuous effect".into());
+            }
             let entry = txn.entry(frame.stack_id)?;
             if entry.kind.activated() != effect.origin.activated_ability
                 || entry.source_id()? != effect.origin.source

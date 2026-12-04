@@ -210,6 +210,7 @@ const BATTLEFIELD_SUBJECTS: OperandSlot = OperandSlot {
         OperandClass::Source,
         OperandClass::Attached,
         OperandClass::Target,
+        OperandClass::EventObject,
         OperandClass::Measure,
     ],
     quantity: None,

@@ -63,12 +63,10 @@ use super::*;
 pub(super) enum Named {
     Source,
     Target(i64),
-    /// Named in the trigger condition but not its subject.
-    Event,
-    /// The trigger's subject (CR 603.2): the source or what it is attached
-    /// to (an alias, meant only when nothing else is named), or a described
-    /// object.
-    EventObject {
+    /// A printed trigger object that does not have an accounted role.
+    UnprovedTriggerObject,
+    TriggerRole {
+        role: EventObjectRole,
         alias: bool,
     },
     Selection,
@@ -131,6 +129,7 @@ pub(super) struct Anaphor<'p> {
     pub(super) one: bool,
     pub(super) cls: Option<ast::ObjectFilterCls>,
     pub(super) types: &'p [String],
+    pub(super) described: bool,
 }
 
 /// How prominent a mention is as an antecedent, most prominent first.
@@ -401,22 +400,6 @@ impl Walker<'_> {
             agreement.observe(self, anaphor, named, at, &candidate);
             push(&mut candidates, candidate);
         }
-        // "Whenever you cast a spell, ... that spell's mana value": a noun
-        // restating the described class names the event's object.
-        if anaphor.cls.is_some()
-            && anaphor.cls == self.event_class
-            && let Some(trigger) = self.trigger
-            && !self.grouped
-        {
-            let candidate = Referent {
-                named: Ok(event_object(crate::resolution::event_tag(trigger))),
-                tier: Tier::Subject,
-                at: "/trigger".into(),
-                produced_from: None,
-                near: false,
-            };
-            push(&mut candidates, candidate);
-        }
         agreement.filter(&mut candidates);
         let pick = self.salient(anaphor, candidates, &agreement)?;
         let mut entry = pick.named.map_err(no)?;
@@ -557,6 +540,18 @@ impl Walker<'_> {
 
     /// Stage 2: whether the mention agrees with the anaphor's noun.
     fn agrees(&self, anaphor: &Anaphor<'_>, named: &Named, at: &str) -> bool {
+        // A cast's bare spell filter is available to a noun restating
+        // its class. It has no standalone object pronoun in the trigger.
+        if matches!(
+            named,
+            Named::TriggerRole {
+                role: EventObjectRole::CastSpell,
+                ..
+            }
+        ) && self.paths.object(at).is_none()
+        {
+            return anaphor.cls.is_some() && anaphor.cls == self.paths.filter_class(at);
+        }
         let card = anaphor.cls == Some(ast::ObjectFilterCls::Card);
         let types = anaphor.types;
         // CR 109.2, 400.7: "that card" names a card, not a targeted
@@ -572,7 +567,7 @@ impl Walker<'_> {
             {
                 return false;
             }
-            if matches!(named, Named::EventObject { .. })
+            if matches!(named, Named::TriggerRole { .. })
                 && matches!(
                     self.trigger,
                     Some(
@@ -593,9 +588,9 @@ impl Walker<'_> {
         if anaphor.cls == Some(ast::ObjectFilterCls::Spell) {
             let stack = match named {
                 Named::Source => self.kind == "spell",
-                Named::EventObject { .. } => matches!(self.trigger, Some(ast::Trigger::Cast(_))),
+                Named::TriggerRole { role, .. } => *role == EventObjectRole::CastSpell,
                 Named::Target(slot) if self.permanent_targets.contains(slot) => false,
-                Named::Target(_) | Named::Selection | Named::Event => self
+                Named::Target(_) | Named::Selection | Named::UnprovedTriggerObject => self
                     .paths
                     .filter(&format!("{at}/filter"))
                     .and_then(|filter| filter.cls)
@@ -665,7 +660,7 @@ impl Walker<'_> {
         // CR 603.2: an object the trigger condition names besides its
         // subject ("attacks you or a planeswalker you control") is not
         // "that creature" when its description lacks the noun's types.
-        if matches!(named, Named::Event)
+        if matches!(named, Named::UnprovedTriggerObject)
             && !types.is_empty()
             && self
                 .paths
@@ -679,10 +674,7 @@ impl Walker<'_> {
         // "that <noun>" names another object, even beside a mention of the
         // source ("That creature deals damage equal to its power to this
         // creature").
-        if matches!(named, Named::Source)
-            && !anaphor.it
-            && (anaphor.cls.is_some() || !types.is_empty())
-        {
+        if matches!(named, Named::Source) && !anaphor.it && anaphor.described {
             return false;
         }
         true
@@ -812,32 +804,20 @@ impl Walker<'_> {
             Named::Selection => {
                 referent(Ok(step_result(at, StepResultRole::Selection)), Tier::Acted)
             }
-            // CR 509.1h: with a blocker as the event's object, the blocked
-            // source is the source.
-            Named::EventObject { alias: true }
-                if self.blocked_by
-                    && matches!(self.trigger, Some(ast::Trigger::BecomesBlocked(_))) =>
-            {
-                referent(Ok(source()), Tier::Fallback)
-            }
-            Named::EventObject { alias } => {
-                let role =
-                    crate::resolution::event_tag(self.trigger.ok_or_else(|| no("ref:unbound"))?);
+            Named::TriggerRole { role, alias } => {
                 let tier = if *alias {
                     Tier::Fallback
                 } else {
                     Tier::Subject
                 };
-                // CR 603.2c: "one or more" names a group, not one object.
+                // CR 603.2c: a grouped mention names multiple objects.
                 if self.grouped {
                     referent(Err("ref:unrepresented"), tier)
                 } else {
-                    referent(Ok(event_object(role)), tier)
+                    referent(Ok(event_object(*role)), tier)
                 }
             }
-            // CR 603.2: a trigger object besides its subject has no event
-            // role here yet.
-            Named::Event => referent(Err("ref:unrepresented"), Tier::Subject),
+            Named::UnprovedTriggerObject => referent(Err("ref:unrepresented"), Tier::Subject),
             Named::Source if self.permanent && self.kind != "spell" => {
                 // An earlier sentence's instruction that acts on the source
                 // makes it a pronoun's antecedent as much as the event's
@@ -1174,12 +1154,17 @@ impl Walker<'_> {
                     _ => None,
                 })
         });
+        // A player recipient cannot compete with the dying permanent in a
+        // characteristic read of that event (CR 109.1, 603.10a, 608.2h).
+        let reads_dead_object = matches!(pick.named.as_ref(), Ok(ResolvedRef::EventObject(event))
+            if crate::resolution::object_role(&event.role) == Some(EventObjectRole::Died));
         if path.contains("/amount")
             && subject != pick.named.as_ref().ok()
-            && self
-                .named
-                .iter()
-                .any(|(_, at)| step_of(at).is_some() && step_of(at) == step)
+            && self.named.iter().any(|(named, at)| {
+                !(reads_dead_object && matches!(named, Named::Player))
+                    && step_of(at).is_some()
+                    && step_of(at) == step
+            })
         {
             return Err(no("ref:ambiguous"));
         }

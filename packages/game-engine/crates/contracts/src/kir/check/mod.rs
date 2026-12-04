@@ -413,6 +413,12 @@ struct Walk<'a, 'e> {
     /// one through single-child control bodies only, and so may read its
     /// earlier steps' results (core `enclosing_seq`).
     direct_sequence_member: bool,
+    /// Whether the node being checked is inside an iteration or choice body
+    /// (`ForEach`, `Choose`, `RevealTop`), which may perform it once per
+    /// member or choice. A durable result's origin records only its node
+    /// address (`Node::performed_once_at`), so it is admitted outside such
+    /// bodies only.
+    iterated: bool,
     out: DerivedRequirements,
 }
 
@@ -496,6 +502,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             steps: Vec::new(),
             decisions: Vec::new(),
             direct_sequence_member: false,
+            iterated: false,
             step_reads: BTreeSet::new(),
             out: DerivedRequirements::default(),
         }
@@ -516,6 +523,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             steps: Vec::new(),
             decisions: Vec::new(),
             direct_sequence_member: false,
+            iterated: false,
             step_reads: BTreeSet::new(),
             out: DerivedRequirements::default(),
         }
@@ -1749,12 +1757,22 @@ impl<'a, 'e> Walk<'a, 'e> {
     }
 
     /// A child node with its own step numbering.
+    ///
+    /// Every such body is a `ForEach`, `Choose` or `RevealTop` body. One
+    /// walked as direct (`in_control` false) is the top-level
+    /// player-distributing `ForEach`, performed once across its members
+    /// (CR 608.2e), or a per-player control change whose one step core
+    /// checks member by member; any other performs its nodes per member or
+    /// choice.
     fn nested(&mut self, node: &Node, in_control: bool) -> Result<(), KirError> {
         let steps = std::mem::take(&mut self.steps);
         let decisions = std::mem::take(&mut self.decisions);
+        let iterated = self.iterated;
+        self.iterated |= in_control;
         let result = self.node(node, in_control);
         self.steps = steps;
         self.decisions = decisions;
+        self.iterated = iterated;
         result
     }
 
@@ -1765,7 +1783,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                 if !self.scan {
                     self.out.tiers = self.out.tiers.meet(self.check_verb(verb)?);
                     if in_control {
-                        Self::audit_control_verb(verb)?;
+                        Self::audit_control_verb(verb, self.iterated)?;
                     }
                     verb_capabilities(verb, &mut self.out.capabilities);
                 }
@@ -1787,15 +1805,6 @@ impl<'a, 'e> Walk<'a, 'e> {
                             }
                         ) || matches!(node, Node::IfPays { .. })
                             && node.reflexive_payment().is_some());
-                    // CR 111.1, 608.2c: a direct sequence's first member
-                    // may be its one fixed token recipe, the instruction's
-                    // durable token provenance; later members act on the
-                    // tokens it created.
-                    let own_recipe = !in_control
-                        && matches!(node.verb(), Some(Verb::CreateTokens { controller, count, .. })
-                            if self.player_group.is_some_and(|id| *controller == PlayerExpr::Is {
-                                who: Ref::BoundVar { id },
-                            }) || index == 0 && controller.is_you() && count.as_fixed().is_some());
                     // CR 608.2c, 611.2c: a direct sequence's first member
                     // may be a continuous instruction over a battlefield
                     // query; later members read the set it captured.
@@ -1850,10 +1859,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                                     ..
                                 }
                         );
-                    self.node(
-                        node,
-                        !(final_followup || own_recipe || own_effect || reads_own_effect),
-                    )?;
+                    self.node(node, !(final_followup || own_effect || reads_own_effect))?;
                     self.steps.push(StepProducer::of(node));
                     self.decisions.push(super::records_decision(node));
                     Ok(())
@@ -1869,16 +1875,6 @@ impl<'a, 'e> Walk<'a, 'e> {
                 otherwise,
             } => {
                 self.condition(condition)?;
-                // CR 111.2, 608.2c: a direct condition can guard a single
-                // fixed token recipe. Its child remains the only durable
-                // token provenance of this instruction.
-                if !in_control
-                    && otherwise.is_none()
-                    && matches!(then.verb(), Some(Verb::CreateTokens { controller, count, .. })
-                        if controller.is_you() && count.as_fixed().is_some())
-                {
-                    return self.control_body(then, false);
-                }
                 self.control_body(then, true)?;
                 if let Some(otherwise) = otherwise {
                     self.control_body(otherwise, true)?;
@@ -1914,24 +1910,6 @@ impl<'a, 'e> Walk<'a, 'e> {
                 // whether the action can be started.
                 if !self.scan && !super::optional_feasible(child) {
                     return unaudited("optional action feasibility");
-                }
-                // CR 111.2, 608.2d: a controller may create a fixed recipe.
-                // Token recovery recognizes recipes at a direct optional
-                // instruction's child address.
-                if let Node::Do(Verb::CreateTokens {
-                    controller, count, ..
-                }) = child.as_ref()
-                {
-                    if in_control
-                        || controller != chooser
-                        || !controller.is_you()
-                        || count.as_fixed().is_none()
-                    {
-                        return unaudited(
-                            "optional token creation needs a fixed controller recipe",
-                        );
-                    }
-                    return self.control_body(child, false);
                 }
                 self.control_body(child, true)
             }
@@ -2567,7 +2545,7 @@ impl<'a, 'e> Walk<'a, 'e> {
         unaudited("choice can suspend with stale candidates")
     }
 
-    fn audit_control_verb(verb: &Verb) -> Result<(), KirError> {
+    fn audit_control_verb(verb: &Verb, iterated: bool) -> Result<(), KirError> {
         match verb {
             Verb::Move {
                 to: Destination::OwnerLibraryShuffled,
@@ -2596,14 +2574,30 @@ impl<'a, 'e> Walk<'a, 'e> {
                 what: Ref::Source,
                 to: Ref::BoundVar { .. },
             } => Ok(()),
-            // This work needs a checked top-level owner for its durable result.
+            // CR 111.1, 611.2: a durable result records the node address
+            // that performed it (core `TokenOrigin`, `EffectOrigin`). That
+            // names one performance only outside iteration and choice bodies
+            // (`Node::performed_once_at`); inside one, its member or choice
+            // would be part of the provenance.
             Verb::CreateTokens { .. }
             | Verb::Continuous { .. }
             | Verb::RestrictCombat { .. }
             | Verb::InstallReplacement { .. }
-            | Verb::AdditionalLandPlays { .. } => {
-                unaudited("nested leaf needs persistent provenance")
+            | Verb::AdditionalLandPlays { .. }
+                if iterated =>
+            {
+                unaudited("durable result inside an iteration or choice body")
             }
+            // CR 608.2h: core's nested executor reads fixed amounts only
+            // (`nested_continuous_kind`); a count or X is read at top level.
+            Verb::Continuous { changes, .. } if !changes.iter().all(Change::fixed_amounts) => {
+                unaudited("nested continuous effect needs fixed amounts")
+            }
+            Verb::CreateTokens { .. }
+            | Verb::Continuous { .. }
+            | Verb::RestrictCombat { .. }
+            | Verb::InstallReplacement { .. }
+            | Verb::AdditionalLandPlays { .. } => Ok(()),
             Verb::Fight { .. } | Verb::GiveCounters { .. } => {
                 unaudited("keyword action needs a top-level instruction")
             }

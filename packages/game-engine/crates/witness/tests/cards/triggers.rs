@@ -31,6 +31,7 @@ mod intervening_history;
 mod intervening_reads;
 mod keyword_triggers;
 mod object_events;
+mod object_roles;
 mod observed_events;
 mod pending_step_watches;
 mod resolution_triggers;
@@ -609,6 +610,7 @@ fn enchantment_damage_observer(base: &Definition) -> Definition {
             kind: CardKind::Enchantment,
         }]),
         combat: false,
+        permanent_recipient: None,
         recipient: Some(PlayerExpr::opponents(
             mtg_contracts::kir::Context::Triggered,
         )),
@@ -678,6 +680,7 @@ fn other_source_damage_observer(base: &Definition) -> Definition {
             object: kir::Ref::Source,
         }]),
         combat: false,
+        permanent_recipient: None,
         recipient: Some(PlayerExpr::opponents(
             mtg_contracts::kir::Context::Triggered,
         )),
@@ -941,7 +944,7 @@ fn lane_d_wellspring_uses_one_ability_for_entry_and_death() {
         object: source,
         controller: PlayerId(0),
     };
-    assert_forgery_rejected(&g, forged, "snapshot trigger event witness invariant");
+    assert_forgery_rejected(&g, forged, "invalid triggered event binding");
 
     let mut forged: Snapshot = strict_read(&g.snapshot().unwrap()).unwrap();
     let StackKind::Triggered {

@@ -99,6 +99,28 @@ pub(super) fn accounted(
     Ok((resolution, typed.swap_remove(0).swap_remove(index)))
 }
 
+#[test]
+fn a_compound_stack_object_description_cannot_name_the_permanent_source() {
+    let fixture =
+        include_str!("../../../../tests/fixtures/cards/05a7ca83-e820-433f-b9e9-151e817d3708.json");
+    let effect = json!({"steps": [{
+        "effect": "damage", "source": {"ref": "this", "noun": "creature"},
+        "amount": {"amount": "fixed", "value": 3},
+        "to": {"to": "player", "ref": {"player": "controller", "of": {
+            "ref": "that", "filter": {"allOf": [{"anyOf": [
+                {"cls": "spell"}, {"cls": "ability"}
+            ]}]}
+        }}}
+    }]});
+    let Err(error) = accounted(fixture, 0, Some(vec![effect])) else {
+        panic!("the targeting spell or ability needs its own antecedent");
+    };
+    assert_eq!(
+        crate::coverage::reason_code(&error.path, &error.reason, None),
+        "account:account_ref_unbound"
+    );
+}
+
 fn lower<'a>(
     archive: &AcceptedArchive,
     fixture: impl Into<Fixture<'a>>,
@@ -3458,7 +3480,7 @@ fn delayed_move_of_a_created_token_captures_its_creation() {
         else {
             panic!("expected creation then capture: {program:?}");
         };
-        assert!(create.token_recipe().is_some());
+        assert!(create.token_recipe_at(&[]).is_some());
         assert_eq!(
             *event,
             kir::DelayedEvent::step(
@@ -3840,8 +3862,8 @@ fn a_step_watch_cannot_read_an_unbound_enclosing_event_object() {
         face["lines"][1]["ability"] = face["abilities"][1].clone();
     });
     let failure = lower_current(&edited).unwrap_err();
-    assert_eq!(failure.path, "operand");
-    assert_eq!(failure.reason, "operand:object:event_object:unbound");
+    assert_eq!(failure.path, "account");
+    assert_eq!(failure.reason, "account:ref:unrepresented");
 }
 
 #[test]
@@ -3995,6 +4017,7 @@ fn trigger_dispatch_pins_subjects_precedence_intervening_and_rejections() {
                 source: kir::Pred::source(),
                 combat: false,
                 recipient: None,
+                permanent_recipient: None,
             }),
             by: kir::EventGroupBy::Source,
         }
