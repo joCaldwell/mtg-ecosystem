@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { PlaytestAction, PlaytestView } from "../../api/client.ts";
 import { Button, Dot, Icon, IconButton, Menu, Popover, Segmented } from "../../ui/index.ts";
+import { ownedIds } from "./playModel.ts";
 import styles from "./SessionControls.module.css";
 
 const SEAT_COUNTS = ["0", "1", "2", "3", "4", "5"] as const;
@@ -12,9 +13,13 @@ export interface TableSettings {
 
 export function SessionControls({
   view, busy, status, settings, drawer, onAction, onSettings, onDrawSeveral, onCreateToken, onProliferate, onRandomNumber,
-  onRestart, onNotes, onLog, onHotkeys, onOpponents,
+  onRestart, onNotes, onLog, onHotkeys, onOpponents, seat = 0, playing,
 }: {
   view: PlaytestView;
+  /** The seat whose side the table shows: draws, untaps and shuffles are its. */
+  seat?: number;
+  /** Every deck has kept its opening hand. */
+  playing: boolean;
   busy: boolean;
   status: "saved" | "saving" | "failed";
   settings: TableSettings;
@@ -36,7 +41,8 @@ export function SessionControls({
   const [more, setMore] = useState<HTMLButtonElement | null>(null);
   const [seating, setSeating] = useState(false);
   const count = String(view.session.frame.opponents?.length ?? 0) as (typeof SEAT_COUNTS)[number];
-  const f = view.session.frame, playing = f.opening.stage === "playing";
+  const f = view.session.frame, mine = seat ? { seat } : {};
+  const library = ownedIds(view, "library", seat).length;
   const attacking = f.zones.battlefield.some((id) => f.objects[id]?.attacking != null);
   const seated = (f.opponents?.length ?? 0) > 0;
   const saving = busy || status === "saving";
@@ -44,12 +50,12 @@ export function SessionControls({
     <section className={styles.controls} aria-label="Session controls">
       {playing && (
         <div className={styles.group} role="group" aria-label="Turn">
-          <Button variant="primary" kbd="D" disabled={busy || !view.computed.counts.library}
-            onClick={() => onAction({ type: "draw", count: 1 })}>Draw</Button>
+          <Button variant="primary" kbd="D" disabled={busy || !library}
+            onClick={() => onAction({ type: "draw", count: 1, ...mine })}>Draw</Button>
           <Button kbd="N" disabled={busy} title="Untap and advance the turn; draw separately"
             onClick={() => onAction({ type: "next-turn" })}>Next turn</Button>
           <Button kbd="U" disabled={busy}
-            onClick={() => onAction({ type: "untap-all" })}>Untap all</Button>
+            onClick={() => onAction({ type: "untap-all", ...mine })}>Untap all</Button>
           {/* With opponents at the table, Combat damage keeps its place at
               the end of the group, so nothing moves when attackers appear. */}
           {seated && <span className={styles.combat} data-idle={!attacking || undefined} inert={!attacking}>
@@ -71,8 +77,8 @@ export function SessionControls({
         </Button>
         <Menu label="More" variant="ghost" align="end" triggerRef={setMore} items={[
           { id: "opponents", label: "Opponents…", disabled: busy, onSelect: () => setSeating(true) },
-          { id: "draw", separated: true, label: "Draw several…", disabled: !playing || busy || !view.computed.counts.library, onSelect: onDrawSeveral },
-          { id: "shuffle", label: "Shuffle library", disabled: !playing || busy, onSelect: () => onAction({ type: "shuffle" }) },
+          { id: "draw", separated: true, label: "Draw several…", disabled: !playing || busy || !library, onSelect: onDrawSeveral },
+          { id: "shuffle", label: "Shuffle library", disabled: !playing || busy, onSelect: () => onAction({ type: "shuffle", ...mine }) },
           { id: "token", label: "Create token…", disabled: !playing || busy, onSelect: onCreateToken },
           { id: "proliferate", label: "Proliferate…", disabled: !playing || busy, onSelect: onProliferate },
           { id: "random", label: "Random number…", onSelect: onRandomNumber },

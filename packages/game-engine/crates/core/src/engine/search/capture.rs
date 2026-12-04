@@ -197,6 +197,7 @@ fn capture_unit(
                     own_knowledge: vec![],
                     known_bottom: vec![],
                     known_hands: vec![],
+                    known_library_tops: vec![],
                 }));
             }
             _ => return Err(invariant("capture observation query failed")),
@@ -270,6 +271,42 @@ fn capture_unit(
             });
         }
     }
+    // CR 701.20e: what this seat alone looked at in other players' hidden
+    // zones. Only the capturing seat's own Knowledge is read.
+    let mut copies = BTreeMap::<(PlayerId, String), u32>::new();
+    for known in &data.known_hands {
+        *copies
+            .entry((known.player, known.oracle_id.clone()))
+            .or_default() += 1;
+    }
+    let seat = &txn.state.knowledge.visibility[w.viewer.0 as usize];
+    for (owner, rows) in &seat.looked_hand {
+        for (oracle_id, looked) in rows {
+            let held = copies.entry((*owner, oracle_id.clone())).or_default();
+            for _ in *held..*looked {
+                data.known_hands.push(KnownHandMemory {
+                    player: *owner,
+                    oracle_id: oracle_id.clone(),
+                });
+            }
+            *held = (*held).max(*looked);
+        }
+    }
+    let looked: BTreeSet<_> = seat.looked_library.iter().map(|id| id.card).collect();
+    data.known_library_tops = txn
+        .known_library_positions(w.viewer)
+        .map_err(invariant)?
+        .into_iter()
+        .filter(|row| row.library_owner != w.viewer)
+        .filter(|row| {
+            txn.state
+                .rules
+                .libraries
+                .get(&row.library_owner)
+                .and_then(|cards| cards.get(row.position as usize - 1))
+                .is_some_and(|card| looked.contains(card))
+        })
+        .collect();
     // Sealed actual origin proves the history was reachable. This finite
     // constraint projection preserves its future-relevant identities and
     // positions; it does not claim a proposed root has a ChaCha setup seed.

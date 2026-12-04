@@ -74,13 +74,14 @@ function subject(session: Session, entry: LogEntry, bare = false): { inline: Log
   const labels = entry.labels?.length ? ` (${entry.labels.join(", ")})` : "";
   return { inline: [n === 1 ? "a card" : `${n} cards`], list: labels ? [labels] : [], listed: false };
 }
-const the = (z: Zone) => (z === "hand" ? "your hand" : z === "command" ? "the command zone" : z === "companion" ? "the companion zone" : `the ${ZONE_LABELS[z].toLowerCase()}`);
+/** A zone in a sentence; `their` for another player's hand. */
+const the = (z: Zone, their = false) => (z === "hand" ? (their ? "their hand" : "your hand") : z === "command" ? "the command zone" : z === "companion" ? "the companion zone" : `the ${ZONE_LABELS[z].toLowerCase()}`);
 const ordinal = (n: number) => {
   const tens = n % 100, ones = n % 10;
   return `${n}${tens >= 11 && tens <= 13 ? "th" : ones === 1 ? "st" : ones === 2 ? "nd" : ones === 3 ? "rd" : "th"}`;
 };
 /** Where a move put its cards, from the position the server recorded. */
-function into(entry: LogEntry): string {
+function into(entry: LogEntry, their: boolean): string {
   const to = entry.to;
   if (!to) return "";
   if (to === "library") {
@@ -88,7 +89,7 @@ function into(entry: LogEntry): string {
     if (entry.position === undefined || entry.position === 1) return "on top of the library";
     return `${ordinal(entry.position)} from the top of the library`;
   }
-  return `${to === "battlefield" || to === "stack" ? "onto" : "into"} ${the(to)}`;
+  return `${to === "battlefield" || to === "stack" ? "onto" : "into"} ${the(to, their)}`;
 }
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
@@ -96,9 +97,20 @@ const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? o
 const seatName = (session: Session, seat: number) => session.frame.opponents?.[seat - 1]?.name ?? `Opponent ${seat}`;
 const LOSSES: Record<string, string> = { life: "at 0 life or less", poison: "to 10 poison counters", commander: "to 21 commander damage" };
 
+/** Entries that name their player themselves, or belong to the table. */
+const NAMED = new Set<LogEntry["kind"]>(["attack", "combat-damage", "player-counter", "life", "designation", "defeat", "opponents", "deck", "day-night"]);
+
 /** One entry as a sentence that leads with a verb (or, for another player,
  * with their name), from its public view. */
 export function describe(session: Session, raw: LogEntry): LogPart[] {
+  const parts = sentence(session, raw);
+  const by = raw.seat ? seatName(session, raw.seat) : null;
+  const [first, ...rest] = parts;
+  // Another player's own act leads with their name: "Opponent 1 drew 2".
+  return by && !NAMED.has(raw.kind) && typeof first === "string" ? [`${by} ${first[0]!.toLowerCase()}${first.slice(1)}`, ...rest] : parts;
+}
+
+function sentence(session: Session, raw: LogEntry): LogPart[] {
   const entry = publicEntry(raw);
   const who = entry.target ? seatName(session, entry.target) : null;
   // The player who acted, when it is not you.
@@ -109,7 +121,8 @@ export function describe(session: Session, raw: LogEntry): LogPart[] {
     return listed ? list : [...inline, ...list];
   };
   const n = entry.count ?? entry.cards?.length ?? 0;
-  const from = entry.from && entry.from !== entry.to ? ` from ${the(entry.from)}` : "";
+  const their = !!by;
+  const from = entry.from && entry.from !== entry.to ? ` from ${the(entry.from, their)}` : "";
   const line = (before: string, after = "", bare = false): LogPart[] => {
     const { inline, list, listed } = subject(session, entry, bare);
     return [before, ...inline, after, ...(listed ? [": "] : []), ...list].filter((part) => part !== "");
@@ -124,10 +137,10 @@ export function describe(session: Session, raw: LogEntry): LogPart[] {
     case "cast": return line("Cast ", entry.from && entry.from !== "hand" ? from : "");
     case "resolve": return line("Resolved ", entry.to === "graveyard" ? " into the graveyard" : "");
     case "move":
-      if (entry.from === "library" && entry.to === "library") return line("Put ", ` ${into(entry)}`);
+      if (entry.from === "library" && entry.to === "library") return line("Put ", ` ${into(entry, their)}`);
       if (entry.to === "exile") return line("Exiled ", from);
-      if (entry.to === "hand" && entry.from && entry.from !== "library") return line("Returned ", ` to your hand${from}`);
-      return line("Put ", ` ${into(entry)}${from}`);
+      if (entry.to === "hand" && entry.from && entry.from !== "library") return line("Returned ", ` to ${the("hand", their)}${from}`);
+      return line("Put ", ` ${into(entry, their)}${from}`);
     case "token": return line("Created ", who ? ` for ${who}` : "");
     case "shuffle": return ["Shuffled the library"];
     case "face-down": return line("Turned ", " face down");
@@ -186,5 +199,6 @@ export function describe(session: Session, raw: LogEntry): LogPart[] {
     // Older sessions logged only the mulligan number.
     case "mulligan": return [entry.count ? `Mulliganed to ${entry.count}` : "Mulliganed"];
     case "keep": return entry.count ? line(`Kept ${entry.value}, bottomed `) : [`Kept ${entry.value}`];
+    case "deck": return [entry.on ? `Dealt ${entry.name ?? "a deck"} to ${who}` : `Put ${who} back to board only`];
   }
 }

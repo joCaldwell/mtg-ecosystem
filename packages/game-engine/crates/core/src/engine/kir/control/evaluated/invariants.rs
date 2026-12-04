@@ -299,7 +299,7 @@ fn validate_step_address(txn: &RulesTxn, task: &Task) -> Result<(), String> {
                 ..
             } => {
                 let kind = if matches!(from, SetExpr::Revealed { .. }) {
-                    kir::RefKind::RevealedLibrary
+                    kir::RefKind::Inspected
                 } else {
                     kir::RefKind::Pool
                 };
@@ -312,10 +312,13 @@ fn validate_step_address(txn: &RulesTxn, task: &Task) -> Result<(), String> {
             } => {
                 scope.insert(*var, kir::RefKind::Players);
             }
-            Node::RevealTop { var, until, .. } => {
-                scope.insert(*var, kir::RefKind::RevealedLibrary);
-                if let Some(until) = until {
-                    scope.insert(until.found, kir::RefKind::RevealedLibrary);
+            Node::Inspect { var, source, .. } => {
+                scope.insert(*var, kir::RefKind::Inspected);
+                if let kir::InspectSource::LibraryTop {
+                    until: Some(until), ..
+                } = source
+                {
+                    scope.insert(until.found, kir::RefKind::Inspected);
                 }
             }
             _ => {}
@@ -339,8 +342,8 @@ fn validate_step_address(txn: &RulesTxn, task: &Task) -> Result<(), String> {
                 (kind == kir::RefKind::Pool || kind == kir::RefKind::Object && objects.len() == 1)
                     && objects.iter().collect::<BTreeSet<_>>().len() == objects.len()
             }
-            Some(Binding::Revealed(objects)) => {
-                kind == kir::RefKind::RevealedLibrary
+            Some(Binding::Inspected { cards: objects, .. }) => {
+                kind == kir::RefKind::Inspected
                     && objects.iter().collect::<BTreeSet<_>>().len() == objects.len()
             }
             Some(Binding::Value(_)) => kind == kir::RefKind::ChosenValue,

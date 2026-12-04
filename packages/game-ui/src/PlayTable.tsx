@@ -463,14 +463,15 @@ function playerSeat(player: PlayPlayer): PlaySeat {
   return {
     id: player.id ?? 'player', name: player.name, life: player.life, counters: player.counters, damage: player.damage ?? [],
     designations: player.designations, cards: [], attackers: player.attackers ?? 0, incoming: player.incoming ?? null,
-    ...(player.hint ? { hint: player.hint } : {}),
+    ...(player.hint ? { hint: player.hint } : {}), ...(player.tone !== undefined ? { tone: player.tone } : {}),
+    ...(player.active ? { active: true } : {}),
   };
 }
 /** A shown seat's totals in the player panel: no zones of its own. */
 function seatPlayer(seat: PlaySeat): PlayPlayer {
   return {
     name: seat.name, life: seat.life, counters: [...seat.counters, ...seat.damage], designations: seat.designations, zones: [],
-    attackers: seat.attackers ?? 0, incoming: seat.incoming ?? null,
+    attackers: seat.attackers ?? 0, incoming: seat.incoming ?? null, ...(seat.active ? { active: true } : {}),
   };
 }
 
