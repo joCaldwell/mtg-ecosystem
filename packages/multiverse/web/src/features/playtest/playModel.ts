@@ -255,10 +255,14 @@ export function buildModel(view: PlaytestView, options: ModelOptions): PlayTable
   const roots = f.zones.battlefield.filter((id) => !attachedOnField(id));
   const fieldIds = roots.filter((id) => f.objects[id].controller === 0);
   const commanders = commandersOf(view);
+  // A face-down commander is still that commander for its damage tally, but
+  // other players see only its public label until it turns face up (CR 708.5).
+  const shown = publicNames(view);
+  const commanderName = (id: string) => f.objects[id].face_down && f.zones.battlefield.includes(id)
+    ? shown(id) : faceOf(view.session.cards[f.objects[id].oracle_id], 0).name;
   const opponents: PlaySeat[] = opponentsOf(view).map((o, i) => {
     const seat = i + 1, live = options.playing && o.defeated_turn === null;
     const preview = options.playing ? combatPreview(view, seat) : null;
-    const commanderName = (id: string) => faceOf(view.session.cards[f.objects[id].oracle_id], 0).name;
     return {
       id: seatId(seat),
       name: o.name,

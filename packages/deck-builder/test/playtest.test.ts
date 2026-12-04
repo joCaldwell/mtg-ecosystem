@@ -954,6 +954,17 @@ test("a step or version at the largest safe integer refuses the next edit; the s
   assert.equal(reload(t).version, Number.MAX_SAFE_INTEGER);
 });
 
+test("at the largest safe version the combat preview shows the same refusal as combat damage", () => {
+  const t = table(["id-ball"], 1);
+  const [ball] = field(t, "id-ball");
+  t.act({ type: "attack", ids: [ball], defender: 1 });
+  store(t, (stored) => { stored.version = Number.MAX_SAFE_INTEGER; });
+  const preview = getPlaytest(t.db, OWNER, t.deck)!.computed.combat;
+  const s = { session_id: t.view.session.id, expected_version: Number.MAX_SAFE_INTEGER };
+  assert.throws(() => changePlaytest(t.db, OWNER, t.deck, { ...s, action: { type: "combat-damage" } }),
+    (e: Error) => !!preview && "refused" in preview && e.message === preview.refused);
+});
+
 test("a session saved before control history keeps who controls each permanent, in every frame", () => {
   const t = table(["id-squadron-hawk"], 3);
   const [hawk] = field(t, "id-squadron-hawk");
@@ -998,6 +1009,16 @@ test("the opponent count a new game seats is the one last chosen, whichever sess
   // Choosing none is remembered too.
   const none = changePlaytest(t.db, OWNER, t.deck, { session_id: again.session.id, expected_version: again.session.version, action: { type: "opponents", count: 0 } });
   assert.equal(startPlaytest(t.db, OWNER, t.deck, { mode: "practice", replace: true, session_id: none.session.id, expected_version: none.session.version }).session.frame.opponents.length, 0);
+  // Choosing the count a table already has is still the choice for the next game.
+  const seated = getPlaytest(t.db, OWNER, t.deck)!;
+  const two = changePlaytest(t.db, OWNER, t.deck, { session_id: seated.session.id, expected_version: seated.session.version, action: { type: "opponents", count: 2 } });
+  const b2 = getPlaytest(t.db, OWNER, other)!;
+  changePlaytest(t.db, OWNER, other, { session_id: b2.session.id, expected_version: b2.session.version, action: { type: "opponents", count: 1 } });
+  const a = getPlaytest(t.db, OWNER, t.deck)!;
+  const same = changePlaytest(t.db, OWNER, t.deck, { session_id: a.session.id, expected_version: a.session.version, action: { type: "opponents", count: 2 } });
+  assert.equal(same.session.version, a.session.version);
+  assert.equal(two.session.frame.opponents.length, 2);
+  assert.equal(startPlaytest(t.db, OWNER, t.deck, { mode: "practice", replace: true, session_id: same.session.id, expected_version: same.session.version }).session.frame.opponents.length, 2);
 });
 
 test("the combat preview is combat damage dealt to a copy: the same totals, or the same refusal", () => {

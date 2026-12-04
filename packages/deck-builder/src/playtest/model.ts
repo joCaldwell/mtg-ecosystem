@@ -501,13 +501,20 @@ export function view(session: PlaytestSession): PlaytestView {
     },
   };
 }
-/** Deals combat damage to a copy, so the preview shares its validation and
- * arithmetic, and so can never disagree with the result. */
+/** Refuses a save that would take the session's version past what a stored
+ * session reads back (a safe integer). */
+export function checkSaveRoom(session: PlaytestSession): void {
+  if (session.version >= Number.MAX_SAFE_INTEGER)
+    throw new ServiceError("This session has been saved too many times; start a new one");
+}
+/** Deals combat damage to a copy, so the preview shares its validation,
+ * arithmetic and save guard, and so can never disagree with the result. */
 function combatOutcome(session: PlaytestSession): CombatOutcome | null {
   const f = session.frame;
   if (f.opening.stage !== "playing" || !f.zones.battlefield.some((id) => f.objects[id]!.attacking !== null)) return null;
   const trial: PlaytestSession = { ...session, frame: structuredClone(f), past: [], future: [], log: [] };
   try {
+    checkSaveRoom(session);
     applyAction(trial, { type: "combat-damage" });
   } catch (error) {
     if (error instanceof ServiceError) return { refused: error.message };

@@ -84,6 +84,8 @@ export const FIT = {
   seatHead: 272, // the narrowest live seat that shows its strip whole
   seatPill: 168, // a seat that left the game
   seatPillHeight: 28,
+  seatPillDrop: 14, // a pill beside live seats sits level with their header rows
+  seatFloor: 152, // a live seat's narrowest: its life controls and menu
   seatShort: 860, // at this table height (900px of screen) or less, seat cards are a step smaller
   seatStep: .8,
   seatCaption: 16, // the name line under each seat card
@@ -198,40 +200,55 @@ interface SeatLayout { cards: number[]; widths: number[]; gaps: number[]; band: 
 /** Seats fill the band: each takes the width its content needs and an
  * equal share of what is left over, so extra width shows more cards in a
  * row rather than larger ones. When the band overflows, the narrow seats
- * keep their need and the rest share what is left. A seat's cards shrink
- * from `target` only when its lane overflows its width, and overlap below
- * FIT.seatMin. */
+ * keep their need and the rest share what is left, never below
+ * FIT.seatFloor; seats that cannot all keep it wrap onto another row. A
+ * seat's cards shrink from `target` only when its lane overflows its width,
+ * and overlap below FIT.seatMin. */
 function seatLayout(seats: readonly FitSeat[], width: number, target: number): SeatLayout {
-  const live = seats.flatMap((seat, i) => seat.out ? [] : [i]);
-  const pills = seats.length - live.length;
-  let room = width - FIT.seatGap * Math.max(0, seats.length - 1) - pills * FIT.seatPill;
+  const least = (seat: FitSeat) => seat.out ? FIT.seatPill : FIT.seatFloor;
+  // Rows in seat order, as the band's flex wrap breaks them.
+  const rows: number[][] = [];
+  let used = 0;
+  seats.forEach((seat, i) => {
+    const row = rows.at(-1);
+    if (row && used + FIT.seatGap + least(seat) <= width) { row.push(i); used += FIT.seatGap + least(seat); }
+    else { rows.push([i]); used = least(seat); }
+  });
   const widths = seats.map((seat) => seat.out ? FIT.seatPill : seatNeed(seat, target));
-  const total = live.reduce((sum, i) => sum + widths[i]!, 0);
-  if (total > room) {
-    // Water-fill: the narrowest seats keep their need; the rest share equally.
-    const order = [...live].sort((a, b) => widths[a]! - widths[b]!);
-    order.forEach((i, n) => {
-      const share = room / (order.length - n);
-      widths[i] = Math.min(widths[i]!, share);
-      room -= widths[i]!;
-    });
-  } else if (live.length) {
-    const spare = (room - total) / live.length;
-    for (const i of live) widths[i]! += spare;
+  for (const row of rows) {
+    const live = row.filter((i) => !seats[i]!.out);
+    let room = width - FIT.seatGap * (row.length - 1) - (row.length - live.length) * FIT.seatPill;
+    const total = live.reduce((sum, i) => sum + widths[i]!, 0);
+    if (total > room) {
+      // Water-fill: the narrowest seats keep their need; the rest share
+      // equally. The rows hold every seat's floor, so no share falls below it.
+      const order = [...live].sort((a, b) => widths[a]! - widths[b]!);
+      order.forEach((i, n) => {
+        const share = room / (order.length - n);
+        widths[i] = Math.min(widths[i]!, share);
+        room -= widths[i]!;
+      });
+    } else if (live.length) {
+      const spare = (room - total) / live.length;
+      for (const i of live) widths[i]! += spare;
+    }
   }
   const cards: number[] = [], gaps: number[] = [];
-  let band = 0;
-  seats.forEach((seat, i) => {
+  // A defeated pill drops level with the live seats' header rows.
+  const pill = FIT.seatPillHeight + (seats.some((seat) => !seat.out) ? FIT.seatPillDrop : 0);
+  const heights = seats.map((seat, i) => {
     let card = target;
     while (card > FIT.seatMin && seatNeed(seat, card) > widths[i]!) card--;
     cards.push(card);
     const across = widths[i]! - FIT.seatInline - FIT.slotGap;
     gaps.push(seat.open && !seat.out ? laneGaps([[seat.lane]], across, card)[0]![0]! : FIT.slotGap);
-    band = Math.max(band, seat.open && !seat.out
+    return seat.open && !seat.out
       ? FIT.seatStrip + FIT.laneBlock + slotHeight(seat.lane, card) + FIT.seatCaption + FIT.seatFoot
-      : seat.out ? FIT.seatPillHeight : FIT.seatStrip);
+      : seat.out ? pill : FIT.seatStrip;
   });
-  return { cards, widths: widths.map((w) => Math.floor(w)), gaps, band: seats.length ? band + FIT.rowGap : 0 };
+  const band = rows.reduce((sum, row) => sum + Math.max(...row.map((i) => heights[i]!)) + FIT.seatGap, 0);
+  // Never a zero or negative width, even on a band narrower than one floor.
+  return { cards, widths: widths.map((w) => Math.max(1, Math.floor(w))), gaps, band: seats.length ? band - FIT.seatGap + FIT.rowGap : 0 };
 }
 
 export function fitCards(input: FitInput): FitResult {

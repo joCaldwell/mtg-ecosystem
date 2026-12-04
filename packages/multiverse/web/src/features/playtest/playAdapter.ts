@@ -96,8 +96,10 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
     const field = inTableOrder(ids).filter((id) => onBattlefield(id) && f.objects[id].controller !== seat);
     if (field.length) act({ type: "control", ids: field, seat });
   }
+  /** Always sent: the same count seats no one but is still the choice the
+   * next game starts with. */
   function setOpponents(count: number) {
-    later((lf) => (lf.opponents ?? []).length === count ? null : { type: "opponents", count });
+    later(() => ({ type: "opponents", count }));
   }
   /** The seat a panel acts on: you, or an opponent's handle. */
   const seatNumber = (handle?: string) => handle === undefined ? 0 : seatOf(handle);

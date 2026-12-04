@@ -408,6 +408,13 @@ test("attackers show their defender, seats count them, and combat damage reads i
   const incoming = two.incoming as unknown as { life: number; damage: number; commander: { short: string; value?: number }[] };
   assert.deepEqual([incoming.life, incoming.damage], [25, 8]);
   assert.deepEqual(incoming.commander.map((b) => [b.short, b.value]), [["Test Creature", 5]]);
+  // A face-down commander keeps its tally but shows only its public label.
+  view.session.frame.objects.cmdr.face_down = true;
+  const hidden = buildModel(view, options).opponents![1]!;
+  const named = JSON.stringify([hidden.incoming, hidden.damage]);
+  assert.ok(named.includes("Face-down 1") && !named.includes("Test Creature"), named);
+  assert.deepEqual(hidden.damage.map((b) => [b.key, b.value]), [["damage:cmdr", 16]]);
+  view.session.frame.objects.cmdr.face_down = false;
   // A refusal shows as the server words it, on every attacked seat.
   view.computed.combat = { refused: "Set Test Creature's power before combat damage" };
   assert.deepEqual(buildModel(view, options).opponents!.map((seat) => seat.incoming),
@@ -415,6 +422,9 @@ test("attackers show their defender, seats count them, and combat damage reads i
   const { play, sent } = recorder(view);
   play.combatDamage();
   assert.deepEqual(sent, [{ type: "combat-damage" }]);
+  // Choosing the count already seated is still sent: it is the next game's count.
+  play.setOpponents(2);
+  assert.deepEqual(sent.splice(1), [{ type: "opponents", count: 2 }]);
   // Commander damage on a seat is its own tally.
   play.adapter.adjustPlayer!("damage:cmdr", 1, "opponent:2");
   play.adapter.adjustPlayer!("poison", 1, "opponent:2");

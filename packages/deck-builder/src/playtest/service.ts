@@ -12,6 +12,7 @@ import { ServiceError } from "../errors.ts";
 import { getMemory, remember } from "../memory.ts";
 import {
   applyAction,
+  checkSaveRoom,
   actionSchema,
   makeObject,
   makeOpponent,
@@ -301,8 +302,7 @@ export function startPlaytest(
 /** Counts a save, refused before the version would pass what a stored
  * session reads back (a safe integer). */
 function bump(s: PlaytestSession): void {
-  if (s.version >= Number.MAX_SAFE_INTEGER)
-    throw new ServiceError("This session has been saved too many times; start a new one");
+  checkSaveRoom(s);
   s.version++;
 }
 function checkVersion(
@@ -334,6 +334,12 @@ export function changePlaytest(
     if (!s) throw new ServiceError("Start a session first", 404);
     checkVersion(s, input.session_id, input.expected_version);
     const action = parsed.data;
+    // The same count seats no one, but it is still the player's choice for
+    // the next game.
+    if (action.type === "opponents" && action.count === s.frame.opponents.length) {
+      setSetting(db, actor, OPPONENTS_SETTING, String(action.count));
+      return view(s);
+    }
     applyAction(
       s,
       action,

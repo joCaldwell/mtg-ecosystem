@@ -112,3 +112,25 @@ test("a board that overflows at the smallest cards takes the seats down to their
   assert.equal(packed.card, FIT.min);
   assert.ok(packed.seatCards.every((card) => card === FIT.seatMin), `${packed.seatCards}`);
 });
+
+test("a seat never narrows past its life controls and menu; seats that cannot all keep that wrap", () => {
+  const open = (slots) => ({ lane: lane(slots), open: true });
+  const out = { lane: lane(0), open: false, out: true };
+  // Four defeated pills and one live seat on narrowing bands (a drawer open at 1280).
+  for (const width of [1280, 1040, 890, 800]) {
+    const fit = fitCards({ ...at1280, width, rows: small, seats: [out, out, out, out, open(6)] });
+    const band = width - FIT.pad * 3 - FIT.rail;
+    assert.ok(fit.seatWidths.every((w) => w > 0), `${width}: ${fit.seatWidths}`);
+    assert.ok(fit.seatWidths[4] >= FIT.seatFloor, `${width}: ${fit.seatWidths}`);
+    // Broken into rows as the band's flex wrap breaks them, each row fits, so
+    // the page never scrolls sideways.
+    const rows = [];
+    for (const w of fit.seatWidths) {
+      const last = rows.at(-1);
+      if (last !== undefined && last + FIT.seatGap + w <= band + .5) rows[rows.length - 1] = last + FIT.seatGap + w;
+      else rows.push(w);
+    }
+    assert.ok(rows.every((row) => row <= band + .5), `${width}: ${fit.seatWidths} ${rows}`);
+    if (width <= 890) assert.ok(rows.length > 1, `${width}: ${rows}`);
+  }
+});
