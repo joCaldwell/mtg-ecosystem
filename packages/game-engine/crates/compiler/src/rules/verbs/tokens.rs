@@ -23,11 +23,8 @@ pub(super) fn lower(
     let count = amount(cx, count, for_each)?;
     let controller = match who {
         None | Some(ast::PlayerRef::You(_)) => PlayerExpr::you(cx.context),
-        Some(who)
-            if cx.event.player == Some(kir::EventPlayerRole::AttackingOpponent)
-                && crate::compose::attached_player::attacking_opponent(who) =>
-        {
-            PlayerExpr::event(kir::EventPlayerRole::AttackingOpponent)
+        Some(who) if crate::compose::attached_player::attacking_opponent(who) => {
+            super::referent::player(cx, who)?.ok_or_else(|| operand("player", "unresolved"))?
         }
         Some(who) => pilot_player(cx, who)?,
     };

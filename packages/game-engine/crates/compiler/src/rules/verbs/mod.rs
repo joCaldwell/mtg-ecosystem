@@ -165,11 +165,9 @@ fn pilot_player(cx: &mut StepCx<'_>, who: &ast::PlayerRef) -> Result<PlayerExpr,
         // block account resolved it to.
         ast::PlayerRef::ThatPlayer(_)
         | ast::PlayerRef::They(_)
-        | ast::PlayerRef::AttackingPlayer(_) => {
+        | ast::PlayerRef::AttackingPlayer(_)
+        | ast::PlayerRef::DefendingPlayer(_) => {
             referent::player(cx, who)?.ok_or_else(|| operand("player", "unresolved"))
-        }
-        ast::PlayerRef::DefendingPlayer(_) if referent::defending_player(cx.event) => {
-            Ok(PlayerExpr::event(kir::EventPlayerRole::DefendingPlayer))
         }
         ast::PlayerRef::Controller(relation) => Ok(PlayerExpr::ControllerOf {
             object: pilot_object(cx, &relation.of)?,
