@@ -365,7 +365,9 @@ pub(crate) fn lower(site: &Site<'_>, path: &str, clause: &ast::Condition) -> Res
         // mention to, as it is now or as it last existed.
         C::IsFilter(is) => {
             let ast::ConditionIsFilter { what, filter, time } = is.as_ref();
-            let Some(object) = site.object else {
+            // CR 611.2c: a duration binds its captured recipient only as an
+            // attachment host ([`attached`]); its own facts stay unread.
+            let Some(object) = site.object.filter(|_| site.at != ReadAt::Duration) else {
                 return Err(reject("is_filter"));
             };
             Cond::Satisfies {
@@ -390,10 +392,13 @@ pub(crate) fn lower(site: &Site<'_>, path: &str, clause: &ast::Condition) -> Res
                 players: designation_players(site, &format!("{path}/who"), who)?,
             }
         }
-        // CR 303.4b, 611.2b: "for as long as that creature is enchanted":
-        // an Aura is attached to the object the duration binds.
-        C::Status(status) if status.status == "enchanted" && site.at == ReadAt::Duration => {
-            enchanted(site, path, status)?
+        // CR 301.5a, 303.4b, 611.2b: "for as long as that creature is
+        // enchanted": an Aura is attached to the object the duration binds.
+        C::Status(status)
+            if site.at == ReadAt::Duration
+                && crate::compose::attachment_status(&status.status).is_some() =>
+        {
+            attached(site, path, status)?
         }
         // CR 110.5, 506.4: the source's tap or combat status.
         C::Status(status) => source(kir::Pred(vec![
@@ -742,26 +747,27 @@ fn designation_players(
     }
 }
 
-/// CR 303.4b, 611.2c: some Aura (CR 303.4: "enchanted" names an Aura, not
-/// an Equipment) is attached to the object the duration binds the printed
+/// CR 301.5a, 303.4b, 611.2c: some Aura ("enchanted") or Equipment
+/// ("equipped") is attached to the object the duration binds the printed
 /// mention to.
-fn enchanted(site: &Site<'_>, path: &str, status: &ast::ConditionStatus) -> Result<Cond, Failure> {
+fn attached(site: &Site<'_>, path: &str, status: &ast::ConditionStatus) -> Result<Cond, Failure> {
     let ast::ConditionStatus {
         what,
-        status: _,
+        status,
         time: None,
     } = status
     else {
-        return Err((site.reject)("status:enchanted"));
+        return Err((site.reject)("status:attached"));
     };
-    let Some(object) = site.object else {
-        return Err((site.reject)("status:enchanted"));
+    let (Some(kind), Some(object)) = (crate::compose::attachment_status(status), site.object)
+    else {
+        return Err((site.reject)("status:attached"));
     };
     let host = object(&format!("{path}/what"), what, false)?;
     Ok(Cond::Exists {
         set: kir::SetExpr::battlefield(kir::Pred(vec![
             Atom::Subtype {
-                subtype: "Aura".into(),
+                subtype: crate::compose::attachment_subtype(kind).into(),
             },
             Atom::AttachedTo { host },
         ])),

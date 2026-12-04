@@ -489,6 +489,9 @@ fn static_atom(
         Atom::Is {
             object: Ref::AttachedTo,
         } => source.is_attached_to(target.id),
+        // CR 301.5a, 303.4b: a permanent attached to the source; the
+        // checker admits this host only in a static's own Exists.
+        Atom::AttachedTo { host: Ref::Source } => target.is_attached_to(source.id),
         Atom::AnyOf { alternatives } => alternatives
             .iter()
             .any(|p| txn.static_predicate(p, source, target, characteristics, controller)),
@@ -497,7 +500,7 @@ fn static_atom(
         | Atom::Keyword { .. }
         | Atom::NotKeyword { .. }
         | Atom::Is { .. }
-        // CR 611.2b: read only by a duration's battlefield set.
+        // CR 611.2b: any other host is read only by a duration's set.
         | Atom::AttachedTo { .. }
         | Atom::History { .. }
         | Atom::SharesCreatureTypeWith { .. }

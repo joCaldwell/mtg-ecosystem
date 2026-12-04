@@ -1114,10 +1114,38 @@ fn condition(value: &ast::Condition) -> Result<Cond, Failure> {
         reject: &|what| gap(&format!("conditional:{what}")),
         object: None,
         at: crate::compose::condition::ReadAt::Source,
-        leaf: None,
+        leaf: Some(&attached_to_source),
         vars: &crate::compose::vars::VarIds::default(),
     };
     crate::compose::condition::lower(&site, "", value)
+}
+
+/// CR 301.5a, 303.4b, 604.1: "as long as this creature is equipped" (or
+/// "enchanted"): some Equipment (or Aura) is attached to the source now.
+/// The creature requirement of "equipped" is CR 301.5c and 704.5n's, which
+/// unattach an Equipment from anything else; the read is the attachment.
+fn attached_to_source(_: &str, clause: &ast::Condition) -> Result<Option<Cond>, Failure> {
+    let ast::Condition::Status(status) = clause else {
+        return Ok(None);
+    };
+    let ast::ConditionStatus { what, status, time } = status.as_ref();
+    let Some(kind) = crate::compose::attachment_status(status) else {
+        return Ok(None);
+    };
+    // A quoted static's "this" would name the holder, a host no reader binds.
+    if time.is_some() || crate::references::in_quoted() || !crate::references::names_source(what) {
+        return Err(gap("conditional:status"));
+    }
+    Ok(Some(Cond::Exists {
+        set: kir::SetExpr::battlefield(Pred(vec![
+            kir::Atom::Subtype {
+                subtype: crate::compose::attachment_subtype(kind).into(),
+            },
+            kir::Atom::AttachedTo {
+                host: kir::Ref::Source,
+            },
+        ])),
+    }))
 }
 
 fn prohibition(action: &ast::CantAction) -> Result<CombatRequirement, Failure> {
