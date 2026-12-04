@@ -1,0 +1,10 @@
+/* A card an option names, beside its name in a compact form. */
+.thumb {
+  inline-size: 2.5rem;
+  aspect-ratio: 488 / 680;
+  flex: none;
+  border-radius: .1875rem;
+  object-fit: cover;
+  margin-inline-end: var(--game-space-2);
+  vertical-align: middle;
+}
