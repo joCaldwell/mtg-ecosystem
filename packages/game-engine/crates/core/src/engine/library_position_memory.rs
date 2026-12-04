@@ -42,43 +42,47 @@ fn update_library_position_memory(txn: &mut RulesTxn, event: &ProposedEvent, act
             _ => None,
         });
     let objects = &txn.state.rules.objects;
+    // A card one seat looked at keeps its place by the same rules as a
+    // revealed one (CR 701.20d).
+    let retained = |id: &ObjectId| {
+        let Some(Object {
+            id: current,
+            zone: Zone::Library { owner },
+            ..
+        }) = objects.get(&id.card)
+        else {
+            return false;
+        };
+        if current != id || disturbed_library == Some(*owner) {
+            return false;
+        }
+        match event {
+            ProposedEvent::ShuffleLibrary { player }
+            | ProposedEvent::ShuffleLibraryToTop { player, .. } => player != owner,
+
+            // The unchanged tail keeps its known positions. Every
+            // permutation of the private prefix is possible to observers.
+            ProposedEvent::ReorderLibraryTop { looked, .. }
+            | ProposedEvent::PutLibraryPrefixOnBottom { looked, .. } => {
+                looked.len() <= 1 || !looked.contains(id)
+            }
+
+            // Scry can hide the size of the portion sent to the
+            // bottom. Opponents cannot update positions from that count.
+            // Surveil reorders the kept cards secretly; positions of
+            // that library are forgotten conservatively in both.
+            ProposedEvent::PartitionLibraryTop { player, .. } => player != owner,
+
+            // The chooser sees the reordered prefix. Other viewers
+            // can still track the untouched tail through these actions,
+            // whose order-preserving shift follows from public sizes.
+            ProposedEvent::Setup { .. } => false,
+            _ => true,
+        }
+    };
     for knowledge in &mut txn.state.knowledge.visibility {
-        knowledge.public_tucked_cards.retain(|id| {
-            let Some(Object {
-                id: current,
-                zone: Zone::Library { owner },
-                ..
-            }) = objects.get(&id.card)
-            else {
-                return false;
-            };
-            if current != id || disturbed_library == Some(*owner) {
-                return false;
-            }
-            match event {
-                ProposedEvent::ShuffleLibrary { player }
-                | ProposedEvent::ShuffleLibraryToTop { player, .. } => player != owner,
-
-                // The unchanged tail keeps its known positions. Every
-                // permutation of the private prefix is possible to observers.
-                ProposedEvent::ReorderLibraryTop { looked, .. }
-                | ProposedEvent::PutLibraryPrefixOnBottom { looked, .. } => {
-                    looked.len() <= 1 || !looked.contains(id)
-                }
-
-                // Scry can hide the size of the portion sent to the
-                // bottom. Opponents cannot update positions from that count.
-                // Surveil reorders the kept cards secretly; positions of
-                // that library are forgotten conservatively in both.
-                ProposedEvent::PartitionLibraryTop { player, .. } => player != owner,
-
-                // The chooser sees the reordered prefix. Other viewers
-                // can still track the untouched tail through these actions,
-                // whose order-preserving shift follows from public sizes.
-                ProposedEvent::Setup { .. } => false,
-                _ => true,
-            }
-        });
+        knowledge.public_tucked_cards.retain(retained);
+        knowledge.looked_library.retain(retained);
     }
 }
 fn remember_revealed_library_top(txn: &mut RulesTxn, object: ObjectId) {
@@ -90,7 +94,12 @@ fn known_library_positions(
     txn: &RulesTxn,
     viewer: PlayerId,
 ) -> Result<Vec<KnownLibraryPosition>, String> {
-    let knowledge = &txn.state.knowledge.visibility[viewer.0 as usize].public_tucked_cards;
+    let seat = &txn.state.knowledge.visibility[viewer.0 as usize];
+    // CR 701.20e: what this seat alone looked at joins what every seat saw.
+    let knowledge: BTreeSet<_> = seat
+        .public_tucked_cards
+        .union(&seat.looked_library)
+        .collect();
     let mut rows = Vec::with_capacity(knowledge.len());
     for id in knowledge {
         let Zone::Library { owner } = txn.current(*id)?.zone else {
@@ -169,8 +178,52 @@ fn validate_library_position_memory(txn: &RulesTxn) -> Result<(), String> {
     for seat in 0..4 {
         txn.publicly_searched_hand(PlayerId(seat))?;
         txn.known_library_positions(PlayerId(seat))?;
+        validate_looked(txn, PlayerId(seat))?;
     }
     Ok(())
+}
+/// CR 701.20e, 402.3: a seat's private memory names only live other owners'
+/// current cards, never more copies than the owner holds.
+fn validate_looked(txn: &RulesTxn, viewer: PlayerId) -> Result<(), String> {
+    let seat = &txn.state.knowledge.visibility[viewer.0 as usize];
+    for (owner, rows) in &seat.looked_hand {
+        if *owner == viewer || !txn.is_live(*owner) || rows.is_empty() {
+            return Err("looked hand memory of an invalid owner".into());
+        }
+        for (oracle, known) in rows {
+            if *known == 0 || *known > held_in_hand(txn, *owner, oracle) {
+                return Err("looked hand memory exceeds the cards held".into());
+            }
+        }
+    }
+    for id in &seat.looked_library {
+        match txn.state.rules.objects.get(&id.card) {
+            Some(Object {
+                id: current,
+                zone: Zone::Library { owner },
+                ..
+            }) if current == id && *owner != viewer => {}
+            _ => return Err("looked library memory must bind another library card".into()),
+        }
+    }
+    Ok(())
+}
+fn held_in_hand(txn: &RulesTxn, owner: PlayerId, oracle: &str) -> u32 {
+    let held = txn
+        .state
+        .rules
+        .objects
+        .values()
+        .filter(|o| o.zone == Zone::Hand { owner })
+        .filter(|o| {
+            txn.state
+                .rules
+                .cards
+                .get(&o.id.card)
+                .is_some_and(|card| card.oracle_id == oracle)
+        })
+        .count();
+    u32::try_from(held).unwrap_or(u32::MAX)
 }
 
 impl RulesTxn {
@@ -232,6 +285,40 @@ impl RulesTxn {
         remember_revealed_hand_cards(self, owner, cards)
     }
 
+    /// CR 701.20e, 402.3: `viewer` alone looked at `cards`, distinct cards
+    /// in another `owner`'s hand. Each identity's count rises only to the
+    /// number of its copies seen now.
+    #[inline]
+    pub(in crate::engine) fn remember_looked_hand_cards(
+        &mut self,
+        viewer: PlayerId,
+        owner: PlayerId,
+        cards: &[ObjectId],
+    ) -> Result<(), String> {
+        remember_looked_hand_cards(self, viewer, owner, cards)
+    }
+
+    /// CR 701.20e: `viewer` alone looked at these cards of another
+    /// player's library, in place.
+    #[inline]
+    pub(in crate::engine) fn remember_looked_library_cards(
+        &mut self,
+        viewer: PlayerId,
+        cards: &[ObjectId],
+    ) {
+        remember_looked_library_cards(self, viewer, cards)
+    }
+
+    /// Identities this seat knows in other owners' hands, one row per known
+    /// copy: every publicly known copy, and those it alone looked at.
+    #[inline]
+    pub(crate) fn known_hand_rows(
+        &self,
+        viewer: PlayerId,
+    ) -> Result<Vec<(PlayerId, String)>, String> {
+        known_hand_rows(self, viewer)
+    }
+
     /// Publicly known identities in hand, one row per known copy. No
     /// targetable handle or hand position is disclosed.
     #[inline]
@@ -243,13 +330,20 @@ impl RulesTxn {
     }
 }
 
+#[inline]
+fn remember_looked_library_cards(txn: &mut RulesTxn, viewer: PlayerId, cards: &[ObjectId]) {
+    txn.state.knowledge.visibility[viewer.0 as usize]
+        .looked_library
+        .extend(cards.iter().copied());
+}
+
 fn known_hand_cards(txn: &RulesTxn) -> Vec<ObjectId> {
     let owners: BTreeSet<PlayerId> = txn
         .state
         .knowledge
         .visibility
         .iter()
-        .flat_map(|k| k.revealed_hand.keys().copied())
+        .flat_map(|k| k.revealed_hand.keys().chain(k.looked_hand.keys()).copied())
         .collect();
     if owners.is_empty() {
         return vec![];
@@ -283,9 +377,10 @@ fn forget_departed_hand_cards(txn: &mut RulesTxn, before: Vec<ObjectId>) -> Resu
         departures.push((card.owner, public.then(|| card.oracle_id.clone())));
     }
     let live: Vec<_> = (0..4).map(|p| txn.is_live(PlayerId(p))).collect();
-    for knowledge in &mut txn.state.knowledge.visibility {
+    // CR 701.20e: what one seat looked at is consumed by the same rule.
+    let forget = |memory: &mut BTreeMap<PlayerId, BTreeMap<String, u32>>| {
         for (owner, identity) in &departures {
-            let Some(rows) = knowledge.revealed_hand.get_mut(owner) else {
+            let Some(rows) = memory.get_mut(owner) else {
                 continue;
             };
             match identity {
@@ -298,9 +393,11 @@ fn forget_departed_hand_cards(txn: &mut RulesTxn, before: Vec<ObjectId>) -> Resu
             }
             rows.retain(|_, n| *n > 0);
         }
-        knowledge
-            .revealed_hand
-            .retain(|owner, rows| !rows.is_empty() && live[owner.0 as usize]);
+        memory.retain(|owner, rows| !rows.is_empty() && live[owner.0 as usize]);
+    };
+    for knowledge in &mut txn.state.knowledge.visibility {
+        forget(&mut knowledge.revealed_hand);
+        forget(&mut knowledge.looked_hand);
     }
     Ok(())
 }
@@ -346,6 +443,51 @@ fn remember_revealed_hand(
         }
     }
     Ok(())
+}
+fn remember_looked_hand_cards(
+    txn: &mut RulesTxn,
+    viewer: PlayerId,
+    owner: PlayerId,
+    cards: &[ObjectId],
+) -> Result<(), String> {
+    if viewer == owner {
+        return Err("a player's own hand is never looked-at memory".into());
+    }
+    let mut seen = BTreeMap::<String, u32>::new();
+    for id in cards.iter().collect::<BTreeSet<_>>() {
+        if txn.zone(*id) != Some(Zone::Hand { owner }) {
+            return Err("looked-at hand card outside its owner's hand".into());
+        }
+        *seen
+            .entry(txn.definition(id.card)?.oracle_id.clone())
+            .or_default() += 1;
+    }
+    let rows = txn.state.knowledge.visibility[viewer.0 as usize]
+        .looked_hand
+        .entry(owner)
+        .or_default();
+    for (oracle, count) in seen {
+        let known = rows.entry(oracle).or_default();
+        *known = (*known).max(count);
+    }
+    Ok(())
+}
+fn known_hand_rows(txn: &RulesTxn, viewer: PlayerId) -> Result<Vec<(PlayerId, String)>, String> {
+    let mut counts = BTreeMap::<(PlayerId, String), u32>::new();
+    for (owner, oracle) in txn.publicly_searched_hand(viewer)? {
+        *counts.entry((owner, oracle)).or_default() += 1;
+    }
+    let looked = &txn.state.knowledge.visibility[viewer.0 as usize].looked_hand;
+    for (owner, rows) in looked {
+        for (oracle, known) in rows {
+            let count = counts.entry((*owner, oracle.clone())).or_default();
+            *count = (*count).max(*known);
+        }
+    }
+    Ok(counts
+        .into_iter()
+        .flat_map(|(row, count)| std::iter::repeat_n(row, count as usize))
+        .collect())
 }
 fn remember_revealed_hand_cards(
     txn: &mut RulesTxn,
@@ -397,21 +539,7 @@ fn publicly_searched_hand(
         }
         for (oracle, known) in rows {
             // The minimum count never exceeds the copies actually there.
-            let held = txn
-                .state
-                .rules
-                .objects
-                .values()
-                .filter(|o| o.zone == (Zone::Hand { owner: *owner }))
-                .filter(|o| {
-                    txn.state
-                        .rules
-                        .cards
-                        .get(&o.id.card)
-                        .is_some_and(|c| c.oracle_id == *oracle)
-                })
-                .count();
-            if *known == 0 || *known as usize > held {
+            if *known == 0 || *known > held_in_hand(txn, *owner, oracle) {
                 return Err("stale revealed hand memory".into());
             }
             cards.extend(std::iter::repeat_n(

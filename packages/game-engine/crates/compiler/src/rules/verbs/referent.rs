@@ -153,11 +153,39 @@ pub(super) fn own_graveyard_card(
     Ok(Some(slot))
 }
 
+/// CR 608.2c, 701.20a, 701.20e: the cards an earlier inspection of this
+/// block looked at or revealed, when the account resolved the pronoun to
+/// that step. They are read while they stay where they were inspected.
+pub(super) fn inspected(object: &ast::ObjectRef) -> Option<SetExpr> {
+    inspection(object).map(|(set, _)| set)
+}
+
+/// [`inspected`], with the player who owns those cards (CR 401.1, 402.1).
+pub(super) fn inspection(object: &ast::ObjectRef) -> Option<(SetExpr, PlayerExpr)> {
+    if !matches!(
+        object,
+        ast::ObjectRef::It(_) | ast::ObjectRef::That(_) | ast::ObjectRef::Them(_)
+    ) {
+        return None;
+    }
+    references::inspection(object).map(|(var, owner)| {
+        let set = SetExpr::Revealed {
+            var,
+            filter: kir::Pred::default(),
+            except: None,
+        };
+        (set, owner)
+    })
+}
+
 /// CR 608.2c, 603.7c: the permanent or captured set a pronoun names.
 pub(super) fn pronoun(
     cx: &StepCx<'_>,
     object: &ast::ObjectRef,
 ) -> Result<Option<SetExpr>, Failure> {
+    if let Some(set) = inspected(object) {
+        return Ok(Some(set));
+    }
     match object {
         ast::ObjectRef::It(_) | ast::ObjectRef::That(_) | ast::ObjectRef::Them(_)
             if cx.captured_result.is_some_and(|producer| {

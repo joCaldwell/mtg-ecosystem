@@ -98,8 +98,16 @@ pub struct Knowledge {
     /// Oracle identity known to be in each owner's hand.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub revealed_hand: BTreeMap<PlayerId, BTreeMap<String, u32>>,
+    /// CR 701.20e, 402.3: the minimum number of copies of each Oracle
+    /// identity this seat alone looked at in another owner's hand.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub looked_hand: BTreeMap<PlayerId, BTreeMap<String, u32>>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub public_tucked_cards: BTreeSet<ObjectId>,
+    /// CR 701.20e: library cards of another owner this seat alone looked
+    /// at, known in place until their order may have changed.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub looked_library: BTreeSet<ObjectId>,
     /// CR 708.9: face-down cards revealed as their owner left the game.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub revealed_face_down: Vec<RevealedFaceDown>,
@@ -802,6 +810,10 @@ fn visible_to(txn: &RulesTxn, viewer: PlayerId, object: &Object) -> bool {
     {
         return true;
     }
+    // CR 701.20e: a card a player alone looks at, while they look.
+    if txn.inspection_visible(viewer, object.id) {
+        return true;
+    }
     // CR 614.1c: the entering card whose entry payment its controller
     // decides, wherever it enters from.
     if txn.battlefield_entry_visible(viewer, object.id) {
@@ -1373,7 +1385,7 @@ fn view_header<O: for<'a> From<&'a HandleId<b'o'>>>(
         return Err("invalid viewer".into());
     }
     Ok(PermittedView {
-        known_searched_hand: txn.publicly_searched_hand(viewer)?,
+        known_searched_hand: txn.known_hand_rows(viewer)?,
         known_library_positions: txn.known_library_positions(viewer)?,
         revealed_library_cards: txn.revealed_library_cards()?,
         revealed_face_down: txn.state.knowledge.visibility[viewer.0 as usize]
@@ -1696,6 +1708,7 @@ fn publish_full(
                 .active_private_library_prefix()
                 .is_some_and(|(chooser, _)| chooser == viewer)
             || _txn.search_library_viewer() == Some(viewer)
+            || _txn.private_inspection_viewer(viewer)
             || matches!(
                 _txn.state.rules.frame,
                 Frame::ResolutionChoice { .. }
