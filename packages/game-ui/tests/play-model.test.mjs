@@ -180,3 +180,25 @@ test("a selected permanent whose control changes leaves the selection without a 
   assert.equal(liveSelection(selected, shared.actable), selected);
   assert.deepEqual([...liveSelection(selected, after.actable)], ["ogre"]);
 });
+
+test("the host's candidates stay choosable on read-only and guarded views", () => {
+  const chosen = [];
+  const host = {
+    canAct: (seat) => seat === "me", activate: () => false, menu: () => [], canDrag: () => true, move: () => {},
+    candidate: (id) => (id === "theirs" ? { label: "Target" } : null),
+    choose: (id) => chosen.push(id),
+  };
+  const model = { player: { name: "Me", life: 40, counters: [], designations: [], zones: [] }, battlefield: [], hand: { id: "hand", label: "Hand", cards: [] }, piles: [],
+    opponents: [{ id: "them", name: "Them", life: 40, counters: [], damage: [], designations: [], cards: [{ id: "theirs", face: { name: "Bear" } }] }] };
+  const view = viewerModel(host, model);
+  const guarded = guardAdapter(host, view.actable);
+  assert.equal(view.actable("theirs"), false);
+  assert.equal(guarded.activate("theirs", "battlefield", "click", true), true);
+  assert.deepEqual(guarded.candidate("theirs"), { label: "Target" });
+  guarded.choose("theirs");
+  const ro = readOnlyAdapter(host);
+  assert.deepEqual(ro.candidate("theirs"), { label: "Target" });
+  ro.choose("theirs");
+  assert.deepEqual(chosen, ["theirs", "theirs"]);
+  assert.equal(readOnlyAdapter({ activate: () => false, menu: () => [], canDrag: () => false, move: () => {} }).candidate, undefined);
+});

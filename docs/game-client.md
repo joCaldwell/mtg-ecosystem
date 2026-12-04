@@ -120,6 +120,14 @@ viewer may see.
 Confirmation goes through the durable command journal with the captured context;
 replacing the decision invalidates its indices. The host validates the complete answer.
 
+The live game renders on the shared game-ui table, which only the viewer's seat
+acts on. A pick whose slots are plain choices or targets (no subject, no repeats)
+lights exactly its candidates on the table; a click chooses one, and Space passes
+or confirms. Candidates naming nothing on the table become prompt-bar buttons. The
+client checks only the supplied counts and joint rules, never legality. Other
+shapes use the compact form in the prompt bar, labelled with names and permitted
+images rather than handles.
+
 ## Native delivery and operator procedure
 
 `GET /client-config.json` is Rust-generated public no-store origin configuration.

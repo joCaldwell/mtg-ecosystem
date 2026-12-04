@@ -63,6 +63,8 @@ export function PlaySeatView({ seat, open, onToggle, groups, card, gap, width, l
   } as CSSProperties;
   const attackers = seat.attackers ?? 0, incoming = seat.incoming;
   const outcome = incoming && 'life' in incoming ? incoming : null, refused = incoming && 'refused' in incoming ? incoming.refused : null;
+  // The host's offer, such as this player as a target; the viewer's own act.
+  const candidate = host.candidate?.(seat.id) ?? null;
   const add = !self && adapter.addToSeat && (() => adapter.addToSeat!(seat.id));
   // The seat menu (such as attacking this player) is the host's, read-only or not.
   const seatItems = host.seatMenu?.(seat.id) ?? [];
@@ -74,7 +76,7 @@ export function PlaySeatView({ seat, open, onToggle, groups, card, gap, width, l
   function openMenu(element: HTMLElement, x: number, y: number) { setPanel(null); setMenu({ x, y, element }); }
   return <section ref={drop.ref} className={styles.seat} style={tone} aria-label={seat.name} data-play-seat={seat.id} data-play-keep=""
     data-open={open || undefined} data-lit={lit || undefined} data-attacked={attackers > 0 || undefined}
-    data-shown={showing || undefined} data-self={self || undefined} aria-current={seat.active || undefined} {...drop.state} {...drop.handlers}
+    data-shown={showing || undefined} data-self={self || undefined} data-candidate={candidate ? '' : undefined} aria-current={seat.active || undefined} {...drop.state} {...drop.handlers}
     onContextMenu={(e) => {
       if ((e.target as HTMLElement).closest('[data-play-card]')) return;
       e.preventDefault();
@@ -90,6 +92,8 @@ export function PlaySeatView({ seat, open, onToggle, groups, card, gap, width, l
           title={seat.hint ? `Show board (${seat.hint})` : 'Show board'} onClick={onShow} data-active={seat.active || undefined}>{seat.name}</button>
           : <span className={styles.name} data-active={seat.active || undefined}>{seat.name}</span>}
         {attackers > 0 && <span className={styles.hidden}>{attackers} attacking</span>}
+        {candidate && <button type="button" className={styles.choose} aria-pressed={candidate.picked ?? false}
+          aria-label={`${candidate.label}: ${seat.name}`} onClick={() => host.choose?.(seat.id)}>{candidate.label}</button>}
         {groups.length > 0 && !open && <span className={styles.count} title={`${seat.cards.length} permanents`}>{seat.cards.length}</span>}
         {add && <button type="button" className={styles.add} aria-label={`Add a card or token for ${seat.name}`}
           title="Add a card or token" onClick={add}><PlayIcon name="token" /></button>}

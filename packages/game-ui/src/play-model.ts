@@ -251,6 +251,16 @@ export interface PlayMenuTarget {
 
 export type PlayGesture = 'click' | 'double';
 
+/** A card, seat or player the rules host offers for the current choice,
+ * such as a legal target or a spell that may be cast. The table only shows
+ * and forwards it; legality is the host's. */
+export interface PlayCandidate {
+  /** What choosing it does, such as "Cast" or "Target"; shown on hover and spoken. */
+  readonly label: string;
+  /** Already chosen in the answer being built. */
+  readonly picked?: boolean;
+}
+
 /** The host's meaning for each gesture. The table never decides what is allowed. */
 export interface PlayAdapter {
   /** Whether the viewer may act for this seat. A seat it may not act for is
@@ -286,6 +296,12 @@ export interface PlayAdapter {
   addToSeat?(seat: string): void;
   /** A pile's menu, such as library actions, opened by right-click or the menu key. */
   pileMenu?(id: string): readonly PlayMenuItem[];
+  /** Whether a card, seat or the viewer's own handle is offered for the
+   * host's current choice. A candidate is lit and its click goes to
+   * `choose` before anything else, even on a card or seat the viewer may not
+   * act for: choosing an opponent's creature as a target is the viewer's own act. */
+  candidate?(id: string): PlayCandidate | null;
+  choose?(id: string): void;
 }
 
 export interface PlaySettings {
@@ -314,8 +330,14 @@ export function readOnlyAdapter(adapter: PlayAdapter): PlayAdapter {
     canDrop: () => false,
     move: () => {},
     ...(adapter.openPile ? { openPile: adapter.openPile } : {}),
+    ...candidates(adapter),
   };
 }
+/** The host's candidate pair, kept whole on every read-only or guarded view. */
+function candidates(adapter: PlayAdapter): Pick<PlayAdapter, 'candidate' | 'choose'> {
+  return adapter.candidate && adapter.choose ? { candidate: adapter.candidate.bind(adapter), choose: adapter.choose.bind(adapter) } : {};
+}
+
 /** The table as this viewer may see and use it. Each card is judged by its
  * own seat (`PlayCard.seat`, else its area's): one the viewer may not act
  * for keeps only its public face (CR 708.5), even attached to the viewer's
@@ -371,7 +393,7 @@ export function viewerModel(adapter: PlayAdapter, model: PlayTableModel): {
  * drop lands only on a board the viewer may act for; a move or counter step
  * carries only the cards the viewer may act on; and only the viewer's own
  * seats take edits. Seats are dropped on to attack them, so a seat's own
- * handle stays a target. */
+ * handle stays a target, and the host's candidates stay choosable. */
 export function guardAdapter(adapter: PlayAdapter, actable: (id: string) => boolean): PlayAdapter {
   const canAct = adapter.canAct?.bind(adapter);
   if (!canAct) return adapter;
