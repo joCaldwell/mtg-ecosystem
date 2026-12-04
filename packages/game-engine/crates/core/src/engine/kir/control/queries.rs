@@ -424,8 +424,8 @@ fn revealed_objects(
     except: Option<u32>,
 ) -> Result<Vec<ObjectId>, String> {
     let objects = |var| match task.bindings.get(&var) {
-        Some(Binding::Revealed(objects)) => Ok(objects.as_slice()),
-        _ => Err("missing revealed library binding"),
+        Some(Binding::Inspected { cards, .. }) => Ok(cards.as_slice()),
+        _ => Err("missing inspected binding"),
     };
     let excluded = except.map(objects).transpose()?.unwrap_or_default();
     let you = txn.entry(txn.kernel_root()?.stack_id)?.controller;

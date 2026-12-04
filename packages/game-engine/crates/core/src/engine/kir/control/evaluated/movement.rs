@@ -637,7 +637,15 @@ fn commit_moves(
             continue;
         }
         movements.push(movement.clone());
-        if matches!(what, SetExpr::Revealed { .. })
+        // CR 701.20a: a card every player is shown as it moves into a
+        // hand stays known there by identity. A card only one player
+        // looked at (CR 701.20e) leaves no public knowledge. The journal
+        // holds the settled actual (`apply_move` through `settle_move`):
+        // a card a replacement sends elsewhere (CR 614.6, 903.9b) is not
+        // remembered, and the successor is the one that reached the hand.
+        // A replacement choice replays this step with its answers, so the
+        // rule reads only the final settlement.
+        if task.publicly_reveals(movement.previous)
             && let Zone::Hand { owner } = movement.destination
         {
             rules_txn.remember_revealed_hand(owner, &[movement.successor])?;
@@ -762,7 +770,7 @@ fn validate_moves(txn: &RulesTxn, task: &Task, progress: &StepProgress) -> Resul
                 .any(|member| member.successor == Some(*object))
         }),
         SetExpr::Revealed { var, .. } => matches!(task.bindings.get(var),
-                Some(Binding::Revealed(members)) if members.contains(object)),
+                Some(Binding::Inspected { cards, .. }) if cards.contains(object)),
         _ => true,
     };
     if objects.is_empty()

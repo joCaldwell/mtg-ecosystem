@@ -97,12 +97,17 @@ export interface PlayPile {
   readonly revealed?: boolean;
   /** The handle a drag from the pile moves, if the host allows it. */
   readonly dragId?: string | null;
+  /** The seat the pile belongs to, when it is not the viewer's own. */
+  readonly seat?: string;
 }
 
 export interface PlayZone {
   readonly id: string;
   readonly label: string;
   readonly cards: readonly PlayCard[];
+  /** The seat whose zone this is, when it is not the viewer's own: a hand
+   * the viewer may not act for shows only card backs. */
+  readonly seat?: string;
 }
 
 export interface PlayPlayer {
@@ -123,6 +128,10 @@ export interface PlayPlayer {
   readonly incoming?: PlayIncoming | null;
   /** A key hint for showing the viewer's board, such as "0". */
   readonly hint?: string;
+  /** This player takes the current turn. */
+  readonly active?: boolean;
+  /** The seat colour, 0–5, when the viewer plays another seat's side. */
+  readonly tone?: number;
 }
 
 /** Another player at the table, shown in the band above the battlefield:
@@ -147,7 +156,7 @@ export interface PlaySeat {
   readonly hint?: string;
   /** How many creatures attack this player now. */
   readonly attackers?: number;
-  /** The seat's colour, 1–5: its attackers carry it. */
+  /** The seat's colour, 0–5 (0 is the player the viewer plays first): its attackers carry it. */
   readonly tone?: number;
   /** What the declared attack would do on combat damage, shown on the life
    * line before it is dealt: the life left, the damage dealt and the
@@ -157,6 +166,8 @@ export interface PlaySeat {
    * showing `short` (such as "Opp 3 · Out T9"); `label` is its spoken
    * name. The pill opens the seat's final totals. */
   readonly out?: { readonly label: string; readonly short: string } | null;
+  /** This player takes the current turn. */
+  readonly active?: boolean;
 }
 
 export type PlayIncoming =
@@ -325,14 +336,28 @@ export function viewerModel(adapter: PlayAdapter, model: PlayTableModel): {
     return { ...(may(seat) ? card : open), ...(seat !== undefined ? { seat } : {}), ...(attachments ? { attachments } : {}) };
   };
   const zone = (z: PlayZone, area?: string): PlayZone => ({ ...z, cards: z.cards.map(see(area)) });
+  // A hand card of a player the viewer may not act for is a back: never its
+  // face or id, and nothing acts on it.
+  const hand = (z: PlayZone): PlayZone => ({ ...z, cards: z.cards.map((card, i) => {
+    const seat = card.seat ?? z.seat;
+    if (may(seat)) return see(z.seat)(card);
+    const id = `${z.id}:${i}`;
+    seats.set(id, seat);
+    return { id, face: { name: '' }, faceDown: true, ...(seat !== undefined ? { seat } : {}) };
+  }) });
+  // A pile's drag handle is its seat's to use.
+  const pile = (p: PlayPile): PlayPile => {
+    if (p.dragId) seats.set(p.dragId, p.seat);
+    return { ...p, ...(p.top ? { top: see(p.seat)(p.top) } : {}), ...(p.dragId && !may(p.seat) ? { dragId: null } : {}) };
+  };
   const rows = (lanes: readonly (readonly PlayLane[])[], area?: string) =>
     lanes.map((row) => row.map((lane) => ({ ...lane, cards: lane.cards.map(see(area)) })));
   const seen: PlayTableModel = {
     ...model,
     player: { ...model.player, zones: model.player.zones.map((z) => zone(z)) },
     battlefield: rows(model.battlefield),
-    hand: zone(model.hand),
-    piles: model.piles.map((pile) => pile.top ? { ...pile, top: see(undefined)(pile.top) } : pile),
+    hand: hand(model.hand),
+    piles: model.piles.map(pile),
     ...(model.stack ? { stack: zone(model.stack) } : {}),
     ...(model.opponents ? { opponents: model.opponents.map((seat) => ({
       ...seat, cards: seat.cards.map(see(seat.id)), ...(seat.battlefield ? { battlefield: rows(seat.battlefield, seat.id) } : {}),

@@ -4720,7 +4720,13 @@ fn public_reveals_lower_from_typed_steps_and_reject_their_neighbours() {
     let [Instruction::Kernel { node, .. }] = program.instructions.as_slice() else {
         panic!("one kernel instruction");
     };
-    let kir::Node::RevealTop { count: 5, body, .. } = node else {
+    let kir::Node::Inspect {
+        source: kir::InspectSource::LibraryTop { count: 5, .. },
+        visibility: kir::InspectVisibility::Public,
+        body,
+        ..
+    } = node
+    else {
         panic!("{node:?}");
     };
     let kir::Node::Choose {
@@ -4813,7 +4819,13 @@ fn a_reveal_inside_an_enclosing_binder_takes_the_next_ids() {
         crate::rules::reveal::block(&sentences, Context::Spell, 0, &vars)
             .expect("the block begins with a public reveal")
             .unwrap();
-    let kir::Node::RevealTop { var: 1, body, .. } = node else {
+    let kir::Node::Inspect {
+        var: 1,
+        visibility: kir::InspectVisibility::Public,
+        body,
+        ..
+    } = node
+    else {
         panic!("{node:?}");
     };
     let kir::Node::Choose {
@@ -4872,7 +4884,13 @@ fn a_revealed_cards_otherwise_lowers_with_its_put_and_rejects_its_neighbours() {
     else {
         panic!("one kernel instruction");
     };
-    let kir::Node::RevealTop { count: 1, body, .. } = node else {
+    let kir::Node::Inspect {
+        source: kir::InspectSource::LibraryTop { count: 1, .. },
+        visibility: kir::InspectVisibility::Public,
+        body,
+        ..
+    } = node
+    else {
         panic!("{node:?}");
     };
     let kir::Node::Seq(steps) = body.as_ref() else {
@@ -5609,4 +5627,48 @@ fn an_ordinary_trigger_antecedent_requires_a_checked_amount() {
     };
     assert_eq!(path, "operand");
     assert_eq!(reason, "operand:amount:quantity_event_unavailable");
+}
+
+/// CR 608.2c: an inspection's body is a new sequence, so a step it takes in
+/// that reads an earlier step's result would silently read a different step.
+/// The fold rejects it; a body that reads no step result folds.
+#[test]
+fn inspection_fold_rejects_a_moved_step_read() {
+    let you = json!({"player": "is", "who": {"ref": "controller", "role": "ability_controller"}});
+    let node = |value: serde_json::Value| serde_json::from_value::<kir::Node>(value).unwrap();
+    let draw = node(
+        json!({"do": {"verb": "draw", "player": you, "amount": {"amount": "fixed", "value": "1"}}}),
+    );
+    let gain = node(
+        json!({"do": {"verb": "gain_life", "player": you, "amount": {"amount": "fixed", "value": "1"}}}),
+    );
+    let untap_drawn = node(json!({"do": {"verb": "untap", "what": {"set": "pool",
+        "pool": {"ref": "step_result", "role": "objects", "step": 0}}}}));
+    let inspect = node(
+        json!({"inspect": {"var": 0, "viewer": you, "visibility": "private",
+        "source": {"from": "library_top", "player": you, "count": 1}, "body": {"seq": []}}}),
+    );
+    let mill = node(
+        json!({"do": {"verb": "move", "what": {"set": "revealed", "var": 0, "filter": []},
+        "to": {"to": "owner_graveyard"}}}),
+    );
+    let mut moved = kir::Node::Seq(vec![
+        draw.clone(),
+        inspect.clone(),
+        gain.clone(),
+        untap_drawn,
+        mill.clone(),
+    ]);
+    let failure = super::inspection::fold_node(&mut moved).unwrap_err();
+    assert!(
+        format!("{failure:?}").contains("readdressed_step"),
+        "{failure:?}"
+    );
+    let mut kept = kir::Node::Seq(vec![draw, inspect, gain, mill]);
+    super::inspection::fold_node(&mut kept).unwrap();
+    let kir::Node::Seq(members) = &kept else {
+        unreachable!()
+    };
+    assert!(matches!(&members[..], [_, kir::Node::Inspect { body, .. }]
+        if matches!(body.as_ref(), kir::Node::Seq(inner) if inner.len() == 2)));
 }

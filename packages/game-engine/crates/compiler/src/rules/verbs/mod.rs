@@ -717,6 +717,9 @@ pub(crate) fn append_spell_effects(
         return Err(unsupported("abilities.effects", "empty spell effects"));
     }
     let source_block = source_block(block)?;
+    // CR 701.20a, 701.20e: an inspection's id is held for the rest of the
+    // block, whose readers fold into its body.
+    let _inspections = vars.scope();
     let mut sentences = effects.iter().peekable();
     // CR 115.1d, 601.2c: a leading declaration of a counted group ("Choose
     // two target creature cards in your graveyard") is announced by the one
@@ -986,7 +989,7 @@ pub(crate) fn append_spell_effects(
                 at += 1;
                 continue;
             }
-            if matches!(s, ast::Effect::LookAt(_)) {
+            if matches!(s, ast::Effect::LookAt(_)) && look::reorders(&sentence.steps[at..]) {
                 let instruction = look::reorder_top(&mut cx, &sentence.steps[at..])?;
                 if reads(at..at + 2) {
                     return Err(unsupported("bindings", "unconsumed count binding"));
@@ -1221,6 +1224,10 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
             reads_only(s, &["event", "effects"])?;
             compose::resolution_triggers::paid_reflexive(e, cx.context, cx.source_block)
         }
+        // CR 701.20a-b, 701.20e: a look or a reveal; a reorder of the
+        // looked-at prefix is consumed with its put by the block loop.
+        E::LookAt(_) => look::inspect(cx, s),
+        E::Reveal(_) => reveal::inspect(cx, s),
         E::GainControl(e) => {
             reads_only(s, &["who", "what", "duration"])?;
             continuous::control(cx, &e.who, &e.what, e.duration.as_deref())
@@ -1563,9 +1570,7 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
         | E::ExchangeLifeTotals(_)
         | E::ExchangeValues(_)
         | E::ExchangeZones(_)
-        | E::Reveal(_)
         | E::ScanLibrary(_)
-        | E::LookAt(_)
         | E::LookTopMayRevealForMana(_)
         | E::FightEachOther(_)
         | E::Modal(_)

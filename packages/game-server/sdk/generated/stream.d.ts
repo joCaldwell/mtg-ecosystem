@@ -1887,12 +1887,12 @@ export type Node =
       };
     }
   | {
-      reveal_top: {
+      inspect: {
         body: Node;
-        count: number;
-        player: PlayerExpr;
-        until?: RevealUntil | null;
+        source: InspectSource;
         var: number;
+        viewer: PlayerExpr;
+        visibility: InspectVisibility;
       };
     }
   | {
@@ -2493,6 +2493,34 @@ export type ValueDomain =
       among: CardTypeName[];
       value: "card_type";
     };
+/**
+ * CR 701.20a, 701.20e: the cards an [`Node::Inspect`] shows.
+ *
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "InspectSource".
+ */
+export type InspectSource =
+  | {
+      count: number;
+      from: "library_top";
+      player: PlayerExpr;
+      until?: RevealUntil | null;
+    }
+  | {
+      from: "hand";
+      player: PlayerExpr;
+    }
+  | {
+      from: "objects";
+      set: SetExpr;
+    };
+/**
+ * CR 701.20a, 701.20e: who an [`Node::Inspect`] shows its cards to.
+ *
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "InspectVisibility".
+ */
+export type InspectVisibility = "public" | "private";
 /**
  * This interface was referenced by `StreamPage`'s JSON-Schema
  * via the `definition` "CostTerm2".
@@ -3245,6 +3273,11 @@ export interface PermittedView {
   commanders: VisibleCommander[];
   effects?: VisibleEffect[];
   known_library_positions?: KnownLibraryPosition[];
+  /**
+   * Identities this seat knows in hands, one row per known copy: those
+   * every player saw (CR 701.20a) and those it alone looked at in
+   * another player's hand (CR 701.20e).
+   */
   known_searched_hand?: [number, string][];
   live_turn_order: number[];
   objects: VisibleObject[];

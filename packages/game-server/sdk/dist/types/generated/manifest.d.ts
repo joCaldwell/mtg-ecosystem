@@ -933,12 +933,12 @@ export type Node =
       };
     }
   | {
-      reveal_top: {
+      inspect: {
         body: Node;
-        count: number;
-        player: PlayerExpr;
-        until?: RevealUntil | null;
+        source: InspectSource;
         var: number;
+        viewer: PlayerExpr;
+        visibility: InspectVisibility;
       };
     }
   | {
@@ -1980,6 +1980,34 @@ export type ValueDomain =
  */
 export type CardTypeName =
   "artifact" | "battle" | "creature" | "enchantment" | "instant" | "kindred" | "land" | "planeswalker" | "sorcery";
+/**
+ * CR 701.20a, 701.20e: the cards an [`Node::Inspect`] shows.
+ *
+ * This interface was referenced by `PublicManifest`'s JSON-Schema
+ * via the `definition` "InspectSource".
+ */
+export type InspectSource =
+  | {
+      count: number;
+      from: "library_top";
+      player: PlayerExpr;
+      until?: RevealUntil | null;
+    }
+  | {
+      from: "hand";
+      player: PlayerExpr;
+    }
+  | {
+      from: "objects";
+      set: SetExpr;
+    };
+/**
+ * CR 701.20a, 701.20e: who an [`Node::Inspect`] shows its cards to.
+ *
+ * This interface was referenced by `PublicManifest`'s JSON-Schema
+ * via the `definition` "InspectVisibility".
+ */
+export type InspectVisibility = "public" | "private";
 /**
  * This interface was referenced by `PublicManifest`'s JSON-Schema
  * via the `definition` "CostTerm2".

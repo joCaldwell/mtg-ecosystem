@@ -33,11 +33,11 @@ use std::collections::BTreeSet;
 
 const OBSERVATION_PIN: (u32, &str) = (
     119,
-    "7b902b12a7c4e3dcd51fd9e2c513266fe209862fdb5272c2639ee3b3bb2af3a4",
+    "9fcd3102b01ad3ef783e31e85a626f9cc6c51284248c6ea3782a5dbbe877376d",
 );
 const SNAPSHOT_PIN: (u32, &str) = (
     151,
-    "b3ee827d32943803a1aa30f36e695bbbe963edcdc3157fc2f75a9f7d1d08137d",
+    "4fb0760ea0c051f369bccb18dd59229b197d2b81ceadad1714dd1cdb21c25604",
 );
 const WORK_PIN: (u32, &str) = (
     71,
@@ -1801,7 +1801,17 @@ fn kernel_choice_shapes() -> impl Iterator<Item = String> {
         ),
         (
             json!({"stage": "run"}),
-            json!({"0": {"revealed": [Driver::object(&game, 0)]}}),
+            json!({"0": {"inspected": {
+                "cards": [Driver::object(&game, 0)],
+                "shown_to": "all",
+            }}}),
+        ),
+        (
+            json!({"stage": "run"}),
+            json!({"0": {"inspected": {
+                "cards": [Driver::object(&game, 0)],
+                "shown_to": {"only": PlayerId(0)},
+            }}}),
         ),
     ]
     .into_iter()

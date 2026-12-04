@@ -225,11 +225,15 @@ fn plain(sentence: &ast::Sentence) -> bool {
 }
 
 /// CR 608.2d: whether a block begins with a private look followed by an
-/// optional group, which this family owns as one selection rather than a
-/// control wrap.
+/// unconditioned optional group, which this family owns as one selection
+/// rather than a control wrap. A conditioned group ("If it's a creature
+/// card, you may reveal it ...") reads the look's own card instead
+/// ([`inspect`]).
 pub(crate) fn selects_privately(look: &ast::Sentence, group: &ast::Sentence) -> bool {
     matches!(look.steps.as_slice(), [ast::Effect::LookAt(_)])
         && matches!(group.steps.as_slice(), [ast::Effect::OptionalGroup(_)])
+        && group.condition.is_none()
+        && group.condition_kind.is_none()
 }
 
 /// The optional revealed selection that is the whole block: the look, the
@@ -363,4 +367,84 @@ pub(super) fn reorder_top(
         player: PlayerExpr::you(cx.context),
         amount: Amount::Fixed { value: amount },
     }))
+}
+
+/// CR 701.20e, 401.2, 402.3: "you" look at the top cards of a library or at
+/// a player's hand. The cards are shown to you alone while the instructions
+/// that read them resolve; the block folds those into the inspection's body.
+/// Another looker, a whole library and any other shape reject by name.
+pub(super) fn inspect(cx: &mut StepCx<'_>, step: &ast::Effect) -> Result<Instruction, Failure> {
+    uncounted(cx)?;
+    let ast::Effect::LookAt(looked) = step else {
+        return Err(reject("unlowered"));
+    };
+    reads_only(step, &["who", "what"])?;
+    if !matches!(looked.who.as_ref(), ast::PlayerRef::You(_)) {
+        return Err(reject("viewer"));
+    }
+    let source = match looked.what.as_ref() {
+        ast::EffectLookAtWhat::LookTop(top) => {
+            let ast::ZoneRef {
+                zone: ast::Zone::Library,
+                position: None,
+                depth: None,
+                owner,
+            } = top.of.as_ref()
+            else {
+                return Err(reject("library_zone"));
+            };
+            let player = match owner.as_deref() {
+                Some(Owner::Your) => PlayerExpr::you(cx.context),
+                Some(Owner::PlayerRef(player)) => pilot_player(cx, player)?,
+                _ => return Err(reject("library_owner")),
+            };
+            kir::InspectSource::LibraryTop {
+                player,
+                count: count(&top.top)?,
+                until: None,
+            }
+        }
+        ast::EffectLookAtWhat::ObjectRef(object) => match object.as_ref() {
+            ast::ObjectRef::ZoneCards(cards) if cards.zone == ast::ObjectRefZoneCardsZone::Hand => {
+                let player = pilot_player(cx, &cards.owner)?;
+                kir::InspectSource::Hand { player }
+            }
+            ast::ObjectRef::ZoneCards(cards)
+                if cards.zone == ast::ObjectRefZoneCardsZone::Library =>
+            {
+                return Err(reject("whole_library"));
+            }
+            _ => return Err(reject("object")),
+        },
+    };
+    let owner = match &source {
+        kir::InspectSource::LibraryTop { player, .. } | kir::InspectSource::Hand { player } => {
+            player.clone()
+        }
+        kir::InspectSource::Objects { .. } => return Err(reject("object")),
+    };
+    // CR 608.2d: choosing some of the looked-at cards is a selection over
+    // the inspected pool, which this lowering does not own.
+    if crate::references::selected_from(step) {
+        return Err(reject("selection_sequence"));
+    }
+    let var = cx.vars.bind().hold();
+    crate::references::inspected(step, var, owner);
+    Ok(Instruction::Kernel {
+        node: kir::Node::Inspect {
+            var,
+            viewer: PlayerExpr::you(cx.context),
+            source,
+            visibility: kir::InspectVisibility::Private,
+            body: Box::new(kir::Node::Seq(vec![])),
+        },
+        source_block: cx.source_block,
+    })
+}
+
+/// The look is the reorder of [`reorder_top`]: its next step puts "them"
+/// back.
+pub(super) fn reorders(steps: &[ast::Effect]) -> bool {
+    matches!(steps, [ast::Effect::LookAt(_), ast::Effect::MoveZone(movement), ..]
+        if matches!(movement.what.as_ref(), ast::ObjectRef::Them(_)))
 }

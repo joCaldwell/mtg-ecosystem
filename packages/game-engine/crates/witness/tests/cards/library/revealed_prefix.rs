@@ -5,7 +5,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
 use mtg_contracts::Instruction;
-use mtg_contracts::kir::{Node, Verb};
+use mtg_contracts::kir::{InspectSource, InspectVisibility, Node, Verb};
 
 macro_rules! record {
     ($id:literal) => {
@@ -46,7 +46,12 @@ fn revealed_count(raw: &str) -> u32 {
         .chain(definition.triggered.iter().map(|t| &t.program))
     {
         for Instruction::Kernel { node, .. } in &program.instructions {
-            if let Node::RevealTop { count, .. } = node {
+            if let Node::Inspect {
+                source: InspectSource::LibraryTop { count, .. },
+                visibility: InspectVisibility::Public,
+                ..
+            } = node
+            {
                 counts.push(*count);
             }
         }

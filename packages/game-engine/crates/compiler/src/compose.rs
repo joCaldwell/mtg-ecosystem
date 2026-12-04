@@ -29,6 +29,7 @@ pub(crate) mod costs;
 mod events;
 #[cfg(test)]
 mod exiled_read_tests;
+mod inspection;
 pub(crate) mod keywords;
 pub(crate) mod linked_exile;
 mod modal;
