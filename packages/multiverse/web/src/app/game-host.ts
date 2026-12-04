@@ -5,6 +5,8 @@ import { href, navigate } from "./routes.ts";
 import { Button, ButtonLink, ErrorNote, Loading } from "../ui/index.ts";
 export const gameBrowserHost: GameBrowserHost = {
   api, ApiError, backHref: href({ page: "play" }),
+  // Deck-builder serves exact Scryfall card art from this origin.
+  cardImages: "/api/card-images",
   gameHref: gameId => href({ page: "live-game", gameId }),
   navigateGame: gameId => navigate({ page: "live-game", gameId }),
   useSavedGames: () => useQuery(() => api.listGames(), []),

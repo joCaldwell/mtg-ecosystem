@@ -84,6 +84,7 @@ import { linkPreview, withPreview } from "./preview.ts";
 import { getPlaytest, startPlaytest, changePlaytest, savePlaytestUi, saveObservation, tableCard } from "./playtest/service.ts";
 import { playerStats } from "./stats.ts";
 import { logging } from "./logging.ts";
+import { CARD_IMAGE_ROUTE, createCardImages, type CardImageOptions } from "./card-images.ts";
 
 export const APP_VERSION = "2.0.0";
 const WEB_DIST = join(PKG_ROOT, "web", "dist");
@@ -101,6 +102,8 @@ export interface AppOptions {
   webDist?: string;
   /** Product composition may supply its explicit page surface. */
   isApplicationPath?: (pathname: string) => boolean;
+  /** Testable upstream fetch and cache bound for own-origin card images. */
+  cardImages?: CardImageOptions;
 }
 
 type Handler = (actor: Actor, params: string[], body: any, url: URL) => unknown | Promise<unknown>;
@@ -145,6 +148,7 @@ export function createApp(db: Database, opts: AppOptions = {}) {
   const mode = opts.mode ?? getMode();
   const auth = mode === "hosted" ? opts.auth ?? (process.env.BETTER_AUTH_SECRET ? createHostedAuth(db) : undefined) : undefined;
   const rateLimit = createRateLimiter();
+  const cardImages = createCardImages(opts.cardImages);
   const resolveActor = opts.resolveUiActor ?? ((req:IncomingMessage, requestMode:Mode) => resolveUiActor(req,requestMode,auth));
   const routes: Array<{ method: string; pattern: RegExp; handler: PublicHandler; mutates: boolean; anonymous: boolean }> = [];
   const route = (method: string, pattern: RegExp, handler: Handler) =>
@@ -689,6 +693,16 @@ export function createApp(db: Database, opts: AppOptions = {}) {
       if ((req.method === "GET" || req.method === "HEAD") && url.pathname.startsWith("/assets/")) {
         if (serveStatic(url.pathname, res, null, req)) return;
         return json(404, { error: `Not found: ${req.method} ${url.pathname}` });
+      }
+      // Own-origin card art for signed-in players: the browser never asks a
+      // third party for the cards it shows, private hand cards included.
+      // No database work, so it stays outside the SQL reservation.
+      if (url.pathname.startsWith(CARD_IMAGE_ROUTE)) {
+        const actor = await resolveActor(req, mode);
+        logging.actor(actor);
+        if (mode === "hosted") rateLimit(actor ? "card_image" : "unauthenticated", actor ? String(actor.user_id) : clientIp(req));
+        if (!actor) return json(401, { error: "Sign in is required" });
+        return await cardImages.serve(req, res, url, String(actor.user_id));
       }
       // Coordinator owns short reentrant SQL reservations. Native I/O must
       // never run under the HTTP handler's database reservation.
