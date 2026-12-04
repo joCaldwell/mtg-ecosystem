@@ -16,8 +16,10 @@ export interface PlayToggle {
  * its anchor on the side of its row with fewer cards, flipping at the
  * window's edge, and never covers it; Escape
  * returns focus to the anchor. */
-export function PlayCounterPanel({ title, anchor, rows, suggestions, onStep, toggles = [], onToggle, onOther, onClose }: {
+export function PlayCounterPanel({ title, anchor, rows, suggestions, onStep, toggles = [], onToggle, onOther, onClose, readOnly = false }: {
   title: string;
+  /** Totals only, without steppers, such as a defeated seat's. */
+  readOnly?: boolean;
   /** The opener, or the card it edits: the panel sits beside it, and Escape returns focus to it. */
   anchor: HTMLElement;
   rows: readonly PlayBadge[];
@@ -53,9 +55,10 @@ export function PlayCounterPanel({ title, anchor, rows, suggestions, onStep, tog
     const x = preferLeft && fitsLeft ? left : fitsRight ? right : fitsLeft ? left : Math.max(gap, width - box.width - gap);
     const y = Math.max(gap, Math.min(at.top, height - box.height - gap));
     setPosition({ left: x, top: y });
-    element.querySelector<HTMLElement>('button:not(:disabled)')?.focus({ preventScroll: true });
+    (element.querySelector<HTMLElement>('button:not(:disabled)') ?? element).focus({ preventScroll: true });
   }, [anchor]);
-  return <div ref={root} popover="auto" className={styles.panel} role="dialog" aria-label={title}
+  return <div ref={root} popover="auto" className={styles.panel} role="dialog" aria-label={title} tabIndex={-1}
+    data-read-only={readOnly || undefined}
     style={position ?? { visibility: 'hidden' }}
     onToggle={(e) => {
       if (e.newState !== 'closed') return;
@@ -71,11 +74,11 @@ export function PlayCounterPanel({ title, anchor, rows, suggestions, onStep, tog
         const value = row.value ?? 0;
         return <li key={row.key} className={styles.row} data-zero={value === 0 || undefined}>
           <span className={styles.name}>{row.icon && <PlayIcon name={row.icon} className={styles.icon} />}{name}</span>
-          <button type="button" className={styles.step} aria-label={`Remove one: ${row.label}`} disabled={!onStep || value <= 0}
-            onClick={() => onStep?.(row.key, -1)}><PlayIcon name="minus" /></button>
+          {!readOnly && <button type="button" className={styles.step} aria-label={`Remove one: ${row.label}`} disabled={!onStep || value <= 0}
+            onClick={() => onStep?.(row.key, -1)}><PlayIcon name="minus" /></button>}
           <span className={styles.value} aria-label={`${row.label}: ${value}`}>{value}</span>
-          <button type="button" className={styles.step} aria-label={`Add one: ${row.label}`} disabled={!onStep}
-            onClick={() => onStep?.(row.key, 1)}><PlayIcon name="plus" /></button>
+          {!readOnly && <button type="button" className={styles.step} aria-label={`Add one: ${row.label}`} disabled={!onStep}
+            onClick={() => onStep?.(row.key, 1)}><PlayIcon name="plus" /></button>}
         </li>;
       })}
     </ul>

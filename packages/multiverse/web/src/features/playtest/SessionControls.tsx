@@ -1,6 +1,9 @@
+import { useState } from "react";
 import type { PlaytestAction, PlaytestView } from "../../api/client.ts";
-import { Button, Dot, Icon, IconButton, Menu } from "../../ui/index.ts";
+import { Button, Dot, Icon, IconButton, Menu, Popover, Segmented } from "../../ui/index.ts";
 import styles from "./SessionControls.module.css";
+
+const SEAT_COUNTS = ["0", "1", "2", "3", "4", "5"] as const;
 
 export interface TableSettings {
   textCards: boolean;
@@ -9,7 +12,7 @@ export interface TableSettings {
 
 export function SessionControls({
   view, busy, status, settings, drawer, onAction, onSettings, onDrawSeveral, onCreateToken, onProliferate, onRandomNumber,
-  onRestart, onNotes, onLog, onHotkeys,
+  onRestart, onNotes, onLog, onHotkeys, onOpponents,
 }: {
   view: PlaytestView;
   busy: boolean;
@@ -27,8 +30,15 @@ export function SessionControls({
   onNotes: () => void;
   onLog: () => void;
   onHotkeys: () => void;
+  /** Sets how many dummy opponents share the table (0 to 5). */
+  onOpponents: (count: number) => void;
 }) {
-  const playing = view.session.frame.opening.stage === "playing";
+  const [more, setMore] = useState<HTMLButtonElement | null>(null);
+  const [seating, setSeating] = useState(false);
+  const count = String(view.session.frame.opponents?.length ?? 0) as (typeof SEAT_COUNTS)[number];
+  const f = view.session.frame, playing = f.opening.stage === "playing";
+  const attacking = f.zones.battlefield.some((id) => f.objects[id]?.attacking != null);
+  const seated = (f.opponents?.length ?? 0) > 0;
   const saving = busy || status === "saving";
   return (
     <section className={styles.controls} aria-label="Session controls">
@@ -40,6 +50,12 @@ export function SessionControls({
             onClick={() => onAction({ type: "next-turn" })}>Next turn</Button>
           <Button kbd="U" disabled={busy}
             onClick={() => onAction({ type: "untap-all" })}>Untap all</Button>
+          {/* With opponents at the table, Combat damage keeps its place at
+              the end of the group, so nothing moves when attackers appear. */}
+          {seated && <span className={styles.combat} data-idle={!attacking || undefined} inert={!attacking}>
+            <Button variant="primary" disabled={busy || !attacking} aria-hidden={!attacking || undefined}
+              onClick={() => onAction({ type: "combat-damage" })}>Combat damage</Button>
+          </span>}
         </div>
       )}
       <div className={styles.group}>
@@ -53,8 +69,9 @@ export function SessionControls({
         <Button variant={drawer === "log" ? "default" : "ghost"} aria-pressed={drawer === "log"} onClick={onLog}>
           <Icon name="log" />Log
         </Button>
-        <Menu label="More" variant="ghost" align="end" items={[
-          { id: "draw", label: "Draw several…", disabled: !playing || busy || !view.computed.counts.library, onSelect: onDrawSeveral },
+        <Menu label="More" variant="ghost" align="end" triggerRef={setMore} items={[
+          { id: "opponents", label: "Opponents…", disabled: busy, onSelect: () => setSeating(true) },
+          { id: "draw", separated: true, label: "Draw several…", disabled: !playing || busy || !view.computed.counts.library, onSelect: onDrawSeveral },
           { id: "shuffle", label: "Shuffle library", disabled: !playing || busy, onSelect: () => onAction({ type: "shuffle" }) },
           { id: "token", label: "Create token…", disabled: !playing || busy, onSelect: onCreateToken },
           { id: "proliferate", label: "Proliferate…", disabled: !playing || busy, onSelect: onProliferate },
@@ -66,6 +83,11 @@ export function SessionControls({
           { id: "hotkeys", label: "Keyboard shortcuts", onSelect: onHotkeys },
           { id: "restart", label: "New game…", disabled: busy, separated: true, onSelect: onRestart },
         ]} />
+        <Popover anchor={more} open={seating} align="end" onClose={() => setSeating(false)} className={styles.seating}
+          aria-label="Opponents">
+          <Segmented label="Opponents" className={styles.counts} value={count} disabled={busy}
+            options={SEAT_COUNTS.map((n) => ({ value: n, label: n }))} onChange={(n) => onOpponents(Number(n))} />
+        </Popover>
       </div>
       <span className={styles.status} role="status" data-state={saving ? "saving" : status}>
         <Dot tone={status === "failed" && !saving ? "cut" : "neutral"} pulse={saving} />

@@ -70,8 +70,10 @@
   border-radius: .625rem;
   transition: background var(--game-fast), border-color var(--game-fast);
 }
-.zone[data-eligible] { border-color: rgb(255 255 255 / .4); }
-.zone[data-target] { border-color: var(--game-accent); border-style: solid; background: var(--game-selection); }
+.zone[data-eligible] { border-color: rgb(255 255 255 / .32); }
+.zone[data-target] { border-color: var(--game-accent); border-style: solid; background: var(--game-selection); box-shadow: 0 0 0 1px var(--game-accent); }
+/* An empty zone (the command zone once the commander is cast) is a slim
+   labelled slot until a card comes back. */
+.zone[data-empty] { padding-block: .625rem; }
 .zoneCards { display: flex; gap: .375rem; }
-.zoneEmpty { display: block; inline-size: var(--game-mini-w, 6.25rem); aspect-ratio: 5 / 7; }
 .zoneLabel { color: var(--game-muted); font: 600 .6875rem/1.2 var(--game-sans); }

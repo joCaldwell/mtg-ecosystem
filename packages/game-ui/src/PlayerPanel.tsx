@@ -60,11 +60,12 @@ export function PlayerPanel({ player }: { player: PlayPlayer }) {
 
 function ZoneView({ zone }: { zone: PlayZone }) {
   const drop = useDrop({ zone: zone.id }, false);
-  return <div ref={drop.ref} className={styles.zone} role="group" aria-label={zone.label} {...drop.state} {...drop.handlers}>
-    <div className={styles.zoneCards}>
-      {zone.cards.length ? zone.cards.map((card) => <PlayCardView key={card.id} card={card} zone={zone.id} size="mini" />)
-        : <span className={styles.zoneEmpty} aria-hidden="true" />}
-    </div>
+  const empty = zone.cards.length === 0;
+  return <div ref={drop.ref} className={styles.zone} role="group" aria-label={zone.label} data-empty={empty || undefined}
+    {...drop.state} {...drop.handlers}>
+    {!empty && <div className={styles.zoneCards}>
+      {zone.cards.map((card) => <PlayCardView key={card.id} card={card} zone={zone.id} size="mini" />)}
+    </div>}
     <span className={styles.zoneLabel} aria-hidden="true">{zone.label}</span>
   </div>;
 }
