@@ -23,7 +23,8 @@ function object(id: string, oracle_id: string, extra: Partial<TableObject> = {})
 
 type Frame = PlaytestView["session"]["frame"];
 const opponent = (seat: number, extra: Partial<Frame["opponents"][number]> = {}): Frame["opponents"][number] =>
-  ({ name: `Opponent ${seat}`, life: 40, counters: {}, monarch: false, initiative: false, commander_damage: {}, defeated_turn: null, ...extra });
+  ({ name: `Opponent ${seat}`, life: 40, counters: {}, monarch: false, initiative: false, commander_damage: {}, defeated_turn: null,
+    deck: null, opening: null, top_revealed: false, ...extra });
 
 function table(objects: TableObject[], zones: Partial<Frame["zones"]>, opponents: Frame["opponents"] = []): PlaytestView {
   const empty = { library: [], hand: [], battlefield: [], command: [], companion: [], graveyard: [], exile: [], stack: [] };
@@ -34,15 +35,15 @@ function table(objects: TableObject[], zones: Partial<Frame["zones"]>, opponents
         objects: Object.fromEntries(objects.map((o) => [o.id, o])), zones: { ...empty, ...zones }, life: 40,
         player: { counters: {}, monarch: false, initiative: false, top_revealed: false, commander_damage: {} }, turn: 1, step: 0, day_night: "neither",
         revealed: null, stats: { drawn: 0, lands: 0, spells: 0, since_turn: null },
-        opening: { stage: "playing", mode: "commander", mulligans: 0, bottom: [] }, opponents,
+        opening: { stage: "playing", mode: "commander", mulligans: 0, bottom: [] }, opponents, active: 0,
       },
       past: [], future: [], log: [], ui: { selected: [], pinned: null, viewer: null, draft: { text: "", oracle_id: null, request_id: "r" } },
     },
-    computed: { counts: {} as never, bottom_required: 0, can_keep: false, can_mulligan: false, can_undo: false, can_redo: false },
+    computed: { counts: {} as never, bottom_required: 0, can_keep: false, can_mulligan: false, can_undo: false, can_redo: false, seats: [] },
   } as PlaytestView;
 }
 
-function recorder(view: PlaytestView, shown = 0) {
+function recorder(view: PlaytestView, shown = 0, side = 0) {
   const sent: PlaytestAction[] = [], opened: string[] = [];
   const play = playtestActions(view, (action) => {
     const resolved = typeof action === "function" ? action(view) : action;
@@ -52,7 +53,8 @@ function recorder(view: PlaytestView, shown = 0) {
     askCount: (kind) => opened.push(`count ${kind}`),
     openToken: (seat) => opened.push(`token ${seat}`),
     askAttack: (ids, seat) => opened.push(`attack ${seat}: ${ids.join(" ")}`),
-  }, shown);
+    chooseDeck: (seat) => opened.push(`deck ${seat}`),
+  }, shown, side);
   return { play, sent, opened };
 }
 const options: ModelOptions = { playing: true, drawn: [], bottomRequired: 0 };
@@ -290,7 +292,7 @@ test("the log reads by turn with each turn's counts and hides undone steps", () 
     ["Opening hand", { drawn: 0, lands: 0, spells: 0 }, ["Mulliganed to 6", "Kept 6, bottomed a card"]],
     ["Turn 1", { drawn: 0, lands: 1, spells: 0 }, ["Played Test Creature"]],
     // A private draw reads as a count, even to its owner.
-    ["Turn 2", { drawn: 3, lands: 0, spells: 1 }, ["Drew a card", "Cast Test Walker", "Drew 2 cards"]],
+    ["Turn 2", { drawn: 3, lands: 0, spells: 1 }, ["Drew a card", "Cast Test Walker", "Opponent 1 drew 2 cards"]],
   ]);
 });
 
@@ -539,14 +541,15 @@ test("a seat attacks with every untapped creature, adds a token for itself, and 
   ], { battlefield: ["bear", "tired", "land"] }, [opponent(1), opponent(2), opponent(3, { defeated_turn: 9 })]);
   const { play, sent, opened } = recorder(view);
   const items = play.adapter.seatMenu!("opponent:2");
-  assert.deepEqual(items.map((item) => item.label), ["Attack with all untapped creatures", "Mark out of the game"]);
+  assert.deepEqual(items.map((item) => item.label), ["Attack with all untapped creatures", "Play a deck…", "Mark out of the game"]);
   items[0]!.onSelect!();
   items[1]!.onSelect!();
+  items[2]!.onSelect!();
   assert.deepEqual(sent, [{ type: "attack", ids: ["bear"], defender: 2 }, { type: "out", seat: 2 }]);
   assert.deepEqual(play.adapter.seatMenu!("player").map((item) => item.id), ["attack-all"], "you are never marked out");
   assert.deepEqual(play.adapter.seatMenu!("opponent:3"), [], "a seat already out takes nothing");
   play.adapter.addToSeat!("opponent:1");
-  assert.deepEqual(opened, ["token 1"]);
+  assert.deepEqual(opened, ["deck 2", "token 1"]);
   const out = buildModel(view, options).opponents![2]!.out;
   assert.deepEqual(out, { label: "Opponent 3, out on turn 9", short: "Opp 3 · Out T9" });
   const line = (entry: Partial<LogEntry>) => lineText(describe(view.session, { step: 1, turn: 3, seat: 0, ...entry } as LogEntry));
@@ -578,4 +581,44 @@ test("a stack dropped on a seat asks how many attack; a single card or a selecti
   const make = cardMaker(view, options);
   assert.equal(make("h3").stackKey, make("h4").stackKey);
   assert.notEqual(make("h3").stackKey, make("h1").stackKey, "an attacker never stacks with a creature at home");
+});
+
+test("a seat playing a deck shows its own side: hand, piles, panel and library actions are its own", () => {
+  const deck = { deck: { id: 2, name: "Other" }, opening: { stage: "playing" as const, mulligans: 0, bottom: [] } };
+  const view = table([
+    object("h0", "creature"), object("l0", "land"), object("bear", "creature"),
+    object("h1", "instant", { owner: 1, controller: 1 }), object("l1a", "land", { owner: 1, controller: 1 }), object("l1b", "land", { owner: 1, controller: 1 }),
+    object("c1", "walker", { owner: 1, controller: 1, role: "commander" }),
+  ], { hand: ["h0", "h1"], library: ["l1a", "l0", "l1b"], battlefield: ["bear"], command: ["c1"] }, [opponent(1, deck), opponent(2)]);
+  view.session.frame.active = 1;
+  const theirs = buildModel(view, { ...options, side: 1 });
+  assert.deepEqual(theirs.hand.cards.map((c) => c.id), ["h1"]);
+  assert.equal(theirs.piles.find((p) => p.id === "library")!.count, 2);
+  assert.deepEqual([theirs.player.id, theirs.player.name, theirs.player.tone, theirs.player.active], ["opponent:1", "Opponent 1", 1, true]);
+  assert.deepEqual(theirs.player.zones[0]!.cards.map((c) => c.id), ["c1"]);
+  // You sit in the band; the seat's commander counts on every other player.
+  assert.deepEqual(theirs.opponents!.map((seat) => [seat.id, seat.name]), [["player", "You"], ["opponent:2", "Opponent 2"]]);
+  assert.ok(theirs.opponents!.every((seat) => seat.damage.some((badge) => badge.key === "damage:c1")));
+  const yours = buildModel(view, options);
+  assert.deepEqual(yours.hand.cards.map((c) => c.id), ["h0"]);
+  assert.equal(yours.piles.find((p) => p.id === "library")!.count, 1);
+  assert.equal(yours.player.active, undefined);
+  assert.equal(yours.opponents![0]!.active, true);
+  assert.ok(!yours.opponents![0]!.damage.some((badge) => badge.key === "damage:c1"), "never its own commander under its own control");
+
+  const { play, sent } = recorder(view, 1, 1);
+  play.adapter.pileMenu!("library").find((item) => item.id === "draw")!.onSelect!();
+  play.adapter.adjustPlayer!("poison", 1);
+  play.adapter.menu({ id: "bear", ids: ["bear"], group: ["bear"], zone: "battlefield" }).find((item) => item.id === "take-control")!.onSelect!();
+  assert.deepEqual(sent, [
+    { type: "draw", count: 1, seat: 1 },
+    { type: "player-counter", name: "poison", delta: 1, seat: 1 },
+    { type: "control", ids: ["bear"], seat: 1 },
+  ]);
+  // Any opponent may take a deck or go back to its board.
+  assert.deepEqual(recorder(view).play.adapter.seatMenu!("opponent:1").map((item) => item.id), ["attack-all", "deck", "board-only", "out"]);
+  const line = (entry: Partial<LogEntry>) => lineText(describe(view.session, { step: 1, turn: 3, seat: 0, ...entry } as LogEntry));
+  assert.equal(line({ kind: "deck", target: 1, on: true, name: "Other" }), "Dealt Other to Opponent 1");
+  assert.equal(line({ kind: "deck", target: 1, on: false }), "Put Opponent 1 back to board only");
+  assert.equal(line({ kind: "move", seat: 1, from: "graveyard", to: "hand", cards: ["instant"] }), "Opponent 1 returned Test Instant to their hand from the graveyard");
 });

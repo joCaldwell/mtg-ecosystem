@@ -45,7 +45,7 @@ export function PlaySeatView({ seat, open, onToggle, groups, card, gap, width, l
   const [panel, setPanel] = useState<HTMLElement | null>(null);
   const [menu, setMenu] = useState<{ x: number; y: number; element: HTMLElement } | null>(null);
   const opened = useRef<HTMLButtonElement>(null);
-  const tone = { '--game-seat': `var(--game-seat-${self ? 0 : seat.tone ?? 1})`, ...(width ? { inlineSize: `${width}px`, flex: 'none' } : {}) } as CSSProperties;
+  const tone = { '--game-seat': `var(--game-seat-${self ? seat.tone ?? 0 : seat.tone ?? 1})`, ...(width ? { inlineSize: `${width}px`, flex: 'none' } : {}) } as CSSProperties;
   if (seat.out) return <section className={styles.out} style={tone} aria-label={seat.out.label} data-play-seat={seat.id} data-out="">
     <button ref={opened} type="button" className={styles.pill} title={seat.out.label} aria-haspopup="dialog" aria-expanded={panel !== null}
       onClick={(e) => setPanel(panel ? null : e.currentTarget)}>{seat.out.short}</button>
@@ -74,7 +74,7 @@ export function PlaySeatView({ seat, open, onToggle, groups, card, gap, width, l
   function openMenu(element: HTMLElement, x: number, y: number) { setPanel(null); setMenu({ x, y, element }); }
   return <section ref={drop.ref} className={styles.seat} style={tone} aria-label={seat.name} data-play-seat={seat.id} data-play-keep=""
     data-open={open || undefined} data-lit={lit || undefined} data-attacked={attackers > 0 || undefined}
-    data-shown={showing || undefined} data-self={self || undefined} {...drop.state} {...drop.handlers}
+    data-shown={showing || undefined} data-self={self || undefined} aria-current={seat.active || undefined} {...drop.state} {...drop.handlers}
     onContextMenu={(e) => {
       if ((e.target as HTMLElement).closest('[data-play-card]')) return;
       e.preventDefault();
@@ -87,8 +87,8 @@ export function PlaySeatView({ seat, open, onToggle, groups, card, gap, width, l
           title={open ? 'Collapse' : 'Expand'} onClick={onToggle}><PlayIcon name="chevron" /></button>}
         {onShow ? <button type="button" className={styles.name} aria-pressed={showing}
           aria-label={self ? `Show your board` : `Show ${seat.name}'s board`}
-          title={seat.hint ? `Show board (${seat.hint})` : 'Show board'} onClick={onShow}>{seat.name}</button>
-          : <span className={styles.name}>{seat.name}</span>}
+          title={seat.hint ? `Show board (${seat.hint})` : 'Show board'} onClick={onShow} data-active={seat.active || undefined}>{seat.name}</button>
+          : <span className={styles.name} data-active={seat.active || undefined}>{seat.name}</span>}
         {attackers > 0 && <span className={styles.hidden}>{attackers} attacking</span>}
         {groups.length > 0 && !open && <span className={styles.count} title={`${seat.cards.length} permanents`}>{seat.cards.length}</span>}
         {add && <button type="button" className={styles.add} aria-label={`Add a card or token for ${seat.name}`}

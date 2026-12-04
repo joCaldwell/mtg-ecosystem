@@ -2,7 +2,8 @@ import type { PlayAdapter, PlayMenuItem, PlayPlace } from "@multiverse/game-ui";
 import type { PlaytestAction, PlaytestView, TableRow, Zone } from "../../api/client.ts";
 import { ROW_LABELS, TABLE_ZONES, faceOf } from "../../domain/table.ts";
 import {
-  COUNTER_LABELS, DAMAGE_KEY, counterBadge, counterLabel, hasCompanion, isPlaneswalker, opponentsOf, publicNames, seatName, seatOf,
+  COUNTER_LABELS, DAMAGE_KEY, SHARED_ZONES, allKept, counterBadge, counterLabel, hasCompanion, isPlaneswalker, openingOf, openingStateOf, opponentsOf,
+  publicNames, seatName, seatOf,
   type CounterKind, type PlayerCounterKey,
 } from "./playModel.ts";
 
@@ -49,15 +50,24 @@ export interface TableHost {
   /** Asks how many of a dropped stack attack a seat; the host declares that
    * many of `ids`, from the end, through `attack`. */
   askAttack?(ids: readonly string[], seat: number): void;
+  /** Opens the choice of deck a seat plays. */
+  chooseDeck?(seat: number): void;
 }
 
 /** `shown` is the seat whose board the table shows (0, yours): its seat menu
- * attacks with that player's creatures. */
-export function playtestActions(view: PlaytestView, act: (action: PlaytestAction | LateAction) => void, host: TableHost, shown = 0) {
+ * attacks with that player's creatures. `side` is the seat whose hand, piles
+ * and panel the table shows: its library, opening and player edits. */
+export function playtestActions(view: PlaytestView, act: (action: PlaytestAction | LateAction) => void, host: TableHost, shown = 0, side = 0) {
   const s = view.session, f = s.frame;
   const later = (build: (frame: Frame, latest: PlaytestView) => PlaytestAction | null) => act((latest) => build(latest.session.frame, latest));
-  const playing = f.opening.stage === "playing";
-  const required = view.computed.bottom_required;
+  // The table is played once every deck has kept its opening hand.
+  const playing = openingOf(view, side)?.stage === "playing" && allKept(view);
+  const required = openingStateOf(view, side)?.bottom_required ?? 0;
+  const opening = openingOf(view, side);
+  const bottomOf = (latest: PlaytestView) => openingOf(latest, side)?.bottom ?? [];
+  /** The side's part of a zone: the cards it owns, or all of a shared zone. */
+  const own = (zone: Zone, frame = f) => SHARED_ZONES.has(zone) ? frame.zones[zone] : frame.zones[zone].filter((id) => frame.objects[id]?.owner === side);
+  const mine = side ? { seat: side } : {};
   const zoneOf = (id: string) => TABLE_ZONES.find((zone) => f.zones[zone].includes(id));
   const exists = (id: string) => !!f.objects[id];
   // Names other players may see: face-down permanents are numbered, not named.
@@ -68,7 +78,7 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
   };
   const order = TABLE_ZONES.flatMap((zone) => f.zones[zone]);
   const inTableOrder = (ids: readonly string[]) => ids.filter(exists).sort((a, b) => order.indexOf(a) - order.indexOf(b));
-  const companion = hasCompanion(view);
+  const companion = hasCompanion(view, side);
   const reachable = (to: Destination) => to !== "companion" || companion;
   // Seats still in the game, numbered from 1; you are seat 0.
   const seats = opponentsOf(view).flatMap((o, i) => o.defeated_turn === null ? [{ seat: i + 1, name: o.name }] : []);
@@ -99,9 +109,9 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
   function combatDamage() {
     if (playing) later((lf) => lf.zones.battlefield.some((id) => lf.objects[id].attacking !== null) ? { type: "combat-damage" } : null);
   }
-  /** Gives control of permanents to a seat, or takes it back (seat 0). */
+  /** Gives control of permanents to a seat, or takes it for the side. */
   function giveControl(ids: readonly string[], seat: number) {
-    if (!playing || (seat !== 0 && !live(seat))) return;
+    if (!playing || !inGame(seat)) return;
     const field = inTableOrder(ids).filter((id) => onBattlefield(id) && f.objects[id].controller !== seat);
     if (field.length) act({ type: "control", ids: field, seat });
   }
@@ -110,8 +120,8 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
   function setOpponents(count: number) {
     later(() => ({ type: "opponents", count }));
   }
-  /** The seat a panel acts on: you, or an opponent's handle. */
-  const seatNumber = (handle?: string) => handle === undefined ? 0 : seatOf(handle);
+  /** The seat a panel acts on: the side's own, or another seat's handle. */
+  const seatNumber = (handle?: string) => handle === undefined ? side : seatOf(handle);
 
   /** Puts cards somewhere. Without an intent it is only a move: nothing is
    * cast or played, so no total or commander tax counts it. */
@@ -203,9 +213,9 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
   }
   function toggleBottom(id: string) {
     later((lf, latest) => {
-      const bottom = lf.opening.bottom;
-      if (bottom.includes(id)) return { type: "bottom", ids: bottom.filter((x) => x !== id) };
-      return bottom.length < latest.computed.bottom_required ? { type: "bottom", ids: [...bottom, id] } : null;
+      const bottom = bottomOf(latest);
+      if (bottom.includes(id)) return { type: "bottom", ids: bottom.filter((x) => x !== id), ...mine };
+      return bottom.length < (openingStateOf(latest, side)?.bottom_required ?? 0) ? { type: "bottom", ids: [...bottom, id], ...mine } : null;
     });
   }
   // A face-down permanent is a 2/2 creature whatever its real face (CR 708.2a).
@@ -239,7 +249,8 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
   function indexBefore(zone: Zone, before: string | null | undefined, moving: readonly string[]): number | undefined | "same" {
     if (!before) return undefined;
     if (moving.includes(before)) return "same";
-    const index = f.zones[zone].filter((id) => !moving.includes(id)).indexOf(before);
+    // Outside a shared zone a position counts the owner's cards (the side's).
+    const index = own(zone).filter((id) => !moving.includes(id)).indexOf(before);
     return index < 0 ? undefined : index;
   }
 
@@ -248,7 +259,7 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
   function dropping(ids: readonly string[], place: PlayPlace): string[] {
     const moving = inTableOrder(ids);
     if (place.zone !== "hand") return moving;
-    const inHand = moving.filter((id) => f.zones.hand.includes(id));
+    const inHand = moving.filter((id) => own("hand").includes(id));
     return inHand.length ? inHand : moving;
   }
 
@@ -262,8 +273,8 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
       : null;
     if (!playing) {
       if (single && zone === "hand" && required > 0) {
-        const chosen = f.opening.bottom.includes(single.id);
-        items.push({ id: "bottom", label: chosen ? "Keep in hand" : "Put on the bottom", disabled: !chosen && f.opening.bottom.length >= required,
+        const chosen = !!opening?.bottom.includes(single.id);
+        items.push({ id: "bottom", label: chosen ? "Keep in hand" : "Put on the bottom", disabled: !chosen && (opening?.bottom.length ?? 0) >= required,
           onSelect: () => toggleBottom(single.id) });
       }
       const flipping = flipItem();
@@ -319,10 +330,10 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
           disabled: !ids.every((id) => canAttackSeat(id, seat)) || objs.every((o) => o.attacking === seat), onSelect: () => attack(ids, seat) })),
         ...(attacking ? [{ id: "attack-none", label: "Remove from combat", separated: true, onSelect: () => attack(ids, null) }] : []),
       ] });
-      const others = seats.filter(({ seat }) => objs.some((o) => o.controller !== seat));
+      const others = players.filter(({ seat }) => seat !== side && objs.some((o) => o.controller !== seat));
       if (others.length) items.push({ id: "control", label: "Give control to", items: others.map(({ seat, name: who }) => ({
         id: `control-${seat}`, label: who, onSelect: () => giveControl(ids, seat) })) });
-      if (objs.some((o) => o.controller !== 0)) items.push({ id: "take-control", label: "Take control", onSelect: () => giveControl(ids, 0) });
+      if (objs.some((o) => o.controller !== side)) items.push({ id: "take-control", label: "Take control", onSelect: () => giveControl(ids, side) });
     }
     if (onField && single) {
       const hosts = f.zones.battlefield.filter((id) => id !== single.id && f.objects[id].attached_to !== single.id);
@@ -372,7 +383,8 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
       if (zone === "hand") {
         if (!playing) {
           // Choosing bottom cards is always a single click.
-          if (gesture === "click" && required > 0 && (f.opening.bottom.includes(id) || f.opening.bottom.length < required)) {
+          const bottom = opening?.bottom ?? [];
+          if (gesture === "click" && required > 0 && (bottom.includes(id) || bottom.length < required)) {
             toggleBottom(id);
             return true;
           }
@@ -397,43 +409,48 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
       return items;
     },
     canDrag(id, zone) {
-      return playing || (zone === "hand" && f.zones.hand.includes(id));
+      return playing || (zone === "hand" && own("hand").includes(id));
     },
     canDrop(ids, place) {
       const moving = dropping(ids, place);
       if (!moving.length) return false;
-      if (!playing) return place.zone === "hand" && moving.every((id) => f.zones.hand.includes(id));
+      if (!playing) return place.zone === "hand" && moving.every((id) => own("hand").includes(id));
       // A drag onto a player's seat declares those creatures as its attackers.
       const seat = seatOf(place.zone);
       if (seat !== null) return moving.every((id) => canAttackSeat(id, seat)) && moving.some((id) => f.objects[id].attacking !== seat);
       // Another player's board takes cards only while they are in the game.
-      const board = place.seat === undefined ? 0 : seatOf(place.seat);
+      const board = place.seat === undefined ? side : seatOf(place.seat);
       if (place.zone === "battlefield" && (board === null || !inGame(board))) return false;
       if (!TABLE_ZONES.includes(place.zone as Zone) || !reachable(place.zone as Zone)) return false;
       // A pile or zone without an order is no destination for cards already in it.
       const zone = place.zone as Zone;
       return zone === "battlefield" || zone === "hand" || !moving.every((id) => f.zones[zone].includes(id));
     },
-    ...(playing && seats.length ? {
-      seatMenu(handle: string): PlayMenuItem[] {
-        const seat = seatOf(handle);
-        if (seat === null || !inGame(seat)) return [];
+    ...(seats.length ? { seatMenu(handle: string): PlayMenuItem[] {
+      const seat = seatOf(handle);
+      if (seat === null || !inGame(seat)) return [];
+      const items: PlayMenuItem[] = [];
+      if (playing) {
         // The creatures of the player whose board is shown attack.
         const ready = f.zones.battlefield.filter((id) => f.objects[id].controller === shown && canAttackSeat(id, seat)
           && looksReady(id) && f.objects[id].attacking !== seat);
         const on = f.zones.battlefield.filter((id) => f.objects[id].attacking === seat);
-        return [
-          { id: "attack-all", label: "Attack with all untapped creatures", disabled: !ready.length, onSelect: () => attack(ready, seat) },
-          ...(on.length ? [{ id: "attack-clear", label: "Remove its attackers from combat", onSelect: () => attack(on, null) }] : []),
-          // The table enforces no losses: the player marks a seat out.
-          ...(seat ? [{ id: "out", label: "Mark out of the game", separated: true, onSelect: () => act({ type: "out", seat }) }] : []),
-        ];
-      },
-    } : {}),
+        items.push({ id: "attack-all", label: "Attack with all untapped creatures", disabled: !ready.length, onSelect: () => attack(ready, seat) });
+        if (on.length) items.push({ id: "attack-clear", label: "Remove its attackers from combat", onSelect: () => attack(on, null) });
+      }
+      // Any opponent may play one of the player's decks, or go back to a board.
+      const deck = seat ? opponentsOf(view)[seat - 1]?.deck ?? null : null;
+      if (seat && host.chooseDeck) items.push({ id: "deck", label: "Play a deck…", detail: deck?.name, separated: items.length > 0,
+        onSelect: () => host.chooseDeck!(seat) });
+      if (seat && deck) items.push({ id: "board-only", label: "Board only", onSelect: () => act({ type: "seat-deck", seat, deck_id: null }) });
+      // The table enforces no losses: the player marks a seat out.
+      if (seat && playing) items.push({ id: "out", label: "Mark out of the game", separated: true, onSelect: () => act({ type: "out", seat }) });
+      return items;
+    } } : {}),
     ...(playing && seats.length && host.openToken ? {
       addToSeat(handle: string) {
         const seat = seatOf(handle);
-        if (seat !== null && live(seat)) host.openToken!(seat);
+        if (seat !== null && seat !== side && inGame(seat)) host.openToken!(seat);
       },
     } : {}),
     move(ids, place: PlayPlace) {
@@ -461,15 +478,16 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
         // board's player's control; any other card is put there (played or
         // cast only onto your own) and, onto another player's board, comes
         // under their control too.
-        const board = place.seat === undefined ? 0 : seatOf(place.seat) ?? 0;
+        const board = place.seat === undefined ? side : seatOf(place.seat) ?? side;
         const taken = moving.filter((id) => onBattlefield(id) && f.objects[id].controller !== board);
         const placed = moving.filter((id) => !taken.includes(id));
         const index = indexBefore(zone, place.before, placed);
         const moves = index === "same" ? [] : routes(placed, (id) => {
-          const intent = board ? undefined : dragIntent(id, zone);
+          const intent = board === side ? dragIntent(id, zone) : undefined;
           return { zone, ...(row ? { row } : {}), ...(index !== undefined ? { index } : {}), ...(intent ? { intent } : {}) };
         });
-        const controlled = [...taken, ...(board ? placed.filter((id) => !onBattlefield(id)) : [])];
+        // A card enters under its owner's control; onto another board it changes hands.
+        const controlled = [...taken, ...placed.filter((id) => !onBattlefield(id) && f.objects[id].owner !== board)];
         batch([...moves, ...(controlled.length ? [{ type: "control" as const, ids: inTableOrder(controlled), seat: board }] : [])]);
         return;
       }
@@ -488,19 +506,20 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
     },
     pileMenu(id) {
       if (id !== "library" || !playing) return [];
-      const empty = !f.zones.library.length;
+      const empty = !own("library").length;
+      const revealing = (frame: Frame) => !!(side ? frame.opponents?.[side - 1]?.top_revealed : frame.player?.top_revealed);
       return [
-        { id: "draw", label: "Draw", hint: "D", disabled: empty, onSelect: () => act({ type: "draw", count: 1 }) },
+        { id: "draw", label: "Draw", hint: "D", disabled: empty, onSelect: () => act({ type: "draw", count: 1, ...mine }) },
         { id: "draw-several", label: "Draw several…", hint: "Shift+D", disabled: empty, onSelect: () => host.askCount("draw") },
-        { id: "draw-bottom", label: "Draw from the bottom", disabled: empty, onSelect: () => act({ type: "draw", count: 1, bottom: true }) },
-        { id: "mill", label: "Mill one", hint: "M", disabled: empty, separated: true, onSelect: () => act({ type: "mill", count: 1 }) },
+        { id: "draw-bottom", label: "Draw from the bottom", disabled: empty, onSelect: () => act({ type: "draw", count: 1, bottom: true, ...mine }) },
+        { id: "mill", label: "Mill one", hint: "M", disabled: empty, separated: true, onSelect: () => act({ type: "mill", count: 1, ...mine }) },
         { id: "mill-several", label: "Mill several…", hint: "Shift+M", disabled: empty, onSelect: () => host.askCount("mill") },
         { id: "look", label: "Look at the top…", hint: "S", disabled: empty, separated: true, onSelect: () => host.askCount("look") },
-        { id: "reveal", label: "Reveal the top card", disabled: empty, onSelect: () => act({ type: "reveal" }) },
-        { id: "top-revealed", label: f.player?.top_revealed ? "Stop revealing the top card" : "Play with the top card revealed",
-          onSelect: () => later((lf) => ({ type: "top-revealed", value: !lf.player?.top_revealed })) },
+        { id: "reveal", label: "Reveal the top card", disabled: empty, onSelect: () => act({ type: "reveal", ...mine }) },
+        { id: "top-revealed", label: revealing(f) ? "Stop revealing the top card" : "Play with the top card revealed",
+          onSelect: () => later((lf) => ({ type: "top-revealed", value: !revealing(lf), ...mine })) },
         { id: "search", label: "Search the library", separated: true, onSelect: () => host.openViewer("library", true) },
-        { id: "shuffle", label: "Shuffle", hint: "Ctrl+S", onSelect: () => act({ type: "shuffle" }) },
+        { id: "shuffle", label: "Shuffle", hint: "Ctrl+S", onSelect: () => act({ type: "shuffle", ...mine }) },
       ];
     },
     // Before keep the server accepts only opening choices, so the counter,

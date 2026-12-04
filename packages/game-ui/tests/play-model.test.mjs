@@ -93,6 +93,17 @@ test("a seat the viewer may not act for shows read-only: public faces, no drag, 
   assert.deepEqual(calls, []);
 });
 
+test("a hand the viewer may not act for shows only as many backs", () => {
+  const hand = { ...zone("hand", [{ id: "secret-1", face: { name: "Secret Tutor" } }, { id: "secret-2", face: { name: "Sol Ring" } }]), seat: "opponent:1" };
+  const host = { ...hostAdapter([]), canAct: (id) => id !== "opponent:1" };
+  const view = viewerModel(host, { ...tableOf([], []), hand });
+  assert.equal(view.model.hand.cards.length, 2);
+  assert.ok(view.model.hand.cards.every((c) => c.faceDown && c.seat === "opponent:1"));
+  assert.doesNotMatch(JSON.stringify(view.model.hand), /Secret Tutor|Sol Ring|secret-/);
+  // In a playtest every seat is the player's: the hand shows whole.
+  assert.equal(viewerModel({ ...host, canAct: () => true }, { ...tableOf([], []), hand }).model.hand.cards[0].face.name, "Secret Tutor");
+});
+
 test("visibility and permission follow each card's own seat, never its host's", () => {
   const secret = { name: "Secret Commander" };
   // Their face-down card on your creature; your face-down card on theirs.

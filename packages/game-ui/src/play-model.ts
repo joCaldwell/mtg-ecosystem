@@ -103,6 +103,9 @@ export interface PlayZone {
   readonly id: string;
   readonly label: string;
   readonly cards: readonly PlayCard[];
+  /** The seat whose zone this is, when it is not the viewer's own: a hand
+   * the viewer may not act for shows only card backs. */
+  readonly seat?: string;
 }
 
 export interface PlayPlayer {
@@ -123,6 +126,10 @@ export interface PlayPlayer {
   readonly incoming?: PlayIncoming | null;
   /** A key hint for showing the viewer's board, such as "0". */
   readonly hint?: string;
+  /** This player takes the current turn. */
+  readonly active?: boolean;
+  /** The seat colour, 0–5, when the viewer plays another seat's side. */
+  readonly tone?: number;
 }
 
 /** Another player at the table, shown in the band above the battlefield:
@@ -147,7 +154,7 @@ export interface PlaySeat {
   readonly hint?: string;
   /** How many creatures attack this player now. */
   readonly attackers?: number;
-  /** The seat's colour, 1–5: its attackers carry it. */
+  /** The seat's colour, 0–5 (0 is the player the viewer plays first): its attackers carry it. */
   readonly tone?: number;
   /** What the declared attack would do on combat damage, shown on the life
    * line before it is dealt: the life left, the damage dealt and the
@@ -157,6 +164,8 @@ export interface PlaySeat {
    * showing `short` (such as "Opp 3 · Out T9"); `label` is its spoken
    * name. The pill opens the seat's final totals. */
   readonly out?: { readonly label: string; readonly short: string } | null;
+  /** This player takes the current turn. */
+  readonly active?: boolean;
 }
 
 export type PlayIncoming =
@@ -325,13 +334,15 @@ export function viewerModel(adapter: PlayAdapter, model: PlayTableModel): {
     return { ...(may(seat) ? card : open), ...(seat !== undefined ? { seat } : {}), ...(attachments ? { attachments } : {}) };
   };
   const zone = (z: PlayZone, area?: string): PlayZone => ({ ...z, cards: z.cards.map(see(area)) });
+  // Another player's hand: as many backs as cards, never their faces or ids.
+  const backs = (z: PlayZone): PlayZone => ({ ...z, cards: z.cards.map((_, i) => ({ id: `${z.id}:${i}`, face: { name: '' }, faceDown: true, ...(z.seat !== undefined ? { seat: z.seat } : {}) })) });
   const rows = (lanes: readonly (readonly PlayLane[])[], area?: string) =>
     lanes.map((row) => row.map((lane) => ({ ...lane, cards: lane.cards.map(see(area)) })));
   const seen: PlayTableModel = {
     ...model,
     player: { ...model.player, zones: model.player.zones.map((z) => zone(z)) },
     battlefield: rows(model.battlefield),
-    hand: zone(model.hand),
+    hand: model.hand.seat === undefined || may(model.hand.seat) ? zone(model.hand) : backs(model.hand),
     piles: model.piles.map((pile) => pile.top ? { ...pile, top: see(undefined)(pile.top) } : pile),
     ...(model.stack ? { stack: zone(model.stack) } : {}),
     ...(model.opponents ? { opponents: model.opponents.map((seat) => ({
