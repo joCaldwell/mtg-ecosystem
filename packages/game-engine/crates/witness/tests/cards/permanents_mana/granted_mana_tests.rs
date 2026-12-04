@@ -6,8 +6,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
 use mtg_contracts::kir::{
-    Atom, AttachmentKind, Change, ExecutionTier, GrantedAbility, Pred, Scope, StaticEffect,
-    definition_tiers,
+    Atom, Change, ExecutionTier, GrantedAbility, Pred, Scope, StaticEffect, definition_tiers,
 };
 use mtg_contracts::{ManaProduction, strict_read};
 use mtg_core::{GrantedAbilityId, ManaAbilityIdentity};
@@ -204,13 +203,7 @@ fn quoted_mana_grants_lower_with_distinct_recipients() {
         }]))
     );
     let (scope, _) = grant(find("Abundant Growth"));
-    assert_eq!(
-        *scope,
-        Scope::Attachment {
-            kind: AttachmentKind::Enchanted,
-            filter: Pred(vec![land]),
-        }
-    );
+    assert_eq!(*scope, Scope::attached(Pred(vec![land])));
     for name in ["Chromatic Lantern", "Gemhide Sliver", "Abundant Growth"] {
         let d = find(name);
         assert!(d.capabilities.contains(&Capability::GrantedManaAbilitiesV1));

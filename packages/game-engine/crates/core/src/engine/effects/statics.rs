@@ -485,6 +485,10 @@ fn static_atom(
             value,
         } => static_compare(&target.counter_count(kind), *cmp, value),
         Atom::IsNot { object } => *object == Ref::Source && source.id != target.id,
+        // CR 301.5, 303.4: the object the source is attached to.
+        Atom::Is {
+            object: Ref::AttachedTo,
+        } => source.attached_to == Some(AttachmentHost::Object(target.id)),
         Atom::AnyOf { alternatives } => alternatives
             .iter()
             .any(|p| txn.static_predicate(p, source, target, characteristics, controller)),
@@ -551,9 +555,6 @@ fn declaration_scope(
     match scope {
         Scope::Source => Ok(source.id == target && txn.current(target).is_ok()),
         Scope::Matching { filter, .. } => txn.declaration_matches(filter, source, target),
-        Scope::Attachment { filter, .. } => Ok(source.attached_to
-            == Some(AttachmentHost::Object(target))
-            && txn.declaration_matches(filter, source, target)?),
     }
 }
 
@@ -595,10 +596,6 @@ fn static_matches(
         Scope::Source => source.id == target.id,
         Scope::Matching { filter, .. } => {
             txn.static_predicate(filter, source, target, characteristics, controller)
-        }
-        Scope::Attachment { filter, .. } => {
-            source.attached_to == Some(AttachmentHost::Object(target.id))
-                && txn.static_predicate(filter, source, target, characteristics, controller)
         }
     }
 }
