@@ -698,6 +698,7 @@ fn mana_colors(
             return Err("unbound mana production".into());
         }
         ManaProduction::Instead { .. } => return Err("nested mana replacement".into()),
+        ManaProduction::EventProducedType {} => return Err("unbound event mana production".into()),
         ManaProduction::Repeated { symbols, count } => {
             if txn.immediate_mana_count(player, source, count)? > Quantity::zero() {
                 symbols.clone()

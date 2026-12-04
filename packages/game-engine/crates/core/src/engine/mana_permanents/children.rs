@@ -122,9 +122,12 @@ fn mana_child_output(
     txn: &RulesTxn,
     trigger: &PendingTrigger,
 ) -> Result<Option<(PlayerId, ManaProduction)>, String> {
-    if !matches!(trigger.witness, TriggerEventWitness::ManaProduced { .. }) {
+    let TriggerEventWitness::ManaProduced {
+        production: parent, ..
+    } = &trigger.witness
+    else {
         return Ok(None);
-    }
+    };
     let source = trigger.source.ok_or("mana trigger has no source")?;
     let ability = txn.effective_trigger(source, trigger.source_face, trigger.ability)?;
     ability
@@ -140,7 +143,30 @@ fn mana_child_output(
                     .ok_or("unbound triggered mana recipient")?,
                 _ => return Err("unaudited triggered mana recipient".into()),
             };
-            Ok((recipient, production.clone()))
+            // CR 106.1b, 605.4a: only the settled parent defines the
+            // options. Sibling credits and mana pools are separate.
+            let production = if matches!(production, ManaProduction::EventProducedType {}) {
+                let colors: Vec<_> = parent
+                    .buckets
+                    .iter()
+                    .filter(|bucket| bucket.amount > Quantity::zero())
+                    .map(|bucket| bucket.color)
+                    .collect::<BTreeSet<_>>()
+                    .into_iter()
+                    .collect();
+                match colors.len() {
+                    0 => return Err("missing settled mana types".into()),
+                    1 => ManaProduction::Fixed { symbols: colors },
+                    _ => ManaProduction::Choose {
+                        colors,
+                        amount: Quantity::from(1),
+                        source_chosen: false,
+                    },
+                }
+            } else {
+                production.clone()
+            };
+            Ok((recipient, production))
         })
         .transpose()
 }
@@ -157,7 +183,7 @@ fn continue_mana_children(
         // CR 800.4a: a departed player's ability or recipient no longer
         // participates. Other frozen matches keep their original order.
         if txn.is_live(trigger.controller) && txn.is_live(recipient) {
-            if production == ManaProduction::AnyColor && chosen.is_none() {
+            if !matches!(production, ManaProduction::Fixed { .. }) && chosen.is_none() {
                 txn.rules_mut().frame = Frame::ManaTrigger {
                     mana: Box::new(mana),
                 };
@@ -203,8 +229,8 @@ fn mana_child_request(txn: &RulesTxn, mana: &ManaChildren) -> Result<Decision<Ru
     let (recipient, production) = txn
         .mana_child_output(trigger)?
         .ok_or("not a mana choice trigger")?;
-    if production != ManaProduction::AnyColor {
-        return Err("mana child does not choose a color".into());
+    if matches!(production, ManaProduction::Fixed { .. }) {
+        return Err("mana child does not choose a mana type".into());
     }
     Ok(txn.pick(
         recipient,
@@ -258,10 +284,21 @@ fn validate_mana_children_choice(txn: &RulesTxn, mana: &ManaChildren) -> Result<
             .receipts
             .iter()
             .any(|receipt| receipt.player != mana.receipt.player)
-        || mana
-            .ordered
-            .iter()
-            .any(|trigger| !trigger.caused_by(&parent.occurrence))
+        // The choice witness and receipt are two views of the same
+        // committed parent, including restrictions and final amounts.
+        || mana.ordered.iter().any(|trigger| {
+            !trigger.caused_by(&parent.occurrence)
+                || !matches!(
+                    &trigger.witness,
+                    TriggerEventWitness::ManaProduced {
+                        member,
+                        recipient,
+                        production,
+                    } if member.occurrence == parent.occurrence
+                        && *recipient == parent.player
+                        && production.buckets == parent.buckets
+                )
+        })
         || !mana.receipt.credits[1..].iter().all(|credit| {
             mana.ordered[..mana.next]
                 .iter()

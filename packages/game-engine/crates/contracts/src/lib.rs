@@ -1324,6 +1324,9 @@ pub enum ManaProduction {
         controller: ManaLandController,
         colors_only: bool,
     },
+    /// CR 106.1b, 106.12a, 605.4a: one mana chosen from the types
+    /// actually added by the production that triggered this ability.
+    EventProducedType {},
     /// CR 614.15, 605.3b: a self-replacement changes the production before
     /// any mana is added. For CR 106.7 the same selection ignores costs.
     Instead {
@@ -1674,8 +1677,10 @@ impl TriggeredAbility {
                         }),
                     ..
                 },
-            ] if *production == ManaProduction::AnyColor
-                || matches!(production, ManaProduction::Fixed { symbols } if !symbols.is_empty()) =>
+            ] if matches!(
+                production,
+                ManaProduction::AnyColor | ManaProduction::EventProducedType {}
+            ) || matches!(production, ManaProduction::Fixed { symbols } if !symbols.is_empty()) =>
             {
                 Some((player, production))
             }

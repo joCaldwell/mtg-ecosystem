@@ -252,6 +252,7 @@ fn mana_production_units(
             color.into_iter().map(|c| (c, amount.clone())).collect()
         }
         ManaProduction::Instead { .. } => return Err("nested mana replacement".into()),
+        ManaProduction::EventProducedType {} => return Err("unbound event mana production".into()),
         _ => color.into_iter().map(|c| (c, Quantity::from(1))).collect(),
     })
 }

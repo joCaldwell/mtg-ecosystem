@@ -1374,7 +1374,7 @@ pub(crate) fn mana_production_supported(production: &ManaProduction) -> bool {
                 && !colors.contains(&Color::C)
                 && *amount == Quantity::from(1)
         }
-        ManaProduction::Instead { .. } => false,
+        ManaProduction::Instead { .. } | ManaProduction::EventProducedType {} => false,
     }
 }
 
