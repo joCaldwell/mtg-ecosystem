@@ -468,6 +468,7 @@ fn shrieking_mogg_taps_every_creature_but_itself() {
             Some(Facet::TapStatus {
                 object,
                 tapped: true,
+                ..
             }) if *object == elf || *object == dreadmaw => member.group.as_ref(),
             _ => None,
         })

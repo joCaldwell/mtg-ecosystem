@@ -199,6 +199,7 @@ fn step_frame(txn: &mut RulesTxn, frame: Frame) -> Result<(), RuleError> {
             txn.mana_source_choice_step(player, source, scope, txn.saved_frame(resume)?.clone())?
         }
         Frame::ManaAbility { activation } => txn.permanent_mana_step(*activation)?,
+        Frame::ManaTrigger { mana } => txn.mana_child_step(*mana)?,
         Frame::Payment {
             cast,
             order: Some(order),

@@ -108,7 +108,7 @@ pub struct FaceUpPayment {
     pub cost: ManaCost,
     pub stage: FaceUpStage,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(super) receipts: Vec<ManaActivationUndo>,
+    pub(super) receipts: Vec<ManaActivationReceipt>,
 }
 
 /// CR 106.6, 702.37e: a morph cost is paid by neither a spell nor an

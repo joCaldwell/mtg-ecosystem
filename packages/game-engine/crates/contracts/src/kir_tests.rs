@@ -2165,10 +2165,18 @@ fn event_patterns_admit_only_what_collection_and_recovery_agree_on() {
         );
     };
     // Only the source's own tap is observed.
-    check_event(&EventPattern::self_becomes_tapped(), false).unwrap();
+    check_event(
+        &EventPattern::BecomesTapped {
+            object: Pred::source(),
+            activator: None,
+        },
+        false,
+    )
+    .unwrap();
     unaudited(
         EventPattern::BecomesTapped {
             object: Pred(vec![creature.clone()]),
+            activator: None,
         },
         false,
     );

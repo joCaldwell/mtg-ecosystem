@@ -74,6 +74,7 @@ impl Frame {
                 | Frame::TurnFaceUp { payment: _ }
                 | Frame::AttackPayment { payment: _ }
                 | Frame::ManaAbility { activation: _ }
+                | Frame::ManaTrigger { mana: _ }
                 | Frame::Setup
                 | Frame::CounterPlacement { transaction: _ }
                 | Frame::TriggerOrder { placement: _ }

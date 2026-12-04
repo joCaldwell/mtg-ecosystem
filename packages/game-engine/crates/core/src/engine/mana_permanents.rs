@@ -3,6 +3,8 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
 mod activate;
+mod children;
+pub(super) use children::ManaChildren;
 mod query;
 mod resolve;
 use activation_payment::{BoundPayment, refresh_order, validate_order_representative};
@@ -60,14 +62,17 @@ pub struct ManaActivation {
     /// CR 608.2c: the next rider to perform once the mana is added.
     #[serde(default, skip_serializing_if = "is_zero")]
     rider: u32,
+    /// CR 605.4a: children match at production and wait through the riders.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) children: Vec<PendingTrigger>,
     decision_id: u64,
     pub stage: ManaStage,
     /// The announced alternative of each printed hybrid symbol, in order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     hybrid: Vec<HybridPayment>,
     pub(super) resume: FrameLink,
-    receipts: Vec<ManaActivationUndo>,
-    paid: Option<Box<PermanentManaUndo>>,
+    receipts: Vec<ManaActivationReceipt>,
+    paid: Option<Box<ManaActivationReceipt>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     order: Option<ManaOrder>,
 }
@@ -188,7 +193,7 @@ testkit_fields! {
     /// receipt subtracts that mana. Existing zero entries keep their exact shape.
     #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
     #[serde(deny_unknown_fields)]
-    pub struct PermanentManaUndo {
+    pub struct ManaActivationReceipt {
         pub player: PlayerId,
         pub source: ObjectBefore,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -199,13 +204,18 @@ testkit_fields! {
         /// "Activate only if" condition as the activation began.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub condition: Option<ManaConditionEvidence>,
-        pub produced: BTreeMap<Color, Quantity>,
+        pub credits: Vec<ManaCredit>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        pub produced_restricted: Vec<RestrictedMana>,
+        pub pending_triggers: Vec<TriggerId>,
+        #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+        pub child_uses: BTreeSet<triggers::TriggerUse>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub own_tap: Option<EventId>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub own_tap_facts: Option<Box<ObjectBefore>>,
         pub spent: BTreeMap<Color, Quantity>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         pub spent_restricted: Vec<RestrictedMana>,
-        pub absent: BTreeSet<Color>,
         pub sacrificed: bool,
         /// The exact extra object the written tap cost used. It was untapped
         /// before the activation, and a reversal never follows its successor.
@@ -216,8 +226,7 @@ testkit_fields! {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub tapped_other_before: Option<Box<ObjectBefore>>,
         /// CR 605.3a: the ability this receipt's activation used.
-        #[serde(default, skip_serializing_if = "ManaSlot::is_first_printed")]
-        pub slot: ManaSlot,
+        pub ability: ManaAbilityIdentity<ObjectId>,
         /// CR 733.1: every actual its costs published. A reversal removes
         /// the triggers and watcher firings of exactly these occurrences.
         pub cost_events: Vec<EventId>,
@@ -233,6 +242,81 @@ testkit_fields! {
 
 }
 
+/// The credited buckets and pool shape immediately before this occurrence.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ManaCredit {
+    pub occurrence: OccurrenceId,
+    pub player: PlayerId,
+    pub buckets: Vec<ManaBucket>,
+    pub absent: BTreeSet<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub child: Option<TriggerId>,
+}
+
+impl ManaActivationReceipt {
+    fn printed_index(&self) -> Option<u32> {
+        match self.ability {
+            ManaAbilityIdentity::Printed { index } => Some(index),
+            _ => None,
+        }
+    }
+
+    pub(super) fn retain_pending(&mut self, pending: &[PendingTrigger]) {
+        self.pending_triggers = pending
+            .iter()
+            .filter(|trigger| self.affects_trigger(trigger))
+            .map(|trigger| trigger.id)
+            .collect();
+    }
+
+    fn affects_trigger(&self, trigger: &PendingTrigger) -> bool {
+        trigger.caused_by_any(&self.cost_events)
+            || self
+                .credits
+                .iter()
+                .any(|credit| trigger.caused_by(&credit.occurrence))
+    }
+
+    pub(super) fn retain_production(
+        &mut self,
+        row: &OccurrenceResult,
+        child: Option<TriggerId>,
+    ) -> Result<(), String> {
+        let production = row
+            .actual
+            .mana
+            .as_ref()
+            .and_then(|m| m.production.as_ref())
+            .ok_or("missing committed mana production")?;
+        let player = row
+            .actual
+            .player
+            .ok_or("mana production has no recipient")?;
+        let previous = row
+            .before
+            .players
+            .iter()
+            .find(|p| p.player == player)
+            .ok_or("missing prior mana pool")?;
+        let absent = production
+            .buckets
+            .iter()
+            .filter(|bucket| {
+                bucket.restriction.is_none() && !previous.mana.contains_key(&bucket.color)
+            })
+            .map(|bucket| bucket.color)
+            .collect();
+        self.credits.push(ManaCredit {
+            occurrence: row.id.clone(),
+            player,
+            buckets: production.buckets.clone(),
+            absent,
+            child,
+        });
+        Ok(())
+    }
+}
 /// The evidence a conditioned mana ability's receipt keeps.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -244,10 +328,8 @@ pub struct ManaConditionEvidence {
 /// CR 733.1: whether every receipt can be reversed. A set with a kept
 /// activation is kept whole, which the bounded keep-all/undo-all choice
 /// allows: no reversed ability's mana was spent on a kept one.
-pub(super) fn reversible_receipts(receipts: &[ManaActivationUndo]) -> bool {
-    receipts
-        .iter()
-        .all(|r| r.permanent.as_ref().is_none_or(|p| !p.kept))
+pub(super) fn reversible_receipts(receipts: &[ManaActivationReceipt]) -> bool {
+    receipts.iter().all(|r| !r.kept)
 }
 
 impl RulesTxn {
@@ -255,25 +337,25 @@ impl RulesTxn {
     /// as the activation began; none for a granted one, or a source whose
     /// definition is gone.
     #[inline]
-    fn mana_receipt_printed_ability(&self, receipt: &PermanentManaUndo) -> Option<ManaAbility> {
+    fn mana_receipt_printed_ability(&self, receipt: &ManaActivationReceipt) -> Option<ManaAbility> {
         mana_receipt_printed_ability(self, receipt)
     }
 
     /// CR 605.3a, 733.1: the receipt names exactly the ability it used:
     /// that ability's tap evidence and condition evidence hold. A granted
-    /// ability has no written tap (`granted_mana_supported`).
+    /// ability pays its own tap (`granted_mana_supported`).
     #[inline]
-    fn validate_mana_receipt_ability(&self, receipt: &PermanentManaUndo) -> Result<(), String> {
+    fn validate_mana_receipt_ability(&self, receipt: &ManaActivationReceipt) -> Result<(), String> {
         validate_mana_receipt_ability(self, receipt)
     }
 }
 
 fn mana_receipt_printed_ability(
     txn: &RulesTxn,
-    receipt: &PermanentManaUndo,
+    receipt: &ManaActivationReceipt,
 ) -> Option<ManaAbility> {
     let before = &receipt.source;
-    let index = receipt.slot.printed()?;
+    let index = receipt.printed_index()?;
     txn.fact_definition(before.object, before.transforms, before.face_down)
         .ok()?
         .mana_abilities
@@ -282,19 +364,38 @@ fn mana_receipt_printed_ability(
 }
 fn validate_mana_receipt_ability(
     txn: &RulesTxn,
-    receipt: &PermanentManaUndo,
+    receipt: &ManaActivationReceipt,
 ) -> Result<(), String> {
-    let named = match receipt.slot {
-        ManaSlot::Granted(_) => {
-            receipt.tapped_other.is_none() && receipt.tapped_other_before.is_none()
+    let named = match receipt.ability {
+        ManaAbilityIdentity::Intrinsic { color } => {
+            receipt.source.characteristics.has_type(CardKind::Land)
+                && receipt
+                    .source
+                    .characteristics
+                    .subtypes
+                    .iter()
+                    .any(|kind| basic_land_color(kind) == Some(color))
+                && receipt.own_tap.is_some()
+                && receipt.tapped_other.is_none()
+                && receipt.tapped_other_before.is_none()
         }
-        ManaSlot::Printed(index) => {
+        ManaAbilityIdentity::Granted { .. } => {
+            receipt.own_tap.is_some()
+                && receipt.tapped_other.is_none()
+                && receipt.tapped_other_before.is_none()
+        }
+        ManaAbilityIdentity::Printed { index } => {
             let before = &receipt.source;
             match txn.fact_definition(before.object, before.transforms, before.face_down) {
-                Ok(definition) => definition
-                    .mana_abilities
-                    .get(index as usize)
-                    .is_some_and(|ability| txn.mana_receipt_tap_matches(ability, receipt)),
+                Ok(definition) => {
+                    definition
+                        .mana_abilities
+                        .get(index as usize)
+                        .is_some_and(|ability| {
+                            ability.taps_source() == receipt.own_tap.is_some()
+                                && txn.mana_receipt_tap_matches(ability, receipt)
+                        })
+                }
                 // A ceased token keeps no definition to compare with.
                 Err(_) => txn.current(before.object).is_err(),
             }
@@ -307,11 +408,11 @@ fn validate_mana_receipt_ability(
         || receipt
             .condition
             .as_ref()
-            .is_some_and(|e| Some(e.index) != receipt.slot.printed())
+            .is_some_and(|e| Some(e.index) != receipt.printed_index())
         || receipt
             .ability_use
-            .is_some_and(|k| Some(k.index) != receipt.slot.printed())
-        || (receipt.previously_used && receipt.slot.printed().is_none())
+            .is_some_and(|k| Some(k.index) != receipt.printed_index())
+        || (receipt.previously_used && receipt.printed_index().is_none())
     {
         return Err("mana receipt ability evidence".into());
     }

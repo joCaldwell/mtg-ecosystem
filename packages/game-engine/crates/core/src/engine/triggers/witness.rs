@@ -183,7 +183,31 @@ fn collect_trigger_witness_staged(
                             )
                         })
                     }
-                    EventPattern::BecomesTapped { object: pred } => {
+                    EventPattern::BecomesTapped {
+                        object: pred,
+                        activator: Some(activator),
+                    } => {
+                        matches!(witness, TriggerEventWitness::ManaProduced { .. })
+                            && player_in(
+                                activator,
+                                witness
+                                    .player_for_role(kir::EventPlayerRole::ActivatingPlayer, None),
+                                you,
+                            )
+                            && witness.bound_facts().is_some_and(|producer| {
+                                holds(
+                                    pred,
+                                    Some(&observers.frozen_event_fact(producer)),
+                                    you,
+                                    producer.object,
+                                    &identity,
+                                )
+                            })
+                    }
+                    EventPattern::BecomesTapped {
+                        object: pred,
+                        activator: None,
+                    } => {
                         matches!(&witness, TriggerEventWitness::Tapped { object: tapped, .. }
                         if observers.current(*tapped).is_ok_and(|t| {
                             holds(pred, Some(&observers.object_facts(t)), you, *tapped, &identity)

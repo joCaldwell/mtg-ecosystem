@@ -305,11 +305,14 @@ fn prepared_arc_failed_atomic_batch_keeps_state_trace_and_preexisting_receipt_va
                 },
                 EventGroup::Occurrence {
                     proposed: ProposedEvent::AddMana {
-                        restriction: None,
                         player: PlayerId(0),
                         source: object,
-                        color: Color::U,
-                        amount: Quantity::from(-1),
+                        buckets: vec![ManaBucket {
+                            color: Color::U,
+                            amount: Quantity::from(-1),
+                            restriction: None,
+                        }],
+                        activation: None,
                     },
                 },
             ],

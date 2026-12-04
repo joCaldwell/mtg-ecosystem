@@ -1,0 +1,274 @@
+//! CR 605.1b, 605.4a: once the parent mana ability finishes, its matching
+//! mana triggers resolve immediately. Freeze the APNAP order (CR 101.4)
+//! at production, then use each seat's existing trigger-instance order.
+use super::*;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ManaChildren {
+    receipt: ManaActivationReceipt,
+    receipts: Vec<ManaActivationReceipt>,
+    pub(in crate::engine) resume: FrameLink,
+    pub(in crate::engine) ordered: Vec<PendingTrigger>,
+    next: usize,
+}
+
+impl ManaChildren {
+    pub(in crate::engine) fn new(
+        receipt: ManaActivationReceipt,
+        receipts: Vec<ManaActivationReceipt>,
+        resume: FrameLink,
+        ordered: Vec<PendingTrigger>,
+    ) -> Self {
+        Self {
+            receipt,
+            receipts,
+            resume,
+            ordered,
+            next: 0,
+        }
+    }
+}
+
+impl RulesTxn {
+    #[inline]
+    pub(in crate::engine) fn take_mana_children(
+        &mut self,
+        parent: &OccurrenceId,
+        receipt: &mut ManaActivationReceipt,
+    ) -> Result<Vec<PendingTrigger>, String> {
+        take_mana_children(self, parent, receipt)
+    }
+
+    #[inline]
+    fn mana_child_output(
+        &self,
+        trigger: &PendingTrigger,
+    ) -> Result<Option<(PlayerId, ManaProduction)>, String> {
+        mana_child_output(self, trigger)
+    }
+
+    #[inline]
+    pub(in crate::engine) fn continue_mana_children(
+        &mut self,
+        mana: ManaChildren,
+        chosen: Option<Color>,
+    ) -> Result<(), String> {
+        continue_mana_children(self, mana, chosen)
+    }
+
+    #[inline]
+    pub(in crate::engine) fn mana_child_request(
+        &self,
+        mana: &ManaChildren,
+    ) -> Result<Decision<Rules>, String> {
+        mana_child_request(self, mana)
+    }
+
+    #[inline]
+    pub(in crate::engine) fn mana_child_step(&mut self, mana: ManaChildren) -> Result<(), String> {
+        mana_child_step(self, mana)
+    }
+
+    #[inline]
+    pub(super) fn mana_child_departed(&self, mana: &ManaChildren) -> Result<bool, String> {
+        mana_child_departed(self, mana)
+    }
+
+    #[inline]
+    pub(super) fn validate_mana_children_choice(&self, mana: &ManaChildren) -> Result<(), String> {
+        validate_mana_children_choice(self, mana)
+    }
+}
+
+fn take_mana_children(
+    txn: &mut RulesTxn,
+    parent: &OccurrenceId,
+    receipt: &mut ManaActivationReceipt,
+) -> Result<Vec<PendingTrigger>, String> {
+    let mut children = BTreeSet::new();
+    for trigger in &txn.state.rules.pending_triggers {
+        if trigger.caused_by(parent) && txn.mana_child_output(trigger)?.is_some() {
+            children.insert(trigger.id);
+        }
+    }
+    let order = txn.apnap_players();
+    let mut output = Vec::with_capacity(children.len());
+    txn.rules_mut().pending_triggers.retain(|trigger| {
+        if children.contains(&trigger.id) {
+            output.push(trigger.clone());
+            false
+        } else {
+            true
+        }
+    });
+    output.sort_by_key(|trigger| {
+        (
+            order.iter().position(|p| *p == trigger.controller),
+            trigger.id,
+        )
+    });
+    // CR 733.1: the immediate children leave the pending queue, so
+    // retain their once-per-turn uses with the activation that caused them.
+    receipt.child_uses.extend(
+        output
+            .iter()
+            .filter_map(RulesTxn::trigger_use)
+            .filter(|key| txn.state.rules.trigger_uses.contains(key)),
+    );
+    Ok(output)
+}
+fn mana_child_output(
+    txn: &RulesTxn,
+    trigger: &PendingTrigger,
+) -> Result<Option<(PlayerId, ManaProduction)>, String> {
+    if !matches!(trigger.witness, TriggerEventWitness::ManaProduced { .. }) {
+        return Ok(None);
+    }
+    let source = trigger.source.ok_or("mana trigger has no source")?;
+    let ability = txn.effective_trigger(source, trigger.source_face, trigger.ability)?;
+    ability
+        .immediate_mana_output()
+        .map(|(who, production)| {
+            let recipient = match who {
+                who if who.is_you() => trigger.controller,
+                mtg_contracts::kir::PlayerExpr::Is {
+                    who: Ref::EventPlayer { role },
+                } => trigger
+                    .binding
+                    .role_player(*role)
+                    .ok_or("unbound triggered mana recipient")?,
+                _ => return Err("unaudited triggered mana recipient".into()),
+            };
+            Ok((recipient, production.clone()))
+        })
+        .transpose()
+}
+fn continue_mana_children(
+    txn: &mut RulesTxn,
+    mut mana: ManaChildren,
+    mut chosen: Option<Color>,
+) -> Result<(), String> {
+    while let Some(trigger) = mana.ordered.get(mana.next) {
+        let source = trigger.source.ok_or("missing triggered mana source")?;
+        let (recipient, production) = txn
+            .mana_child_output(trigger)?
+            .ok_or("unproved immediate mana output")?;
+        // CR 800.4a: a departed player's ability or recipient no longer
+        // participates. Other frozen matches keep their original order.
+        if txn.is_live(trigger.controller) && txn.is_live(recipient) {
+            if production == ManaProduction::AnyColor && chosen.is_none() {
+                txn.rules_mut().frame = Frame::ManaTrigger {
+                    mana: Box::new(mana),
+                };
+                return Ok(());
+            }
+            let units = txn.mana_production_units(recipient, &production, chosen.take(), |_| {
+                Err("immediate mana output cannot read another production".into())
+            })?;
+            let parent = mana
+                .receipt
+                .credits
+                .first()
+                .ok_or("mana child has no parent production")?;
+            let cause = BatchCause::TriggeredMana {
+                trigger: trigger.id,
+                parent: parent.occurrence.clone(),
+                source,
+                controller: trigger.controller,
+                recipient,
+            };
+            let settled = txn
+                .credit_mana_production(recipient, source, None, cause, units, None)?
+                .ok_or("immediate mana production was empty")?;
+            mana.receipt.retain_production(&settled, Some(trigger.id))?;
+        }
+        mana.next += 1;
+    }
+    mana.receipt
+        .retain_pending(&txn.state.rules.pending_triggers);
+    let resume = txn.saved_frame(mana.resume)?.clone();
+    if super::resolve::mana_resume_available(txn, &resume, mana.receipt.player)? {
+        mana.receipts.push(mana.receipt);
+        txn.resume_mana(resume, mana.receipts)
+    } else {
+        super::resolve::abandon_mana_resume(txn, &resume)
+    }
+}
+fn mana_child_request(txn: &RulesTxn, mana: &ManaChildren) -> Result<Decision<Rules>, String> {
+    let trigger = mana
+        .ordered
+        .get(mana.next)
+        .ok_or("missing mana choice trigger")?;
+    let (recipient, production) = txn
+        .mana_child_output(trigger)?
+        .ok_or("not a mana choice trigger")?;
+    if production != ManaProduction::AnyColor {
+        return Err("mana child does not choose a color".into());
+    }
+    Ok(txn.pick(
+        recipient,
+        Reason::ManaColor {
+            source: trigger.source,
+        },
+        txn.mana_colors(recipient, &production, trigger.source)?
+            .into_iter()
+            .map(|color| Candidate::Color { color })
+            .collect(),
+        1,
+        1,
+    ))
+}
+fn mana_child_step(txn: &mut RulesTxn, mana: ManaChildren) -> Result<(), String> {
+    let input = txn
+        .rules_mut()
+        .pending
+        .take()
+        .ok_or("missing mana child input")?;
+    let Candidate::Color { color } = *input.one()? else {
+        return Err("invalid mana child color".into());
+    };
+    txn.continue_mana_children(mana, Some(color))
+}
+fn mana_child_departed(txn: &RulesTxn, mana: &ManaChildren) -> Result<bool, String> {
+    let trigger = mana
+        .ordered
+        .get(mana.next)
+        .ok_or("missing mana choice trigger")?;
+    let (recipient, _) = txn
+        .mana_child_output(trigger)?
+        .ok_or("not a mana choice trigger")?;
+    Ok(!txn.is_live(recipient) || !txn.is_live(trigger.controller))
+}
+fn validate_mana_children_choice(txn: &RulesTxn, mana: &ManaChildren) -> Result<(), String> {
+    let parent = mana
+        .receipt
+        .credits
+        .first()
+        .ok_or("missing ancestor production")?;
+    txn.validate_mana_condition_receipt(
+        mana.receipt.player,
+        mana.receipt.source.object,
+        &mana.receipt,
+    )?;
+    txn.validate_mana_receipt_conditions(&mana.receipts)?;
+    txn.mana_child_request(mana)?;
+    if txn.mana_child_departed(mana)?
+        || mana
+            .receipts
+            .iter()
+            .any(|receipt| receipt.player != mana.receipt.player)
+        || mana
+            .ordered
+            .iter()
+            .any(|trigger| !trigger.caused_by(&parent.occurrence))
+        || !mana.receipt.credits[1..].iter().all(|credit| {
+            mana.ordered[..mana.next]
+                .iter()
+                .any(|trigger| credit.child == Some(trigger.id))
+        })
+    {
+        return Err("snapshot immediate mana continuation invariant".into());
+    }
+    Ok(())
+}

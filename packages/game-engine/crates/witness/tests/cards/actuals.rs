@@ -485,11 +485,7 @@ fn reversed_treasure(mode: TraceMode) -> (Game, ActualJournal) {
         let (Frame::Mana { cast } | Frame::Payment { cast, .. }) = &g.state.rules.frame else {
             panic!("expected the payment window")
         };
-        let receipt = cast
-            .mana_activations
-            .iter()
-            .find_map(|r| r.permanent.as_ref())
-            .unwrap();
+        let receipt = cast.mana_activations.iter().find(|r| r.sacrificed).unwrap();
         assert!(receipt.sacrificed && !receipt.kept);
         // The journal also saw the mana being added, which is no cost.
         assert!(!receipt.cost_events.is_empty());

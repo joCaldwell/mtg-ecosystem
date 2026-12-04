@@ -66,8 +66,10 @@ impl PendingTrigger {
     /// CR 733.1: whether this trigger came from one of these members'
     /// occurrences; a reversed cost reverses every member of each.
     pub(super) fn caused_by_any(&self, events: &[EventId]) -> bool {
-        matches!(&self.event, TriggerOccurrenceId::Batch(id)
-            if events.iter().any(|event| event.occurrence == *id))
+        events.iter().any(|event| self.caused_by(&event.occurrence))
+    }
+    pub(super) fn caused_by(&self, occurrence: &OccurrenceId) -> bool {
+        matches!(&self.event, TriggerOccurrenceId::Batch(id) if id == occurrence)
     }
 }
 
@@ -368,6 +370,7 @@ impl EventBinding {
                 Role::Entered
             }
             TriggerEventWitness::PermanentLeftGame { .. } => Role::LeftBattlefield,
+            TriggerEventWitness::ManaProduced { .. } => Role::ManaProducer,
             _ => return witness.bound_facts().map(|facts| facts.controller),
         };
         self.objects.get(&role).map(|row| row.facts.controller)
@@ -632,6 +635,12 @@ pub enum TriggerEventWitness {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         match_recipient: Option<Box<ObjectBefore>>,
     },
+    /// CR 106.12a: one positive production from a permanent's own tap cost.
+    ManaProduced {
+        member: EventId,
+        recipient: PlayerId,
+        production: Box<ManaProductionFacts>,
+    },
     CreatureAttacked {
         attacker: Box<ObjectBefore>,
         defender: AttackDestination,
@@ -872,7 +881,9 @@ impl TriggerEventWitness {
                     change.with_entry.as_ref().unwrap_or(member).clone(),
                 ))
             }
-            Self::ZoneChange { member, .. } => Some(WitnessMember::Actual(member.clone())),
+            Self::ZoneChange { member, .. } | Self::ManaProduced { member, .. } => {
+                Some(WitnessMember::Actual(member.clone()))
+            }
             Self::Sacrificed { object, .. } => members
                 .iter()
                 .find(|member| {
@@ -912,6 +923,7 @@ impl TriggerEventWitness {
     pub fn subject(&self) -> Option<ObjectId> {
         match self {
             Self::CounterChanged { holder, .. } => Some(holder.object),
+            Self::ManaProduced { production, .. } => Some(production.source),
             Self::Entered { entrant, .. } => Some(entrant.object),
             Self::BecameTarget { target, .. } => Some(target.object),
             Self::ZoneChange { change: m, .. } => Some(if m.destination == Zone::Battlefield {
@@ -983,6 +995,9 @@ impl TriggerEventWitness {
                 Role::ZoneChangeSuccessor,
             ) => entrant,
             (Self::SpellCast { cast }, Role::CastSpell) => &cast.spell,
+            (Self::ManaProduced { production, .. }, Role::ManaProducer) => {
+                production.producer_at_tap.as_deref()?
+            }
             (Self::Sacrificed { object, .. }, Role::Sacrificed) => object,
             (Self::CreatureAttacked { attacker, .. }, Role::Attacked) => attacker,
             (Self::BlockedCreature { attacker, .. }, Role::CombatCounterpart) => attacker,
@@ -1011,6 +1026,7 @@ impl TriggerEventWitness {
     fn bound_facts(&self) -> Option<&ObjectBefore> {
         match self {
             Self::CounterChanged { holder, .. } => Some(holder),
+            Self::ManaProduced { .. } => self.object_evidence(EventObjectRole::ManaProducer)?.facts,
             Self::Entered { entrant, .. } => Some(entrant),
             Self::CreatureAttacked { attacker, .. }
             | Self::AttackerUnblocked { attacker, .. }
@@ -1073,6 +1089,10 @@ impl TriggerEventWitness {
                 Self::AttackDeclared { player, .. },
                 Role::AttackingPlayer | Role::AttackingOpponent,
             ) => Some(*player),
+            (Self::ManaProduced { production, .. }, Role::ActivatingPlayer) => production
+                .activation
+                .as_ref()
+                .map(|evidence| evidence.activator),
             (Self::Grouped { player, .. }, Role::DamagedPlayer) => *player,
             (Self::DamageDealt { damage, .. }, Role::DamagedPlayer) => match damage.recipient {
                 DamageRecipient::Player { player } => Some(player),

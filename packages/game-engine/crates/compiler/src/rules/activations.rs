@@ -695,11 +695,8 @@ pub(super) fn lower_mana_output(
     context: kir::Context,
     trigger: Option<u32>,
     bound_choice: Option<ManaProduction>,
-) -> Result<(kir::PlayerExpr, ManaProduction, Option<ManaUnitRule>), Failure> {
+) -> Result<(ManaProduction, Option<ManaUnitRule>), Failure> {
     super::verbs::reads_only(step, &["who", "mana", "forEach", "restriction", "riders"])?;
-    if !matches!(*added.who, ast::PlayerRef::You(_)) {
-        return Err(unsupported("mana", "unsupported mana recipient"));
-    }
     let production = match (bound_choice, &added.for_each) {
         (Some(production), None) => production,
         (Some(_), Some(_)) => return Err(unsupported("mana", "repeated mana choice")),
@@ -711,7 +708,7 @@ pub(super) fn lower_mana_output(
         added.riders.as_deref(),
         trigger,
     )?;
-    Ok((kir::PlayerExpr::you(context), production, rule))
+    Ok((production, rule))
 }
 
 pub(crate) fn lower_mana_ability(
@@ -770,9 +767,9 @@ pub(crate) fn lower_mana_ability(
     } else {
         None
     };
-    let (player, production, spend_restriction) =
+    let (production, spend_restriction) =
         lower_mana_output(add, added, kir::Context::Activated, trigger, choice)?;
-    if player != kir::PlayerExpr::you(kir::Context::Activated) {
+    if !matches!(*added.who, ast::PlayerRef::You(_)) {
         return Err(unsupported("mana", "unsupported mana recipient"));
     }
     let riders = steps
