@@ -5098,7 +5098,7 @@ mod tests {
         assert_eq!(
             test_refs(ability(&gain, &count), true).unwrap_err().0,
             "other:context",
-            "a deferred object operand leaves the instruction's order unproved"
+            "a deferred counter-count references a competing object with unproved order"
         );
 
         let fight = json!({"effect":"fight","a":target,

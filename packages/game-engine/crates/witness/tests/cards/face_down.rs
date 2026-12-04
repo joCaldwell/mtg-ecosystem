@@ -399,6 +399,12 @@ fn megamorph_turns_face_up_with_a_counter_and_its_trigger_targets() {
     let object = game.current(ainok).unwrap();
     assert!(!object.face_down);
     assert_eq!(object.plus_one_counters, 1.into());
+    assert!(game.state.rules.history.records.iter().any(|row| {
+        matches!(&row.fact, mtg_core::HistoryFact::CountersPlaced { change, route, .. }
+            if change.placed_by == Some(PlayerId(0)) && change.delta() == 1.into()
+                && serde_json::to_value(route).unwrap() == "megamorph"
+                && matches!(change.holder, CounterHolder::Permanent { object, .. } if object == ainok))
+    }));
     let c = game.characteristics(ainok).unwrap();
     assert_eq!((c.power, c.toughness), (Some(3.into()), Some(2.into())));
     Driver::pick_object(&mut game, anthem);

@@ -854,7 +854,11 @@ fn check_event_branches(
         } if *threshold == 0 || !counter.admitted() => {
             return Err(KirError::Unaudited("counter threshold".into()));
         }
-        EventPattern::CountersPlaced { counter, .. } if !counter.admitted() => {
+        // CR 606.4: positive loyalty costs also place counters. Their kind
+        // is authorized by the loyalty path, outside ordinary counter verbs.
+        EventPattern::CountersPlaced { counter, .. }
+            if !counter.admitted() && *counter != CounterKind::Loyalty =>
+        {
             return Err(KirError::Unaudited("counter placement kind".into()));
         }
         // Spending a unit names an independent ability slot (CR 106.6).

@@ -1122,19 +1122,23 @@ fn counter_placement_route(
         && let CounterHolder::Permanent { object, controller } = change.holder
         && entry.occurrence == occurrence.id
         && change.placed_by == Some(controller)
-        && (occurrence
-            .actual
-            .moves()
-            .any(|m| m.successor == object && m.destination == Zone::Battlefield)
-            || occurrence
-                .actual
-                .creation
-                .as_ref()
-                .is_some_and(|creation| creation.objects.contains(&object)))
     {
         // CR 122.6a, 306.5b, 714.3a: the admitted entry effects
         // have no printed placer. The entering controller puts them on.
-        return Ok(Route::Entry);
+        let member = entry.member as usize;
+        let entrant = if let Some(creation) = &occurrence.actual.creation {
+            creation.objects.get(member).copied()
+        } else {
+            occurrence
+                .actual
+                .moves()
+                .nth(member)
+                .filter(|m| m.from != Zone::Battlefield && m.destination == Zone::Battlefield)
+                .map(|m| m.successor)
+        };
+        if entrant == Some(object) {
+            return Ok(Route::Entry);
+        }
     }
     let (route, placer) = match (cause, &occurrence.proposed, change.holder) {
         (

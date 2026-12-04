@@ -494,7 +494,8 @@ fn validate_trigger_branch(
             txn.validate_fact_identity(holder)?;
             holder.zone == Zone::Battlefield
                 && matches!(change.holder, CounterHolder::Permanent { object, controller }
-                        if object == holder.object && controller.0 < 4)
+                        if object == holder.object && controller.0 < 4
+                            && (change.current > change.previous || controller == holder.controller))
                 && !change.previous.is_negative()
                 && !change.current.is_negative()
                 && change.placed_by.is_none_or(|player| player.0 < 4)

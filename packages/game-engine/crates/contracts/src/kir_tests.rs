@@ -23,6 +23,16 @@ fn event_alternatives_check_each_branch_and_intersect_scalar_roles() {
     assert!(pair(entry.clone(), death).supplies_object(EventObjectRole::ZoneChangeSuccessor));
     check_event(&pair(attack.clone(), attack), false).unwrap();
 
+    let placement = EventPattern::CountersPlaced {
+        object: Pred::default(),
+        counter: CounterKind::Loyalty,
+        placer: Some(PlayerExpr::you(Context::Triggered)),
+    };
+    assert!(placement.supplies_amount(EventAmountRole::Occurrence));
+    let mixed = pair(placement, entry.clone());
+    check_event(&mixed, false).unwrap();
+    assert!(!mixed.supplies_amount(EventAmountRole::Occurrence));
+
     let bad = EventPattern::Enters {
         object: Pred(vec![Atom::Is {
             object: Ref::AttachedTo,
