@@ -113,8 +113,17 @@ pub(super) fn lower(
                 to: entry,
             }));
         }
-        if let Some(choice) = chosen(cx, what, entry)? {
+        if let Some(choice) = chosen(cx, what, entry.clone())? {
             return Ok(choice);
+        }
+        // CR 608.2c: "that card" names the card the account resolved it to,
+        // announced once; it enters through the same move as a printed
+        // target (CR 303.4f: an Aura's host is asked as it enters). CR
+        // 310.9a's battle entry has no path: admission rejects battle cards
+        // (`mtg_contracts::CardKind::CARD_TYPES`), so admitting them must
+        // give this entry its protector choice.
+        if let Some(slot) = referent::own_graveyard_card(cx, what)? {
+            return Ok(Instruction::move_target(slot, entry, cx.source_block));
         }
         let slot = bind_graveyard_target(cx.program, cx.slots, what, false)?;
         if controller.is_none()
