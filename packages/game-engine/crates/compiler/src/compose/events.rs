@@ -518,18 +518,26 @@ pub(super) fn pattern(
                 ObjectFilterCounterConstraintsItemCounter as PrintedCounter,
                 TriggerCounterChangeDirection as Direction,
             };
-            if !only(trigger, &["direction", "counter", "on", "match"]) {
+            let placement = matches!(
+                (change.direction, change.r#match.as_ref()),
+                (Direction::Put, CounterChangeMatch::OneOrMore(m))
+                    if m.recipients == ast::CounterChangeMatchOneOrMoreRecipients::Each
+            );
+            if !only(trigger, &["direction", "counter", "on", "match", "by"])
+                || change.by.is_some() && !placement
+            {
                 return Ok(None);
             }
-            let (threshold, increasing) = match (change.direction, change.r#match.as_ref()) {
-                (Direction::Put, CounterChangeMatch::CrossesUpward(m)) => (
+            let crossing = match (change.direction, change.r#match.as_ref()) {
+                _ if placement => None,
+                (Direction::Put, CounterChangeMatch::CrossesUpward(m)) => Some((
                     u32::try_from(m.threshold)
                         .ok()
                         .filter(|&threshold| threshold > 0)
                         .ok_or_else(|| trigger_field(name, "match.threshold"))?,
                     true,
-                ),
-                (Direction::Remove, CounterChangeMatch::LastRemoved(_)) => (1, false),
+                )),
+                (Direction::Remove, CounterChangeMatch::LastRemoved(_)) => Some((1, false)),
                 _ => return Err(trigger_field(name, "match")),
             };
             let CounterChangeRecipient::CounterChangeSingleRecipient(recipient) = &*change.on
@@ -544,11 +552,27 @@ pub(super) fn pattern(
             };
             let counter = crate::operands::object_counter_kind(&counter.r#type)
                 .map_err(|_| trigger_field(name, "counter"))?;
-            Ok(Some(EventPattern::CounterThreshold {
-                object: subject(&object.what)?,
+            let object = subject(&object.what)?;
+            if let Some((threshold, increasing)) = crossing {
+                return Ok(Some(EventPattern::CounterThreshold {
+                    object,
+                    counter,
+                    threshold,
+                    increasing,
+                }));
+            }
+            let placer = match change.by.as_deref() {
+                None => None,
+                Some(ast::PlayerRef::You(_)) => Some(you()),
+                Some(ast::PlayerRef::AnOpponent(_)) => {
+                    Some(PlayerExpr::opponents(Context::Triggered))
+                }
+                _ => return Err(trigger_field(name, "by")),
+            };
+            Ok(Some(EventPattern::CountersPlaced {
+                object,
                 counter,
-                threshold,
-                increasing,
+                placer,
             }))
         }),
         T::DealsDamage(damage)

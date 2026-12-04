@@ -1406,12 +1406,14 @@ fn apply_leaf(
             ActivatedAbilityIdentity::Granted { .. } => false,
         };
     }
-    let quantities = std::mem::take(&mut txn.quantity_log);
+    let mut quantities = std::mem::take(&mut txn.quantity_log);
     let id = OccurrenceId {
         batch,
         path: path.to_vec(),
     };
-    let counter_changes = txn.committed_counter_changes(prior, &id, cause, proposed, &actual)?;
+    let counter_changes =
+        txn.committed_counter_changes(prior, &id, cause, proposed, &actual, &quantities)?;
+    quantities.retain(|row| !row.applied.is_empty());
     out.push(OccurrenceResult {
         id,
         before,

@@ -617,7 +617,7 @@ pub(super) fn counted(cx: &mut StepCx<'_>, amount: &ast::Amount) -> Result<Amoun
         return Err(unproved());
     }
     if producer.step == "/trigger" {
-        return if cx.event.amount {
+        return if cx.event.supplies_amount(kir::EventAmountRole::Occurrence) {
             Ok(Amount::Var {
                 of: Ref::EventAmount,
             })

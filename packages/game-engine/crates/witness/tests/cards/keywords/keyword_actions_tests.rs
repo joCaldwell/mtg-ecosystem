@@ -588,6 +588,15 @@ fn proliferate_selects_permanents_and_players_and_adds_every_existing_kind() {
     assert_eq!(game.state.rules.players[1].poison_counters, 2.into());
     assert_eq!(game.state.rules.players[1].energy_counters, 3.into());
     assert_eq!(game.state.rules.players[2].poison_counters, 1.into());
+    for kind in ["poison", "energy"] {
+        assert!(game.state.rules.history.records.iter().any(|row| {
+            matches!(&row.fact, mtg_core::HistoryFact::CountersPlaced { change, route, holder: None }
+                if change.holder == (CounterHolder::Player { player: PlayerId(1) })
+                    && change.placed_by == Some(PlayerId(0)) && change.delta() == 1.into()
+                    && matches!(&change.counter, mtg_contracts::kir::CounterKind::Named { name } if name == kind)
+                    && serde_json::to_value(route).unwrap() == "instruction")
+        }));
+    }
     assert_eq!(
         game.state.rules.libraries[&PlayerId(0)].len(),
         draw_before - 1
