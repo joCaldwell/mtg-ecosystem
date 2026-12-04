@@ -453,6 +453,7 @@ pub(crate) fn lower_static(
             ast::ReplacementEvent::CreateToken(_) | ast::ReplacementEvent::PutCounters(_) => {
                 quantity_replacement(&x.replacement)?
             }
+            ast::ReplacementEvent::TapForMana(event) => mana_replacement(&x.replacement, event)?,
             _ => damage_replacement(&x.replacement)?,
         },
         S::SpellAdditionalCost(_) => return Err(gap("spell-additional-cost")),
@@ -2495,6 +2496,47 @@ fn quantity_replacement(r: &ast::ReplacementInstruction) -> Result<StaticAbility
     Ok(rule(
         FunctioningZone::Battlefield,
         StaticRule::ModifyQuantity { event, change },
+        None,
+    ))
+}
+
+/// CR 106.12a–b: the activator pays the permanent's own {T} cost. This
+/// replacement watches each such activation by the static's controller.
+/// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+fn mana_replacement(
+    r: &ast::ReplacementInstruction,
+    event: &ast::ReplacementEventTapForMana,
+) -> Result<StaticAbility, Failure> {
+    use ast::ReplacementInstructionReplace::ModifyQuantity;
+    use ast::ReplacementInstructionReplaceModifyQuantityChange::Multiply;
+    let factor = match &*r.replace {
+        ModifyQuantity(modify) => match &*modify.change {
+            Multiply(multiply) if multiply.factor >= 2 => Quantity::from(multiply.factor),
+            _ => return Err(gap("replacement:mana-noncommuting")),
+        },
+        _ => return Err(gap("replacement:mana-noncommuting")),
+    };
+    if r.occurrence != ast::EffectCreateDelayedTriggerOccurrence::Each
+        || r.condition.is_some()
+        || r.optional.is_some()
+        || event.quantity.is_some()
+        || !matches!(event.by.as_deref(), Some(ast::PlayerRef::You(_)))
+        || !matches!(&*event.what, ast::ObjectRef::Filter(selection)
+            if one(&selection.count)
+                && selection.up_to.is_none()
+                && selection.group_constraints.is_none()
+                && selection.random.is_none()
+                && selection.filter.cls == Some(ast::ObjectFilterCls::Permanent)
+                && present_fields(&selection.filter) == ["cls"])
+    {
+        return Err(gap("replacement:mana-qualifier"));
+    }
+    Ok(rule(
+        FunctioningZone::Battlefield,
+        StaticRule::ModifyQuantity {
+            event: kir::QuantityEvent::ProduceMana,
+            change: mtg_contracts::QuantityModification::Multiply { factor },
+        },
         None,
     ))
 }
