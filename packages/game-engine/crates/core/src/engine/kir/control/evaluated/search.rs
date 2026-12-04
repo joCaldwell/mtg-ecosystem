@@ -595,7 +595,11 @@ fn settle_found_cards(
         &[]
     };
     let entering: Vec<(ObjectId, Option<AttachmentHost>)> = if battlefield {
-        txn.search_entrants(RulesTxn::entry_cards(destination, found), &answers.hosts)?
+        txn.search_entrants(
+            RulesTxn::entry_cards(destination, found),
+            &answers.hosts,
+            None,
+        )?
     } else {
         found.iter().map(|o| (*o, None)).collect()
     };
@@ -685,6 +689,7 @@ fn search_entry_question(
         &answers.hosts,
         &answers.paid,
         &answers.revealed,
+        None,
     )
 }
 fn continue_search_entry(

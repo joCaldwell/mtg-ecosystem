@@ -1,7 +1,7 @@
 use super::*;
 use mtg_compiler::compile_frozen_witness as compile_fixture;
 use mtg_contracts::canonical;
-use mtg_core::{Budget, Game, MatchConfig, Prepared, QueryResult, QueryValue};
+use mtg_core::{Budget, Game, MatchConfig, ObjectId, Prepared, QueryResult, QueryValue};
 #[cfg(test)]
 mod reactive_tests {}
 
@@ -2242,7 +2242,7 @@ fn generic_policy_pays_an_opponents_ward_it_can_afford() {
 
 #[test]
 fn mana_policy_stops_when_a_triggered_addition_pays_the_cost() {
-    use mtg_core::testkit::{Board, CardId, Driver, FixtureCatalog, GameTestkit, TurnStep};
+    use mtg_core::testkit::{Board, CardId, Driver, FixtureCatalog, TurnStep};
 
     let mut catalog = FixtureCatalog::Witness.get().clone();
     let mtg_compiler::CompileResult::Lowered { definition } = compile_fixture(
@@ -2276,8 +2276,50 @@ fn mana_policy_stops_when_a_triggered_addition_pays_the_cost() {
         Driver::pass(&mut game);
     }
     Driver::cast(&mut game, CardId(4));
+    assert_mana_policy_finishes_after_one_activation(&catalog, &mut game, enchanted, spare);
+}
 
-    let mut strategy = strategy(&catalog);
+#[test]
+fn mana_policy_stops_when_a_replaced_production_pays_the_cost() {
+    use mtg_core::testkit::{Board, CardId, Driver, FixtureCatalog, TurnStep};
+
+    let mut catalog = FixtureCatalog::Witness.get().clone();
+    let mtg_compiler::CompileResult::Lowered { definition } = compile_fixture(
+        mtg_compiler::fixtures::CURRENT_HEADER,
+        entry_record!("a3a8a044-283d-443e-bc40-c2f826d70c22"),
+    ) else {
+        panic!("Mana Reflection fixture did not lower");
+    };
+    catalog.definitions.push(*definition);
+    catalog
+        .definitions
+        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
+    let mut game = Game::new(
+        Board::new(catalog.clone(), "mana-policy-multiplied-production")
+            .seats(2)
+            .step(TurnStep::PrecombatMain)
+            .permanent_or_hand("Mana Reflection", 0, 0, false)
+            .permanent_or_hand("Forest", 0, 0, false)
+            .permanent_or_hand("Mountain", 0, 0, false)
+            .permanent_or_hand("Grizzly Bears", 0, 0, true)
+            .libraries("Forest", 4)
+            .prepare(),
+    );
+    let forest = Driver::object(&game, 1);
+    let spare = Driver::object(&game, 2);
+    Driver::cast(&mut game, CardId(3));
+    assert_mana_policy_finishes_after_one_activation(&catalog, &mut game, forest, spare);
+}
+
+fn assert_mana_policy_finishes_after_one_activation(
+    catalog: &Catalog,
+    game: &mut Game,
+    activated: ObjectId,
+    spare: ObjectId,
+) {
+    use mtg_core::testkit::{Driver, GameTestkit};
+
+    let mut strategy = strategy(catalog);
     let mut choose = |game: &mut Game| {
         let request = Driver::request(game, 1);
         let QueryResult::Complete(QueryValue::Observation(observation)) =
@@ -2287,31 +2329,31 @@ fn mana_policy_stops_when_a_triggered_addition_pays_the_cost() {
         };
         strategy.choose_with_game(&observation, game).unwrap()
     };
-    let first = choose(&mut game);
+    let first = choose(game);
     assert!(matches!(
         first,
         Answer::Pay {
             pay: PayAnswer::Activate { .. }
         }
     ));
-    Driver::answer(&mut game, 1, first);
-    let second = choose(&mut game);
-    assert!(game.current(enchanted).unwrap().tapped);
+    Driver::answer(game, 1, first);
+    let second = choose(game);
+    assert!(game.current(activated).unwrap().tapped);
     assert!(matches!(
         second,
         Answer::Pay {
             pay: PayAnswer::Finish { .. }
         }
     ));
-    Driver::answer(&mut game, 1, second);
-    let spend = choose(&mut game);
+    Driver::answer(game, 1, second);
+    let spend = choose(game);
     assert!(matches!(
         spend,
         Answer::Pay {
             pay: PayAnswer::Spend { .. }
         }
     ));
-    Driver::answer(&mut game, 1, spend);
-    assert_eq!(Driver::request(&mut game, 1).reason, Reason::Priority);
+    Driver::answer(game, 1, spend);
+    assert_eq!(Driver::request(game, 1).reason, Reason::Priority);
     assert!(!game.current(spare).unwrap().tapped);
 }

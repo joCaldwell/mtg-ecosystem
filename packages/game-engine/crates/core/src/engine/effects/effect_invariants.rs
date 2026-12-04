@@ -417,13 +417,7 @@ fn validate_durations(txn: &RulesTxn) -> Result<(), String> {
     let rules = &txn.state.rules;
     let holds = |effect: &ResolvedEffect| match &effect.duration.until {
         Until::AsLongAs { cond } => txn
-            .evaluate_condition(
-                &CondCtx::Effect {
-                    source: effect.origin.source,
-                    controller: effect.origin.controller,
-                },
-                cond,
-            )
+            .evaluate_condition(&CondCtx::duration(effect), cond)
             .map(Some),
         _ => Ok(None),
     };

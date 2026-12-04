@@ -15,16 +15,56 @@ pub(super) fn effect(what: SetExpr, changes: Vec<Change>, until: Until) -> Verb 
 
 /// CR 611.2a-b, 514.2: how long a resolving continuous effect lasts. No
 /// stated duration is indefinite. Each verb admits its own subset and names
-/// its own failure.
-pub(super) fn until(context: Context, duration: Option<&ast::Duration>) -> Option<Until> {
+/// its own failure. `recipient` is the lowered set the effect captures,
+/// once known (CR 611.2c).
+pub(super) fn until(
+    cx: &StepCx<'_>,
+    duration: Option<&ast::Duration>,
+    recipient: Option<&SetExpr>,
+) -> Option<Until> {
     match duration {
         None => Some(Until::Indefinite),
         Some(ast::Duration::EndOfTurn(_) | ast::Duration::ThisTurn(_)) => Some(Until::EndOfTurn),
         Some(ast::Duration::YourNextTurn(_)) => Some(Until::ControllerNextTurn),
         Some(ast::Duration::AsLongAs(d)) => {
-            as_long_as(context, &d.condition).map(|cond| Until::AsLongAs { cond })
+            as_long_as(cx, &d.condition, recipient).map(|cond| Until::AsLongAs { cond })
         }
         Some(_) => None,
+    }
+}
+
+/// CR 611.2b-c: a verb whose "as long as" bound may name the objects it
+/// captures reads the bound twice. `Ok(None)` defers an "as long as" that
+/// failed without them; any other unread duration fails with `unread`.
+fn early_until(
+    cx: &StepCx<'_>,
+    duration: Option<&ast::Duration>,
+    unread: &dyn Fn() -> Failure,
+) -> Result<Option<Until>, Failure> {
+    match until(cx, duration, None) {
+        Some(until) => Ok(Some(until)),
+        None if matches!(duration, Some(ast::Duration::AsLongAs(_))) => Ok(None),
+        None => Err(unread()),
+    }
+}
+
+/// The deferred bound, read with the captured objects. While deferred, any
+/// failure of the verb's own operands is still the duration's, as it was
+/// when the duration was read first.
+fn late_until(
+    cx: &StepCx<'_>,
+    duration: Option<&ast::Duration>,
+    early: Option<Until>,
+    what: Result<SetExpr, Failure>,
+    unread: &dyn Fn() -> Failure,
+) -> Result<(SetExpr, Until), Failure> {
+    match early {
+        Some(until) => Ok((what?, until)),
+        None => {
+            let what = what.map_err(|_| unread())?;
+            let until = until(cx, duration, Some(&what)).ok_or_else(unread)?;
+            Ok((what, until))
+        }
     }
 }
 
@@ -34,7 +74,12 @@ pub(super) fn until(context: Context, duration: Option<&ast::Duration>) -> Optio
 /// battlefield" is its source incarnation there (CR 400.7). A spell's
 /// source is never on the battlefield, so only a permanent's ability has a
 /// bound.
-fn as_long_as(context: Context, condition: &ast::Condition) -> Option<kir::Cond> {
+fn as_long_as(
+    cx: &StepCx<'_>,
+    condition: &ast::Condition,
+    recipient: Option<&SetExpr>,
+) -> Option<kir::Cond> {
+    let context = cx.context;
     if context == Context::Spell {
         return None;
     }
@@ -56,6 +101,20 @@ fn as_long_as(context: Context, condition: &ast::Condition) -> Option<kir::Cond>
         });
     }
     let reject = || step("duration", "as_long_as");
+    // CR 611.2c: a printed mention of the captured recipient ("that
+    // creature") names it, resolved by the step's own referent reading.
+    let recipient = match recipient {
+        Some(SetExpr::One {
+            object: object @ Ref::Target { .. },
+        }) => Some(object),
+        _ => None,
+    };
+    let object = |_: &str, what: &ast::ObjectRef, previous: bool| {
+        let named = referent::permanent(cx, what).map_err(|_| reject())?;
+        (!previous && recipient == Some(&named))
+            .then_some(named)
+            .ok_or_else(reject)
+    };
     let site = crate::compose::condition::Site {
         you: PlayerExpr::you(context),
         resolved: None,
@@ -63,7 +122,7 @@ fn as_long_as(context: Context, condition: &ast::Condition) -> Option<kir::Cond>
         set: &|_, _| Err(reject()),
         amount: &|_| Err(reject()),
         reject: &|_| reject(),
-        object: None,
+        object: recipient.is_some().then_some(&object),
         at: crate::compose::condition::ReadAt::Duration,
         leaf: None,
         vars: &crate::compose::vars::VarIds::default(),
@@ -104,15 +163,40 @@ pub(super) fn control(
     duration: Option<&ast::Duration>,
 ) -> Result<Instruction, Failure> {
     uncounted(cx)?;
-    let until = match duration {
-        Some(ast::Duration::ThisTurn(_) | ast::Duration::YourNextTurn(_)) => None,
-        _ => until(cx.context, duration),
+    let spelled = duration.map(variant).unwrap_or_default();
+    let unread = || step("gain-control", &format!("duration:{spelled}"));
+    if matches!(
+        duration,
+        Some(ast::Duration::ThisTurn(_) | ast::Duration::YourNextTurn(_))
+    ) {
+        return Err(unread());
+    }
+    let early = early_until(cx, duration, &unread)?;
+    let controller = match gain_controller(cx, who) {
+        Ok(controller) => controller,
+        Err(_) if early.is_none() => return Err(unread()),
+        Err(failure) => return Err(failure),
     };
-    let Some(until) = until else {
-        let spelled = duration.map(variant).unwrap_or_default();
-        return Err(step("gain-control", &format!("duration:{spelled}")));
+    let Some(controller) = controller else {
+        let until = early.ok_or_else(unread)?;
+        return owners_regain(cx, who, what, until);
     };
-    let controller = match who {
+    let what = objects(cx, what);
+    let (what, until) = late_until(cx, duration, early, what, &unread)?;
+    Ok(cx.act(effect(
+        what,
+        vec![Change::Controller { player: controller }],
+        until,
+    )))
+}
+
+/// CR 109.5: the player who gains control; `None` for "each player", whose
+/// owners regain theirs.
+fn gain_controller(
+    cx: &mut StepCx<'_>,
+    who: &ast::PlayerRef,
+) -> Result<Option<PlayerExpr>, Failure> {
+    Ok(Some(match who {
         ast::PlayerRef::You(_) => PlayerExpr::you(cx.context),
         ast::PlayerRef::TargetOpponent(target) => match &**target {
             ast::PlayerRefTargetOpponent {
@@ -131,20 +215,14 @@ pub(super) fn control(
         ast::PlayerRef::TargetPlayer(_) => {
             lower_player_ref(cx.program, cx.slots, who.clone(), cx.context)?
         }
-        ast::PlayerRef::EachPlayer(_) => return owners_regain(cx, who, what, until),
+        ast::PlayerRef::EachPlayer(_) => return Ok(None),
         other => {
             return Err(step(
                 "gain-control",
                 &format!("controller:{}", variant(other)),
             ));
         }
-    };
-    let what = objects(cx, what)?;
-    Ok(cx.act(effect(
-        what,
-        vec![Change::Controller { player: controller }],
-        until,
-    )))
+    }))
 }
 
 /// CR 608.2c, 108.3: "each player gains control of all [permanents] they
@@ -528,9 +606,10 @@ fn setter(
     changes: Vec<Change>,
     duration: &ast::Duration,
 ) -> Result<Instruction, Failure> {
-    let until = until(cx.context, Some(duration))
-        .ok_or_else(|| operand("characteristic_duration", variant(duration)))?;
-    let what = objects(cx, what)?;
+    let unread = || operand("characteristic_duration", variant(duration));
+    let early = early_until(cx, Some(duration), &unread)?;
+    let what = objects(cx, what);
+    let (what, until) = late_until(cx, Some(duration), early, what, &unread)?;
     Ok(cx.act(effect(what, changes, until)))
 }
 

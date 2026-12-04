@@ -228,7 +228,9 @@ fn next_linked_entry_question(
             .copied()
             .filter(|(object, _)| found.contains(object))
             .collect();
-        if let Some(question) = txn.next_entry_question(player, &found, &hosts, &paid, &revealed)? {
+        if let Some(question) =
+            txn.next_entry_question(player, &found, &hosts, &paid, &revealed, None)?
+        {
             return Ok(Some((player, question)));
         }
     }
@@ -270,7 +272,7 @@ fn linked_return_step(txn: &mut RulesTxn, mut group: PendingReturn) -> Result<()
         .map(|link| link.exiled)
         .filter(|object| txn.linked_card_present(*object))
         .collect();
-    let entering = txn.search_entrants(&found, &group.hosts)?;
+    let entering = txn.search_entrants(&found, &group.hosts, None)?;
     if !entering.is_empty() {
         txn.commit_entry_group(
             BatchCause::LinkedReturn,

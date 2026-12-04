@@ -78,6 +78,6 @@ fn resolution_attachment_legal(
     Ok(source != target
         && present(source)
         && present(target)
-        && txn.attachment_target_type_valid(source, target)?
+        && txn.attachment_legal(source, target)?
         && !txn.protected_from(target, txn.color_layer(source)?.as_ref())?)
 }

@@ -80,15 +80,18 @@ impl RulesTxn {
     }
 
     /// CR 303.4f: the objects a found Aura could enchant as it enters: on
-    /// the battlefield already, never chosen as a target (Hexproof and
-    /// Shroud do not apply), but never one with protection from it. `None`
-    /// for a card that is no Aura.
+    /// the battlefield already, allowed by its enchant restriction under the
+    /// controller it enters under (the `foreign` one, else its owner, CR
+    /// 110.2a), never chosen as a target (Hexproof and Shroud do not apply),
+    /// but never one with protection from it. `None` for a card that is no
+    /// Aura.
     #[inline]
     pub(in crate::engine) fn entry_hosts(
         &self,
         aura: ObjectId,
+        foreign: Option<PlayerId>,
     ) -> Result<Option<Vec<AttachmentHost>>, String> {
-        entry_hosts(self, aura)
+        entry_hosts(self, aura, foreign)
     }
 
     /// CR 303.4a: check whether a departed host could have been legal.
@@ -105,8 +108,9 @@ impl RulesTxn {
         &self,
         found: &[ObjectId],
         hosts: &[(ObjectId, AttachmentHost)],
+        foreign: Option<PlayerId>,
     ) -> Result<Vec<(ObjectId, Option<AttachmentHost>)>, String> {
-        search_entrants(self, found, hosts)
+        search_entrants(self, found, hosts, foreign)
     }
 
     /// The next entry question of a battlefield search: first each found
@@ -116,7 +120,8 @@ impl RulesTxn {
     /// the payments already chosen (CR 119.4, 614.1c), then each entrant
     /// with an entry reveal, whether or not a hand card matches (CR
     /// 701.20a). `hosts`, `paid` and `revealed` must be exactly the answers
-    /// given so far, in that order.
+    /// given so far, in that order; `foreign` is the controller the cards
+    /// enter under when it is not their owner.
     #[inline]
     pub(in crate::engine) fn next_entry_question(
         &self,
@@ -125,8 +130,9 @@ impl RulesTxn {
         hosts: &[(ObjectId, AttachmentHost)],
         paid: &[(ObjectId, bool)],
         revealed: &[(ObjectId, Option<ObjectId>)],
+        foreign: Option<PlayerId>,
     ) -> Result<Option<EntryQuestion>, String> {
-        next_entry_question(self, player, found, hosts, paid, revealed)
+        next_entry_question(self, player, found, hosts, paid, revealed, foreign)
     }
 
     /// The saved answers of a battlefield search are, structurally, its own
@@ -335,7 +341,11 @@ fn may_enter_battlefield(txn: &RulesTxn, card: CardId) -> Result<bool, String> {
     let kind = txn.definition(card)?.characteristics.kind;
     Ok(!matches!(kind, CardKind::Instant | CardKind::Sorcery))
 }
-fn entry_hosts(txn: &RulesTxn, aura: ObjectId) -> Result<Option<Vec<AttachmentHost>>, String> {
+fn entry_hosts(
+    txn: &RulesTxn,
+    aura: ObjectId,
+    foreign: Option<PlayerId>,
+) -> Result<Option<Vec<AttachmentHost>>, String> {
     let characteristics = txn.structural_characteristics(aura)?;
     if !characteristics.has_supported_aura_subtypes() {
         return Ok(None);
@@ -348,12 +358,14 @@ fn entry_hosts(txn: &RulesTxn, aura: ObjectId) -> Result<Option<Vec<AttachmentHo
                 .collect(),
         ));
     }
+    // CR 110.2a, 303.4e: "you" is the player it enters under.
+    let you = foreign.unwrap_or(txn.state.rules.cards[&aura.card].owner);
     let mut hosts = vec![];
     for object in txn.state.rules.objects.values() {
         if object.id != aura
             && object.present_on_battlefield()
             && txn.is_live(object.controller)
-            && txn.attachment_target_type_valid(aura, object.id)?
+            && txn.enchant_allows(aura, object.id, you)?
             && txn.protected_from(object.id, &characteristics) == Ok(false)
         {
             hosts.push(AttachmentHost::Object(object.id));
@@ -374,15 +386,19 @@ fn historical_host_compatible(
         .as_ref()
         .and_then(|spell| spell.targets.first())
         .is_some_and(|spec| match spec.domain {
-            TargetDomain::BattlefieldPermanent => spec.filter.as_ref().is_some_and(|filter| {
-                filter.types.is_empty()
-                    || filter.types.iter().any(|kind| match kind {
-                        // CR 303.4f: the Aura can enter only attached to a
-                        // legal host. Replay proves its type at entry.
-                        CardKind::Creature => txn.historical_creature_possible(printed),
-                        _ => printed.has_type(*kind),
-                    })
-            }),
+            // A departed host's controller at the choice is not kept, so
+            // replay reads only the restriction's types.
+            TargetDomain::BattlefieldPermanent | TargetDomain::ControlledBattlefieldPermanent => {
+                spec.filter.as_ref().is_some_and(|filter| {
+                    filter.types.is_empty()
+                        || filter.types.iter().any(|kind| match kind {
+                            // CR 303.4f: the Aura can enter only attached to a
+                            // legal host. Replay proves its type at entry.
+                            CardKind::Creature => txn.historical_creature_possible(printed),
+                            _ => printed.has_type(*kind),
+                        })
+                })
+            }
             _ => false,
         }))
 }
@@ -390,13 +406,14 @@ fn search_entrants(
     txn: &RulesTxn,
     found: &[ObjectId],
     hosts: &[(ObjectId, AttachmentHost)],
+    foreign: Option<PlayerId>,
 ) -> Result<Vec<(ObjectId, Option<AttachmentHost>)>, String> {
     let mut entrants = vec![];
     for object in found {
         if !txn.may_enter_battlefield(object.card)? {
             continue;
         }
-        match txn.entry_hosts(*object)? {
+        match txn.entry_hosts(*object, foreign)? {
             None => entrants.push((*object, None)),
             // CR 303.4g: a chosen host that has since left (its
             // controller conceded) leaves the Aura in its original zone.
@@ -418,13 +435,14 @@ fn next_entry_question(
     hosts: &[(ObjectId, AttachmentHost)],
     paid: &[(ObjectId, bool)],
     revealed: &[(ObjectId, Option<ObjectId>)],
+    foreign: Option<PlayerId>,
 ) -> Result<Option<EntryQuestion>, String> {
     let mut attached = hosts.iter().peekable();
     for object in found {
         if !txn.may_enter_battlefield(object.card)? {
             continue;
         }
-        let Some(legal) = txn.entry_hosts(*object)? else {
+        let Some(legal) = txn.entry_hosts(*object, foreign)? else {
             continue;
         };
         // An answered Aura stays answered, even if its host has left
@@ -475,7 +493,7 @@ fn next_entry_question(
     }
     let mut committed = Quantity::zero();
     let mut answered = paid.iter();
-    for (object, _) in txn.search_entrants(found, hosts)? {
+    for (object, _) in txn.search_entrants(found, hosts, foreign)? {
         let Some(amount) = txn.entry_life_cost(object)? else {
             continue;
         };
@@ -501,7 +519,7 @@ fn next_entry_question(
         return Err("search entry payment without an entrant".into());
     }
     let mut answered = revealed.iter();
-    for (object, _) in txn.search_entrants(found, hosts)? {
+    for (object, _) in txn.search_entrants(found, hosts, foreign)? {
         let Some(EntryChoice::Reveal(filter)) = txn.entry_choice(object)? else {
             continue;
         };
@@ -570,7 +588,7 @@ fn valid_entry_answers(
             Some(current) => {
                 current.id == host
                     && current.present_on_battlefield()
-                    && txn.attachment_target_type_valid(*aura, host)?
+                    && txn.enchant_allows(*aura, host, txn.state.rules.cards[&aura.card].owner)?
                     && txn.protected_from(host, printed) == Ok(false)
             }
             None => {

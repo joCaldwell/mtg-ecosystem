@@ -52,7 +52,7 @@ const REJECTED: [(&str, &str, &str); 8] = [
     (
         frozen!("0f5ac364-447b-4c43-9aed-6098dc0bab82"),
         "account",
-        "account:keyword:enchant:qualified-attachment-predicate",
+        "account:keyword:enchant:filter:has_attached",
     ),
     // Iridian Maelstrom: each creature that isn't all colors.
     (

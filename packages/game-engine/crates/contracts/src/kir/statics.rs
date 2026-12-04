@@ -252,6 +252,9 @@ pub enum QuantityEvent {
         recipients: CounterRecipients,
         origin: ReplacementOrigin,
     },
+    /// Mana produced when the static's controller taps a permanent for mana
+    /// (CR 106.12a–b). A resolving mana effect or triggered child has no tap.
+    ProduceMana,
 }
 
 /// CR 120.2, 510.2: the damage a damage rule or prevention effect watches.
@@ -736,6 +739,7 @@ fn predicate_in_layer(filter: &Pred, layer: Layer) -> bool {
         | Atom::Is { .. }
         | Atom::SharesCreatureTypeWith { .. }
         | Atom::ChosenValue { .. }
+        | Atom::AttachedTo { .. }
         | Atom::History { .. } => false,
     })
 }
@@ -829,6 +833,7 @@ fn cda_pred(filter: &Pred, battlefield: bool) -> bool {
         | Atom::ChosenValue { .. }
         | Atom::CommanderOf { .. }
         | Atom::SharesCreatureTypeWith { .. }
+        | Atom::AttachedTo { .. }
         | Atom::History { .. } => false,
     })
 }
@@ -1006,6 +1011,7 @@ fn declaration_pred_valid(filter: &Pred) -> bool {
         | Atom::ChosenValue { .. }
         | Atom::CommanderOf { .. }
         | Atom::SharesCreatureTypeWith { .. }
+        | Atom::AttachedTo { .. }
         | Atom::History { .. } => false,
     })
 }
@@ -2026,6 +2032,11 @@ impl crate::StaticAbility {
                     // CR 614.1a: tokens only multiply in the first tranche;
                     // counter kinds are object counters (CR 122.1).
                     StaticRule::ModifyQuantity { event, change } => {
+                        if matches!(event, QuantityEvent::ProduceMana)
+                            && !matches!(change, crate::QuantityModification::Multiply { .. })
+                        {
+                            return invalid("replacement:mana-noncommuting");
+                        }
                         on_battlefield
                             && condition.is_none()
                             && change.validate().is_ok()
@@ -2036,7 +2047,9 @@ impl crate::StaticAbility {
                                 QuantityEvent::DrawFromEmptyLibrary => {
                                     matches!(change, crate::QuantityModification::Skip)
                                 }
-                                QuantityEvent::CreateTokens { .. } | QuantityEvent::GainLife => {
+                                QuantityEvent::CreateTokens { .. }
+                                | QuantityEvent::GainLife
+                                | QuantityEvent::ProduceMana => {
                                     matches!(change, crate::QuantityModification::Multiply { .. })
                                 }
                                 QuantityEvent::PutCounters { counter, .. } => {

@@ -1192,21 +1192,7 @@ fn enchant_target(targets: &[TargetSpec]) -> bool {
     {
         return false;
     }
-    match t.domain {
-        TargetDomain::AnyPlayer => t.filter.is_none(),
-        TargetDomain::BattlefieldPermanent => t.filter.as_ref().is_some_and(|f| {
-            f.types
-                .iter()
-                .all(|kind| !matches!(kind, CardKind::Instant | CardKind::Sorcery))
-                && f.predicate.is_none()
-                && f.non_types.is_empty()
-                && f.non_colors.is_empty()
-                && !f.opponent
-                && !f.tapped
-                && f.power.is_none()
-        }),
-        _ => false,
-    }
+    t.is_enchant_restriction()
 }
 
 /// The event row: an admitted event pattern and intervening condition
@@ -2319,9 +2305,8 @@ fn mana_spent_triggers(d: &Definition) -> Result<(), String> {
     }) {
         return cell("trigger", "mana_spent:sacrifice");
     }
-    // CR 603.7a: each activation creates one delayed trigger. An admitted
-    // creator adds one unit and no effect here increases it (CR 106.6a),
-    // so each spent unit is one activation's trigger.
+    // CR 603.7a, 106.6a: the printed creator adds one unit, and each
+    // additional unit from a multiplier carries the same spend effect.
     let one_unit = |p: &ManaProduction| match p {
         ManaProduction::Fixed { symbols } => symbols.len() == 1,
         ManaProduction::AnyColor

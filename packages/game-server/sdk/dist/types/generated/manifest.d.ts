@@ -208,6 +208,10 @@ export type Atom =
       object: Ref;
     }
   | {
+      atom: "attached_to";
+      host: Ref;
+    }
+  | {
       alternatives: Pred[];
       atom: "any_of";
     };
@@ -2625,6 +2629,9 @@ export type QuantityEvent =
       event: "put_counters";
       origin: ReplacementOrigin;
       recipients: CounterRecipients;
+    }
+  | {
+      event: "produce_mana";
     };
 /**
  * CR 614.16: whether a quantity replacement watches only events a resolving

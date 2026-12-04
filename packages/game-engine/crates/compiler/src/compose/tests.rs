@@ -2070,6 +2070,53 @@ fn rejection<'a>(raw: impl Into<Fixture<'a>>) -> String {
     }
 }
 
+#[test]
+fn mana_replacements_reject_qualified_and_noncommuting_shapes_by_name() {
+    let virtue =
+        include_str!("../../../../tests/fixtures/cards/31af78dd-e962-4d9a-b696-f3048be03486.json");
+    assert_eq!(rejection(virtue), "static:replacement:mana-qualifier");
+
+    // The other static on Damping Sphere stops at the block account. Read
+    // the exact archived replacement in isolation to exercise its lowerer.
+    let damping =
+        include_str!("../../../../tests/fixtures/cards/fd50d76c-7654-47b9-a5b6-d075874e4357.json");
+    let archive = accepted_manifest(CURRENT).unwrap();
+    let verified = ingest::verify_current_fixture(archive, damping).unwrap();
+    let card = ingest::read_card(&verified).unwrap();
+    let abilities: Vec<ast::Ability> =
+        decode(card.faces[0].1.abilities.get(), "abilities").unwrap();
+    let ast::Ability::Static(ability) = &abilities[0] else {
+        panic!("Damping Sphere's first ability is static");
+    };
+    let site = StaticSite {
+        quoted: &|_| panic!("the replacement has no quoted ability"),
+    };
+    let error = lower_static(&ability.effect, &site).unwrap_err();
+    assert_eq!(
+        crate::coverage::reason_code(&error.path, &error.reason, None),
+        "static:replacement:mana-noncommuting"
+    );
+
+    let reflection =
+        include_str!("../../../../tests/fixtures/cards/a3a8a044-283d-443e-bc40-c2f826d70c22.json");
+    let mut definition = lower_current(reflection).unwrap();
+    let mtg_contracts::StaticEffect::Rule {
+        rule: kir::StaticRule::ModifyQuantity { event, change },
+        ..
+    } = &mut definition.static_abilities[0].effect
+    else {
+        panic!("expected the quantity rule");
+    };
+    assert_eq!(*event, kir::QuantityEvent::ProduceMana);
+    *change = mtg_contracts::QuantityModification::Add { amount: 1.into() };
+    assert_eq!(
+        kir::definition_tiers(&definition),
+        Err(kir::KirError::Unaudited(
+            "cell:static:replacement:mana-noncommuting".into()
+        ))
+    );
+}
+
 const DISAGREES: &str = "compose.effects:printed_choice_limit_or_condition_disagrees_with_the_ast";
 
 #[test]
