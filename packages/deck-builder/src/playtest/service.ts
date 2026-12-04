@@ -6,7 +6,7 @@ import type { Database } from "../sqlite.ts";
 import { z } from "zod";
 import { type Actor, requireUi } from "../actor.ts";
 import { CARD_COLUMNS } from "../cards.ts";
-import { withTransaction } from "../db.ts";
+import { getSetting, setSetting, withTransaction } from "../db.ts";
 import { getDeck, requireDeck } from "../deck/service.ts";
 import { ServiceError } from "../errors.ts";
 import { getMemory, remember } from "../memory.ts";
@@ -172,17 +172,13 @@ const startSchema = z.object({
   session_id: z.string().optional(),
   expected_version: z.number().int().optional(),
 });
-/** A new game seats as many opponents as the player's latest session, on any
- * deck; someone who never added any keeps goldfishing alone. */
+/** A new game seats as many opponents as the player last chose, on any
+ * deck, stored on its own so which session was saved last never changes it;
+ * someone who never chose keeps goldfishing alone. */
+const OPPONENTS_SETTING = "playtest_opponents";
 function opponentCount(db: Database, actor: Actor): number {
-  const row = db
-    .prepare(
-      `SELECT json_array_length(payload_json, '$.frame.opponents') AS n FROM playtest_sessions
-      WHERE user_id = ? AND json_valid(payload_json) ORDER BY json_extract(payload_json, '$.updated_at') DESC LIMIT 1`,
-    )
-    .get(actor.user_id) as { n: number | null } | undefined;
-  const n = row?.n;
-  return typeof n === "number" && Number.isInteger(n) && n >= 0 && n <= MAX_OPPONENTS ? n : 0;
+  const n = Number(getSetting(db, actor, OPPONENTS_SETTING));
+  return Number.isInteger(n) && n >= 0 && n <= MAX_OPPONENTS ? n : 0;
 }
 export function startPlaytest(
   db: Database,
@@ -302,6 +298,13 @@ export function startPlaytest(
     return write(db, actor, session);
   });
 }
+/** Counts a save, refused before the version would pass what a stored
+ * session reads back (a safe integer). */
+function bump(s: PlaytestSession): void {
+  if (s.version >= Number.MAX_SAFE_INTEGER)
+    throw new ServiceError("This session has been saved too many times; start a new one");
+  s.version++;
+}
 function checkVersion(
   s: PlaytestSession,
   sessionId: unknown,
@@ -340,7 +343,8 @@ export function changePlaytest(
     );
     s.ui.selected = s.ui.selected.filter((id) => !!s.frame.objects[id]);
     if (s.ui.pinned && !s.frame.objects[s.ui.pinned]) s.ui.pinned = null;
-    s.version++;
+    bump(s);
+    if (action.type === "opponents") setSetting(db, actor, OPPONENTS_SETTING, String(action.count));
     return write(db, actor, s);
   });
 }
@@ -382,7 +386,7 @@ export function savePlaytestUi(
         );
     }
     Object.assign(s.ui, patch);
-    s.version++;
+    bump(s);
     return write(db, actor, s);
   });
 }

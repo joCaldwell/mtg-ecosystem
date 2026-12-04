@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { changePlaytest, getPlaytest, startPlaytest } from "../src/playtest/service.ts";
+import { changePlaytest, getPlaytest, savePlaytestUi, startPlaytest } from "../src/playtest/service.ts";
 import type { PlaytestAction, PlaytestView } from "../src/playtest/service.ts";
 import { OWNER } from "./actors.ts";
 import { add, newDeck, testDb } from "./helpers.ts";
@@ -938,4 +938,64 @@ test("a creature that stops being one leaves combat and deals no damage (CR 506.
   assert.equal(t.view.session.frame.objects[ring].attacking, null);
   t.act({ type: "combat-damage" });
   assert.deepEqual([seat(t, 1).life, shown(t).at(-1)!.value], [39, 1]);
+});
+
+test("a step or version at the largest safe integer refuses the next edit; the session still reads", () => {
+  const t = table();
+  const [ring] = field(t, "id-solring");
+  store(t, (stored) => { stored.frame.step = Number.MAX_SAFE_INTEGER; });
+  // Tapping logs nothing, so only the frame's own step could cross the bound.
+  assert.throws(() => t.act({ type: "tap", ids: [ring], tapped: true }), /past what the table can track/);
+  assert.equal(reload(t).frame.step, Number.MAX_SAFE_INTEGER);
+  store(t, (stored) => { stored.version = Number.MAX_SAFE_INTEGER; });
+  const s = { session_id: t.view.session.id, expected_version: Number.MAX_SAFE_INTEGER };
+  assert.throws(() => changePlaytest(t.db, OWNER, t.deck, { ...s, action: { type: "undo" } }), /saved too many times/);
+  assert.throws(() => savePlaytestUi(t.db, OWNER, t.deck, { ...s, ui: { selected: [] } }), /saved too many times/);
+  assert.equal(reload(t).version, Number.MAX_SAFE_INTEGER);
+});
+
+test("a session saved before control history keeps who controls each permanent, in every frame", () => {
+  const t = table(["id-squadron-hawk"], 3);
+  const [hawk] = field(t, "id-squadron-hawk");
+  t.act({ type: "control", ids: [hawk], seat: 2 });
+  t.act({ type: "tap", ids: [hawk], tapped: true });
+  t.act({ type: "undo" });
+  store(t, (stored) => {
+    for (const f of [stored.frame, ...stored.past, ...stored.future])
+      for (const o of Object.values(f.objects) as Record<string, unknown>[]) delete o.control;
+  });
+  const read = reload(t);
+  assert.deepEqual([read.frame.objects[hawk].control, read.future[0].objects[hawk].control, read.past.at(-1)!.objects[hawk].control], [[2], [2], []]);
+  // Seat 2 leaving returns it to you, as it would have before the save.
+  t.act({ type: "life", value: 0, seat: 2 });
+  assert.deepEqual([t.view.session.frame.objects[hawk].controller, t.view.session.frame.objects[hawk].control], [0, []]);
+});
+
+test("a batch that moves an attacker out of the creature lane and back leaves it out of combat (CR 506.4)", () => {
+  const t = table([], 1);
+  const [forest] = field(t, "id-forest");
+  t.act({ type: "move", ids: [forest], zone: "battlefield", row: "creatures" });
+  t.act({ type: "attack", ids: [forest], defender: 1 });
+  t.act({ type: "batch", actions: [
+    { type: "move", ids: [forest], zone: "battlefield", row: "lands" },
+    { type: "move", ids: [forest], zone: "battlefield", row: "creatures" },
+  ] });
+  assert.equal(t.view.session.frame.objects[forest].row, "creatures");
+  assert.equal(t.view.session.frame.objects[forest].attacking, null);
+});
+
+test("the opponent count a new game seats is the one last chosen, whichever session saved last", () => {
+  const t = table();
+  const other = newDeck(t.db);
+  add(t.db, other, "id-forest", { quantity: 20 });
+  const b = startPlaytest(t.db, OWNER, other, { mode: "practice" });
+  t.act({ type: "opponents", count: 2 });
+  changePlaytest(t.db, OWNER, other, { session_id: b.session.id, expected_version: b.session.version, action: { type: "opponents", count: 1 } });
+  // Deck A saves last, still with two seats; the last choice was one.
+  t.act({ type: "draw", count: 1 });
+  const again = startPlaytest(t.db, OWNER, t.deck, { mode: "practice", replace: true, session_id: t.view.session.id, expected_version: t.view.session.version });
+  assert.equal(again.session.frame.opponents.length, 1);
+  // Choosing none is remembered too.
+  const none = changePlaytest(t.db, OWNER, t.deck, { session_id: again.session.id, expected_version: again.session.version, action: { type: "opponents", count: 0 } });
+  assert.equal(startPlaytest(t.db, OWNER, t.deck, { mode: "practice", replace: true, session_id: none.session.id, expected_version: none.session.version }).session.frame.opponents.length, 0);
 });

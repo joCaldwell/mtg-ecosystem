@@ -647,14 +647,16 @@ export function applyAction(
   }
   const before = structuredClone(session.frame);
   const entries: LogDraft[] = [];
+  // Combat eligibility is checked after every action, so a batch that moves
+  // an attacker out of the creature lane and back leaves it out of combat.
   if (action.type === "batch")
-    for (const one of action.actions) perform(session, one, undefined, entries);
-  else perform(session, action, tokenCard, entries);
-  // A permanent that stops being a creature, or that you stop controlling,
-  // leaves combat (CR 506.4).
-  for (const id of session.frame.zones.battlefield) {
-    const obj = session.frame.objects[id]!;
-    if (obj.attacking !== null && (obj.controller !== 0 || !isCreature(session, obj))) obj.attacking = null;
+    for (const one of action.actions) {
+      perform(session, one, undefined, entries);
+      leaveCombat(session);
+    }
+  else {
+    perform(session, action, tokenCard, entries);
+    leaveCombat(session);
   }
   checkLosses(session.frame, entries);
   if (action.type !== "reveal") session.frame.revealed = null;
@@ -668,6 +670,9 @@ export function applyAction(
   // Every value has a stored bound; an action that would cross one (a
   // million-power attacker, say) is refused whole, so the saved session
   // always reads back.
+  // The step is set before the check, so a step past the stored bound is
+  // refused like any other value instead of saving a frame that cannot be read.
+  session.frame.step = before.step + 1;
   const drafts = entries.map((entry) => ({ step: before.step + 1, turn: before.turn, seat: 0, ...entry }));
   if (!frameSchema.safeParse(session.frame).success || !z.array(logSchema).safeParse(drafts).success) {
     session.frame = before;
@@ -684,10 +689,17 @@ export function applyAction(
   // Totals live in the frame (stats), so trimming the log never changes them.
   // A new action after undo replaces the undone steps, so their
   // entries go exactly as the redo frames do.
-  session.frame.step = before.step + 1;
   session.log = session.log.filter((entry) => entry.step <= before.step);
   session.log.push(...drafts);
   if (session.log.length > LOG_LIMIT) session.log.splice(0, session.log.length - LOG_LIMIT);
+}
+/** A permanent that stops being a creature, or that you stop controlling,
+ * leaves combat (CR 506.4). */
+function leaveCombat(session: PlaytestSession): void {
+  for (const id of session.frame.zones.battlefield) {
+    const obj = session.frame.objects[id]!;
+    if (obj.attacking !== null && (obj.controller !== 0 || !isCreature(session, obj))) obj.attacking = null;
+  }
 }
 function faceOf(session: PlaytestSession, obj: TableObject): CardFace {
   const card = session.cards[obj.oracle_id];
@@ -1024,10 +1036,7 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
     case "combat-damage": {
       // Only a creature you still control deals combat damage (CR 506.4,
       // 510.1); anything else has already left combat.
-      for (const id of f.zones.battlefield) {
-        const obj = f.objects[id]!;
-        if (obj.attacking !== null && (obj.controller !== 0 || !isCreature(session, obj))) obj.attacking = null;
-      }
+      leaveCombat(session);
       const attackers = f.zones.battlefield.filter((id) => f.objects[id].attacking !== null);
       if (!attackers.length) throw new ServiceError("No creature is attacking");
       const powers = new Map(attackers.map((id) => [id, combatPower(session, object(f, id))]));
@@ -1247,8 +1256,14 @@ const objectSchema = z.object({
   attacking: z.number().int().min(1).max(MAX_OPPONENTS).nullable().default(null),
   control: z.array(z.number().int().min(0).max(MAX_OPPONENTS)).max(MAX_OPPONENTS + 1).default(() => []),
   // A face-down permanent sits with the creatures (CR 708.2a), whatever lane
-  // an older session saved it in.
-}).transform((obj) => (obj.face_down && obj.row !== "creatures" ? { ...obj, row: "creatures" as const } : obj));
+  // an older session saved it in. A session saved before control history
+  // keeps its known control effect: a controller other than the owner is
+  // the one seat that was given control.
+}).transform((obj) => {
+  const row = obj.face_down && obj.row !== "creatures" ? ("creatures" as const) : obj.row;
+  const control = obj.control.length === 0 && obj.controller !== obj.owner ? [obj.controller] : obj.control;
+  return row === obj.row && control === obj.control ? obj : { ...obj, row, control };
+});
 const frameObject = z.object({
   // Frames saved before the log are step 0: the log starts after them.
   step: z.number().int().min(0).default(0),
