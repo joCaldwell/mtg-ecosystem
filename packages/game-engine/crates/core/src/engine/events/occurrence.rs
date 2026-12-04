@@ -83,40 +83,52 @@ fn apply_move(
     txn: &mut RulesTxn,
     object: ObjectId,
     destination: Zone,
-    (intended, face_down_cast): (Option<(PlayerId, CardFace)>, bool),
+    intent: (Option<(PlayerId, CardFace)>, bool),
     movement: MoveContext<'_>,
     modifiers: battlefield_entry::EntryModifiers,
 ) -> Result<MoveOutcome, String> {
     let object = &object;
+    let o = txn.current(*object)?.clone();
+    let owner = txn
+        .state
+        .rules
+        .cards
+        .get(&object.card)
+        .ok_or("missing movement card")?
+        .owner;
     let prior = movement.prior.unwrap_or(txn);
-    let settlement = super::replacement::settle_move(prior, *object, destination, movement);
+    let mut draft = (destination == Zone::Battlefield)
+        .then(|| move_draft(prior, &o, owner, destination, intent, &modifiers))
+        .transpose()?;
+    let settlement =
+        super::replacement::settle_move(prior, *object, destination, movement, draft.as_mut());
     let redirect = txn.defer_replacement(settlement)?;
     let destination = &redirect
         .as_ref()
         .map_or(destination, |redirect| redirect.destination);
-    let o = txn.current(*object)?.clone();
-    // CR 712.8a,f, 712.11-14: use the chosen face on a cast or land
-    // play, retain it on spell resolution, and otherwise use the front.
-    let face = match *destination {
-        Zone::Battlefield if o.zone == Zone::Stack => object.face,
-        Zone::Battlefield | Zone::Stack => intended.map_or(CardFace::Front, |(_, face)| face),
-        _ => CardFace::Front,
+    let mut entering = if *destination == Zone::Battlefield {
+        draft.ok_or("battlefield entry has no move proposal")?
+    } else {
+        move_draft(
+            movement.prior.unwrap_or(txn),
+            &o,
+            owner,
+            *destination,
+            intent,
+            &modifiers,
+        )?
     };
-    // CR 702.37c, 708.3-708.4: a face-down cast is turned face down
-    // before it is put on the stack, and the spell becomes a face-down
-    // permanent. Every other move turns the card face up (CR 708.9).
-    let face_down_entry = match *destination {
-        Zone::Stack => face_down_cast,
-        Zone::Battlefield => o.zone == Zone::Stack && o.face_down,
-        _ => false,
-    };
-    if face_down_cast && (*destination != Zone::Stack || face != CardFace::Front) {
+    let successor = entering.id;
+    let face_down_entry = entering.face_down;
+    if intent.1 && (*destination != Zone::Stack || successor.face != CardFace::Front) {
         return Err("face-down cast outside the stack".into());
     }
     // CR 304.4, 307.4, 712.14b: an instant or sorcery cannot enter.
     if *destination == Zone::Battlefield
         && matches!(
-            txn.face_definition(object.card, face)?.characteristics.kind,
+            txn.face_definition(object.card, successor.face)?
+                .characteristics
+                .kind,
             CardKind::Instant | CardKind::Sorcery
         )
     {
@@ -134,13 +146,6 @@ fn apply_move(
         return Err("token cannot move again after leaving battlefield".into());
     }
     txn.retain_source_lki(*object)?;
-    let owner = txn
-        .state
-        .rules
-        .cards
-        .get(&object.card)
-        .ok_or("missing movement card")?
-        .owner;
     if let Zone::Hand { owner: p }
     | Zone::Graveyard { owner: p }
     | Zone::Library { owner: p }
@@ -167,16 +172,6 @@ fn apply_move(
     txn.rules_mut()
         .activation_uses
         .retain(|k| k.source != *object);
-    // CR 400.7: a zone move creates a new incarnation, and an actual
-    // outcome explicitly provides its successor. No stale lookup.
-    let successor = ObjectId {
-        face,
-        card: object.card,
-        incarnation: object
-            .incarnation
-            .checked_add(1)
-            .ok_or("incarnation resource limit")?,
-    };
     txn.rules_mut()
         .commander_returns
         .retain(|id| id.card != object.card);
@@ -185,28 +180,6 @@ fn apply_move(
     {
         txn.rules_mut().commander_returns.insert(successor);
     }
-    let intended_controller = intended.map(|(player, _)| player);
-    let controller = if *destination == Zone::Battlefield {
-        intended_controller.unwrap_or(o.controller)
-    } else if *destination == Zone::Stack {
-        intended_controller.unwrap_or(owner)
-    } else {
-        owner
-    };
-    let timestamp = if *destination == Zone::Battlefield {
-        Some(txn.allocate_timestamp(movement.prior)?)
-    } else {
-        None
-    };
-    let prior = movement.prior.unwrap_or(txn);
-    let mut entering = prior.new_zone_object(
-        successor,
-        controller,
-        *destination,
-        face_down_entry,
-        timestamp,
-        &modifiers,
-    );
     // CR 715.3d: the permission belongs to the applied Adventure rule
     // and to this actual exile incarnation.
     if *destination == Zone::Exile
@@ -220,13 +193,11 @@ fn apply_move(
         entering.adventure_player = Some(o.controller);
     }
     if *destination == Zone::Battlefield {
-        // CR 702.109a: a paid alternative cost can grant haste to the
-        // entrant before its characteristics are read on the battlefield.
-        if let Some(spell) = modifiers.resolving_spell {
-            entering.entry_haste = prior
-                .paid_permanent_completion(prior.entry(spell)?)?
-                .is_some_and(|completion| completion.grant_haste);
+        let timestamp = txn.allocate_timestamp(movement.prior)?;
+        if entering.battlefield_entry_timestamp != Some(timestamp) {
+            return Err("move proposal timestamp differs from settlement".into());
         }
+        let prior = movement.prior.unwrap_or(txn);
         let replacements = prior.apply_entry_replacements(*object, &mut entering, &modifiers, None);
         for placed in txn.defer_replacement(replacements)? {
             txn.record_quantity(placed);
@@ -262,6 +233,63 @@ fn apply_move(
         destination: *destination,
         redirect,
     })
+}
+
+fn move_draft(
+    prior: &RulesTxn,
+    previous: &Object,
+    owner: PlayerId,
+    destination: Zone,
+    (intended, face_down_cast): (Option<(PlayerId, CardFace)>, bool),
+    modifiers: &battlefield_entry::EntryModifiers,
+) -> Result<Object, String> {
+    // CR 712.8a,f, 712.11–14: use the chosen face on cast or land play,
+    // retain it on spell resolution, and otherwise use the front.
+    let face = match destination {
+        Zone::Battlefield if previous.zone == Zone::Stack => previous.id.face,
+        Zone::Battlefield | Zone::Stack => intended.map_or(CardFace::Front, |(_, face)| face),
+        _ => CardFace::Front,
+    };
+    // CR 702.37c, 708.3–4, 708.9: only a face-down cast or a face-down
+    // permanent spell resolving preserves face-down status into its new zone.
+    let face_down = match destination {
+        Zone::Stack => face_down_cast,
+        Zone::Battlefield => previous.zone == Zone::Stack && previous.face_down,
+        _ => false,
+    };
+    // CR 400.7: both preview and commit use the same successor incarnation.
+    let successor = ObjectId {
+        face,
+        incarnation: previous
+            .id
+            .incarnation
+            .checked_add(1)
+            .ok_or("incarnation resource limit")?,
+        ..previous.id
+    };
+    let controller = match destination {
+        Zone::Battlefield => intended.map_or(previous.controller, |(player, _)| player),
+        Zone::Stack => intended.map_or(owner, |(player, _)| player),
+        _ => owner,
+    };
+    let mut draft = prior.new_zone_object(
+        successor,
+        controller,
+        destination,
+        face_down,
+        (destination == Zone::Battlefield).then(|| prior.state.rules.timestamps.next()),
+        modifiers,
+    );
+    // CR 702.109a: an alternative cost can grant haste before entry
+    // characteristics are read.
+    if destination == Zone::Battlefield
+        && let Some(spell) = modifiers.resolving_spell
+    {
+        draft.entry_haste = prior
+            .paid_permanent_completion(prior.entry(spell)?)?
+            .is_some_and(|completion| completion.grant_haste);
+    }
+    Ok(draft)
 }
 
 fn destruction_is_prevented(

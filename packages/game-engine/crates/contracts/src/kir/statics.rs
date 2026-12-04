@@ -54,7 +54,13 @@ pub enum StaticEffect {
     ChooseOnEntry {
         choice: EntryChoiceSpec,
     },
-    EntersTapped,
+    /// CR 614.1d, 614.12: the entrant matching this scope enters tapped.
+    /// A self-entry condition reads the common prior battlefield.
+    EntersTapped {
+        affects: Scope,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        condition: Option<Cond>,
+    },
     PayLifeOrEnterTapped {
         amount: Quantity,
     },
@@ -62,11 +68,6 @@ pub enum StaticEffect {
     /// matching `filter` from their hand; otherwise it enters tapped.
     RevealOrEnterTapped {
         filter: Pred,
-    },
-    /// CR 614.12: enters tapped when `condition` holds against the
-    /// pre-entry battlefield, with the incoming controller as "you".
-    EntersTappedIf {
-        condition: Cond,
     },
     /// CR 122.6, 614.1c: the placement is part of the modified entry.
     EntersWithCounters {
@@ -572,10 +573,14 @@ impl StaticRule {
 impl StaticEffect {
     pub(crate) fn capability(&self, kind: CardKind) -> Capability {
         match self {
-            Self::EntersTappedIf { .. } => Capability::ConditionalEntryTappedV1,
+            Self::EntersTapped {
+                condition: Some(_), ..
+            } => Capability::ConditionalEntryTappedV1,
             Self::PayLifeOrEnterTapped { .. } => Capability::EntryLifePaymentV1,
             Self::RevealOrEnterTapped { .. } => Capability::EntryRevealV1,
-            Self::EntersTapped => Capability::EntersTappedV1,
+            Self::EntersTapped {
+                condition: None, ..
+            } => Capability::EntersTappedV1,
             Self::ChooseOnEntry { .. } => Capability::EntryChoiceV1,
             Self::EntersWithCounters { .. }
             | Self::EntersWithAnnouncedXCounters { .. }
@@ -693,6 +698,20 @@ pub(super) fn player_is_bound(player: &PlayerExpr) -> bool {
     *player == PlayerExpr::static_controller()
         || *player == PlayerExpr::opponents_of(PlayerExpr::static_controller())
         || matches!(player, PlayerExpr::EachPlayer)
+}
+
+/// CR 614.12: these predicates read prospective permanent types and
+/// control, including unions of printed types.
+pub fn entry_tap_filter(filter: &Pred) -> bool {
+    filter.0.iter().all(|atom| match atom {
+        Atom::Type { .. } => true,
+        Atom::AnyType { kinds } => !kinds.is_empty(),
+        Atom::ControlledBy { player } => player_is_bound(player),
+        Atom::AnyOf { alternatives } => {
+            !alternatives.is_empty() && alternatives.iter().all(entry_tap_filter)
+        }
+        _ => false,
+    })
 }
 
 fn predicate_in_layer(filter: &Pred, layer: Layer) -> bool {
@@ -1464,8 +1483,18 @@ impl crate::StaticAbility {
             }
             StaticEffect::ChooseOnEntry { .. } if on_battlefield => Ok(()),
             StaticEffect::ChooseOnEntry { .. } => invalid("entry-choice"),
-            StaticEffect::EntersTapped if on_battlefield => Ok(()),
-            StaticEffect::EntersTapped => invalid("enters-tapped"),
+            StaticEffect::EntersTapped { affects, condition } => match affects {
+                Scope::Source if on_battlefield => match condition {
+                    None => Ok(()),
+                    Some(condition) if check_cond(CondSite::Entry, condition).is_ok() => Ok(()),
+                    Some(_) => invalid("conditional-entry-tapped"),
+                },
+                Scope::Matching {
+                    filter,
+                    member: None,
+                } if on_battlefield && condition.is_none() && entry_tap_filter(filter) => Ok(()),
+                _ => invalid("enters-tapped"),
+            },
             StaticEffect::PayLifeOrEnterTapped { amount } => {
                 if on_battlefield && kind == CardKind::Land && *amount > Quantity::zero() {
                     Ok(())
@@ -1482,13 +1511,6 @@ impl crate::StaticAbility {
                     Ok(())
                 } else {
                     invalid("entry-reveal")
-                }
-            }
-            StaticEffect::EntersTappedIf { condition } => {
-                if on_battlefield && check_cond(CondSite::Entry, condition).is_ok() {
-                    Ok(())
-                } else {
-                    invalid("conditional-entry-tapped")
                 }
             }
             StaticEffect::EntersWithAnnouncedXCounters { kind } => {

@@ -24,7 +24,11 @@ is offline-produced from exact archived source with catalog/printing/face/source
 hashes; compiler source-to-ability labels are a separate producer gate. No Oracle
 heuristics, card-name dispatch, image API lookup or turn-time source fetch.
 Exact stored Scryfall printings illustrate the captured preview and public
-battlefield, command and stack cards, without referrer. Private live cards and
+battlefield, command and stack cards, without referrer. When the host supplies
+an own-origin image route (`cardImages`; the product uses deck-builder's
+authenticated `/api/card-images`, which fetches only exact `cards.scryfall.io`
+card paths and sends nothing about the viewer upstream), every live zone a seat
+sees, private hand included, uses it. Without one, private live cards and
 unavailable printings use source-backed text and observed characteristics. Invalid
 metadata hash/schema is a blocking protocol error, never fallback success. Never
 fabricate source labels, X meaning, mode labels, payment intent or clocks from wire
@@ -119,6 +123,20 @@ viewer may see.
 
 Confirmation goes through the durable command journal with the captured context;
 replacing the decision invalidates its indices. The host validates the complete answer.
+
+The live game renders on the shared game-ui table, which only the viewer's seat
+acts on. A pick whose slots are plain choices or targets (no subject) lights
+exactly its candidates on the table; a click chooses one, or fills the next slot
+the supplied repeat policy and joint rules allow, and each drafted pick has its
+own remove chip. A bare Space with focus in the table passes or confirms; never
+from the page, a modified key or an open dialog. Candidates no click on the
+visible table reaches (pile cards, players' choices) become prompt-bar buttons;
+choices that would read the same even with core's source text use the compact
+form. The client checks only the supplied counts and joint rules, never legality.
+Other shapes use the compact form in the prompt bar, labelled with names and
+permitted images rather than handles. Display keeps core's exact quantities and
+states only supplied characteristics, targets, X and modes; the view gives no
+graveyard order, so a pile shows a top card only when it holds one.
 
 ## Native delivery and operator procedure
 

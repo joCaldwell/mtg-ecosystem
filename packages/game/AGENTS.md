@@ -35,7 +35,10 @@ in deck-builder. Browser code cannot import server modules.
 
 Use the README's pinned isolated installs; no package command may build Cargo,
 native schemas or SDK artifacts, and there is no default full native matrix. Use
-one explicitly qualified SDK throughout checks. Session work keeps the
+one explicitly qualified SDK throughout checks. A change that regenerates the
+SDK re-qualifies `sdk-qualification.json`, the schema identity and the decision
+inventory in the same PR; `check:engine` runs
+`node packages/game/scripts/check-sdk-qualification.mjs` (no dependencies). Session work keeps the
 [authorization](../../docs/game-client.md#authorization-reads-and-ownership) and
 [command journal](../../docs/game-client.md#durable-command-journal) contracts
 intact. Preserve keyboard focus, reduced motion, text fallbacks and remote-update

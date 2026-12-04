@@ -1,0 +1,223 @@
+import type { Observation, SeatResume } from '@multiverse/game-server-sdk';
+import type { PlayBadge, PlayCard, PlayFace, PlayLane, PlaySeat, PlayTableModel, PlayZone } from '@multiverse/game-ui';
+import type { PresentationArtifact } from '../../../generated/presentation.d.ts';
+
+/** A player's handle on the table: their seat, as PlaySeat.id. The decision
+ * layer keeps a copy (decisions/table-choice.ts); a test pins them equal. */
+export function seatHandle(player: number): string {
+  return `seat:${player}`;
+}
+
+/** The permitted view a live table renders. */
+export type View = Observation['view'];
+type VisibleObject = View['objects'][number];
+type ZoneName = VisibleObject['zone']['zone'];
+type Printed = PresentationArtifact['cards'][number];
+
+/** Which image a face may show. The product maps every printing to its own
+ * origin; a host without one keeps external images to public zones, so a
+ * third party never learns a private card from an image request. */
+export type CardImages = (url: string, zone: ZoneName) => string | null;
+export const publicZoneImages: CardImages = (url, zone) => zone === 'battlefield' || zone === 'command' || zone === 'stack' ? url : null;
+const SCRYFALL_IMAGE = /^https:\/\/cards\.scryfall\.io\/((?:small|normal|large)\/(?:front|back)\/[0-9a-f]\/[0-9a-f]\/[0-9a-f-]{36}\.jpg(?:\?\d{1,12})?)$/;
+// A same-origin, root-relative path: `/segment/segment`. Absolute URLs,
+// protocol-relative `//host` and `/\host` (browsers read both as a host),
+// queries, fragments and dot segments are refused.
+const OWN_ORIGIN_ROUTE = /^(?:\/(?!\.{1,2}(?:\/|$))[A-Za-z0-9._~-]+)+$/;
+/** Every zone through the host's own-origin image route (deck-builder
+ * `/api/card-images`), so no third party learns which cards a seat sees,
+ * private hand included. Anything but an exact Scryfall card image stays text,
+ * and a route that is not a same-origin path shows every card as text. */
+export function ownOriginImages(route: string): CardImages {
+  if (!OWN_ORIGIN_ROUTE.test(route)) return () => null;
+  return (url) => { const path = SCRYFALL_IMAGE.exec(url)?.[1]; return path ? `${route}/${path}` : null; };
+}
+
+/** The permitted observation on the shared table, as this viewer sees it.
+ * Core owns visibility, characteristics, combat and every legal choice; this
+ * only places what it supplies. Seats are `seat:N`; cards are core handles. */
+export function livePlayModel(read: SeatResume, metadata: PresentationArtifact | null, images: CardImages = publicZoneImages): PlayTableModel | null {
+  if (read.state.status !== 'available') return null;
+  if (metadata && metadata.catalog_sha256 !== read.catalog_sha256) throw new Error('Presentation catalog mismatch');
+  const { view, decision } = read.state.observation;
+  const printed = new Map(metadata?.cards.map((card) => [card.oracle_id, card]));
+  const others = view.players.filter((player) => player.player !== view.viewer);
+  const tones = new Map(others.map((player, i) => [player.player, (i % 5) + 1]));
+  const name = (player: number) => player === view.viewer ? 'You' : `Seat ${player + 1}`;
+  const byHandle = new Map(view.objects.map((object) => [object.handle, object]));
+  const attacks = new Map(view.combat.map((attack) => [attack.attacker, attack]));
+  const card = (object: VisibleObject): PlayCard => {
+    const attack = attacks.get(object.handle);
+    const tone = attack ? tones.get(attack.defender) ?? 0 : 0;
+    const attached = (object.attachments ?? []).map((handle) => byHandle.get(handle)).filter((o): o is VisibleObject => !!o && o.zone.zone === 'battlefield');
+    const c = object.characteristics;
+    const faces = object.faces;
+    const facts = [
+      faces?.active_face === 'back' ? `Active face: Back · ${faces.back_name}` : null,
+      faces?.on_adventure ? 'On an adventure' : null,
+      c && (object.zone.zone === 'battlefield' || object.zone.zone === 'stack')
+        ? `Now: ${[c.kind, ...(c.additional_types ?? [])].join(' ')}${c.subtypes.length ? ` — ${c.subtypes.join(' ')}` : ''}` : null,
+      c?.all_creature_types ? 'All creature types' : null,
+      object.attached_to ? `Attached to ${faceOf(byHandle.get(object.attached_to), printed, images).name}` : null,
+      object.attached_player != null ? `Attached to ${name(object.attached_player)}` : null,
+      attack?.blocked ? `Blocked${attack.blockers.length ? ` by ${attack.blockers.map((h) => faceOf(byHandle.get(h), printed, images).name).join(', ')}` : ''}` : null,
+      object.phased_out ? 'Phased out' : null,
+      object.entered_this_turn ? 'Entered this turn' : null,
+    ].filter((fact): fact is string => fact !== null);
+    const stats = c && c.power !== null && c.toughness !== null ? `${c.power}/${c.toughness}` : null;
+    return {
+      id: object.handle,
+      face: faceOf(object, printed, images),
+      ...(object.zone.zone === 'battlefield' ? { tapped: object.tapped } : {}),
+      ...(object.token ? { token: true } : {}),
+      ...(object.face_down ? { faceDown: true } : {}),
+      counters: counters(object),
+      marks: object.marked_damage !== '0' ? [{ key: 'damage', short: 'Dmg', label: 'Damage marked', value: object.marked_damage, tone: 'bad' }] : [],
+      ...(stats && object.zone.zone === 'battlefield' ? { liveStats: stats } : {}),
+      ...(facts.length ? { facts } : {}),
+      seat: seatHandle(object.controller),
+      ...(attached.length ? { attachments: attached.map(card) } : {}),
+      ...(attack ? { attack: { seat: seatHandle(attack.defender), short: attack.defender === view.viewer ? '→ You' : `→ ${attack.defender + 1}`,
+        label: `Attacking ${name(attack.defender)}`, tone } } : {}),
+    };
+  };
+  const field = view.objects.filter((object) => object.zone.zone === 'battlefield' && !object.attached_to);
+  const lanes = (controller: number): PlayLane[][] => {
+    const mine = field.filter((object) => object.controller === controller);
+    const kind = (object: VisibleObject) => object.characteristics?.kind;
+    const creature = (object: VisibleObject) => kind(object) === 'creature' || !!object.characteristics?.additional_types?.includes('creature');
+    return [
+      [{ id: 'creatures', label: 'Creatures', cards: mine.filter(creature).map(card) }],
+      [{ id: 'permanents', label: 'Other permanents', cards: mine.filter((o) => !creature(o) && kind(o) !== 'land').map(card) }],
+      [{ id: 'lands', label: 'Lands', cards: mine.filter((o) => !creature(o) && kind(o) === 'land').map(card) }],
+    ];
+  };
+  const inZone = (zone: ZoneName, owner: number) => view.objects.filter((object) => object.zone.zone === zone && object.owner === owner);
+  const zone = (id: string, label: string, objects: readonly VisibleObject[]): PlayZone => ({ id, label, cards: objects.map(card) });
+  const viewer = view.players.find((player) => player.player === view.viewer);
+  const badges = (player: View['players'][number]): PlayBadge[] => [
+    ...(player.poison_counters && player.poison_counters !== '0' ? [{ key: 'poison', short: 'Poison', label: 'Poison counters', value: player.poison_counters, icon: 'poison' as const, tone: 'bad' as const }] : []),
+    ...(player.energy_counters && player.energy_counters !== '0' ? [{ key: 'energy', short: 'Energy', label: 'Energy counters', value: player.energy_counters, icon: 'energy' as const }] : []),
+    { key: 'hand', short: 'Hand', label: 'Cards in hand', value: player.hand_count },
+    ...Object.entries(player.mana).filter(([, n]) => n && n !== '0').map(([color, n]) => ({ key: `mana-${color}`, short: color, label: `${color} mana in pool`, value: n, tone: 'accent' as const })),
+  ];
+  const designations = (player: View['players'][number]) => player.monarch ? [{ key: 'monarch', short: 'Monarch', label: 'The monarch', icon: 'monarch' as const, active: true }] : [];
+  const seats: PlaySeat[] = others.map((player) => {
+    const rows = lanes(player.player);
+    return {
+      id: seatHandle(player.player), name: name(player.player), life: player.life, counters: badges(player), damage: [],
+      designations: designations(player), cards: rows.flat().flatMap((lane) => lane.cards), battlefield: rows,
+      tone: tones.get(player.player)!, active: view.active === player.player,
+      attackers: view.combat.filter((attack) => attack.defender === player.player).length,
+      ...(player.status === 'left' ? { out: { label: `${name(player.player)} left the game`, short: `Seat ${player.player + 1} · Out` } } : {}),
+    };
+  });
+  const named = (handle: string) => faceOf(byHandle.get(handle), printed, images).name;
+  const stackName = (handle: string) => {
+    const entry = view.stack.find((e) => e.handle === handle);
+    const spell = entry?.spell ? byHandle.get(entry.spell) : undefined;
+    return spell ? named(spell.handle) : entry?.ability ? `${named(entry.ability.source.current ?? '')}: ability` : 'A stack entry';
+  };
+  // Each target as core states it now; one that left is said to be gone.
+  const targetNames = (entry: View['stack'][number]) => [
+    ...entry.targets.map((t) => t.current ? named(t.current) : 'a target that is gone'),
+    ...(entry.player_targets ?? []).map(name),
+    ...(entry.stack_targets ?? []).map((t) => t.current ? stackName(t.current) : 'a stack target that is gone'),
+    ...(entry.entity_targets ?? []).map((t) => t.entity === 'player' ? name(t.player) : t.object.current ? named(t.object.current) : 'a target that is gone'),
+  ];
+  const stack: PlayZone = { id: 'stack', label: 'Stack', cards: view.stack.map((entry, index) => stackCard(entry, index, read.next, byHandle, printed, images, card, targetNames(entry))) };
+  // Core's view lists objects by handle, not zone order, and states no
+  // graveyard order: a pile shows a top card only when it holds just one.
+  const pile = (id: string, label: string, objects: readonly VisibleObject[]) =>
+    ({ id, label, count: objects.length, top: objects.length === 1 ? card(objects[0]!) : null });
+  const exile = view.objects.filter((object) => object.zone.zone === 'exile' && object.owner === view.viewer);
+  return {
+    player: {
+      id: seatHandle(view.viewer), name: name(view.viewer), life: viewer?.life ?? '0', counters: viewer ? badges(viewer) : [],
+      designations: viewer ? designations(viewer) : [], zones: [zone('command', 'Command', inZone('command', view.viewer))],
+      attackers: view.combat.filter((attack) => attack.defender === view.viewer).length, active: view.active === view.viewer,
+    },
+    opponents: seats,
+    battlefield: lanes(view.viewer),
+    hand: zone('hand', 'Hand', inZone('hand', view.viewer)),
+    piles: [
+      { id: 'library', label: 'Library', count: viewer?.library_count ?? 0 },
+      pile('graveyard', 'Graveyard', inZone('graveyard', view.viewer)),
+      pile('exile', 'Exile', exile),
+    ],
+    stack,
+    ...(decision?.reason.reason === 'opening_hand' ? { handReveal: 'full' as const } : {}),
+  };
+}
+
+/** Counters core reports, by kind. */
+function counters(object: VisibleObject): PlayBadge[] {
+  return (object.counters ?? []).filter((counter) => counter.count !== '0').map((counter): PlayBadge => {
+    const kind = counter.kind;
+    const short = kind.counter === 'plus_one_plus_one' ? '+1/+1' : kind.counter === 'minus_one_minus_one' ? '−1/−1'
+      : kind.counter === 'keyword' ? kind.keyword.replaceAll('_', ' ') : kind.counter === 'named' ? kind.name
+      : kind.counter[0]!.toUpperCase() + kind.counter.slice(1);
+    return { key: JSON.stringify(kind), short, label: `${short} counters`, value: counter.count,
+      ...(kind.counter === 'loyalty' ? { tone: 'loyalty' as const, icon: 'loyalty' as const } : {}) };
+  });
+}
+
+/** The face core names active, matched to producer faces only by that exact
+ * name (CR 712.8); never guessed from text or array order. */
+function faceOf(object: VisibleObject | undefined, printed: ReadonlyMap<string, Printed>, images: CardImages): PlayFace {
+  if (!object) return { name: 'Unavailable object' };
+  const c = object.characteristics;
+  // Only what core states: no characteristics leaves the face blank.
+  const typeLine = c ? [c.legendary ? 'Legendary' : null, c.kind[0]!.toUpperCase() + c.kind.slice(1)].filter(Boolean).join(' ') : null;
+  const stats = c && c.power !== null && c.toughness !== null ? `${c.power}/${c.toughness}` : c?.loyalty ?? null;
+  if (object.face_down) return { name: 'Face-down', typeLine, stats };
+  const card = printed.get(object.oracle_id);
+  const faces = object.faces ?? null;
+  const active = faces ? (faces.active_face === 'back' ? faces.back_name : faces.front_name) : null;
+  const face = active === null ? (card?.faces.length === 1 ? card.faces[0] : undefined) : card?.faces.find((f) => f.name === active);
+  const image = !object.token && face?.image_url ? images(face.image_url, object.zone.zone) : null;
+  return {
+    name: object.token?.name ?? face?.name ?? active ?? 'Unidentified card',
+    image,
+    manaCost: face?.mana_cost ?? null,
+    typeLine: face?.type_line ?? typeLine,
+    text: face?.oracle_text ?? null,
+    stats,
+  };
+}
+
+function stackCard(entry: View['stack'][number], index: number, cursor: string, byHandle: ReadonlyMap<string, VisibleObject>,
+  printed: ReadonlyMap<string, Printed>, images: CardImages, card: (object: VisibleObject) => PlayCard, targetNames: readonly string[]): PlayCard {
+  const object = entry.spell ? byHandle.get(entry.spell) : undefined;
+  const id = entry.handle ?? entry.spell ?? `stack:${cursor}:${index}`;
+  // The earlier qualified client schema supplied only distinct-mode masks.
+  const mask = entry.mode_mask;
+  const modes = entry.chosen_modes ?? (mask == null ? null : [...Array(8).keys()].filter((bit) => mask & (1 << bit)));
+  const facts = [
+    entry.spell_copy ? 'Copy' : null,
+    modes ? `Chosen modes: ${modes.length ? modes.map((mode) => `Mode ${mode + 1}`).join(' · ') : 'None'}` : null,
+    entry.x != null ? `X = ${entry.x}` : null,
+    entry.flashback ? 'Cast for its flashback cost' : null,
+    targetNames.length ? `Target${targetNames.length > 1 ? 's' : ''}: ${targetNames.join(', ')}` : null,
+    entry.cast_complete ? null : 'Being cast',
+  ].filter((fact): fact is string => fact !== null);
+  if (object) {
+    const shown = card(object);
+    return { ...shown, id, facts: [...facts, ...(shown.facts ?? [])] };
+  }
+  const source = entry.ability ?? entry.triggered;
+  const oracle = source?.oracle_id ?? null;
+  const face = oracle ? printed.get(oracle)?.faces : undefined;
+  const rule = entry.triggered?.ability.origin === 'rule' ? entry.triggered.ability.label : null;
+  const sourceFace = face?.length === 1 ? face[0] : undefined;
+  return {
+    id, seat: seatHandle(entry.controller),
+    face: {
+      name: rule ?? (sourceFace ? `${sourceFace.name}: ${entry.ability ? 'ability' : 'trigger'}` : entry.ability ? 'Ability' : 'Trigger'),
+      image: sourceFace?.image_url ? images(sourceFace.image_url, 'stack') : null,
+      typeLine: entry.ability ? 'Activated ability' : 'Triggered ability',
+      text: sourceFace?.oracle_text ?? null,
+    },
+    ...(facts.length ? { facts } : {}),
+  };
+}

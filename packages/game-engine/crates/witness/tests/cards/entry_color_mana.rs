@@ -5,7 +5,7 @@
 //! chosen one. Witnessed from pinned Oracle text; every decision replays in
 //! all trace modes at quanta 1 and u64::MAX.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
-use mtg_contracts::kir::{EntryChoiceSpec, StaticEffect, Tiers, definition_tiers};
+use mtg_contracts::kir::{EntryChoiceSpec, Scope, StaticEffect, Tiers, definition_tiers};
 use mtg_contracts::{Definition, ManaProduction};
 use mtg_core::testkit::*;
 
@@ -127,12 +127,13 @@ fn thriving_lands_choose_another_color_and_tap_for_either() {
                 choice: EntryChoiceSpec::Color { excluding }
             } if *excluding == [own]
         )));
-        assert!(
-            definition
-                .static_abilities
-                .iter()
-                .any(|a| a.effect == StaticEffect::EntersTapped)
-        );
+        assert!(definition.static_abilities.iter().any(|a| matches!(
+            a.effect,
+            StaticEffect::EntersTapped {
+                affects: Scope::Source,
+                condition: None,
+            }
+        )));
         assert_eq!(
             definition.mana_abilities[0].production,
             ManaProduction::Choose {

@@ -33,6 +33,8 @@ export interface Option {
   readonly id: string;
   readonly label: string;
   readonly detail: string;
+  /** The handle of the table object this option names, for its image. */
+  readonly object?: string;
 }
 export interface ChoiceRow extends Option {
   readonly options: readonly Option[];
@@ -144,6 +146,54 @@ function candidateFallback(c: Candidate): string {
 function unreachable(value: never): never {
   throw new Error(`Unhandled wire variant ${JSON.stringify(value)}`);
 }
+/** The table object a candidate names, if any: the object itself, a
+ * replacement's source object, or the card or permanent an action uses. */
+export function candidateObject(c: Candidate | undefined): string | null {
+  if (!c) return null;
+  if (c.candidate === 'object') return c.object;
+  if (c.candidate === 'replacement' && c.choice.kind === 'source') return c.choice.object;
+  if (c.candidate === 'action' && 'object' in c.action) return c.action.object;
+  if (c.candidate === 'action' && 'card' in c.action) return c.action.card;
+  return null;
+}
+/** One candidate's display: names come from the same permitted observation;
+ * `detail` keeps the exact handle only where no name is known. `object` is
+ * the handle of the table object the candidate names. */
+export function candidateOption(
+  request: Decision,
+  labels: readonly ObjectLabel[],
+  context: DecisionContext | null | undefined,
+  index: number,
+): Option {
+  const c = request.candidates[index];
+  const label = context?.candidates?.[index];
+  const object =
+    c?.candidate === 'object'
+      ? c.object
+      : c?.candidate === 'replacement' && c.choice.kind === 'source'
+        ? c.choice.object
+        : null;
+  const identity = candidateObject(c);
+  const name = identity && labels.find((l) => l.handle === identity)?.name;
+  if (object !== null)
+    return {
+      id: String(index),
+      label: name || (label?.text !== identity && label?.text) || 'Unidentified object',
+      detail: object,
+      object,
+    };
+  const isBackFaceAction =
+    c?.candidate === 'action' &&
+    (c.action.action === 'cast_back_face' || c.action.action === 'play_land_back_face');
+  return {
+    id: String(index),
+    label: [label?.text || (c ? candidateFallback(c) : 'Option'), isBackFaceAction && label?.text ? null : name]
+      .filter(Boolean)
+      .join(' · '),
+    detail: label?.source?.text ?? identity ?? (c?.candidate === 'stack' ? c.stack : ''),
+    ...(identity ? { object: identity } : {}),
+  };
+}
 export function decisionSurface(
   request: Decision,
   labels: readonly ObjectLabel[],
@@ -156,40 +206,7 @@ export function decisionSurface(
     description: context?.instruction?.text ?? context?.source?.text ?? '',
   };
   const supported = (control: LocalControl): DecisionSurface => ({ status: 'supported', control });
-  const option = (index: number): Option => {
-    const c = request.candidates[index];
-    const label = context?.candidates?.[index];
-    const object =
-      c?.candidate === 'object'
-        ? c.object
-        : c?.candidate === 'replacement' && c.choice.kind === 'source'
-          ? c.choice.object
-          : null;
-    const identity = object ?? (
-      c?.candidate === 'action' && 'object' in c.action
-        ? c.action.object
-        : c?.candidate === 'action' && 'card' in c.action
-          ? c.action.card
-          : null
-    );
-    const name = identity && labels.find((l) => l.handle === identity)?.name;
-    if (object !== null)
-      return {
-        id: String(index),
-        label: name || (label?.text !== identity && label?.text) || 'Unidentified object',
-        detail: object,
-      };
-    const isBackFaceAction =
-      c?.candidate === 'action' &&
-      (c.action.action === 'cast_back_face' || c.action.action === 'play_land_back_face');
-    return {
-      id: String(index),
-      label: [label?.text || (c ? candidateFallback(c) : 'Option'), isBackFaceAction && label?.text ? null : name]
-        .filter(Boolean)
-        .join(' · '),
-      detail: label?.source?.text ?? identity ?? (c?.candidate === 'stack' ? c.stack : ''),
-    };
-  };
+  const option = (index: number): Option => candidateOption(request, labels, context, index);
   switch (shape.shape) {
     case 'pick': {
       const slot = shape.slots[0];
@@ -447,6 +464,47 @@ function answerFor(control: LocalControl, draft: LocalDraft): Answer | null {
     }
   }
 }
+/** Whether picks fit the supplied slots and joint rules: shape only, never
+ * legality, which core decides. */
+export function pickError(shape: Extract<Decision['shape'], { shape: 'pick' }>, picks: readonly (readonly number[])[]): string | null {
+  if (picks.length !== shape.slots.length) return 'Selection is outside the supplied slot.';
+  for (const [i, slot] of shape.slots.entries()) {
+    const picked = picks[i]!;
+    if (
+      picked.length < slot.min ||
+      picked.length > slot.max ||
+      picked.some((c) => !slot.allowed.includes(c)) ||
+      (!slot.repeat && new Set(picked).size !== picked.length)
+    )
+      return 'Selection is outside the supplied slot.';
+  }
+  for (const rule of shape.rules) {
+    if (rule.rule === 'distinct') {
+      const indices = rule.slots.flatMap((i) => picks[i] ?? []);
+      if (new Set(indices).size !== indices.length) return 'Choose distinct candidates for these slots.';
+    } else if (rule.rule === 'picked_at_least') {
+      const indices = picks.flat();
+      if (
+        rule.candidates.some((c) => {
+          const n = indices.filter((i) => i === c).length;
+          return n > 0 && n < rule.count;
+        })
+      )
+        return `Choose each marked candidate at least ${rule.count} times or leave it unused.`;
+    } else if (rule.rule === 'total') {
+      const n = picks.flat().length;
+      if (n < rule.min || n > rule.max) return 'Selection is outside the supplied total.';
+    } else if (rule.rule === 'picked_at_most') {
+      // CR 509.1b: a blocker's count of blocked attackers.
+      const indices = picks.flat();
+      if (rule.candidates.some((c) => indices.filter((i) => i === c).length > rule.count))
+        return `Choose each marked candidate at most ${rule.count} times.`;
+    } else {
+      unreachable(rule);
+    }
+  }
+  return null;
+}
 export function draftError(control: LocalControl, draft: LocalDraft): string | null {
   const issue = fieldError(control, draft);
   if (issue) return issue;
@@ -454,41 +512,8 @@ export function draftError(control: LocalControl, draft: LocalDraft): string | n
   const answer = answerFor(control, draft);
   if (!answer) return 'This table cannot confirm that decision.';
   if (shape.shape === 'pick' && answer.answer === 'pick') {
-    for (const [i, slot] of shape.slots.entries()) {
-      const picked = answer.picks[i]!;
-      if (
-        picked.length < slot.min ||
-        picked.length > slot.max ||
-        picked.some((c) => !slot.allowed.includes(c)) ||
-        (!slot.repeat && new Set(picked).size !== picked.length)
-      )
-        return 'Selection is outside the supplied slot.';
-    }
-    for (const rule of shape.rules) {
-      if (rule.rule === 'distinct') {
-        const indices = rule.slots.flatMap((i) => answer.picks[i] ?? []);
-        if (new Set(indices).size !== indices.length) return 'Choose distinct candidates for these slots.';
-      } else if (rule.rule === 'picked_at_least') {
-        const indices = answer.picks.flat();
-        if (
-          rule.candidates.some((c) => {
-            const n = indices.filter((i) => i === c).length;
-            return n > 0 && n < rule.count;
-          })
-        )
-          return `Choose each marked candidate at least ${rule.count} times or leave it unused.`;
-      } else if (rule.rule === 'total') {
-        const n = answer.picks.flat().length;
-        if (n < rule.min || n > rule.max) return 'Selection is outside the supplied total.';
-      } else if (rule.rule === 'picked_at_most') {
-        // CR 509.1b: a blocker's count of blocked attackers.
-        const indices = answer.picks.flat();
-        if (rule.candidates.some((c) => indices.filter((i) => i === c).length > rule.count))
-          return `Choose each marked candidate at most ${rule.count} times.`;
-      } else {
-        unreachable(rule);
-      }
-    }
+    const issue = pickError(shape, answer.picks);
+    if (issue) return issue;
   }
   if (
     shape.shape === 'number' &&

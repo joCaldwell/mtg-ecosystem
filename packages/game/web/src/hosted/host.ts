@@ -5,6 +5,8 @@ export interface GameBrowserHost {
   /** Share the hosted game proxy's requests with the product transport. */
   requestFetch?: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
   startRequestBudget?: () => () => void;
+  /** Same-origin card image route (deck-builder `/api/card-images`). */
+  cardImages?: string;
   api: {
     gameAdmission(deckId: number, revision: number): Promise<{ admission: GameAdmission }>;
     launchGame(deckId: number, revision: number, requestId: string): Promise<GameLaunchResult>;
