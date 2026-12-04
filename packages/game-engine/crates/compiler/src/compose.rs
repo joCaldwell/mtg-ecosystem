@@ -25,6 +25,7 @@ mod block_account;
 pub(crate) mod condition;
 mod conditional_mana;
 pub(crate) mod control;
+mod inspection;
 pub(crate) mod costs;
 mod events;
 #[cfg(test)]

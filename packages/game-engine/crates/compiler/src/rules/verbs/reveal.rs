@@ -662,3 +662,57 @@ pub(crate) fn until_put(
         })
     })())
 }
+
+/// CR 701.20a-b, 402.3: a player reveals their hand, or "you" reveal a card
+/// an earlier inspection of this block looked at ("reveal it"). Every player
+/// sees the cards while the instructions that read them resolve, and they
+/// stay where they are; the block folds those instructions into the
+/// inspection's body. Any other revealer or revealed set rejects by name.
+pub(super) fn inspect(cx: &mut StepCx<'_>, step: &ast::Effect) -> Result<Instruction, Failure> {
+    uncounted(cx)?;
+    let ast::Effect::Reveal(revealed) = step else {
+        return Err(reject("unlowered"));
+    };
+    reads_only(step, &["who", "what"])?;
+    let (viewer, source, owner) = if let Some((set, owner)) = referent::inspection(&revealed.what)
+    {
+        if !matches!(revealed.who.as_ref(), ast::PlayerRef::You(_)) {
+            return Err(reject("revealer"));
+        }
+        (
+            PlayerExpr::you(cx.context),
+            kir::InspectSource::Objects { set },
+            owner,
+        )
+    } else if revealers_hand(&revealed.what) {
+        let player = pilot_player(cx, &revealed.who)?;
+        let source = kir::InspectSource::Hand {
+            player: player.clone(),
+        };
+        (player.clone(), source, player)
+    } else {
+        return Err(reject("unlowered"));
+    };
+    let var = cx.vars.bind().hold();
+    crate::references::inspected(step, var, owner);
+    Ok(Instruction::Kernel {
+        node: Node::Inspect {
+            var,
+            viewer,
+            source,
+            visibility: kir::InspectVisibility::Public,
+            body: Box::new(Node::Seq(vec![])),
+        },
+        source_block: cx.source_block,
+    })
+}
+
+/// "Their hand": every card in the revealing player's hand, and nothing
+/// else printed.
+fn revealers_hand(what: &ast::ObjectRef) -> bool {
+    let ast::ObjectRef::All(all) = what else {
+        return false;
+    };
+    serde_json::to_value(&all.filter).ok()
+        == Some(serde_json::json!({"cls": "card", "zone": {"zone": "hand", "owner": "their"}}))
+}

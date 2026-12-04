@@ -977,6 +977,15 @@ fn performable(txn: &RulesTxn, task: &Task, node: &Node) -> Result<bool, String>
                 && txn.copy_operand_present(txn.kernel_root()?, *what)?
         }
         Node::Do(verb) if verb.is_evaluated() => txn.evaluated_performable(task, verb)?,
+        // CR 701.20a: revealing cards already looked at is possible exactly
+        // when what is done with them is; the body reads the looked-at
+        // binding, which is live here.
+        Node::Inspect {
+            source: mtg_contracts::kir::InspectSource::Objects { .. },
+            visibility: mtg_contracts::kir::InspectVisibility::Public,
+            body,
+            ..
+        } => txn.performable(task, body)?,
         // CR 608.2d: a value from a nonempty domain can always be chosen.
         Node::Choose {
             domain: ChoiceDomain::Value { .. },

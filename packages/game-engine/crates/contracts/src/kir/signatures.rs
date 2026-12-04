@@ -1192,6 +1192,14 @@ pub fn optional_feasible(node: &Node) -> bool {
                 }) if (*step as usize) < index
                     && nodes.get(*step as usize).is_some_and(optional_feasible))
         }),
+        // CR 701.20a: revealing cards already looked at is possible
+        // exactly when what is done with them is.
+        Node::Inspect {
+            source: InspectSource::Objects { .. },
+            visibility: InspectVisibility::Public,
+            body,
+            ..
+        } => optional_feasible(body),
         // CR 707.10: the copier is live and the copied object is present.
         Node::Do(Verb::CopySpell { .. }) => true,
         // CR 608.2d: a value is chosen from a domain the checker keeps

@@ -316,6 +316,15 @@ pub fn step_reads(node: &Node) -> Option<BTreeSet<u32>> {
     Some(walk.step_reads)
 }
 
+/// The bound variables a node reads, nested ones included, whether or not
+/// the node binds them. `None` when the scan could not inspect an operand.
+pub fn bound_reads(node: &Node) -> Option<BTreeSet<u32>> {
+    let env = scan_env();
+    let mut walk = Walk::scan(&env, None);
+    walk.node(node, false).ok()?;
+    Some(walk.bound_reads)
+}
+
 /// Whether a program can distinguish the subjects of a grouped trigger
 /// (CR 603.2c). If an operand could not be inspected, the fold has no proof.
 pub fn reads_event_subject(program: &SpellProgram) -> bool {
@@ -577,6 +586,9 @@ impl<'a, 'e> Walk<'a, 'e> {
                     if let Some(found) = &mut self.event_subject {
                         *found = true;
                     }
+                }
+                Ref::BoundVar { id } => {
+                    self.bound_reads.insert(*id);
                 }
                 _ => {}
             }

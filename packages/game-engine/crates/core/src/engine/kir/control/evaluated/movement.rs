@@ -741,7 +741,10 @@ fn commit_moves(
             continue;
         }
         movements.push(movement.clone());
-        if matches!(what, SetExpr::Revealed { .. })
+        // CR 701.20a: a card every player is shown as it moves into a
+        // hand stays known there by identity. A card only one player
+        // looked at (CR 701.20e) leaves no public knowledge.
+        if task.publicly_reveals(movement.previous)
             && let Zone::Hand { owner } = movement.destination
         {
             rules_txn.remember_revealed_hand(owner, &[movement.successor])?;
