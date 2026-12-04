@@ -152,7 +152,19 @@
 .lifeValue:not(:disabled):hover { background: rgb(255 255 255 / .06); }
 .lifeValue:disabled { color: var(--game-text); opacity: 1; cursor: default; }
 .lifeInput { background: #050505; outline: 1px solid var(--game-accent); font-size: 1rem; }
-.chips { display: flex; align-items: center; gap: .1875rem; min-inline-size: 0; overflow: hidden; }
+/* A chip that does not fit wraps whole onto a hidden second line rather
+   than showing a sliver; the empty first item holds the line's height. */
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  align-items: center;
+  gap: 1.5rem .1875rem;
+  block-size: 1.5rem;
+  min-inline-size: 0;
+  overflow: hidden;
+}
+.chips::before { content: ''; flex: none; block-size: 1.5rem; margin-inline-end: -.1875rem; }
 .chip { flex: none; box-shadow: none; background: rgb(255 255 255 / .04); border-color: rgb(255 255 255 / .14); }
 .designation {
   flex: none;
