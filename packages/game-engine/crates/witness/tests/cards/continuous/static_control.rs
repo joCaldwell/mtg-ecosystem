@@ -400,7 +400,7 @@ fn other_static_control_shapes_reject() {
         },
         // A recipient filter beyond copiable types.
         &|e| {
-            let Scope::Attachment { filter, .. } = parts(e).0 else {
+            let Scope::Matching { filter, .. } = parts(e).0 else {
                 unreachable!()
             };
             filter.0.push(Atom::Color { color: Color::U });

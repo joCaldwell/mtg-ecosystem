@@ -542,7 +542,9 @@ fn layer4_application(
     let mut recipients = vec![];
     match affects {
         Scope::Source => recipients.push(source.id),
-        Scope::Attachment { .. } => {
+        // CR 301.5, 303.4: an attachment scope has at most one member, the
+        // object the source is attached to.
+        Scope::Matching { .. } if affects.attachment().is_some() => {
             if let Some(target) = source
                 .attached_to
                 .and_then(AttachmentHost::object)

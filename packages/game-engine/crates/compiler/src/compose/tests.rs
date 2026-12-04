@@ -5297,3 +5297,43 @@ fn instruction_choice_neighbours_reject() {
     let failure = rejects(|choice| choice["who"] = json!({"player": "opponent"}));
     assert_eq!(failure.path, "account");
 }
+
+/// CR 301.5, 303.4: "equipped" names an Equipment's host and "enchanted" an
+/// Aura's. The lowered scope reads only the source's attachment, so a static
+/// whose word names the other kind rejects instead of lowering.
+#[test]
+fn attachment_words_name_the_sources_own_kind() {
+    const STALACTITE: &str =
+        include_str!("../../../../tests/fixtures/cards/1c169307-71f5-4679-8b5a-d60c1109b9db.json");
+    const ENSOUL: &str =
+        include_str!("../../../../tests/fixtures/cards/02628058-c9d8-4265-afd1-3fb697ec89f7.json");
+    fn respell(value: &mut serde_json::Value, from: &str, to: &str) {
+        match value {
+            serde_json::Value::String(s) if s == from => *s = to.into(),
+            serde_json::Value::String(s) => {
+                let capital = |w: &str| w[..1].to_uppercase() + &w[1..];
+                *s = s.replace(&capital(from), &capital(to));
+            }
+            serde_json::Value::Array(items) => items.iter_mut().for_each(|v| respell(v, from, to)),
+            serde_json::Value::Object(fields) => {
+                fields.values_mut().for_each(|v| respell(v, from, to))
+            }
+            _ => {}
+        }
+    }
+    for (raw, from, to) in [
+        (STALACTITE, "equipped", "enchanted"),
+        (ENSOUL, "enchanted", "equipped"),
+    ] {
+        assert!(lower_current(raw).is_ok(), "{from}");
+        let edited = changed(raw, |row| {
+            respell(&mut row["source"]["oracle_text"], from, to);
+            respell(&mut row["faces"][0]["result"], from, to);
+        });
+        assert_eq!(
+            lower_current(&edited).unwrap_err().reason,
+            "static:attachment-kind",
+            "{from}"
+        );
+    }
+}
