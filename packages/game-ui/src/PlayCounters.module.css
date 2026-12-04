@@ -30,6 +30,8 @@
   border-radius: .3125rem;
 }
 .row:hover { background: rgb(255 255 255 / .05); }
+.panel[data-read-only] .row { grid-template-columns: minmax(0, 1fr) auto; }
+.panel[data-read-only] .row:hover { background: none; }
 .name { display: inline-flex; align-items: center; gap: .375rem; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .icon { flex: none; color: var(--game-muted, #b0b0b0); }
 .value { text-align: center; font-weight: 650; font-variant-numeric: tabular-nums; }

@@ -9,10 +9,14 @@ const MAX = 1000;
  * library: a number picks and confirms at once; the field takes any other
  * count, with Enter confirming. Keys typed here stay here; Escape and a
  * pointer outside close it. */
-export function CountPrompt({ title, verb, value, disabled, onChange, onSubmit, onClose }: {
+export function CountPrompt({ title, verb, value, disabled, onChange, onSubmit, onClose, max = MAX, field }: {
   title: string;
   /** The confirm button and the field's name: "Draw", "Mill" or "Look". */
   verb: string;
+  /** The largest count, such as the cards in a stack. */
+  max?: number;
+  /** The field's spoken name, when not "Number of cards to <verb>". */
+  field?: string;
   value: string;
   disabled: boolean;
   onChange: (value: string) => void;
@@ -33,8 +37,8 @@ export function CountPrompt({ title, verb, value, disabled, onChange, onSubmit, 
     return () => document.removeEventListener("pointerdown", outside, true);
   }, []);
   const n = Number(value);
-  const ok = Number.isInteger(n) && n >= 1 && n <= MAX;
-  const step = (delta: number) => onChange(String(Math.min(MAX, Math.max(1, (Number.isInteger(n) ? n : 0) + delta))));
+  const ok = Number.isInteger(n) && n >= 1 && n <= max;
+  const step = (delta: number) => onChange(String(Math.min(max, Math.max(1, (Number.isInteger(n) ? n : 0) + delta))));
   return (
     <form ref={root} className={styles.prompt} role="dialog" aria-label={title}
       onSubmit={(e) => { e.preventDefault(); if (ok && !disabled) onSubmit(n); }}
@@ -43,15 +47,15 @@ export function CountPrompt({ title, verb, value, disabled, onChange, onSubmit, 
         if (e.key === "Escape") { e.preventDefault(); onClose(true); }
       }}>
       <div className={styles.quick}>
-        {QUICK.map((q) => <button key={q} type="button" className={styles.number} data-current={q === n || undefined}
+        {QUICK.filter((q) => q <= max).map((q) => <button key={q} type="button" className={styles.number} data-current={q === n || undefined}
           disabled={disabled} onClick={() => onSubmit(q)}>{q}</button>)}
       </div>
       <div className={styles.custom}>
         <IconButton size="sm" label="One fewer" disabled={!ok || n <= 1} onClick={() => step(-1)}><Icon name="minus" /></IconButton>
-        <input ref={input} className={styles.field} type="number" min={1} max={MAX} inputMode="numeric"
-          aria-label={`Number of cards to ${verb.toLowerCase()}`} value={value}
+        <input ref={input} className={styles.field} type="number" min={1} max={max} inputMode="numeric"
+          aria-label={field ?? `Number of cards to ${verb.toLowerCase()}`} value={value}
           onChange={(e) => onChange(e.target.value)} onFocus={(e) => e.currentTarget.select()} />
-        <IconButton size="sm" label="One more" disabled={ok && n >= MAX} onClick={() => step(1)}><Icon name="plus" /></IconButton>
+        <IconButton size="sm" label="One more" disabled={ok && n >= max} onClick={() => step(1)}><Icon name="plus" /></IconButton>
         <Button size="sm" variant="primary" type="submit" disabled={disabled || !ok}>{verb}</Button>
       </div>
     </form>

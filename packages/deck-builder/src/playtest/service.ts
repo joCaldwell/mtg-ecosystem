@@ -6,14 +6,17 @@ import type { Database } from "../sqlite.ts";
 import { z } from "zod";
 import { type Actor, requireUi } from "../actor.ts";
 import { CARD_COLUMNS } from "../cards.ts";
-import { withTransaction } from "../db.ts";
+import { getSetting, setSetting, withTransaction } from "../db.ts";
 import { getDeck, requireDeck } from "../deck/service.ts";
 import { ServiceError } from "../errors.ts";
 import { getMemory, remember } from "../memory.ts";
 import {
   applyAction,
+  checkSaveRoom,
   actionSchema,
   makeObject,
+  makeOpponent,
+  MAX_OPPONENTS,
   shuffle,
   uiSchema,
   view,
@@ -32,6 +35,7 @@ export type {
   Row,
   Mode,
   PlayerState,
+  Opponent,
   PlayerCounter,
   CounterKind,
   DayNight,
@@ -114,16 +118,31 @@ function read(db: Database, actor: Actor, deckId: number): PlaytestSession | nul
         all.length !== Object.keys(f.objects).length
       )
         throw Error();
+      const seats = f.opponents.length;
       for (const id of all) {
         const o = f.objects[id];
+        const onField = f.zones.battlefield.includes(id);
         if (
           !o ||
           o.id !== id ||
           !s.cards[o.oracle_id] ||
-          (o.attached_to && !f.zones.battlefield.includes(o.attached_to))
+          (o.attached_to && !f.zones.battlefield.includes(o.attached_to)) ||
+          // Seats exist; dummies own only tokens; off the battlefield the
+          // owner controls; only your creatures attack, and a live opponent.
+          o.owner > seats ||
+          o.controller > seats ||
+          o.control.some((seat) => seat > seats) ||
+          (o.control.length > 0 && o.control.at(-1) !== o.controller) ||
+          (o.owner !== 0 && (!o.token || !onField)) ||
+          (!onField && o.controller !== o.owner) ||
+          (o.attacking !== null &&
+            (!onField || o.controller !== 0 || o.attacking > seats || f.opponents[o.attacking - 1]!.defeated_turn !== null))
         )
           throw Error();
       }
+      for (const o of f.opponents)
+        for (const id of Object.keys(o.commander_damage))
+          if (f.objects[id]?.role !== "commander") throw Error();
     }
     uiSchema.parse(s.ui);
     return s;
@@ -154,6 +173,14 @@ const startSchema = z.object({
   session_id: z.string().optional(),
   expected_version: z.number().int().optional(),
 });
+/** A new game seats as many opponents as the player last chose, on any
+ * deck, stored on its own so which session was saved last never changes it;
+ * someone who never chose keeps goldfishing alone. */
+const OPPONENTS_SETTING = "playtest_opponents";
+function opponentCount(db: Database, actor: Actor): number {
+  const n = Number(getSetting(db, actor, OPPONENTS_SETTING));
+  return Number.isInteger(n) && n >= 0 && n <= MAX_OPPONENTS ? n : 0;
+}
 export function startPlaytest(
   db: Database,
   actor: Actor,
@@ -201,6 +228,7 @@ export function startPlaytest(
       ) as Frame["zones"],
       life: 40,
       player: { counters: {}, monarch: false, initiative: false, top_revealed: false },
+      opponents: Array.from({ length: opponentCount(db, actor) }, (_, i) => makeOpponent(i + 1)),
       day_night: "neither",
       revealed: null,
       stats: { drawn: 0, lands: 0, spells: 0, since_turn: null },
@@ -271,6 +299,12 @@ export function startPlaytest(
     return write(db, actor, session);
   });
 }
+/** Counts a save, refused before the version would pass what a stored
+ * session reads back (a safe integer). */
+function bump(s: PlaytestSession): void {
+  checkSaveRoom(s);
+  s.version++;
+}
 function checkVersion(
   s: PlaytestSession,
   sessionId: unknown,
@@ -300,6 +334,12 @@ export function changePlaytest(
     if (!s) throw new ServiceError("Start a session first", 404);
     checkVersion(s, input.session_id, input.expected_version);
     const action = parsed.data;
+    // The same count seats no one, but it is still the player's choice for
+    // the next game.
+    if (action.type === "opponents" && action.count === s.frame.opponents.length) {
+      setSetting(db, actor, OPPONENTS_SETTING, String(action.count));
+      return view(s);
+    }
     applyAction(
       s,
       action,
@@ -309,7 +349,8 @@ export function changePlaytest(
     );
     s.ui.selected = s.ui.selected.filter((id) => !!s.frame.objects[id]);
     if (s.ui.pinned && !s.frame.objects[s.ui.pinned]) s.ui.pinned = null;
-    s.version++;
+    bump(s);
+    if (action.type === "opponents") setSetting(db, actor, OPPONENTS_SETTING, String(action.count));
     return write(db, actor, s);
   });
 }
@@ -351,7 +392,7 @@ export function savePlaytestUi(
         );
     }
     Object.assign(s.ui, patch);
-    s.version++;
+    bump(s);
     return write(db, actor, s);
   });
 }

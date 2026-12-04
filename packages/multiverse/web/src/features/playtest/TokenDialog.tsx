@@ -1,15 +1,25 @@
 import { useEffect, useState } from "react";
 import { api } from "../../api/client.ts";
 import type { CardData } from "../../api/client.ts";
-import { Button, Dialog, TextField } from "../../ui/index.ts";
+import { Button, Dialog, Segmented, TextField } from "../../ui/index.ts";
+/** Finds a card to make a token of, for you or for an opponent still in the
+ * game: that player creates it, owns it and controls it (CR 111.2). */
 export function TokenDialog({
+  seats = [],
+  initialSeat = 0,
   onClose,
   onCreate,
 }: {
+  /** Opponents still in the game, by seat number. */
+  seats?: readonly { seat: number; name: string }[];
+  /** The seat chosen first, as from that seat's add slot. */
+  initialSeat?: number;
   onClose: () => void;
-  onCreate: (oracleId: string) => void;
+  onCreate: (oracleId: string, seat: number) => void;
 }) {
   const [query, setQuery] = useState("");
+  const [owner, setOwner] = useState(String(initialSeat));
+  const seat = seats.some((x) => String(x.seat) === owner) ? Number(owner) : 0;
   const q = query.trim();
   const [response, setResponse] = useState<{ query: string; cards: CardData[]; error: string | null } | null>(null);
   const current = !!q && response?.query === q;
@@ -44,11 +54,13 @@ export function TokenDialog({
         placeholder="Search card names or Scryfall syntax"
         onChange={(e) => setQuery(e.target.value)}
       />
+      {seats.length > 0 && <Segmented label="For" value={String(seat)} onChange={setOwner}
+        options={[{ value: "0", label: "You" }, ...seats.map((x) => ({ value: String(x.seat), label: x.name }))]} />}
       {loading && <p>Searching…</p>}
       {error && <p role="alert">{error}</p>}
       {cards.map((card) => (
         <p key={card.oracle_id}>
-          <Button onClick={() => onCreate(card.oracle_id)}>
+          <Button onClick={() => onCreate(card.oracle_id, seat)}>
             Create copy of {card.name}
           </Button>
         </p>
