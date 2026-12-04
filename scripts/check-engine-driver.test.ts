@@ -91,7 +91,7 @@ test("native plans admit the cache under their lock; gate and tooling retain eve
   }
   const labels = (mode: keyof typeof engineCheckPlans) => engineCheckPlans[mode].phases.map(phase => phase.label);
   const guards = ["structure-guard", "documentation-guard", "generated-ast-guard",
-    "generated-step-visitor-guard", "generated-field-inventory-guard"];
+    "generated-step-visitor-guard", "generated-field-inventory-guard", "sdk-qualification-guard"];
   assert.deepEqual(labels("check"), ["cache-preflight", ...guards, "format", "rust-check", "production-check"]);
   assert.deepEqual(labels("gate"), ["cache-preflight", ...guards, "parser-typecheck", "archive-parser", "format", "clippy", "production-check", "workspace-tests", "doc-tests", ...suites.map(([label]) => label)]);
   assert.deepEqual(labels("slow"), ["cache-preflight", ...guards, "slow-sim-tests", "full-recovery-tests"]);
@@ -494,7 +494,7 @@ test("Cargo must execute each named harness and both authority doctests", async 
 test("closed-input stamps key inputs, tools, installed packages, ambient env and worktree; null on doubt", () => {
   const gate = engineCheckPlans.gate.phases;
   const rustLabels = new Set(["cache-preflight", "clippy", "production-check", "workspace-tests", "doc-tests"]);
-  const liveAlways = new Set(["structure-guard", "format", "documentation-guard"]);
+  const liveAlways = new Set(["structure-guard", "format", "documentation-guard", "sdk-qualification-guard"]);
   assert.deepEqual(Object.keys(CLOSED_INPUTS).sort(), gate.filter(p => !rustLabels.has(p.label) && !liveAlways.has(p.label)).map(p => p.label).sort());
 
   const directory = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "mtg-engine-stamp-test-")));
@@ -518,7 +518,7 @@ test("closed-input stamps key inputs, tools, installed packages, ambient env and
     assert.equal(key(storage), base);
     // Live phases, unlisted phases, missing tools and an unkeyable npm inventory all run.
     const context = probeStampContext(first);
-    for (const label of ["structure-guard", "format", "documentation-guard"]) assert.equal(computePhaseStamp(context, phase(label)), null);
+    for (const label of ["structure-guard", "format", "documentation-guard", "sdk-qualification-guard"]) assert.equal(computePhaseStamp(context, phase(label)), null);
     assert.equal(computePhaseStamp(context, { ...storage, label: "unlisted-future-check" }), null);
     assert.equal(computePhaseStamp({ ...context, tools: { ...context.tools, python3: null } }, storage), null);
     const installed = key(typecheck);
