@@ -4,8 +4,8 @@
 // Stage 0 (after cache-preflight under the held lock fd 3), in parallel:
 //   - `cargo test --tests --no-run --message-format=json-render-diagnostics`
 //     builds every test binary and releases Cargo's build-dir lock on exit.
-//   - The non-Cargo phases, in a 6-way pool. `structure-guard`, `format` and
-//     `documentation-guard` always run. Any other phase skips only when its
+//   - The non-Cargo phases, in a 6-way pool. `structure-guard`, `format`,
+//     `documentation-guard` and `sdk-qualification-guard` always run. Any other phase skips only when its
 //     stamp in `<CARGO_TARGET_DIR>/gate-stamps/` matches a key over: the phase
 //     command and env; the contents of its listed repo paths; the version,
 //     resolved realpath and size/mtime of each tool it uses; npm's installed
@@ -97,8 +97,9 @@ const STAMP_ENV = /^(NODE_OPTIONS|NODE_PATH|PYTHON\w+|LANG|LANGUAGE|LC_\w+|TZ|GI
 const STAMP_ENV_IGNORED = new Set(["MTG_ENGINE_TIMING_FILE", "MTG_ENGINE_LOCK_FD", "MTG_ENGINE_GATE_LEGACY", "MTG_ENGINE_GATE_NO_CACHE"]);
 
 // Exact closed input closures for stampable non-Cargo gate phases.
-// `structure-guard` (inspects the Git index), `format` (all Rust sources) and
+// `structure-guard` (inspects the Git index), `format` (all Rust sources),
 // `documentation-guard` (its links may point anywhere, ignored paths included)
+// and `sdk-qualification-guard` (its SDK build manifest names its own sources)
 // always run live in Stage 0. Any phase absent from this map also runs live.
 export const CLOSED_INPUTS: Readonly<Record<string, ClosedInputSpec>> = {
   "generated-ast-guard": {
