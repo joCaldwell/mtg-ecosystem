@@ -2566,9 +2566,13 @@ impl<'a, 'e> Walk<'a, 'e> {
         {
             return kind("reversed choice bounds");
         }
+        // CR 608.2d, 800.4a: a choice among inspected cards is exactly one
+        // or up to a fixed number. Core offers only candidates still present
+        // and asks nothing of a chooser who has left, so these bounds stay
+        // satisfiable after a concession.
         if matches!(from, SetExpr::Revealed { .. })
-            && minimum.as_fixed() == Some(&Quantity::zero())
-            && maximum.as_fixed() == Some(&Quantity::from(1))
+            && let (Some(min), Some(_)) = (minimum.as_fixed(), maximum.as_fixed())
+            && (*min == Quantity::zero() || minimum == maximum && *min == Quantity::from(1))
         {
             return Ok(());
         }

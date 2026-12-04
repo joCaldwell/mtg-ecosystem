@@ -77,15 +77,24 @@ fn binder_body(node: &mut Node) -> &mut Box<Node> {
 }
 
 /// The position, among `siblings`, of the last one that reads any of
-/// `vars`.
+/// `vars`, or the cards an unfolded choice among them binds (CR 608.2c:
+/// "that card" reads the choice, which reads the inspection).
 fn last_reader<'n>(
     siblings: impl IntoIterator<Item = &'n Node>,
     vars: &BTreeSet<u32>,
 ) -> Result<Option<usize>, Failure> {
+    let mut vars = vars.clone();
     let mut last = None;
     for (index, node) in siblings.into_iter().enumerate() {
         match kir::bound_reads(node) {
-            Some(reads) if !reads.is_disjoint(vars) => last = Some(index),
+            Some(reads) if !reads.is_disjoint(&vars) => {
+                last = Some(index);
+                if let Node::Choose { var, .. } = node
+                    && unfolded_binder(node)
+                {
+                    vars.insert(*var);
+                }
+            }
             Some(_) => {}
             None => return reject("unscanned_reader"),
         }

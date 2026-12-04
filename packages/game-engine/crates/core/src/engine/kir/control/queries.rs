@@ -766,6 +766,11 @@ fn still_offered(txn: &RulesTxn, task: &Task) -> Result<bool, String> {
         (Stage::Ask(AskKind::PickPlayers { candidates, .. }), _) => {
             Ok(candidates.iter().any(|player| txn.is_live(*player)))
         }
+        // CR 608.2d, 800.4a: a candidate that has left the game since the
+        // choice began is passed over, not offered.
+        (Stage::Ask(AskKind::Pick { remaining, .. }), _) => Ok(remaining
+            .last()
+            .is_some_and(|object| txn.current(*object).is_ok())),
         (Stage::Ask(AskKind::ObjectPayment { payer }), node)
             if RulesTxn::is_sacrifice_payment(node) =>
         {
