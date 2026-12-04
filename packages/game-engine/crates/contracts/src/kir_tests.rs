@@ -3045,8 +3045,8 @@ fn unqualified_damage_groups_supply_amount_without_a_recipient_or_object() {
 
 #[test]
 fn grouped_members_require_a_battlefield_role_in_the_checked_event() {
-    let hit = |combat| EventPattern::DealsDamage {
-        source: Pred::default(),
+    let hit = |combat, source| EventPattern::DealsDamage {
+        source,
         combat,
         recipient: Some(PlayerExpr::EachPlayer),
         permanent_recipient: None,
@@ -3064,15 +3064,29 @@ fn grouped_members_require_a_battlefield_role_in_the_checked_event() {
     };
     let dealt = EventObjectRole::DealtDamage;
     let entries = grouped(EventGroupBy::Event, EventPattern::self_enters());
-    let hits = grouped(EventGroupBy::Recipient, hit(true));
+    let hits = grouped(EventGroupBy::Recipient, hit(true, Pred::default()));
+    let noncombat_creature = grouped(
+        EventGroupBy::Recipient,
+        hit(
+            false,
+            Pred(vec![Atom::Type {
+                kind: crate::CardKind::Creature,
+            }]),
+        ),
+    );
     let member_set = SetExpr::EventMembers { role: dealt };
     assert!(check(&counters(member_set.clone()), &spell(&[])).is_err());
     for (pattern, role, scoped) in [
         (hits.clone(), dealt, true),
         (entries.clone(), EventObjectRole::Entered, true),
         (entries, EventObjectRole::ZoneChangeSuccessor, false),
-        (hit(true), dealt, false),
-        (grouped(EventGroupBy::Recipient, hit(false)), dealt, false),
+        (hit(true, Pred::default()), dealt, false),
+        (
+            grouped(EventGroupBy::Recipient, hit(false, Pred::default())),
+            dealt,
+            false,
+        ),
+        (noncombat_creature, dealt, false),
         (hits.clone(), EventObjectRole::Damaged, false),
     ] {
         let event = TriggerCondition::on(pattern);

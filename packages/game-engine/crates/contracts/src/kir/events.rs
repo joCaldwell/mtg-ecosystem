@@ -428,12 +428,10 @@ impl EventPattern {
             pattern.alternatives().all(|member| {
                 // A zone-change successor needs a move receipt. An entry
                 // witness for a newly created token has no such receipt.
-                member.object_role_predicate(role).is_some_and(|pred| {
-                    role != Role::CastSpell
-                        && (role != Role::DealtDamage
-                            || matches!(member, Self::DealsDamage { combat: true, .. })
-                            || pred.only_creatures())
-                })
+                member.object_role_predicate(role).is_some()
+                    && role != Role::CastSpell
+                    && (role != Role::DealtDamage
+                        || matches!(member, Self::DealsDamage { combat: true, .. }))
             })
         })
     }
