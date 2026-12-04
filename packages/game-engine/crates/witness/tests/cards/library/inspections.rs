@@ -28,6 +28,9 @@ const DRYAD_GREENSEEKER: &str = record!("5c43c1d7-1899-45c1-992b-443873890d78");
 /// a land card, put it onto the battlefield. Otherwise, put that card into
 /// your hand."
 const COILING_ORACLE: &str = record!("69fd4ddf-9ed8-4c56-bef3-9944daf05e4f");
+/// "At the beginning of your upkeep, look at the top card of your library.
+/// If it's a land card, you may put it onto the battlefield."
+const INTO_THE_WILDS: &str = record!("70d6cd9c-6311-4d8e-b74a-8edc11d1c05e");
 
 fn four(cards: &[&str]) -> Board {
     board(cards).seats(4)
@@ -251,6 +254,73 @@ fn dryad_greenseeker_reveals_only_the_land_it_takes() {
     assert!(
         quiet.iter().all(|views| *views == quiet[0]),
         "a declined land differs from no land"
+    );
+}
+
+/// CR 402.3, 609.3: Into the Wilds asks its controller whatever the
+/// looked-at card is, without reading whether that card could enter the
+/// battlefield: an instant on top (which can't) and a land leave every
+/// other seat the same pending question, and the same game when nothing
+/// enters. Accepting for the instant does nothing.
+#[test]
+fn into_the_wilds_asks_whatever_its_top_card_is() {
+    let library = Zone::Library { owner: PlayerId(0) };
+    let mut pending = vec![];
+    let mut quiet = vec![];
+    for (top, accept) in [
+        ("Forest", true),
+        ("Forest", false),
+        ("Lightning Bolt", true),
+        ("Lightning Bolt", false),
+    ] {
+        let mut g = Game::with_trace(
+            four(&[INTO_THE_WILDS])
+                .permanent_or_hand("Into the Wilds", 0, 0, false)
+                .library_card(top, 0)
+                .libraries("Island", 8)
+                .prepare(),
+            TraceMode::Detailed,
+        );
+        let card = Driver::object(&g, 1);
+        let turn = g.state.rules.turn.number;
+        let d = (0..400)
+            .find_map(|_| {
+                let d = Driver::request(&mut g, 1);
+                let answer = match d.reason {
+                    Reason::OptionalEffect => return Some(d),
+                    Reason::Priority => mtg_witness::temporary::pass(&d),
+                    Reason::Attackers => d.attack(vec![]),
+                    ref reason => panic!("unexpected decision {reason:?}"),
+                };
+                g.respond(d.player, d.id, answer).unwrap();
+                None
+            })
+            .expect("Into the Wilds asks at its controller's upkeep");
+        assert!(g.state.rules.turn.number > turn);
+        assert_eq!(d.player, PlayerId(0));
+        assert_eq!(g.zone(card), Some(library));
+        assert_recoverable((&g).into());
+        assert_eq!(shown(&g, 0, library), 1);
+        for seat in 1..4 {
+            assert_eq!(shown(&g, seat, library), 0, "seat {seat} saw the look");
+        }
+        pending.push((1..4).map(|seat| observation(&g, seat)).collect::<Vec<_>>());
+        optional(&mut g, 0, accept);
+        settle(&mut g);
+        if top == "Forest" && accept {
+            assert_eq!(g.zone(Driver::object(&g, 1)), Some(Zone::Battlefield));
+            continue;
+        }
+        assert_eq!(g.zone(card), Some(library));
+        quiet.push((1..4).map(|seat| observation(&g, seat)).collect::<Vec<_>>());
+    }
+    assert!(
+        pending.iter().all(|views| *views == pending[0]),
+        "a pending question showed whether the looked-at card could enter"
+    );
+    assert!(
+        quiet.iter().all(|views| *views == quiet[0]),
+        "a declined land differs from an instant"
     );
 }
 

@@ -1201,8 +1201,9 @@ pub fn optional_feasible(node: &Node) -> bool {
             ..
         } => optional_feasible(body),
         // CR 402.3: a question over a condition on privately looked-at
-        // cards is asked whatever they are, so its possibility is the
-        // instruction's own and never reads the condition.
+        // cards is asked whatever they are; the kernel offers it without
+        // reading them (CR 609.3: accepting does as much as possible), so
+        // only the instruction's own kind decides this.
         Node::If {
             then,
             otherwise: None,

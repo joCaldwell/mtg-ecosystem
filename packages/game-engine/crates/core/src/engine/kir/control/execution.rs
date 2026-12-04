@@ -991,12 +991,14 @@ fn performable(txn: &RulesTxn, task: &Task, node: &Node) -> Result<bool, String>
             ..
         } => !txn.possible_options(task, options)?.is_empty(),
         // CR 402.3: the condition reads cards only the chooser looked at,
-        // so offering the question must not read it.
+        // so offering the question must read nothing of them, neither the
+        // condition nor whether the instruction could move them (an instant
+        // can't enter the battlefield). It is asked whatever they are;
+        // accepting does as much as possible (CR 609.3). The compiler makes
+        // this shape only for a private match (`compose::inspection`).
         Node::If {
-            then,
-            otherwise: None,
-            ..
-        } => txn.performable(task, then)?,
+            otherwise: None, ..
+        } => true,
         // The checker admits optional bodies of the verbs above only
         // (`kir::optional_feasible`).
         _ => return Err("optional body outside kir::optional_feasible".into()),

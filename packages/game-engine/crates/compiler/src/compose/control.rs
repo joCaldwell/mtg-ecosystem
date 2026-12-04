@@ -990,7 +990,11 @@ impl Site<'_> {
                 search,
             }));
         }
-        if !kir::optional_feasible(&node) {
+        // A printed "may" over a condition is not offered: the kernel asks
+        // an `Optional` over an `If` without reading its condition, which
+        // is only the private match's question (`compose::inspection`,
+        // CR 402.3), made after this.
+        if matches!(*node, Node::If { .. }) || !kir::optional_feasible(&node) {
             return reject("optional_feasibility");
         }
         Ok(Node::Optional { chooser, node })
