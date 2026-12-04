@@ -51,7 +51,7 @@ export function PlaytestLog({ view }: { view: PlaytestView }) {
   }, [size]);
   // Sessions saved before game totals count from the turn they were opened in.
   const since = stats.since_turn;
-  // The turn each opponent was defeated; the kill turn once all of them are.
+  // The turn each opponent was marked out; the kill turn once all of them are.
   const opponents = opponentsOf(view);
   const defeated = opponents.filter((o) => o.defeated_turn !== null);
   const kill = opponents.length && defeated.length === opponents.length ? Math.max(...defeated.map((o) => o.defeated_turn!)) : null;
@@ -66,7 +66,7 @@ export function PlaytestLog({ view }: { view: PlaytestView }) {
         {kill !== null && <div><dt>Kill turn</dt><dd>{kill}</dd></div>}
         {since !== null && <span className={styles.since} title={`Counted since turn ${since}`}>since T{since}</span>}
       </dl>
-      {defeated.length > 0 && <dl className={`${styles.totals} ${styles.defeats}`} aria-label="Defeated">
+      {defeated.length > 0 && <dl className={`${styles.totals} ${styles.defeats}`} aria-label="Out of the game">
         {defeated.map((o) => <div key={o.name}><dt>{o.name}</dt><dd>T{o.defeated_turn}</dd></div>)}
       </dl>}
       </div>
