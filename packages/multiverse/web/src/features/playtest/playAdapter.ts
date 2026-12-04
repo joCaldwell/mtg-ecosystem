@@ -77,17 +77,18 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
   const players = [{ seat: 0, name: seatName(view, 0) }, ...seats];
   const inGame = (seat: number) => seat === 0 || live(seat);
   const onBattlefield = (id: string) => f.zones.battlefield.includes(id);
-  /** What may attack: a creature on the battlefield, whoever controls it (the
-   * playtest plays every seat), untapped unless it already attacks (CR
-   * 508.1a). A face-down permanent is a creature (CR 708.2a); a permanent in
-   * the creatures lane was made one. */
-  const canAttack = (id: string) => {
-    const obj = f.objects[id];
-    if (!obj || !onBattlefield(id) || (obj.tapped && obj.attacking === null)) return false;
-    return obj.face_down || obj.row === "creatures" || /\bCreature\b/.test(faceOf(s.cards[obj.oracle_id], obj.face).type_line ?? "");
-  };
-  /** Whether it may attack this player: never its own controller (CR 508.1b). */
+  /** An attack mark is the player's to place: any permanent on the
+   * battlefield, whoever controls it (the playtest plays every seat). Which
+   * may really attack is the engine's to judge. */
+  const canAttack = (id: string) => !!f.objects[id] && onBattlefield(id);
+  /** Whether it may be marked attacking this player: never its own controller. */
   const canAttackSeat = (id: string, seat: number) => inGame(seat) && canAttack(id) && f.objects[id].controller !== seat;
+  /** What "attack with all" picks for the player: untapped permanents that
+   * read as creatures (by face, face down, or in the creatures lane). */
+  const looksReady = (id: string) => {
+    const obj = f.objects[id]!;
+    return !obj.tapped && (obj.face_down || obj.row === "creatures" || /\bCreature\b/.test(faceOf(s.cards[obj.oracle_id], obj.face).type_line ?? ""));
+  };
   /** Declares attackers against a seat, or removes them from combat (null). */
   function attack(ids: readonly string[], seat: number | null) {
     if (!playing) return;
@@ -419,11 +420,13 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
         if (seat === null || !inGame(seat)) return [];
         // The creatures of the player whose board is shown attack.
         const ready = f.zones.battlefield.filter((id) => f.objects[id].controller === shown && canAttackSeat(id, seat)
-          && !f.objects[id].tapped && f.objects[id].attacking !== seat);
+          && looksReady(id) && f.objects[id].attacking !== seat);
         const on = f.zones.battlefield.filter((id) => f.objects[id].attacking === seat);
         return [
           { id: "attack-all", label: "Attack with all untapped creatures", disabled: !ready.length, onSelect: () => attack(ready, seat) },
           ...(on.length ? [{ id: "attack-clear", label: "Remove its attackers from combat", onSelect: () => attack(on, null) }] : []),
+          // The table enforces no losses: the player marks a seat out.
+          ...(seat ? [{ id: "out", label: "Mark out of the game", separated: true, onSelect: () => act({ type: "out", seat }) }] : []),
         ];
       },
     } : {}),
@@ -439,7 +442,7 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
       const seat = seatOf(place.zone);
       if (seat !== null) {
         // A whole stack may split between seats: the host asks how many.
-        const ready = inTableOrder(moving).filter((id) => canAttack(id) && f.objects[id].attacking !== seat);
+        const ready = inTableOrder(moving).filter((id) => canAttackSeat(id, seat) && f.objects[id].attacking !== seat);
         if (place.stack && ready.length > 1 && host.askAttack) host.askAttack(ready, seat);
         else attack(moving, seat);
         return;
@@ -520,8 +523,8 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
       adjustPlayer(key: string, delta: number, handle?: string) {
         const seat = seatNumber(handle);
         if (seat === null) return;
-        // An opponent's commander damage is a tally of its own, apart from life (CR 903.10a).
-        if (key.startsWith(DAMAGE_KEY)) { if (seat) act({ type: "commander-damage", seat, id: key.slice(DAMAGE_KEY.length), delta }); }
+        // Commander damage is a tally of its own, apart from life (CR 903.10a).
+        if (key.startsWith(DAMAGE_KEY)) act({ type: "commander-damage", seat, id: key.slice(DAMAGE_KEY.length), delta });
         else act({ type: "player-counter", name: key as PlayerCounterKey, delta, ...(seat ? { seat } : {}) });
       },
       toggleDesignation(key: string, handle?: string) {

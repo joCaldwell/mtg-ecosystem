@@ -142,7 +142,7 @@ function read(db: Database, actor: Actor, deckId: number): PlaytestSession | nul
         )
           throw Error();
       }
-      for (const o of f.opponents)
+      for (const o of [f.player, ...f.opponents])
         for (const id of Object.keys(o.commander_damage))
           if (f.objects[id]?.role !== "commander") throw Error();
     }
@@ -229,7 +229,7 @@ export function startPlaytest(
         ZONES.map((z) => [z, [] as string[]]),
       ) as Frame["zones"],
       life: 40,
-      player: { counters: {}, monarch: false, initiative: false, top_revealed: false },
+      player: { counters: {}, monarch: false, initiative: false, top_revealed: false, commander_damage: {} },
       opponents: Array.from({ length: opponentCount(db, actor) }, (_, i) => makeOpponent(i + 1)),
       day_night: "neither",
       revealed: null,

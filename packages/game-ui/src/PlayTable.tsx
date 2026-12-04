@@ -456,7 +456,7 @@ function menuTitle(target: PlayMenuTarget, cards: ReadonlyMap<string, PlayCard>)
 /** The viewer as a strip in the band, while another board is shown. */
 function playerSeat(player: PlayPlayer): PlaySeat {
   return {
-    id: player.id ?? 'player', name: player.name, life: player.life, counters: player.counters, damage: [],
+    id: player.id ?? 'player', name: player.name, life: player.life, counters: player.counters, damage: player.damage ?? [],
     designations: player.designations, cards: [], attackers: player.attackers ?? 0, incoming: player.incoming ?? null,
     ...(player.hint ? { hint: player.hint } : {}),
   };

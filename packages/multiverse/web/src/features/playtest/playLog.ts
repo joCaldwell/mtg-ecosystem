@@ -176,11 +176,12 @@ export function describe(session: Session, raw: LogEntry): LogPart[] {
     }
     case "commander-damage": {
       const d = entry.delta ?? 0;
-      return d >= 0 ? [`Added ${d} commander damage from `, ...names(), ` to ${who}`]
-        : [`Removed ${-d} commander damage from `, ...names(), ` on ${who}`];
+      return d >= 0 ? [`Added ${d} commander damage from `, ...names(), ` to ${who ?? "you"}`]
+        : [`Removed ${-d} commander damage from `, ...names(), ` on ${who ?? "you"}`];
     }
     case "control": return who ? line("Gave control of ", ` to ${who}`) : line("Took control of ");
-    case "defeat": return [`${who} lost the game ${LOSSES[entry.name ?? ""] ?? ""}`.trimEnd()];
+    // Older sessions logged the loss the table once detected, with its reason.
+    case "defeat": return [entry.name ? `${who} lost the game ${LOSSES[entry.name] ?? ""}`.trimEnd() : `Marked ${who} out of the game`];
     case "day-night": return [entry.state === "neither" ? "Cleared day and night" : `Made it ${entry.state}`];
     // Older sessions logged only the mulligan number.
     case "mulligan": return [entry.count ? `Mulliganed to ${entry.count}` : "Mulliganed"];

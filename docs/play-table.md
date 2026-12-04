@@ -19,9 +19,10 @@ prompts, yields and dev mode, MTGO multiplayer layout.
 
 - **One table, two adapters.** game-ui owns seats, player panels, zone piles,
   lanes, hand, cards, counters, hover preview and prompt bar. The host supplies a
-  table model and an affordance adapter naming each object's actions: the manual
-  adapter (playtest) turns gestures into edits; the engine adapter offers only
-  legal candidates and turns gestures into answers.
+  table model and an affordance adapter naming each object's actions. With the
+  engine off, the table records the player's actions and doesn't enforce rules;
+  win, loss and other rules come from the engine, whose adapter offers only legal
+  candidates and turns gestures into answers.
 - **Cards.** Image-first; the text card is the fallback and a setting. Tapped
   rotates 90°. Hover or focus shows a large preview with current state; Shift
   shows the other face.
@@ -32,16 +33,16 @@ prompts, yields and dev mode, MTGO multiplayer layout.
 - **Counters.** Badges on the card with +/- on hover; a Counters submenu of known
   kinds (+1/+1, −1/−1, loyalty, charge, shield, stun, oil) plus custom names;
   +/- keys; proliferate. Always-visible player counters: poison, commander damage
-  per opposing commander, energy, experience, rad, monarch, initiative,
+  per commander, energy, experience, rad, monarch, initiative,
   day/night. Commander tax derives from cast count.
 - **Layout.** You at the bottom, opponents on top in sections that shrink and
-  collapse. Playtest opponents are optional and start at none; solo
-  goldfishing leaves no opponent trace. The player panel holds life, counters and a compact command zone
+  collapse. Playtest opponents are optional; solo goldfishing leaves
+  no opponent trace. The player panel holds life, counters and a compact command zone
   (commander with tax badge). Library, graveyard and exile are piles at the edge
   of your area. Battlefield lanes (lands back, creatures front, others beside)
   are reorderable; identical permanents group until anything differs;
-  attachments tuck under their host. The hand overlaps and raises on hover.
-  Log, observations and tags live in a drawer closed by default.
+  attachments tuck under their host.
+  Log, observations and tags live in a default-closed drawer.
 
 ## Phases
 

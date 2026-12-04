@@ -239,11 +239,10 @@ export function combatPreview(view: PlaytestView, seat: number):
   const f = view.session.frame, outcome = view.computed.combat;
   if (!outcome || !f.zones.battlefield.some((id) => f.objects[id].attacking === seat)) return null;
   if ("refused" in outcome) return { refused: outcome.refused };
-  // You take damage but no commander damage here: the dummies have no commanders.
-  if (seat === 0) return "life" in outcome ? { life: outcome.life, damage: f.life - outcome.life, commander: [] } : null;
-  const o = opponentsOf(view)[seat - 1];
+  // Your own commander under a dummy's control counts against you.
+  const o = seat === 0 ? { life: f.life, commander_damage: f.player?.commander_damage ?? {} } : opponentsOf(view)[seat - 1];
   if (!o) return null;
-  const after = outcome.opponents[seat - 1];
+  const after = seat === 0 ? { life: outcome.life, commander_damage: outcome.commander_damage ?? {} } : outcome.opponents[seat - 1];
   if (!after) return null;
   const commander = Object.entries(after.commander_damage).flatMap(([id, value]) => {
     const added = value - (o.commander_damage[id] ?? 0);
@@ -312,7 +311,7 @@ export function buildModel(view: PlaytestView, options: ModelOptions): PlayTable
           label: `${value} commander damage from ${commanderName(id)} on combat damage`, tone: "bad" as const })),
       }),
       out: o.defeated_turn === null ? null
-        : { label: `${o.name}, defeated turn ${o.defeated_turn}`, short: `${pillName(o.name)} · Defeated T${o.defeated_turn}` },
+        : { label: `${o.name}, out on turn ${o.defeated_turn}`, short: `${pillName(o.name)} · Out T${o.defeated_turn}` },
     };
   });
   const battlefield: PlayLane[][] = options.playing ? lanes(0) : [];
@@ -321,7 +320,8 @@ export function buildModel(view: PlaytestView, options: ModelOptions): PlayTable
     const ids = f.zones[zone];
     return ids.length ? card(ids[ids.length - 1]) : null;
   };
-  const player = f.player ?? { counters: {}, monarch: false, initiative: false, top_revealed: false };
+  const player = f.player ?? { counters: {}, monarch: false, initiative: false, top_revealed: false, commander_damage: {} };
+  const taken = player.commander_damage ?? {};
   const library = f.zones.library;
   // The top card is public while played revealed or just revealed (the
   // server retires a one-off reveal on the next action); a look in progress
@@ -346,8 +346,19 @@ export function buildModel(view: PlaytestView, options: ModelOptions): PlayTable
       zones: (["command", "companion"] as const)
         .filter((zone) => zone === "command" || hasCompanion(view))
         .map((zone) => ({ id: zone, label: zone === "command" ? "Command" : "Companion", cards: f.zones[zone].map(card) })),
+      // Your commander's tally on you shows while a dummy controls it or once it has any.
+      damage: commanders.filter((id) => (taken[id] ?? 0) > 0 || f.objects[id].controller !== 0).map((id) => {
+        const name = commanderName(id), value = taken[id] ?? 0;
+        return { key: `${DAMAGE_KEY}${id}`, short: shortName(name), label: `Commander damage from ${name}`, value, adjustable: options.playing,
+          tone: value >= 15 ? "bad" as const : "accent" as const };
+      }),
       attackers: f.zones.battlefield.filter((id) => f.objects[id].attacking === 0).length,
-      incoming: incoming && ("refused" in incoming ? incoming : { life: incoming.life, damage: incoming.damage, commander: [] }),
+      incoming: incoming && ("refused" in incoming ? incoming : {
+        life: incoming.life,
+        damage: incoming.damage,
+        commander: incoming.commander.map(({ id, value }) => ({ key: `${DAMAGE_KEY}${id}`, short: shortName(commanderName(id)), value,
+          label: `${value} commander damage from ${commanderName(id)} on combat damage`, tone: "bad" as const })),
+      }),
     },
     opponents,
     battlefield,

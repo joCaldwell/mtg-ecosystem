@@ -17,7 +17,9 @@ export function PlayerPanel({ player, seat, tone }: { player: PlayPlayer; seat?:
   const [editing, setEditing] = useState(false);
   const [panel, setPanel] = useState<HTMLElement | null>(null);
   const setLife = adapter.setLife;
-  const counters = player.counters.filter((badge) => (badge.value ?? 0) !== 0);
+  // Commander damage taken sits with the counters, stepped the same way.
+  const rows = player.damage?.length ? [...player.counters, ...player.damage] : player.counters;
+  const counters = rows.filter((badge) => (badge.value ?? 0) !== 0);
   const active = player.designations.filter((d) => d.active);
   const incoming = player.incoming;
   const outcome = incoming && 'life' in incoming ? incoming : null, refused = incoming && 'refused' in incoming ? incoming.refused : null;
@@ -60,7 +62,7 @@ export function PlayerPanel({ player, seat, tone }: { player: PlayPlayer; seat?:
       </div>
     </div>
     {player.zones.map((zone) => <ZoneView key={zone.id} zone={zone} />)}
-    {panel && <PlayCounterPanel title={`${player.name}: counters`} anchor={panel} rows={player.counters}
+    {panel && <PlayCounterPanel title={`${player.name}: counters`} anchor={panel} rows={rows}
       onStep={adapter.adjustPlayer && ((key, delta) => adapter.adjustPlayer!(key, delta, seat))}
       toggles={player.designations.map((d) => ({ key: d.key, label: d.short, icon: d.icon, active: d.active }))}
       onToggle={adapter.toggleDesignation && ((key) => adapter.toggleDesignation!(key, seat))}
