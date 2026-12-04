@@ -5459,4 +5459,28 @@ mod tests {
             "other:context"
         );
     }
+
+    /// CR 113.10: the granted-ability guard in [`refs`] refuses a block
+    /// entry only inside a quoted ability a static grants. A keyword
+    /// grant's operand (Earnest Fellowship's "protection from its own
+    /// colors") and a cost change's `abilities` scope (Strong Back's equip
+    /// cost) stay in the block's own scope.
+    #[test]
+    fn the_granted_ability_guard_reads_only_quoted_bodies() {
+        for quoted in [
+            "/effect/modifiers/0/abilities/0/ability",
+            "/effect/modifiers/0/abilities/1/ability/effect/what",
+            "/effect/abilities/0/ability/trigger/what",
+        ] {
+            assert!(in_quoted(quoted), "{quoted}");
+        }
+        for outer in [
+            "/effect/modifiers/0/abilities/0/keyword/from/0/what",
+            "/effect/scope/abilities/filter/targets",
+            "/effect/modifiers/0/forEach/attachedTo",
+            "/effect/abilities/0/abilityless",
+        ] {
+            assert!(!in_quoted(outer), "{outer}");
+        }
+    }
 }

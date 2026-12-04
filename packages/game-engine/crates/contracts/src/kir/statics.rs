@@ -907,7 +907,12 @@ fn attachment_count(set: &SetExpr) -> Option<SetExpr> {
     };
     (filter.0.iter().filter(|atom| host(atom)).count() == 1).then(|| {
         SetExpr::battlefield(Pred(
-            filter.0.iter().filter(|atom| !host(atom)).cloned().collect(),
+            filter
+                .0
+                .iter()
+                .filter(|atom| !host(atom))
+                .cloned()
+                .collect(),
         ))
     })
 }
@@ -919,7 +924,9 @@ fn attachment_count(set: &SetExpr) -> Option<SetExpr> {
 fn cda_amount(amount: &Amount) -> bool {
     match amount {
         Amount::Fixed { value } => !value.is_negative(),
-        Amount::Count { set } => attachment_count(set).map_or_else(|| cda_set(set), |s| cda_set(&s)),
+        Amount::Count { set } => {
+            attachment_count(set).map_or_else(|| cda_set(set), |s| cda_set(&s))
+        }
         Amount::Times { factor, of } => *factor > Quantity::zero() && cda_amount(of),
         Amount::Sum { terms } => terms.len() >= 2 && terms.iter().all(cda_amount),
         Amount::Greatest {

@@ -1105,3 +1105,47 @@ fn an_attachment_count_names_the_host_the_account_resolves() {
         assert_eq!(compiled(raw), Ok(()));
     }
 }
+
+const STRONG_BACK: &str = record!("097992a9-7b88-4c3f-8191-1ff10a4a735d");
+const EARNEST_FELLOWSHIP: &str = record!("26f87a39-29ed-4649-b5d8-204f6a40a41d");
+const ABSOLUTE_LAW: &str = record!("f4aa8391-34d5-4ad2-a981-9aa08f8229db");
+
+/// Strong Back's "+2/+2 for each Aura and Equipment attached to it": the
+/// account resolves "it" to the enchanted creature, so the count's host is
+/// the source's own host. Its earlier cost lines were refused by the
+/// granted-ability guard; they now pass the account and stop at the cost
+/// change's own boundary.
+#[test]
+fn strong_back_counts_attachments_to_the_enchanted_creature() {
+    let refs = account_refs(STRONG_BACK, 3, None).unwrap();
+    assert!(matches!(
+        refs.get("/effect/modifiers/0/forEach/attachedTo"),
+        Some(ResolvedRef::AttachedTo(_))
+    ));
+    for block in 1..3 {
+        assert!(
+            account_refs(STRONG_BACK, block, None).is_ok(),
+            "block {block}"
+        );
+    }
+    assert_eq!(
+        compiled(STRONG_BACK),
+        Err("static:cost-modification:activation".into())
+    );
+}
+
+/// CR 702.16a, 702.16g, 105.2: "All creatures have protection from red"
+/// (Absolute Law) and "Each creature has protection from its own colors"
+/// (Earnest Fellowship), whose "its" the account resolves to each
+/// recipient. Both lower.
+#[test]
+fn granted_protection_from_colors_lowers() {
+    let refs = account_refs(EARNEST_FELLOWSHIP, 0, None).unwrap();
+    assert!(matches!(
+        refs.get("/effect/modifiers/0/abilities/0/keyword/from/0/what"),
+        Some(ResolvedRef::BoundVar(_))
+    ));
+    for raw in [ABSOLUTE_LAW, EARNEST_FELLOWSHIP] {
+        assert_eq!(compiled(raw), Ok(()));
+    }
+}
