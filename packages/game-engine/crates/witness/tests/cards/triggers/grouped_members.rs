@@ -6,6 +6,11 @@ const HEROES: &str = record!("9f2f12cc-0adb-482d-bbce-05e4ce8850c4");
 const VULTURE: &str = record!("c598d97f-fec6-4238-8eed-8051e9541d31");
 const SKIRMISHER: &str = record!("0c07d09e-e127-4573-b827-6c50246f7a31");
 const JUMP: &str = record!("f7518456-45ed-41d4-bd3c-5aacea28eb35");
+const AUTOMATON: &str = record!("d50b1d2e-1825-432a-ab73-068fdc356f50");
+const JACE: &str = record!("cc2b6e58-2d6f-495e-95f3-9496105c4cba");
+const CLOUDSHIFT: &str = record!("6879f5ce-7a1b-4606-bad1-885779b0d456");
+const ENSOUL_ARTIFACT: &str = record!("02628058-c9d8-4265-afd1-3fb697ec89f7");
+const DISENCHANT: &str = record!("a7e97fa9-4b72-4548-b854-5be5f18a6f1a");
 
 fn advance(
     g: &mut Game,
@@ -185,14 +190,17 @@ fn grouped_members_heroes_keep_each_recipient_and_hit_through_restore() {
     for quantum in [1, u64::MAX] {
         let mut g = Game::with_trace(
             prepare(
-                board_with(compiled(&[HEROES], false), TurnStep::BeginningCombat)
-                    .seats(3)
-                    .permanent_or_hand("Heroes in a Half Shell", 0, 0, false)
-                    .permanent_or_hand("Universal Automaton", 0, 0, false)
-                    .permanent_or_hand("Universal Automaton", 0, 0, false)
-                    .permanent_or_hand("Grizzly Bears", 0, 0, false)
-                    .permanent_or_hand("Universal Automaton", 0, 0, false)
-                    .permanent_or_hand("Jace Beleren", 1, 1, false),
+                board_with(
+                    compiled(&[HEROES, AUTOMATON, JACE], false),
+                    TurnStep::BeginningCombat,
+                )
+                .seats(3)
+                .permanent_or_hand("Heroes in a Half Shell", 0, 0, false)
+                .permanent_or_hand("Universal Automaton", 0, 0, false)
+                .permanent_or_hand("Universal Automaton", 0, 0, false)
+                .permanent_or_hand("Grizzly Bears", 0, 0, false)
+                .permanent_or_hand("Universal Automaton", 0, 0, false)
+                .permanent_or_hand("Jace Beleren", 1, 1, false),
             ),
             TraceMode::Detailed,
         );
@@ -286,13 +294,16 @@ fn grouped_members_draw_even_if_every_member_leaves() {
         for blink_crow in [false, true] {
             let mut g = Game::with_trace(
                 prepare(
-                    board_with(compiled(&[VULTURE], false), TurnStep::BeginningCombat)
-                        .permanent_or_hand("Vulture, Feathered Fiend", 0, 0, false)
-                        .permanent_or_hand("Storm Crow", 0, 0, false)
-                        .permanent_or_hand("Cloudshift", 0, 0, true)
-                        .permanent_or_hand("Cloudshift", 0, 0, true)
-                        .permanent_or_hand("Plains", 0, 0, false)
-                        .permanent_or_hand("Plains", 0, 0, false),
+                    board_with(
+                        compiled(&[VULTURE, CLOUDSHIFT], false),
+                        TurnStep::BeginningCombat,
+                    )
+                    .permanent_or_hand("Vulture, Feathered Fiend", 0, 0, false)
+                    .permanent_or_hand("Storm Crow", 0, 0, false)
+                    .permanent_or_hand("Cloudshift", 0, 0, true)
+                    .permanent_or_hand("Cloudshift", 0, 0, true)
+                    .permanent_or_hand("Plains", 0, 0, false)
+                    .permanent_or_hand("Plains", 0, 0, false),
                 ),
                 TraceMode::Detailed,
             );
@@ -337,17 +348,20 @@ fn grouped_members_keep_an_unanimated_artifact_in_the_set() {
     for quantum in [1, u64::MAX] {
         let mut g = Game::with_trace(
             prepare(
-                board_with(compiled(&[VULTURE, JUMP], false), TurnStep::PrecombatMain)
-                    .permanent_or_hand("Vulture, Feathered Fiend", 0, 0, false)
-                    .permanent_or_hand("Sol Ring", 0, 0, false)
-                    .permanent_or_hand("Ensoul Artifact", 0, 0, true)
-                    .permanent_or_hand("Jump", 0, 0, true)
-                    .permanent_or_hand("Disenchant", 0, 0, true)
-                    .permanent_or_hand("Island", 0, 0, false)
-                    .permanent_or_hand("Island", 0, 0, false)
-                    .permanent_or_hand("Island", 0, 0, false)
-                    .permanent_or_hand("Island", 0, 0, false)
-                    .permanent_or_hand("Plains", 0, 0, false),
+                board_with(
+                    compiled(&[VULTURE, JUMP, ENSOUL_ARTIFACT, DISENCHANT], false),
+                    TurnStep::PrecombatMain,
+                )
+                .permanent_or_hand("Vulture, Feathered Fiend", 0, 0, false)
+                .permanent_or_hand("Sol Ring", 0, 0, false)
+                .permanent_or_hand("Ensoul Artifact", 0, 0, true)
+                .permanent_or_hand("Jump", 0, 0, true)
+                .permanent_or_hand("Disenchant", 0, 0, true)
+                .permanent_or_hand("Island", 0, 0, false)
+                .permanent_or_hand("Island", 0, 0, false)
+                .permanent_or_hand("Island", 0, 0, false)
+                .permanent_or_hand("Island", 0, 0, false)
+                .permanent_or_hand("Plains", 0, 0, false),
             ),
             TraceMode::Detailed,
         );
