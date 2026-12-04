@@ -134,12 +134,12 @@ export function PlaySeatView({ seat, open, onToggle, groups, card, gap, width, l
         </button>
       </div>
     </header>
-    {open && <ReadOnlyPlay on={readOnly}><div className={styles.lane} role="group" aria-label={`${seat.name}: battlefield`} data-play-row=""
+    {open && <div className={styles.lane} role="group" aria-label={`${seat.name}: battlefield`} data-play-row=""
       data-overlap={shift < 0 || undefined} style={lane}>
       {groups.map(({ card: top, ids }) => <Fragment key={ids[0]}>
         <PlayCardView card={top} zone="battlefield" group={ids} caption />
       </Fragment>)}
-    </div></ReadOnlyPlay>}
+    </div>}
     {menu && <PlayMenu label={seat.name} items={menuItems} x={menu.x} y={menu.y} returnFocus={menu.element}
       onClose={() => setMenu(null)} />}
     {panel && <PlayCounterPanel title={`${seat.name}: counters`} anchor={panel} rows={[...seat.counters, ...seat.damage]}
@@ -154,6 +154,6 @@ export function PlaySeatView({ seat, open, onToggle, groups, card, gap, width, l
  * or click action, whatever the host's adapter offers. */
 export function ReadOnlyPlay({ on, children }: { on: boolean; children: ReactNode }) {
   const play = usePlay();
-  const value = useMemo(() => on ? { ...play, adapter: readOnlyAdapter(play.adapter), openMenu: () => {}, openCounters: () => {} } : play, [on, play]);
+  const value = useMemo(() => on ? { ...play, adapter: readOnlyAdapter(play.adapter), openMenu: () => {}, openCounters: () => {}, actable: () => false } : play, [on, play]);
   return on ? <PlayContext.Provider value={value}>{children}</PlayContext.Provider> : <>{children}</>;
 }

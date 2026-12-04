@@ -417,12 +417,21 @@ test("a dummy's board shows at full size, its creatures attack you or another du
   // your hand is put there (not cast) and comes under its control in one step.
   play.adapter.move(["bear"], { zone: "battlefield", lane: "creatures", seat: "opponent:1" });
   play.adapter.move(["held"], { zone: "battlefield", lane: "creatures", seat: "opponent:1" });
+  // A mixed drop leaves nothing behind: one step puts the hand card there and
+  // brings both under that board's control; on your own board the hand card
+  // is cast and the other player's permanent comes back to you.
+  play.adapter.move(["held", "bear"], { zone: "battlefield", lane: "creatures", seat: "opponent:1" });
+  play.adapter.move(["held", "lent"], { zone: "battlefield", lane: "creatures" });
+  // Each card on the field carries its own controller's seat.
+  assert.deepEqual(["bear", "lent", "held"].map((id) => cardMaker(view, options)(id).seat), ["player", "opponent:1", undefined]);
   assert.equal(play.adapter.canDrop!(["held"], { zone: "battlefield", seat: "opponent:3" }), false, "a defeated seat takes nothing");
   assert.deepEqual(sent, [
     { type: "attack", ids: ["lent"], defender: 0 },
     { type: "attack", ids: ["lent"], defender: 0 },
     { type: "control", ids: ["bear"], seat: 1 },
     { type: "batch", actions: [{ type: "move", ids: ["held"], zone: "battlefield", row: "creatures" }, { type: "control", ids: ["held"], seat: 1 }] },
+    { type: "batch", actions: [{ type: "move", ids: ["held"], zone: "battlefield", row: "creatures" }, { type: "control", ids: ["held", "bear"], seat: 1 }] },
+    { type: "batch", actions: [{ type: "move", ids: ["held"], zone: "battlefield", row: "creatures", intent: "cast" }, { type: "control", ids: ["lent"], seat: 0 }] },
   ]);
   const line = (entry: Partial<LogEntry>) => lineText(describe(view.session, { step: 1, turn: 3, seat: 0, ...entry } as LogEntry));
   assert.equal(line({ kind: "attack", seat: 1, cards: ["creature"] }), "Opponent 1 attacked you with Test Creature");

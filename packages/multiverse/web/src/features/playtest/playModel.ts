@@ -177,6 +177,9 @@ export function cardMaker(view: PlaytestView, options: ModelOptions): (id: strin
       otherFace: otherIndex === null ? null : playFace(tc, otherIndex),
       tapped: onField && obj.tapped,
       token: obj.token,
+      // Who may see and act on it is its own controller's, wherever it sits
+      // or whatever it is attached to.
+      ...(onField ? { seat: seatId(obj.controller) } : {}),
       // Each seat has its colour; an attacker wears its seat's number in it.
       attack: onField && obj.attacking !== null ? { seat: seatId(obj.attacking), short: obj.attacking ? `→ ${obj.attacking}` : "→ You",
         label: obj.attacking ? `Attacking ${seatName(view, obj.attacking)}` : "Attacking you", tone: obj.attacking } : null,

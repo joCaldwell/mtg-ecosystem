@@ -1,7 +1,7 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from 'react';
 import { PLAY_DRAG_TYPE, PlayContext, usePlay, type PlayContextValue } from './play-context.ts';
 import { useDrop } from './play-drop.tsx';
-import { attachmentTree, decodeHandles, groupCards, liveSeatChoices, seatAccess, seatOpen, type SeatChoice, type PlayAdapter, type PlayCard, type PlayDrawer, type PlayFace, type PlayLane, type PlayMenuItem, type PlayMenuTarget, type PlayPile, type PlayPlayer, type PlaySeat, type PlaySettings, type PlayTableModel, type PlayZone } from './play-model.ts';
+import { attachmentTree, decodeHandles, groupCards, guardAdapter, liveSeatChoices, seatOpen, viewerModel, type SeatChoice, type PlayAdapter, type PlayCard, type PlayDrawer, type PlayFace, type PlayLane, type PlayMenuItem, type PlayMenuTarget, type PlayPile, type PlayPlayer, type PlaySeat, type PlaySettings, type PlayTableModel, type PlayZone } from './play-model.ts';
 import { PlayCounterPanel } from './PlayCounters.tsx';
 import { PlayCardView, PlayFaceView } from './PlayCard.tsx';
 import { PlayerPanel } from './PlayerPanel.tsx';
@@ -59,8 +59,12 @@ interface MenuState {
 /** The interactive single-seat table: battlefield lanes, hand, piles, player
  * panel, hover preview, card menu and side drawer. The host supplies the
  * model and decides what every gesture means. */
-export function PlayTable({ model, adapter, settings, selected, onSelectionChange, onHoverChange, alternate = false, renderText,
+export function PlayTable({ model: given, adapter: host, settings, selected, onSelectionChange, onHoverChange, alternate = false, renderText,
   label = 'Table', prompt, overlay, overlayAnchor, overlayPlacement = 'pile', dockHeight = 320, drawer, focus, onFocusChange }: PlayTableProps) {
+  // The table as this viewer may see and use it: each card by its own seat.
+  const view = useMemo(() => viewerModel(host, given), [host, given]);
+  const model = view.model, actable = view.actable;
+  const adapter = useMemo(() => guardAdapter(host, actable), [host, actable]);
   const [ownFocus, setOwnFocus] = useState<string | null>(null);
   const focusId = focus === undefined ? ownFocus : focus;
   const focusChange = useRef(onFocusChange);
@@ -87,14 +91,16 @@ export function PlayTable({ model, adapter, settings, selected, onSelectionChang
   showing.current = shown !== null;
   const shownRef = useRef(shown);
   shownRef.current = shown;
-  // Each seat as this viewer may see it: a seat it may not act for keeps only
-  // its public view (face-down cards without their hidden face).
-  const access = useMemo(() => (model.opponents ?? []).map((seat) => seatAccess(adapter, seat)), [model, adapter]);
-  const cards = useMemo(() => indexCards(model, access.map(({ seat }) => seat)), [model, access]);
+  // Each seat, and whether the viewer may make its own edits.
+  const access = useMemo(() => (model.opponents ?? []).map((seat) => ({ seat, readOnly: view.readOnly(seat.id) })), [model, view]);
+  const cards = useMemo(() => indexCards(model, model.opponents ?? []), [model]);
   const hoverChange = useRef(onHoverChange);
   hoverChange.current = onHoverChange;
 
-  const select = useCallback((ids: readonly string[], mode: 'replace' | 'toggle' | 'add') => {
+  // Only cards the viewer may act on join a selection, so a shared
+  // selection never crosses the permission line.
+  const select = useCallback((all: readonly string[], mode: 'replace' | 'toggle' | 'add') => {
+    const ids = all.filter(actable);
     if (mode === 'replace') { onSelectionChange(new Set(ids)); return; }
     const next = new Set(selected);
     const allIn = ids.every((id) => next.has(id));
@@ -103,7 +109,7 @@ export function PlayTable({ model, adapter, settings, selected, onSelectionChang
       else next.add(id);
     }
     onSelectionChange(next);
-  }, [selected, onSelectionChange]);
+  }, [selected, onSelectionChange, actable]);
 
   // The element the host's hotkey target came from, so a target that leaves
   // the table (or a grouped slot that changes handle) stops being one.
@@ -175,24 +181,27 @@ export function PlayTable({ model, adapter, settings, selected, onSelectionChang
 
   // A card's menu opens beside the card, so it never hides the card's counters.
   const openMenu = useCallback((target: PlayMenuTarget, x: number, y: number, element: HTMLElement) => {
+    if (!actable(target.id) || !target.ids.every(actable)) return;
     if (!element.hasAttribute('data-play-card')) { setMenu({ target, x, y, element }); return; }
     const box = element.getBoundingClientRect();
     setMenu({ target, x: box.right + 6, y: Math.max(box.top, Math.min(y, box.bottom - 24)), element, beside: { left: box.left - 6, right: box.right + 6 } });
-  }, []);
+  }, [actable]);
   const openPileMenu = useCallback((id: string, x: number, y: number, element: HTMLElement) => {
     setMenu({ target: { id, ids: [], group: [], zone: id }, x, y, element, pile: id });
   }, []);
   // The panel sits beside the card it edits, whichever control opened it.
-  const openCounters = useCallback((id: string, element: HTMLElement, ids: readonly string[] = [id]) => {
+  const openCounters = useCallback((id: string, element: HTMLElement, all: readonly string[] = [id]) => {
+    const ids = all.filter(actable);
+    if (!actable(id) || !ids.length) return;
     const card = element.hasAttribute('data-play-card') ? element
       : element.closest('[data-play-slot]')?.querySelector<HTMLElement>(':scope > [data-play-card]') ?? element;
     setCounters({ id, ids, element: card });
-  }, []);
+  }, [actable]);
 
   const context = useMemo<PlayContextValue>(() => ({
     adapter, settings, selected, select, hover, openMenu, openPileMenu, dragging, draggingStack, setDragging, over, setOver, openCounters,
-    counting: counters?.id ?? null, renderText,
-  }), [adapter, settings, selected, select, hover, openMenu, openPileMenu, dragging, draggingStack, setDragging, over, openCounters, counters, renderText]);
+    counting: counters?.id ?? null, renderText, actable,
+  }), [adapter, settings, selected, select, hover, openMenu, openPileMenu, dragging, draggingStack, setDragging, over, openCounters, counters, renderText, actable]);
 
   // Size cards from the measured layout box and what is on the table.
   const layout = useRef<HTMLDivElement>(null);
@@ -358,12 +367,12 @@ export function PlayTable({ model, adapter, settings, selected, onSelectionChang
           {hand}
           {prompt && <div className={styles.openingPrompt}>{prompt}</div>}
         </div> : <>
-          <ReadOnlyPlay on={readOnly}><Battlefield seat={board}>
+          <Battlefield seat={board}>
             {[[...front.map((lane, i) => <LaneView key={lane.id} lane={lane} seat={board?.id} gap={fit?.gaps[0]?.[i]} />),
               ...(stack && stack.cards.length > 0 ? [<LaneView key="stack" lane={stack} zone={stack.id} stack gap={fit?.gaps[0]?.[front.length]} />] : [])],
             ...rest.map((row, r) => row.map((lane, i) => <LaneView key={lane.id} lane={lane} seat={board?.id} gap={fit?.gaps[r + 1]?.[i]} />))]
               .map((row, index) => <div key={index} className={styles.row} data-play-row="">{row}</div>)}
-          </Battlefield></ReadOnlyPlay>
+          </Battlefield>
           {prompt && <div className={styles.prompt}>{prompt}</div>}
           <div className={styles.handRow}>{hand}</div>
         </>}

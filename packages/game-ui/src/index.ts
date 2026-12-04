@@ -14,4 +14,4 @@ export type { PlayCardSize } from './PlayCard.tsx';
 export { PlayIcon } from './PlayIcon.tsx';
 export { PLAY_DRAG_TYPE, usePlay } from './play-context.ts';
 export type * from './play-model.ts';
-export { publicCard, publicSeat, readOnlyAdapter, seatAccess } from './play-model.ts';
+export { guardAdapter, readOnlyAdapter, viewerModel } from './play-model.ts';

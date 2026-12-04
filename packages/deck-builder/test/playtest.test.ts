@@ -754,6 +754,11 @@ test("a dummy's creatures attack you or another dummy; combat damage resolves ev
   t.act({ type: "batch", actions: [{ type: "move", ids: [card], zone: "battlefield" }, { type: "control", ids: [card], seat: 3 }] });
   assert.equal(t.view.session.frame.objects[card].controller, 3);
   assert.equal(new Set(t.view.session.log.slice(steps).map((e) => e.step)).size, 1);
+  // A drop is all or nothing: a part the server refuses leaves every card where it was.
+  const held = ids(t).hand[0]!, before = t.view.session.frame.step;
+  assert.throws(() => t.act({ type: "batch", actions: [
+    { type: "move", ids: [held], zone: "battlefield" }, { type: "control", ids: [held, card], seat: 9 }] }));
+  assert.deepEqual([ids(t).hand.includes(held), t.view.session.frame.objects[card].controller, t.view.session.frame.step], [true, 3, before]);
 });
 
 test("partner commanders' damage is tracked separately; 21 from one defeats (CR 704.6c)", () => {

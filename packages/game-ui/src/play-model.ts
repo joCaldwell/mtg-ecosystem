@@ -55,6 +55,10 @@ export interface PlayCard {
   /** A face-down card's real face, when this viewer may see it. Only the
    * hover preview shows it. */
   readonly hiddenFace?: PlayFace | null;
+  /** The seat that controls this card. Absent, it is the seat whose area the
+   * card is in (the viewer's own areas: the viewer). Visibility and
+   * permission follow it, never the host a card is attached to. */
+  readonly seat?: string;
   /** The seat this card attacks: the card shows `short` (such as "→ 2") in
    * the seat's colour, and pointing at the card lights the seat. */
   readonly attack?: PlayAttack | null;
@@ -299,22 +303,72 @@ export function readOnlyAdapter(adapter: PlayAdapter): PlayAdapter {
     ...(adapter.openPile ? { openPile: adapter.openPile } : {}),
   };
 }
-/** A card as every player sees it: a face-down card keeps only its public
- * face, with or without what is attached to it (CR 708.5). */
-export function publicCard(card: PlayCard): PlayCard {
-  const { hiddenFace: _, ...rest } = card;
-  return { ...rest, ...(card.attachments ? { attachments: card.attachments.map(publicCard) } : {}) };
-}
-export function publicSeat(seat: PlaySeat): PlaySeat {
-  return { ...seat, cards: seat.cards.map(publicCard),
-    ...(seat.battlefield ? { battlefield: seat.battlefield.map((row) => row.map((lane) => ({ ...lane, cards: lane.cards.map(publicCard) }))) } : {}) };
+/** The table as this viewer may see and use it. Each card is judged by its
+ * own seat (`PlayCard.seat`, else its area's): one the viewer may not act
+ * for keeps only its public face (CR 708.5), even attached to the viewer's
+ * permanent, and previews only. `readOnly` names seats whose own edits (life,
+ * counters, designations) the viewer may not make. */
+export function viewerModel(adapter: PlayAdapter, model: PlayTableModel): {
+  model: PlayTableModel; actable: (id: string) => boolean; readOnly: (seat: string) => boolean;
+} {
+  const canAct = adapter.canAct?.bind(adapter);
+  if (!canAct) return { model, actable: () => true, readOnly: () => false };
+  const may = (seat: string | undefined) => seat === undefined || canAct(seat);
+  const seats = new Map<string, string | undefined>();
+  const see = (area: string | undefined) => (card: PlayCard): PlayCard => {
+    const seat = card.seat ?? area;
+    seats.set(card.id, seat);
+    const attachments = card.attachments?.map(see(area));
+    const { hiddenFace: _, ...open } = card;
+    return { ...(may(seat) ? card : open), ...(seat !== undefined ? { seat } : {}), ...(attachments ? { attachments } : {}) };
+  };
+  const zone = (z: PlayZone, area?: string): PlayZone => ({ ...z, cards: z.cards.map(see(area)) });
+  const rows = (lanes: readonly (readonly PlayLane[])[], area?: string) =>
+    lanes.map((row) => row.map((lane) => ({ ...lane, cards: lane.cards.map(see(area)) })));
+  const seen: PlayTableModel = {
+    ...model,
+    player: { ...model.player, zones: model.player.zones.map((z) => zone(z)) },
+    battlefield: rows(model.battlefield),
+    hand: zone(model.hand),
+    piles: model.piles.map((pile) => pile.top ? { ...pile, top: see(undefined)(pile.top) } : pile),
+    ...(model.stack ? { stack: zone(model.stack) } : {}),
+    ...(model.opponents ? { opponents: model.opponents.map((seat) => ({
+      ...seat, cards: seat.cards.map(see(seat.id)), ...(seat.battlefield ? { battlefield: rows(seat.battlefield, seat.id) } : {}),
+    })) } : {}),
+  };
+  return { model: seen, actable: (id) => may(seats.get(id)), readOnly: (seat) => !canAct(seat) };
 }
 
-/** How the table shows a seat: as the host gave it when the viewer may act
- * for it, otherwise its public view with a read-only adapter. */
-export function seatAccess(adapter: PlayAdapter, seat: PlaySeat): { seat: PlaySeat; adapter: PlayAdapter; readOnly: boolean } {
-  if (!adapter.canAct || adapter.canAct(seat.id)) return { seat, adapter, readOnly: false };
-  return { seat: publicSeat(seat), adapter: readOnlyAdapter(adapter), readOnly: true };
+/** The adapter as this viewer may use it, whatever a gesture claims: a card
+ * the viewer may not act on opens no menu and neither drags nor drops; a
+ * drop lands only on a board the viewer may act for; a move or counter step
+ * carries only the cards the viewer may act on; and only the viewer's own
+ * seats take edits. Seats are dropped on to attack them, so a seat's own
+ * handle stays a target. */
+export function guardAdapter(adapter: PlayAdapter, actable: (id: string) => boolean): PlayAdapter {
+  const canAct = adapter.canAct?.bind(adapter);
+  if (!canAct) return adapter;
+  const may = (seat: string | undefined) => seat === undefined || canAct(seat);
+  const own = (ids: readonly string[]) => ids.filter(actable);
+  const { adjustCounter, adjustPlayer, toggleDesignation, setLife } = adapter;
+  return {
+    ...adapter,
+    activate: (id, zone, gesture, primary) => actable(id) ? adapter.activate(id, zone, gesture, primary) : true,
+    menu: (target) => actable(target.id) && target.ids.every(actable) ? adapter.menu(target) : [],
+    canDrag: (id, zone) => actable(id) && adapter.canDrag(id, zone),
+    canDrop: (ids, place) => ids.length > 0 && ids.every(actable) && may(place.seat) && (adapter.canDrop?.(ids, place) ?? true),
+    move: (ids, place) => {
+      const mine = own(ids);
+      if (mine.length && may(place.seat)) adapter.move(mine, place);
+    },
+    ...(adjustCounter ? { adjustCounter: (ids: readonly string[], key: string, delta: number) => {
+      const mine = own(ids);
+      if (mine.length) adjustCounter(mine, key, delta);
+    } } : {}),
+    ...(adjustPlayer ? { adjustPlayer: (key: string, delta: number, seat?: string) => { if (may(seat)) adjustPlayer(key, delta, seat); } } : {}),
+    ...(toggleDesignation ? { toggleDesignation: (key: string, seat?: string) => { if (may(seat)) toggleDesignation(key, seat); } } : {}),
+    ...(setLife ? { setLife: (value: number, seat?: string) => { if (may(seat)) setLife(value, seat); } } : {}),
+  };
 }
 
 /** Every card attached to this one, directly or through a chain, host-first. */

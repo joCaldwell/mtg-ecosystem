@@ -444,31 +444,35 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
         else attack(moving, seat);
         return;
       }
-      // Another player's permanent dragged onto a board comes under that
-      // board's player's control: yours, or the shown seat's.
-      const board = place.seat === undefined ? 0 : seatOf(place.seat) ?? 0;
-      if (playing && place.zone === "battlefield" && moving.some((id) => onBattlefield(id) && f.objects[id].controller !== board)) {
-        giveControl(moving, board);
-        return;
-      }
       if (!playing) {
         const index = indexBefore("hand", place.before, moving);
         if (index !== "same") act({ type: "move", ids: moving, zone: "hand", index });
         return;
       }
       const zone = place.zone as Zone;
-      const index = indexBefore(zone, place.before, moving);
-      if (index === "same") return;
       const row = zone === "battlefield" && place.lane ? place.lane as TableRow : undefined;
-      const at = zone === "library" ? 0 : index;
-      // A card put onto another player's board is only put there, not cast
-      // or played by you, and comes under their control in the same step.
-      if (zone === "battlefield" && board) {
-        const moves = routes(moving, () => ({ zone, ...(row ? { row } : {}), ...(at !== undefined ? { index: at } : {}) }));
-        const arriving = moving.filter((id) => !onBattlefield(id));
-        batch([...moves, ...(arriving.length ? [{ type: "control" as const, ids: arriving, seat: board }] : [])]);
+      if (zone === "battlefield") {
+        // Onto a board, yours or the shown seat's, every card goes in one
+        // undoable step, so the server applies all of it or refuses all of it
+        // with its reason: another player's permanent comes under this
+        // board's player's control; any other card is put there (played or
+        // cast only onto your own) and, onto another player's board, comes
+        // under their control too.
+        const board = place.seat === undefined ? 0 : seatOf(place.seat) ?? 0;
+        const taken = moving.filter((id) => onBattlefield(id) && f.objects[id].controller !== board);
+        const placed = moving.filter((id) => !taken.includes(id));
+        const index = indexBefore(zone, place.before, placed);
+        const moves = index === "same" ? [] : routes(placed, (id) => {
+          const intent = board ? undefined : dragIntent(id, zone);
+          return { zone, ...(row ? { row } : {}), ...(index !== undefined ? { index } : {}), ...(intent ? { intent } : {}) };
+        });
+        const controlled = [...taken, ...(board ? placed.filter((id) => !onBattlefield(id)) : [])];
+        batch([...moves, ...(controlled.length ? [{ type: "control" as const, ids: inTableOrder(controlled), seat: board }] : [])]);
         return;
       }
+      const index = indexBefore(zone, place.before, moving);
+      if (index === "same") return;
+      const at = zone === "library" ? 0 : index;
       routed(moving, (id) => {
         const intent = dragIntent(id, zone);
         return { zone, ...(row ? { row } : {}), ...(at !== undefined ? { index: at } : {}), ...(intent ? { intent } : {}) };
