@@ -173,6 +173,16 @@ impl RulesTxn {
     }
 
     #[inline]
+    pub(in crate::engine) fn nested_effect(
+        &mut self,
+        task: Task,
+        verb: &Verb,
+        block: u32,
+    ) -> Result<(), String> {
+        nested_effect(self, task, verb, block)
+    }
+
+    #[inline]
     pub(in crate::engine) fn nested_attach(
         &mut self,
         task: Task,
@@ -898,7 +908,7 @@ fn grant_play(
     }
     let frame = txn.kernel_root()?.clone();
     let actual = txn.create_resolved_effect(
-        &frame,
+        (&frame, &task.path),
         ResolvedEffectKind::PlayPermission {
             zone,
             objects,
@@ -1022,7 +1032,7 @@ fn nested_continuous(
         });
     }
     let frame = txn.kernel_root()?.clone();
-    let actual = txn.create_resolved_effect(&frame, kind, until, block)?;
+    let actual = txn.create_resolved_effect((&frame, &task.path), kind, until, block)?;
     txn.complete_evaluated(
         &task,
         Some(result),
@@ -1030,6 +1040,33 @@ fn nested_continuous(
             actual: Some(actual),
         }],
     )
+}
+
+/// CR 506.4, 611.2, 614.1: a combat restriction or a resolving replacement
+/// at a nested address, read as at top level from the instruction's
+/// resolving frame. Its origin records the task's address; the checker
+/// admits it only where each enclosing node performs it at most once.
+fn nested_effect(txn: &mut RulesTxn, task: Task, verb: &Verb, block: u32) -> Result<(), String> {
+    let frame = txn.kernel_root()?.clone();
+    let (kind, until) = match verb {
+        Verb::RestrictCombat {
+            affects,
+            restriction,
+            until,
+        } => (
+            txn.combat_prohibition_kind(&frame, affects, *restriction)?,
+            until,
+        ),
+        Verb::InstallReplacement { rule, until } => {
+            (txn.instruction_replacement(&frame, rule)?, until)
+        }
+        _ => return Err("unexpected nested effect".into()),
+    };
+    let actual = match kind {
+        Some(kind) => Some(txn.create_resolved_effect((&frame, &task.path), kind, until, block)?),
+        None => None,
+    };
+    txn.complete_evaluated(&task, None, [InstructionOutcome::Effect { actual }])
 }
 
 /// CR 701.3a-b: attach the source to the object an enclosing choice
@@ -1648,7 +1685,7 @@ fn evaluate_step(txn: &mut RulesTxn, task: Task, verb: &Verb, block: u32) -> Res
                 return Err("invalid additional land-play recipient".into());
             }
             let actual = txn.create_resolved_effect(
-                &frame,
+                (&frame, &task.path),
                 ResolvedEffectKind::AdditionalLandPlays { count: amount },
                 &Until::EndOfTurn,
                 block,

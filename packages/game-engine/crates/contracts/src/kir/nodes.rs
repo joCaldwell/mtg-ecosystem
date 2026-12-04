@@ -531,6 +531,75 @@ impl Node {
         }
     }
 
+    /// The kernel's one node address: child `index` of this node. A `Seq`
+    /// member is its position; `If` is `then` at 0 and `otherwise` at 1;
+    /// option `i` of an instruction choice is at `i + 1` (CR 608.2d), its
+    /// (empty) body at 0; every other body is at 0.
+    pub fn child(&self, index: u32) -> Option<&Self> {
+        match self {
+            Self::Seq(nodes) => nodes.get(index as usize),
+            Self::If {
+                then, otherwise, ..
+            } => match index {
+                0 => Some(then.as_ref()),
+                1 => otherwise.as_deref(),
+                _ => None,
+            },
+            Self::Choose {
+                domain: ChoiceDomain::Instructions { options },
+                ..
+            } if index > 0 => options.get(index as usize - 1),
+            Self::ForEach { body, .. }
+            | Self::Choose { body, .. }
+            | Self::RevealTop { body, .. }
+            | Self::Optional { node: body, .. }
+            | Self::UnlessPays { node: body, .. }
+            | Self::IfPays { node: body, .. }
+                if index == 0 =>
+            {
+                Some(body.as_ref())
+            }
+            _ => None,
+        }
+    }
+
+    /// The node at `path` beneath this one, by [`Node::child`].
+    pub fn at(&self, path: &[u32]) -> Option<&Self> {
+        path.iter().try_fold(self, |node, &index| node.child(index))
+    }
+
+    /// The node at `path` when every node above it performs its child at
+    /// most once per performance of this root: a `Seq` member, an `If`
+    /// branch, or the body of an optional or paid action. The root may
+    /// also be a player-distributing `ForEach`, which the kernel performs
+    /// as one action across its members (CR 608.2e). Iterating and choice
+    /// bodies (`ForEach`, `Choose`, `RevealTop`) bind per member and are
+    /// not addressed here. A durable result (a token or a resolved effect)
+    /// records this address as its provenance (CR 111.1, 611.2).
+    pub fn performed_once_at(&self, path: &[u32]) -> Option<&Self> {
+        let mut node = self;
+        for (depth, &index) in path.iter().enumerate() {
+            let once = match node {
+                Self::Seq(_)
+                | Self::If { .. }
+                | Self::Optional { .. }
+                | Self::UnlessPays { .. }
+                | Self::IfPays { .. } => true,
+                Self::ForEach {
+                    var,
+                    over: Domain::Players { .. },
+                    body,
+                } => depth == 0 && distributes_player_actions(*var, body),
+                _ => false,
+            };
+            if !once {
+                return None;
+            }
+            node = node.child(index)?;
+        }
+        Some(node)
+    }
+
     /// The verb of a single-action node.
     pub fn verb(&self) -> Option<&Verb> {
         match self {

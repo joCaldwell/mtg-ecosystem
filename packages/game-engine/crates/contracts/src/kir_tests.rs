@@ -1774,7 +1774,7 @@ fn a_definition_earns_the_meet_over_its_surfaces_and_execution() {
 /// in a sequence whose later members act on the created tokens. A later
 /// sequence member is no recipe.
 #[test]
-fn a_self_dies_creation_first_in_a_sequence_needs_sacrifice() {
+fn a_self_dies_creature_creation_anywhere_needs_sacrifice() {
     let token = || crate::kir::TokenSpec::Creature {
         spec: crate::kir::CreatureToken {
             additional_types: vec![],
@@ -1820,7 +1820,10 @@ fn a_self_dies_creation_first_in_a_sequence_needs_sacrifice() {
     };
     assert!(requirements(create()).contains(&Capability::SacrificeV1));
     assert!(requirements(Node::Seq(vec![create(), gain()])).contains(&Capability::SacrificeV1));
-    assert!(!requirements(Node::Seq(vec![gain(), create()])).contains(&Capability::SacrificeV1));
+    // The capability reads the whole tree, not a position list: a creation
+    // after another step still makes a creature the dying source can see.
+    assert!(requirements(Node::Seq(vec![gain(), create()])).contains(&Capability::SacrificeV1));
+    assert!(!requirements(gain()).contains(&Capability::SacrificeV1));
 }
 
 #[test]
@@ -3181,4 +3184,123 @@ fn object_choices_admit_token_copies_and_live_result_attachments() {
         },
     ]);
     assert!(check(&any_number, &triggered).is_err());
+}
+
+/// CR 608.2c, 111.1: a token recipe is read at its exact node address, and
+/// only through nodes that perform their child at most once per resolution.
+/// A noncreature Treasure under `Optional` or `If` is addressable; a path
+/// through an object `ForEach`, to another leaf or past the end is not. A
+/// player-distributing `ForEach` at the root performs its body once
+/// (`distributes_player_actions`), so its body stays addressable.
+#[test]
+fn a_token_recipe_is_read_only_at_its_performed_once_address() {
+    let node = |json: serde_json::Value| -> Node { serde_json::from_value(json).unwrap() };
+    let you = serde_json::json!({"player": "is", "who": {"ref": "controller", "role": "ability_controller"}});
+    let treasure = |controller: serde_json::Value| {
+        node(serde_json::json!({"do": {
+            "verb": "create_tokens",
+            "controller": controller,
+            "count": {"amount": "fixed", "value": "1"},
+            "token": {"token": "predefined", "kind": "treasure"},
+        }}))
+    };
+    let gain = node(serde_json::json!({"do": {
+        "verb": "gain_life", "player": you, "amount": {"amount": "fixed", "value": "1"},
+    }}));
+    let artifacts = serde_json::json!({"set": "matching", "zone": {"zone": "battlefield"},
+        "filter": [{"atom": "type", "kind": "artifact"}]});
+    let three = serde_json::from_value::<Cond>(serde_json::json!({"cond": "compare",
+        "left": {"amount": "count", "set": artifacts},
+        "cmp": "at_least", "right": {"amount": "fixed", "value": "3"}}))
+    .unwrap();
+    let at = |node: Node, path: &[u32]| {
+        crate::Instruction::Kernel {
+            node,
+            source_block: 0,
+        }
+        .token_recipe_at(path)
+        .cloned()
+    };
+    let recipe = Some(TokenSpec::Predefined {
+        kind: serde_json::from_value(serde_json::json!("treasure")).unwrap(),
+    });
+    let optional = Node::Seq(vec![
+        gain.clone(),
+        Node::Optional {
+            chooser: serde_json::from_value(you.clone()).unwrap(),
+            node: Box::new(treasure(you.clone())),
+        },
+    ]);
+    assert_eq!(at(optional.clone(), &[1, 0]), recipe);
+    for forged in [&[][..], &[1], &[0], &[1, 1], &[2, 0], &[1, 0, 0]] {
+        assert_eq!(at(optional.clone(), forged), None, "{forged:?}");
+    }
+    let guarded = Node::If {
+        condition: three,
+        then: Box::new(treasure(you.clone())),
+        otherwise: None,
+    };
+    assert_eq!(at(guarded.clone(), &[0]), recipe);
+    assert_eq!(at(guarded, &[1]), None);
+    let each_artifact = Node::ForEach {
+        var: 1,
+        over: Domain::Objects {
+            set: serde_json::from_value(artifacts).unwrap(),
+        },
+        body: Box::new(treasure(you.clone())),
+    };
+    assert_eq!(at(each_artifact, &[0]), None);
+    let member = serde_json::json!({"player": "is", "who": {"ref": "bound_var", "id": 1}});
+    let each_opponent = Node::ForEach {
+        var: 1,
+        over: Domain::Players {
+            players: PlayerExpr::opponents(Context::Triggered),
+        },
+        body: Box::new(treasure(member)),
+    };
+    assert_eq!(at(each_opponent.clone(), &[0]), recipe);
+    let nested = Node::Optional {
+        chooser: serde_json::from_value(you).unwrap(),
+        node: Box::new(each_opponent),
+    };
+    assert_eq!(at(nested, &[0, 0]), None);
+}
+
+/// A durable result is admitted under non-iterating control, where its
+/// origin address is exact, and rejected by name inside an iteration or
+/// choice body, whose member the address does not record.
+#[test]
+fn durable_results_nest_only_under_non_iterating_control() {
+    let you = PlayerExpr::you(Context::Spell);
+    let treasure = || {
+        Node::Do(
+            serde_json::from_value(serde_json::json!({
+                "verb": "create_tokens",
+                "controller": you,
+                "count": {"amount": "fixed", "value": "1"},
+                "token": {"token": "predefined", "kind": "treasure"},
+            }))
+            .unwrap(),
+        )
+    };
+    let optional = Node::Optional {
+        chooser: you.clone(),
+        node: Box::new(treasure()),
+    };
+    assert_eq!(check(&optional, &spell(&[])).map(|_| ()), Ok(()));
+    let each = Node::ForEach {
+        var: 1,
+        over: Domain::Objects {
+            set: serde_json::from_value(serde_json::json!({"set": "matching",
+                "zone": {"zone": "battlefield"}, "filter": [{"atom": "type", "kind": "artifact"}]}))
+            .unwrap(),
+        },
+        body: Box::new(optional),
+    };
+    assert_eq!(
+        check(&each, &spell(&[])).map(|_| ()),
+        Err(KirError::Unaudited(
+            "durable result inside an iteration or choice body".into()
+        ))
+    );
 }
