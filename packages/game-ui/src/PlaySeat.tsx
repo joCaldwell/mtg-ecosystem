@@ -1,7 +1,7 @@
-import { Fragment, useRef, useState, type CSSProperties } from 'react';
-import { usePlay } from './play-context.ts';
+import { Fragment, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { PlayContext, usePlay } from './play-context.ts';
 import { useDrop } from './play-drop.tsx';
-import type { PlayCard, PlayMenuItem, PlaySeat } from './play-model.ts';
+import { readOnlyAdapter, type PlayCard, type PlayMenuItem, type PlaySeat } from './play-model.ts';
 import { PlayBadgeView, PlayCardView } from './PlayCard.tsx';
 import { PlayCounterPanel } from './PlayCounters.tsx';
 import { PlayIcon } from './PlayIcon.tsx';
@@ -12,11 +12,20 @@ import styles from './PlaySeat.module.css';
  * damage and designations, and, expanded, one lane of the permanents they
  * control. The whole seat is a drop target, `{ zone: seat.id }`, taking a
  * dragged stack whole; what a drop means (an attack) is the host's. A seat
- * that left the game is a small pill that opens its final totals. */
-export function PlaySeatView({ seat, open, onToggle, groups, card, gap, width, lit = false }: {
+ * that left the game is a small pill that opens its final totals.
+ * With `onShow`, the name (or the header) shows the seat's board at full
+ * size; `self` is the viewer's own strip while another board is shown. */
+export function PlaySeatView({ seat, open, onToggle, groups, card, gap, width, lit = false, self = false, shown: showing = false, onShow, readOnly = false }: {
   seat: PlaySeat;
   open: boolean;
   onToggle: () => void;
+  /** The viewer's strip: player edits go to the viewer, with no seat handle. */
+  self?: boolean;
+  /** This seat's board is the one shown at full size. */
+  shown?: boolean;
+  onShow?: (() => void) | undefined;
+  /** The viewer may not act for this seat: its cards and totals only show. */
+  readOnly?: boolean;
   /** The seat's cards grouped into slots, as the table groups lanes. */
   groups: readonly { card: PlayCard; ids: string[] }[];
   /** The fitted card width and slot gap of the seat's lane. */
@@ -27,13 +36,16 @@ export function PlaySeatView({ seat, open, onToggle, groups, card, gap, width, l
   /** A card attacking this seat is pointed at or focused. */
   lit?: boolean;
 }) {
-  const { adapter } = usePlay();
+  const { adapter: host } = usePlay();
+  // Drops (attacks) are the viewer's own act; edits are the seat's.
   const drop = useDrop({ zone: seat.id }, false, true);
+  const adapter = readOnly ? readOnlyAdapter(host) : host;
+  const handle = self ? undefined : seat.id;
   const [editing, setEditing] = useState(false);
   const [panel, setPanel] = useState<HTMLElement | null>(null);
   const [menu, setMenu] = useState<{ x: number; y: number; element: HTMLElement } | null>(null);
   const opened = useRef<HTMLButtonElement>(null);
-  const tone = { '--game-seat': `var(--game-seat-${seat.tone ?? 1})`, ...(width ? { inlineSize: `${width}px`, flex: 'none' } : {}) } as CSSProperties;
+  const tone = { '--game-seat': `var(--game-seat-${self ? 0 : seat.tone ?? 1})`, ...(width ? { inlineSize: `${width}px`, flex: 'none' } : {}) } as CSSProperties;
   if (seat.out) return <section className={styles.out} style={tone} aria-label={seat.out.label} data-play-seat={seat.id} data-out="">
     <button ref={opened} type="button" className={styles.pill} title={seat.out.label} aria-haspopup="dialog" aria-expanded={panel !== null}
       onClick={(e) => setPanel(panel ? null : e.currentTarget)}>{seat.out.short}</button>
@@ -51,25 +63,32 @@ export function PlaySeatView({ seat, open, onToggle, groups, card, gap, width, l
   } as CSSProperties;
   const attackers = seat.attackers ?? 0, incoming = seat.incoming;
   const outcome = incoming && 'life' in incoming ? incoming : null, refused = incoming && 'refused' in incoming ? incoming.refused : null;
-  const add = adapter.addToSeat && (() => adapter.addToSeat!(seat.id));
+  const add = !self && adapter.addToSeat && (() => adapter.addToSeat!(seat.id));
+  // The seat menu (such as attacking this player) is the host's, read-only or not.
+  const seatItems = host.seatMenu?.(seat.id) ?? [];
   const menuItems: PlayMenuItem[] = [
-    ...(adapter.seatMenu?.(seat.id) ?? []),
-    { id: 'seat-counters', label: 'Counters and designations…', separated: Boolean(adapter.seatMenu?.(seat.id).length),
+    ...seatItems,
+    { id: 'seat-counters', label: 'Counters and designations…', separated: seatItems.length > 0,
       onSelect: () => { if (opened.current) setPanel(opened.current); } },
   ];
   function openMenu(element: HTMLElement, x: number, y: number) { setPanel(null); setMenu({ x, y, element }); }
   return <section ref={drop.ref} className={styles.seat} style={tone} aria-label={seat.name} data-play-seat={seat.id} data-play-keep=""
-    data-open={open || undefined} data-lit={lit || undefined} data-attacked={attackers > 0 || undefined} {...drop.state} {...drop.handlers}
+    data-open={open || undefined} data-lit={lit || undefined} data-attacked={attackers > 0 || undefined}
+    data-shown={showing || undefined} data-self={self || undefined} {...drop.state} {...drop.handlers}
     onContextMenu={(e) => {
       if ((e.target as HTMLElement).closest('[data-play-card]')) return;
       e.preventDefault();
       openMenu(e.currentTarget, e.clientX, e.clientY);
     }}>
-    <header className={styles.head}>
+    <header className={styles.head} data-show={onShow ? '' : undefined}
+      onClick={(e) => { if (onShow && !(e.target as HTMLElement).closest('button, input')) onShow(); }}>
       <div className={styles.top}>
-        <button type="button" className={styles.toggle} aria-expanded={open} aria-label={`${open ? 'Collapse' : 'Expand'} ${seat.name}`}
-          title={open ? 'Collapse' : 'Expand'} onClick={onToggle}><PlayIcon name="chevron" /></button>
-        <span className={styles.name}>{seat.name}</span>
+        {!self && !showing && <button type="button" className={styles.toggle} aria-expanded={open} aria-label={`${open ? 'Collapse' : 'Expand'} ${seat.name}`}
+          title={open ? 'Collapse' : 'Expand'} onClick={onToggle}><PlayIcon name="chevron" /></button>}
+        {onShow ? <button type="button" className={styles.name} aria-pressed={showing}
+          aria-label={self ? `Show your board` : `Show ${seat.name}'s board`}
+          title={seat.hint ? `Show board (${seat.hint})` : 'Show board'} onClick={onShow}>{seat.name}</button>
+          : <span className={styles.name}>{seat.name}</span>}
         {attackers > 0 && <span className={styles.hidden}>{attackers} attacking</span>}
         {groups.length > 0 && !open && <span className={styles.count} title={`${seat.cards.length} permanents`}>{seat.cards.length}</span>}
         {add && <button type="button" className={styles.add} aria-label={`Add a card or token for ${seat.name}`}
@@ -78,10 +97,10 @@ export function PlaySeatView({ seat, open, onToggle, groups, card, gap, width, l
       <div className={styles.vitals}>
         <div className={styles.life}>
           <button type="button" className={styles.step} aria-label={`${seat.name} loses one life`} disabled={!setLife}
-            onClick={() => setLife?.(seat.life - 1, seat.id)}><PlayIcon name="minus" /></button>
+            onClick={() => setLife?.(seat.life - 1, handle)}><PlayIcon name="minus" /></button>
           {editing && setLife ? <input className={styles.lifeInput} aria-label={`${seat.name} life total`} type="number" defaultValue={seat.life}
             ref={(el) => { el?.focus(); el?.select(); }}
-            onBlur={(e) => { const n = Number(e.currentTarget.value); if (Number.isInteger(n) && n !== seat.life) setLife(n, seat.id); setEditing(false); }}
+            onBlur={(e) => { const n = Number(e.currentTarget.value); if (Number.isInteger(n) && n !== seat.life) setLife(n, handle); setEditing(false); }}
             onKeyDown={(e) => {
               e.stopPropagation();
               if (e.key === 'Enter') e.currentTarget.blur();
@@ -90,7 +109,7 @@ export function PlaySeatView({ seat, open, onToggle, groups, card, gap, width, l
             : <button type="button" className={styles.lifeValue} aria-label={`${seat.name} life ${seat.life}. Set life`} disabled={!setLife}
               onClick={() => setEditing(true)}>{seat.life}</button>}
           <button type="button" className={styles.step} aria-label={`${seat.name} gains one life`} disabled={!setLife}
-            onClick={() => setLife?.(seat.life + 1, seat.id)}><PlayIcon name="plus" /></button>
+            onClick={() => setLife?.(seat.life + 1, handle)}><PlayIcon name="plus" /></button>
         </div>
         {outcome && <span className={styles.after}>
           <span className={styles.outcome} title={`Combat damage: ${outcome.damage} to ${seat.name}, leaving ${outcome.life} life`}>
@@ -124,9 +143,17 @@ export function PlaySeatView({ seat, open, onToggle, groups, card, gap, width, l
     {menu && <PlayMenu label={seat.name} items={menuItems} x={menu.x} y={menu.y} returnFocus={menu.element}
       onClose={() => setMenu(null)} />}
     {panel && <PlayCounterPanel title={`${seat.name}: counters`} anchor={panel} rows={[...seat.counters, ...seat.damage]}
-      onStep={adapter.adjustPlayer && ((key, delta) => adapter.adjustPlayer!(key, delta, seat.id))}
+      onStep={adapter.adjustPlayer && ((key, delta) => adapter.adjustPlayer!(key, delta, handle))}
       toggles={seat.designations.map((d) => ({ key: d.key, label: d.short, icon: d.icon, active: d.active }))}
-      onToggle={adapter.toggleDesignation && ((key) => adapter.toggleDesignation!(key, seat.id))}
+      onToggle={adapter.toggleDesignation && ((key) => adapter.toggleDesignation!(key, handle))}
       onClose={() => setPanel(null)} />}
   </section>;
+}
+
+/** Cards inside show and preview only: no menu, counter panel, drag, drop
+ * or click action, whatever the host's adapter offers. */
+export function ReadOnlyPlay({ on, children }: { on: boolean; children: ReactNode }) {
+  const play = usePlay();
+  const value = useMemo(() => on ? { ...play, adapter: readOnlyAdapter(play.adapter), openMenu: () => {}, openCounters: () => {}, actable: () => false } : play, [on, play]);
+  return on ? <PlayContext.Provider value={value}>{children}</PlayContext.Provider> : <>{children}</>;
 }

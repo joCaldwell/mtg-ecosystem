@@ -1,11 +1,11 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from 'react';
 import { PLAY_DRAG_TYPE, PlayContext, usePlay, type PlayContextValue } from './play-context.ts';
 import { useDrop } from './play-drop.tsx';
-import { attachmentTree, decodeHandles, groupCards, liveSeatChoices, seatOpen, type SeatChoice, type PlayAdapter, type PlayCard, type PlayDrawer, type PlayFace, type PlayLane, type PlayMenuItem, type PlayMenuTarget, type PlayPile, type PlaySettings, type PlayTableModel, type PlayZone } from './play-model.ts';
+import { attachmentTree, decodeHandles, groupCards, guardAdapter, liveSeatChoices, liveSelection, seatOpen, viewerModel, type SeatChoice, type PlayAdapter, type PlayCard, type PlayDrawer, type PlayFace, type PlayLane, type PlayMenuItem, type PlayMenuTarget, type PlayPile, type PlayPlayer, type PlaySeat, type PlaySettings, type PlayTableModel, type PlayZone } from './play-model.ts';
 import { PlayCounterPanel } from './PlayCounters.tsx';
 import { PlayCardView, PlayFaceView } from './PlayCard.tsx';
 import { PlayerPanel } from './PlayerPanel.tsx';
-import { PlaySeatView } from './PlaySeat.tsx';
+import { PlaySeatView, ReadOnlyPlay } from './PlaySeat.tsx';
 import { PlayIcon } from './PlayIcon.tsx';
 import { PlayMenu } from './PlayMenu.tsx';
 import { PlayPreview, PREVIEW_CHIPS, PREVIEW_MIN, PREVIEW_W, type PreviewDock } from './PlayPreview.tsx';
@@ -42,6 +42,11 @@ export interface PlayTableProps {
   overlayPlacement?: 'pile' | 'dock' | 'popover' | undefined;
   dockHeight?: number | undefined;
   drawer?: PlayDrawer | null | undefined;
+  /** The seat whose board is shown at full size in place of the viewer's,
+   * or null for the viewer's own. Uncontrolled when undefined. View state
+   * only: the table never asks the host to keep it. */
+  focus?: string | null | undefined;
+  onFocusChange?: ((seat: string | null) => void) | undefined;
 }
 
 interface Hovered { card: PlayCard; element: HTMLElement }
@@ -54,8 +59,21 @@ interface MenuState {
 /** The interactive single-seat table: battlefield lanes, hand, piles, player
  * panel, hover preview, card menu and side drawer. The host supplies the
  * model and decides what every gesture means. */
-export function PlayTable({ model, adapter, settings, selected, onSelectionChange, onHoverChange, alternate = false, renderText,
-  label = 'Table', prompt, overlay, overlayAnchor, overlayPlacement = 'pile', dockHeight = 320, drawer }: PlayTableProps) {
+export function PlayTable({ model: given, adapter: host, settings, selected, onSelectionChange, onHoverChange, alternate = false, renderText,
+  label = 'Table', prompt, overlay, overlayAnchor, overlayPlacement = 'pile', dockHeight = 320, drawer, focus, onFocusChange }: PlayTableProps) {
+  // The table as this viewer may see and use it: each card by its own seat.
+  const view = useMemo(() => viewerModel(host, given), [host, given]);
+  const model = view.model, actable = view.actable;
+  const adapter = useMemo(() => guardAdapter(host, actable), [host, actable]);
+  const [ownFocus, setOwnFocus] = useState<string | null>(null);
+  const focusId = focus === undefined ? ownFocus : focus;
+  const focusChange = useRef(onFocusChange);
+  focusChange.current = onFocusChange;
+  const controlled = focus !== undefined;
+  const setFocus = useCallback((id: string | null) => {
+    if (!controlled) setOwnFocus(id);
+    focusChange.current?.(id);
+  }, [controlled]);
   const [drag, setDrag] = useState<{ ids: readonly string[]; stack: readonly string[] | null } | null>(null);
   const dragging = drag?.ids ?? null, draggingStack = drag?.stack ?? null;
   const setDragging = useCallback((ids: readonly string[] | null, stack: readonly string[] | null = null) =>
@@ -73,11 +91,21 @@ export function PlayTable({ model, adapter, settings, selected, onSelectionChang
   showing.current = shown !== null;
   const shownRef = useRef(shown);
   shownRef.current = shown;
-  const cards = useMemo(() => indexCards(model), [model]);
+  // Each seat, and whether the viewer may make its own edits.
+  const access = useMemo(() => (model.opponents ?? []).map((seat) => ({ seat, readOnly: view.readOnly(seat.id) })), [model, view]);
+  const cards = useMemo(() => indexCards(model, model.opponents ?? []), [model]);
   const hoverChange = useRef(onHoverChange);
   hoverChange.current = onHoverChange;
 
-  const select = useCallback((ids: readonly string[], mode: 'replace' | 'toggle' | 'add') => {
+  // Only cards the viewer may act on join a selection, so a shared
+  // selection never crosses the permission line; one that stops being
+  // actable (its board or permission changed) leaves it at once.
+  useEffect(() => {
+    const kept = liveSelection(selected, actable);
+    if (kept !== selected) onSelectionChange(new Set(kept));
+  }, [selected, actable, onSelectionChange]);
+  const select = useCallback((all: readonly string[], mode: 'replace' | 'toggle' | 'add') => {
+    const ids = all.filter(actable);
     if (mode === 'replace') { onSelectionChange(new Set(ids)); return; }
     const next = new Set(selected);
     const allIn = ids.every((id) => next.has(id));
@@ -86,7 +114,7 @@ export function PlayTable({ model, adapter, settings, selected, onSelectionChang
       else next.add(id);
     }
     onSelectionChange(next);
-  }, [selected, onSelectionChange]);
+  }, [selected, onSelectionChange, actable]);
 
   // The element the host's hotkey target came from, so a target that leaves
   // the table (or a grouped slot that changes handle) stops being one.
@@ -158,24 +186,27 @@ export function PlayTable({ model, adapter, settings, selected, onSelectionChang
 
   // A card's menu opens beside the card, so it never hides the card's counters.
   const openMenu = useCallback((target: PlayMenuTarget, x: number, y: number, element: HTMLElement) => {
+    if (!actable(target.id) || !target.ids.every(actable)) return;
     if (!element.hasAttribute('data-play-card')) { setMenu({ target, x, y, element }); return; }
     const box = element.getBoundingClientRect();
     setMenu({ target, x: box.right + 6, y: Math.max(box.top, Math.min(y, box.bottom - 24)), element, beside: { left: box.left - 6, right: box.right + 6 } });
-  }, []);
+  }, [actable]);
   const openPileMenu = useCallback((id: string, x: number, y: number, element: HTMLElement) => {
     setMenu({ target: { id, ids: [], group: [], zone: id }, x, y, element, pile: id });
   }, []);
   // The panel sits beside the card it edits, whichever control opened it.
-  const openCounters = useCallback((id: string, element: HTMLElement, ids: readonly string[] = [id]) => {
+  const openCounters = useCallback((id: string, element: HTMLElement, all: readonly string[] = [id]) => {
+    const ids = all.filter(actable);
+    if (!actable(id) || !ids.length) return;
     const card = element.hasAttribute('data-play-card') ? element
       : element.closest('[data-play-slot]')?.querySelector<HTMLElement>(':scope > [data-play-card]') ?? element;
     setCounters({ id, ids, element: card });
-  }, []);
+  }, [actable]);
 
   const context = useMemo<PlayContextValue>(() => ({
     adapter, settings, selected, select, hover, openMenu, openPileMenu, dragging, draggingStack, setDragging, over, setOver, openCounters,
-    counting: counters?.id ?? null, renderText,
-  }), [adapter, settings, selected, select, hover, openMenu, openPileMenu, dragging, draggingStack, setDragging, over, openCounters, counters, renderText]);
+    counting: counters?.id ?? null, renderText, actable,
+  }), [adapter, settings, selected, select, hover, openMenu, openPileMenu, dragging, draggingStack, setDragging, over, openCounters, counters, renderText, actable]);
 
   // Size cards from the measured layout box and what is on the table.
   const layout = useRef<HTMLDivElement>(null);
@@ -198,10 +229,17 @@ export function PlayTable({ model, adapter, settings, selected, onSelectionChang
   // permanent or loses its last, which forgets the choice.
   const [toggled, setToggled] = useState<ReadonlyMap<string, SeatChoice>>(new Map());
   useEffect(() => { setToggled((prev) => liveSeatChoices(prev, model.opponents ?? [])); }, [model]);
-  const seats = useMemo(() => (opening ? [] : model.opponents ?? []).map((seat) => {
-    const empty = seat.cards.length === 0;
-    return { seat, groups: groupCards(seat.cards), open: seatOpen(empty, toggled.get(seat.id)) };
-  }), [model, opening, toggled]);
+  // Another seat's board shown at full size: the viewer's board folds to a
+  // strip at the head of the band, in the viewer's seat position.
+  const shownSeat = opening ? undefined : access.find(({ seat }) => seat.id === focusId && seat.battlefield && !seat.out);
+  const seats = useMemo(() => {
+    if (opening) return [];
+    const others = access.map(({ seat, readOnly }) => {
+      const empty = seat.cards.length === 0, shown = seat.id === shownSeat?.seat.id;
+      return { seat, groups: groupCards(seat.cards), open: !shown && seatOpen(empty, toggled.get(seat.id)), shown, readOnly, self: false };
+    });
+    return shownSeat ? [{ seat: playerSeat(model.player), groups: [], open: false, shown: false, readOnly: false, self: true }, ...others] : others;
+  }, [model, access, opening, toggled, shownSeat]);
   const toggleSeat = useCallback((id: string, open: boolean, empty: boolean) => {
     setToggled((prev) => new Map(prev).set(id, { open: !open, empty }));
   }, []);
@@ -217,11 +255,11 @@ export function PlayTable({ model, adapter, settings, selected, onSelectionChang
         stacked: groups.filter(({ ids }) => ids.length > 1).length,
       };
     };
-    const rows = model.battlefield.map((row) => row.map(lane));
+    const rows = (shownSeat?.seat.battlefield ?? model.battlefield).map((row) => row.map(lane));
     if (model.stack?.cards.length) rows[0] = [...(rows[0] ?? []), lane(model.stack)];
     return fitCards({ ...box, rows, hand: model.hand.cards.length, opening,
       seats: seats.map(({ seat, open }) => ({ open, out: Boolean(seat.out), lane: lane({ id: seat.id, label: seat.name, cards: seat.cards }) })) });
-  }, [box, model, opening, seats]);
+  }, [box, model, opening, seats, shownSeat]);
   const sizing = (fit ? {
     '--game-card-w': `${fit.card}px`, '--game-hand-w': `${fit.hand}px`, '--game-hand-step': `${fit.handStep}px`,
   } : {}) as CSSProperties;
@@ -306,7 +344,9 @@ export function PlayTable({ model, adapter, settings, selected, onSelectionChang
   const menuLabel = menu?.pile ? model.piles.find((pile) => pile.id === menu.pile)?.label ?? menu.pile
     : menu ? menuTitle(menu.target, cards) : '';
   const menuItems = menu ? (menu.pile ? adapter.pileMenu?.(menu.pile) ?? [] : adapter.menu(menu.target)) : [];
-  const [front = [], ...rest] = model.battlefield;
+  const board = shownSeat?.seat;
+  const [front = [], ...rest] = board?.battlefield ?? model.battlefield;
+  const readOnly = shownSeat?.readOnly ?? false;
   const stack = model.stack;
   const counterCard = counters ? cards.get(counters.id) : undefined;
   const hand = <HandView hand={model.hand} scroll={fit?.handScroll ?? false} count={!opening} />;
@@ -314,31 +354,39 @@ export function PlayTable({ model, adapter, settings, selected, onSelectionChang
     <div ref={root} tabIndex={-1} className={`${surface.surface} ${styles.table}`} role="region" aria-label={label} data-play-table=""
       data-dragging={dragging ? '' : undefined} data-drawer={drawer?.open || undefined} onPointerOver={pointerOver}
       onKeyDown={(e) => {
-        if (e.key === 'Escape' && selected.size && !e.defaultPrevented) select([], 'replace');
+        // Escape clears the selection first, then returns to the viewer's board.
+        if (e.key === 'Escape' && !e.defaultPrevented && (selected.size || board)) {
+          if (selected.size) select([], 'replace');
+          else setFocus(null);
+        }
         else if (!e.defaultPrevented && moveFocus(e.currentTarget, e.target as HTMLElement, e.key)) e.preventDefault();
       }}>
       <div ref={layout} className={styles.layout} style={sizing} data-reveal={model.handReveal ?? 'peek'} data-seats={seats.length > 0 || undefined}>
         {seats.length > 0 && <div className={styles.seats} role="group" aria-label="Opponents" data-scroll={fit?.seatScroll || undefined}>
-          {seats.map(({ seat, groups, open }, i) => <PlaySeatView key={seat.id} seat={seat} groups={groups} open={open}
+          {seats.map(({ seat, groups, open, shown, readOnly, self }, i) => <PlaySeatView key={seat.id} seat={seat} groups={groups} open={open}
             onToggle={() => toggleSeat(seat.id, open, seat.cards.length === 0)} card={fit?.seatCards[i]} gap={fit?.seatGaps[i]}
-            width={fit?.seatWidths[i]} lit={lit === seat.id} />)}
+            width={fit?.seatWidths[i]} lit={lit === seat.id} self={self} shown={shown} readOnly={readOnly}
+            onShow={self || shown ? () => setFocus(null) : seat.battlefield && !seat.out ? () => setFocus(seat.id) : undefined} />)}
         </div>}
         {opening ? <div className={styles.opening}>
           {hand}
           {prompt && <div className={styles.openingPrompt}>{prompt}</div>}
         </div> : <>
-          <Battlefield>
-            {[[...front.map((lane, i) => <LaneView key={lane.id} lane={lane} gap={fit?.gaps[0]?.[i]} />),
+          <Battlefield seat={board}>
+            {[[...front.map((lane, i) => <LaneView key={lane.id} lane={lane} seat={board?.id} gap={fit?.gaps[0]?.[i]} />),
               ...(stack && stack.cards.length > 0 ? [<LaneView key="stack" lane={stack} zone={stack.id} stack gap={fit?.gaps[0]?.[front.length]} />] : [])],
-            ...rest.map((row, r) => row.map((lane, i) => <LaneView key={lane.id} lane={lane} gap={fit?.gaps[r + 1]?.[i]} />))]
+            ...rest.map((row, r) => row.map((lane, i) => <LaneView key={lane.id} lane={lane} seat={board?.id} gap={fit?.gaps[r + 1]?.[i]} />))]
               .map((row, index) => <div key={index} className={styles.row} data-play-row="">{row}</div>)}
           </Battlefield>
           {prompt && <div className={styles.prompt}>{prompt}</div>}
           <div className={styles.handRow}>{hand}</div>
         </>}
         <aside className={styles.rail} aria-label={`${model.player.name}: life, command zone and piles`} data-play-rail="">
-          <PlayerPanel player={model.player} />
-          <div className={styles.piles}>{model.piles.map((pile) => <PileView key={pile.id} pile={pile} />)}</div>
+          {/* The shown board's player stands where the viewer's vitals sit. */}
+          {board ? <ReadOnlyPlay on={readOnly}>
+            <PlayerPanel key={board.id} player={seatPlayer(board)} seat={board.id} tone={board.tone ?? 1} />
+          </ReadOnlyPlay> : <PlayerPanel player={model.player} />}
+          <div className={styles.piles} data-dim={board ? '' : undefined}>{model.piles.map((pile) => <PileView key={pile.id} pile={pile} />)}</div>
         </aside>
         {overlay && overlayPlacement === 'pile' && <div className={styles.scrim} aria-hidden="true" />}
         {overlay && <div className={styles.overlay} data-dock={overlayPlacement === 'dock' || undefined}
@@ -410,23 +458,39 @@ function menuTitle(target: PlayMenuTarget, cards: ReadonlyMap<string, PlayCard>)
   return target.group.length > 1 ? `${target.group.length} × ${name}` : name;
 }
 
-function indexCards(model: PlayTableModel): Map<string, PlayCard> {
+/** The viewer as a strip in the band, while another board is shown. */
+function playerSeat(player: PlayPlayer): PlaySeat {
+  return {
+    id: player.id ?? 'player', name: player.name, life: player.life, counters: player.counters, damage: player.damage ?? [],
+    designations: player.designations, cards: [], attackers: player.attackers ?? 0, incoming: player.incoming ?? null,
+    ...(player.hint ? { hint: player.hint } : {}),
+  };
+}
+/** A shown seat's totals in the player panel: no zones of its own. */
+function seatPlayer(seat: PlaySeat): PlayPlayer {
+  return {
+    name: seat.name, life: seat.life, counters: [...seat.counters, ...seat.damage], designations: seat.designations, zones: [],
+    attackers: seat.attackers ?? 0, incoming: seat.incoming ?? null,
+  };
+}
+
+function indexCards(model: PlayTableModel, seats: readonly PlaySeat[]): Map<string, PlayCard> {
   const map = new Map<string, PlayCard>();
   const add = (card: PlayCard) => { map.set(card.id, card); card.attachments?.forEach(add); };
   for (const row of model.battlefield) for (const lane of row) lane.cards.forEach(add);
   model.hand.cards.forEach(add);
   model.stack?.cards.forEach(add);
   for (const zone of model.player.zones) zone.cards.forEach(add);
-  for (const seat of model.opponents ?? []) seat.cards.forEach(add);
+  for (const seat of seats) seat.cards.forEach(add);
   for (const pile of model.piles) if (pile.top) add(pile.top);
   return map;
 }
 
 /** The battlefield background: a drag-box selects, a plain click clears. */
-function Battlefield({ children }: { children: ReactNode }) {
+function Battlefield({ children, seat }: { children: ReactNode; seat?: PlaySeat | undefined }) {
   const { select } = usePlay();
   // Dropped between lanes, the host picks the card's row.
-  const drop = useDrop({ zone: 'battlefield' }, false);
+  const drop = useDrop(seat ? { zone: 'battlefield', seat: seat.id } : { zone: 'battlefield' }, false);
   const field = drop.ref;
   const start = useRef<{ x: number; y: number; additive: boolean } | null>(null);
   const [box, setBox] = useState<{ left: number; top: number; width: number; height: number } | null>(null);
@@ -462,7 +526,10 @@ function Battlefield({ children }: { children: ReactNode }) {
     }
     select(ids, s.additive ? 'add' : 'replace');
   }
-  return <div ref={field} className={styles.field} data-play-field="" role="group" aria-label="Battlefield" {...drop.state} {...drop.handlers}
+  // Another player's board takes that seat's colour on its frame.
+  return <div ref={field} className={styles.field} data-play-field="" role="group" aria-label={seat ? `${seat.name}: battlefield` : 'Battlefield'}
+    data-seat={seat ? '' : undefined} style={seat ? { '--game-seat': `var(--game-seat-${seat.tone ?? 1})` } as CSSProperties : undefined}
+    {...drop.state} {...drop.handlers}
     onPointerDown={down} onPointerMove={move} onPointerUp={up}
     onPointerCancel={() => { start.current = null; setBox(null); }}
     // Lanes overlap rather than scroll; a corner button at the edge must not
@@ -473,12 +540,14 @@ function Battlefield({ children }: { children: ReactNode }) {
   </div>;
 }
 
-function LaneView({ lane, zone = 'battlefield', stack = false, gap = FIT.slotGap }: {
+function LaneView({ lane, zone = 'battlefield', stack = false, gap = FIT.slotGap, seat }: {
   lane: PlayLane; zone?: string; stack?: boolean;
+  /** The shown seat whose board this lane is on. */
+  seat?: string | undefined;
   /** The fitted gap between slots; below FIT.slotGap the cards overlap. */
   gap?: number | undefined;
 }) {
-  const drop = useDrop(stack ? { zone } : { zone, lane: lane.id }, true);
+  const drop = useDrop(stack ? { zone } : { zone, lane: lane.id, ...(seat ? { seat } : {}) }, true);
   const groups = groupCards(lane.cards);
   const shift = Math.min(0, gap - FIT.slotGap);
   return <div ref={drop.ref} className={styles.lane} role="group" aria-label={lane.label} data-play-lane=""

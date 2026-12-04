@@ -145,7 +145,7 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, style
   // Attachments tuck under their host on the battlefield, peeking out above
   // it; a chain (A on B on C) tucks every link so each keeps its handle.
   const tucked = size === 'field' ? attachmentTree(card) : [];
-  const counterButton = size === 'field' && play.adapter.counterKinds !== undefined;
+  const counterButton = size === 'field' && play.adapter.counterKinds !== undefined && play.actable(card.id);
   const counting = play.counting === card.id;
   function editCounters() {
     play.hover(null, null);
@@ -182,7 +182,8 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, style
       onPointerDown={pointerDown} onPointerUp={() => cancelPress()} onPointerCancel={() => cancelPress()} onPointerMove={cancelPress}
       onDragStart={(e) => {
         cancelPress();
-        const moving = play.selected.has(card.id) && play.selected.size > 1 ? [...play.selected] : [card.id];
+        // Only cards the viewer may act on travel, whatever the selection holds.
+        const moving = (play.selected.has(card.id) && play.selected.size > 1 ? [...play.selected] : [card.id]).filter(play.actable);
         e.dataTransfer.setData(PLAY_DRAG_TYPE, JSON.stringify(moving));
         e.dataTransfer.effectAllowed = 'move';
         play.hover(null, null);

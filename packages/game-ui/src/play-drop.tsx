@@ -12,7 +12,7 @@ import styles from './play-drop.module.css';
 export function useDrop(place: Omit<PlayPlace, 'before'>, ordered: boolean, whole = false) {
   const { adapter, dragging: picked, draggingStack, over, setOver } = usePlay();
   const dragging = whole && draggingStack ? draggingStack : picked;
-  const key = `${place.zone}\u0000${place.lane ?? ''}`;
+  const key = `${place.zone}\u0000${place.lane ?? ''}\u0000${place.seat ?? ''}`;
   const ref = useRef<HTMLDivElement>(null);
   const [caret, setCaret] = useState<{ before: string | null } | null>(null);
   useEffect(() => { if (!dragging) setCaret(null); }, [dragging]);

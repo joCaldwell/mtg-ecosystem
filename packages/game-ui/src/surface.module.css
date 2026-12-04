@@ -37,7 +37,9 @@
   --game-text-title: 1.0625rem;
   --game-header-height: 3rem;
   --game-fast: 120ms;
-  /* Seat colours: each opponent's seat and the creatures attacking it. */
+  /* Seat colours: each player's seat and the creatures attacking it; 0 is
+     the viewer. */
+  --game-seat-0: #8fb8ff;
   --game-seat-1: #f5b642;
   --game-seat-2: #b48cff;
   --game-seat-3: #3fd1bc;

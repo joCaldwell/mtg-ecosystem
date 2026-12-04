@@ -295,6 +295,7 @@ button.counters:hover .badge { border-color: rgb(255 255 255 / .6); }
 }
 /* The seat this card attacks, top-left in the seat's colour; the card's
    edge takes the colour too. */
+.slot[data-tone='0'] { --game-seat: var(--game-seat-0); }
 .slot[data-tone='1'] { --game-seat: var(--game-seat-1); }
 .slot[data-tone='2'] { --game-seat: var(--game-seat-2); }
 .slot[data-tone='3'] { --game-seat: var(--game-seat-3); }
@@ -318,6 +319,7 @@ button.counters:hover .badge { border-color: rgb(255 255 255 / .6); }
 }
 /* A stack split between seats: each seat's count in its colour. */
 .attack[data-split] { display: inline-flex; gap: .25rem; border-color: rgb(255 255 255 / .3); color: var(--game-soft); }
+.attack[data-split] > [data-tone='0'] { color: var(--game-seat-0); }
 .attack[data-split] > [data-tone='1'] { color: var(--game-seat-1); }
 .attack[data-split] > [data-tone='2'] { color: var(--game-seat-2); }
 .attack[data-split] > [data-tone='3'] { color: var(--game-seat-3); }
