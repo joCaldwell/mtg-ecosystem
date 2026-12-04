@@ -108,10 +108,7 @@ fn stacked_hits(g: &Game, source: ObjectId, seat: u8) -> Vec<(ObjectId, Quantity
 fn counters(g: &Game, id: ObjectId) -> Quantity {
     g.current(id)
         .unwrap()
-        .counters
-        .get(&CounterKind::PlusOnePlusOne)
-        .cloned()
-        .unwrap_or_default()
+        .counter_count(&CounterKind::PlusOnePlusOne)
 }
 
 fn restored(g: &Game) -> Game {
