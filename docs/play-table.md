@@ -46,9 +46,9 @@ prompts, yields and dev mode, MTGO multiplayer layout.
 
 Saved playtest sessions stay readable across every phase: new fields get
 defaults, older sessions are migrated or explicitly restarted, never misread.
-The shared table and playtester depth have landed; what follows is open.
+The shared table, playtester depth and dummy opponents have landed; what
+follows is open.
 
-2. **Dummy opponents** on the shared table.
 3. **Live client on the table.** Own-origin images; lift the private-hand image
    restriction in the [client contract](game-client.md#package-privacy-and-presentation-boundaries).
    Highlight legal candidates, click to cast and target, one prompt bar with a

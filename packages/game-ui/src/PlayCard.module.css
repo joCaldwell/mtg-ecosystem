@@ -180,8 +180,9 @@ button.counters:hover .badge { border-color: rgb(255 255 255 / .6); }
   display: none;
   align-items: center;
   justify-content: center;
-  inline-size: 1.75rem;
-  block-size: 1.75rem;
+  /* Small cards, such as an opponent's, keep most of the card clear. */
+  inline-size: min(1.75rem, calc(var(--game-card-w, 6rem) * .4));
+  block-size: min(1.75rem, calc(var(--game-card-w, 6rem) * .4));
   padding: 0;
   border: 1px solid rgb(255 255 255 / .3);
   border-radius: 999px;
