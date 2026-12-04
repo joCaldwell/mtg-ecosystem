@@ -54,16 +54,40 @@ pub(super) struct Card<'a> {
 impl Card<'_> {
     /// CR 301.5, 303.4: an Equipment is attached as equipment and an Aura as
     /// an enchantment; the reviewed host rows name a sole subtype.
-    pub fn attaches_as(&self, kind: kir::AttachmentKind) -> bool {
-        self.subtypes
-            == [match kind {
-                kir::AttachmentKind::Equipped => "Equipment",
-                kir::AttachmentKind::Enchanted => "Aura",
-            }]
+    pub fn attaches_as(&self, kind: ast::ObjectRefVariant29Ref) -> bool {
+        self.subtypes == [attachment_subtype(kind)]
     }
     fn has_type(&self, kind: CardKind) -> bool {
         self.kind == kind || self.additional_types.contains(&kind)
     }
+}
+
+/// CR 301.5, 303.4: the subtype of a permanent attached as "equipped"
+/// (an Equipment) or "enchanted" (an Aura).
+fn attachment_subtype(kind: ast::ObjectRefVariant29Ref) -> &'static str {
+    match kind {
+        ast::ObjectRefVariant29Ref::Equipped => "Equipment",
+        ast::ObjectRefVariant29Ref::Enchanted => "Aura",
+    }
+}
+
+/// CR 301.5, 303.4: a static's "equipped" names an Equipment's host and
+/// "enchanted" an Aura's. The lowered scope reads only the source's
+/// attachment, so a printed word that names the other kind is rejected.
+fn attachment_words(card: &Card<'_>, ability: &ast::Ability) -> Result<(), Failure> {
+    let mut mismatched = false;
+    ability.visit_operands(|_, node| {
+        if let ast::AbilityNode::Object(ast::ObjectRef::Variant29(host)) = node {
+            mismatched |= !card
+                .subtypes
+                .iter()
+                .any(|s| s == attachment_subtype(host.r#ref));
+        }
+    });
+    if mismatched {
+        return Err(unsupported("static", "static:attachment-kind"));
+    }
+    Ok(())
 }
 
 /// CR 207.2c: an ability word has no rules meaning, but it is printed. An
@@ -1111,6 +1135,9 @@ fn compose_face(
             // A spell's printed blocks share one program; each announces its own
             // targets after the earlier blocks' (CR 601.2c).
             let spell_targets = definition.spell.as_ref().map_or(0, |p| p.targets.len());
+            if matches!(ability, ast::Ability::Static(_)) {
+                attachment_words(&card, &ability)?;
+            }
             match &ability {
                 ast::Ability::Keywords(ability) => {
                     let ast::AbilityKeywords {

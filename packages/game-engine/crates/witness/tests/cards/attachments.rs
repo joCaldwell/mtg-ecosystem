@@ -467,3 +467,83 @@ fn silverskin_armor_adds_artifact_to_the_equipped_creature() {
     assert_eq!(equipped(&g, a), (false, Some(2.into()), Some(2.into())));
     assert_eq!(equipped(&g, b), (true, Some(3.into()), Some(3.into())));
 }
+
+/// CR 301.5, 303.4: an attachment scope is the host atom first in a static
+/// scope of an Aura or Equipment. The checker admits no other spelling, a
+/// member binder, or another identity atom in a scope.
+#[test]
+fn attachment_scope_is_one_spelling_on_an_attached_source() {
+    use mtg_contracts::kir::{Atom, Pred, Ref, Scope, StaticEffect};
+    let result = mtg_witness::compile_pinned(include_str!(
+        "../../../../tests/fixtures/cards/ca204b66-8d0c-431a-8d34-282f7c2d17da.json"
+    ));
+    let mtg_compiler::CompileResult::Lowered {
+        definition: greaves,
+    } = result
+    else {
+        panic!("{result:?}")
+    };
+    let host = Atom::Is {
+        object: Ref::AttachedTo,
+    };
+    let creature = Atom::Type {
+        kind: CardKind::Creature,
+    };
+    let edited = |subtypes: &[&str], scope: Scope| {
+        let mut d = (*greaves).clone();
+        d.characteristics.subtypes = subtypes.iter().map(|s| (*s).to_owned()).collect();
+        let StaticEffect::Continuous { affects, .. } = &mut d.static_abilities[0].effect else {
+            unreachable!()
+        };
+        assert_eq!(*affects, Scope::attached(Pred(vec![creature.clone()])));
+        *affects = scope;
+        d.validate()
+    };
+    let attached = Scope::attached(Pred(vec![creature.clone()]));
+    assert_eq!(attached.attachment(), Some(&[creature.clone()][..]));
+    assert!(edited(&["Equipment"], attached.clone()).is_ok());
+    let rejected = [
+        // Neither an Aura nor an Equipment is attached to anything.
+        (&[][..], attached),
+        // The host atom is not first, is repeated, or is an alternative.
+        (
+            &["Equipment"][..],
+            Scope::matching(Pred(vec![creature.clone(), host.clone()])),
+        ),
+        (
+            &["Equipment"][..],
+            Scope::attached(Pred(vec![host.clone(), creature.clone()])),
+        ),
+        (
+            &["Equipment"][..],
+            Scope::matching(Pred(vec![Atom::AnyOf {
+                alternatives: vec![Pred(vec![host.clone()]), Pred(vec![creature.clone()])],
+            }])),
+        ),
+        // A member binder is not an attachment scope.
+        (
+            &["Equipment"][..],
+            Scope::Matching {
+                filter: Pred(vec![host.clone(), creature.clone()]),
+                member: Some(0),
+            },
+        ),
+        // Another identity atom stays an event pattern's comparison.
+        (
+            &["Equipment"][..],
+            Scope::matching(Pred(vec![
+                Atom::Is {
+                    object: Ref::Source,
+                },
+                creature.clone(),
+            ])),
+        ),
+    ];
+    for (subtypes, scope) in rejected {
+        assert_eq!(
+            edited(subtypes, scope.clone()),
+            Err("cell:static:continuous-scope".into()),
+            "{subtypes:?} {scope:?}"
+        );
+    }
+}

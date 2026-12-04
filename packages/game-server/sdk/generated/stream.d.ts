@@ -2430,17 +2430,7 @@ export type Scope =
        */
       member?: number | null;
       scope: "matching";
-    }
-  | {
-      filter: Pred;
-      kind: AttachmentKind;
-      scope: "attachment";
     };
-/**
- * This interface was referenced by `StreamPage`'s JSON-Schema
- * via the `definition` "AttachmentKind".
- */
-export type AttachmentKind = "equipped" | "enchanted";
 /**
  * This interface was referenced by `StreamPage`'s JSON-Schema
  * via the `definition` "FaceChange".

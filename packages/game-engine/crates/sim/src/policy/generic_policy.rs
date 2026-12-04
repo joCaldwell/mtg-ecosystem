@@ -376,16 +376,16 @@ impl Strategy<'_> {
     }
 
     fn harmful_attachment(&self, d: &Definition) -> bool {
-        use mtg_contracts::kir::{Change, CombatRequirement, Scope, StaticRule};
+        use mtg_contracts::kir::{Change, CombatRequirement, StaticRule};
         d.static_abilities.iter().any(|ability| match &ability.effect {
-            StaticEffect::Continuous { affects: Scope::Attachment { .. }, changes, .. } => changes.iter().any(|change| {
+            StaticEffect::Continuous { affects, changes, .. } if affects.attachment().is_some() => changes.iter().any(|change| {
                 matches!(change, Change::PowerToughness { power, toughness }
                     if [power, toughness].into_iter().filter_map(|n| n.as_fixed()).any(Quantity::is_negative))
             }),
             StaticEffect::Rule { rule: StaticRule::Combat {
-                affects: Scope::Attachment { .. },
+                affects,
                 requirement: CombatRequirement::CantAttackOrBlock, ..
-            }, .. } => true,
+            }, .. } => affects.attachment().is_some(),
             _ => false,
         })
     }

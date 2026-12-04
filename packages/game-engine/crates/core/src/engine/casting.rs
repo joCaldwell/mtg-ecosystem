@@ -1401,8 +1401,8 @@ fn static_play_permission<'a>(
     };
     let scope = match affects {
         Scope::Source => PlayScope::Exact(std::slice::from_ref(source)),
+        Scope::Matching { .. } if affects.attachment().is_some() => return None,
         Scope::Matching { filter, .. } => PlayScope::Filter(filter),
-        Scope::Attachment { .. } => return None,
     };
     Some(PlayPermission {
         id: PlayPermissionId::Static(*source),

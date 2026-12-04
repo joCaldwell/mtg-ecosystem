@@ -349,6 +349,14 @@ fn damage_fact_matches(
             *object == Ref::Source
                 && holder.is_some_and(|holder| !same_incarnation(holder, fact.object))
         }
+        // CR 301.5, 303.4: the object the rule's holder is attached to.
+        Atom::Is {
+            object: Ref::AttachedTo,
+        } => holder
+            .and_then(|holder| txn.current(holder).ok())
+            .and_then(|holder| holder.attached_to)
+            .and_then(AttachmentHost::object)
+            .is_some_and(|host| same_incarnation(host, fact.object)),
         Atom::AnyOf { alternatives } => alternatives
             .iter()
             .any(|p| txn.damage_fact_matches(p, you, holder, fact)),
@@ -370,18 +378,6 @@ fn damage_source_in(
 ) -> Result<bool, String> {
     Ok(match scope {
         Scope::Source => same_incarnation(d.source.object, holder.id),
-        Scope::Attachment { filter, .. } => {
-            holder
-                .attached_to
-                .and_then(AttachmentHost::object)
-                .is_some_and(|host| same_incarnation(host, d.source.object))
-                && txn.damage_fact_matches(
-                    filter,
-                    holder.controller,
-                    Some(holder.id),
-                    &txn.damage_source_appearance(d)?,
-                )
-        }
         Scope::Matching { filter, .. } => txn.damage_fact_matches(
             filter,
             holder.controller,

@@ -113,17 +113,17 @@ fn block_restrictions_lower_from_printed_source() {
     assert!(matches!(
         rule(&lowered(ALPHA_AUTHORITY)),
         StaticRule::Block {
-            affects: Scope::Attachment { .. },
+            affects,
             restriction: BlockRestriction::AtMost { count: 1 }
-        }
+        } if affects.attachment().is_some()
     ));
     assert!(matches!(
         rule(&lowered(VOW_OF_DUTY)),
         StaticRule::AttackRestriction {
             planeswalkers: _,
-            affects: Scope::Attachment { .. },
+            affects,
             ..
-        }
+        } if affects.attachment().is_some()
     ));
     // "Walls and/or creatures with flying" may attach "with flying" to the
     // last noun only; "greater than this creature's power" is relative.
