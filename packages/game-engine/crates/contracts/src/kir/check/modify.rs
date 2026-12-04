@@ -73,11 +73,19 @@ impl Walk<'_, '_> {
     /// CR 611.2b: an "as long as" bound, read at [`CondSite::Duration`]
     /// with the source and the effect's controller. A spell's source is
     /// never on the battlefield, so only a permanent's ability has one.
-    fn audit_as_long_as(&self, cond: &Cond, what: &str) -> Result<(), KirError> {
+    /// The recipient is `objects` when it is one announced target, captured
+    /// as the effect begins (CR 611.2c).
+    fn audit_as_long_as(&self, cond: &Cond, objects: &SetExpr, what: &str) -> Result<(), KirError> {
         if self.env.context == Context::Spell {
             return unaudited(what);
         }
-        check_cond(CondSite::Duration, cond)
+        let recipient = match objects {
+            SetExpr::One {
+                object: Ref::Target { slot },
+            } => Some(*slot),
+            _ => None,
+        };
+        check_cond(CondSite::Duration { recipient }, cond)
     }
 
     fn audit_gain_control(
@@ -88,7 +96,9 @@ impl Walk<'_, '_> {
     ) -> Result<(), KirError> {
         match until {
             Until::EndOfTurn | Until::Indefinite => {}
-            Until::AsLongAs { cond } => self.audit_as_long_as(cond, "gain control duration")?,
+            Until::AsLongAs { cond } => {
+                self.audit_as_long_as(cond, what, "gain control duration")?
+            }
             _ => return unaudited("gain control duration"),
         }
         if *controller != PlayerExpr::you(self.env.context)
@@ -119,7 +129,7 @@ impl Walk<'_, '_> {
         match until {
             Until::EndOfTurn | Until::ControllerNextTurn => {}
             Until::AsLongAs { cond } => {
-                self.audit_as_long_as(cond, "characteristic setter values or duration")?;
+                self.audit_as_long_as(cond, what, "characteristic setter values or duration")?;
             }
             _ => return unaudited("characteristic setter values or duration"),
         }

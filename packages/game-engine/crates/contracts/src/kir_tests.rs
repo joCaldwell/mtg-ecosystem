@@ -2398,6 +2398,59 @@ fn total_power_reads_only_creatures() {
     );
 }
 
+#[test]
+fn attachment_host_is_the_duration_recipient() {
+    // CR 303.4b, 611.2b-c: "for as long as that creature is enchanted".
+    let enchanted = |host: Ref| Cond::Exists {
+        set: SetExpr::battlefield(Pred(vec![
+            Atom::Subtype {
+                subtype: "Aura".into(),
+            },
+            Atom::AttachedTo { host },
+        ])),
+    };
+    let held = enchanted(Ref::Target { slot: 0 });
+    let duration = |recipient| CondSite::Duration { recipient };
+    assert_eq!(check_cond(duration(Some(0)), &held), Ok(()));
+    let code = |site, cond: &Cond| check_cond(site, cond).unwrap_err().to_string();
+    // Another slot, or a host that is not the recipient.
+    for (recipient, cond) in [
+        (Some(1), held.clone()),
+        (None, held.clone()),
+        (Some(0), enchanted(Ref::Source)),
+        (Some(0), enchanted(Ref::AttachedTo)),
+    ] {
+        assert!(
+            code(duration(recipient), &cond).contains("attached_to:host"),
+            "{cond:?}"
+        );
+    }
+    // Nested, or at a site whose reader has no recipient.
+    let nested = Cond::Exists {
+        set: SetExpr::battlefield(Pred(vec![Atom::AnyOf {
+            alternatives: vec![
+                Pred(vec![Atom::AttachedTo {
+                    host: Ref::Target { slot: 0 },
+                }]),
+                Pred(vec![Atom::Tapped]),
+            ],
+        }])),
+    };
+    assert!(code(duration(Some(0)), &nested).contains("attached_to:site"));
+    for site in [CondSite::Static, CondSite::Activation { source: true }] {
+        assert!(check_cond(site, &held).is_err());
+    }
+    assert!(code(CondSite::Activation { source: true }, &held).contains("attached_to:site"));
+    // The source's own facts never name a host.
+    let own = Cond::Satisfies {
+        object: Ref::Source,
+        filter: Pred(vec![Atom::AttachedTo {
+            host: Ref::Target { slot: 0 },
+        }]),
+    };
+    assert!(check_cond(duration(Some(0)), &own).is_err());
+}
+
 /// CR 611.2b: a duration bound reads the source incarnation and the
 /// battlefield, with the effect's controller as "you"; a spell, which is
 /// never on the battlefield, has no such bound.
@@ -2427,7 +2480,11 @@ fn duration_bounds_read_the_source_and_the_battlefield() {
             yours.clone(),
         ]),
     ] {
-        assert_eq!(check_cond(CondSite::Duration, &cond), Ok(()), "{cond:?}");
+        assert_eq!(
+            check_cond(CondSite::Duration { recipient: None }, &cond),
+            Ok(()),
+            "{cond:?}"
+        );
     }
     for cond in [
         Cond::Satisfies {
@@ -2448,7 +2505,10 @@ fn duration_bounds_read_the_source_and_the_battlefield() {
             set: SetExpr::graveyard_of(you.clone()),
         },
     ] {
-        assert!(check_cond(CondSite::Duration, &cond).is_err(), "{cond:?}");
+        assert!(
+            check_cond(CondSite::Duration { recipient: None }, &cond).is_err(),
+            "{cond:?}"
+        );
     }
     // CR 603.4: the source's identity stays a duration-only read.
     assert!(check_cond(CondSite::Static, &present).is_err());
@@ -2626,7 +2686,7 @@ fn designation_reads_admit_their_players_per_site() {
     for site in [
         CondSite::Activation { source: true },
         CondSite::Entry,
-        CondSite::Duration,
+        CondSite::Duration { recipient: None },
     ] {
         assert_eq!(check_cond(site, &held(you.clone())), refused);
         assert_eq!(check_cond(site, &held(PlayerExpr::EachPlayer)), refused);
@@ -2702,7 +2762,11 @@ fn resolution_site_admits_through_its_scope() {
     };
     assert_eq!(check_cond(site(&open), &decided), Ok(()));
     assert!(check_cond(site(&closed), &decided).is_err());
-    for other in [CondSite::Static, CondSite::Entry, CondSite::Duration] {
+    for other in [
+        CondSite::Static,
+        CondSite::Entry,
+        CondSite::Duration { recipient: None },
+    ] {
         assert_eq!(
             check_cond(other, &decided),
             Err(KirError::Unaudited("condition:decision".into()))

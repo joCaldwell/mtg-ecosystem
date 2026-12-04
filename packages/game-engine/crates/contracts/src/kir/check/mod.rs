@@ -866,6 +866,8 @@ impl<'a, 'e> Walk<'a, 'e> {
                 // CR 201.5: identity with a reference is an event pattern's
                 // comparison; a resolving set never names one object this way.
                 Atom::Is { .. } => return unaudited("identity atom outside an event pattern"),
+                // CR 611.2b: a host is read only by an "as long as" bound.
+                Atom::AttachedTo { .. } => return unaudited("attachment host in resolving set"),
                 Atom::CommanderOf { .. } | Atom::SharesCreatureTypeWith { .. } => {
                     return unaudited("commander designation outside a trigger predicate");
                 }
@@ -2971,6 +2973,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                         .try_for_each(|alternative| Self::audit_set_filter(zone, alternative, read_x, bound))?;
                 }
                 Atom::Blocking | Atom::CommanderOf { .. } | Atom::SharesCreatureTypeWith { .. } | Atom::OwnedBy { .. } | Atom::IsNot { .. } | Atom::Is { .. }
+                | Atom::AttachedTo { .. }
                 | Atom::History { .. }
                 | Atom::SourceChosenColor {} | Atom::SourceChosenCreatureType {} => {
                     return unaudited("set filter atom");

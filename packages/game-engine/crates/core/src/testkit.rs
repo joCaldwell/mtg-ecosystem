@@ -192,11 +192,7 @@ pub trait GameTestkit {
         before: Option<&PreEventFacts>,
     ) -> Result<EventFacts, String>;
     fn attachment_sbas(&self, occurrences: &mut Vec<ProposedEvent>) -> Result<(), String>;
-    fn attachment_target_type_valid(
-        &self,
-        source: ObjectId,
-        target: ObjectId,
-    ) -> Result<bool, String>;
+    fn attachment_legal(&self, source: ObjectId, target: ObjectId) -> Result<bool, String>;
     fn begin_trigger_placement(
         &mut self,
         resume: Frame,
@@ -598,12 +594,8 @@ impl GameTestkit for Game {
     fn attachment_sbas(&self, occurrences: &mut Vec<ProposedEvent>) -> Result<(), String> {
         RulesTxn::attachment_sbas(self, occurrences)
     }
-    fn attachment_target_type_valid(
-        &self,
-        source: ObjectId,
-        target: ObjectId,
-    ) -> Result<bool, String> {
-        RulesTxn::attachment_target_type_valid(self, source, target)
+    fn attachment_legal(&self, source: ObjectId, target: ObjectId) -> Result<bool, String> {
+        RulesTxn::attachment_legal(self, source, target)
     }
     fn begin_trigger_placement(
         &mut self,

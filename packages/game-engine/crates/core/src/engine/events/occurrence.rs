@@ -374,7 +374,7 @@ fn apply_occurrence_leaf(
                         && prior.current(*t).is_ok_and(|o| {
                             o.present_on_battlefield() && prior.is_live(o.controller)
                         })
-                        && prior.attachment_target_type_valid(*object, *t)?
+                        && prior.attachment_legal(*object, *t)?
                         && !prior.protected_from(*t, prior.color_layer(*object)?.as_ref())?
                 }
                 None => true,
@@ -1499,9 +1499,13 @@ fn apply_occurrence_leaf(
                 }
             );
             if let Some(target) = entry.attached_to {
-                entry_state
-                    .unwrap_or(_txn)
-                    .validate_aura_entry(*object, target)?;
+                // CR 110.2a, 303.4e: "you" is the player it enters under.
+                let state = entry_state.unwrap_or(_txn);
+                let you = match intended {
+                    Some((player, _)) => player,
+                    None => state.current(*object)?.controller,
+                };
+                state.validate_aura_entry(*object, target, you)?;
             }
             let movement = _txn.apply_move(
                 *object,

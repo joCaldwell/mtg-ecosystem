@@ -257,6 +257,7 @@ impl Walk<'_, '_> {
             | Atom::Counters { .. }
             | Atom::SourceChosenColor {}
             | Atom::SourceChosenCreatureType {}
+            | Atom::AttachedTo { .. }
             | Atom::History { .. } => {
                 return unaudited("library card filter atom");
             }

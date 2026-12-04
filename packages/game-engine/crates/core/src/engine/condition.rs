@@ -103,11 +103,31 @@ pub(super) enum CondCtx<'a> {
     /// batch with the effect's source incarnation and the controller fixed
     /// when the effect was created (CR 109.5). The source is absent once it
     /// has left the battlefield, phased out (CR 702.26d) or its owner has
-    /// left the game (CR 800.4a).
+    /// left the game (CR 800.4a). `recipients` is the effect's captured
+    /// recipient record (CR 611.2c), filled only by [`CondCtx::duration`].
     Effect {
         source: ObjectId,
         controller: PlayerId,
+        recipients: &'a [ObjectId],
     },
+}
+
+impl<'a> CondCtx<'a> {
+    /// CR 611.2b-c: the reader of `effect`'s "as long as" bound. Its
+    /// recipients are the incarnations the effect captured as it began,
+    /// the same record its changes apply to; a recipient that has since
+    /// changed zones is a new object (CR 400.7) and is never looked up.
+    pub(super) fn duration(effect: &'a ResolvedEffect) -> Self {
+        let recipients = match &effect.kind {
+            ResolvedEffectKind::Continuous { targets, .. } => targets.as_slice(),
+            _ => &[],
+        };
+        Self::Effect {
+            source: effect.origin.source,
+            controller: effect.origin.controller,
+            recipients,
+        }
+    }
 }
 
 impl CondCtx<'_> {
@@ -632,7 +652,9 @@ impl Walk<'_, '_, '_> {
             // CR 611.2b, 400.7: the effect's source incarnation as it is now,
             // absent once it is gone from the battlefield.
             (
-                CondCtx::Effect { source, controller },
+                CondCtx::Effect {
+                    source, controller, ..
+                },
                 Cond::Satisfies {
                     object: Ref::Source,
                     filter,
@@ -760,6 +782,20 @@ impl Walk<'_, '_, '_> {
 // conditions read derived `object_facts` (CR 613) as the condition is
 // checked.
 impl Walk<'_, '_, '_> {
+    /// CR 611.2c: an attachment host is the duration's one captured
+    /// recipient; the checker admits no other.
+    fn recipient(&self, host: &Ref) -> Result<ObjectId, String> {
+        match (self.ctx, host) {
+            (
+                CondCtx::Effect {
+                    recipients: [one], ..
+                },
+                Ref::Target { .. },
+            ) => Ok(*one),
+            _ => Err("attachment host has no reader at this site".into()),
+        }
+    }
+
     fn source(&self) -> Option<ObjectId> {
         match self.ctx {
             CondCtx::Trigger(read) => Some(read.source),
@@ -777,9 +813,12 @@ impl Walk<'_, '_, '_> {
         let txn = self.txn;
         let you = self.ctx.you(txn)?;
         let mut controller = None;
+        let mut hosts = Vec::new();
         let mut rest = Vec::with_capacity(filter.0.len());
         for atom in &filter.0 {
             match atom {
+                // CR 303.4b, 611.2c: the duration's one captured recipient.
+                Atom::AttachedTo { host } => hosts.push(self.recipient(host)?),
                 // CR 102.2-102.3: "an opponent" and "a player" are read per
                 // permanent; any other player is one bound player.
                 Atom::ControlledBy {
@@ -809,6 +848,7 @@ impl Walk<'_, '_, '_> {
                 !matches!(self.ctx, CondCtx::Effect { .. }) || txn.duration_battlefield(o.id)
             })
             .filter(|o| controller.is_none_or(|c| o.controller == c))
+            .filter(|o| hosts.iter().all(|host| o.is_attached_to(*host)))
             .filter(|o| triggers::holds(&rest, Some(&txn.object_facts(o)), you, o.id, &identity))
             .map(|o| o.id)
             .collect())

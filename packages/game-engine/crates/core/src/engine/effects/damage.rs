@@ -245,11 +245,8 @@ fn end_durations(txn: &mut RulesTxn) -> Result<bool, String> {
         let Until::AsLongAs { cond } = &effect.duration.until else {
             return Ok(None);
         };
-        let ctx = CondCtx::Effect {
-            source: effect.origin.source,
-            controller: effect.origin.controller,
-        };
-        txn.evaluate_condition(&ctx, cond).map(Some)
+        txn.evaluate_condition(&CondCtx::duration(effect), cond)
+            .map(Some)
     };
     let mut ended = BTreeSet::new();
     for effect in txn.state.rules.effects.iter() {

@@ -488,7 +488,7 @@ fn static_atom(
         // CR 301.5, 303.4: the object the source is attached to.
         Atom::Is {
             object: Ref::AttachedTo,
-        } => source.attached_to == Some(AttachmentHost::Object(target.id)),
+        } => source.is_attached_to(target.id),
         Atom::AnyOf { alternatives } => alternatives
             .iter()
             .any(|p| txn.static_predicate(p, source, target, characteristics, controller)),
@@ -497,6 +497,8 @@ fn static_atom(
         | Atom::Keyword { .. }
         | Atom::NotKeyword { .. }
         | Atom::Is { .. }
+        // CR 611.2b: read only by a duration's battlefield set.
+        | Atom::AttachedTo { .. }
         | Atom::History { .. }
         | Atom::SharesCreatureTypeWith { .. }
         | Atom::Counters { counter: None, .. } => false,
