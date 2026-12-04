@@ -4,6 +4,7 @@ import { createRequire } from 'node:module';
 import { createHash } from 'node:crypto';
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import ts from 'typescript';
+import { checkSdkQualification } from './check-sdk-qualification.mjs';
 
 const sdkRequire = createRequire(new URL('../../game-server/sdk/package.json', import.meta.url));
 if (sdkRequire('json-schema-to-typescript/package.json').version !== '16.0.0') throw new Error('Install the pinned SDK generator before fixture preparation');
@@ -14,27 +15,15 @@ const generated = new URL('../generated/', import.meta.url);
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const read = async name => readFile(new URL(name, fixtureRoot));
 const pins = JSON.parse(await read('provenance.json'));
-const qualification = JSON.parse(await readFile(new URL('../sdk-qualification.json', import.meta.url)));
+const { qualification, build: sdkBuild } = checkSdkQualification({ identity: false });
 for (const file of pins.files) {
   if (hash(await read(file.path)) !== file.sha256) throw new Error(`Fixture digest mismatch: ${file.path}`);
 }
+// The qualification check above compares this untracked export when present.
 const protocolBytes = await readFile(new URL('../../game-server/sdk/generated/protocol.schema.json', import.meta.url));
 if (hash(protocolBytes) !== qualification.protocol_schema_sha256) throw new Error('SDK schema is not the qualified integration schema; prepare SDK explicitly first');
 const protocol = JSON.parse(protocolBytes);
 const sdkRoot = new URL('../../game-server/sdk/', import.meta.url);
-const sdkBuildBytes = await readFile(new URL('dist/build.json', sdkRoot));
-if (hash(sdkBuildBytes) !== qualification.sdk_build_manifest_sha256) throw new Error('SDK browser build manifest differs from the qualified export');
-const sdkBuild = JSON.parse(sdkBuildBytes);
-const generationBytes = await readFile(new URL('generated/generation.json', sdkRoot));
-if (hash(generationBytes) !== sdkBuild.generation_sha256) throw new Error('SDK browser build has stale generation inputs');
-if (JSON.parse(generationBytes).bootstrap_schema_sha256 !== qualification.bootstrap_schema_sha256) throw new Error('SDK bootstrap schema is not the qualified integration schema');
-if (sdkBuild.schema_sha256 !== qualification.protocol_schema_sha256) throw new Error('SDK browser build uses a different schema');
-for (const file of sdkBuild.files) {
-  if (hash(await readFile(new URL(`dist/${file.path}`, sdkRoot))) !== file.sha256) throw new Error('SDK browser artifact digest mismatch');
-}
-for (const source of sdkBuild.sources) {
-  if (hash(await readFile(new URL(source.path, sdkRoot))) !== source.sha256) throw new Error('SDK sources changed after the browser build; rebuild explicitly');
-}
 const presentationSchema = JSON.parse(await read('presentation.schema.json'));
 const presentation = JSON.parse(await read('presentation.json'));
 const opening = JSON.parse(await read('opening-seat0.json'));
