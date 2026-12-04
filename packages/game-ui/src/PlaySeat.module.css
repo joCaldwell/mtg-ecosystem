@@ -25,7 +25,7 @@
 }
 /* A pointed-at attacker lights the seat it attacks. */
 .seat[data-lit] { border-color: var(--game-seat); box-shadow: 0 0 0 2px var(--game-seat); }
-/* A seat that left the game: a small pill, with its colour as a dot, that
+/* A seat that left the game: a small pill that
    gives its width away and opens the seat's final totals. */
 .out { flex: none; inline-size: 10.5rem; /* FIT.seatPill */ min-inline-size: 0; }
 .pill {
@@ -77,16 +77,6 @@
   white-space: nowrap;
   color: var(--game-soft);
   font: 600 .75rem/1.2 var(--game-sans);
-}
-.pill::before, .name::before {
-  content: '';
-  display: inline-block;
-  inline-size: .5rem;
-  block-size: .5rem;
-  margin-inline-end: .375rem;
-  border-radius: 999px;
-  background: var(--game-seat);
-  vertical-align: .0625rem;
 }
 .count, .pending {
   flex: none;
