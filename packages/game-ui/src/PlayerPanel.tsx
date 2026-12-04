@@ -44,8 +44,13 @@ export function PlayerPanel({ player, seat, tone }: { player: PlayPlayer; seat?:
         <button type="button" className={styles.lifeStep} aria-label={seat ? `${who}gains one life` : 'Gain one life'} disabled={!setLife}
           onClick={() => setLife?.(player.life + 1, seat)}><PlayIcon name="plus" /></button>
       </div>
-      {outcome && <span className={styles.outcome} title={`Combat damage: ${outcome.damage} to ${player.name}, leaving ${outcome.life} life`}>
-        <span aria-hidden="true">→</span> {outcome.life} · {outcome.damage} damage
+      {outcome && <span className={styles.after}>
+        <span className={styles.outcome} title={`Combat damage: ${outcome.damage} to ${player.name}, leaving ${outcome.life} life`}>
+          <span aria-hidden="true">→</span> {outcome.life} · {outcome.damage} damage
+        </span>
+        {outcome.commander.map((badge) => <span key={badge.key} className={styles.pending} title={badge.label}>
+          +{badge.value} {badge.short}
+        </span>)}
       </span>}
       {refused && <span className={styles.outcome} data-refused="" title={refused}>{refused}</span>}
       <div className={styles.chips} role="group" aria-label={`${who}Player counters`}>

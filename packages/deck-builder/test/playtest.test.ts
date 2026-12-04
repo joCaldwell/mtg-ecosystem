@@ -917,6 +917,23 @@ test("an action that would cross a stored bound is refused whole; the session st
   assert.equal(reload(t).frame.opponents[0].life, 29);
 });
 
+test("a negative power past the stored bound is refused like a positive one; in range, 0 or less deals 0", () => {
+  const t = table(["id-ball"], 3);
+  const atraxa = commander(t);
+  t.act({ type: "edit", id: atraxa, power: "-1000001", toughness: "1" });
+  t.act({ type: "attack", ids: [atraxa], defender: 1 });
+  const before = structuredClone(t.view.session);
+  assert.throws(() => t.act({ type: "combat-damage" }), /past what the table can track/);
+  // The mark stays and nothing else moved.
+  const read = reload(t);
+  assert.deepEqual([read.frame, read.past.length, read.log], [before.frame, before.past.length, before.log]);
+  assert.equal(read.frame.objects[atraxa].attacking, 1);
+  t.act({ type: "edit", id: atraxa, power: "-3", toughness: "1" });
+  t.act({ type: "combat-damage" });
+  const after = reload(t).frame;
+  assert.deepEqual([after.opponents[0].life, after.opponents[0].commander_damage, after.objects[atraxa].attacking], [40, {}, null]);
+});
+
 test("a hand edit of a face-down commander's damage keeps its name private", () => {
   const t = table([], 3);
   const atraxa = ids(t).command[0];

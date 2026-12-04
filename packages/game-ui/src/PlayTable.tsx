@@ -1,7 +1,7 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from 'react';
 import { PLAY_DRAG_TYPE, PlayContext, usePlay, type PlayContextValue } from './play-context.ts';
 import { useDrop } from './play-drop.tsx';
-import { attachmentTree, decodeHandles, groupCards, guardAdapter, liveSeatChoices, seatOpen, viewerModel, type SeatChoice, type PlayAdapter, type PlayCard, type PlayDrawer, type PlayFace, type PlayLane, type PlayMenuItem, type PlayMenuTarget, type PlayPile, type PlayPlayer, type PlaySeat, type PlaySettings, type PlayTableModel, type PlayZone } from './play-model.ts';
+import { attachmentTree, decodeHandles, groupCards, guardAdapter, liveSeatChoices, liveSelection, seatOpen, viewerModel, type SeatChoice, type PlayAdapter, type PlayCard, type PlayDrawer, type PlayFace, type PlayLane, type PlayMenuItem, type PlayMenuTarget, type PlayPile, type PlayPlayer, type PlaySeat, type PlaySettings, type PlayTableModel, type PlayZone } from './play-model.ts';
 import { PlayCounterPanel } from './PlayCounters.tsx';
 import { PlayCardView, PlayFaceView } from './PlayCard.tsx';
 import { PlayerPanel } from './PlayerPanel.tsx';
@@ -98,7 +98,12 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
   hoverChange.current = onHoverChange;
 
   // Only cards the viewer may act on join a selection, so a shared
-  // selection never crosses the permission line.
+  // selection never crosses the permission line; one that stops being
+  // actable (its board or permission changed) leaves it at once.
+  useEffect(() => {
+    const kept = liveSelection(selected, actable);
+    if (kept !== selected) onSelectionChange(new Set(kept));
+  }, [selected, actable, onSelectionChange]);
   const select = useCallback((all: readonly string[], mode: 'replace' | 'toggle' | 'add') => {
     const ids = all.filter(actable);
     if (mode === 'replace') { onSelectionChange(new Set(ids)); return; }

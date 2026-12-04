@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { attachmentTree, decodeHandles, encodeHandles, groupCards, guardAdapter, liveSeatChoices, readOnlyAdapter, seatOpen, viewerModel } from "../src/play-model.ts";
+import { attachmentTree, decodeHandles, encodeHandles, groupCards, guardAdapter, liveSeatChoices, liveSelection, readOnlyAdapter, seatOpen, viewerModel } from "../src/play-model.ts";
 
 const card = (id, attachments = []) => ({ id, face: { name: id }, attachments });
 
@@ -133,4 +133,20 @@ test("a payload mixing cards the viewer may and may not act on is refused, and a
   guarded.adjustCounter(["ogre", "bear"], "p1p1", 1);
   guarded.move(["ogre"], { zone: "graveyard" });
   assert.deepEqual(calls, [["move", ["bear"], undefined], ["counter", ["bear"]]]);
+});
+
+test("a selected permanent whose control changes leaves the selection without a new click", () => {
+  const host = { ...hostAdapter([]), canAct: (id) => id !== "opponent:1" };
+  const seat = (cards) => ({ id: "opponent:1", name: "Opponent 1", life: 40, counters: [], damage: [], designations: [],
+    cards: [], battlefield: [[{ id: "creatures", label: "Creatures", cards }]] });
+  const before = viewerModel(host, tableOf([card("bear"), card("ogre")], [seat([])]));
+  const selected = new Set(["bear", "ogre"]);
+  assert.equal(liveSelection(selected, before.actable), selected, "nothing changed: the same selection");
+  // The bear now sits under the other seat's control.
+  const after = viewerModel(host, tableOf([card("ogre")], [seat([card("bear")])]));
+  assert.deepEqual([...liveSelection(selected, after.actable)], ["ogre"]);
+  // Permission alone changing prunes the same way: the seat stops being the viewer's.
+  const shared = viewerModel({ ...host, canAct: () => true }, tableOf([card("ogre")], [seat([card("bear")])]));
+  assert.equal(liveSelection(selected, shared.actable), selected);
+  assert.deepEqual([...liveSelection(selected, after.actable)], ["ogre"]);
 });

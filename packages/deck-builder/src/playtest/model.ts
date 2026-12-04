@@ -274,6 +274,7 @@ const integer = z.number().int().min(-1000000).max(1000000);
 const seat = z.number().int().min(0).max(MAX_OPPONENTS);
 const opponentSeat = seat.min(1);
 const COUNTER_LIMIT = 1000000;
+const PAST_BOUND = "That would take a value past what the table can track";
 // "__proto__" is the one name a JSON object cannot keep as a plain key.
 const counterName = z.string().trim().min(1).max(60).refine((name) => name !== "__proto__", "Choose another counter name");
 const moveObject = z.object({
@@ -632,7 +633,11 @@ function combatPower(session: PlaytestSession, obj: TableObject): number {
   const base = obj.power ?? (obj.face_down ? "2" : face.power ?? null);
   if (base === null || !/^-?\d+$/.test(base.trim()))
     throw new ServiceError(`Set ${obj.face_down ? "the face-down creature" : face.name || "this creature"}'s power before combat damage`);
-  return Number(base) + (obj.power === null ? counterValue(obj.counters, "p1p1") - counterValue(obj.counters, "m1m1") : 0);
+  const power = Number(base) + (obj.power === null ? counterValue(obj.counters, "p1p1") - counterValue(obj.counters, "m1m1") : 0);
+  // Power is a stored value like any other: out of range either way is
+  // refused, never read as 0.
+  if (Math.abs(power) > COUNTER_LIMIT) throw new ServiceError(PAST_BOUND);
+  return power;
 }
 /** Counters never go below zero; a kind at zero is gone. */
 function addCounter(counters: Record<string, number>, key: string, delta: number) {
@@ -678,7 +683,7 @@ export function applyAction(
   const drafts = entries.map((entry) => ({ step: before.step + 1, turn: before.turn, seat: 0, ...entry }));
   if (!frameSchema.safeParse(session.frame).success || !z.array(logSchema).safeParse(drafts).success) {
     session.frame = before;
-    throw new ServiceError("That would take a value past what the table can track");
+    throw new ServiceError(PAST_BOUND);
   }
   session.past.push(before);
   if (session.past.length > 100) session.past.shift();

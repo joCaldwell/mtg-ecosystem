@@ -373,6 +373,13 @@ export function guardAdapter(adapter: PlayAdapter, actable: (id: string) => bool
   };
 }
 
+/** The selection without cards the viewer may no longer act on, such as a
+ * permanent whose control changed; the same set when nothing left it. */
+export function liveSelection(selected: ReadonlySet<string>, actable: (id: string) => boolean): ReadonlySet<string> {
+  for (const id of selected) if (!actable(id)) return new Set([...selected].filter(actable));
+  return selected;
+}
+
 /** Every card attached to this one, directly or through a chain, host-first. */
 export function attachmentTree(card: PlayCard): PlayCard[] {
   return (card.attachments ?? []).flatMap((attached) => [attached, ...attachmentTree(attached)]);
