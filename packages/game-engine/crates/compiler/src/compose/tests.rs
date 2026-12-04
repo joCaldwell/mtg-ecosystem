@@ -3903,6 +3903,7 @@ fn delayed_registration_on_self_death_uses_source_identity() {
                         active: kir::PlayerExpr::EachPlayer,
                     },
                     next_turn_only: false,
+                    this_turn: false,
                 },
                 ..
             },
@@ -4173,7 +4174,8 @@ fn typed_delayed_departure_requires_an_event_and_capture() {
             &delayed,
             Context::Triggered,
             1,
-            &SpellProgram::instructions(SpellTiming::Instant)
+            &SpellProgram::instructions(SpellTiming::Instant),
+            None,
         ),
         Err(failure) if failure.unsupported && failure.path == "effects.steps" && failure.reason == "verb:create-delayed-trigger:departure_capture"
     ));

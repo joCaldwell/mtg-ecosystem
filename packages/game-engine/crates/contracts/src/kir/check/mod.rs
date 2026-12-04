@@ -1473,6 +1473,24 @@ impl<'a, 'e> Walk<'a, 'e> {
     }
 
     fn delayed(&mut self, event: &DelayedEvent) -> Result<(), KirError> {
+        if let Some(slot) = event.watched_target() {
+            // CR 601.2c, 603.7c: the enclosing program supplies the
+            // announced permanent; the event tests its identity only.
+            self.reference(&Ref::Target { slot })?;
+            if !self.scan
+                && !matches!(
+                    self.domain(slot)?,
+                    TargetDomain::BattlefieldPermanent
+                        | TargetDomain::ControlledBattlefieldPermanent
+                )
+            {
+                return unaudited("delayed watch needs a permanent target");
+            }
+            return Ok(());
+        }
+        if event.this_turn {
+            return unaudited("delayed trigger duration");
+        }
         let EventPattern::StepBegins { step, active } = &event.pattern else {
             return unaudited("delayed trigger pattern");
         };
@@ -2376,7 +2394,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                 match reflexive {
                     Some(Node::Reflexive { program, .. }) if !self.scan => {
                         let children = resolution_trigger_instructions(program)?;
-                        self.resolution_trigger_children(program, &children, false)?;
+                        self.resolution_trigger_children(program, &children, false, None)?;
                         self.resolution_trigger();
                         Ok(())
                     }
@@ -2389,7 +2407,9 @@ impl<'a, 'e> Walk<'a, 'e> {
                 program,
             } => {
                 if self.scan {
-                    if self.event_subject.is_some() {
+                    if event.watched_target().is_some() {
+                        self.delayed(event)?;
+                    } else if self.event_subject.is_some() {
                         self.delayed(event)?;
                         self.program(program)?;
                     }
@@ -2403,6 +2423,12 @@ impl<'a, 'e> Walk<'a, 'e> {
                 }
                 self.delayed(event)?;
                 let child = resolution_trigger_body(program)?;
+                let condition = event
+                    .this_turn
+                    .then(|| TriggerCondition::on(event.pattern.clone()));
+                if condition.is_some() && capture_from.is_some() {
+                    return unaudited("delayed watch with a prior result capture");
+                }
                 match (capture_from, child) {
                     (Some(_), child) if child.returns_captured_members() => {
                         // CR 603.7c: restore proves the exiled identities
@@ -2448,7 +2474,20 @@ impl<'a, 'e> Walk<'a, 'e> {
                         if player.is_you()
                             && amount.as_fixed().is_some_and(|n| *n > Quantity::zero()) =>
                     {
-                        self.resolution_trigger_child(program, child, false)?;
+                        self.resolution_trigger_children(
+                            program,
+                            &[child],
+                            false,
+                            condition.as_ref(),
+                        )?;
+                    }
+                    (None, Node::Do(Verb::Damage { .. })) if condition.is_some() => {
+                        self.resolution_trigger_children(
+                            program,
+                            &[child],
+                            false,
+                            condition.as_ref(),
+                        )?;
                     }
                     (
                         None,
@@ -2530,7 +2569,7 @@ impl<'a, 'e> Walk<'a, 'e> {
         child: &Node,
         capture: bool,
     ) -> Result<(), KirError> {
-        self.resolution_trigger_children(program, &[child], capture)
+        self.resolution_trigger_children(program, &[child], capture, None)
     }
 
     fn resolution_trigger_children(
@@ -2538,6 +2577,7 @@ impl<'a, 'e> Walk<'a, 'e> {
         program: &SpellProgram,
         children: &[&Node],
         capture: bool,
+        event: Option<&TriggerCondition>,
     ) -> Result<(), KirError> {
         super::tiers::validate_resolution_targets(program).map_err(KirError::Unaudited)?;
         let env = Env {
@@ -2545,7 +2585,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             context: Context::Triggered,
             source_zone: self.env.source_zone,
             targets: &program.targets,
-            event: None,
+            event,
             announced_x: false,
             single_cost_object: false,
         };

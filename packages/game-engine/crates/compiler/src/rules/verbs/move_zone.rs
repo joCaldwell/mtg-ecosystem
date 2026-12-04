@@ -368,6 +368,7 @@ mod tests {
                 slots: &mut slots,
                 event: EventRoles::default(),
                 event_is_source: false,
+                spell_source: true,
                 floor: Default::default(),
                 subject: None,
                 context: Context::Spell,
