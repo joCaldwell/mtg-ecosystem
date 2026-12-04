@@ -16,7 +16,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::super::ability_layers::first_layer;
 use super::super::*;
-use mtg_contracts::kir::{AttachmentKind, Layer, Scope};
+use mtg_contracts::kir::{Layer, Scope};
 
 /// One layer-2 effect.
 struct ControlEff<'a> {
@@ -168,13 +168,9 @@ fn control_application(
             .map(|t| (*t, *player))
             .collect()),
         ControlKind::Static { source, affects } => {
-            let Scope::Attachment {
-                kind: AttachmentKind::Enchanted,
-                ..
-            } = affects
-            else {
+            if affects.attachment().is_none() {
                 return Err("unsupported static control scope".into());
-            };
+            }
             let player = *state
                 .get(&source.id)
                 .ok_or("missing control source controller")?;

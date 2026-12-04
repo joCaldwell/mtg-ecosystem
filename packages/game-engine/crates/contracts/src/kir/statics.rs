@@ -1,6 +1,7 @@
 //! Live continuous effects and rule changes (CR 604, 611.3, 613).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
+use std::borrow::Cow;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "scope", rename_all = "snake_case", deny_unknown_fields)]
@@ -16,16 +17,6 @@ pub enum Scope {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         member: Option<u32>,
     },
-    /// The supported attachment modifiers retain their exact recipient
-    /// relationship. General attached-to references are independently gated.
-    Attachment { kind: AttachmentKind, filter: Pred },
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum AttachmentKind {
-    Equipped,
-    Enchanted,
 }
 
 /// CR 614.1c, 614.12: a public value chosen by the entering controller.
@@ -360,16 +351,7 @@ pub fn damage_source_pred_valid(filter: &Pred) -> bool {
 }
 
 fn damage_scope_valid(scope: &Scope, d: &crate::Definition) -> bool {
-    let bound = match scope {
-        Scope::Source | Scope::Matching { .. } => true,
-        Scope::Attachment { kind, .. } => d.characteristics.subtypes.iter().any(|s| {
-            s == match kind {
-                AttachmentKind::Equipped => "Equipment",
-                AttachmentKind::Enchanted => "Aura",
-            }
-        }),
-    };
-    bound && scope.filter().is_none_or(declaration_pred_valid)
+    host_bound(scope, d) && scope.filter().is_none_or(|p| declaration_pred_valid(&p))
 }
 
 fn damage_event_valid(event: &DamageEvent, d: &crate::Definition) -> bool {
@@ -486,10 +468,53 @@ impl Scope {
         }
     }
 
-    pub fn filter(&self) -> Option<&Pred> {
+    /// CR 301.5, 303.4: the object the source is attached to, when it
+    /// matches `filter` ("enchanted creature", "equipped creature"). The
+    /// host atom comes first; [`Self::attachment`] reads only that spelling.
+    pub fn attached(filter: Pred) -> Self {
+        let mut atoms = Vec::with_capacity(filter.0.len() + 1);
+        atoms.push(Atom::Is {
+            object: Ref::AttachedTo,
+        });
+        atoms.extend(filter.0);
+        Self::matching(Pred(atoms))
+    }
+
+    /// The rest of an attachment scope's filter ([`Self::attached`]): a
+    /// `Matching` scope binding no member whose first atom is the host.
+    pub fn attachment(&self) -> Option<&[Atom]> {
+        match self {
+            Self::Matching {
+                filter,
+                member: None,
+            } => match filter.0.split_first() {
+                Some((
+                    Atom::Is {
+                        object: Ref::AttachedTo,
+                    },
+                    rest,
+                )) => Some(rest),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// Whether this scope is every object matching its filter: neither the
+    /// source nor the object it is attached to.
+    pub fn is_set(&self) -> bool {
+        matches!(self, Self::Matching { .. }) && self.attachment().is_none()
+    }
+
+    /// The facts each member must have: an attachment scope's filter
+    /// without its host atom, which the checker reads separately.
+    pub fn filter(&self) -> Option<Cow<'_, Pred>> {
         match self {
             Self::Source => None,
-            Self::Matching { filter, .. } | Self::Attachment { filter, .. } => Some(filter),
+            Self::Matching { filter, .. } => Some(match self.attachment() {
+                Some(rest) => Cow::Owned(Pred(rest.to_vec())),
+                None => Cow::Borrowed(filter),
+            }),
         }
     }
 
@@ -497,7 +522,7 @@ impl Scope {
     pub fn member(&self) -> Option<u32> {
         match self {
             Self::Matching { member, .. } => *member,
-            Self::Source | Self::Attachment { .. } => None,
+            Self::Source => None,
         }
     }
 }
@@ -986,33 +1011,27 @@ fn declaration_pred_valid(filter: &Pred) -> bool {
 }
 
 fn declaration_scope_valid(scope: &Scope, d: &crate::Definition, kind: CardKind) -> bool {
-    let bound = match scope {
-        Scope::Source => true,
-        Scope::Matching { .. } => true,
-        Scope::Attachment { kind, .. } => d.characteristics.subtypes.iter().any(|s| {
-            s == match kind {
-                AttachmentKind::Equipped => "Equipment",
-                AttachmentKind::Enchanted => "Aura",
-            }
-        }),
-    };
-    bound && scope.filter().is_none_or(declaration_pred_valid) && creature_scope(scope, kind)
+    host_bound(scope, d)
+        && scope.filter().is_none_or(|p| declaration_pred_valid(&p))
+        && creature_scope(scope, kind)
+}
+
+/// CR 301.5, 303.4: only an Aura or an Equipment is attached to an object,
+/// so only one names its host. The host is whatever the source is attached
+/// to; the compiler matches "enchanted" or "equipped" to the subtype.
+fn host_bound(scope: &Scope, d: &crate::Definition) -> bool {
+    scope.attachment().is_none()
+        || d.characteristics
+            .subtypes
+            .iter()
+            .any(|s| s == "Aura" || s == "Equipment")
 }
 
 fn scope_valid(scope: &Scope, d: &crate::Definition, layer: Layer) -> bool {
-    let bound = match scope {
-        Scope::Source | Scope::Matching { .. } => true,
-        Scope::Attachment { kind, .. } => d.characteristics.subtypes.iter().any(|s| {
-            s == match kind {
-                AttachmentKind::Equipped => "Equipment",
-                AttachmentKind::Enchanted => "Aura",
-            }
-        }),
-    };
-    bound
+    host_bound(scope, d)
         && scope.filter().is_none_or(|p| {
-            (predicate_in_layer(p, layer) || layer == Layer::Type && layer4_scope(p))
-                && choice_predicate_linked(p, d)
+            (predicate_in_layer(&p, layer) || layer == Layer::Type && layer4_scope(&p))
+                && choice_predicate_linked(&p, d)
         })
 }
 
@@ -1238,17 +1257,13 @@ fn replacement_scope_valid(scope: &Scope, d: &crate::Definition, changes: &[Chan
             _ => false,
         })
     }
+    if let Some(rest) = scope.attachment() {
+        return host_bound(scope, d)
+            && rest.len() <= 1
+            && rest.iter().all(|a| matches!(a, Atom::Type { .. }));
+    }
     match scope {
         Scope::Source => !changes.iter().any(ability_removal),
-        Scope::Attachment { kind, filter } => {
-            d.characteristics.subtypes.iter().any(|s| {
-                s == match kind {
-                    AttachmentKind::Equipped => "Equipment",
-                    AttachmentKind::Enchanted => "Aura",
-                }
-            }) && filter.0.len() <= 1
-                && filter.0.iter().all(|a| matches!(a, Atom::Type { .. }))
-        }
         // CR 305.7: Blood Moon's "nonbasic lands"; a removal reads layer 5.
         // An entering permanent's controller is not yet bound (CR 614.12),
         // so a scope that removes its abilities reads no control.
@@ -1295,9 +1310,7 @@ fn replacement_scope_valid(scope: &Scope, d: &crate::Definition, changes: &[Chan
 fn creature_scope(scope: &Scope, kind: CardKind) -> bool {
     match scope {
         Scope::Source => kind == CardKind::Creature,
-        Scope::Matching { filter, .. } | Scope::Attachment { filter, .. } => {
-            filter.only_creatures()
-        }
+        Scope::Matching { .. } => scope.filter().is_some_and(|f| f.only_creatures()),
     }
 }
 
@@ -1323,7 +1336,7 @@ pub fn granted_activated_supported(
     condition: Option<&Cond>,
     a: &crate::ActivatedAbility,
 ) -> bool {
-    affects.filter().is_none_or(|filter| !untap_status(filter))
+    affects.filter().is_none_or(|filter| !untap_status(&filter))
         && condition.is_none()
         && a.functioning_zone == crate::FunctioningZone::Battlefield
         && a.restriction.is_none()
@@ -1388,7 +1401,7 @@ pub fn granted_mana_supported(
     condition: Option<&Cond>,
     a: &crate::ManaAbility,
 ) -> bool {
-    let stable = affects.filter().is_none_or(|filter| !untap_status(filter));
+    let stable = affects.filter().is_none_or(|filter| !untap_status(&filter));
     stable && condition.is_none() && {
         a.costs.taps_source()
                 && a.costs.chosen().is_none()
@@ -1521,25 +1534,16 @@ impl crate::StaticAbility {
                 // controller as layer 2 orders it (CR 613.8a). A control
                 // change with a later-layer part or a condition is rejected.
                 if first_layer == Layer::Control {
-                    return match (changes.as_slice(), affects, condition) {
-                        (
-                            [Change::Controller { player }],
-                            Scope::Attachment {
-                                kind: AttachmentKind::Enchanted,
-                                filter,
-                            },
-                            None,
-                        ) if on_battlefield
-                            && *player == PlayerExpr::static_controller()
-                            && definition
-                                .characteristics
-                                .subtypes
-                                .iter()
-                                .any(|s| s == "Aura")
-                            && filter
-                                .0
-                                .iter()
-                                .all(|atom| matches!(atom, Atom::Type { .. })) =>
+                    return match (changes.as_slice(), affects.attachment(), condition) {
+                        ([Change::Controller { player }], Some(filter), None)
+                            if on_battlefield
+                                && *player == PlayerExpr::static_controller()
+                                && definition
+                                    .characteristics
+                                    .subtypes
+                                    .iter()
+                                    .any(|s| s == "Aura")
+                                && filter.iter().all(|atom| matches!(atom, Atom::Type { .. })) =>
                         {
                             Ok(())
                         }
@@ -1563,7 +1567,9 @@ impl crate::StaticAbility {
                                     ..
                                 }
                             )
-                        }) && affects.filter().is_some_and(only_stable_creature_filter)
+                        }) && affects
+                            .filter()
+                            .is_some_and(|f| only_stable_creature_filter(&f))
                         {
                             Layer::Color
                         } else {
@@ -1705,7 +1711,7 @@ impl crate::StaticAbility {
                         Change::SetCardTypes { kinds } => {
                             let creature = kinds.contains(&CardKind::Creature);
                             replacement_kinds(kinds)
-                                && !matches!(affects, Scope::Matching { .. })
+                                && !affects.is_set()
                                 && (!creature
                                     || filter_requires(affects, CardKind::Creature)
                                     || changes
@@ -1725,7 +1731,7 @@ impl crate::StaticAbility {
                         } => {
                             distinct(subtypes)
                                 && subtypes.iter().all(|s| is_creature_subtype(s))
-                                && !matches!(affects, Scope::Matching { .. })
+                                && !affects.is_set()
                                 && (creature_scope(affects, kind)
                                     || changes.iter().any(|c| {
                                         matches!(c, Change::SetCardTypes { kinds }
@@ -1755,7 +1761,9 @@ impl crate::StaticAbility {
                         } => {
                             !replaces
                                 && creature_scope(affects, kind)
-                                && affects.filter().is_none_or(only_stable_creature_filter)
+                                && affects
+                                    .filter()
+                                    .is_none_or(|f| only_stable_creature_filter(&f))
                                 && !subtypes.is_empty()
                                 && subtypes.iter().all(|s| is_creature_subtype(s))
                                 && changes.iter().filter(|c| c.layer() == Layer::Type).count() == 1
@@ -1796,8 +1804,9 @@ impl crate::StaticAbility {
                                 && changes.len() == 1
                                 && match affects {
                                     Scope::Source => kind == CardKind::Creature,
-                                    Scope::Attachment { filter, .. } => filter.0.is_empty(),
-                                    Scope::Matching { .. } => false,
+                                    Scope::Matching { .. } => {
+                                        affects.attachment().is_some_and(<[Atom]>::is_empty)
+                                    }
                                 }
                         }
                     };
@@ -1861,8 +1870,7 @@ impl crate::StaticAbility {
                 }
                 let on_stack = kind != CardKind::Land && self.functioning_zone == Stack;
                 let spell_scope = |s: &Scope| {
-                    !matches!(s, Scope::Attachment { .. })
-                        && scope_valid(s, definition, Layer::Ability)
+                    s.attachment().is_none() && scope_valid(s, definition, Layer::Ability)
                 };
                 let supported = match rule {
                     StaticRule::Combat { affects, .. } => {
@@ -1945,7 +1953,6 @@ impl crate::StaticAbility {
                                         && definition.layout == crate::FaceLayout::Single
                                         && spell_scope(affects)
                                 }
-                                Scope::Attachment { .. } => false,
                             }
                     }
                     StaticRule::CastAsThoughFlash { affects, caster } => {

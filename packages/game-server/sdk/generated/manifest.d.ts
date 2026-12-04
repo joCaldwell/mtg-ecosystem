@@ -456,7 +456,6 @@ export type EventObjectRole =
       | "sacrificed"
       | "left_battlefield"
     )
-  | "mana_producer"
   | "blocker"
   | "zone_change_successor";
 /**
@@ -1594,11 +1593,6 @@ export type EventPattern =
       object: Pred;
     }
   | {
-      /**
-       * CR 106.12, 106.12a: qualify the tap by the mana it produced
-       * as its own ability's cost. Match at production, after the tap.
-       */
-      activator?: PlayerExpr | null;
       event: "becomes_tapped";
       object: Pred;
     }
@@ -1901,17 +1895,7 @@ export type Scope =
        */
       member?: number | null;
       scope: "matching";
-    }
-  | {
-      filter: Pred;
-      kind: AttachmentKind;
-      scope: "attachment";
     };
-/**
- * This interface was referenced by `PublicManifest`'s JSON-Schema
- * via the `definition` "AttachmentKind".
- */
-export type AttachmentKind = "equipped" | "enchanted";
 /**
  * This interface was referenced by `PublicManifest`'s JSON-Schema
  * via the `definition` "FaceChange".

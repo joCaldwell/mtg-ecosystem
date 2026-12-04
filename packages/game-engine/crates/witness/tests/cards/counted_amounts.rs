@@ -181,8 +181,8 @@ fn counted_static_modifications_lower_over_public_counts() {
         }]))));
     let mask = lowered(ANCESTRAL_MASK);
     assert!(mask.static_abilities.iter().any(|a| matches!(&a.effect,
-        StaticEffect::Continuous { affects: Scope::Attachment { .. }, changes, .. }
-            if matches!(changes.as_slice(), [Change::PowerToughness {
+        StaticEffect::Continuous { affects, changes, .. }
+            if affects.attachment().is_some() && matches!(changes.as_slice(), [Change::PowerToughness {
                 power: Amount::Times { of, .. }, ..
             }] if matches!(&**of, Amount::Count { set: SetExpr::Matching { filter, .. } }
                 if filter.0.contains(&Atom::IsNot { object: mtg_contracts::kir::Ref::Source }))))));
