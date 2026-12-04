@@ -10,6 +10,14 @@
 
 .emptyMat { flex: 1; }
 .header { flex-shrink: 0; }
+/* Wide enough for the whole toolbar, a long deck name truncates rather than
+   wrapping the header and taking a row from the board. */
+@media (min-width: 75rem) {
+  .header.header { flex-wrap: nowrap; } /* over the shared header's wrap */
+  .header > :first-child { flex: 0 1 auto; min-width: 0; }
+  .header > :not(:first-child) { flex: none; }
+  .header h1 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+}
 .deckLink {
   display: inline-flex;
   flex: none;
