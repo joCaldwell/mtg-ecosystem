@@ -778,6 +778,7 @@ impl GameTestkit for Game {
                 controller: player,
                 source_handles,
                 cursor: 0,
+                path: Vec::new(),
                 source_block: 0,
             },
             duration: EffectDuration {

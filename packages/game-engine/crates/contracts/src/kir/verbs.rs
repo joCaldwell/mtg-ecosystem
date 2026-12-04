@@ -382,6 +382,21 @@ pub enum Change {
 }
 
 impl Change {
+    /// Whether every amount this change reads is fixed: a count or X is
+    /// read as the effect begins (CR 608.2h, 611.2d).
+    pub fn fixed_amounts(&self) -> bool {
+        match self {
+            Self::PowerToughness { power, toughness } => {
+                power.as_fixed().is_some() && toughness.as_fixed().is_some()
+            }
+            Self::SetPowerToughness { power, toughness } => power
+                .iter()
+                .chain(toughness)
+                .all(|amount| amount.as_fixed().is_some()),
+            _ => true,
+        }
+    }
+
     /// The one layer this change belongs to (CR 613.1, 613.4).
     pub fn layer(&self) -> Layer {
         match self {

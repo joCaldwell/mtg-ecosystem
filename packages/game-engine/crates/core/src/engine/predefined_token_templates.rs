@@ -118,18 +118,24 @@ pub(super) fn definition(source: &Definition, id: CardId, kind: PredefinedToken)
     d
 }
 
-/// Whether `p` holds a recipe creating a predefined `kind` token.
-pub(super) fn creates(p: &SpellProgram, kind: PredefinedToken) -> bool {
-    p.instructions.iter().any(|instruction| {
-        matches!(
-            super::tokens::creating_token_recipe(instruction),
-            Some(mtg_contracts::kir::TokenSpec::Predefined { kind: k }) if *k == kind
-        )
-    })
+/// Whether the recipe at `origin` in `p` creates a predefined `kind` token.
+pub(super) fn creates(
+    p: &SpellProgram,
+    origin: Option<&super::tokens::TokenOrigin>,
+    kind: PredefinedToken,
+) -> bool {
+    matches!(
+        origin.and_then(|origin| super::tokens::origin_recipe(p, origin)),
+        Some(mtg_contracts::kir::TokenSpec::Predefined { kind: k }) if *k == kind
+    )
 }
 
-pub(super) fn can_create(source: &Definition, kind: PredefinedToken) -> bool {
-    let program = |p: &SpellProgram| creates(p, kind);
+pub(super) fn can_create(
+    source: &Definition,
+    origin: Option<&super::tokens::TokenOrigin>,
+    kind: PredefinedToken,
+) -> bool {
+    let program = |p: &SpellProgram| creates(p, origin, kind);
     // CR 111.10: a resolving spell may be the creating recipe as well.
     source
         .triggered

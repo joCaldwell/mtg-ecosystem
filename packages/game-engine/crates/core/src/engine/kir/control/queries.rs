@@ -257,37 +257,9 @@ fn node_at<'txn>(txn: &'txn RulesTxn, task: &Task) -> Result<(&'txn Node, u32), 
     else {
         return Err("missing kernel instruction".into());
     };
-    let mut node = node;
-    for &index in &task.path {
-        node = match node {
-            Node::Seq(nodes) => nodes.get(index as usize),
-            Node::If {
-                then, otherwise, ..
-            } => match index {
-                0 => Some(then.as_ref()),
-                1 => otherwise.as_deref(),
-                _ => None,
-            },
-            // CR 608.2d: option `i` of an instruction choice is at
-            // `i + 1`; its (empty) body keeps index 0.
-            Node::Choose {
-                domain: ChoiceDomain::Instructions { options },
-                ..
-            } if index > 0 => options.get(index as usize - 1),
-            Node::ForEach { body, .. }
-            | Node::Choose { body, .. }
-            | Node::RevealTop { body, .. }
-            | Node::Optional { node: body, .. }
-            | Node::UnlessPays { node: body, .. }
-            | Node::IfPays { node: body, .. }
-                if index == 0 =>
-            {
-                Some(body.as_ref())
-            }
-            _ => None,
-        }
+    let node = node
+        .at(&task.path)
         .ok_or("invalid kernel continuation address")?;
-    }
     Ok((node, *source_block))
 }
 

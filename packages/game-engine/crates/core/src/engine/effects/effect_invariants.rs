@@ -141,244 +141,269 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
         let instructions = programs
             .iter()
             .filter_map(|p| p.instructions.get(e.origin.cursor as usize));
+        let path = e.origin.path.as_slice();
         let mut bound = false;
-        for instruction in instructions {
-            bound |= match (instruction, &e.kind) {
-                (
-                    kernel!(InstallReplacement { rule: mtg_contracts::kir::ReplacementRule::Destruction { what }, until: Until::EndOfTurn } @ source_block),
-                    ResolvedEffectKind::RegenerationShield { target },
-                ) => {
-                    *source_block == e.origin.source_block
-                        && e.duration.until == Until::EndOfTurn
-                        && txn
-                            .current(*target)
-                            .is_ok_and(|o| o.zone == Zone::Battlefield)
-                        && e.target_handles.len() == 4
-                        && (0..4).all(|viewer| {
-                            txn.object_handle_id(PlayerId(viewer), *target)
-                                .is_ok_and(|handle| *handle == e.target_handles[viewer as usize])
-                        })
-                        && match what {
-                            SetExpr::One {
-                                object: Ref::Source,
-                            } => *target == e.origin.source,
-                            // CR 301.5f, 608.2h: the source's host, or its
-                            // last known host, at resolution.
-                            SetExpr::One {
-                                object: Ref::Target { .. } | Ref::AttachedTo,
-                            } => true,
-                            _ => false,
-                        }
-                }
-                (
-                    kernel!(Continuous { what, changes, until } @ source_block),
-                    ResolvedEffectKind::Continuous {
-                        targets,
-                        changes: saved,
-                        announced_x,
-                    },
-                ) => {
-                    *source_block == e.origin.source_block
-                        && *until == e.duration.until
-                        && txn.valid_resolved_changes(e, changes, saved, announced_x.as_ref())
-                        && txn.valid_continuous_capture(e, what, targets)
-                        && (!changes
-                            .iter()
-                            .any(|c| matches!(c, Change::Controller { .. }))
-                            || targets.iter().any(|&object| {
-                                txn.current(object)
-                                    .is_ok_and(|o| o.zone == Zone::Battlefield)
-                            }))
-                }
-                // CR 608.2c: one member of a per-player control change
-                // ("each player gains control of all creatures they
-                // own") gives that live player the cards they own.
-                (
-                    Instruction::Kernel {
-                        node:
-                            Node::ForEach {
-                                var,
-                                over: mtg_contracts::kir::Domain::Players { .. },
-                                body,
-                            },
-                        source_block,
-                    },
-                    ResolvedEffectKind::Continuous {
-                        targets,
-                        changes: saved,
-                        announced_x: None,
-                    },
-                ) => {
-                    let duration = &e.duration.until;
-                    let owner = PlayerExpr::Is {
-                        who: Ref::BoundVar { id: *var },
-                    };
-                    matches!(&**body, Node::Do(Verb::Continuous {
-                                what: what @ SetExpr::Matching { filter, .. },
-                                changes,
-                                until,
-                            }) if until == duration
-                                && matches!(changes.as_slice(), [Change::Controller { player }] if *player == owner)
-                                && filter.0.contains(&Atom::OwnedBy { player: owner.clone() })
-                                && txn.valid_continuous_capture(e, what, targets))
-                        && *source_block == e.origin.source_block
-                        && matches!(saved.as_slice(), [ResolvedChange::Controller { player: recipient }]
-                        if txn.is_live(*recipient)
-                            && targets.iter().all(|object| {
-                                txn.state
-                                    .rules
-                                    .cards
-                                    .get(&object.card)
-                                    .is_some_and(|card| card.owner == *recipient)
-                            }))
-                        && targets.iter().any(|&object| {
-                            txn.current(object)
-                                .is_ok_and(|o| o.zone == Zone::Battlefield)
-                        })
-                }
-                // CR 400.7: a permitted card that has since left exile is
-                // a new object; the record stays and no longer applies.
-                (
-                    Instruction::Kernel { node, source_block },
-                    ResolvedEffectKind::PlayPermission {
-                        zone,
-                        objects,
-                        filter,
-                        action: granted,
-                    },
-                ) => {
-                    *source_block == e.origin.source_block
-                        && local_node(node, &|node| {
-                            matches!(node, Node::Do(Verb::GrantPlay { what, action, until })
-                                    if action == granted && *until == e.duration.until
-                                        && txn.valid_play_scope(what, e.origin.controller, *zone, objects, filter.as_ref(), false))
-                        })
-                        && objects.len() <= txn.event_group_limit()
-                        && objects.windows(2).all(|pair| pair[0] < pair[1])
-                }
-                (
-                    kernel!(AdditionalLandPlays { amount, .. } @ source_block),
-                    ResolvedEffectKind::AdditionalLandPlays { count },
-                ) => {
-                    *source_block == e.origin.source_block
-                        && e.duration.until == Until::EndOfTurn
-                        && amount.as_fixed() == Some(count)
-                        && *count > Quantity::zero()
-                        && e.target_handles.is_empty()
-                }
-                // CR 400.7, 611.2c: a step inside an evaluated program
-                // on the exact successors a bound pool names, or on the
-                // battlefield set a sequence's first member captures,
-                // or on that set read by a later member (CR 608.2c).
-                (
-                    Instruction::Kernel { node, source_block },
-                    ResolvedEffectKind::Continuous {
-                        targets,
-                        changes: saved,
-                        announced_x: None,
-                    },
-                ) if node.verb().is_none() => {
-                    *source_block == e.origin.source_block
-                        && local_node(node, &|node| {
-                            matches!(node, Node::Do(Verb::Continuous {
-                                what: what @ (SetExpr::Pool { pool: Ref::BoundVar { .. } }
-                                    | SetExpr::Matching { zone: ZoneExpr::Battlefield, .. }
-                                    | SetExpr::Pool { pool: Ref::StepResult { step: 0, role: StepRole::Objects } }),
-                                changes,
-                                until,
-                            }) if *until == e.duration.until
-                                && txn.valid_resolved_changes(e, changes, saved, None)
-                                && txn.valid_continuous_capture(e, what, targets))
-                        })
-                }
-                (
-                    kernel!(InstallReplacement { rule: mtg_contracts::kir::ReplacementRule::Damage { prevention }, until: Until::EndOfTurn } @ source_block),
-                    kind @ ResolvedEffectKind::PreventDamage {
-                        kind: saved_kind,
-                        to,
-                        by,
-                        remaining,
-                    },
-                ) => {
-                    use mtg_contracts::kir::{PreventionShield, PreventionSources};
-                    let known =
-                        |object: &ObjectId| txn.state.rules.cards.contains_key(&object.card);
-                    *source_block == e.origin.source_block
-                        && e.duration.until == Until::EndOfTurn
-                        && *saved_kind == prevention.kind
-                        && to.is_some() == prevention.to.is_some()
-                        && match to {
-                            Some(TargetEntity::Player { player }) => player.0 < 4,
-                            Some(TargetEntity::Object { object }) => known(object),
-                            None => true,
-                        }
-                        && match (&prevention.by, by) {
-                            (None, None) => true,
-                            (
-                                Some(PreventionSources::One { .. }),
-                                Some(damage_rules::PreventedSources::One { object }),
-                            ) => known(object),
-                            (
-                                Some(PreventionSources::Matching { filter }),
-                                Some(damage_rules::PreventedSources::Matching { filter: saved }),
-                            ) => filter == saved,
-                            _ => false,
-                        }
-                        && match (&prevention.shield, remaining) {
-                            (PreventionShield::All, None) => true,
-                            (PreventionShield::Next { amount }, Some(left)) => {
-                                *left > Quantity::zero() && left <= amount
-                            }
-                            _ => false,
-                        }
-                        && e.target_handles.len()
-                            == if RulesTxn::prevention_object(kind).is_some() {
-                                4
-                            } else {
-                                0
-                            }
-                }
-                (
-                    kernel!(RestrictCombat { affects, restriction, .. } @ source_block),
-                    ResolvedEffectKind::CombatProhibition {
-                        affects: saved_scope,
-                        restriction: saved_restriction,
-                    },
-                ) => {
-                    use CombatProhibitionScope as S;
-                    *source_block == e.origin.source_block
-                        && e.duration.until == Until::EndOfTurn
-                        && restriction == saved_restriction
-                        && match (affects, saved_scope) {
-                            (
-                                S::Target {
-                                    target: Ref::Target { .. } | Ref::AttachedTo,
-                                },
-                                S::Target { target },
-                            ) => {
-                                e.target_handles.len() == 4
-                                    && txn.state.rules.cards.contains_key(&target.card)
-                            }
-                            // CR 611.2c: the ability's own source.
-                            (
-                                S::Target {
-                                    target: Ref::Source,
-                                },
-                                S::Target { target },
-                            ) => {
-                                *target == e.origin.source
-                                    && e.target_handles.len() == 4
-                                    && txn.state.rules.cards.contains_key(&target.card)
-                            }
-                            (S::Creatures {}, S::Creatures {})
-                            | (S::CreaturesWithoutFlying {}, S::CreaturesWithoutFlying {}) => {
-                                e.target_handles.is_empty()
-                            }
-                            _ => false,
-                        }
-                }
-                _ => false,
+        for Instruction::Kernel {
+            node: root,
+            source_block,
+        } in instructions
+        {
+            // CR 611.2: the step that created the effect, at its recorded
+            // address. A durable result outside the bound-pool and
+            // per-player cases below is admitted only where each node above
+            // it performs it at most once (`kir::check`).
+            let Some(node) = root.at(path) else {
+                continue;
             };
+            // `once` also holds under a root player-distributing `ForEach`
+            // (performed once across its members); replay of the accepted
+            // inputs fixes which member made it.
+            let once = root.performed_once_at(path).is_some();
+            bound |= *source_block == e.origin.source_block
+                && match (node, &e.kind) {
+                    (
+                        Node::Do(Verb::InstallReplacement {
+                            rule: mtg_contracts::kir::ReplacementRule::Destruction { what },
+                            until: Until::EndOfTurn,
+                        }),
+                        ResolvedEffectKind::RegenerationShield { target },
+                    ) => {
+                        once && e.duration.until == Until::EndOfTurn
+                            && txn
+                                .current(*target)
+                                .is_ok_and(|o| o.zone == Zone::Battlefield)
+                            && e.target_handles.len() == 4
+                            && (0..4).all(|viewer| {
+                                txn.object_handle_id(PlayerId(viewer), *target).is_ok_and(
+                                    |handle| *handle == e.target_handles[viewer as usize],
+                                )
+                            })
+                            && match what {
+                                SetExpr::One {
+                                    object: Ref::Source,
+                                } => *target == e.origin.source,
+                                // CR 301.5f, 608.2h: the source's host, or its
+                                // last known host, at resolution.
+                                SetExpr::One {
+                                    object: Ref::Target { .. } | Ref::AttachedTo,
+                                } => true,
+                                _ => false,
+                            }
+                    }
+                    (
+                        Node::Do(Verb::Continuous {
+                            what,
+                            changes,
+                            until,
+                        }),
+                        ResolvedEffectKind::Continuous {
+                            targets,
+                            changes: saved,
+                            announced_x,
+                        },
+                    ) => {
+                        let on_battlefield = |object: &ObjectId| {
+                            txn.current(*object)
+                                .is_ok_and(|o| o.zone == Zone::Battlefield)
+                        };
+                        // A step performed once, read as at top level.
+                        let direct = once
+                            && *until == e.duration.until
+                            && txn.valid_resolved_changes(e, changes, saved, announced_x.as_ref())
+                            && txn.valid_continuous_capture(e, what, targets)
+                            && (!changes
+                                .iter()
+                                .any(|c| matches!(c, Change::Controller { .. }))
+                                || targets.iter().any(on_battlefield));
+                        // CR 400.7, 611.2c: a nested step on the exact
+                        // successors a bound pool names, or on the battlefield
+                        // set a sequence's first member captures, or on that
+                        // set read by a later member (CR 608.2c).
+                        let pooled = !path.is_empty()
+                            && announced_x.is_none()
+                            && matches!(
+                                what,
+                                SetExpr::Pool {
+                                    pool: Ref::BoundVar { .. }
+                                } | SetExpr::Matching {
+                                    zone: ZoneExpr::Battlefield,
+                                    ..
+                                } | SetExpr::Pool {
+                                    pool: Ref::StepResult {
+                                        step: 0,
+                                        role: StepRole::Objects
+                                    }
+                                }
+                            )
+                            && *until == e.duration.until
+                            && txn.valid_resolved_changes(e, changes, saved, None)
+                            && txn.valid_continuous_capture(e, what, targets);
+                        // CR 608.2c: one member of a per-player control change
+                        // ("each player gains control of all creatures they
+                        // own") gives that live player the cards they own.
+                        let per_player = path == [0]
+                            && announced_x.is_none()
+                            && match root {
+                                Node::ForEach {
+                                    var,
+                                    over: mtg_contracts::kir::Domain::Players { .. },
+                                    ..
+                                } => {
+                                    let owner = PlayerExpr::Is {
+                                        who: Ref::BoundVar { id: *var },
+                                    };
+                                    *until == e.duration.until
+                                        && matches!(changes.as_slice(), [Change::Controller { player }] if *player == owner)
+                                        && matches!(what, SetExpr::Matching { filter, .. }
+                                        if filter.0.contains(&Atom::OwnedBy { player: owner.clone() }))
+                                        && txn.valid_continuous_capture(e, what, targets)
+                                        && matches!(saved.as_slice(), [ResolvedChange::Controller { player: recipient }]
+                                        if txn.is_live(*recipient)
+                                            && targets.iter().all(|object| {
+                                                txn.state
+                                                    .rules
+                                                    .cards
+                                                    .get(&object.card)
+                                                    .is_some_and(|card| card.owner == *recipient)
+                                            }))
+                                        && targets.iter().any(on_battlefield)
+                                }
+                                _ => false,
+                            };
+                        direct || pooled || per_player
+                    }
+                    // CR 400.7: a permitted card that has since left exile is
+                    // a new object; the record stays and no longer applies.
+                    (
+                        Node::Do(Verb::GrantPlay {
+                            what,
+                            action,
+                            until,
+                        }),
+                        ResolvedEffectKind::PlayPermission {
+                            zone,
+                            objects,
+                            filter,
+                            action: granted,
+                        },
+                    ) => {
+                        action == granted
+                            && *until == e.duration.until
+                            && txn.valid_play_scope(
+                                what,
+                                e.origin.controller,
+                                *zone,
+                                objects,
+                                filter.as_ref(),
+                                false,
+                            )
+                            && objects.len() <= txn.event_group_limit()
+                            && objects.windows(2).all(|pair| pair[0] < pair[1])
+                    }
+                    (
+                        Node::Do(Verb::AdditionalLandPlays { amount, .. }),
+                        ResolvedEffectKind::AdditionalLandPlays { count },
+                    ) => {
+                        once && e.duration.until == Until::EndOfTurn
+                            && amount.as_fixed() == Some(count)
+                            && *count > Quantity::zero()
+                            && e.target_handles.is_empty()
+                    }
+                    (
+                        Node::Do(Verb::InstallReplacement {
+                            rule: mtg_contracts::kir::ReplacementRule::Damage { prevention },
+                            until: Until::EndOfTurn,
+                        }),
+                        kind @ ResolvedEffectKind::PreventDamage {
+                            kind: saved_kind,
+                            to,
+                            by,
+                            remaining,
+                        },
+                    ) => {
+                        use mtg_contracts::kir::{PreventionShield, PreventionSources};
+                        let known =
+                            |object: &ObjectId| txn.state.rules.cards.contains_key(&object.card);
+                        once && e.duration.until == Until::EndOfTurn
+                            && *saved_kind == prevention.kind
+                            && to.is_some() == prevention.to.is_some()
+                            && match to {
+                                Some(TargetEntity::Player { player }) => player.0 < 4,
+                                Some(TargetEntity::Object { object }) => known(object),
+                                None => true,
+                            }
+                            && match (&prevention.by, by) {
+                                (None, None) => true,
+                                (
+                                    Some(PreventionSources::One { .. }),
+                                    Some(damage_rules::PreventedSources::One { object }),
+                                ) => known(object),
+                                (
+                                    Some(PreventionSources::Matching { filter }),
+                                    Some(damage_rules::PreventedSources::Matching {
+                                        filter: saved,
+                                    }),
+                                ) => filter == saved,
+                                _ => false,
+                            }
+                            && match (&prevention.shield, remaining) {
+                                (PreventionShield::All, None) => true,
+                                (PreventionShield::Next { amount }, Some(left)) => {
+                                    *left > Quantity::zero() && left <= amount
+                                }
+                                _ => false,
+                            }
+                            && e.target_handles.len()
+                                == if RulesTxn::prevention_object(kind).is_some() {
+                                    4
+                                } else {
+                                    0
+                                }
+                    }
+                    (
+                        Node::Do(Verb::RestrictCombat {
+                            affects,
+                            restriction,
+                            ..
+                        }),
+                        ResolvedEffectKind::CombatProhibition {
+                            affects: saved_scope,
+                            restriction: saved_restriction,
+                        },
+                    ) => {
+                        use CombatProhibitionScope as S;
+                        once && e.duration.until == Until::EndOfTurn
+                            && restriction == saved_restriction
+                            && match (affects, saved_scope) {
+                                (
+                                    S::Target {
+                                        target: Ref::Target { .. } | Ref::AttachedTo,
+                                    },
+                                    S::Target { target },
+                                ) => {
+                                    e.target_handles.len() == 4
+                                        && txn.state.rules.cards.contains_key(&target.card)
+                                }
+                                // CR 611.2c: the ability's own source.
+                                (
+                                    S::Target {
+                                        target: Ref::Source,
+                                    },
+                                    S::Target { target },
+                                ) => {
+                                    *target == e.origin.source
+                                        && e.target_handles.len() == 4
+                                        && txn.state.rules.cards.contains_key(&target.card)
+                                }
+                                (S::Creatures {}, S::Creatures {})
+                                | (S::CreaturesWithoutFlying {}, S::CreaturesWithoutFlying {}) => {
+                                    e.target_handles.is_empty()
+                                }
+                                _ => false,
+                            }
+                    }
+                    _ => false,
+                };
         }
         if !bound {
             return Err("effect definition/provenance invariant".into());
