@@ -23,6 +23,10 @@ const SILUMGAR: &str = fixture!("44581d4f-746b-43b8-a34d-16dc383ab70e");
 const THRULL_CHAMPION: &str = fixture!("728f0a3f-722d-4936-ade8-31883499f56d");
 const ACT_OF_AGGRESSION: &str = fixture!("9d7624ea-ffff-470b-928b-bbac66ddbd1c");
 const TURN_TO_FROG: &str = fixture!("74c4c1e2-c50d-4c8f-889a-0d5674dc6d67");
+const ROOTWATER_MATRIARCH: &str = fixture!("1d260526-db57-486d-b0bc-d523139a0148");
+const PACIFISM: &str = fixture!("5f5e0b10-c8cf-450c-bfd3-bcb0528ec330");
+const ABUNDANT_GROWTH: &str = fixture!("947a2665-2f4d-4193-8768-118f85334549");
+const SHARD_OF_BROKEN_GLASS: &str = fixture!("c6c2f370-fc33-4907-975c-a07af3dc664d");
 
 fn controller(g: &Game, object: ObjectId) -> PlayerId {
     g.current(object).unwrap().controller
@@ -446,5 +450,180 @@ fn a_pending_duration_starts_when_its_bound_holds_later_in_the_resolution() {
     next_turn(&mut g);
     assert_eq!(controller(&g, warden), PlayerId(0));
     assert_eq!(controller(&g, thrull), PlayerId(0));
+    restored(&g);
+}
+
+fn activate(g: &mut Game, source: ObjectId, host: ObjectId) {
+    Driver::action(
+        g,
+        Action::ActivateAbility {
+            object: source,
+            ability: ActivatedAbilityIdentity::Printed { index: 0 },
+        },
+    );
+    settle(g, &[target(host)]);
+}
+
+// CR 303.4, 611.2b: Rootwater Matriarch's duration reads whether any Aura
+// is attached to the creature it took. Destroying one of two Auras keeps
+// control; destroying the last ends the effect, and a new Aura does not
+// restart it.
+#[test]
+fn rootwater_keeps_control_while_any_aura_remains() {
+    let mut g = with(
+        board(&[ROOTWATER_MATRIARCH, PACIFISM, DISENCHANT]),
+        &[
+            ("Rootwater Matriarch", 0, false),
+            ("Grizzly Bears", 1, false),
+            ("Pacifism", 0, true),
+            ("Pacifism", 0, true),
+            ("Disenchant", 0, true),
+            ("Disenchant", 0, true),
+            ("Pacifism", 0, true),
+            ("Plains", 0, false),
+            ("Plains", 0, false),
+            ("Plains", 0, false),
+            ("Plains", 0, false),
+            ("Plains", 0, false),
+            ("Plains", 0, false),
+            ("Plains", 0, false),
+            ("Plains", 0, false),
+            ("Plains", 0, false),
+            ("Plains", 0, false),
+        ],
+    );
+    let (matriarch, bears) = (object(&g, 0), object(&g, 1));
+    cast_on(&mut g, 2, &[target(bears)], &[7, 8]);
+    cast_on(&mut g, 3, &[target(bears)], &[9, 10]);
+    activate(&mut g, matriarch, bears);
+    assert_eq!(controller(&g, bears), PlayerId(0));
+    assert_eq!(as_long_as(&g).len(), 1);
+    restored(&g);
+
+    let [first, second] = [2, 3].map(|card| object(&g, card));
+    cast_on(&mut g, 4, &[target(first)], &[11, 12]);
+    assert_eq!(controller(&g, bears), PlayerId(0));
+    assert_eq!(as_long_as(&g).len(), 1);
+    restored(&g);
+
+    cast_on(&mut g, 5, &[target(second)], &[13, 14]);
+    assert_eq!(controller(&g, bears), PlayerId(1));
+    assert!(as_long_as(&g).is_empty());
+    restored(&g);
+
+    cast_on(&mut g, 6, &[target(bears)], &[15, 16]);
+    assert_eq!(
+        g.current(object(&g, 6)).unwrap().attached_to,
+        Some(AttachmentHost::Object(bears))
+    );
+    assert_eq!(controller(&g, bears), PlayerId(1));
+    assert!(as_long_as(&g).is_empty());
+    restored(&g);
+}
+
+// CR 301.5, 611.2b: an Equipment is not an Aura. Rootwater's effect on a
+// creature with only an Equipment attached is created with its bound false
+// and never starts.
+#[test]
+fn rootwater_never_takes_a_creature_with_only_an_equipment() {
+    let mut g = with(
+        board(&[ROOTWATER_MATRIARCH, SHARD_OF_BROKEN_GLASS]),
+        &[
+            ("Rootwater Matriarch", 1, false),
+            ("Grizzly Bears", 0, false),
+            ("Shard of Broken Glass", 0, false),
+            ("Forest", 0, false),
+        ],
+    );
+    let (matriarch, bears, shard) = (object(&g, 0), object(&g, 1), object(&g, 2));
+    Driver::action(
+        &mut g,
+        Action::ActivateAbility {
+            object: shard,
+            ability: ActivatedAbilityIdentity::Printed { index: 0 },
+        },
+    );
+    let r = Driver::request(&mut g, u64::MAX);
+    g.respond(r.player, r.id, r.entity_targets(vec![target(bears)]))
+        .unwrap();
+    Driver::pay(&mut g, &[3]);
+    settle(&mut g, &[]);
+    assert_eq!(
+        g.current(shard).unwrap().attached_to,
+        Some(AttachmentHost::Object(bears))
+    );
+    loop {
+        let r = Driver::request(&mut g, u64::MAX);
+        if r.player == PlayerId(1) {
+            break;
+        }
+        g.respond(r.player, r.id, mtg_witness::temporary::pass(&r))
+            .unwrap();
+    }
+    activate(&mut g, matriarch, bears);
+    assert_eq!(controller(&g, bears), PlayerId(0));
+    assert!(as_long_as(&g).is_empty());
+    assert!(g.state.rules.pending_effects.is_empty());
+    restored(&g);
+}
+
+/// Rootwater Matriarch's lowered ability with its target restricted to a
+/// land: a synthetic noncreature host for the same duration.
+fn land_matriarch() -> Definition {
+    let mut matriarch = lowered(ROOTWATER_MATRIARCH);
+    matriarch.name = "Synthetic Land Matriarch".into();
+    matriarch.oracle_id = "6a0f3c2e-1d4b-4e8a-9c7f-3b5d2e1a0f44".into();
+    let filter = matriarch.activated[0].program.targets[0]
+        .filter
+        .as_mut()
+        .unwrap();
+    assert_eq!(filter.types, [CardKind::Creature]);
+    filter.types = vec![CardKind::Land];
+    matriarch.source_labels = None;
+    matriarch.capabilities = matriarch.requirements();
+    matriarch.validate().unwrap();
+    assert_eq!(definition_tiers(&matriarch).unwrap(), Tiers::EXECUTES);
+    matriarch
+}
+
+// CR 303.4, 611.2b: the duration's host is the effect's recipient whatever
+// its types. Abundant Growth on a stolen land holds it; destroying the Aura
+// returns the land.
+#[test]
+fn an_aura_on_a_land_bounds_its_control_duration() {
+    let mut catalog = FixtureCatalog::Witness.get().clone();
+    catalog.definitions.extend([
+        lowered(ABUNDANT_GROWTH),
+        lowered(DISENCHANT),
+        land_matriarch(),
+    ]);
+    catalog
+        .definitions
+        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
+    catalog.validate().unwrap();
+    let board = Board::new(catalog, "r4-continuous-effects").step(TurnStep::PrecombatMain);
+    let mut g = with(
+        board,
+        &[
+            ("Synthetic Land Matriarch", 0, false),
+            ("Island", 1, false),
+            ("Abundant Growth", 0, true),
+            ("Disenchant", 0, true),
+            ("Forest", 0, false),
+            ("Plains", 0, false),
+            ("Plains", 0, false),
+        ],
+    );
+    let (matriarch, island) = (object(&g, 0), object(&g, 1));
+    cast_on(&mut g, 2, &[target(island)], &[4]);
+    activate(&mut g, matriarch, island);
+    assert_eq!(controller(&g, island), PlayerId(0));
+    assert_eq!(as_long_as(&g).len(), 1);
+    restored(&g);
+
+    let growth = object(&g, 2);
+    cast_on(&mut g, 3, &[target(growth)], &[5, 6]);
+    assert_eq!(controller(&g, island), PlayerId(1));
+    assert!(as_long_as(&g).is_empty());
     restored(&g);
 }

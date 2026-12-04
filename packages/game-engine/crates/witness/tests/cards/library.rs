@@ -55,6 +55,7 @@ const TEMPLE_GARDEN: &str = record!("f413a83d-a40d-434c-b20a-4c707c0527fa");
 const BREEDING_POOL: &str = record!("20283c4a-f1f0-42f0-bc08-6da87474426b");
 const ZUR_THE_ENCHANTER: &str = record!("d7950018-d744-48a8-81aa-0d8384703f48");
 const PACIFISM: &str = record!("5f5e0b10-c8cf-450c-bfd3-bcb0528ec330");
+const SETESSAN_TRAINING: &str = record!("3ff3b9c4-80ec-44d9-99ec-6fea3a86468b");
 const EYES_OF_THE_WATCHER: &str = record!("350b3c1c-b37e-4279-9b49-0fb93c5e7e33");
 const RUNIC_SHOT: &str = record!("aa597788-4149-48b8-9f43-8c0de063eb68");
 const CALMING_VERSE: &str = record!("c70ae479-0bd1-481c-885f-16bfa096cf58");
@@ -2613,17 +2614,23 @@ fn zur(murder: bool) -> Game {
 
 /// Zur in a `seats`-player game; Grizzly Bears (card 8) under `bears`.
 fn zur_with(seats: u8, murder: bool, bears: Option<u8>) -> Game {
-    let mut board = board(&[ZUR_THE_ENCHANTER, PACIFISM])
+    zur_finding(seats, murder, (PACIFISM, "Pacifism"), bears.as_slice())
+}
+
+/// Zur with `aura` (card 5) in its library and Grizzly Bears (cards 8 on)
+/// under each seat of `bears`.
+fn zur_finding(seats: u8, murder: bool, aura: (&str, &str), bears: &[u8]) -> Game {
+    let mut board = board(&[ZUR_THE_ENCHANTER, aura.0])
         .permanent_or_hand("Zur the Enchanter", 0, 0, false)
         .permanent_or_hand("Murder", 1, 1, true)
         .permanent_or_hand("Swamp", 1, 1, false)
         .permanent_or_hand("Swamp", 1, 1, false)
         .permanent_or_hand("Swamp", 1, 1, false)
-        .library_card("Pacifism", 0)
+        .library_card(aura.1, 0)
         .library_card("Grizzly Bears", 0)
         .library_card("Forest", 1)
         .seats(seats);
-    if let Some(seat) = bears {
+    for &seat in bears {
         board = board.permanent_or_hand("Grizzly Bears", seat, seat, false);
     }
     let mut g = Game::with_trace(board.prepare(), TraceMode::Detailed);
@@ -2723,6 +2730,47 @@ fn zur_puts_pacifism_onto_a_chosen_creature() {
     assert_eq!(pacifism.controller, PlayerId(0));
     assert_eq!(pacifism.attached_to, Some(AttachmentHost::Object(bears)));
     assert_eq!(shuffles(&g, 0), 1);
+    checked(&g);
+    assert_recoverable((&g).into());
+}
+
+/// CR 303.4f, 303.4e: Setessan Training, put onto the battlefield without
+/// being cast, may enchant only a creature its new controller controls:
+/// Zur or Zur's controller's Bears, never the opponent's Bears.
+#[test]
+fn zur_puts_setessan_training_only_on_a_creature_it_controls() {
+    let mut g = zur_finding(2, false, (SETESSAN_TRAINING, "Setessan Training"), &[0, 1]);
+    let [zur, training, own, foreign] = [0, 5, 8, 9].map(|id| Driver::object(&g, id));
+    answer(&mut g, 0, Reason::SearchLibrary, &[training]);
+    let d = next_choice(&mut g);
+    assert_eq!(
+        (d.player, &d.reason),
+        (PlayerId(0), &Reason::EntryAttachment)
+    );
+    let Shape::Pick { slots, .. } = &d.shape else {
+        panic!("{d:?}")
+    };
+    let hosts: std::collections::BTreeSet<_> = slots[0]
+        .allowed
+        .iter()
+        .map(|i| match &d.candidates[*i as usize] {
+            Candidate::Object { object } => *object,
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    assert_eq!(hosts, std::collections::BTreeSet::from([zur, own]));
+    assert!(!hosts.contains(&foreign));
+    checked(&g);
+    g.respond(
+        d.player,
+        d.id,
+        d.pick_one(&Candidate::Object { object: own }).unwrap(),
+    )
+    .unwrap();
+    finish_combat(&mut g);
+    let training = g.current(Driver::object(&g, 5)).unwrap().clone();
+    assert_eq!(training.zone, Zone::Battlefield);
+    assert_eq!(training.attached_to, Some(AttachmentHost::Object(own)));
     checked(&g);
     assert_recoverable((&g).into());
 }

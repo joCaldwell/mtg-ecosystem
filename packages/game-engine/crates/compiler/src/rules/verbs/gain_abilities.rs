@@ -57,7 +57,7 @@ pub(super) fn lower(
     uncounted(cx)?;
     let until = match duration {
         ast::Duration::AsLongAs(_) => None,
-        _ => continuous::until(cx.context, Some(duration)),
+        _ => continuous::until(cx, Some(duration), None),
     }
     .ok_or_else(|| operand("granted_ability_duration", variant(duration)))?;
     let keywords = abilities

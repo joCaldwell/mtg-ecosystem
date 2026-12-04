@@ -85,8 +85,10 @@ pub enum CondSite<'a> {
     /// CR 608.2c: a resolving instruction's "if", read in its scope.
     Resolution { scope: &'a dyn ResolutionScope },
     /// CR 611.2b: the bound of an "as long as" duration, read after each
-    /// event batch with the effect's source and controller.
-    Duration,
+    /// event batch with the effect's source and controller. `recipient` is
+    /// the target slot whose announced object is the effect's one captured
+    /// recipient (CR 611.2c), the only host an attachment atom names there.
+    Duration { recipient: Option<u32> },
 }
 
 /// Whether the site reads `cond`; see the module table.
@@ -176,7 +178,10 @@ impl Checker<'_> {
             } => {
                 // Keep this site list aligned with the engine's CondCtx check:
                 // Duration is evaluated through CondCtx::Effect.
-                require(!matches!(self.site, CondSite::Duration), "player_domain")?;
+                require(
+                    !matches!(self.site, CondSite::Duration { .. }),
+                    "player_domain",
+                )?;
                 require(designation_domain(players), "player_domain")?;
                 require(!self.vars.contains(var), "player_domain")?;
                 self.vars.push(*var);
@@ -204,7 +209,7 @@ impl Checker<'_> {
                     require(super::statics::player_is_bound(players), "active_player")
                 }
                 CondSite::Resolution { scope } => scope.membership(player, players, negated),
-                CondSite::Entry | CondSite::Duration => Err(unread("active_player")),
+                CondSite::Entry | CondSite::Duration { .. } => Err(unread("active_player")),
                 // CR 601.2, 603.4, 800.4j: the cast records its caster
                 // even if that caster later leaves the game. This compares
                 // identities and needs no further facts about the caster.
@@ -238,7 +243,7 @@ impl Checker<'_> {
                     players.is_you() || designation_domain(players),
                     "designation",
                 ),
-                CondSite::Activation { .. } | CondSite::Entry | CondSite::Duration => {
+                CondSite::Activation { .. } | CondSite::Entry | CondSite::Duration { .. } => {
                     Err(unread("designation"))
                 }
             },
@@ -304,7 +309,7 @@ impl Checker<'_> {
         }
         match self.site {
             CondSite::Resolution { scope } => scope.amount(amount, &self.vars),
-            CondSite::Duration => Err(unread("duration_amount")),
+            CondSite::Duration { .. } => Err(unread("duration_amount")),
             // CR 119.1, 614.12: each existential member is a live seat
             // with a public life total, including before the entrant moves.
             CondSite::Static | CondSite::Entry
@@ -391,7 +396,7 @@ impl Checker<'_> {
             CondSite::Resolution { scope } => scope.set(set),
             CondSite::Static => require(super::statics::condition_set(set), "static_set"),
             // CR 611.2b: a battlefield set the duration reader counts.
-            CondSite::Duration => match set {
+            CondSite::Duration { .. } => match set {
                 SetExpr::Matching {
                     zone: ZoneExpr::Battlefield,
                     filter,
@@ -442,9 +447,10 @@ impl Checker<'_> {
             }
         }
         let subject = match self.site {
-            CondSite::Duration => Subject::DurationBoard,
+            CondSite::Duration { recipient } => Subject::DurationBoard { recipient },
             _ => Subject::Board,
         };
+        attachment_hosts(filter, subject)?;
         require(facts_pred(filter, 0, subject), "board_filter")
     }
 
@@ -460,7 +466,7 @@ impl Checker<'_> {
             }
             // CR 611.2b, 400.7: the effect's source incarnation; absent
             // once it is gone.
-            (CondSite::Duration, Ref::Source) => {
+            (CondSite::Duration { .. }, Ref::Source) => {
                 require(facts_pred(filter, 0, Subject::Source), "source_filter")?;
                 Ok(true)
             }
@@ -511,7 +517,7 @@ impl Checker<'_> {
     fn history(&self, query: &HistoryQuery) -> Result<(), KirError> {
         match self.site {
             CondSite::Static => require(query.command_zone_casts(), "history"),
-            CondSite::Entry | CondSite::Resolution { .. } | CondSite::Duration => {
+            CondSite::Entry | CondSite::Resolution { .. } | CondSite::Duration { .. } => {
                 Err(unread("history"))
             }
             CondSite::Trigger { .. } | CondSite::Activation { .. } => {
@@ -583,8 +589,36 @@ fn collect_controllers<'p>(filter: &'p Pred, out: &mut Vec<&'p PlayerExpr>) {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Subject {
     Board,
-    DurationBoard,
+    DurationBoard { recipient: Option<u32> },
     Source,
+}
+
+/// CR 301.5, 303.4b, 611.2c: an attachment atom names a host only at the
+/// top level of a duration's battlefield set, and that host is the
+/// effect's captured recipient.
+fn attachment_hosts(filter: &Pred, subject: Subject) -> Result<(), KirError> {
+    fn nested(filter: &Pred) -> bool {
+        filter.0.iter().any(|atom| match atom {
+            Atom::AttachedTo { .. } => true,
+            Atom::AnyOf { alternatives } => alternatives.iter().any(nested),
+            _ => false,
+        })
+    }
+    for atom in &filter.0 {
+        match atom {
+            Atom::AttachedTo { host } => match (subject, host) {
+                (Subject::DurationBoard { recipient: Some(r) }, Ref::Target { slot })
+                    if r == *slot => {}
+                (Subject::DurationBoard { .. }, _) => return Err(unread("attached_to:host")),
+                _ => return Err(unread("attached_to:site")),
+            },
+            Atom::AnyOf { alternatives } if alternatives.iter().any(nested) => {
+                return Err(unread("attached_to:site"));
+            }
+            _ => {}
+        }
+    }
+    Ok(())
 }
 
 /// CR 613: the atoms the derived-facts reader answers for a permanent. In
@@ -628,7 +662,13 @@ fn facts_pred(filter: &Pred, depth: usize, subject: Subject) -> bool {
             // CR 611.2b, 400.7: a duration's set may be the source
             // incarnation itself, "for as long as this remains on the
             // battlefield".
-            Atom::Is { object } => subject == Subject::DurationBoard && *object == Ref::Source,
+            Atom::Is { object } => {
+                matches!(subject, Subject::DurationBoard { .. }) && *object == Ref::Source
+            }
+            // Bound by `attachment_hosts`.
+            Atom::AttachedTo { .. } => {
+                depth == 0 && matches!(subject, Subject::DurationBoard { .. })
+            }
             Atom::AnyOf { alternatives } => {
                 depth < 8
                     && alternatives.len() >= 2

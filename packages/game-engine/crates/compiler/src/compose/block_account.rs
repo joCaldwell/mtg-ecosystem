@@ -270,8 +270,8 @@ fn face_account(source: &SourceFace, face: &ParseResult) -> Result<Proof<FaceAcc
                 .keywords
                 .iter()
                 .find_map(keywords::unproved_form)
-                .unwrap_or("keywords:unspelled");
-            return Ok(Err(no(reason)));
+                .unwrap_or_else(|| "keywords:unspelled".into());
+            return Ok(Err(no(&reason)));
         }
         blocks.push(resolution::BlockResolution {
             refs,

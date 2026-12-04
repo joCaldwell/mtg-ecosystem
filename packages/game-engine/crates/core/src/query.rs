@@ -313,9 +313,11 @@ pub fn matches_atom(object: &impl ObjectFacts, you: PlayerId, atom: &Atom) -> Tr
             .map_or(Tri::Unknown, |actual| {
                 compare_quantities(&actual, *cmp, value).into()
             }),
-        // Identity against an invocation's reference is the caller's fact.
+        // Identity against an invocation's reference, and the host an
+        // attachment names, are the caller's facts.
         Atom::Is { .. }
         | Atom::IsNot { .. }
+        | Atom::AttachedTo { .. }
         | Atom::SourceChosenColor {}
         | Atom::SourceChosenCreatureType {}
         | Atom::ChosenValue { .. }

@@ -55,7 +55,8 @@ pub(crate) struct Site<'a> {
     pub(crate) amount: &'a dyn Fn(&ast::Amount) -> Result<kir::Amount, Failure>,
     /// A rejection naming the unread form.
     pub(crate) reject: &'a dyn Fn(&str) -> Failure,
-    /// The objects the site binds to printed mentions (resolution only).
+    /// The objects the site binds to printed mentions (resolution, and a
+    /// duration's captured recipient).
     pub(crate) object: Option<&'a ObjectAt<'a>>,
     pub(crate) at: ReadAt,
     pub(crate) leaf: Option<&'a LeafAt<'a>>,
@@ -388,6 +389,11 @@ pub(crate) fn lower(site: &Site<'_>, path: &str, clause: &ast::Condition) -> Res
                 designation,
                 players: designation_players(site, &format!("{path}/who"), who)?,
             }
+        }
+        // CR 303.4b, 611.2b: "for as long as that creature is enchanted":
+        // an Aura is attached to the object the duration binds.
+        C::Status(status) if status.status == "enchanted" && site.at == ReadAt::Duration => {
+            enchanted(site, path, status)?
         }
         // CR 110.5, 506.4: the source's tap or combat status.
         C::Status(status) => source(kir::Pred(vec![
@@ -734,6 +740,32 @@ fn designation_players(
         ast::PlayerRef::You(_) | ast::PlayerRef::ThatPlayer(_) => player(site, path, who),
         _ => Err((site.reject)("player")),
     }
+}
+
+/// CR 303.4b, 611.2c: some Aura (CR 303.4: "enchanted" names an Aura, not
+/// an Equipment) is attached to the object the duration binds the printed
+/// mention to.
+fn enchanted(site: &Site<'_>, path: &str, status: &ast::ConditionStatus) -> Result<Cond, Failure> {
+    let ast::ConditionStatus {
+        what,
+        status: _,
+        time: None,
+    } = status
+    else {
+        return Err((site.reject)("status:enchanted"));
+    };
+    let Some(object) = site.object else {
+        return Err((site.reject)("status:enchanted"));
+    };
+    let host = object(&format!("{path}/what"), what, false)?;
+    Ok(Cond::Exists {
+        set: kir::SetExpr::battlefield(kir::Pred(vec![
+            Atom::Subtype {
+                subtype: "Aura".into(),
+            },
+            Atom::AttachedTo { host },
+        ])),
+    })
 }
 
 /// CR 506.4, 110.5: the source's current combat or tap status.

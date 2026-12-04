@@ -399,7 +399,7 @@ fn begin_move(
         }
         let entrants = txn.present_entrants(&objects);
         if txn
-            .next_entry_question(player, &entrants, &[], &[], &[])?
+            .next_entry_question(player, &entrants, &[], &[], &[], Some(player))?
             .is_none()
         {
             return txn.commit_moves(&task, &objects, &[], &[], &[], &[], block);
@@ -464,7 +464,7 @@ fn move_request(txn: &RulesTxn, task: &Task) -> Result<Option<Decision<Rules>>, 
     };
     let entrants = txn.present_entrants(objects);
     Ok(txn
-        .next_entry_question(player, &entrants, hosts, paid, revealed)?
+        .next_entry_question(player, &entrants, hosts, paid, revealed, Some(player))?
         .map(|question| txn.entry_question_decision(player, question)))
 }
 fn step_moves(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
@@ -504,7 +504,7 @@ fn step_moves(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
         let entrants = txn.present_entrants(&objects);
         if asked
             && let Some(question) =
-                txn.next_entry_question(player, &entrants, &hosts, &paid, &revealed)?
+                txn.next_entry_question(player, &entrants, &hosts, &paid, &revealed, Some(player))?
         {
             let input = input.ok_or("missing entry answer")?;
             if input.player != player {
@@ -640,7 +640,7 @@ fn commit_moves(
             let Resolved::Present(player) = txn.measured_player(task, controller)? else {
                 return Err("battlefield move lost its controller".into());
             };
-            let entering = txn.search_entrants(&live, hosts)?;
+            let entering = txn.search_entrants(&live, hosts, Some(player))?;
             if entering.is_empty() {
                 Ok(None)
             } else {
@@ -797,14 +797,16 @@ fn move_performable(
     let Destination::Battlefield { controller, .. } = to else {
         return Ok(!objects.is_empty());
     };
-    if !matches!(txn.measured_player(task, controller)?, Resolved::Present(player) if txn.is_live(player))
-    {
+    let Resolved::Present(player) = txn.measured_player(task, controller)? else {
+        return Ok(false);
+    };
+    if !txn.is_live(player) {
         return Ok(false);
     }
     for object in objects {
         if txn.may_enter_battlefield(object.card)?
             && txn
-                .entry_hosts(object)?
+                .entry_hosts(object, Some(player))?
                 .is_none_or(|hosts| !hosts.is_empty())
         {
             return Ok(true);
@@ -930,7 +932,7 @@ fn validate_moves(txn: &RulesTxn, task: &Task, progress: &StepProgress) -> Resul
         && txn.is_live(*player)
     {
         let entrants = txn.present_entrants(objects);
-        txn.next_entry_question(*player, &entrants, hosts, paid, revealed)?;
+        txn.next_entry_question(*player, &entrants, hosts, paid, revealed, Some(*player))?;
     }
     Ok(())
 }

@@ -1192,21 +1192,7 @@ fn enchant_target(targets: &[TargetSpec]) -> bool {
     {
         return false;
     }
-    match t.domain {
-        TargetDomain::AnyPlayer => t.filter.is_none(),
-        TargetDomain::BattlefieldPermanent => t.filter.as_ref().is_some_and(|f| {
-            f.types
-                .iter()
-                .all(|kind| !matches!(kind, CardKind::Instant | CardKind::Sorcery))
-                && f.predicate.is_none()
-                && f.non_types.is_empty()
-                && f.non_colors.is_empty()
-                && !f.opponent
-                && !f.tapped
-                && f.power.is_none()
-        }),
-        _ => false,
-    }
+    t.is_enchant_restriction()
 }
 
 /// The event row: an admitted event pattern and intervening condition

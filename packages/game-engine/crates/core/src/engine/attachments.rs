@@ -26,8 +26,9 @@ impl RulesTxn {
         &self,
         object: ObjectId,
         target: AttachmentHost,
+        controller: PlayerId,
     ) -> Result<(), String> {
-        validate_aura_entry(self, object, target)
+        validate_aura_entry(self, object, target, controller)
     }
 
     #[inline]
@@ -35,16 +36,33 @@ impl RulesTxn {
         aura_enchants_player(self, aura)
     }
 
-    /// CR 301.5/303.4/701.3: type/domain validity only. Exact incarnation,
-    /// battlefield presence and spell targetability belong to the caller. In
-    /// particular, gaining Hexproof/Shroud never ends an existing attachment.
+    /// CR 301.5, 303.4c/e, 701.3: whether the attachment `source` may be
+    /// attached to `target`: an Equipment's creature, or what an Aura's
+    /// enchant restriction allows under its current controller. Exact
+    /// incarnation, battlefield presence and spell targetability belong to
+    /// the caller. In particular, gaining Hexproof/Shroud never ends an
+    /// existing attachment.
     #[inline]
-    pub(crate) fn attachment_target_type_valid(
+    pub(crate) fn attachment_legal(
         &self,
         source: ObjectId,
         target: ObjectId,
     ) -> Result<bool, String> {
-        attachment_target_type_valid(self, source, target)
+        attachment_legal(self, source, target)
+    }
+
+    /// CR 303.4a/c/e/f, 702.5a: whether `aura`'s enchant restriction allows
+    /// the permanent `candidate`, with `you` the Aura's controller: its
+    /// current one on the battlefield, or the one it enters under. The
+    /// restriction is decided exactly; an undecided one is an engine error.
+    #[inline]
+    pub(in crate::engine) fn enchant_allows(
+        &self,
+        aura: ObjectId,
+        candidate: ObjectId,
+        you: PlayerId,
+    ) -> Result<bool, String> {
+        enchant_allows(self, aura, candidate, you)
     }
 
     #[inline]
@@ -183,6 +201,7 @@ fn validate_aura_entry(
     txn: &RulesTxn,
     object: ObjectId,
     target: AttachmentHost,
+    controller: PlayerId,
 ) -> Result<(), String> {
     let source = txn.current(object)?;
     let characteristics = txn.structural_characteristics(object)?;
@@ -194,7 +213,7 @@ fn validate_aura_entry(
         || !txn.is_live(source.controller)
         || !match target {
             AttachmentHost::Object(target) => {
-                txn.attachment_target_type_valid(object, target)?
+                txn.enchant_allows(object, target, controller)?
                     && txn
                         .current(target)
                         .is_ok_and(|o| o.present_on_battlefield() && txn.is_live(o.controller))
@@ -219,38 +238,51 @@ fn aura_enchants_player(txn: &RulesTxn, aura: ObjectId) -> Result<bool, String> 
             .and_then(|spell| spell.targets.first())
             .is_some_and(|spec| spec.domain == TargetDomain::AnyPlayer))
 }
-fn attachment_target_type_valid(
-    txn: &RulesTxn,
-    source: ObjectId,
-    target: ObjectId,
-) -> Result<bool, String> {
+fn attachment_legal(txn: &RulesTxn, source: ObjectId, target: ObjectId) -> Result<bool, String> {
     let definition = txn.copiable_definition(source)?;
-    let target_characteristics = txn.structural_characteristics(target)?;
     // CR 301.5, 301.5c: Equipment attaches only to a creature, and an Equipment
     // that's also a creature can't equip.
     if definition.characteristics.subtypes == ["Equipment"] {
         return Ok(!txn
             .structural_characteristics(source)?
             .has_type(CardKind::Creature)
-            && target_characteristics.has_type(CardKind::Creature));
+            && txn
+                .structural_characteristics(target)?
+                .has_type(CardKind::Creature));
     }
     if definition.characteristics.has_supported_aura_subtypes() {
-        return Ok(definition
-            .spell
-            .as_ref()
-            .and_then(|p| p.targets.first())
-            .is_some_and(|spec| match spec.domain {
-                TargetDomain::BattlefieldPermanent => spec.filter.as_ref().is_some_and(|filter| {
-                    filter.types.is_empty()
-                        || filter
-                            .types
-                            .iter()
-                            .any(|kind| target_characteristics.has_type(*kind))
-                }),
-                _ => false,
-            }));
+        return txn.enchant_allows(source, target, txn.current(source)?.controller);
     }
     Ok(false)
+}
+fn enchant_allows(
+    txn: &RulesTxn,
+    aura: ObjectId,
+    candidate: ObjectId,
+    you: PlayerId,
+) -> Result<bool, String> {
+    let definition = txn.copiable_definition(aura)?;
+    let Some(spec) = definition
+        .spell
+        .as_ref()
+        .and_then(|p| p.targets.first())
+        .filter(|spec| {
+            matches!(
+                spec.domain,
+                TargetDomain::BattlefieldPermanent | TargetDomain::ControlledBattlefieldPermanent
+            )
+        })
+    else {
+        return Ok(false);
+    };
+    if !spec.is_enchant_restriction() {
+        return Err("unadmitted enchant restriction".into());
+    }
+    match txn.permanent_spec_matches(candidate, you, None, None, spec)? {
+        crate::query::Tri::Yes => Ok(true),
+        crate::query::Tri::No => Ok(false),
+        crate::query::Tri::Unknown => Err("undecided enchant restriction".into()),
+    }
 }
 fn validate_attachment_state(txn: &RulesTxn) -> Result<(), String> {
     let timestamps = txn.state.rules.timestamps;
@@ -512,7 +544,7 @@ fn attachment_sbas(txn: &RulesTxn, occurrences: &mut Vec<ProposedEvent>) -> Resu
                     && txn
                         .current(target)
                         .is_ok_and(|t| t.present_on_battlefield() && txn.is_live(t.controller))
-                    && txn.attachment_target_type_valid(o.id, target)?
+                    && txn.attachment_legal(o.id, target)?
                     && !txn.protected_from(target, txn.color_layer(o.id)?.as_ref())?
             }
             None => false,

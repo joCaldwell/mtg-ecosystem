@@ -361,6 +361,7 @@ fn damage_fact_matches(
             .iter()
             .any(|p| txn.damage_fact_matches(p, you, holder, fact)),
         Atom::Is { .. }
+        | Atom::AttachedTo { .. }
         | Atom::Counters { .. }
         | Atom::SourceChosenColor {}
         | Atom::SourceChosenCreatureType {}

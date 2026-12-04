@@ -102,6 +102,7 @@ fn pred_names(pred: &Pred, named: Ref) -> bool {
         | Atom::SourceChosenColor {}
         | Atom::SourceChosenCreatureType {}
         | Atom::ChosenValue { .. }
+        | Atom::AttachedTo { .. }
         | Atom::History { .. }
         | Atom::Tapped
         | Atom::Untapped

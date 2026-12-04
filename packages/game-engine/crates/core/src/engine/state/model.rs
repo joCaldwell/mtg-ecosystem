@@ -159,6 +159,13 @@ pub struct CounterStack {
     pub timestamp: u64,
 }
 impl Object {
+    /// CR 301.5, 303.4b: whether this object is attached to `host`, an
+    /// exact incarnation. The one attachment relation: a scope's host atom
+    /// and a duration's attachment atom both read this record.
+    pub(in crate::engine) fn is_attached_to(&self, host: ObjectId) -> bool {
+        self.attached_to == Some(AttachmentHost::Object(host))
+    }
+
     pub(in crate::engine) fn clear_damage(&mut self, marked: bool) -> Option<Quantity> {
         self.deathtouch_damage = false;
         (marked && self.marked_damage > Quantity::zero())
