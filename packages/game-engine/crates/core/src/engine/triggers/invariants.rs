@@ -1059,11 +1059,41 @@ fn validate_trigger_branch(
                             && identity_holds(pred, *object, &identity(*object)))
                 && death_controller.is_none()
         }
+        TriggerEventWitness::ManaProduced {
+            member,
+            recipient,
+            production,
+        } => {
+            let Some(facts) = production.producer_at_tap.as_deref() else {
+                return Err("missing mana producer facts".into());
+            };
+            txn.validate_fact_identity(facts)?;
+            facts.zone == Zone::Battlefield
+                && facts.tapped
+                && facts.object == production.source
+                && member.member == 0
+                && member.occurrence.batch < txn.state.rules.next_batch_id
+                && production.activation.as_ref().is_some_and(|evidence| {
+                    evidence.activator == *recipient
+                        && evidence.source == facts.object
+                        && evidence.tap.as_ref().is_some_and(|tap| tap < member)
+                        && matches!(pattern, EventPattern::BecomesTapped {
+                            object: pred, activator: Some(who),
+                        } if player_in(who, Some(evidence.activator), controller)
+                            && holds(pred, Some(&frozen(facts)), controller, facts.object,
+                                &identity(facts.object)))
+                })
+                && !production.buckets.is_empty()
+                && production
+                    .buckets
+                    .iter()
+                    .all(|bucket| bucket.amount > Quantity::zero())
+        }
         TriggerEventWitness::Tapped {
             object,
             controller: at_tap,
         } => {
-            matches!(pattern, EventPattern::BecomesTapped { object: pred }
+            matches!(pattern, EventPattern::BecomesTapped { object: pred, activator: None }
                     if pred.is_ref(Ref::Source) && identity_holds(pred, *object, &identity(*object)))
                 && *object == source
                 && *at_tap == controller
@@ -1281,6 +1311,11 @@ fn validate_trigger_occurrence<'a>(
     if matches!(ability, EffectiveTriggerAbility::Followup { .. }) {
         return Ok(());
     }
+    if let TriggerEventWitness::ManaProduced { member, .. } = witness
+        && !matches!(event, TriggerOccurrenceId::Batch(id) if *id == member.occurrence)
+    {
+        return Err("snapshot mana witness occurrence invariant".into());
+    }
     let subject = witness.subject();
     let damage_member = match witness {
         TriggerEventWitness::DamageDealt { damage, .. } => Some(damage.id),
@@ -1361,6 +1396,9 @@ fn validate_trigger_entry(
         return Ok(None);
     };
     binding.validate(txn, witness)?;
+    if is_immediate_trigger(txn, entry.source, entry.program_face(), *ability, witness)? {
+        return Err("snapshot immediate mana trigger on stack".into());
+    }
     validate_trigger_grantor(txn, *ability, grantor.as_deref())?;
     if let EffectiveTriggerAbility::Rule { ability } = *ability {
         txn.validate_rule_trigger(ability, entry.controller, witness)?;
@@ -1455,16 +1493,65 @@ fn validate_trigger_entry(
     Ok(Some(*trigger_id))
 }
 
+fn is_immediate_trigger(
+    txn: &RulesTxn,
+    source: Option<ObjectId>,
+    face: CardFace,
+    ability: EffectiveTriggerAbility,
+    witness: &TriggerEventWitness,
+) -> Result<bool, String> {
+    if !matches!(witness, TriggerEventWitness::ManaProduced { .. }) {
+        return Ok(false);
+    }
+    let source = source.ok_or("mana trigger has no source")?;
+    Ok(txn
+        .effective_trigger(source, face, ability)?
+        .immediate_mana_output()
+        .is_some())
+}
+
 fn validate_trigger_state(txn: &RulesTxn) -> Result<(), String> {
-    if txn.state.rules.pending_triggers.len() + txn.state.rules.stack.len() > txn.stack_limit() {
+    let frames = txn
+        .state
+        .rules
+        .frames
+        .iter()
+        .chain([&txn.state.rules.frame]);
+    let immediate = frames.flat_map(|frame| match frame {
+        Frame::ManaTrigger { mana } => mana.ordered.as_slice(),
+        Frame::SettleBatch { batch } => match &batch.completion {
+            BatchCompletion::Mana { activation } => activation.children.as_slice(),
+            _ => &[],
+        },
+        _ => &[],
+    });
+    if txn.state.rules.pending_triggers.len()
+        + txn.state.rules.stack.len()
+        + immediate.clone().count()
+        > txn.stack_limit()
+    {
         return Err("snapshot trigger/stack resource bound".into());
     }
     let mut ids = BTreeSet::new();
     let mut occurrences = TriggerOccurrences::default();
-    for trigger in &txn.state.rules.pending_triggers {
+    let pending = txn
+        .state
+        .rules
+        .pending_triggers
+        .iter()
+        .map(|trigger| (trigger, false));
+    for (trigger, immediate) in pending.chain(immediate.map(|trigger| (trigger, true))) {
         trigger.binding.validate(txn, &trigger.witness)?;
         validate_trigger_grantor(txn, trigger.ability, trigger.grantor.as_deref())?;
-        if !txn.is_live(trigger.controller)
+        if (!immediate && !txn.is_live(trigger.controller))
+            || immediate
+                != is_immediate_trigger(
+                    txn,
+                    trigger.source,
+                    trigger.source_face,
+                    trigger.ability,
+                    &trigger.witness,
+                )?
             || trigger.id.0 >= txn.state.rules.next_trigger_id
             || !ids.insert(trigger.id)
             || !txn.valid_trigger_occurrence(

@@ -2239,3 +2239,79 @@ fn generic_policy_pays_an_opponents_ward_it_can_afford() {
     assert!(ward("Owlin Shieldmage", 0, 6));
     assert!(!ward("Owlin Shieldmage", 0, 5));
 }
+
+#[test]
+fn mana_policy_stops_when_a_triggered_addition_pays_the_cost() {
+    use mtg_core::testkit::{Board, CardId, Driver, FixtureCatalog, GameTestkit, TurnStep};
+
+    let mut catalog = FixtureCatalog::Witness.get().clone();
+    let mtg_compiler::CompileResult::Lowered { definition } = compile_fixture(
+        mtg_compiler::fixtures::CURRENT_HEADER,
+        entry_record!("706ae742-1807-44b7-a4fa-f2e26f61519a"),
+    ) else {
+        panic!("Wild Growth fixture did not lower");
+    };
+    catalog.definitions.push(*definition);
+    catalog
+        .definitions
+        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
+    let mut game = Game::new(
+        Board::new(catalog.clone(), "mana-policy-triggered-addition")
+            .seats(2)
+            .step(TurnStep::PrecombatMain)
+            .permanent_or_hand("Wild Growth", 0, 0, true)
+            .permanent_or_hand("Forest", 0, 0, false)
+            .permanent_or_hand("Mountain", 0, 0, false)
+            .permanent_or_hand("Forest", 0, 0, false)
+            .permanent_or_hand("Grizzly Bears", 0, 0, true)
+            .libraries("Forest", 4)
+            .prepare(),
+    );
+    let enchanted = Driver::object(&game, 1);
+    let spare = Driver::object(&game, 2);
+    Driver::cast(&mut game, CardId(0));
+    Driver::pick_object(&mut game, enchanted);
+    Driver::pay(&mut game, &[3]);
+    for _ in game.live_players() {
+        Driver::pass(&mut game);
+    }
+    Driver::cast(&mut game, CardId(4));
+
+    let mut strategy = strategy(&catalog);
+    let mut choose = |game: &mut Game| {
+        let request = Driver::request(game, 1);
+        let QueryResult::Complete(QueryValue::Observation(observation)) =
+            game.observe(request.player, Budget::unlimited())
+        else {
+            panic!("no permitted mana payment");
+        };
+        strategy.choose_with_game(&observation, game).unwrap()
+    };
+    let first = choose(&mut game);
+    assert!(matches!(
+        first,
+        Answer::Pay {
+            pay: PayAnswer::Activate { .. }
+        }
+    ));
+    Driver::answer(&mut game, 1, first);
+    let second = choose(&mut game);
+    assert!(game.current(enchanted).unwrap().tapped);
+    assert!(matches!(
+        second,
+        Answer::Pay {
+            pay: PayAnswer::Finish { .. }
+        }
+    ));
+    Driver::answer(&mut game, 1, second);
+    let spend = choose(&mut game);
+    assert!(matches!(
+        spend,
+        Answer::Pay {
+            pay: PayAnswer::Spend { .. }
+        }
+    ));
+    Driver::answer(&mut game, 1, spend);
+    assert_eq!(Driver::request(&mut game, 1).reason, Reason::Priority);
+    assert!(!game.current(spare).unwrap().tapped);
+}

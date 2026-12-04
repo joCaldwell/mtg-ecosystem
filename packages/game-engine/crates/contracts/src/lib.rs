@@ -1653,6 +1653,36 @@ pub struct TriggeredAbility {
     pub modal: Option<ModalSpell>,
 }
 impl TriggeredAbility {
+    /// CR 605.1b: an untargeted trigger of a mana ability that could add mana
+    /// is itself a mana ability. The admitted immediate program is one output.
+    pub fn immediate_mana_output(&self) -> Option<(&PlayerExpr, &ManaProduction)> {
+        if !self.condition.pattern().taps_for_mana()
+            || self.condition.intervening_if().is_some()
+            || self.modal.is_some()
+            || !self.program.targets.is_empty()
+        {
+            return None;
+        }
+        match self.program.instructions.as_slice() {
+            [
+                Instruction::Kernel {
+                    node:
+                        kir::Node::Do(kir::Verb::AddMana {
+                            player,
+                            production,
+                            spend_restriction: None,
+                        }),
+                    ..
+                },
+            ] if *production == ManaProduction::AnyColor
+                || matches!(production, ManaProduction::Fixed { symbols } if !symbols.is_empty()) =>
+            {
+                Some((player, production))
+            }
+            _ => None,
+        }
+    }
+
     /// Executable versions of this ability's program: its selections when
     /// modal, otherwise the program itself.
     pub fn programs(&self) -> impl Iterator<Item = &SpellProgram> {
@@ -2492,9 +2522,10 @@ fn trigger_capabilities(ability: &TriggeredAbility) -> Vec<Capability> {
             caps.push(Capability::SelfDiesV1);
             Capability::CreatureDiesV1
         }
-        E::BecomesTapped { .. } if *pattern == E::self_becomes_tapped() => {
-            Capability::SourceTapTriggerV1
-        }
+        E::BecomesTapped {
+            object,
+            activator: None,
+        } if *object == Pred::source() => Capability::SourceTapTriggerV1,
         E::Attacks { .. }
         | E::AttackDeclaration { .. }
         | E::AttacksAlone { .. }

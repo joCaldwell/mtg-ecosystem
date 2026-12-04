@@ -1313,13 +1313,15 @@ fn apply_occurrence_leaf(
         }
         ProposedEvent::AddMana {
             player,
-            color,
-            amount,
             source,
-            restriction,
+            buckets,
+            activation,
         } => {
             if _txn.current(*source).is_err()
-                && !matches!(authority, BatchAuthority::ResolveManaProduction)
+                && !matches!(
+                    authority,
+                    BatchAuthority::ResolveManaProduction | BatchAuthority::ActivateMana(_)
+                )
                 && !_txn
                     .state
                     .rules
@@ -1329,114 +1331,71 @@ fn apply_occurrence_leaf(
             {
                 return Err("missing mana source".into());
             }
-            if amount.is_negative() || !_txn.is_live(*player) {
-                return Err("negative mana or departed recipient".into());
+            if buckets.is_empty() || !_txn.is_live(*player) {
+                return Err("empty mana production or departed recipient".into());
             }
-            if let Some(rule) = restriction {
-                if *amount == Quantity::zero() || !rule.valid_bucket() {
-                    return Err("invalid restricted mana production".into());
-                }
-                let pool = &_txn.state.rules.players[player.0 as usize].restricted_mana;
-                if pool.len() == restricted_mana::MAX_RESTRICTED_BUCKETS
-                    && pool
-                        .binary_search_by(|bucket| bucket.key().cmp(&(rule, *color)))
-                        .is_err()
+            let mut keys = BTreeSet::new();
+            for bucket in buckets {
+                if bucket.amount <= Quantity::zero()
+                    || !keys.insert((bucket.color, &bucket.restriction))
+                    || bucket
+                        .restriction
+                        .as_ref()
+                        .is_some_and(|rule| !rule.valid_bucket())
                 {
-                    return Err(_txn.capacity_error(
-                        RuleFault::RestrictedManaBucketCapacityExceeded {
-                            capacity: restricted_mana::MAX_RESTRICTED_BUCKETS,
-                            requested: restricted_mana::MAX_RESTRICTED_BUCKETS + 1,
-                        },
-                    ));
+                    return Err("invalid mana production bucket".into());
                 }
             }
-            let p = _txn
-                .rules_mut()
-                .players
-                .get_mut(player.0 as usize)
-                .ok_or("missing mana player")?;
-            if let Some(restriction) = restriction {
-                restricted_mana::credit(
-                    &mut p.restricted_mana,
-                    &RestrictedMana {
-                        restriction: restriction.clone(),
-                        color: *color,
-                        amount: amount.clone(),
-                    },
+            let pool = &_txn.state.rules.players[player.0 as usize].restricted_mana;
+            let requested = pool.len()
+                + buckets
+                    .iter()
+                    .filter(|bucket| {
+                        bucket.restriction.as_ref().is_some_and(|rule| {
+                            pool.binary_search_by(|unit| unit.key().cmp(&(rule, bucket.color)))
+                                .is_err()
+                        })
+                    })
+                    .count();
+            if requested > restricted_mana::MAX_RESTRICTED_BUCKETS {
+                return Err(
+                    _txn.capacity_error(RuleFault::RestrictedManaBucketCapacityExceeded {
+                        capacity: restricted_mana::MAX_RESTRICTED_BUCKETS,
+                        requested,
+                    }),
                 );
-            } else {
-                p.mana.entry(*color).or_default().add(amount);
+            }
+            let p = &mut _txn.rules_mut().players[player.0 as usize];
+            for bucket in buckets {
+                if let Some(restriction) = &bucket.restriction {
+                    restricted_mana::credit(
+                        &mut p.restricted_mana,
+                        &RestrictedMana {
+                            restriction: restriction.clone(),
+                            color: bucket.color,
+                            amount: bucket.amount.clone(),
+                        },
+                    );
+                } else {
+                    p.mana.entry(bucket.color).or_default().add(&bucket.amount);
+                }
             }
             EventFacts {
                 player: Some(*player),
                 mana: Some(ManaChange {
-                    color: Some(*color),
-                    amount: Some(amount.clone()),
-                    restriction: restriction.clone(),
+                    production: Some(ManaProductionFacts {
+                        source: *source,
+                        buckets: buckets.clone(),
+                        activation: activation.clone(),
+                        producer_at_tap: None,
+                    }),
                     ..Default::default()
                 }),
                 ..Default::default()
             }
         }
-        ProposedEvent::ReversePermanentMana { receipt } => _txn.reverse_permanent_mana(receipt)?,
-        ProposedEvent::ReverseMana {
-            player,
-            color,
-            amount,
-            source,
-            remove_zero,
-        } => {
-            // CR 733.1/733.2: undo only recorded casting-stage mana. A
-            // departed source stays absent; a surviving source may have a
-            // new controller after the intervening departure boundary.
-            // https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
-            if *amount <= Quantity::zero() || !_txn.is_live(*player) {
-                return Err("invalid mana reversal quantity or player".into());
-            }
-            if let Some(object) = source {
-                let o = _txn.current(*object)?;
-                if o.zone != Zone::Battlefield
-                    || !o.tapped
-                    || !_txn
-                        .structural_characteristics(*object)?
-                        .has_type(CardKind::Land)
-                {
-                    return Err("invalid mana reversal source".into());
-                }
-            }
-            let pool = &mut _txn
-                .rules_mut()
-                .players
-                .get_mut(player.0 as usize)
-                .ok_or("missing mana reversal player")?
-                .mana;
-            let remaining = pool.get_mut(color).ok_or("missing reversal mana")?;
-            if *remaining < *amount {
-                return Err("insufficient reversal mana".into());
-            }
-            remaining.subtract(amount);
-            let removed_entry = *remove_zero && *remaining == Quantity::zero();
-            if removed_entry {
-                pool.remove(color);
-            }
-            if let Some(object) = source {
-                _txn.rules_mut()
-                    .objects
-                    .get_mut(&object.card)
-                    .ok_or("missing mana reversal source")?
-                    .tapped = false;
-            }
-            EventFacts {
-                player: Some(*player),
-                mana: Some(ManaChange {
-                    color: Some(*color),
-                    amount: Some(amount.clone()),
-                    source: *source,
-                    removed_entry: Some(removed_entry),
-                    ..Default::default()
-                }),
-                ..Default::default()
-            }
+        ProposedEvent::ReverseManaActivation { receipt } => {
+            _txn.reverse_mana_activation(receipt)?
         }
         ProposedEvent::LeaveGame {
             object,

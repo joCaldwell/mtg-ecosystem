@@ -1197,6 +1197,26 @@ fn enchant_target(targets: &[TargetSpec]) -> bool {
 
 /// The event row: an admitted event pattern and intervening condition
 /// (CR 603.2, 603.4) on a battlefield permanent's triggered ability.
+fn triggered_mana_body(a: &TriggeredAbility) -> Result<(), String> {
+    if a.condition.pattern().taps_for_mana() {
+        if a.programs().any(|p| !p.targets.is_empty()) {
+            return cell("trigger", "mana-production:targets");
+        }
+        if a.programs()
+            .flat_map(|p| &p.instructions)
+            .any(|instruction| match instruction {
+                Instruction::Kernel { node, .. } => {
+                    node.any_verb(&mut |verb| matches!(verb, kir::Verb::AddMana { .. }))
+                }
+            })
+            && a.immediate_mana_output().is_none()
+        {
+            return cell("trigger", "mana-production:immediate-body");
+        }
+    }
+    Ok(())
+}
+
 fn triggered(d: &Definition, a: &TriggeredAbility) -> Result<(), String> {
     let kind = d.characteristics.kind;
     let pattern = a.condition.pattern();
@@ -1273,6 +1293,7 @@ fn triggered(d: &Definition, a: &TriggeredAbility) -> Result<(), String> {
     if a.functioning_zone != zone || !source_kind {
         return cell("trigger", format!("{key}:source"));
     }
+    triggered_mana_body(a)?;
     if let Some(modal) = &a.modal {
         modal_shape(&a.program, modal, true)?;
     }
@@ -1387,7 +1408,6 @@ fn mana_ability(d: &Definition, a: &ManaAbility) -> Result<(), String> {
     ) || !a.costs.validate_terms(FunctioningZone::Battlefield, true)
         || (!a.taps_source() && a.costs.chosen().is_none())
         || a.costs.has_source_object_cost(ChosenCostAction::Sacrifice)
-        || a.restriction.is_some()
         || a.spend_restriction.as_ref().is_some_and(|r| {
             !r.valid_production()
                 || r.reads_creature_type_choice()
@@ -2257,6 +2277,9 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
     for a in &d.triggered {
         triggered(d, a)?;
     }
+    for a in d.granted_triggered() {
+        triggered_mana_body(a)?;
+    }
     mana_spent_triggers(d)?;
     Ok(())
 }
@@ -2592,6 +2615,37 @@ mod tests {
         );
         // Changing the source zone to the library meets CR 605.1a's exception.
         assert!(!immediate_mana_program(&make(kir::SelectionZone::Library)));
+    }
+
+    #[test]
+    fn printed_mana_use_limit_preserves_the_chosen_cost_boundary() {
+        let d = bears();
+        let mut a = ManaAbility {
+            restriction: Some(crate::ManaActivationRestriction::OnceEachTurn),
+            condition: None,
+            costs: ActivationCost(vec![CostTerm::TapSource]),
+            hybrid_mana: vec![],
+            production: ManaProduction::AnyColor,
+            spend_restriction: None,
+            riders: vec![],
+            source_block: 0,
+        };
+        assert_eq!(mana_ability(&d, &a), Ok(()));
+        a.costs = ActivationCost(vec![CostTerm::Object {
+            cost: crate::ObjectCost::Chosen(crate::ChosenObjectCost {
+                action: ChosenCostAction::Tap,
+                filter: kir::Pred::creatures(),
+                count: 1,
+                minimum_power: None,
+                another: true,
+            }),
+        }]);
+        assert_eq!(
+            mana_ability(&d, &a),
+            Err("cell:mana:chosen-tap-cost".into())
+        );
+        a.restriction = None;
+        assert_eq!(mana_ability(&d, &a), Ok(()));
     }
 
     /// Additional mana choices, payments and riders have earned Executes.
