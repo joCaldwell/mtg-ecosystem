@@ -7,13 +7,15 @@ import { PlayCardView, PlayFaceView } from './PlayCard.tsx';
 import { PlayerPanel } from './PlayerPanel.tsx';
 import { PlayIcon } from './PlayIcon.tsx';
 import { PlayMenu } from './PlayMenu.tsx';
-import { PlayPreview, PREVIEW_MIN, PREVIEW_SIDE, PREVIEW_W, type PreviewDock } from './PlayPreview.tsx';
+import { PlayPreview, PREVIEW_CHIPS, PREVIEW_MIN, PREVIEW_W, type PreviewDock } from './PlayPreview.tsx';
 import { fitCards, FIT, RATIO, type FitLane } from './play-fit.ts';
 import surface from './surface.module.css';
 import styles from './PlayTable.module.css';
 
 const HOVER_DELAY_MS = 150;
 const HOVER_LINGER_MS = 80;
+/** Long enough to reach the preview's attachment chips from the card. */
+const HOVER_REACH_MS = 450;
 
 export interface PlayTableProps {
   model: PlayTableModel;
@@ -33,17 +35,26 @@ export interface PlayTableProps {
   overlay?: ReactNode;
   /** The pile the overlay belongs to: it opens beside that pile. */
   overlayAnchor?: string | null | undefined;
+  /** `dock` lays the overlay along the board just above the hand, as wide as
+   * its content and at most `dockHeight` px tall; `popover` sits beside the
+   * pile like `pile`. Neither dims the board. */
+  overlayPlacement?: 'pile' | 'dock' | 'popover' | undefined;
+  dockHeight?: number | undefined;
   drawer?: PlayDrawer | null | undefined;
 }
 
 interface Hovered { card: PlayCard; element: HTMLElement }
-interface MenuState { target: PlayMenuTarget; x: number; y: number; element: HTMLElement; beside?: { left: number; right: number } | undefined }
+interface MenuState {
+  target: PlayMenuTarget; x: number; y: number; element: HTMLElement; beside?: { left: number; right: number } | undefined;
+  /** A pile's menu instead of a card's. */
+  pile?: string;
+}
 
 /** The interactive single-seat table: battlefield lanes, hand, piles, player
  * panel, hover preview, card menu and side drawer. The host supplies the
  * model and decides what every gesture means. */
 export function PlayTable({ model, adapter, settings, selected, onSelectionChange, onHoverChange, alternate = false, renderText,
-  label = 'Table', prompt, overlay, overlayAnchor, drawer }: PlayTableProps) {
+  label = 'Table', prompt, overlay, overlayAnchor, overlayPlacement = 'pile', dockHeight = 320, drawer }: PlayTableProps) {
   const [dragging, setDragging] = useState<readonly string[] | null>(null);
   const [over, setOver] = useState<string | null>(null);
   useEffect(() => { if (!dragging) setOver(null); }, [dragging]);
@@ -56,6 +67,8 @@ export function PlayTable({ model, adapter, settings, selected, onSelectionChang
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const showing = useRef(false);
   showing.current = shown !== null;
+  const shownRef = useRef(shown);
+  shownRef.current = shown;
   const cards = useMemo(() => indexCards(model), [model]);
   const hoverChange = useRef(onHoverChange);
   hoverChange.current = onHoverChange;
@@ -79,13 +92,19 @@ export function PlayTable({ model, adapter, settings, selected, onSelectionChang
     target.current = card && element ? { id: card.id, element } : null;
     hoverChange.current?.(card?.id ?? null);
     if (!card || !element) {
-      timer.current = setTimeout(() => setShown(null), HOVER_LINGER_MS);
+      const reach = shownRef.current && attachmentTree(shownRef.current.card).length > 0;
+      timer.current = setTimeout(() => setShown(null), reach ? HOVER_REACH_MS : HOVER_LINGER_MS);
       return;
     }
     if (showing.current) setShown({ card, element });
     else timer.current = setTimeout(() => setShown({ card, element }), HOVER_DELAY_MS);
   }, []);
   useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
+  // The pointer on the preview's attachment chips keeps it open.
+  const hold = useCallback((held: boolean) => {
+    if (timer.current) clearTimeout(timer.current);
+    if (!held) timer.current = setTimeout(() => setShown(null), HOVER_LINGER_MS);
+  }, []);
   // A drawer or viewer opening takes over from the preview.
   const covered = Boolean(drawer?.open) || Boolean(overlay);
   useEffect(() => {
@@ -136,6 +155,9 @@ export function PlayTable({ model, adapter, settings, selected, onSelectionChang
     const box = element.getBoundingClientRect();
     setMenu({ target, x: box.right + 6, y: Math.max(box.top, Math.min(y, box.bottom - 24)), element, beside: { left: box.left - 6, right: box.right + 6 } });
   }, []);
+  const openPileMenu = useCallback((id: string, x: number, y: number, element: HTMLElement) => {
+    setMenu({ target: { id, ids: [], group: [], zone: id }, x, y, element, pile: id });
+  }, []);
   // The panel sits beside the card it edits, whichever control opened it.
   const openCounters = useCallback((id: string, element: HTMLElement, ids: readonly string[] = [id]) => {
     const card = element.hasAttribute('data-play-card') ? element
@@ -144,9 +166,9 @@ export function PlayTable({ model, adapter, settings, selected, onSelectionChang
   }, []);
 
   const context = useMemo<PlayContextValue>(() => ({
-    adapter, settings, selected, select, hover, openMenu, dragging, setDragging, over, setOver, openCounters,
+    adapter, settings, selected, select, hover, openMenu, openPileMenu, dragging, setDragging, over, setOver, openCounters,
     counting: counters?.id ?? null, renderText,
-  }), [adapter, settings, selected, select, hover, openMenu, dragging, over, openCounters, counters, renderText]);
+  }), [adapter, settings, selected, select, hover, openMenu, openPileMenu, dragging, over, openCounters, counters, renderText]);
 
   // Size cards from the measured layout box and what is on the table.
   const layout = useRef<HTMLDivElement>(null);
@@ -202,9 +224,9 @@ export function PlayTable({ model, adapter, settings, selected, onSelectionChang
     const top = inner.top + FIT.pad, bottom = inner.bottom - FIT.inset;
     const live = cards.get(shown.card.id) ?? shown.card;
     // Room for the state strip and the other-face hint under the image.
-    const below = ((live.counters?.length || live.marks?.length) ? 40 : 0) + (live.otherFace ? 24 : 0);
-    const side = attachmentTree(live).length ? PREVIEW_SIDE : 0;
-    const widthFor = (room: number) => Math.min(PREVIEW_W, (room - below) / RATIO, end - start - side);
+    const below = ((live.counters?.length || live.marks?.length) ? 40 : 0) + (live.otherFace ? 24 : 0)
+      + (attachmentTree(live).length ? PREVIEW_CHIPS : 0);
+    const widthFor = (room: number) => Math.min(PREVIEW_W, (room - below) / RATIO, end - start);
     const above = row.top - FIT.pad - top, under = bottom - row.bottom - FIT.pad;
     const up = widthFor(above) >= widthFor(under);
     let width = widthFor(Math.max(above, under)), y = up ? row.top - FIT.pad - width * RATIO - below : row.bottom + FIT.pad;
@@ -213,9 +235,9 @@ export function PlayTable({ model, adapter, settings, selected, onSelectionChang
     if (width < PREVIEW_MIN) { width = widthFor(bottom - top); y = top; }
     y = Math.max(top, y);
     const left = card.left + card.width / 2 < (start + end) / 2;
-    const x = left ? end - width - side : start;
-    const next: PreviewDock = { left: x - outer.left, top: y - outer.top, width, thumbs: left ? 'start' : 'end' };
-    setDock((prev) => prev && prev.left === next.left && prev.top === next.top && prev.width === next.width && prev.thumbs === next.thumbs ? prev : next);
+    const x = left ? end - width : start;
+    const next: PreviewDock = { left: x - outer.left, top: y - outer.top, width };
+    setDock((prev) => prev && prev.left === next.left && prev.top === next.top && prev.width === next.width ? prev : next);
   }, [shown, model, box, cards]);
 
   // A viewer opens beside its pile, growing up and to the left from it.
@@ -231,15 +253,26 @@ export function PlayTable({ model, adapter, settings, selected, onSelectionChang
     // It stays on the board, above the hand.
     const hand = frame.querySelector('[data-play-hand]')?.getBoundingClientRect();
     const bottom = Math.max(pile ? outer.bottom - pile.bottom : FIT.inset, hand ? outer.bottom - hand.top + FIT.rowGap : FIT.inset);
+    if (overlayPlacement === 'dock') {
+      const handTop = hand ? outer.bottom - hand.top + FIT.rowGap : FIT.inset;
+      const docked: CSSProperties = {
+        insetInlineStart: FIT.pad, insetInlineEnd: right, insetBlockEnd: handTop,
+        blockSize: Math.max(0, Math.min(dockHeight, outer.height - handTop - gap)),
+      };
+      setOverlayBox((prev) => prev && JSON.stringify(prev) === JSON.stringify(docked) ? prev : docked);
+      return;
+    }
     const next: CSSProperties = {
       insetInlineEnd: right, insetBlockEnd: bottom,
       maxInlineSize: Math.max(0, outer.width - right - gap), maxBlockSize: Math.max(0, outer.height - bottom - gap),
     };
     setOverlayBox((prev) => prev && JSON.stringify(prev) === JSON.stringify(next) ? prev : next);
-  }, [overlay, overlayAnchor, box, model]);
+  }, [overlay, overlayAnchor, overlayPlacement, dockHeight, box, model]);
 
   const live = shown ? cards.get(shown.card.id) ?? shown.card : null;
-  const menuLabel = menu ? menuTitle(menu.target, cards) : '';
+  const menuLabel = menu?.pile ? model.piles.find((pile) => pile.id === menu.pile)?.label ?? menu.pile
+    : menu ? menuTitle(menu.target, cards) : '';
+  const menuItems = menu ? (menu.pile ? adapter.pileMenu?.(menu.pile) ?? [] : adapter.menu(menu.target)) : [];
   const [front = [], ...rest] = model.battlefield;
   const stack = model.stack;
   const counterCard = counters ? cards.get(counters.id) : undefined;
@@ -269,26 +302,27 @@ export function PlayTable({ model, adapter, settings, selected, onSelectionChang
           <PlayerPanel player={model.player} />
           <div className={styles.piles}>{model.piles.map((pile) => <PileView key={pile.id} pile={pile} />)}</div>
         </aside>
-        {overlay && <div className={styles.scrim} aria-hidden="true" />}
-        {overlay && <div className={styles.overlay} style={overlayBox ?? { visibility: 'hidden' }}>{overlay}</div>}
+        {overlay && overlayPlacement === 'pile' && <div className={styles.scrim} aria-hidden="true" />}
+        {overlay && <div className={styles.overlay} data-dock={overlayPlacement === 'dock' || undefined}
+          style={overlayBox ?? { opacity: 0 }}>{overlay}</div>}
       </div>
       {drawer?.open && <aside className={styles.drawer} aria-label={drawer.title}>
         <header className={styles.drawerHead}>
           <h2>{drawer.title}</h2>
           <button type="button" className={styles.close} aria-label={`Close ${drawer.title}`} onClick={drawer.onClose}><PlayIcon name="close" /></button>
         </header>
-        <div className={styles.drawerBody}>{drawer.content}</div>
+        <div className={styles.drawerBody} data-fill={drawer.fill || undefined}>{drawer.content}</div>
       </aside>}
-      {live && dock && !dragging && !menu && !counters && <PlayPreview card={live} dock={dock} alternate={alternate}
-        textOnly={settings.textCards} />}
+      {live && dock && !dragging && !menu && !counters && <PlayPreview key={live.id} card={live} dock={dock} alternate={alternate}
+        textOnly={settings.textCards} onHold={hold} />}
       {menu && <PlayMenu key={`${menu.target.id}:${menu.x}:${menu.y}`} label={menuLabel}
-        items={withPanels(adapter.menu(menu.target), () => { pendingCounters.current = menu.target; })}
+        items={withPanels(menuItems, () => { pendingCounters.current = menu.target; })}
         x={menu.x} y={menu.y} beside={menu.beside} returnFocus={menu.element} onClose={(inside) => {
           const target = pendingCounters.current;
           pendingCounters.current = null;
           // The panel opens once the menu has handed focus back to the card.
           if (target) openCounters(target.id, menu.element, target.ids);
-          else if (inside) refocus.current = menu.target.id;
+          else if (inside && !menu.pile) refocus.current = menu.target.id;
           setMenu(null);
         }} />}
       {counters && counterCard && adapter.counterKinds && <PlayCounterPanel key={counters.id}
@@ -452,13 +486,25 @@ function PileView({ pile }: { pile: PlayPile }) {
   const top = pile.top;
   const text = play.settings.textCards || !top?.face.image;
   const empty = pile.count === 0;
+  const hasMenu = (play.adapter.pileMenu?.(pile.id).length ?? 0) > 0;
   return <div ref={drop.ref} className={styles.pile} data-play-pile={pile.id} data-empty={empty || undefined} {...drop.state} {...drop.handlers}>
     <button type="button" className={styles.pileCard} data-play-id={top?.id}
-      aria-label={`${pile.label}, ${pile.count} ${pile.count === 1 ? 'card' : 'cards'}${top ? `, top card ${top.face.name}` : ''}. Open`}
+      aria-label={`${pile.label}, ${pile.count} ${pile.count === 1 ? 'card' : 'cards'}${top ? `, ${pile.revealed ? 'revealed' : ''} top card ${top.face.name}`.replace(',  ', ', ') : ''}. Open`}
       disabled={!play.adapter.openPile}
       draggable={Boolean(pile.dragId)}
       onClick={() => { play.hover(null, null); play.adapter.openPile?.(pile.id); }}
-      onContextMenu={(e) => { e.preventDefault(); play.hover(null, null); play.adapter.openPile?.(pile.id); }}
+      onContextMenu={(e) => {
+        e.preventDefault();
+        play.hover(null, null);
+        if (hasMenu) play.openPileMenu(pile.id, e.clientX, e.clientY, e.currentTarget);
+        else play.adapter.openPile?.(pile.id);
+      }}
+      onKeyDown={(e) => {
+        if (!hasMenu || !(e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10'))) return;
+        e.preventDefault();
+        const box = e.currentTarget.getBoundingClientRect();
+        play.openPileMenu(pile.id, box.left + box.width / 2, box.top + box.height / 2, e.currentTarget);
+      }}
       onPointerEnter={(e) => { if (top && e.pointerType !== 'touch') play.hover(top, e.currentTarget); }}
       onPointerLeave={() => { if (top) play.hover(null, null); }}
       onDragStart={(e) => {
@@ -470,6 +516,10 @@ function PileView({ pile }: { pile: PlayPile }) {
       }}
       onDragEnd={() => play.setDragging(null)}>
       {empty ? <span aria-hidden="true">{pile.label}</span>
+        : top && pile.revealed ? <>
+          <PlayFaceView face={top.face} textOnly={text} />
+          <span className={styles.eye} aria-hidden="true"><PlayIcon name="eye" /></span>
+        </>
         : top ? <PlayFaceView face={top.face} textOnly={text} /> : <span className={styles.back} aria-hidden="true" />}
       <span className={styles.pileBadge} aria-hidden="true">{pile.count}</span>
     </button>

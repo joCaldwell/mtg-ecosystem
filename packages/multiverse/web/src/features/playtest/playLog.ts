@@ -1,0 +1,148 @@
+import type { PlaytestView, Zone } from "../../api/client.ts";
+import { ZONE_LABELS } from "../../domain/table.ts";
+import { COUNTER_LABELS, counterLabel, PLAYER_COUNTERS } from "./playModel.ts";
+
+type Session = PlaytestView["session"];
+export type LogEntry = Session["log"][number];
+export interface TurnCounts { drawn: number; lands: number; spells: number }
+/** A run of text, or a card's name the reader can point at. */
+export type LogPart = string | { readonly oracle: string; readonly name: string };
+export interface LogLine { key: string; parts: LogPart[]; text: string }
+export interface LogTurn { turn: number; label: string; counts: TurnCounts; lines: LogLine[] }
+
+/** The entries of the current timeline: the session keeps undone entries for
+ * redo, and each entry names the step that produced it. */
+export function visibleLog(session: Session): LogEntry[] {
+  return session.log.filter((entry) => entry.step <= session.frame.step);
+}
+
+const COUNTED = { draw: "drawn", land: "lands", cast: "spells" } as const;
+
+/** The log as lines grouped by turn, oldest first, each turn with its own
+ * draws, lands and spells. Every line is worded from the entry's public view,
+ * so a drawn card or a face-down permanent is never named. Game totals are
+ * the frame's `stats`, which survive log trimming. */
+export function logTurns(session: Session): LogTurn[] {
+  const turns: LogTurn[] = [];
+  visibleLog(session).forEach((entry, index) => {
+    let group = turns.at(-1);
+    if (!group || group.turn !== entry.turn) {
+      group = { turn: entry.turn, label: entry.turn ? `Turn ${entry.turn}` : "Opening hand", counts: { drawn: 0, lands: 0, spells: 0 }, lines: [] };
+      turns.push(group);
+    }
+    const counted = COUNTED[entry.kind as keyof typeof COUNTED];
+    if (counted) group.counts[counted] += entry.count ?? entry.cards?.length ?? 1;
+    const parts = describe(session, entry);
+    group.lines.push({ key: `${entry.step}.${index}`, parts, text: lineText(parts) });
+  });
+  return turns;
+}
+
+/** What every player may know of an entry: a private entry keeps its kind,
+ * count and public labels, never its cards. A face-down entry is private
+ * whatever an older session recorded. */
+export function publicEntry(entry: LogEntry): LogEntry {
+  if (!entry.private && entry.kind !== "face-down") return entry;
+  const { cards: _cards, ...rest } = entry;
+  return { ...rest, private: true };
+}
+
+export function lineText(parts: readonly LogPart[]): string {
+  return parts.map((part) => (typeof part === "string" ? part : part.name)).join("");
+}
+
+const MAX_NAMES = 5;
+/** The cards an entry acted on: one named card in the sentence; several as
+ * a count, listed after a colon; unnamed cards as a count, their public
+ * labels closing the line. `bare` drops "cards" after the count ("Milled 2: A, B"). */
+function subject(session: Session, entry: LogEntry, bare = false): { inline: LogPart[]; list: LogPart[]; listed: boolean } {
+  const n = entry.count ?? entry.cards?.length ?? 0;
+  if (entry.cards?.length) {
+    // A nameless card, such as a copy of a face-down permanent, is described
+    // by what everyone sees of it, never as an empty name.
+    const chips: LogPart[] = entry.cards.map((oracle) => {
+      const card = session.cards[oracle];
+      if (card?.name) return { oracle, name: card.name };
+      return card?.power != null && card.toughness != null
+        ? `a nameless ${card.power}/${card.toughness} ${(card.type_line || "card").toLowerCase()}` : "a card";
+    });
+    if (chips.length === 1 && n <= 1) return { inline: chips, list: [], listed: false };
+    const shown = chips.slice(0, MAX_NAMES), more = chips.length - shown.length;
+    const list = shown.flatMap((chip, i) => (i ? [", ", chip] : [chip]));
+    return { inline: [bare ? String(n) : `${n} cards`], list: more > 0 ? [...list, ` and ${more} more`] : list, listed: true };
+  }
+  const labels = entry.labels?.length ? ` (${entry.labels.join(", ")})` : "";
+  return { inline: [n === 1 ? "a card" : `${n} cards`], list: labels ? [labels] : [], listed: false };
+}
+const the = (z: Zone) => (z === "hand" ? "your hand" : z === "command" ? "the command zone" : z === "companion" ? "the companion zone" : `the ${ZONE_LABELS[z].toLowerCase()}`);
+const ordinal = (n: number) => {
+  const tens = n % 100, ones = n % 10;
+  return `${n}${tens >= 11 && tens <= 13 ? "th" : ones === 1 ? "st" : ones === 2 ? "nd" : ones === 3 ? "rd" : "th"}`;
+};
+/** Where a move put its cards, from the position the server recorded. */
+function into(entry: LogEntry): string {
+  const to = entry.to;
+  if (!to) return "";
+  if (to === "library") {
+    if (entry.position === "bottom") return "on the bottom of the library";
+    if (entry.position === undefined || entry.position === 1) return "on top of the library";
+    return `${ordinal(entry.position)} from the top of the library`;
+  }
+  return `${to === "battlefield" || to === "stack" ? "onto" : "into"} ${the(to)}`;
+}
+const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+/** One entry as a sentence that leads with a verb, from its public view. */
+export function describe(session: Session, raw: LogEntry): LogPart[] {
+  const entry = publicEntry(raw);
+  const n = entry.count ?? entry.cards?.length ?? 0;
+  const from = entry.from && entry.from !== entry.to ? ` from ${the(entry.from)}` : "";
+  const line = (before: string, after = "", bare = false): LogPart[] => {
+    const { inline, list, listed } = subject(session, entry, bare);
+    return [before, ...inline, after, ...(listed ? [": "] : []), ...list].filter((part) => part !== "");
+  };
+  switch (entry.kind) {
+    case "draw": return line("Drew ", entry.position === "bottom" ? " from the bottom" : "", true);
+    case "mill": return line("Milled ", "", true);
+    case "reveal": return line("Revealed ", "", true);
+    case "look": return [`Looked at the top ${n === 1 ? "card" : `${n} cards`}`];
+    case "top-revealed": return [entry.on ? "Started playing with the top card revealed" : "Stopped revealing the top card"];
+    case "land": return line("Played ");
+    case "cast": return line("Cast ", entry.from && entry.from !== "hand" ? from : "");
+    case "resolve": return line("Resolved ", entry.to === "graveyard" ? " into the graveyard" : "");
+    case "move":
+      if (entry.from === "library" && entry.to === "library") return line("Put ", ` ${into(entry)}`);
+      if (entry.to === "exile") return line("Exiled ", from);
+      if (entry.to === "hand" && entry.from && entry.from !== "library") return line("Returned ", ` to your hand${from}`);
+      return line("Put ", ` ${into(entry)}${from}`);
+    case "token": return line("Created ");
+    case "shuffle": return ["Shuffled the library"];
+    case "face-down": return line("Turned ", " face down");
+    case "face-up": return line("Turned ", " face up");
+    case "counter": {
+      const key = entry.name ?? "", d = entry.delta ?? 0;
+      const label = Object.hasOwn(COUNTER_LABELS, key) ? counterLabel(key).toLowerCase() : key;
+      return d >= 0 ? line(`Added ${plural(d, `${label} counter`)} to `) : line(`Removed ${plural(-d, `${label} counter`)} from `);
+    }
+    case "proliferate":
+      if (!entry.cards?.length && !entry.count) return [entry.on ? "Proliferated you" : "Proliferated nothing"];
+      return line("Proliferated ", entry.on ? " and you" : "");
+    case "player-counter": {
+      const label = (PLAYER_COUNTERS.find((c) => c.key === entry.name)?.label ?? entry.name ?? "").toLowerCase();
+      const d = entry.delta ?? 0;
+      return [d >= 0 ? `Got ${d} ${label}` : `Lost ${-d} ${label}`];
+    }
+    case "life": {
+      const d = entry.delta ?? 0;
+      return [`${d >= 0 ? "Gained" : "Lost"} ${Math.abs(d)} life (${entry.value})`];
+    }
+    case "designation":
+      return [entry.name === "initiative"
+        ? (entry.on ? "Took the initiative" : "Lost the initiative")
+        : (entry.on ? "Became the monarch" : "Stopped being the monarch")];
+    case "day-night": return [entry.state === "neither" ? "Cleared day and night" : `Made it ${entry.state}`];
+    // Older sessions logged only the mulligan number.
+    case "mulligan": return [entry.count ? `Mulliganed to ${entry.count}` : "Mulliganed"];
+    case "keep": return entry.count ? line(`Kept ${entry.value}, bottomed `) : [`Kept ${entry.value}`];
+  }
+}

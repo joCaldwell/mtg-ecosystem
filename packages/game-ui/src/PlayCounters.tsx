@@ -13,7 +13,8 @@ export interface PlayToggle {
 /** A small top-layer panel of counters, each with -/+ on its row, and
  * optionally designations and a named "Other" counter with suggestions.
  * Controls the host does not offer stay visible and disabled. It sits beside
- * its anchor, flipping at the window's edge, and never covers it; Escape
+ * its anchor on the side of its row with fewer cards, flipping at the
+ * window's edge, and never covers it; Escape
  * returns focus to the anchor. */
 export function PlayCounterPanel({ title, anchor, rows, suggestions, onStep, toggles = [], onToggle, onOther, onClose }: {
   title: string;
@@ -39,7 +40,17 @@ export function PlayCounterPanel({ title, anchor, rows, suggestions, onStep, tog
     const view = element.ownerDocument.defaultView, box = element.getBoundingClientRect(), at = anchor.getBoundingClientRect();
     const width = view?.innerWidth ?? box.right, height = view?.innerHeight ?? box.bottom, gap = 8;
     const right = at.right + gap, left = at.left - gap - box.width;
-    const x = right + box.width <= width - gap ? right : left >= gap ? left : Math.max(gap, width - box.width - gap);
+    const fitsRight = right + box.width <= width - gap, fitsLeft = left >= gap;
+    // The side of the anchor's row with fewer cards, so it covers fewer.
+    const row = anchor.closest('[data-play-row], [data-play-hand]');
+    let before = 0, after = 0;
+    for (const card of row?.querySelectorAll('[data-play-card]') ?? []) {
+      const r = card.getBoundingClientRect(), c = r.left + r.width / 2;
+      if (c < at.left) before++;
+      else if (c > at.right) after++;
+    }
+    const preferLeft = before < after;
+    const x = preferLeft && fitsLeft ? left : fitsRight ? right : fitsLeft ? left : Math.max(gap, width - box.width - gap);
     const y = Math.max(gap, Math.min(at.top, height - box.height - gap));
     setPosition({ left: x, top: y });
     element.querySelector<HTMLElement>('button:not(:disabled)')?.focus({ preventScroll: true });

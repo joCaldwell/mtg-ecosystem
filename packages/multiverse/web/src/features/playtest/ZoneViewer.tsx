@@ -2,7 +2,7 @@ import { useState, type CSSProperties } from "react";
 import { PlayCardView, type PlayCard } from "@multiverse/game-ui";
 import type { Zone } from "../../api/client.ts";
 import { ZONE_LABELS } from "../../domain/table.ts";
-import { Button, Icon, IconButton, Segmented, TextField } from "../../ui/index.ts";
+import { Button, Icon, IconButton, TextField } from "../../ui/index.ts";
 import type { Destination } from "./playAdapter.ts";
 import styles from "./ZoneViewer.module.css";
 
@@ -16,8 +16,8 @@ const TARGETS: { to: Destination; label: string }[] = [
 ];
 
 /** A zone's cards in a panel beside its pile, sized to them up to a cap.
- * Cards select, drag and open their menu like any table card; the library
- * also shows its top cards in order. */
+ * Cards select, drag and open their menu like any table card. The library
+ * opens here only to search it; looking at its top cards is LibraryLook. */
 export function ZoneViewer({ zone, order, card, selected, playing, onSelect, onMove, onClose }: {
   zone: Zone;
   order: readonly string[];
@@ -28,15 +28,10 @@ export function ZoneViewer({ zone, order, card, selected, playing, onSelect, onM
   onMove: (ids: string[], to: Destination, index?: number) => void;
   onClose: () => void;
 }) {
-  const [query, setQuery] = useState(""),
-    [top, setTop] = useState("7"),
-    [kind, setKind] = useState<"top" | "all">("top");
+  const [query, setQuery] = useState("");
   const library = zone === "library";
-  const count = Math.max(1, Math.min(1000, Number(top) || 1));
   const needle = query.trim().toLocaleLowerCase();
-  // "Top N" searches within those N cards.
-  const visible = (library && kind === "top" ? order.slice(0, count) : order)
-    .filter((id) => !needle || card(id).face.name.toLocaleLowerCase().includes(needle));
+  const visible = order.filter((id) => !needle || card(id).face.name.toLocaleLowerCase().includes(needle));
   // Graveyard and exile read newest first.
   const shown = library ? visible : [...visible].reverse();
   const chosen = order.filter((id) => selected.includes(id));
@@ -46,14 +41,6 @@ export function ZoneViewer({ zone, order, card, selected, playing, onSelect, onM
       onKeyDown={(e) => { if (e.key === "Escape" && !e.defaultPrevented) { e.preventDefault(); onClose(); } }}>
       <header className={styles.header}>
         <h2>{ZONE_LABELS[zone]} <span className={styles.count}>{order.length}</span></h2>
-        {library && (
-          <Segmented label="Library view" value={kind} onChange={(value) => setKind(value)}
-            options={[{ value: "top", label: "Top cards" }, { value: "all", label: "Whole library" }]} />
-        )}
-        {library && kind === "top" && (
-          <TextField type="number" min={1} max={1000} aria-label="Top cards to show" className={styles.number}
-            value={top} onChange={(e) => setTop(e.target.value)} />
-        )}
         <TextField aria-label={`Search ${ZONE_LABELS[zone]}`} placeholder="Find by name" className={styles.search}
           value={query} onChange={(e) => setQuery(e.target.value)} />
         <IconButton label="Close" onClick={onClose}><Icon name="close" /></IconButton>

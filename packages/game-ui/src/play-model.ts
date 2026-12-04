@@ -4,7 +4,7 @@ import type { ReactNode } from 'react';
  * whatever it is allowed to show; the table reads no card text for meaning and
  * decides nothing about legality. Ids are opaque handles. */
 
-export type PlayIconName = 'poison' | 'energy' | 'experience' | 'rad' | 'monarch' | 'initiative' | 'tax' | 'plus' | 'minus' | 'close' | 'loyalty' | 'shield' | 'link';
+export type PlayIconName = 'poison' | 'energy' | 'experience' | 'rad' | 'monarch' | 'initiative' | 'tax' | 'plus' | 'minus' | 'close' | 'loyalty' | 'shield' | 'link' | 'day' | 'night' | 'eye';
 
 /** A counter, mark or player counter: a short label and an optional value. */
 export interface PlayBadge {
@@ -50,7 +50,11 @@ export interface PlayCard {
   readonly stackKey?: string | null;
   /** Cards tucked under this one on the battlefield. */
   readonly attachments?: readonly PlayCard[];
+  /** Shown as a card back on the table; `face` is what every player sees. */
   readonly faceDown?: boolean;
+  /** A face-down card's real face, when this viewer may see it. Only the
+   * hover preview shows it. */
+  readonly hiddenFace?: PlayFace | null;
 }
 
 export interface PlayLane {
@@ -66,6 +70,9 @@ export interface PlayPile {
   readonly count: number;
   /** Shown face up when present; otherwise the pile shows a card back. */
   readonly top?: PlayCard | null;
+  /** The top card is revealed in place, as a library's can be: the pile
+   * keeps its back and the card peeks out from it. */
+  readonly revealed?: boolean;
   /** The handle a drag from the pile moves, if the host allows it. */
   readonly dragId?: string | null;
 }
@@ -158,6 +165,8 @@ export interface PlayAdapter {
   toggleDesignation?(key: string): void;
   setLife?(value: number): void;
   openPile?(id: string): void;
+  /** A pile's menu, such as library actions, opened by right-click or the menu key. */
+  pileMenu?(id: string): readonly PlayMenuItem[];
 }
 
 export interface PlaySettings {
@@ -171,6 +180,9 @@ export interface PlayDrawer {
   readonly title: string;
   readonly onClose: () => void;
   readonly content: ReactNode;
+  /** The content fills the drawer and scrolls itself, so its sticky headings
+   * belong to its own scroll container. */
+  readonly fill?: boolean;
 }
 
 /** Every card attached to this one, directly or through a chain, host-first. */
