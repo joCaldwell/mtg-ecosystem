@@ -100,16 +100,6 @@ impl RulesTxn {
     }
 
     #[inline]
-    pub(super) fn finish_turn_draw_attempt(
-        &mut self,
-        player: PlayerId,
-        remaining: Quantity,
-        to_command: bool,
-    ) -> Result<(), String> {
-        finish_turn_draw_attempt(self, player, remaining, to_command)
-    }
-
-    #[inline]
     pub(crate) fn enter_turn_step(&mut self) -> Result<(), String> {
         enter_turn_step(self)
     }
@@ -276,25 +266,16 @@ fn cleanup_discard_count(txn: &RulesTxn, player: PlayerId) -> Result<usize, Stri
         .to_u32()
         .map_or(0, |limit| hand_size.saturating_sub(limit as usize)))
 }
-fn turn_draw_step(txn: &mut RulesTxn, player: PlayerId, remaining: Quantity) -> Result<(), String> {
-    if !txn.is_live(player) {
-        return txn.grant_turn_priority();
-    }
-    if let Some(card) = txn.top_library_card(player)
-        && txn.offer_commander_draw(player, card, &remaining)?
-    {
-        return Ok(());
-    }
-    txn.finish_turn_draw_attempt(player, remaining, false)
-}
-fn finish_turn_draw_attempt(
+fn turn_draw_step(
     txn: &mut RulesTxn,
     player: PlayerId,
     mut remaining: Quantity,
-    to_command: bool,
 ) -> Result<(), String> {
+    if !txn.is_live(player) {
+        return txn.grant_turn_priority();
+    }
     txn.commit(
-        ProposedEvent::DrawAttempt { player, to_command },
+        ProposedEvent::DrawAttempt { player },
         BatchCause::DrawStep { player },
     )?;
     remaining.subtract(&Quantity::from(1));

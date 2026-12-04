@@ -466,12 +466,6 @@ impl RulesTxn {
         cast_as_adventure(self, entry)
     }
 
-    /// CR 614.1a: the departure fixed as the spell was cast.
-    #[inline]
-    pub(super) fn stack_departure(&self, entry: &StackInstance, destination: Zone) -> Zone {
-        stack_departure(self, entry, destination)
-    }
-
     /// CR 702.34a, 702.133a: a card cast from its owner's graveyard through
     /// flashback or jump-start is exiled when it would leave the stack.
     /// Retrace has no departure replacement.
@@ -1701,17 +1695,6 @@ fn cast_as_adventure(txn: &RulesTxn, entry: &StackInstance) -> Result<bool, Stri
         && !txn.is_spell_copy(entry)
         && entry.source_id()?.face == CardFace::Back
         && txn.definition(entry.source_id()?.card)?.layout == FaceLayout::Adventurer)
-}
-fn stack_departure(_txn: &RulesTxn, entry: &StackInstance, destination: Zone) -> Zone {
-    match entry.departure {
-        StackDeparture::Unchanged => destination,
-        StackDeparture::ExileInsteadOfGraveyard
-            if !matches!(destination, Zone::Graveyard { .. }) =>
-        {
-            destination
-        }
-        StackDeparture::ExileInsteadOfGraveyard | StackDeparture::ExileOnLeaveStack => Zone::Exile,
-    }
 }
 fn printed_departure(txn: &RulesTxn, entry: &StackInstance) -> StackDeparture {
     if entry.kind.is_spell()

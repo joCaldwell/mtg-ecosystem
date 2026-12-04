@@ -119,40 +119,35 @@ fn validate_kernel_task(txn: &RulesTxn, task: &Task, depth: usize) -> Result<(),
         return Err("missing kernel completion".into());
     }
     txn.validate_step_address(task)?;
+    // A replacement order saves the step it will replay. That step still
+    // owns its picks and progress while the replacement decision is active.
+    let active = depth == txn.state.rules.frames.len()
+        || matches!(&txn.state.rules.frame, Frame::ReplacementOrder { order } if order.resume.0 == depth);
     match (&task.stage, node) {
-        (Stage::Step(StepProgress::SelectCaptured { captured }), Node::Do(_))
-            if depth == txn.state.rules.frames.len() =>
-        {
+        (Stage::Step(StepProgress::SelectCaptured { captured }), Node::Do(_)) if active => {
             txn.validate_captured_selection(task, captured)
         }
         (Stage::Step(StepProgress::Search { search: progress }), Node::Do(Verb::Search { .. }))
-            if depth == txn.state.rules.frames.len() =>
+            if active =>
         {
             txn.validate_search(task, progress)
         }
-        (Stage::Step(StepProgress::PartitionCaptured { captured }), Node::Do(_))
-            if depth == txn.state.rules.frames.len() =>
-        {
+        (Stage::Step(StepProgress::PartitionCaptured { captured }), Node::Do(_)) if active => {
             txn.validate_partition(task, captured)
         }
-        (Stage::Step(progress), Node::Do(verb @ Verb::Draw { .. }))
-            if depth == txn.state.rules.frames.len()
-                || matches!(txn.state.rules.frame, Frame::CommanderReturn {
-                        continuation: CommanderContinuation::ResolutionDraw { resume }, ..
-                    } if resume.0 == depth) =>
-        {
+        (Stage::Step(progress), Node::Do(verb @ Verb::Draw { .. })) if active => {
             txn.validate_sequence(task, progress, verb)
         }
         (
             Stage::Step(progress @ StepProgress::Collect { .. }),
             Node::Do(Verb::Sacrifice { .. } | Verb::Discard { .. }),
-        ) if depth == txn.state.rules.frames.len() => txn.validate_collect(task, progress),
+        ) if active => txn.validate_collect(task, progress),
         (
             Stage::Step(progress @ StepProgress::Sample { .. }),
             Node::Do(Verb::Discard { random: true, .. }),
-        ) if depth == txn.state.rules.frames.len() => txn.validate_sample(task, progress),
+        ) if active => txn.validate_sample(task, progress),
         (Stage::Step(StepProgress::SampleCards { .. }), Node::Do(Verb::Search { .. }))
-            if depth == txn.state.rules.frames.len() =>
+            if active =>
         {
             txn.validate_sampled_cards(task)
         }
@@ -160,7 +155,7 @@ fn validate_kernel_task(txn: &RulesTxn, task: &Task, depth: usize) -> Result<(),
             txn.validate_plays(task, play, depth)
         }
         (Stage::Step(progress @ StepProgress::Moves { .. }), Node::Do(Verb::Move { .. }))
-            if depth == txn.state.rules.frames.len() =>
+            if active =>
         {
             txn.validate_moves(task, progress)
         }

@@ -744,6 +744,18 @@ fn predicate_in_layer(filter: &Pred, layer: Layer) -> bool {
     })
 }
 
+/// CR 400.6, 614.1a: a zone replacement reads the proposed mover's
+/// current-zone type and card/token status. No choice or member is read.
+fn move_subject(filter: &Pred) -> bool {
+    filter.0.iter().all(|atom| match atom {
+        Atom::Type { .. } | Atom::Token | Atom::NotToken => true,
+        Atom::AnyOf { alternatives } => {
+            !alternatives.is_empty() && alternatives.iter().all(move_subject)
+        }
+        _ => false,
+    })
+}
+
 pub(super) fn condition_set(set: &SetExpr) -> bool {
     match set {
         SetExpr::Matching { zone, filter } => {
@@ -1902,12 +1914,30 @@ impl crate::StaticAbility {
                                     | ZoneExpr::Stack
                             )
                         };
-                        self.functioning_zone == crate::FunctioningZone::Any
-                            && condition.is_none()
-                            && matches!(effect, ReplacementRule::Move {
-                                affects: Scope::Source, from, to,
-                                instead: Destination::Exile,
-                            } if from.as_ref().is_none_or(public) && public(to))
+                        condition.is_none()
+                            && match effect {
+                                ReplacementRule::Move {
+                                    affects: Scope::Source,
+                                    from,
+                                    to,
+                                    instead: Destination::Exile,
+                                } => {
+                                    self.functioning_zone == crate::FunctioningZone::Any
+                                        && from.as_ref().is_none_or(public)
+                                        && public(to)
+                                }
+                                ReplacementRule::Move {
+                                    affects:
+                                        Scope::Matching {
+                                            filter,
+                                            member: None,
+                                        },
+                                    from: None | Some(ZoneExpr::Battlefield),
+                                    to: ZoneExpr::Graveyards,
+                                    instead: Destination::Exile,
+                                } => on_battlefield && move_subject(filter),
+                                _ => false,
+                            }
                     }
                     StaticRule::SpellCost {
                         affects,

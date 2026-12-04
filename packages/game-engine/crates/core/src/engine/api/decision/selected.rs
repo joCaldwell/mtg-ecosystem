@@ -218,14 +218,22 @@ fn validate_pending(txn: &RulesTxn, pending: &PendingInput) -> Result<(), String
     {
         return Err("spell copy target offer changed".into());
     }
-    // CR 701.22a, 701.23a, 701.25a, 903.9b: nothing can change a library
-    // choice, or the command-zone choice of a found commander, while it
-    // waits, so its complete saved table, unselected rows included, must
-    // be the current offer; no remapping applies.
+    // CR 701.22a, 701.23a, 701.25a: the saved library table must agree
+    // with the current offer, including its unselected rows.
     if !unchanged
         && matches!(&txn.state.rules.frame, Frame::Kernel { task } if task.has_library_choice())
     {
         return Err("library choice offer changed".into());
+    }
+    // CR 616.1, 903.9b: each move answer names an alternative of this
+    // exact proposal. In particular, swapping the flags reverses consent.
+    if matches!(
+        &txn.state.rules.frame,
+        Frame::ReplacementOrder { order } if order.request.as_ref().is_some_and(|request|
+            matches!(request.choice, crate::engine::replacement::ReplacementChoice::Move { .. }))
+    ) && (!unchanged || original.id != pending.decision_id)
+    {
+        return Err("move replacement offer changed".into());
     }
     if unchanged {
         return Ok(());

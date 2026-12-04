@@ -194,18 +194,22 @@ fn eye_spy_shows_the_top_card_only_while_it_resolves() {
     }
 }
 
-/// CR 701.20a, 701.20e: Dryad Greenseeker's look is private, and only a land
-/// it takes is revealed. A taken land is known in hand to every seat; a
-/// declined land and a non-land top card look the same to every other seat,
-/// in both the observation and the stored history.
+/// CR 701.20a, 701.20e, 402.3: Dryad Greenseeker's look is private, and
+/// only a land it takes is revealed. Its looker is asked whatever the card
+/// is, so while the question is pending every other seat sees the same
+/// thing whether or not the card is a land. A taken land is known in hand to
+/// every seat; a declined land and a non-land card look the same to every
+/// other seat afterwards too.
 #[test]
 fn dryad_greenseeker_reveals_only_the_land_it_takes() {
     let library = Zone::Library { owner: PlayerId(0) };
+    let mut pending = vec![];
     let mut quiet = vec![];
-    for (top, choice) in [
-        ("Forest", Some(true)),
-        ("Forest", Some(false)),
-        ("Grizzly Bears", None),
+    for (top, accept) in [
+        ("Forest", true),
+        ("Forest", false),
+        ("Grizzly Bears", true),
+        ("Grizzly Bears", false),
     ] {
         let mut g = Game::with_trace(
             four(&[DRYAD_GREENSEEKER])
@@ -216,22 +220,21 @@ fn dryad_greenseeker_reveals_only_the_land_it_takes() {
             TraceMode::Detailed,
         );
         activate(&mut g, 0);
-        if let Some(accept) = choice {
-            let d = next_choice(&mut g);
-            assert_eq!(
-                (d.player, &d.reason),
-                (PlayerId(0), &Reason::OptionalEffect)
-            );
-            assert_recoverable((&g).into());
-            assert_eq!(shown(&g, 0, library), 1);
-            for seat in 1..4 {
-                assert_eq!(shown(&g, seat, library), 0, "seat {seat} saw the look");
-            }
-            optional(&mut g, 0, accept);
+        let d = next_choice(&mut g);
+        assert_eq!(
+            (d.player, &d.reason),
+            (PlayerId(0), &Reason::OptionalEffect)
+        );
+        assert_recoverable((&g).into());
+        assert_eq!(shown(&g, 0, library), 1);
+        for seat in 1..4 {
+            assert_eq!(shown(&g, seat, library), 0, "seat {seat} saw the look");
         }
+        pending.push((1..4).map(|seat| observation(&g, seat)).collect::<Vec<_>>());
+        optional(&mut g, 0, accept);
         settle(&mut g);
         let card = Driver::object(&g, 1);
-        if choice == Some(true) {
+        if top == "Forest" && accept {
             assert_eq!(g.zone(card), Some(Zone::Hand { owner: PlayerId(0) }));
             for seat in 0..4 {
                 assert_eq!(known_hand(&g, seat), [(PlayerId(0), identity("Forest"))]);
@@ -241,7 +244,14 @@ fn dryad_greenseeker_reveals_only_the_land_it_takes() {
         assert_eq!(g.zone(card), Some(library));
         quiet.push((1..4).map(|seat| observation(&g, seat)).collect::<Vec<_>>());
     }
-    assert!(quiet[0] == quiet[1], "a declined land differs from no land");
+    assert!(
+        pending.iter().all(|views| *views == pending[0]),
+        "a pending question showed whether the looked-at card matched"
+    );
+    assert!(
+        quiet.iter().all(|views| *views == quiet[0]),
+        "a declined land differs from no land"
+    );
 }
 
 /// CR 701.20a: Coiling Oracle reveals its top card to every seat; a non-land

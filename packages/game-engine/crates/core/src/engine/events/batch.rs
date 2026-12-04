@@ -1239,12 +1239,19 @@ fn apply_group(
             let offset = out.len();
             let mut facts = vec![];
             let mut orders = BTreeMap::new();
-            for event in occurrences {
+            for (index, event) in occurrences.iter().enumerate() {
                 let before = common.facts(&[event], authority.entry_overrides())?;
                 let mut validation = common.fork();
-                if let Err(error) =
-                    validation.apply_prepared_occurrence(event, Some(&before), authority)
-                {
+                path.push(u32::try_from(index).map_err(|_| "event path resource limit")?);
+                let movement = MoveContext::for_leaf(batch, path, cause, Some(&common));
+                let result = validation.apply_occurrence_with_entry_state(
+                    event,
+                    Some(&before),
+                    authority,
+                    movement,
+                );
+                path.pop();
+                if let Err(error) = result {
                     if let Some(request) = validation.replacement_request.take() {
                         // CR 616.1, 101.4: pick the next chooser in APNAP
                         // order, keeping the first member for each player.
@@ -1405,7 +1412,7 @@ fn apply_leaf(
         replaced.as_ref().unwrap_or(proposed),
         Some(&before),
         authority,
-        common,
+        MoveContext::for_leaf(batch, path, cause, common),
     )?;
     if let Some(production) = actual
         .mana

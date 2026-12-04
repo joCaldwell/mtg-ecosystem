@@ -750,7 +750,7 @@ fn exiling_instruction_captures_only_the_actual_exile() {
             redirect: Some(ZoneRedirect {
                 proposed_destination: Zone::Exile,
                 destination,
-                effect: None,
+                applied: vec![MoveReplacementKey::Commander],
             }),
             ..movement
         },

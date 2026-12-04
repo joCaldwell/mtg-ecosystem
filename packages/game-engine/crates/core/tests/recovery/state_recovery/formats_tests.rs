@@ -33,11 +33,11 @@ use std::collections::BTreeSet;
 
 const OBSERVATION_PIN: (u32, &str) = (
     119,
-    "e4df20a0300d48e0b56652492c8a6f7b882df4341302af08e7f07cbb985c984a",
+    "9fcd3102b01ad3ef783e31e85a626f9cc6c51284248c6ea3782a5dbbe877376d",
 );
 const SNAPSHOT_PIN: (u32, &str) = (
     151,
-    "4deacc9cc21ff5adfa3960ad681617beb5b1c758b8bd1418119f0116860cda5f",
+    "4fb0760ea0c051f369bccb18dd59229b197d2b81ceadad1714dd1cdb21c25604",
 );
 const WORK_PIN: (u32, &str) = (
     71,
@@ -551,7 +551,7 @@ fn library_entry_shapes() -> Vec<String> {
         )
     };
     let search_entry = search(serde_json::json!({
-        "phase": "entry", "found": [object], "choices": [[object, false]],
+        "phase": "entry", "found": [object],
         "answers": {
             "hosts": [[object, object]],
             "paid": [[object, true]],
@@ -586,17 +586,16 @@ fn library_entry_shapes() -> Vec<String> {
         "select_captured",
         serde_json::json!({"phase": "order", "selected": [object]}),
     );
-    let commander = capture(
+    let selected_move = capture(
         "select_captured",
         serde_json::json!({
-            "phase": "redirect",
+            "phase": "settle",
             "selected": [object],
             "ordered": [],
-            "choices": [[object, false]],
         }),
     );
-    let found_commander = search(serde_json::json!({
-        "phase": "redirect", "found": [object], "choices": [[object, false]],
+    let found_move = search(serde_json::json!({
+        "phase": "settle", "found": [object],
     }));
     let mut bottomed = completed.clone();
     bottomed["state"]["frame"]["frame"]["outcomes"][0] =
@@ -641,8 +640,8 @@ fn library_entry_shapes() -> Vec<String> {
         grouped,
         look,
         order,
-        commander,
-        found_commander,
+        selected_move,
+        found_move,
         bottomed,
         partition_select,
         partition_top,
@@ -1470,11 +1469,17 @@ fn suspended_commander_move() -> Game {
         Driver::request(&mut game, u64::MAX).reason,
         Reason::CommanderReturn { .. }
     ));
-    let snapshot: Value = serde_json::from_str(&game.snapshot().unwrap()).unwrap();
-    assert_eq!(
-        snapshot["state"]["frame"]["task"]["stage"]["progress"],
-        "moves"
+    let Frame::ReplacementOrder { order } = &game.state.rules.frame else {
+        panic!("expected move settlement order");
+    };
+    let saved = &game.state.rules.frames[order.resume.0];
+    assert!(
+        matches!(saved, Frame::Resolve { .. } | Frame::Kernel { .. }),
+        "{saved:?}"
     );
+    let request = serde_json::to_value(&order.request).unwrap();
+    assert_eq!(request["choice"]["choice"], "move");
+    assert_eq!(request["choice"]["offer"]["commander_consent"], true);
     game
 }
 
@@ -3057,13 +3062,7 @@ fn settled_action_shapes() -> String {
                     ..Default::default()
                 },
             ),
-            (
-                ProposedEvent::DrawAttempt {
-                    player,
-                    to_command: false
-                },
-                EventFacts::default(),
-            ),
+            (ProposedEvent::DrawAttempt { player }, EventFacts::default()),
             (
                 ProposedEvent::CounterStackObject {
                     target: StackId(0),
@@ -3096,7 +3095,10 @@ fn settled_action_shapes() -> String {
                         redirect: Some(ZoneRedirect {
                             proposed_destination: graveyard,
                             destination: Zone::Exile,
-                            effect: Some(EffectId(1)),
+                            applied: vec![MoveReplacementKey::Static {
+                                source: object,
+                                ability: 0
+                            }],
                         }),
                     }),
                     ..Default::default()

@@ -397,6 +397,13 @@ pub fn encode(
             Candidate::Replacement {
                 choice: ReplacementOption::Damage { .. },
             } => (3, -1, -1, 0, 0),
+            Candidate::Replacement {
+                choice:
+                    ReplacementOption::Move {
+                        destination,
+                        grants_play,
+                    },
+            } => (19, -1, -1, zone(*destination), i32::from(*grants_play)),
             Candidate::CostTerm { order } => (
                 18,
                 -1,

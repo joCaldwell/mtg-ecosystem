@@ -3214,12 +3214,12 @@ impl<'a> Walker<'a> {
                 // CR 614.1a: this static replacement's affected object is
                 // the object named in the replaced move.
                 Reference::Object(ObjectRef::ReplacementEventObject(_))
-                    if self
+                    if let Some(affected) = self
                         .paths
                         .ability("")
-                        .is_some_and(|block| affected_source(block, path)) =>
+                        .and_then(|block| affected_move(block, path)) =>
                 {
-                    self.refer(path.to_owned(), source());
+                    self.refer(path.to_owned(), affected);
                 }
                 // CR 614.1a: the folded "exile it instead" exiles the spell
                 // the preceding resolution cast made.
@@ -4282,36 +4282,39 @@ fn symbol_factor(before_brace: &str) -> Proof<u64> {
 /// CR 614.1a: the affected object of the source's proposed move is the
 /// source itself ("if this would die, exile it instead"). The static
 /// lowerer proves the complete replacement.
-fn affected_source(ability: &ast::Ability, path: &str) -> bool {
+fn affected_move(ability: &ast::Ability, path: &str) -> Option<ResolvedRef> {
     if path != "/effect/replacement/replace/effects/0/steps/0/what" {
-        return false;
+        return None;
     }
     let ast::Ability::Static(block) = ability else {
-        return false;
+        return None;
     };
     let ast::StaticEffect::Replacement(replacement) = block.effect.as_ref() else {
-        return false;
+        return None;
     };
     let ast::ReplacementEvent::MoveZone(event) = replacement.replacement.event.as_ref() else {
-        return false;
+        return None;
     };
     let ast::ReplacementInstructionReplace::Effects(effect) =
         replacement.replacement.replace.as_ref()
     else {
-        return false;
+        return None;
     };
-    matches!(
-        event.what.as_ref(),
-        ast::ObjectRef::SelfObject(_) | ast::ObjectRef::This(_)
-    ) && effect
-        .effects
-        .first()
-        .and_then(|sentence| sentence.steps.first())
-        .is_some_and(|step| {
-            matches!(step, ast::Effect::Exile(exile) if matches!(exile.what.as_ref(),
-                ast::ObjectRef::ReplacementEventObject(object)
-                    if object.role == ast::ObjectRefReplacementEventObjectRole::Affected))
-        })
+    let step = effect.effects.first()?.steps.first()?;
+    let ast::Effect::Exile(exile) = step else {
+        return None;
+    };
+    let ast::ObjectRef::ReplacementEventObject(object) = exile.what.as_ref() else {
+        return None;
+    };
+    if object.role != ast::ObjectRefReplacementEventObjectRole::Affected {
+        return None;
+    }
+    match event.what.as_ref() {
+        ast::ObjectRef::SelfObject(_) | ast::ObjectRef::This(_) => Some(source()),
+        ast::ObjectRef::Filter(_) => Some(bound_var("/effect/replacement/event/what")),
+        _ => None,
+    }
 }
 
 #[cfg(test)]

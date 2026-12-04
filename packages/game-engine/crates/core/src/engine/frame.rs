@@ -96,8 +96,6 @@ macro_rules! frame_walk {
                     destination: _,
                     continuation,
                 } => match & $($mutability)? *continuation {
-                    CommanderContinuation::ResolutionDraw { .. } => {}
-                    CommanderContinuation::Draw { .. } => {}
                     CommanderContinuation::StateBased { resume: _ } => {},
                     CommanderContinuation::StateBasedBatch {
                         remaining: _,
@@ -182,8 +180,7 @@ macro_rules! frame_parent {
             Self::CommanderReturn {
                 continuation:
                     CommanderContinuation::StateBased { resume }
-                    | CommanderContinuation::StateBasedBatch { resume, .. }
-                    | CommanderContinuation::ResolutionDraw { resume },
+                    | CommanderContinuation::StateBasedBatch { resume, .. },
                 ..
             } => Some(resume),
             Self::TriggerOrder { placement } | Self::TriggerTargets { placement, .. } => {
@@ -208,12 +205,11 @@ macro_rules! frame_parent {
             | Self::Targets { cast }
             | Self::Mana { cast }
             | Self::Payment { cast, .. } => cast_link!($($mutable)? cast),
-            Self::CommanderReturn { continuation: CommanderContinuation::Draw { .. }, .. }
 
 
 
 
-            | Self::TurnFaceUp { .. }
+            Self::TurnFaceUp { .. }
             | Self::AttackPayment { .. }
             | Self::Setup
             | Self::Attackers

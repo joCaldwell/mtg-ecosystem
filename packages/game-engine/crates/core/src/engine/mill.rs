@@ -7,9 +7,9 @@ impl RulesTxn {
         &mut self,
         player: PlayerId,
         objects: &[ObjectId],
-        before: Option<&PreEventFacts>,
+        movement: events::MoveContext<'_>,
     ) -> Result<Vec<MoveOutcome>, String> {
-        move_library_cards_to_graveyard(self, player, objects, before)
+        move_library_cards_to_graveyard(self, player, objects, movement)
     }
 
     #[inline]
@@ -18,9 +18,9 @@ impl RulesTxn {
         player: PlayerId,
         count: &Quantity,
         cards: &[ObjectId],
-        before: Option<&PreEventFacts>,
+        movement: events::MoveContext<'_>,
     ) -> Result<EventFacts, String> {
-        apply_mill(self, player, count, cards, before)
+        apply_mill(self, player, count, cards, movement)
     }
 }
 
@@ -28,28 +28,21 @@ fn move_library_cards_to_graveyard(
     txn: &mut RulesTxn,
     player: PlayerId,
     objects: &[ObjectId],
-    before: Option<&PreEventFacts>,
+    movement: events::MoveContext<'_>,
 ) -> Result<Vec<MoveOutcome>, String> {
     let mut movements = Vec::with_capacity(objects.len());
-    for object in objects {
+    for (index, object) in objects.iter().enumerate() {
         if txn.current(*object)?.zone != (Zone::Library { owner: player }) {
             return Err("library movement source invariant".into());
         }
-        let actual = txn.apply_occurrence_with_prior(
-            &ProposedEvent::Move {
-                object: *object,
-                destination: Zone::Graveyard { owner: player },
-            },
-            before,
-        )?;
-        let EventFacts {
-            movement: Some(movement),
-            ..
-        } = actual
-        else {
-            return Err("library graveyard movement invariant".into());
-        };
-        movements.push(movement);
+        let member = u32::try_from(index).map_err(|_| "library move member limit")?;
+        movements.push(txn.apply_move(
+            *object,
+            Zone::Graveyard { owner: player },
+            (None, false),
+            events::MoveContext { member, ..movement },
+            Default::default(),
+        )?);
     }
     // These exact successors are now public. Allocation follows the public move
     // order, never hidden physical IDs; the enclosing staged batch owns rollback.
@@ -63,7 +56,7 @@ fn apply_mill(
     player: PlayerId,
     count: &Quantity,
     cards: &[ObjectId],
-    before: Option<&PreEventFacts>,
+    movement: events::MoveContext<'_>,
 ) -> Result<EventFacts, String> {
     if !txn.is_live(player)
         || count <= &Quantity::zero()
@@ -71,7 +64,7 @@ fn apply_mill(
     {
         return Err("invalid mill prefix".into());
     }
-    let movements = txn.move_library_cards_to_graveyard(player, cards, before)?;
+    let movements = txn.move_library_cards_to_graveyard(player, cards, movement)?;
     Ok(EventFacts {
         movements,
         action: Some(ZoneAction::Mill { player }),

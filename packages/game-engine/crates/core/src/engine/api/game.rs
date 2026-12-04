@@ -36,6 +36,9 @@ testkit_fields! {
         pub(in crate::engine) actual_journal: Option<Box<ActualJournal>>,
         // Present only on the private CR 614.12 lookahead fork.
         pub(in crate::engine) prospective_entry: Option<battlefield_entry::ProspectiveEntryState>,
+        // A proposal is addressed relative to its replayed step. Concessions
+        // can commit other batches before that step resumes (CR 800.4a).
+        pub(in crate::engine) step_first_batch: Option<u64>,
         // CR 616.1 answers given while a suspended step replays; empty
         // otherwise. Every fork of the replaying step reads them.
         pub(in crate::engine) replacement_answers: Arc<[replacement::OrderAnswer]>,
@@ -269,6 +272,7 @@ impl RulesTxn {
             in_rule_step: false,
             actual_journal: None,
             prospective_entry: None,
+            step_first_batch: None,
             replacement_answers: Arc::new([]),
             replacement_request: None,
             quantity_log: vec![],
@@ -304,6 +308,7 @@ impl RulesTxn {
             published: self.published.clone(),
             actual_journal: self.actual_journal.clone(),
             prospective_entry: self.prospective_entry.clone(),
+            step_first_batch: self.step_first_batch,
             replacement_answers: self.replacement_answers.clone(),
             replacement_request: None,
             quantity_log: vec![],
