@@ -104,7 +104,7 @@ pub(super) fn fold(instructions: &mut Vec<Instruction>, base: usize) -> Result<(
     Ok(())
 }
 
-fn fold_node(node: &mut Node) -> Result<(), Failure> {
+pub(super) fn fold_node(node: &mut Node) -> Result<(), Failure> {
     match node {
         Node::Seq(members) => fold_members(members),
         Node::If {
@@ -112,6 +112,16 @@ fn fold_node(node: &mut Node) -> Result<(), Failure> {
         } => {
             fold_node(then)?;
             otherwise.as_deref_mut().map_or(Ok(()), fold_node)
+        }
+        Node::Inspect {
+            var,
+            viewer,
+            visibility: kir::InspectVisibility::Private,
+            body,
+            ..
+        } => {
+            fold_node(body)?;
+            ask_unconditionally(*var, viewer, body)
         }
         Node::Choose { body, .. }
         | Node::ForEach { body, .. }
@@ -133,10 +143,25 @@ fn fold_members(members: &mut Vec<Node>) -> Result<(), Failure> {
             && let Some(last) = last_reader(&members[at + 1..], &shown_vars(&members[at])?)?
         {
             let end = at + 2 + last;
-            if members[at + 1..].iter().any(|member| {
-                kir::step_reads(member)
-                    .is_none_or(|reads| reads.range(at as u32 + 1..).next().is_some())
-            }) {
+            // A moved member's step reads resolve against the new body
+            // sequence, so any of them would be renumbered; a member left
+            // outside shifts only if it reads a step after the inspection.
+            let readdressed = |member: &Node, moved: bool| {
+                kir::step_reads(member).is_none_or(|reads| {
+                    if moved {
+                        !reads.is_empty()
+                    } else {
+                        reads.range(at as u32 + 1..).next().is_some()
+                    }
+                })
+            };
+            if members[at + 1..end]
+                .iter()
+                .any(|member| readdressed(member, true))
+                || members[end..]
+                    .iter()
+                    .any(|member| readdressed(member, false))
+            {
                 return reject("readdressed_step");
             }
             let readers: Vec<Node> = members.drain(at + 1..end).collect();
@@ -149,4 +174,97 @@ fn fold_members(members: &mut Vec<Node>) -> Result<(), Failure> {
         at += 1;
     }
     Ok(())
+}
+
+/// Whether `condition` reads the inspected variable `var`.
+fn reads_var(condition: &kir::Cond, var: u32) -> Result<bool, Failure> {
+    let probe = Node::If {
+        condition: condition.clone(),
+        then: Box::new(Node::Seq(vec![])),
+        otherwise: None,
+    };
+    match kir::bound_reads(&probe) {
+        Some(reads) => Ok(reads.contains(&var)),
+        None => reject("unscanned_reader"),
+    }
+}
+
+/// Whether performing `node` may ask a player to decide.
+fn decides(node: &Node) -> bool {
+    match node {
+        Node::Optional { .. }
+        | Node::Choose { .. }
+        | Node::IfPays { .. }
+        | Node::UnlessPays { .. } => true,
+        Node::Seq(members) => members.iter().any(decides),
+        Node::If {
+            then, otherwise, ..
+        } => decides(then) || otherwise.as_deref().is_some_and(decides),
+        Node::ForEach { body, .. } | Node::Inspect { body, .. } => decides(body),
+        Node::Do(_) | Node::Delayed { .. } | Node::Reflexive { .. } => false,
+    }
+}
+
+/// CR 402.3, 701.20e: only `viewer` saw the cards of a private look
+/// (`var`), so whether a question is asked must not depend on them: every
+/// other player sees a decision pending. "If it's a land card, you may put
+/// it onto the battlefield" asks its looker whatever the card is, and does
+/// nothing for a card that does not match (`Optional` over `If`). That
+/// rewrite is made only for the body's last instruction, so no later
+/// instruction reads the recorded decision (CR 118.12). Any other decision
+/// under a condition on the looked-at cards rejects as
+/// `compose.inspection:private_match_decision`.
+fn ask_unconditionally(var: u32, viewer: &kir::PlayerExpr, body: &mut Node) -> Result<(), Failure> {
+    if let Node::Seq(members) = body
+        && let Some(last) = members.last_mut()
+        && let Node::If {
+            condition,
+            then,
+            otherwise: None,
+        } = last
+        && let Node::Optional { chooser, node } = then.as_mut()
+        && chooser == viewer
+        && reads_var(condition, var)?
+    {
+        let asked = Node::Optional {
+            chooser: chooser.clone(),
+            node: Box::new(Node::If {
+                condition: condition.clone(),
+                then: std::mem::replace(node, Box::new(Node::Seq(vec![]))),
+                otherwise: None,
+            }),
+        };
+        *last = asked;
+    }
+    hidden_match_decides(var, body)
+}
+
+fn hidden_match_decides(var: u32, node: &Node) -> Result<(), Failure> {
+    match node {
+        Node::If {
+            condition,
+            then,
+            otherwise,
+        } => {
+            if reads_var(condition, var)?
+                && (decides(then) || otherwise.as_deref().is_some_and(decides))
+            {
+                return reject("private_match_decision");
+            }
+            hidden_match_decides(var, then)?;
+            otherwise
+                .as_deref()
+                .map_or(Ok(()), |node| hidden_match_decides(var, node))
+        }
+        Node::Seq(members) => members
+            .iter()
+            .try_for_each(|member| hidden_match_decides(var, member)),
+        Node::Choose { body, .. }
+        | Node::ForEach { body, .. }
+        | Node::Inspect { body, .. }
+        | Node::Optional { node: body, .. }
+        | Node::UnlessPays { node: body, .. }
+        | Node::IfPays { node: body, .. } => hidden_match_decides(var, body),
+        Node::Do(_) | Node::Delayed { .. } | Node::Reflexive { .. } => Ok(()),
+    }
 }

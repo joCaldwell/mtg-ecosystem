@@ -995,6 +995,13 @@ fn performable(txn: &RulesTxn, task: &Task, node: &Node) -> Result<bool, String>
             domain: ChoiceDomain::Instructions { options },
             ..
         } => !txn.possible_options(task, options)?.is_empty(),
+        // CR 402.3: the condition reads cards only the chooser looked at,
+        // so offering the question must not read it.
+        Node::If {
+            then,
+            otherwise: None,
+            ..
+        } => txn.performable(task, then)?,
         // The checker admits optional bodies of the verbs above only
         // (`kir::optional_feasible`).
         _ => return Err("optional body outside kir::optional_feasible".into()),

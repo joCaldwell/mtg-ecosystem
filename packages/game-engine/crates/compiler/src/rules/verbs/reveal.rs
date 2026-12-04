@@ -712,6 +712,18 @@ fn revealers_hand(what: &ast::ObjectRef) -> bool {
     let ast::ObjectRef::All(all) = what else {
         return false;
     };
-    serde_json::to_value(&all.filter).ok()
-        == Some(serde_json::json!({"cls": "card", "zone": {"zone": "hand", "owner": "their"}}))
+    let filter = &all.filter;
+    crate::operands::present_fields(filter) == ["cls", "zone"]
+        && filter.cls == Some(ast::ObjectFilterCls::Card)
+        && filter.zone.as_ref().is_some_and(|zone| {
+            matches!(
+                &**zone,
+                ast::ZoneRef {
+                    zone: ast::Zone::Hand,
+                    position: None,
+                    depth: None,
+                    owner: Some(owner),
+                } if **owner == Owner::Their
+            )
+        })
 }

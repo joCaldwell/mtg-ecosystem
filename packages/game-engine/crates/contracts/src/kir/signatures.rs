@@ -1200,6 +1200,14 @@ pub fn optional_feasible(node: &Node) -> bool {
             body,
             ..
         } => optional_feasible(body),
+        // CR 402.3: a question over a condition on privately looked-at
+        // cards is asked whatever they are, so its possibility is the
+        // instruction's own and never reads the condition.
+        Node::If {
+            then,
+            otherwise: None,
+            ..
+        } => optional_feasible(then),
         // CR 707.10: the copier is live and the copied object is present.
         Node::Do(Verb::CopySpell { .. }) => true,
         // CR 608.2d: a value is chosen from a domain the checker keeps
