@@ -44,10 +44,41 @@ function faceImage(card: TableCard, face: number): string | null {
   return card.image_normal ?? card.image_small ?? null;
 }
 
+/** What every player sees of a face-down permanent: a 2/2 creature with no
+ * name, text or mana cost (CR 708.2a). */
+export const FACE_DOWN: PlayFace = { name: "Face-down", image: null, typeLine: "Creature", stats: "2/2" };
+const FACE_DOWN_STATS = { power: "2", toughness: "2" };
+/** A copy of a face-down permanent copies only its 2/2 values (CR 707.2,
+ * 708.2a), so it has no name. */
+const NAMELESS = "Nameless 2/2";
+
+/** The name other players can use for each battlefield object: a face-down
+ * permanent is "Face-down 1", "Face-down 2"… in battlefield order, so two can
+ * be told apart without revealing either (CR 708.5–6). */
+export function publicNames(view: PlaytestView): (id: string) => string {
+  const s = view.session, f = s.frame;
+  const down = new Map<string, number>();
+  for (const id of f.zones.battlefield) if (f.objects[id]?.face_down) down.set(id, down.size + 1);
+  return (id) => {
+    const o = f.objects[id];
+    if (!o) return "a card";
+    const n = down.get(id);
+    if (n) return `Face-down ${n}`;
+    return faceOf(s.cards[o.oracle_id], o.face).name || NAMELESS;
+  };
+}
+
+/** A card as printed, outside any zone: what a log line's card name shows. */
+export function printedCard(view: PlaytestView, oracleId: string): PlayCard | null {
+  const card = view.session.cards[oracleId];
+  if (!card) return null;
+  return { id: `printed:${oracleId}`, face: playFace(card, 0), otherFace: card.faces.length > 1 ? playFace(card, 1) : null };
+}
+
 function playFace(card: TableCard, face: number): PlayFace {
   const f = faceOf(card, face);
   const stats = f.power != null && f.toughness != null ? `${f.power}/${f.toughness}` : f.loyalty ?? null;
-  return { name: f.name, image: faceImage(card, face), manaCost: f.mana_cost ?? null, typeLine: f.type_line ?? null, text: f.oracle_text ?? null, stats };
+  return { name: f.name || NAMELESS, image: faceImage(card, face), manaCost: f.mana_cost ?? null, typeLine: f.type_line ?? null, text: f.oracle_text ?? null, stats };
 }
 
 export function counterBadge(key: string, value: number, adjustable: boolean): PlayBadge {
@@ -98,6 +129,8 @@ export interface ModelOptions {
   /** Recently drawn cards, marked briefly. */
   drawn: readonly string[];
   bottomRequired: number;
+  /** The top cards are out for a look: the library pile shows its back. */
+  looking?: boolean;
 }
 
 /** Builds the display card for any table object, with its tucked attachments. */
@@ -105,10 +138,7 @@ export function cardMaker(view: PlaytestView, options: ModelOptions): (id: strin
   const s = view.session, f = s.frame;
   const zoneOf = new Map<string, Zone>();
   for (const [zone, ids] of Object.entries(f.zones) as [Zone, string[]][]) for (const id of ids) zoneOf.set(id, zone);
-  const nameOf = (id: string) => {
-    const o = f.objects[id];
-    return o ? faceOf(s.cards[o.oracle_id], o.face).name : "a card";
-  };
+  const nameOf = publicNames(view);
   const attachments = new Map<string, string[]>();
   for (const id of f.zones.battlefield) {
     const host = f.objects[id].attached_to;
@@ -125,7 +155,8 @@ export function cardMaker(view: PlaytestView, options: ModelOptions): (id: strin
     const bottom = f.opening.bottom.indexOf(id);
     if (bottom >= 0) marks.push({ key: "bottom", short: `Bottom ${bottom + 1}`, label: `Bottom, position ${bottom + 1}`, tone: "bad" });
     if (options.drawn.includes(id)) marks.push({ key: "new", short: "New", label: "Just drawn", tone: "good" });
-    const otherIndex = tc.faces.length > 1 ? (obj.face === 0 ? 1 : 0) : null;
+    const down = onField && obj.face_down;
+    const otherIndex = !down && tc.faces.length > 1 ? (obj.face === 0 ? 1 : 0) : null;
     const host = obj.attached_to && zoneOf.get(obj.attached_to) === "battlefield" ? obj.attached_to : null;
     const tucked = onField ? attachments.get(id) ?? [] : [];
     const facts = [
@@ -136,22 +167,27 @@ export function cardMaker(view: PlaytestView, options: ModelOptions): (id: strin
       zone !== "battlefield" && zone !== "hand" ? ZONE_LABELS[zone] : null,
     ].filter((x): x is string => !!x);
     const manual = obj.power != null || obj.toughness != null ? `${obj.power ?? "—"}/${obj.toughness ?? "—"}` : null;
+    // A face-down permanent reads as a 2/2 with no name; its real face is the
+    // owner's, shown only in the preview.
+    const stats = down ? liveStats(FACE_DOWN_STATS, obj) ?? "2/2" : onField ? liveStats(faceOf(tc, obj.face), obj) : null;
     return {
       id,
-      face: playFace(tc, obj.face),
+      face: down ? { ...FACE_DOWN, name: nameOf(id) } : playFace(tc, obj.face),
+      hiddenFace: down ? playFace(tc, obj.face) : null,
       otherFace: otherIndex === null ? null : playFace(tc, otherIndex),
       tapped: onField && obj.tapped,
       token: obj.token,
       counters,
       marks,
       manualStats: manual,
-      liveStats: onField ? liveStats(faceOf(tc, obj.face), obj) : null,
+      liveStats: stats,
       facts,
-      faceDown: obj.face_down,
-      // Identical permanents group; anything attached, a commander, or a card
-      // with set power/toughness stays on its own. The key is a structured
-      // tuple, so no free-text name can collide with another field.
-      stackKey: onField && !host && !tucked.length && obj.role === "card" && !manual
+      faceDown: down,
+      // Identical permanents group; anything attached, a commander, a card
+      // with set power/toughness or a face-down card (a group would tell the
+      // cards are the same) stays on its own. The key is a structured tuple,
+      // so no free-text name can collide with another field.
+      stackKey: onField && !host && !tucked.length && obj.role === "card" && !manual && !down
         ? JSON.stringify([obj.oracle_id, obj.token, obj.face, obj.face_down, obj.tapped, obj.controller, obj.owner, obj.summoning_sick,
           Object.entries(obj.counters).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))])
         : null,
@@ -172,14 +208,21 @@ export function buildModel(view: PlaytestView, options: ModelOptions): PlayTable
     ? LANES.map((rows) => rows.map((row) => ({
       id: row,
       label: ROW_LABELS[row],
-      cards: fieldIds.filter((id) => f.objects[id].row === row).map(card),
+      // A face-down permanent is a 2/2 creature (CR 708.2a), whatever lane it was saved in.
+      cards: fieldIds.filter((id) => (f.objects[id].face_down ? "creatures" : f.objects[id].row) === row).map(card),
     })))
     : [];
   const top = (zone: Zone) => {
     const ids = f.zones[zone];
     return ids.length ? card(ids[ids.length - 1]) : null;
   };
-  const player = f.player ?? { counters: {}, monarch: false, initiative: false };
+  const player = f.player ?? { counters: {}, monarch: false, initiative: false, top_revealed: false };
+  const library = f.zones.library;
+  // The top card is public while played revealed or just revealed (the
+  // server retires a one-off reveal on the next action); a look in progress
+  // shows the back, since those cards are out in the strip.
+  const revealed = options.playing && !options.looking && !!library.length &&
+    (player.top_revealed || f.revealed === library[0]);
   return {
     player: {
       name: "You",
@@ -203,7 +246,9 @@ export function buildModel(view: PlaytestView, options: ModelOptions): PlayTable
       // Graveyard and exile above the library, which sits nearest the hand.
       { id: "graveyard", label: "Graveyard", count: f.zones.graveyard.length, top: top("graveyard") },
       { id: "exile", label: "Exile", count: f.zones.exile.length, top: top("exile") },
-      { id: "library", label: "Library", count: f.zones.library.length, top: null, dragId: options.playing ? f.zones.library[0] ?? null : null },
+      { id: "library", label: "Library", count: library.length,
+        top: revealed ? card(library[0]!) : null, revealed,
+        dragId: options.playing && !options.looking ? library[0] ?? null : null },
     ],
     stack: options.playing ? { id: "stack", label: "Stack", cards: f.zones.stack.map(card) } : null,
     handReveal: options.playing ? "peek" : "full",

@@ -18,6 +18,9 @@ const PATHS = {
   close: "M4 4l8 8 M12 4l-8 8",
   check: "M3 8.5l3.2 3.2L13 4.8",
   plus: "M8 3v10 M3 8h10",
+  minus: "M3 8h10",
+  // A list of entries: the game log.
+  log: "M2.5 4h.01 M5.5 4h8 M2.5 8h.01 M5.5 8h8 M2.5 12h.01 M5.5 12h5",
   chevronDown: "M4 6l4 4 4-4",
   // A step, not a dropdown: the shaft keeps these from reading as a chevron.
   arrowUp: "M8 13V3 M4 7l4-4 4 4",

@@ -60,6 +60,8 @@
   color: inherit;
   font: inherit;
 }
+/* One plain text box wherever it appears: suggestions show as you type, with no picker arrow. */
+.other input::-webkit-calendar-picker-indicator { display: none !important; }
 .other button, .toggle {
   padding: .3125rem .625rem;
   border-radius: .3125rem;

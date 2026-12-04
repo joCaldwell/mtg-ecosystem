@@ -3,6 +3,9 @@
 .table:focus { outline: none; }
 .table {
   position: relative;
+  /* Dragging and clicking cards never selects page text. */
+  -webkit-user-select: none;
+  user-select: none;
   container-type: size;
   block-size: 100%;
   min-block-size: 28rem;
@@ -28,7 +31,8 @@
   grid-template-areas: 'field rail' 'hand rail';
   column-gap: .75rem;
   row-gap: .5rem;
-  padding: .75rem .75rem .5rem;
+  /* The bottom matches FIT.inset: the hand sits clear of the table's edge. */
+  padding: .75rem .75rem 1rem;
   transition: inset var(--game-fast) ease-out;
 }
 
@@ -174,7 +178,7 @@
   box-shadow: 1px 1px 0 #1b1b1b, 2px 2px 0 #151515, 3px 3px 0 #101010, 0 .5rem 1rem rgb(0 0 0 / .4);
   transition: transform var(--game-fast), box-shadow var(--game-fast);
 }
-/* An empty pile is a compact labelled count that grows to a card-sized target during a drag. */
+/* An empty pile is a compact labelled count; during a drag it is outlined in place, never resized. */
 .pile[data-empty] .pileCard {
   display: inline-flex;
   align-items: center;
@@ -190,12 +194,12 @@
   background: rgb(255 255 255 / .015);
   color: var(--game-muted);
   font: 600 .75rem/1 var(--game-sans);
-  transition: block-size var(--game-fast) ease-out;
 }
 .pile[data-empty] .pileBadge { position: static; translate: none; min-inline-size: 1.5rem; padding: .1875rem .375rem; box-shadow: none; }
 .pile[data-empty] { align-self: stretch; }
 .pile[data-empty] > .pileLabel { display: none; }
-.table[data-dragging] .pile[data-empty] .pileCard { inline-size: var(--game-pile-w); block-size: calc(var(--game-pile-w) * 1.396); flex-direction: column; justify-content: center; }
+.pile[data-empty][data-eligible] .pileCard { border-color: rgb(255 255 255 / .45); }
+.pile[data-empty][data-target] .pileCard { border-style: solid; border-color: var(--game-accent); color: var(--game-text); }
 .pileCard:hover:not(:disabled) { transform: translateY(-2px); box-shadow: 0 0 0 1px rgb(255 255 255 / .35), 0 .5rem 1.25rem rgb(0 0 0 / .55); }
 .pileCard:disabled { cursor: default; }
 .back {
@@ -224,6 +228,21 @@
   box-shadow: 0 2px 6px rgb(0 0 0 / .5);
 }
 .pileLabel { color: var(--game-muted); font: 600 .75rem/1 var(--game-sans); }
+/* A revealed library top shows face up like a graveyard's, marked with an eye. */
+.eye {
+  position: absolute;
+  inset-block-start: .25rem;
+  inset-inline-end: .25rem;
+  z-index: 2;
+  display: inline-flex;
+  padding: .1875rem;
+  border-radius: 999px;
+  background: rgb(10 10 10 / .85);
+  border: 1px solid rgb(255 255 255 / .3);
+  color: var(--game-text);
+  box-shadow: 0 1px 4px rgb(0 0 0 / .5);
+}
+.eye svg { inline-size: .75rem; block-size: .75rem; }
 
 .scrim {
   grid-column: 1;
@@ -241,7 +260,12 @@
   justify-content: flex-end;
   pointer-events: none;
 }
-.overlay > * { pointer-events: auto; max-inline-size: 100%; max-block-size: 100%; }
+/* The overlay caps its height with max-height only, so a percentage would not
+   resolve: children inherit the cap. */
+.overlay > * { pointer-events: auto; max-inline-size: 100%; max-block-size: inherit; }
+/* Docked: one strip along the board above the hand, as wide as its content, its height set inline. */
+.overlay[data-dock] { align-items: stretch; justify-content: flex-start; }
+.overlay[data-dock] > * { flex: 0 1 auto; min-inline-size: 0; block-size: 100%; }
 .drawer {
   --game-drawer-w: min(18.75rem, calc(100% - 2rem));
   position: absolute;
@@ -281,6 +305,8 @@
 }
 .close:hover { background: rgb(255 255 255 / .08); color: var(--game-text); }
 .drawerBody { flex: 1; min-block-size: 0; overflow: auto; padding: .875rem; }
+.drawerBody[data-fill] { display: flex; flex-direction: column; overflow: hidden; padding-block-end: 0; }
+.drawerBody[data-fill] > * { flex: 1; min-block-size: 0; }
 
 /* From 1280px the table reflows beside the drawer (cards fit the narrower
    board); narrower tables let it overlay. */
