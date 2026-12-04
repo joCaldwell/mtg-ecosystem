@@ -203,7 +203,7 @@ struct Counts {
     /// CR 608.2d: "any number of [objects]" chosen as the step resolves.
     unbounded_choices: usize,
     duration: usize,
-    /// CR 614.1a, 615.10: "if [an event] would [happen]" in one clause.
+    /// CR 614.1a, 615.10: the replacement or prevention's event clause.
     would: usize,
 }
 
@@ -235,7 +235,8 @@ fn printed(text: &str, statics: bool) -> Counts {
         0
     };
     // A replacement or per-event prevention prints its event as "if ...
-    // would ..." within one clause; those "if"s are not conditions.
+    // would ..." within one clause. CR 106.12b also permits a static mana
+    // replacement to name the tap event directly in its "if" clause.
     let would = text
         .split(['.', ',', ';', ':', '\u{2014}'])
         .map(|clause| {
@@ -244,7 +245,14 @@ fn printed(text: &str, statics: bool) -> Counts {
                 .filter(|w| !w.is_empty())
                 .collect();
             (0..words.len())
-                .filter(|&i| words[i] == "if" && words[i + 1..].contains(&"would"))
+                .filter(|&i| {
+                    let event = &words[i + 1..];
+                    words[i] == "if"
+                        && (event.contains(&"would")
+                            || (statics
+                                && event.ends_with(&["for", "mana"])
+                                && event.iter().any(|word| matches!(*word, "tap" | "tapped"))))
+                })
                 .count()
         })
         .sum::<usize>();

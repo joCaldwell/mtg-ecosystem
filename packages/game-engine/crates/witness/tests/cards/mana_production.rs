@@ -18,6 +18,8 @@ const DISENCHANT: &str = record!("a7e97fa9-4b72-4548-b854-5be5f18a6f1a");
 const GEMSTONE_MINE: &str = record!("0c828f10-4775-492f-9224-1e2814ad2cad");
 const CRIME_NOVELIST: &str = record!("5996b1d0-7fe3-4fec-8730-9db901d887b1");
 const ROSE: &str = record!("5a721c27-3e02-4f60-995e-b29d678d93b3");
+pub(super) const MANA_REFLECTION: &str = record!("a3a8a044-283d-443e-bc40-c2f826d70c22");
+const NYXBLOOM_ANCIENT: &str = record!("8b610f8f-c8dd-4eeb-bc6e-3bc706d5f63e");
 
 const P0: PlayerId = PlayerId(0);
 const Q: u64 = u64::MAX;
@@ -255,6 +257,89 @@ fn production_rows(game: &Game) -> Vec<&ManaProductionFacts> {
         .collect()
 }
 
+/// CR 106.12a–b, 614.15: ownership is immaterial. The Tower's self-
+/// replacement determines the starting quantity before Reflection applies.
+#[test]
+fn mana_events_multiply_the_activators_own_tap_after_self_replacement() {
+    const TOWER: &str = record!("32fbb638-ab14-4e8b-a07a-d4c44e3496f2");
+    const MINE: &str = record!("33e85a8a-86df-4cdc-a9cc-8cbabe92c3c0");
+    const POWER_PLANT: &str = record!("e11966cd-2ee3-4df4-b099-abf42dcdf0db");
+    for q in [1, Q] {
+        let mut game = Game::with_trace(
+            board_with(&[MANA_REFLECTION, TOWER, MINE, POWER_PLANT])
+                .permanent_or_hand("Sol Ring", 1, 0, false)
+                .permanent_or_hand("Sol Ring", 1, 1, false)
+                .permanent_or_hand("Mana Reflection", 0, 0, false)
+                .permanent_or_hand("Urza's Tower", 0, 0, false)
+                .permanent_or_hand("Urza's Mine", 0, 0, false)
+                .permanent_or_hand("Urza's Power Plant", 0, 0, false)
+                .libraries("Forest", 4)
+                .prepare(),
+            TraceMode::Detailed,
+        );
+        activate_mana(&mut game, q, 0);
+        assert_eq!(Driver::request(&mut game, q).player, P0);
+        assert_eq!(mana(&game, Color::C), 4.into());
+        activate_mana(&mut game, q, 3);
+        assert_eq!(Driver::request(&mut game, q).player, P0);
+        assert_eq!(mana(&game, Color::C), 10.into());
+        Driver::pass(&mut game);
+        activate_mana(&mut game, q, 1);
+        let opponent = PlayerId(1);
+        assert_eq!(Driver::request(&mut game, q).player, opponent);
+        assert_eq!(game.mana(opponent, Color::C), Some(2.into()));
+        assert_eq!(production_rows(&game).len(), 3);
+        assert_recoverable((&game).into());
+    }
+}
+
+/// CR 614.5, 616.1f: both replacements apply to each base bucket once.
+/// CR 106.12b: the settled bundle is one production for Manabarbs.
+#[test]
+fn mana_events_multiply_a_bundle_with_both_replacements() {
+    for q in [1, Q] {
+        let mut game = Game::with_trace(
+            board_with(&[
+                MANA_REFLECTION,
+                NYXBLOOM_ANCIENT,
+                SIMIC_GROWTH_CHAMBER,
+                MANABARBS,
+            ])
+            .permanent_or_hand("Simic Growth Chamber", 0, 0, false)
+            .permanent_or_hand("Mana Reflection", 0, 0, false)
+            .permanent_or_hand("Nyxbloom Ancient", 0, 0, false)
+            .permanent_or_hand("Manabarbs", 1, 1, false)
+            .libraries("Forest", 4)
+            .prepare(),
+            TraceMode::Detailed,
+        );
+        activate_mana(&mut game, q, 0);
+        assert_eq!(Driver::request(&mut game, q).reason, Reason::Priority);
+        assert_eq!(mana(&game, Color::G), 6.into());
+        assert_eq!(mana(&game, Color::U), 6.into());
+        assert_eq!(game.state.rules.stack.len(), 1);
+        assert_eq!(production_rows(&game).len(), 1);
+        let row = game
+            .trace()
+            .occurrences()
+            .find(|row| row.actual.mana.is_some())
+            .unwrap();
+        let ProposedEvent::AddMana { buckets, .. } = &row.proposed else {
+            panic!("mana production proposal");
+        };
+        assert_eq!(buckets.len(), 2);
+        assert_eq!(row.quantities.len(), 2);
+        for (bucket, application) in buckets.iter().zip(&row.quantities) {
+            assert_eq!(bucket.amount, 1.into());
+            assert_eq!(application.original, bucket.amount);
+            assert_eq!(application.amount, 6.into());
+            assert_eq!(application.applied.len(), 2);
+            assert_ne!(application.applied[0], application.applied[1]);
+        }
+        assert_recoverable((&game).into());
+    }
+}
+
 /// CR 106.12a, 605.1b and 605.4a: two land types still describe one
 /// activation. Manabarbs and Scald use the stack, whereas Wild Growth
 /// settles immediately and Sol Ring is outside both printed land filters.
@@ -322,7 +407,7 @@ fn mana_events_match_activations_and_printed_land_filters() {
 fn mana_events_tomb_rider_precedes_the_restorable_child_choice() {
     for q in [1, Q] {
         let mut game = Game::with_trace(
-            board_with(&[ANCIENT_TOMB, FERTILE_GROUND, WILD_GROWTH])
+            board_with(&[ANCIENT_TOMB, FERTILE_GROUND, WILD_GROWTH, MANA_REFLECTION])
                 .permanent_or_hand("Wild Growth", 0, 0, true)
                 .permanent_or_hand("Ancient Tomb", 0, 0, false)
                 .permanent_or_hand("Forest", 0, 0, false)
@@ -330,12 +415,13 @@ fn mana_events_tomb_rider_precedes_the_restorable_child_choice() {
                 .permanent_or_hand("Grizzly Bears", 0, 0, true)
                 .permanent_or_hand("Fertile Ground", 0, 0, true)
                 .permanent_or_hand("Forest", 0, 0, false)
+                .permanent_or_hand("Mana Reflection", 0, 0, false)
                 .libraries("Forest", 4)
                 .prepare(),
             TraceMode::Detailed,
         );
         put_aura_on_land(&mut game, 0, 1, &[2]);
-        put_aura_on_land(&mut game, 5, 1, &[3, 6]);
+        put_aura_on_land(&mut game, 5, 1, &[3]);
         Driver::cast(&mut game, CardId(4));
         let life = game.state.rules.players[0].life.clone();
         let start = game.trace().occurrences().count();
@@ -345,8 +431,8 @@ fn mana_events_tomb_rider_precedes_the_restorable_child_choice() {
         assert_eq!(decision.reason, Reason::ManaColor { source: Some(aura) });
         assert_eq!(decision.player, P0);
         assert_eq!(decision.candidates.len(), 5);
-        assert_eq!(mana(&game, Color::C), 2.into());
-        assert_eq!(mana(&game, Color::G), 1.into());
+        assert_eq!(mana(&game, Color::C), 4.into());
+        assert_eq!(mana(&game, Color::G), 2.into());
         let mut remaining_life = life;
         remaining_life.subtract(&2.into());
         assert_eq!(game.state.rules.players[0].life, remaining_life);
@@ -445,7 +531,7 @@ fn mana_events_reverse_bundled_children_through_nested_payment() {
     for q in [1, Q] {
         for kept in [false, true] {
             let burst = record!("b795ecfd-31ac-4a2a-9679-97b088932d93");
-            let mut catalog = catalog_with(&[WILD_GROWTH, MANABARBS, burst]);
+            let mut catalog = catalog_with(&[WILD_GROWTH, MANABARBS, MANA_REFLECTION, burst]);
             let signet = catalog
                 .definitions
                 .iter_mut()
@@ -465,7 +551,7 @@ fn mana_events_reverse_bundled_children_through_nested_payment() {
                 })
                 .unwrap();
             cost.generic = 0.into();
-            cost.colored = vec![Color::G, Color::G];
+            cost.colored = vec![Color::G; 3];
             ability.restriction = Some(ManaActivationRestriction::OnceEachTurn);
             ability.production = ManaProduction::Fixed {
                 symbols: vec![Color::U],
@@ -491,6 +577,7 @@ fn mana_events_reverse_bundled_children_through_nested_payment() {
                     .permanent_or_hand("Manabarbs", 1, 1, false)
                     .permanent_or_hand("Burst of Energy", 0, 0, true)
                     .permanent_or_hand("Plains", 0, 0, false)
+                    .permanent_or_hand("Mana Reflection", 0, 0, false)
                     .libraries("Forest", 4)
                     .prepare(),
                 TraceMode::Detailed,
@@ -520,13 +607,13 @@ fn mana_events_reverse_bundled_children_through_nested_payment() {
             activate_mana(&mut game, q, 3);
             activate_mana(&mut game, q, 1);
             assert_eq!(Driver::request(&mut game, q).player, P0);
-            assert_eq!(mana(&game, Color::G), 2.into());
+            assert_eq!(mana(&game, Color::G), 3.into());
             assert_eq!(game.state.rules.pending_triggers.len(), 1);
             let manabarbs = game.state.rules.pending_triggers[0].id;
             Driver::pay(&mut game, &[]);
             assert_eq!(Driver::request(&mut game, q).player, P0);
             assert_eq!(mana(&game, Color::G), 0.into());
-            assert_eq!(mana(&game, Color::U), 1.into());
+            assert_eq!(mana(&game, Color::U), 2.into());
             assert!(game.mana_ability_used(Driver::object(&game, 3)));
             assert_recoverable((&game).into());
 
@@ -534,13 +621,13 @@ fn mana_events_reverse_bundled_children_through_nested_payment() {
             Driver::pay(&mut game, &[]);
             assert_eq!(Driver::request(&mut game, q).reason, Reason::Priority);
             assert_eq!(mana(&game, Color::G), 0.into());
-            assert_eq!(mana(&game, Color::U), i64::from(kept).into());
+            assert_eq!(mana(&game, Color::U), (2 * i64::from(kept)).into());
             if !kept {
                 let pool = &game.state.rules.players[0].mana;
                 assert!(!pool.contains_key(&Color::G));
                 assert!(!pool.contains_key(&Color::U));
             }
-            assert_eq!(mana(&game, Color::C), 2.into());
+            assert_eq!(mana(&game, Color::C), 4.into());
             assert_eq!(game.current(Driver::object(&game, 1)).unwrap().tapped, kept);
             assert_eq!(game.current(Driver::object(&game, 3)).unwrap().tapped, kept);
             assert_eq!(game.mana_ability_used(Driver::object(&game, 3)), kept);
@@ -606,6 +693,7 @@ fn mana_events_prove_the_exact_own_tap_and_positive_output() {
                 PARADISE_MANTLE,
                 PATH_OF_ANCESTRY,
                 MANABARBS,
+                MANA_REFLECTION,
             ])
             .permanent_or_hand("Relic of Legends", 0, 0, false)
             .permanent_or_hand("Isamaru, Hound of Konda", 0, 0, false)
@@ -613,6 +701,7 @@ fn mana_events_prove_the_exact_own_tap_and_positive_output() {
             .permanent_or_hand("Grizzly Bears", 0, 0, false)
             .permanent_or_hand("Path of Ancestry", 0, 0, false)
             .permanent_or_hand("Manabarbs", 1, 1, false)
+            .permanent_or_hand("Mana Reflection", 0, 0, false)
             .libraries("Forest", 4)
             .prepare(),
             TraceMode::Detailed,
@@ -637,12 +726,14 @@ fn mana_events_prove_the_exact_own_tap_and_positive_output() {
         assert_eq!(rows.len(), 1);
         assert!(rows[0].activation.as_ref().unwrap().tap.is_none());
         assert!(rows[0].producer_at_tap.is_none());
+        assert_eq!(mana(&game, Color::U), 1.into());
 
         select_relic(&mut game, 0);
         pick_color(&mut game, q, Color::G);
         assert_eq!(Driver::request(&mut game, q).reason, Reason::Priority);
         let rows = production_rows(&game);
         assert_eq!(rows.len(), 2);
+        assert_eq!(mana(&game, Color::G), 2.into());
         assert!(rows[1].activation.as_ref().unwrap().tap.is_some());
         assert_eq!(
             rows[1].producer_at_tap.as_ref().unwrap().object,
