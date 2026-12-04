@@ -7,9 +7,11 @@ import styles from './play-drop.module.css';
  * outline and the one under the pointer fills; ordered targets (lanes, the
  * hand) open a gap with a caret where the cards will land: render `gap`
  * before the slot whose first handle is `before`, or last when it is null.
- * Card slots are ordered targets' direct children. */
-export function useDrop(place: Omit<PlayPlace, 'before'>, ordered: boolean) {
-  const { adapter, dragging, over, setOver } = usePlay();
+ * Card slots are ordered targets' direct children. A `whole` target takes
+ * every card in a dragged stack, not only its top card. */
+export function useDrop(place: Omit<PlayPlace, 'before'>, ordered: boolean, whole = false) {
+  const { adapter, dragging: picked, draggingStack, over, setOver } = usePlay();
+  const dragging = whole && draggingStack ? draggingStack : picked;
   const key = `${place.zone}\u0000${place.lane ?? ''}`;
   const ref = useRef<HTMLDivElement>(null);
   const [caret, setCaret] = useState<{ before: string | null } | null>(null);
@@ -43,7 +45,7 @@ export function useDrop(place: Omit<PlayPlace, 'before'>, ordered: boolean) {
       const at = caret;
       setCaret(null);
       setOver(null);
-      const ids = readDrag(e.dataTransfer);
+      const ids = whole && draggingStack ? [...draggingStack] : readDrag(e.dataTransfer);
       if (!ids.length || !allowed(ids)) return;
       e.preventDefault();
       e.stopPropagation();

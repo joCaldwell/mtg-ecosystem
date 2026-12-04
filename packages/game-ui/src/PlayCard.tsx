@@ -62,6 +62,7 @@ export function cardLabel(card: PlayCard, selected: boolean, count = 1): string 
     count > 1 ? `${count} × ${card.face.name}` : card.face.name,
     card.tapped ? 'tapped' : null,
     card.token ? 'token' : null,
+    card.attack ? card.attack.label : null,
     ...(card.counters ?? []).map((c) => `${c.value ?? ''} ${c.label}`.trim()),
     ...(card.marks ?? []).map((m) => `${m.label}${m.value !== undefined ? ` ${m.value}` : ''}`),
     card.manualStats ? `set to ${card.manualStats}` : null,
@@ -71,13 +72,15 @@ export function cardLabel(card: PlayCard, selected: boolean, count = 1): string 
 export type PlayCardSize = 'field' | 'hand' | 'mini' | 'grid' | 'tucked';
 
 /** An interactive card: gestures go to the host's adapter through PlayTable. */
-export function PlayCardView({ card, zone, size = 'field', group, style, children }: {
+export function PlayCardView({ card, zone, size = 'field', group, style, caption = false, children }: {
   card: PlayCard;
   zone: string;
   size?: PlayCardSize;
   /** Every handle in this card's stack, this card last. */
   group?: readonly string[];
   style?: CSSProperties;
+  /** The card's name on one line under it, for small cards. */
+  caption?: boolean;
   children?: ReactNode;
 }) {
   const play = usePlay();
@@ -154,8 +157,10 @@ export function PlayCardView({ card, zone, size = 'field', group, style, childre
       element.closest<HTMLElement>('[data-play-table]')?.focus({ preventScroll: true });
     play.hover(card, element);
   }
+  const attack = card.attack;
   return <div className={styles.slot} data-size={size} data-tapped={card.tapped || undefined} data-stacked={ids.length > 1 || undefined}
-    data-face-down={card.faceDown || undefined}
+    data-face-down={card.faceDown || undefined} data-caption={caption || undefined} data-attacking={attack ? '' : undefined}
+    data-tone={attack?.tone}
     data-play-slot="" data-play-ids={encodeHandles(ids)} data-play-first={ids[0]}
     style={tucked.length ? { ...style, '--game-tucked': tucked.length } as CSSProperties : style}>
     {tucked.map((attached, index) => <PlayCardView key={attached.id} card={attached} zone={zone} size="tucked"
@@ -178,7 +183,7 @@ export function PlayCardView({ card, zone, size = 'field', group, style, childre
         e.dataTransfer.setData(PLAY_DRAG_TYPE, JSON.stringify(moving));
         e.dataTransfer.effectAllowed = 'move';
         play.hover(null, null);
-        play.setDragging(moving);
+        play.setDragging(moving, moving.length === 1 && ids.length > 1 ? ids : null);
       }}
       onDragEnd={() => play.setDragging(null)}>
       <PlayFaceView face={card.face} textOnly={showText} />
@@ -192,13 +197,16 @@ export function PlayCardView({ card, zone, size = 'field', group, style, childre
     {tucked.length > 0 && <span className={styles.chain} title={`${tucked.length} attached`} aria-hidden="true">
       <PlayIcon name="link" />{tucked.length}
     </span>}
-    {/* One column from the card's lower-left corner, over the printed footer
-        before the rules text: stack count and token in one pill, then marks,
-        then counters. The counter pills open the counter panel. */}
-    {(ids.length > 1 || card.token || marks.length > 0 || counters.length > 0) && <div className={styles.badges}>
-      {(ids.length > 1 || card.token) && <span className={styles.mark} data-identity="">
-        {ids.length > 1 && <span className={styles.count} aria-hidden="true">×{ids.length}</span>}
-        {card.token && <span>Token</span>}
+    {/* Badges have one place each. Top-left: the seat this card attacks.
+        Bottom-right: power/toughness. Lower-left, in one column that starts
+        above the power/toughness line: the stack count, marks, then
+        counters (the counter pills open the counter panel). A token is a
+        small mark in the top-left corner's notch. */}
+    {attack && <span className={styles.attack} title={attack.label}><span aria-hidden="true">{attack.short}</span></span>}
+    {card.token && <span className={styles.token} title="Token" aria-hidden="true" />}
+    {(ids.length > 1 || marks.length > 0 || counters.length > 0) && <div className={styles.badges} data-above={stats ? '' : undefined}>
+      {ids.length > 1 && <span className={styles.mark} data-identity="">
+        <span className={styles.count} aria-hidden="true">×{ids.length}</span>
       </span>}
       {marks.map((badge) => <PlayBadgeView key={badge.key} badge={badge} className={styles.mark} />)}
       {counters.length > 0 && (counterButton
@@ -210,5 +218,6 @@ export function PlayCardView({ card, zone, size = 'field', group, style, childre
         : <span className={styles.counters}>{counters.map((badge) => <PlayBadgeView key={badge.key} badge={badge} />)}</span>)}
     </div>}
     {stats && <span className={styles.stats} title={card.manualStats ? 'Power/toughness set on the table' : 'Current power/toughness'}>{stats}</span>}
+    {caption && <span className={styles.caption} aria-hidden="true">{card.face.name}</span>}
   </div>;
 }

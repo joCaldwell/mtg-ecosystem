@@ -1,7 +1,7 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from 'react';
 import { PLAY_DRAG_TYPE, PlayContext, usePlay, type PlayContextValue } from './play-context.ts';
 import { useDrop } from './play-drop.tsx';
-import { attachmentTree, decodeHandles, seatOpen, type SeatChoice, type PlayAdapter, type PlayCard, type PlayDrawer, type PlayFace, type PlayLane, type PlayMenuItem, type PlayMenuTarget, type PlayPile, type PlaySettings, type PlayTableModel, type PlayZone } from './play-model.ts';
+import { attachmentTree, decodeHandles, liveSeatChoices, seatOpen, type SeatChoice, type PlayAdapter, type PlayCard, type PlayDrawer, type PlayFace, type PlayLane, type PlayMenuItem, type PlayMenuTarget, type PlayPile, type PlaySettings, type PlayTableModel, type PlayZone } from './play-model.ts';
 import { PlayCounterPanel } from './PlayCounters.tsx';
 import { PlayCardView, PlayFaceView } from './PlayCard.tsx';
 import { PlayerPanel } from './PlayerPanel.tsx';
@@ -56,7 +56,10 @@ interface MenuState {
  * model and decides what every gesture means. */
 export function PlayTable({ model, adapter, settings, selected, onSelectionChange, onHoverChange, alternate = false, renderText,
   label = 'Table', prompt, overlay, overlayAnchor, overlayPlacement = 'pile', dockHeight = 320, drawer }: PlayTableProps) {
-  const [dragging, setDragging] = useState<readonly string[] | null>(null);
+  const [drag, setDrag] = useState<{ ids: readonly string[]; stack: readonly string[] | null } | null>(null);
+  const dragging = drag?.ids ?? null, draggingStack = drag?.stack ?? null;
+  const setDragging = useCallback((ids: readonly string[] | null, stack: readonly string[] | null = null) =>
+    setDrag(ids ? { ids, stack } : null), []);
   const [over, setOver] = useState<string | null>(null);
   useEffect(() => { if (!dragging) setOver(null); }, [dragging]);
   const [menu, setMenu] = useState<MenuState | null>(null);
@@ -88,8 +91,11 @@ export function PlayTable({ model, adapter, settings, selected, onSelectionChang
   // The element the host's hotkey target came from, so a target that leaves
   // the table (or a grouped slot that changes handle) stops being one.
   const target = useRef<{ id: string; element: HTMLElement } | null>(null);
+  // The seat a pointed-at or focused attacker attacks lights at once.
+  const [lit, setLit] = useState<string | null>(null);
   const hover = useCallback((card: PlayCard | null, element: HTMLElement | null) => {
     if (timer.current) clearTimeout(timer.current);
+    setLit(card?.attack?.seat ?? null);
     target.current = card && element ? { id: card.id, element } : null;
     hoverChange.current?.(card?.id ?? null);
     if (!card || !element) {
@@ -167,9 +173,9 @@ export function PlayTable({ model, adapter, settings, selected, onSelectionChang
   }, []);
 
   const context = useMemo<PlayContextValue>(() => ({
-    adapter, settings, selected, select, hover, openMenu, openPileMenu, dragging, setDragging, over, setOver, openCounters,
+    adapter, settings, selected, select, hover, openMenu, openPileMenu, dragging, draggingStack, setDragging, over, setOver, openCounters,
     counting: counters?.id ?? null, renderText,
-  }), [adapter, settings, selected, select, hover, openMenu, openPileMenu, dragging, over, openCounters, counters, renderText]);
+  }), [adapter, settings, selected, select, hover, openMenu, openPileMenu, dragging, draggingStack, setDragging, over, openCounters, counters, renderText]);
 
   // Size cards from the measured layout box and what is on the table.
   const layout = useRef<HTMLDivElement>(null);
@@ -189,8 +195,9 @@ export function PlayTable({ model, adapter, settings, selected, onSelectionChang
   const opening = model.handReveal === 'full';
   // Seats start collapsed while they control nothing and open once they
   // do; a seat the player toggles keeps that until it gains its first
-  // permanent or loses its last.
+  // permanent or loses its last, which forgets the choice.
   const [toggled, setToggled] = useState<ReadonlyMap<string, SeatChoice>>(new Map());
+  useEffect(() => { setToggled((prev) => liveSeatChoices(prev, model.opponents ?? [])); }, [model]);
   const seats = useMemo(() => (opening ? [] : model.opponents ?? []).map((seat) => {
     const empty = seat.cards.length === 0;
     return { seat, groups: groupCards(seat.cards), open: seatOpen(empty, toggled.get(seat.id)) };
@@ -212,7 +219,7 @@ export function PlayTable({ model, adapter, settings, selected, onSelectionChang
     const rows = model.battlefield.map((row) => row.map(lane));
     if (model.stack?.cards.length) rows[0] = [...(rows[0] ?? []), lane(model.stack)];
     return fitCards({ ...box, rows, hand: model.hand.cards.length, opening,
-      seats: seats.map(({ seat, open }) => ({ open, lane: lane({ id: seat.id, label: seat.name, cards: seat.cards }) })) });
+      seats: seats.map(({ seat, open }) => ({ open, out: Boolean(seat.out), lane: lane({ id: seat.id, label: seat.name, cards: seat.cards }) })) });
   }, [box, model, opening, seats]);
   const sizing = (fit ? {
     '--game-card-w': `${fit.card}px`, '--game-hand-w': `${fit.hand}px`, '--game-hand-step': `${fit.handStep}px`,
@@ -300,7 +307,8 @@ export function PlayTable({ model, adapter, settings, selected, onSelectionChang
       <div ref={layout} className={styles.layout} style={sizing} data-reveal={model.handReveal ?? 'peek'} data-seats={seats.length > 0 || undefined}>
         {seats.length > 0 && <div className={styles.seats} role="group" aria-label="Opponents">
           {seats.map(({ seat, groups, open }, i) => <PlaySeatView key={seat.id} seat={seat} groups={groups} open={open}
-            onToggle={() => toggleSeat(seat.id, open, seat.cards.length === 0)} card={fit?.seatCard} gap={fit?.seatGaps[i]} />)}
+            onToggle={() => toggleSeat(seat.id, open, seat.cards.length === 0)} card={fit?.seatCards[i]} gap={fit?.seatGaps[i]}
+            width={fit?.seatWidths[i]} lit={lit === seat.id} />)}
         </div>}
         {opening ? <div className={styles.opening}>
           {hand}

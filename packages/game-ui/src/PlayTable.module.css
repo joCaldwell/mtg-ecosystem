@@ -36,16 +36,15 @@
   transition: inset var(--game-fast) ease-out;
 }
 
-/* Opponents sit in a band above the battlefield, side by side. The band is
-   as tall as its tallest seat; the player's rows then keep only the height
-   their cards need, near the hand, and the spare height lies between. */
+/* Opponents sit in a band above the battlefield, side by side, each as wide
+   as play-fit.ts gives it. The band is as tall as its tallest seat and sits
+   one row gap above the battlefield (FIT.seatTop). */
 .layout[data-seats] {
   grid-template-rows: auto minmax(0, 1fr) auto;
   grid-template-areas: 'seats rail' 'field rail' 'hand rail';
 }
-.seats { grid-area: seats; display: flex; align-items: flex-start; gap: .5rem; min-inline-size: 0; }
-.layout[data-seats] .row { flex: 0 0 auto; }
-.layout[data-seats] .row:first-child { margin-block-start: auto; }
+.seats { grid-area: seats; display: flex; flex-wrap: nowrap; align-items: flex-start; gap: .5rem; min-inline-size: 0; }
+.layout[data-seats] .field { padding-block-start: .25rem; }
 
 .field {
   grid-area: field;
@@ -87,11 +86,16 @@
 .lane[data-stack] { flex: none; background: rgb(106 163 255 / .05); }
 /* A lane past its smallest cards overlaps them, keeping each card's left edge and title. */
 .lane[data-overlap] > [data-play-slot] ~ [data-play-slot] { margin-inline-start: var(--game-lane-shift); }
-/* During a drag every eligible target shows an outline; the one under the pointer fills. */
-.lane[data-eligible], .hand[data-eligible] { border-color: rgb(255 255 255 / .3); }
-.field[data-eligible] { outline-color: rgb(255 255 255 / .16); }
-.lane[data-target], .hand[data-target] { border-color: var(--game-accent); background: var(--game-selection); }
-.field[data-target] { outline-color: var(--game-accent); background: rgb(106 163 255 / .05); }
+/* During a drag only legal destinations show a faint outline; the one under
+   the pointer is plainly stronger. The field itself only shows as a target. */
+.lane[data-eligible], .hand[data-eligible] { border-color: rgb(255 255 255 / .22); }
+.lane[data-target], .hand[data-target] {
+  border-style: solid;
+  border-color: var(--game-accent);
+  background: var(--game-selection);
+  box-shadow: inset 0 0 0 1px var(--game-accent);
+}
+.field[data-target] { outline: 2px solid var(--game-accent); outline-offset: -2px; background: rgb(106 163 255 / .05); }
 .box {
   position: absolute;
   border: 1px solid var(--game-accent);
@@ -173,8 +177,8 @@
   gap: .5rem;
 }
 .pile { position: relative; display: grid; gap: .25rem; justify-items: center; border: 1px dashed transparent; border-radius: .5rem; padding: .1875rem; }
-.pile[data-eligible] { border-color: rgb(255 255 255 / .3); }
-.pile[data-target] { border-color: var(--game-accent); background: var(--game-selection); }
+.pile[data-eligible] { border-color: rgb(255 255 255 / .22); }
+.pile[data-target] { border-color: var(--game-accent); background: var(--game-selection); box-shadow: 0 0 0 1px var(--game-accent); }
 .pileCard {
   --game-w: var(--game-pile-w);
   position: relative;

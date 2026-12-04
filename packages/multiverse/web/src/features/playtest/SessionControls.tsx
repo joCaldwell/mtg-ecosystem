@@ -1,6 +1,9 @@
+import { useState } from "react";
 import type { PlaytestAction, PlaytestView } from "../../api/client.ts";
-import { Button, Dot, Icon, IconButton, Menu } from "../../ui/index.ts";
+import { Button, Dot, Icon, IconButton, Menu, Popover, Segmented } from "../../ui/index.ts";
 import styles from "./SessionControls.module.css";
+
+const SEAT_COUNTS = ["0", "1", "2", "3", "4", "5"] as const;
 
 export interface TableSettings {
   textCards: boolean;
@@ -27,8 +30,12 @@ export function SessionControls({
   onNotes: () => void;
   onLog: () => void;
   onHotkeys: () => void;
-  onOpponents: () => void;
+  /** Sets how many dummy opponents share the table (0 to 5). */
+  onOpponents: (count: number) => void;
 }) {
+  const [more, setMore] = useState<HTMLButtonElement | null>(null);
+  const [seating, setSeating] = useState(false);
+  const count = String(view.session.frame.opponents?.length ?? 0) as (typeof SEAT_COUNTS)[number];
   const f = view.session.frame, playing = f.opening.stage === "playing";
   const attacking = f.zones.battlefield.some((id) => f.objects[id]?.attacking != null);
   const saving = busy || status === "saving";
@@ -57,13 +64,13 @@ export function SessionControls({
         <Button variant={drawer === "log" ? "default" : "ghost"} aria-pressed={drawer === "log"} onClick={onLog}>
           <Icon name="log" />Log
         </Button>
-        <Menu label="More" variant="ghost" align="end" items={[
+        <Menu label="More" variant="ghost" align="end" triggerRef={setMore} items={[
           { id: "draw", label: "Draw several…", disabled: !playing || busy || !view.computed.counts.library, onSelect: onDrawSeveral },
           { id: "shuffle", label: "Shuffle library", disabled: !playing || busy, onSelect: () => onAction({ type: "shuffle" }) },
           { id: "token", label: "Create token…", disabled: !playing || busy, onSelect: onCreateToken },
           { id: "proliferate", label: "Proliferate…", disabled: !playing || busy, onSelect: onProliferate },
           { id: "random", label: "Random number…", onSelect: onRandomNumber },
-          { id: "opponents", label: "Opponents…", disabled: busy, onSelect: onOpponents },
+          { id: "opponents", label: "Opponents…", disabled: busy, onSelect: () => setSeating(true) },
           { id: "text", label: settings.textCards ? "Show card images" : "Show text cards", separated: true,
             onSelect: () => onSettings({ ...settings, textCards: !settings.textCards }) },
           { id: "activation", label: settings.activation === "click" ? "Tap with a double-click" : "Tap with a single click",
@@ -71,6 +78,11 @@ export function SessionControls({
           { id: "hotkeys", label: "Keyboard shortcuts", onSelect: onHotkeys },
           { id: "restart", label: "New game…", disabled: busy, separated: true, onSelect: onRestart },
         ]} />
+        <Popover anchor={more} open={seating} align="end" onClose={() => setSeating(false)} className={styles.seating}
+          aria-label="Opponents">
+          <Segmented label="Opponents" className={styles.counts} value={count} disabled={busy}
+            options={SEAT_COUNTS.map((n) => ({ value: n, label: n }))} onChange={(n) => onOpponents(Number(n))} />
+        </Popover>
       </div>
       <span className={styles.status} role="status" data-state={saving ? "saving" : status}>
         <Dot tone={status === "failed" && !saving ? "cut" : "neutral"} pulse={saving} />

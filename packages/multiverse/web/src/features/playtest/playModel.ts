@@ -155,8 +155,6 @@ export function cardMaker(view: PlaytestView, options: ModelOptions): (id: strin
     const bottom = f.opening.bottom.indexOf(id);
     if (bottom >= 0) marks.push({ key: "bottom", short: `Bottom ${bottom + 1}`, label: `Bottom, position ${bottom + 1}`, tone: "bad" });
     if (options.drawn.includes(id)) marks.push({ key: "new", short: "New", label: "Just drawn", tone: "good" });
-    if (onField && obj.attacking) marks.push({ key: "attack", short: "", value: obj.attacking, icon: "attack", tone: "bad",
-      label: `Attacking ${seatName(view, obj.attacking)}` });
     const down = onField && obj.face_down;
     const otherIndex = !down && tc.faces.length > 1 ? (obj.face === 0 ? 1 : 0) : null;
     const host = obj.attached_to && zoneOf.get(obj.attached_to) === "battlefield" ? obj.attached_to : null;
@@ -179,6 +177,9 @@ export function cardMaker(view: PlaytestView, options: ModelOptions): (id: strin
       otherFace: otherIndex === null ? null : playFace(tc, otherIndex),
       tapped: onField && obj.tapped,
       token: obj.token,
+      // Each seat has its colour; an attacker wears its seat's number in it.
+      attack: onField && obj.attacking ? { seat: seatId(obj.attacking), short: `→ ${obj.attacking}`,
+        label: `Attacking ${seatName(view, obj.attacking)}`, tone: obj.attacking } : null,
       counters,
       marks,
       manualStats: manual,
@@ -190,7 +191,7 @@ export function cardMaker(view: PlaytestView, options: ModelOptions): (id: strin
       // cards are the same) stays on its own. The key is a structured tuple,
       // so no free-text name can collide with another field.
       stackKey: onField && !host && !tucked.length && obj.role === "card" && !manual && !down
-        ? JSON.stringify([obj.oracle_id, obj.token, obj.face, obj.face_down, obj.tapped, obj.controller, obj.owner, obj.summoning_sick,
+        ?JSON.stringify([obj.oracle_id, obj.token, obj.face, obj.face_down, obj.tapped, obj.controller, obj.owner, obj.summoning_sick, obj.attacking,
           Object.entries(obj.counters).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))])
         : null,
       attachments: tucked.map(card),
@@ -219,6 +220,31 @@ export function commandersOf(view: PlaytestView): string[] {
   const f = view.session.frame;
   return Object.keys(f.objects).filter((id) => f.objects[id].role === "commander" && f.objects[id].owner === 0);
 }
+/** An attacker's power as combat damage would use it: a set value, or the
+ * printed one with +1/+1 and -1/-1 counters (CR 122.1a); a face-down
+ * creature is a 2/2 (CR 708.2a). Null when it is not a number, such as "*". */
+function attackPower(view: PlaytestView, id: string): number | null {
+  const obj = view.session.frame.objects[id];
+  const base = obj.power ?? (obj.face_down ? "2" : faceOf(view.session.cards[obj.oracle_id], obj.face).power ?? null);
+  if (base == null || !/^-?\d+$/.test(base.trim())) return null;
+  return Number(base) + (obj.power == null ? (obj.counters.p1p1 ?? 0) - (obj.counters.m1m1 ?? 0) : 0);
+}
+/** What dealing combat damage now would leave a seat: its life and the
+ * commander damage added, as the server deals it (power 0 or less deals
+ * none, CR 510.1a). Null with no attackers, or when one's power is unknown. */
+export function combatPreview(view: PlaytestView, seat: number): { life: number; damage: { id: string; value: number }[] } | null {
+  const f = view.session.frame, o = opponentsOf(view)[seat - 1];
+  const attackers = f.zones.battlefield.filter((id) => f.objects[id].attacking === seat);
+  if (!o || !attackers.length) return null;
+  const powers = attackers.map((id) => attackPower(view, id));
+  if (powers.some((p) => p === null)) return null;
+  const dealt = powers.map((p) => Math.max(0, p!));
+  const damage = attackers.flatMap((id, i) => f.objects[id].role === "commander" && f.objects[id].owner === 0 && dealt[i]! > 0
+    ? [{ id, value: dealt[i]! }] : []);
+  return { life: o.life - dealt.reduce((a, b) => a + b, 0), damage };
+}
+/** A seat's name in a pill: "Opponent 3" reads "Opp 3". */
+const pillName = (name: string) => name.replace(/^Opponent\b/, "Opp");
 /** A commander's name for a narrow badge: the part before a comma. */
 const shortName = (name: string) => name.split(",")[0]!.trim();
 export const DAMAGE_KEY = "damage:";
@@ -235,9 +261,12 @@ export function buildModel(view: PlaytestView, options: ModelOptions): PlayTable
   const commanders = commandersOf(view);
   const opponents: PlaySeat[] = opponentsOf(view).map((o, i) => {
     const seat = i + 1, live = options.playing && o.defeated_turn === null;
+    const preview = options.playing ? combatPreview(view, seat) : null;
+    const commanderName = (id: string) => faceOf(view.session.cards[f.objects[id].oracle_id], 0).name;
     return {
       id: seatId(seat),
       name: o.name,
+      tone: seat,
       life: o.life,
       counters: PLAYER_COUNTERS.map(({ key, label, icon }) => ({
         key, label: `${label} counters`, short: label, icon: icon as PlayIconName, value: o.counters[key] ?? 0, adjustable: live,
@@ -245,7 +274,7 @@ export function buildModel(view: PlaytestView, options: ModelOptions): PlayTable
       })),
       // Each of your commanders counts on its own: partners never add up (CR 903.10a, 702.124).
       damage: commanders.map((id) => {
-        const name = faceOf(view.session.cards[f.objects[id].oracle_id], 0).name, value = o.commander_damage[id] ?? 0;
+        const name = commanderName(id), value = o.commander_damage[id] ?? 0;
         return { key: `${DAMAGE_KEY}${id}`, short: shortName(name), label: `Commander damage from ${name}`, value, adjustable: live,
           tone: value >= 15 ? "bad" as const : "accent" as const };
       }),
@@ -255,7 +284,13 @@ export function buildModel(view: PlaytestView, options: ModelOptions): PlayTable
       ],
       cards: options.playing ? roots.filter((id) => f.objects[id].controller === seat).map(card) : [],
       attackers: f.zones.battlefield.filter((id) => f.objects[id].attacking === seat).length,
-      out: o.defeated_turn === null ? null : `Defeated turn ${o.defeated_turn}`,
+      incoming: preview && {
+        life: preview.life,
+        damage: preview.damage.map(({ id, value }) => ({ key: `${DAMAGE_KEY}${id}`, short: shortName(commanderName(id)), value,
+          label: `${value} commander damage from ${commanderName(id)} on combat damage`, tone: "bad" as const })),
+      },
+      out: o.defeated_turn === null ? null
+        : { label: `${o.name}, defeated turn ${o.defeated_turn}`, short: `${pillName(o.name)} · T${o.defeated_turn}` },
     };
   });
   const battlefield: PlayLane[][] = options.playing

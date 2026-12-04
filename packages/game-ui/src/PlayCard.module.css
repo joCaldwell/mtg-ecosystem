@@ -148,7 +148,11 @@
   z-index: 3;
   pointer-events: none;
 }
-.slot[data-tapped] > .badges { inset-block-end: auto; inset-block-start: calc((var(--game-h) - var(--game-w)) / 2 + .375rem); }
+/* Above the power/toughness line, so the two never meet at any card size. */
+.badges[data-above] { inset-block-end: calc(var(--game-h) * .039 + max(var(--game-h) * .066, 1.125rem) + .1875rem); }
+/* Tapped, the card is wide: the column sits low on the left, beside the
+   power/toughness in the lower-right. */
+.slot[data-tapped] > .badges { inset-block-end: calc((var(--game-h) - var(--game-w)) / 2 + .25rem); max-inline-size: calc(var(--game-h) - 3.25rem); }
 .slot[data-size='tucked'] > .badges { display: none; }
 /* In the command zone the marks sit under the card. */
 .slot[data-size='mini']:has(> .badges) { margin-block-end: 1.75rem; }
@@ -286,9 +290,60 @@ button.counters:hover .badge { border-color: rgb(255 255 255 / .6); }
   box-shadow: 0 0 0 1.5px var(--game-accent), 0 2px 6px rgb(0 0 0 / .5);
 }
 .slot[data-tapped] > .stats {
-  inset-inline-end: auto;
-  inset-inline-start: calc(var(--game-h) * .03);
+  inset-inline-end: calc(var(--game-h) * .03);
   inset-block-end: calc((var(--game-h) - var(--game-w)) / 2 + var(--game-w) * .04);
+}
+/* The seat this card attacks, top-left in the seat's colour; the card's
+   edge takes the colour too. */
+.slot[data-tone='1'] { --game-seat: var(--game-seat-1); }
+.slot[data-tone='2'] { --game-seat: var(--game-seat-2); }
+.slot[data-tone='3'] { --game-seat: var(--game-seat-3); }
+.slot[data-tone='4'] { --game-seat: var(--game-seat-4); }
+.slot[data-tone='5'] { --game-seat: var(--game-seat-5); }
+.slot[data-attacking] > .card { box-shadow: 0 0 0 2px var(--game-seat), 0 .375rem 1rem rgb(0 0 0 / .45); }
+.attack {
+  position: absolute;
+  inset-block-start: .25rem;
+  inset-inline-start: .25rem;
+  z-index: 3;
+  padding: .125rem .375rem;
+  border: 1.5px solid var(--game-seat);
+  border-radius: 999px;
+  background: rgb(10 10 10 / .9);
+  color: var(--game-seat);
+  font: 800 .6875rem/1 var(--game-sans);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.slot[data-tapped] > .attack { inset-block-start: calc((var(--game-h) - var(--game-w)) / 2 + .25rem); }
+/* A token: a folded top-right corner, small enough to leave the card in view. */
+.token {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-end: 0;
+  z-index: 2;
+  inline-size: max(.625rem, calc(var(--game-w) * .14));
+  aspect-ratio: 1;
+  border-start-end-radius: calc(var(--game-w) * .048);
+  background: linear-gradient(225deg, #e9e4d8 50%, transparent 50%);
+  filter: drop-shadow(-1px 1px 1px rgb(0 0 0 / .6));
+  pointer-events: none;
+}
+.slot[data-tapped] > .token { inset-block-start: calc((var(--game-h) - var(--game-w)) / 2); }
+.slot[data-size='tucked'] > .attack, .slot[data-size='tucked'] > .token { display: none; }
+/* A small card's name, one line under it. */
+.slot[data-caption] { margin-block-end: 1rem; }
+.caption {
+  position: absolute;
+  inset-block-start: calc(100% + .1875rem);
+  inset-inline: 0;
+  overflow: hidden;
+  color: var(--game-muted);
+  font: 600 .625rem/1 var(--game-sans);
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .mark { font-size: .6875rem; min-block-size: 1.125rem; }
 .mark:not(.badge) {

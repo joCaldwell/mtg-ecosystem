@@ -32,3 +32,15 @@
     border-left: none;
   }
 }
+/* The opponents count: a compact popover under More, the chosen count filled. */
+.seating {
+  padding: var(--s-3);
+}
+.counts button[aria-pressed="true"] {
+  background: var(--action);
+  color: var(--action-ink);
+  font-weight: 600;
+}
+.counts button[aria-pressed="true"]::after {
+  display: none;
+}

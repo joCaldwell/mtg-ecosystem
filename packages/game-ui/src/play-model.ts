@@ -4,7 +4,7 @@ import type { ReactNode } from 'react';
  * whatever it is allowed to show; the table reads no card text for meaning and
  * decides nothing about legality. Ids are opaque handles. */
 
-export type PlayIconName = 'poison' | 'energy' | 'experience' | 'rad' | 'monarch' | 'initiative' | 'tax' | 'plus' | 'minus' | 'close' | 'loyalty' | 'shield' | 'link' | 'day' | 'night' | 'eye' | 'attack' | 'chevron';
+export type PlayIconName = 'poison' | 'energy' | 'experience' | 'rad' | 'monarch' | 'initiative' | 'tax' | 'plus' | 'minus' | 'close' | 'loyalty' | 'shield' | 'link' | 'day' | 'night' | 'eye' | 'attack' | 'chevron' | 'more' | 'token';
 
 /** A counter, mark or player counter: a short label and an optional value. */
 export interface PlayBadge {
@@ -55,6 +55,18 @@ export interface PlayCard {
   /** A face-down card's real face, when this viewer may see it. Only the
    * hover preview shows it. */
   readonly hiddenFace?: PlayFace | null;
+  /** The seat this card attacks: the card shows `short` (such as "→ 2") in
+   * the seat's colour, and pointing at the card lights the seat. */
+  readonly attack?: PlayAttack | null;
+}
+
+export interface PlayAttack {
+  /** The defending seat's id. */
+  readonly seat: string;
+  readonly short: string;
+  readonly label: string;
+  /** The seat's colour, 1–5, as PlaySeat.tone. */
+  readonly tone: number;
 }
 
 export interface PlayLane {
@@ -108,8 +120,14 @@ export interface PlaySeat {
   readonly cards: readonly PlayCard[];
   /** How many creatures attack this player now. */
   readonly attackers?: number;
-  /** Set once the player has left the game, such as "Defeated turn 6". */
-  readonly out?: string | null;
+  /** The seat's colour, 1–5: its attackers carry it. */
+  readonly tone?: number;
+  /** What the declared attack would leave: life after combat damage and
+   * the commander damage it adds, shown before damage is dealt. */
+  readonly incoming?: { readonly life: number; readonly damage: readonly PlayBadge[] } | null;
+  /** Set once the player has left the game: the seat shrinks to a pill
+   * showing `short` (such as "Opp 3 · T9"); `label` is its spoken name. */
+  readonly out?: { readonly label: string; readonly short: string } | null;
 }
 
 /** A seat the player opened or closed, and whether it was empty then. */
@@ -119,6 +137,17 @@ export interface SeatChoice { readonly open: boolean; readonly empty: boolean }
  * first permanent or loses its last. */
 export function seatOpen(empty: boolean, choice: SeatChoice | undefined): boolean {
   return choice && choice.empty === empty ? choice.open : !empty;
+}
+/** The choices still in force: a seat that gained its first permanent or
+ * lost its last forgets the choice, so an old one never comes back. Returns
+ * `choices` itself when nothing changed. */
+export function liveSeatChoices(choices: ReadonlyMap<string, SeatChoice>, seats: readonly { readonly id: string; readonly cards: readonly unknown[] }[]): ReadonlyMap<string, SeatChoice> {
+  const empty = new Map(seats.map((seat) => [seat.id, seat.cards.length === 0]));
+  const stale = [...choices].filter(([id, choice]) => empty.get(id) !== choice.empty).map(([id]) => id);
+  if (!stale.length) return choices;
+  const next = new Map(choices);
+  for (const id of stale) next.delete(id);
+  return next;
 }
 
 export interface PlayTableModel {
@@ -197,6 +226,11 @@ export interface PlayAdapter {
   toggleDesignation?(key: string, seat?: string): void;
   setLife?(value: number, seat?: string): void;
   openPile?(id: string): void;
+  /** A seat's menu, such as attacking it with every untapped creature. */
+  seatMenu?(seat: string): readonly PlayMenuItem[];
+  /** Puts a card or token under a seat's control, such as by opening the
+   * host's token chooser for it. */
+  addToSeat?(seat: string): void;
   /** A pile's menu, such as library actions, opened by right-click or the menu key. */
   pileMenu?(id: string): readonly PlayMenuItem[];
 }

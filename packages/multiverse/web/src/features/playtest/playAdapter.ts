@@ -44,6 +44,8 @@ export interface TableHost {
   openViewer(zone: Zone, search?: boolean): void;
   /** Asks how many cards to draw, mill or look at. */
   askCount(kind: "draw" | "mill" | "look"): void;
+  /** Opens the token search for a seat (0 is you). */
+  openToken?(seat: number): void;
 }
 
 export function playtestActions(view: PlaytestView, act: (action: PlaytestAction | LateAction) => void, host: TableHost) {
@@ -384,8 +386,29 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
       // A drag onto an opponent's seat declares those creatures as its attackers.
       const seat = seatOf(place.zone);
       if (seat !== null) return live(seat) && moving.every(canAttack) && moving.some((id) => f.objects[id].attacking !== seat);
-      return TABLE_ZONES.includes(place.zone as Zone) && reachable(place.zone as Zone);
+      if (!TABLE_ZONES.includes(place.zone as Zone) || !reachable(place.zone as Zone)) return false;
+      // A pile or zone without an order is no destination for cards already in it.
+      const zone = place.zone as Zone;
+      return zone === "battlefield" || zone === "hand" || !moving.every((id) => f.zones[zone].includes(id));
     },
+    ...(playing && seats.length ? {
+      seatMenu(handle: string): PlayMenuItem[] {
+        const seat = seatOf(handle);
+        if (seat === null || !live(seat)) return [];
+        const ready = f.zones.battlefield.filter((id) => canAttack(id) && !f.objects[id].tapped && f.objects[id].attacking !== seat);
+        const on = f.zones.battlefield.filter((id) => f.objects[id].attacking === seat);
+        return [
+          { id: "attack-all", label: "Attack with all untapped creatures", disabled: !ready.length, onSelect: () => attack(ready, seat) },
+          ...(on.length ? [{ id: "attack-clear", label: "Remove its attackers from combat", onSelect: () => attack(on, null) }] : []),
+        ];
+      },
+    } : {}),
+    ...(playing && seats.length && host.openToken ? {
+      addToSeat(handle: string) {
+        const seat = seatOf(handle);
+        if (seat !== null && live(seat)) host.openToken!(seat);
+      },
+    } : {}),
     move(ids, place: PlayPlace) {
       if (!adapter.canDrop!(ids, place)) return;
       const moving = dropping(ids, place);

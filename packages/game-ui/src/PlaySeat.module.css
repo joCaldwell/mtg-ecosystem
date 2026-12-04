@@ -1,20 +1,49 @@
 /* One seat in the band above the battlefield. Collapsed it is a 3.5rem strip
-   (FIT.seatStrip); expanded, its lane follows. play-fit.ts mirrors these lengths. */
+   (FIT.seatStrip); expanded, its lane follows. PlayTable sets its width from
+   play-fit.ts, which mirrors these lengths. */
 .seat {
-  flex: 1 1 0;
+  flex: none;
+  inline-size: 17rem; /* FIT.seatHead, before the table is measured */
   min-inline-size: 0;
   display: flex;
   flex-direction: column;
   padding: 0 .3125rem; /* FIT.seatInline with the border */
   border: 1px solid rgb(255 255 255 / .09);
+  border-block-start: 2px solid color-mix(in srgb, var(--game-seat) 55%, transparent);
   border-radius: .75rem;
   background: rgb(8 8 8 / .72);
-  transition: border-color var(--game-fast), background var(--game-fast);
+  transition: border-color var(--game-fast), background var(--game-fast), box-shadow var(--game-fast);
 }
 .seat[data-open] { padding-block-end: .3125rem; } /* FIT.seatFoot */
-.seat[data-eligible] { border-color: rgb(255 255 255 / .32); border-style: dashed; }
-.seat[data-target] { border-color: var(--game-accent); border-style: solid; background: var(--game-selection); }
-.seat[data-out] { opacity: .62; }
+/* A drag shows the seat as a target only when the host accepts the drop;
+   the one under the pointer is plainly stronger. */
+.seat[data-eligible] { border-color: color-mix(in srgb, var(--game-seat) 60%, transparent); border-style: dashed; }
+.seat[data-target] {
+  border-color: var(--game-seat);
+  border-style: solid;
+  background: color-mix(in srgb, var(--game-seat) 14%, rgb(8 8 8 / .72));
+  box-shadow: 0 0 0 2px var(--game-seat);
+}
+/* A pointed-at attacker lights the seat it attacks. */
+.seat[data-lit] { border-color: var(--game-seat); box-shadow: 0 0 0 2px var(--game-seat); }
+/* A seat that left the game: a small pill that gives its width away. */
+.pill {
+  flex: none;
+  align-self: flex-start;
+  inline-size: 7rem; /* FIT.seatPill */
+  overflow: hidden;
+  padding: .3125rem .625rem;
+  border: 1px solid rgb(255 255 255 / .12);
+  border-radius: 999px;
+  background: rgb(8 8 8 / .6);
+  color: var(--game-muted);
+  font: 600 .75rem/1.2 var(--game-sans);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  text-decoration: line-through color-mix(in srgb, var(--game-seat) 60%, transparent);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .head {
   display: grid;
   align-content: center;
@@ -22,17 +51,38 @@
   block-size: 3.375rem; /* with the border, FIT.seatStrip */
   min-inline-size: 0;
 }
-.line { display: flex; align-items: center; gap: .25rem; min-inline-size: 0; block-size: 1.5rem; }
+.top { display: flex; align-items: center; gap: .25rem; min-inline-size: 0; block-size: 1.5rem; }
+/* Life, what combat would leave, counters, and the seat's actions in a
+   column of their own, so the counters never run under them. */
+.vitals {
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: .25rem;
+  min-inline-size: 0;
+  block-size: 1.5rem;
+}
 .name {
   flex: 0 1 auto;
   min-inline-size: 0;
+  margin-inline-end: auto; /* the seat's marks sit at the end of the line */
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--game-soft);
   font: 600 .75rem/1.2 var(--game-sans);
 }
-.out, .count, .attackers {
+.name::before {
+  content: '';
+  display: inline-block;
+  inline-size: .5rem;
+  block-size: .5rem;
+  margin-inline-end: .375rem;
+  border-radius: 999px;
+  background: var(--game-seat);
+  vertical-align: .0625rem;
+}
+.count, .attackers, .pending {
   flex: none;
   display: inline-flex;
   align-items: center;
@@ -41,13 +91,16 @@
   border-radius: 999px;
   font: 700 .6875rem/1 var(--game-sans);
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
-.out { margin-inline-start: auto; background: rgb(214 92 92 / .16); color: #f0a3a3; border: 1px solid rgb(214 92 92 / .5); }
-.count { margin-inline-start: auto; background: rgb(255 255 255 / .06); color: var(--game-muted); }
-.attackers { margin-inline-start: auto; background: rgb(214 92 92 / .2); color: #ffb4b4; border: 1px solid rgb(214 92 92 / .55); }
-.attackers + .count { margin-inline-start: 0; }
+.count { background: rgb(255 255 255 / .06); color: var(--game-muted); }
+/* Attackers on this seat: a filled pill in its colour, unlike the outlined
+   "→ 2" each attacker wears. */
+.attackers { background: var(--game-seat); color: var(--game-ink); }
 .attackers svg { inline-size: .75rem; block-size: .75rem; }
-.toggle, .step, .more {
+.pending { border: 1px dashed var(--game-bad); color: #ffb4b4; }
+.after { flex: none; color: #ffb4b4; font: 700 .875rem/1 var(--game-sans); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.toggle, .step, .more, .add {
   flex: none;
   display: inline-flex;
   align-items: center;
@@ -61,10 +114,12 @@
   color: var(--game-soft);
   cursor: pointer;
 }
+.add { border-radius: .3125rem; }
 .toggle svg { transition: rotate var(--game-fast); rotate: -90deg; }
 .seat[data-open] .toggle svg { rotate: 0deg; }
 .step, .more { border-color: rgb(255 255 255 / .16); }
-.toggle:hover, .step:hover:not(:disabled), .more:hover { color: var(--game-text); background: rgb(255 255 255 / .08); }
+.toggle:hover, .step:hover:not(:disabled), .more:hover, .add:hover { color: var(--game-text); background: rgb(255 255 255 / .08); }
+.more[aria-expanded='true'] { color: var(--game-text); background: rgb(255 255 255 / .12); }
 .step:disabled { opacity: .4; cursor: default; }
 .life { display: flex; align-items: center; gap: .125rem; flex: none; }
 .lifeValue, .lifeInput {
@@ -82,7 +137,7 @@
 .lifeValue:not(:disabled):hover { background: rgb(255 255 255 / .06); }
 .lifeValue:disabled { color: var(--game-text); opacity: 1; cursor: default; }
 .lifeInput { background: #050505; outline: 1px solid var(--game-accent); font-size: 1rem; }
-.chips { display: flex; align-items: center; gap: .1875rem; flex: 1 1 auto; min-inline-size: 0; overflow: hidden; }
+.chips { display: flex; align-items: center; gap: .1875rem; min-inline-size: 0; overflow: hidden; }
 .chip { flex: none; box-shadow: none; background: rgb(255 255 255 / .04); border-color: rgb(255 255 255 / .14); }
 .designation {
   flex: none;
@@ -104,19 +159,40 @@
   clip-path: inset(50%);
   white-space: nowrap;
 }
-/* The lane: smaller cards, overlapping when the seat is narrow, with room
-   above for attachments. */
+/* The lane: cards sized to the seat's width, each named underneath,
+   overlapping only when the seat overflows, with room above for attachments.
+   An add slot ends it. */
 .lane {
   display: flex;
-  align-items: flex-end;
+  align-items: flex-start;
   gap: .5rem;
   min-inline-size: 0;
-  min-block-size: calc(var(--game-card-w, 3rem) * 1.396);
+  min-block-size: calc(var(--game-card-w, 3rem) * 1.396 + 1rem);
   padding: .3125rem;
   border-radius: .5rem;
   background: rgb(255 255 255 / .018);
 }
+.lane > [data-play-slot] { align-self: flex-end; }
 .lane[data-overlap] > [data-play-slot] ~ [data-play-slot] { margin-inline-start: var(--game-lane-shift); }
+.slot {
+  flex: none;
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 2rem; /* FIT.seatAdd */
+  block-size: calc(var(--game-card-w, 3rem) * 1.396);
+  margin-block-start: auto;
+  margin-block-end: 1rem;
+  padding: 0;
+  border: 1px dashed rgb(255 255 255 / .2);
+  border-radius: .375rem;
+  background: transparent;
+  color: var(--game-muted);
+  font-size: 1rem;
+  cursor: pointer;
+}
+.slot:hover { border-color: rgb(255 255 255 / .45); color: var(--game-text); background: rgb(255 255 255 / .04); }
 @media (prefers-reduced-motion: reduce) {
   .seat, .toggle svg { transition: none; }
 }

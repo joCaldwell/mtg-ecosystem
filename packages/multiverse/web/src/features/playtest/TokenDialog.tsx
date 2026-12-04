@@ -6,16 +6,19 @@ import { Button, Dialog, Segmented, TextField } from "../../ui/index.ts";
  * game: that player creates it, owns it and controls it (CR 111.2). */
 export function TokenDialog({
   seats = [],
+  initialSeat = 0,
   onClose,
   onCreate,
 }: {
   /** Opponents still in the game, by seat number. */
   seats?: readonly { seat: number; name: string }[];
+  /** The seat chosen first, as from that seat's add slot. */
+  initialSeat?: number;
   onClose: () => void;
   onCreate: (oracleId: string, seat: number) => void;
 }) {
   const [query, setQuery] = useState("");
-  const [owner, setOwner] = useState("0");
+  const [owner, setOwner] = useState(String(initialSeat));
   const seat = seats.some((x) => String(x.seat) === owner) ? Number(owner) : 0;
   const q = query.trim();
   const [response, setResponse] = useState<{ query: string; cards: CardData[]; error: string | null } | null>(null);
