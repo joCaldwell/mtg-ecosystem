@@ -45,6 +45,8 @@
 }
 /* Seats too many for one row at FIT.seatFloor wrap onto another, as play-fit.ts breaks them. */
 .seats { grid-area: seats; display: flex; flex-wrap: wrap; align-items: flex-start; gap: .5rem; min-inline-size: 0; }
+/* Narrower than one seat's floor, the band scrolls inside itself; the page never does. */
+.seats[data-scroll] { flex-wrap: nowrap; overflow-x: auto; overscroll-behavior-x: contain; }
 /* A defeated seat's pill sits level with the live seats' header rows. */
 .seats:has(> :not([data-out])) > [data-out] { margin-block-start: .875rem; } /* FIT.seatPillDrop */
 .layout[data-seats] .field { padding-block-start: .25rem; }

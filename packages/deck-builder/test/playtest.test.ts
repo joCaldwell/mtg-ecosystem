@@ -506,7 +506,7 @@ test("log entries state what actually happened", () => {
   // what other players can see.
   t.act({ type: "face-down", ids: [c], face_down: true });
   t.act({ type: "counter", ids: [b, c], name: "+1/+1", delta: 1 });
-  assert.deepEqual(shown(t).slice(-2).map((e) => [e.cards, e.private ?? false, e.labels]), [[[oracle(t, b)], false, undefined], [[oracle(t, c)], true, ["Face-down 1"]]]);
+  assert.deepEqual(shown(t).slice(-2).map((e) => [e.cards, e.private ?? false, e.labels]), [[[oracle(t, b)], false, undefined], [undefined, true, ["Face-down 1"]]]);
 });
 
 test("the service enforces what each intent means, whatever the client sends", () => {
@@ -866,13 +866,30 @@ test("a hand edit of a face-down commander's damage keeps its name private", () 
   t.act({ type: "commander-damage", seat: 1, id: atraxa, delta: 4 });
   const entry = shown(t).at(-1)!;
   assert.deepEqual([entry.kind, entry.private, entry.labels, entry.delta], ["commander-damage", true, ["Face-down 1"], 4]);
-  // The public projection drops the cards and keeps the label.
-  const { cards: _cards, ...projected } = entry;
-  assert.ok(!JSON.stringify(projected).includes("id-atraxa"));
+  // The entry holds the public label alone, never the card.
+  assert.ok(!JSON.stringify(entry).includes("id-atraxa"));
   // Face up, it is named like any other edit.
   t.act({ type: "face-down", ids: [atraxa], face_down: false });
   t.act({ type: "commander-damage", seat: 1, id: atraxa, delta: 1 });
   assert.deepEqual([shown(t).at(-1)!.private, shown(t).at(-1)!.cards], [undefined, ["id-atraxa"]]);
+});
+
+test("a face-down commander's attack and combat damage log no hidden card, only its label and amounts", () => {
+  const t = table([], 2);
+  const atraxa = ids(t).command[0];
+  t.act({ type: "move", ids: [atraxa], zone: "battlefield", face_down: true });
+  t.act({ type: "attack", ids: [atraxa], defender: 1 });
+  t.act({ type: "combat-damage" });
+  t.act({ type: "commander-damage", seat: 1, id: atraxa, delta: 1 });
+  const name = t.view.session.cards["id-atraxa"]!.name;
+  // Leaving the command zone was public; what it does face down is not.
+  const since = t.view.session.log.slice(-3);
+  assert.deepEqual(since.map((e) => e.kind), ["attack", "combat-damage", "commander-damage"]);
+  for (const entry of since) assert.ok(!JSON.stringify(entry).includes("id-atraxa") && !JSON.stringify(entry).includes(name), JSON.stringify(entry));
+  const damage = since.find((e) => e.kind === "combat-damage")!;
+  assert.deepEqual([damage.private, damage.value, damage.amounts], [true, 2, [2]]);
+  // The tally still counts it: it is still that commander.
+  assert.equal(t.view.session.frame.opponents[0].commander_damage[atraxa], 3);
 });
 
 test("removing seats is refused while a removed seat controls a permanent you own", () => {
@@ -952,6 +969,19 @@ test("a step or version at the largest safe integer refuses the next edit; the s
   assert.throws(() => changePlaytest(t.db, OWNER, t.deck, { ...s, action: { type: "undo" } }), /saved too many times/);
   assert.throws(() => savePlaytestUi(t.db, OWNER, t.deck, { ...s, ui: { selected: [] } }), /saved too many times/);
   assert.equal(reload(t).version, Number.MAX_SAFE_INTEGER);
+});
+
+test("with an unset power and the largest safe version, the preview refuses for the power first, as combat damage does", () => {
+  const t = table(["id-ball"], 1);
+  const [ball] = field(t, "id-ball");
+  t.act({ type: "attack", ids: [ball], defender: 1 });
+  t.act({ type: "edit", id: ball, power: "*", toughness: "1" });
+  store(t, (stored) => { stored.version = Number.MAX_SAFE_INTEGER; });
+  const preview = getPlaytest(t.db, OWNER, t.deck)!.computed.combat;
+  assert.ok(preview && "refused" in preview && /power/.test(preview.refused), JSON.stringify(preview));
+  const s = { session_id: t.view.session.id, expected_version: Number.MAX_SAFE_INTEGER };
+  assert.throws(() => changePlaytest(t.db, OWNER, t.deck, { ...s, action: { type: "combat-damage" } }),
+    (e: Error) => e.message === preview.refused);
 });
 
 test("at the largest safe version the combat preview shows the same refusal as combat damage", () => {

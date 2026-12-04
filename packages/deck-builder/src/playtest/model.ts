@@ -514,8 +514,9 @@ function combatOutcome(session: PlaytestSession): CombatOutcome | null {
   if (f.opening.stage !== "playing" || !f.zones.battlefield.some((id) => f.objects[id]!.attacking !== null)) return null;
   const trial: PlaytestSession = { ...session, frame: structuredClone(f), past: [], future: [], log: [] };
   try {
-    checkSaveRoom(session);
+    // In the order a save runs them: the action's own checks, then the save guard.
     applyAction(trial, { type: "combat-damage" });
+    checkSaveRoom(session);
   } catch (error) {
     if (error instanceof ServiceError) return { refused: error.message };
     throw error;
@@ -816,9 +817,11 @@ function byVisibility(f: Frame, ids: readonly string[], isPrivate: (id: string) 
   const groups = [ids.filter((id) => !isPrivate(id)), ids.filter(isPrivate)];
   return groups.flatMap((group, hidden) => {
     if (!group.length) return [];
+    // Face-down permanents are written by their public labels alone: the
+    // entry never holds what they are (CR 708.5).
     const labels = hidden ? faceDownLabels(f, group) : undefined;
-    return [{ ...entry, cards: group.map((id) => object(f, id).oracle_id), count: group.length,
-      ...(hidden ? { private: true } : {}), ...(labels ? { labels } : {}) }];
+    return [{ ...entry, ...(labels ? { labels } : { cards: group.map((id) => object(f, id).oracle_id) }), count: group.length,
+      ...(hidden ? { private: true } : {}) }];
   });
 }
 /** The public names of face-down permanents: "Face-down 1", "Face-down 2"…
@@ -922,7 +925,7 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
       }
       if (changed.length && action.face_down) {
         const labels = faceDownLabels(f, changed);
-        log.push({ kind: "face-down", cards: named(changed), count: changed.length, private: true, ...(labels ? { labels } : {}) });
+        log.push({ kind: "face-down", ...(labels ? { labels } : { cards: named(changed) }), count: changed.length, private: true });
       }
       break;
     }
@@ -1083,9 +1086,11 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
         // passes it to you (CR 725.2, 726.2).
         if (total > 0) for (const name of ["monarch", "initiative"] as const)
           if (o[name]) { o[name] = false; f.player[name] = true; }
+        // A face-down commander's part is counted, never named (CR 708.5).
+        const hidden = commanders.some(unknown);
         log.push({ kind: "combat-damage", target: seat, value: total,
-          ...(commanders.length ? { cards: named(commanders), amounts: commanders.map(dealt) } : {}),
-          ...(commanders.some(unknown) ? { private: true } : {}) });
+          ...(commanders.length ? { ...(hidden ? {} : { cards: named(commanders) }), amounts: commanders.map(dealt) } : {}),
+          ...(hidden ? { private: true } : {}) });
       }
       for (const id of attackers) f.objects[id].attacking = null;
       break;
