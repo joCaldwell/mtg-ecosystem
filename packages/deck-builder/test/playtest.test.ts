@@ -668,12 +668,13 @@ test("attacking: only your untapped creatures attack a live opponent, and attack
   t.act({ type: "attack", ids: [ring], defender: null });
   assert.equal(t.view.session.frame.objects[ring].attacking, null);
   assert.deepEqual([shown(t).at(-1)!.kind, shown(t).at(-1)!.on], ["attack", false]);
-  // Giving an attacker away removes it from combat (CR 506.4); another
-  // player's creature does not attack for you.
+  // Giving an attacker away removes it from combat (CR 506.4); it never
+  // attacks its new controller (CR 508.1b).
   t.act({ type: "control", ids: [hawk], seat: 1 });
   assert.equal(t.view.session.frame.objects[hawk].attacking, null);
   t.act({ type: "tap", ids: [hawk], tapped: false });
-  assert.throws(() => t.act({ type: "attack", ids: [hawk], defender: 2 }), /you control/);
+  assert.throws(() => t.act({ type: "attack", ids: [hawk], defender: 1 }), /its own controller/);
+  assert.throws(() => t.act({ type: "attack", ids: [ball], defender: 0 }), /its own controller/);
   // The next turn ends combat.
   t.act({ type: "next-turn" });
   assert.equal(t.view.session.frame.objects[ball].attacking, null);
@@ -709,6 +710,44 @@ test("combat damage uses current power, counts commander damage and passes the m
   t.act({ type: "commander-damage", seat: 2, id: atraxa, delta: -10 });
   assert.deepEqual(seat(t, 2).commander_damage, {});
   assert.throws(() => t.act({ type: "commander-damage", seat: 2, id: ball, delta: 1 }), /your commander/);
+});
+
+test("a dummy's creatures attack you or another dummy; combat damage resolves every attacker at once (CR 510.2)", () => {
+  const t = table(["id-ball", "id-squadron-hawk"], 3);
+  const [ball, hawk] = field(t, "id-ball", "id-squadron-hawk");
+  t.act({ type: "token", oracle_id: "id-llanowar", for: 2 });
+  const elf = ids(t).battlefield.at(-1)!;
+  t.act({ type: "control", ids: [hawk], seat: 1 });
+  t.act({ type: "designation", name: "monarch", value: true });
+  t.act({ type: "designation", name: "initiative", value: true, seat: 3 });
+  t.act({ type: "attack", ids: [hawk], defender: 0 });
+  t.act({ type: "attack", ids: [elf], defender: 0 });
+  t.act({ type: "attack", ids: [ball], defender: 3 });
+  assert.deepEqual(shown(t).slice(-3).map((e) => [e.kind, e.seat, e.target]),
+    [["attack", 1, undefined], ["attack", 2, undefined], ["attack", 0, 3]], "logged by the attacking seat");
+  const preview = t.view.computed.combat;
+  assert.ok(preview && "life" in preview);
+  t.act({ type: "combat-damage" });
+  const f = t.view.session.frame;
+  assert.equal(f.life, preview.life);
+  assert.deepEqual([f.life, seat(t, 3).life], [40 - 1 - 1, 40 - 6]);
+  // Two dummies hit you, the monarch: their triggers resolve in APNAP order,
+  // so the lower seat ends up with it (CR 725.2, 101.4); your creature takes
+  // the initiative (CR 726.2).
+  assert.deepEqual([f.player.monarch, seat(t, 1).monarch, seat(t, 2).monarch], [false, true, false]);
+  assert.deepEqual([f.player.initiative, seat(t, 3).initiative], [true, false]);
+  assert.deepEqual(shown(t).filter((e) => e.kind === "combat-damage").map((e) => [e.seat, e.target, e.value]),
+    [[0, 3, 6], [1, undefined, 1], [2, undefined, 1]]);
+  assert.ok([ball, hawk, elf].every((id) => f.objects[id].attacking === null));
+  // Taking a creature back from the player it attacks ends its attack (CR 506.4).
+  t.act({ type: "next-turn" });
+  t.act({ type: "attack", ids: [hawk], defender: 2 });
+  t.act({ type: "control", ids: [hawk], seat: 2 });
+  assert.equal(t.view.session.frame.objects[hawk].attacking, null);
+  // A dummy's attack on you survives a save and read back.
+  t.act({ type: "tap", ids: [hawk], tapped: false });
+  t.act({ type: "attack", ids: [hawk], defender: 0 });
+  assert.equal(reload(t).frame.objects[hawk].attacking, 0);
 });
 
 test("partner commanders' damage is tracked separately; 21 from one defeats (CR 704.6c)", () => {
