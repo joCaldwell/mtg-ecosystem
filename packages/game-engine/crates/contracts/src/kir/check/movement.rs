@@ -73,7 +73,10 @@ fn set_names(set: &SetExpr, named: Ref) -> bool {
                     .is_some_and(|zone| zone_names(zone, named))
         }
         // The compact indices carry no explicit Ref operand.
-        SetExpr::Targets { .. } | SetExpr::LiveResult { .. } | SetExpr::Captured {} => false,
+        SetExpr::Targets { .. }
+        | SetExpr::LiveResult { .. }
+        | SetExpr::Captured {}
+        | SetExpr::EventMembers { .. } => false,
     }
 }
 

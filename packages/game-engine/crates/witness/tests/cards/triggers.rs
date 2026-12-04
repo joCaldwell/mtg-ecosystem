@@ -28,6 +28,7 @@ mod discard_events;
 mod event_alternatives;
 mod event_gates;
 mod graveyard_entry;
+mod grouped_members;
 mod intervening_history;
 mod intervening_reads;
 mod keyword_triggers;

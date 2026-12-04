@@ -720,6 +720,7 @@ fn names_only_the_originals(refs: &[RefEntry], base: &str) -> bool {
         | ResolvedRef::Controller(_)
         | ResolvedRef::AttachedTo(_)
         | ResolvedRef::EventObject(_)
+        | ResolvedRef::EventMembers(_)
         | ResolvedRef::EventPlayer(_) => true,
         ResolvedRef::StepResult(result) if result.step.starts_with(&inside) => false,
         ResolvedRef::Target(_)

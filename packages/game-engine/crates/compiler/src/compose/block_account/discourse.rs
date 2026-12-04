@@ -743,6 +743,38 @@ impl Walker<'_> {
                 .any(|end| self.paths.ability(&path[..end]).is_some())
     }
 
+    /// CR 510.1a, 608.2c: the definite plural restates the creature group
+    /// a direct action names. Combat proves the source's creature type,
+    /// also when the trigger only describes the source by subtype.
+    fn proves_event_member_noun(&self, anaphor: &Anaphor<'_>, at: &str) -> bool {
+        let Some(ast::ObjectRef::That(that)) = self.paths.object(anaphor.path) else {
+            return false;
+        };
+        let Some((step, "on")) = anaphor.path.rsplit_once('/') else {
+            return false;
+        };
+        // Only the direct counter action consumes this set. Amounts and
+        // other actions need their own checked group read.
+        if that.plural.is_none()
+            || anaphor.types != ["creature"]
+            || crate::operands::present_fields(&that.filter) != ["types"]
+            || !matches!(self.paths.effect(step), Some(ast::Effect::PutCounters(_)))
+        {
+            return false;
+        }
+        at.strip_suffix("/what")
+            .and_then(|path| self.paths.trigger(path))
+            .is_some_and(|trigger| {
+                matches!(trigger, ast::Trigger::DealsDamage(event)
+                if event.combat == Some(true))
+            })
+            || self
+                .paths
+                .filter(&format!("{at}/filter"))
+                .and_then(|filter| crate::operands::lower_event_filter(filter).ok())
+                .is_some_and(|pred| pred.only_creatures())
+    }
+
     /// Stage 3: the mention's referent and tier. `None` is a mention that
     /// names no object (a player).
     fn referent(&self, anaphor: &Anaphor<'_>, named: &Named, at: &str) -> Proof<Option<Referent>> {
@@ -812,7 +844,12 @@ impl Walker<'_> {
                 };
                 // CR 603.2c: a grouped mention names multiple objects.
                 if self.grouped {
-                    referent(Err("ref:unrepresented"), tier)
+                    let entry = if self.proves_event_member_noun(anaphor, at) {
+                        Ok(event_members(*role, at))
+                    } else {
+                        Err("ref:unrepresented")
+                    };
+                    referent(entry, tier)
                 } else {
                     referent(Ok(event_object(*role)), tier)
                 }
