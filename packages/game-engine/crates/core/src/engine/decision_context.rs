@@ -462,6 +462,22 @@ fn candidate_label(
             })
             .and_then(|row| row.label)
             .unwrap_or_else(|| effect.0.clone()),
+        Candidate::Replacement {
+            choice:
+                ReplacementOption::Move {
+                    destination,
+                    grants_play,
+                },
+        } => match (destination, grants_play) {
+            (Zone::Exile, true) => "Exile with permission to play".into(),
+            (Zone::Exile, false) => "Exile".into(),
+            (Zone::Hand { .. }, _) => "Return to hand".into(),
+            (Zone::Command { .. }, _) => "Put in the command zone".into(),
+            (Zone::Library { .. }, _) => "Put in the library".into(),
+            (Zone::Graveyard { .. }, _) => "Put in the graveyard".into(),
+            (Zone::Battlefield, _) => "Put onto the battlefield".into(),
+            (Zone::Stack, _) => "Put on the stack".into(),
+        },
         Candidate::CreatureType { kind } => kind.name().into(),
         Candidate::CardType { kind } => kind.name().into(),
         Candidate::Instruction { index } => txn

@@ -1752,7 +1752,6 @@ fn entry_phase(
     json!({
         "phase": "entry",
         "found": found,
-        "choices": [],
         "answers": { "hosts": hosts, "paid": paid, "revealed": revealed },
     })
 }

@@ -22,9 +22,11 @@ use super::*;
 use batch_settlement::RegenerationPermission;
 use mtg_contracts::QuantityModification;
 use mtg_contracts::kir::{
-    CounterKind, CounterRecipients, Destination, EntryChoiceSpec, QuantityEvent, ReplacementOrigin,
-    ReplacementRule, Scope, StaticRule, ZoneExpr,
+    CounterKind, CounterRecipients, EntryChoiceSpec, QuantityEvent, ReplacementOrigin, StaticRule,
 };
+mod movement;
+pub use movement::MoveOffer;
+pub(super) use movement::settle_move;
 
 /// Choose one of the effects eligible for this member of the event (CR
 /// 614.5, 616.1e). The caller offers the applicable effects for the current
@@ -84,18 +86,6 @@ impl RulesTxn {
     ) -> Result<Option<EffectId>, String> {
         settle_destruction(self, object, permission, before)
     }
-
-    /// CR 614.6, 702.84a, 702.146b: settle the object's own zone redirects.
-    /// Commander choices have already settled the destination of the
-    /// proposed move (CR 903.9b).
-    #[inline]
-    pub(super) fn settle_move(
-        &self,
-        object: ObjectId,
-        destination: Zone,
-    ) -> Result<Option<ZoneRedirect>, String> {
-        settle_move(self, object, destination)
-    }
 }
 
 fn destruction_wave_has_shield(txn: &RulesTxn, leaves: &[ProposedEvent]) -> Result<bool, String> {
@@ -146,66 +136,7 @@ fn settle_destruction(
     }
     Ok(settled)
 }
-fn settle_move(
-    txn: &RulesTxn,
-    object: ObjectId,
-    destination: Zone,
-) -> Result<Option<ZoneRedirect>, String> {
-    let prior = txn.current(object)?;
-    let exile_on_leave = prior.zone == Zone::Battlefield
-        && prior.exile_on_leave
-        && !matches!(
-            destination,
-            Zone::Battlefield | Zone::Exile | Zone::Command { .. }
-        );
-    let zone_matches = |proposed, zone: &ZoneExpr| {
-        matches!(
-            (proposed, zone),
-            (Zone::Battlefield, ZoneExpr::Battlefield)
-                | (Zone::Exile, ZoneExpr::Exile)
-                | (Zone::Graveyard { .. }, ZoneExpr::Graveyards)
-                | (Zone::Stack, ZoneExpr::Stack)
-        )
-    };
-    let static_redirect = txn
-        .copiable_definition(object)?
-        .static_abilities
-        .iter()
-        .any(|ability| {
-            let StaticEffect::Rule {
-                rule:
-                    StaticRule::Replacement {
-                        effect:
-                            ReplacementRule::Move {
-                                affects: Scope::Source,
-                                from,
-                                to,
-                                instead: Destination::Exile,
-                            },
-                    },
-                condition: None,
-            } = &ability.effect
-            else {
-                return false;
-            };
-            from.as_ref()
-                .is_none_or(|zone| zone_matches(prior.zone, zone))
-                && zone_matches(destination, to)
-        });
-    let redirect = exile_on_leave || (static_redirect && !txn.printed_abilities_lost(object)?);
-    Ok(next_replacement(
-        (redirect && destination != Zone::Exile).then_some(ZoneRedirect {
-            proposed_destination: destination,
-            destination: Zone::Exile,
-            effect: None,
-        }),
-        &[],
-        |redirect| redirect.effect,
-        |_| Ok(0),
-    )?)
-}
 
-/// The member a quantity replacement may modify.
 #[derive(Clone, Copy, Debug)]
 pub(super) enum QuantityMember<'a> {
     DrawCards {
@@ -241,8 +172,7 @@ pub(super) enum QuantityMember<'a> {
     },
 }
 
-/// A pending CR 616.1 choice: which of `offered` applies next to `holder`'s
-/// counters of one kind, already modified by `applied`.
+/// A pending replacement choice (CR 616.1) or an entry question (CR 614.12).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct OrderRequest {
@@ -266,6 +196,9 @@ pub enum ReplacementChoice {
     Entry {
         spec: EntryChoiceSpec,
     },
+    Move {
+        offer: MoveOffer,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -273,6 +206,7 @@ pub enum ReplacementChoice {
 pub enum ReplacementAnswer {
     Order { key: ReplacementKey },
     Entry { selection: EntrySelection },
+    Move { key: Option<MoveReplacementKey> },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -731,6 +665,13 @@ fn replacement_candidates(
                 choice: ReplacementOption::Source { object },
             })
             .collect(),
+        ReplacementChoice::Move { offer } => offer
+            .candidates
+            .iter()
+            .map(|candidate| Candidate::Replacement {
+                choice: candidate.option(),
+            })
+            .collect(),
         ReplacementChoice::Entry {
             spec: spec @ EntryChoiceSpec::Color { .. },
         } => [Color::W, Color::U, Color::B, Color::R, Color::G]
@@ -773,6 +714,15 @@ fn replacement_order_request(
     let Some(request) = &order.request else {
         return Ok(None);
     };
+    if let ReplacementChoice::Move { offer } = &request.choice
+        && offer.commander_consent
+    {
+        return Ok(Some(txn.commander_decision(
+            request.holder,
+            offer.proposed,
+            commander_answers(order),
+        )));
+    }
     let mut candidates = txn.replacement_candidates(request)?;
     let allowed = (0..candidates.len() as u32).collect();
     let subject = request.shown.map(|object| {
@@ -798,6 +748,23 @@ fn replacement_order_request(
         },
     )))
 }
+pub(super) fn commander_answers(order: &PendingOrder) -> Vec<(ObjectId, bool)> {
+    order
+        .answers
+        .iter()
+        .filter_map(|answer| {
+            let (ReplacementChoice::Move { offer }, ReplacementAnswer::Move { key }) =
+                (&answer.request.choice, &answer.chosen)
+            else {
+                return None;
+            };
+            offer
+                .commander_consent
+                .then_some((answer.request.holder, key.is_some()))
+        })
+        .collect()
+}
+
 fn order_answer(request: &OrderRequest, input: &PendingInput) -> Result<OrderAnswer, String> {
     if input.player != request.chooser {
         return Err("wrong replacement order chooser".into());
@@ -814,6 +781,24 @@ fn order_answer(request: &OrderRequest, input: &PendingInput) -> Result<OrderAns
                 .find(|key| key.source == *object)
                 .ok_or("replacement answer outside its offer")?;
             ReplacementAnswer::Order { key }
+        }
+        (ReplacementChoice::Move { offer }, Candidate::Replacement { choice })
+            if !offer.commander_consent =>
+        {
+            let candidate = offer
+                .candidates
+                .iter()
+                .find(|candidate| candidate.option::<Rules>() == *choice)
+                .ok_or("move replacement answer outside its offer")?;
+            ReplacementAnswer::Move {
+                key: Some(candidate.key),
+            }
+        }
+        (ReplacementChoice::Move { offer }, _) if offer.commander_consent => {
+            let accept = input.flag(Flag::CommandZone)?;
+            ReplacementAnswer::Move {
+                key: accept.then_some(MoveReplacementKey::Commander),
+            }
         }
         (ReplacementChoice::Entry { spec }, Candidate::Color { color })
             if spec.admits_color(*color) =>
@@ -907,6 +892,9 @@ fn revalidate_replacement_departure(txn: &mut RulesTxn) -> Result<(), String> {
                     applied.iter().all(live) && offered.contains(key)
                 }
                 (ReplacementChoice::Entry { .. }, ReplacementAnswer::Entry { .. }) => true,
+                (ReplacementChoice::Move { .. }, ReplacementAnswer::Move { .. }) => {
+                    txn.current(request.holder).is_ok()
+                }
                 _ => false,
             }
     });
@@ -993,6 +981,11 @@ fn validate_replacement_order(txn: &RulesTxn) -> Result<(), String> {
         if !txn.is_live(request.chooser) || txn.replacement_candidates(request)?.is_empty() {
             return Err("invalid replacement chooser or offer".into());
         }
+        if let ReplacementChoice::Move { offer } = &request.choice
+            && !offer.valid()
+        {
+            return Err("invalid move replacement offer".into());
+        }
         if let ReplacementChoice::Order {
             amount,
             offered,
@@ -1015,6 +1008,15 @@ fn validate_replacement_order(txn: &RulesTxn) -> Result<(), String> {
         let valid = match (&answer.request.choice, &answer.chosen) {
             (ReplacementChoice::Order { offered, .. }, ReplacementAnswer::Order { key }) => {
                 offered.contains(key)
+            }
+            (ReplacementChoice::Move { offer }, ReplacementAnswer::Move { key }) => {
+                offer.valid()
+                    && key.map_or(offer.commander_consent, |key| {
+                        offer
+                            .candidates
+                            .iter()
+                            .any(|candidate| candidate.key == key)
+                    })
             }
             (
                 ReplacementChoice::Entry { spec },

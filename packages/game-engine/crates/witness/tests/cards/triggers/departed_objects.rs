@@ -109,12 +109,12 @@ fn unsupported_departed_object_neighbours_reject_where_located() {
         "operand",
         "operand:destination:successor",
     );
-    // Kalitas: "instead exile that card" names a replacement's object, not
-    // a trigger's.
+    // Kalitas's replacement restricts the dying creature to a nontoken
+    // creature an opponent controls. This event qualifier is unsupported.
     rejected(
         record!("e1cfd1cb-44a5-429f-a5c1-e6d29bad1c71"),
-        "account",
-        "account:ref:replacement-event-object",
+        "static.replacement",
+        "replacement:move:event_qualifier",
     );
 }
 

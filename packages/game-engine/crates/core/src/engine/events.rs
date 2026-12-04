@@ -2,6 +2,40 @@ use super::*;
 mod batch;
 mod occurrence;
 
+/// CR 400.6, 616.1: the same member and prior state are used in validation
+/// and commit. A library operation can put more than one member in one leaf.
+#[derive(Clone, Copy, Default)]
+pub(super) struct MoveContext<'a> {
+    pub(super) prior: Option<&'a RulesTxn>,
+    pub(super) occurrence: Option<(u64, &'a [u32])>,
+    pub(super) member: u32,
+    pub(super) completing_spell: Option<StackId>,
+}
+
+impl MoveContext<'_> {
+    fn for_leaf<'a>(
+        batch: u64,
+        path: &'a [u32],
+        cause: &BatchCause,
+        prior: Option<&'a RulesTxn>,
+    ) -> MoveContext<'a> {
+        let completing_spell = match cause {
+            BatchCause::SpellCompletion {
+                stack_id,
+                resolved: true,
+                ..
+            } => Some(*stack_id),
+            _ => None,
+        };
+        MoveContext {
+            prior,
+            occurrence: Some((batch, path)),
+            member: 0,
+            completing_spell,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "cause", rename_all = "snake_case", deny_unknown_fields)]
 pub enum BatchCause {
@@ -81,6 +115,7 @@ pub enum BatchCause {
         stack_id: StackId,
         player: PlayerId,
         source: ObjectId,
+        resolved: bool,
     },
     Departure {
         player: PlayerId,

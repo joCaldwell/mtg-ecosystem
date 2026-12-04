@@ -180,6 +180,7 @@ fn finish_spell_aura_entry(
             stack_id,
             player: controller,
             source,
+            resolved: true,
         },
         EventGroup::Occurrence {
             proposed: ProposedEvent::Move {

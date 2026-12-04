@@ -510,10 +510,12 @@ fn commander_metadata_and_continuations_cannot_be_forged() {
     // chooser and its own instruction; neither can be forged.
     for mutation in 0..2 {
         let mut snapshot: serde_json::Value = serde_json::from_str(&g.snapshot().unwrap()).unwrap();
-        let progress = &mut snapshot["state"]["frame"]["task"]["stage"];
-        assert_eq!(progress["progress"], "moves");
+        let order = &mut snapshot["state"]["frame"]["order"];
+        let request = &mut order["request"];
+        assert_eq!(request["choice"]["offer"]["commander_consent"], true);
+        assert_eq!(request["chooser"], 0);
         match mutation {
-            0 => progress["remaining"][0][0] = 2.into(),
+            0 => request["chooser"] = 2.into(),
             _ => snapshot["state"]["frames"][0]["frame"]["cursor"] = 1.into(),
         }
         snapshot["state_sha256"] = digest(&snapshot["state"]).unwrap().into();

@@ -1,9 +1,8 @@
 //! CR 400.3, 400.7, 608.2b-c, 608.2h, 903.9b: an evaluated zone change.
 //! The members are read once as the step is performed; each goes to its
-//! owner's zone, or enters under the mover's control (CR 110.2a). A
-//! commander bound for a hand or library waits for its owner's choice, and
-//! a card entering the battlefield for its entry questions, before the
-//! members move in one event.
+//! owner's zone, or enters under the mover's control (CR 110.2a). Entry
+//! questions precede the move proposal. The batch settles the proposed
+//! destinations together, including a commander's owner choice.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
 use mtg_contracts::kir::Destination;
@@ -48,21 +47,6 @@ impl RulesTxn {
         move_members(self, task, what)
     }
 
-    /// The commanders among `objects` bound for a hand or library, by owner
-    /// in APNAP order, each owner's in object order (CR 101.4, 903.9b).
-    #[inline]
-    fn commander_moves(&self, objects: &[ObjectId], to: &Destination) -> Vec<(PlayerId, ObjectId)> {
-        commander_moves(self, objects, to)
-    }
-
-    /// CR 400.7, 800.4a, 903.9b: a commander's owner is asked only while
-    /// that owner remains in the game and the incarnation the move read is
-    /// still current.
-    #[inline]
-    fn commander_present(&self, owner: PlayerId, object: ObjectId) -> bool {
-        commander_present(self, owner, object)
-    }
-
     /// CR 110.2a, 614.12: the incoming controller answers entry questions.
     #[inline]
     fn present_entrants(&self, objects: &[ObjectId]) -> Vec<ObjectId> {
@@ -80,8 +64,7 @@ impl RulesTxn {
         begin_move(self, task, what, to, block)
     }
 
-    /// The question a suspended move asks next: a commander owner's choice
-    /// (CR 903.9b) or one entry question (CR 303.4f, 614.12).
+    /// The next entry question for a suspended move (CR 303.4f, 614.12).
     #[inline]
     pub(in crate::engine::kir::control) fn move_request(
         &self,
@@ -105,13 +88,12 @@ impl RulesTxn {
         &mut self,
         task: &Task,
         objects: &[ObjectId],
-        choices: &[(ObjectId, bool)],
         hosts: &[(ObjectId, AttachmentHost)],
         paid: &[(ObjectId, bool)],
         revealed: &[(ObjectId, Option<ObjectId>)],
         block: u32,
     ) -> Result<(), String> {
-        commit_moves(self, task, objects, choices, hosts, paid, revealed, block)
+        commit_moves(self, task, objects, hosts, paid, revealed, block)
     }
 
     /// Whether performing the move could change a zone now (CR 608.2d).
@@ -318,37 +300,6 @@ fn move_members(
             .collect(),
     ))
 }
-fn commander_moves(
-    txn: &RulesTxn,
-    objects: &[ObjectId],
-    to: &Destination,
-) -> Vec<(PlayerId, ObjectId)> {
-    if !matches!(
-        to,
-        Destination::OwnerHand
-            | Destination::OwnerLibraryTop
-            | Destination::OwnerLibraryBottom
-            | Destination::OwnerLibraryBottomRandom
-            | Destination::OwnerLibraryShuffled
-    ) {
-        return vec![];
-    }
-    txn.apnap_seats()
-        .flat_map(|owner| {
-            objects
-                .iter()
-                .filter(move |o| {
-                    txn.state.rules.cards[&o.card].owner == owner
-                        && txn.state.rules.commanders.history(o.card).is_some()
-                })
-                .map(move |o| (owner, *o))
-        })
-        .filter(|(owner, object)| txn.commander_present(*owner, *object))
-        .collect()
-}
-fn commander_present(txn: &RulesTxn, owner: PlayerId, object: ObjectId) -> bool {
-    txn.is_live(owner) && txn.current(object).is_ok_and(|o| o.id == object)
-}
 fn present_entrants(txn: &RulesTxn, objects: &[ObjectId]) -> Vec<ObjectId> {
     objects
         .iter()
@@ -380,7 +331,7 @@ fn begin_move(
             return txn.complete_evaluated(&task, None, [outcome]);
         }
     };
-    if let Destination::Battlefield { controller, .. } = to {
+    let controller = if let Destination::Battlefield { controller, .. } = to {
         // CR 110.2a, 800.4a: the mover is the invocation's controller;
         // printed text can designate another player (CR 110.2).
         let Resolved::Present(player) = txn.measured_player(&task, controller)? else {
@@ -402,29 +353,19 @@ fn begin_move(
             .next_entry_question(player, &entrants, &[], &[], &[], Some(player))?
             .is_none()
         {
-            return txn.commit_moves(&task, &objects, &[], &[], &[], &[], block);
+            return txn.commit_moves(&task, &objects, &[], &[], &[], block);
         }
-        task.stage = Stage::Step(StepProgress::Moves {
-            objects,
-            remaining: vec![],
-            choices: vec![],
-            controller: Some(player),
-            hosts: vec![],
-            paid: vec![],
-            revealed: vec![],
-        });
-        txn.install_kernel(task);
-        return Ok(());
-    }
-    let remaining = txn.commander_moves(&objects, to);
-    if remaining.is_empty() {
-        return txn.commit_moves(&task, &objects, &[], &[], &[], &[], block);
-    }
+        Some(player)
+    } else if matches!(what, SetExpr::Matching { .. }) && !objects.is_empty() {
+        // CR 608.2c, 800.4a: a concession during replacement choice
+        // can change the predicate's current matches. Resume the same set.
+        None
+    } else {
+        return txn.commit_moves(&task, &objects, &[], &[], &[], block);
+    };
     task.stage = Stage::Step(StepProgress::Moves {
         objects,
-        remaining,
-        choices: vec![],
-        controller: None,
+        controller,
         hosts: vec![],
         paid: vec![],
         revealed: vec![],
@@ -432,11 +373,10 @@ fn begin_move(
     txn.install_kernel(task);
     Ok(())
 }
+
 fn move_request(txn: &RulesTxn, task: &Task) -> Result<Option<Decision<Rules>>, String> {
     let Stage::Step(StepProgress::Moves {
         objects,
-        remaining,
-        choices,
         controller,
         hosts,
         paid,
@@ -445,20 +385,6 @@ fn move_request(txn: &RulesTxn, task: &Task) -> Result<Option<Decision<Rules>>, 
     else {
         return Ok(None);
     };
-    if let Some(&(owner, object)) = remaining.first() {
-        let Some(Verb::Move { to, .. }) = txn.node_at(task)?.0.verb() else {
-            return Err("missing admitted move".into());
-        };
-        if !txn.commander_present(owner, object) {
-            return Ok(None);
-        }
-        let destination = txn.move_zone(object, to)?;
-        return Ok(Some(txn.commander_decision(
-            object,
-            destination,
-            choices.clone(),
-        )));
-    }
     let Some(player) = controller.filter(|p| txn.is_live(*p)) else {
         return Ok(None);
     };
@@ -471,8 +397,6 @@ fn step_moves(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
     let (_, block) = txn.node_at(&task)?;
     let Stage::Step(StepProgress::Moves {
         objects,
-        mut remaining,
-        mut choices,
         controller,
         mut hosts,
         mut paid,
@@ -481,51 +405,30 @@ fn step_moves(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
     else {
         return Err("missing move progress".into());
     };
-    let asked = txn.move_request(&task)?.is_some();
+    let Some(controller) = controller else {
+        return txn.commit_moves(&task, &objects, &[], &[], &[], block);
+    };
     let input = txn.rules_mut().pending.take();
-    if let Some(&(owner, object)) = remaining.first() {
-        // CR 903.9b: a departed owner or commander is not asked.
-        if asked {
-            let input = input.ok_or("missing commander return choice")?;
-            if input.player != owner {
-                return Err("commander return owner invariant".into());
-            }
-            choices.push((object, input.flag(Flag::CommandZone)?));
+    let entrants = txn.present_entrants(&objects);
+    if txn.is_live(controller)
+        && let Some(question) = txn.next_entry_question(
+            controller,
+            &entrants,
+            &hosts,
+            &paid,
+            &revealed,
+            Some(controller),
+        )?
+    {
+        let input = input.ok_or("missing entry answer")?;
+        if input.player != controller {
+            return Err("entry answer actor invariant".into());
         }
-        remaining.remove(0);
-        // CR 800.4a: a departed owner's cards have left the game.
-        while let Some(&(owner, object)) = remaining.first() {
-            if txn.commander_present(owner, object) {
-                break;
-            }
-            remaining.remove(0);
-        }
-    } else if let Some(player) = controller {
-        let entrants = txn.present_entrants(&objects);
-        if asked
-            && let Some(question) =
-                txn.next_entry_question(player, &entrants, &hosts, &paid, &revealed, Some(player))?
-        {
-            let input = input.ok_or("missing entry answer")?;
-            if input.player != player {
-                return Err("entry answer actor invariant".into());
-            }
-            RulesTxn::answer_entry_question(
-                question,
-                &input,
-                &mut hosts,
-                &mut paid,
-                &mut revealed,
-            )?;
-        }
-    } else {
-        return Err("move progress has nothing to ask".into());
+        RulesTxn::answer_entry_question(question, &input, &mut hosts, &mut paid, &mut revealed)?;
     }
     task.stage = Stage::Step(StepProgress::Moves {
         objects: objects.clone(),
-        remaining: remaining.clone(),
-        choices: choices.clone(),
-        controller,
+        controller: Some(controller),
         hosts: hosts.clone(),
         paid: paid.clone(),
         revealed: revealed.clone(),
@@ -534,14 +437,13 @@ fn step_moves(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
         txn.install_kernel(task);
         return Ok(());
     }
-    txn.commit_moves(&task, &objects, &choices, &hosts, &paid, &revealed, block)
+    txn.commit_moves(&task, &objects, &hosts, &paid, &revealed, block)
 }
 #[allow(clippy::too_many_arguments)]
 fn commit_moves(
     rules_txn: &mut RulesTxn,
     task: &Task,
     objects: &[ObjectId],
-    choices: &[(ObjectId, bool)],
     hosts: &[(ObjectId, AttachmentHost)],
     paid: &[(ObjectId, bool)],
     revealed: &[(ObjectId, Option<ObjectId>)],
@@ -659,13 +561,7 @@ fn commit_moves(
         } else {
             let mut occurrences = Vec::with_capacity(live.len());
             for object in &live {
-                let owner = txn.state.rules.cards[&object.card].owner;
-                occurrences.push(if choices.contains(&(*object, true)) {
-                    ProposedEvent::Move {
-                        object: *object,
-                        destination: Zone::Command { owner },
-                    }
-                } else if to == Destination::OwnerLibraryTop {
+                occurrences.push(if to == Destination::OwnerLibraryTop {
                     ProposedEvent::PutOnTopOwnerLibrary { object: *object }
                 } else {
                     ProposedEvent::Move {
@@ -817,8 +713,6 @@ fn move_performable(
 fn validate_moves(txn: &RulesTxn, task: &Task, progress: &StepProgress) -> Result<(), String> {
     let StepProgress::Moves {
         objects,
-        remaining,
-        choices,
         controller,
         hosts,
         paid,
@@ -832,8 +726,6 @@ fn validate_moves(txn: &RulesTxn, task: &Task, progress: &StepProgress) -> Resul
         return Err("move progress outside a move".into());
     };
     let entry = txn.entry(txn.kernel_root()?.stack_id)?;
-    let order: Vec<_> = txn.apnap_seats().collect();
-    let position = |p: &PlayerId| order.iter().position(|q| q == p);
     let result = if let SetExpr::LiveResult { step, .. } = what {
         txn.read_step_result(task, *step)?
     } else {
@@ -873,66 +765,47 @@ fn validate_moves(txn: &RulesTxn, task: &Task, progress: &StepProgress) -> Resul
                 Some(Binding::Revealed(members)) if members.contains(object)),
         _ => true,
     };
-    let expected_controller = match to {
-        Destination::Battlefield { controller, .. } => {
-            match txn.measured_player(task, controller)? {
-                Resolved::Present(player) => Some(player),
-                Resolved::Absent(_) => return Err("move progress lost its controller".into()),
-            }
-        }
-        _ => None,
-    };
-    let battlefield = expected_controller.is_some();
     if objects.is_empty()
         || objects.len() > txn.event_group_limit()
         || objects.iter().collect::<BTreeSet<_>>().len() != objects.len()
         || objects
             .iter()
             .any(|o| !txn.state.rules.cards.contains_key(&o.card) || !named(o))
-        || remaining.iter().any(|(owner, object)| {
-            !objects.contains(object)
-                || txn.state.rules.cards[&object.card].owner != *owner
-                || txn.state.rules.commanders.history(object.card).is_none()
-                || choices.iter().any(|(chosen, _)| chosen == object)
-        })
-        || remaining
-            .windows(2)
-            .any(|w| position(&w[0].0) > position(&w[1].0))
-        || choices.iter().any(|(object, _)| {
-            !objects.contains(object) || txn.state.rules.commanders.history(object.card).is_none()
-        })
-        || choices
-            .iter()
-            .map(|(o, _)| o)
-            .collect::<BTreeSet<_>>()
-            .len()
-            != choices.len()
-        || *controller != expected_controller
-        || (battlefield && !(remaining.is_empty() && choices.is_empty()))
-        || (!battlefield
-            && (remaining.is_empty()
-                || !hosts.is_empty()
-                || !paid.is_empty()
-                || !revealed.is_empty()))
     {
         return Err("invalid move progress".into());
     }
-    // CR 608.2c, 903.9b: the members were fixed as the step began and
-    // are not read again; a departure (CR 800.4a) can end effects that
-    // excluded a permanent, so the set's current matches may differ.
-    // Each commander still present among them bound for a hand or
-    // library is pending or already answered.
-    if txn.commander_moves(objects, to).iter().any(|(_, object)| {
-        !remaining.iter().any(|(_, pending)| pending == object)
-            && !choices.iter().any(|(answered, _)| answered == object)
-    }) {
-        return Err("move progress omits a commander choice".into());
-    }
-    if let Some(player) = controller
-        && txn.is_live(*player)
-    {
-        let entrants = txn.present_entrants(objects);
-        txn.next_entry_question(*player, &entrants, hosts, paid, revealed, Some(*player))?;
+    match (to, controller) {
+        (
+            Destination::Battlefield {
+                controller: intended,
+                ..
+            },
+            Some(controller),
+        ) => {
+            if txn.measured_player(task, intended)? != Resolved::Present(*controller) {
+                return Err("invalid move controller".into());
+            }
+            if txn.is_live(*controller) {
+                let entrants = txn.present_entrants(objects);
+                txn.next_entry_question(
+                    *controller,
+                    &entrants,
+                    hosts,
+                    paid,
+                    revealed,
+                    Some(*controller),
+                )?;
+            }
+        }
+        (Destination::Battlefield { .. }, None) => {
+            return Err("missing entry controller".into());
+        }
+        (_, None)
+            if matches!(what, SetExpr::Matching { .. })
+                && hosts.is_empty()
+                && paid.is_empty()
+                && revealed.is_empty() => {}
+        _ => return Err("entry questions outside a battlefield move".into()),
     }
     Ok(())
 }

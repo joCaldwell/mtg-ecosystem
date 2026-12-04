@@ -1123,7 +1123,10 @@ fn a_suspended_set_move_restores_when_its_set_would_now_differ() {
     // Stand in for that departure: one Bears, still a creature, is not
     // among the frozen members.
     let mut snapshot: serde_json::Value = serde_json::from_str(&game.snapshot().unwrap()).unwrap();
-    let stage = &mut snapshot["state"]["frame"]["task"]["stage"];
+    let resume = snapshot["state"]["frame"]["order"]["resume"]
+        .as_u64()
+        .expect("saved move frame") as usize;
+    let stage = &mut snapshot["state"]["frames"][resume]["task"]["stage"];
     assert_eq!(stage["progress"], "moves");
     let bears = serde_json::to_value(game.object_id(CardId(1)).unwrap()).unwrap();
     let objects = stage["objects"].as_array_mut().unwrap();

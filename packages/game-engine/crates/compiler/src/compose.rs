@@ -1536,11 +1536,8 @@ fn compose_face(
                         ability_word: word,
                         effect,
                     } = &**ability;
-                    let text = ability_word(word, &result.lines[block].text)?;
-                    if let Some(rule) = keywords::graveyard_redirect(effect, text) {
-                        definition.static_abilities.push(rule?);
-                        labels.statics.push(label);
-                    } else if let Some(cda) = rules::characteristic_pt(effect) {
+                    ability_word(word, &result.lines[block].text)?;
+                    if let Some(cda) = rules::characteristic_pt(effect) {
                         definition.static_abilities.push(cda?);
                         labels.statics.push(label);
                         return Ok(());

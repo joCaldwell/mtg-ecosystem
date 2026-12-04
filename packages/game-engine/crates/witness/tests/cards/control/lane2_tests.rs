@@ -340,7 +340,7 @@ fn lane2_seeded_sim_policy_resolves_distant_melody() {
                             BatchCause::InstructionDraw { source, player, .. }
                                 if source.unwrap().card == card
                                     && matches!(batch.occurrences.as_slice(), [result]
-                                if matches!(result.proposed, ProposedEvent::DrawAttempt { player: actor, to_command: false } if actor == player)
+                                if matches!(result.proposed, ProposedEvent::DrawAttempt { player: actor } if actor == player)
                                     && result.actual.movement.is_some()) =>
                             {
                                 Some(player)

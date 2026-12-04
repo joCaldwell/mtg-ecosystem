@@ -956,9 +956,12 @@ fn a_paused_random_selection_keeps_exactly_its_sampled_card() {
         let valid = g.snapshot().unwrap();
         let forge = |found: &[ObjectId]| {
             let mut forged: serde_json::Value = mtg_contracts::strict_read(&valid).unwrap();
+            let resume = forged["state"]["frame"]["order"]["resume"]
+                .as_u64()
+                .expect("saved selection frame") as usize;
             assert_eq!(
                 replace_found(
-                    &mut forged["state"]["frame"],
+                    &mut forged["state"]["frames"][resume],
                     &serde_json::to_value(found).unwrap()
                 ),
                 1,

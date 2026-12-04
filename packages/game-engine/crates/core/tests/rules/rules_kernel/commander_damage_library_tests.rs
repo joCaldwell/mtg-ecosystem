@@ -415,9 +415,8 @@ fn physical_commander_history_ignores_control_zone_life_and_noncombat_changes() 
         .record_damage(CardId(0), PlayerId(2), false, &Quantity::from(100))
         .unwrap();
     let old = g.object_id(CardId(0)).unwrap();
-    let left = g
-        .move_object(old, Zone::Hand { owner: PlayerId(0) })
-        .unwrap();
+    // Exile changes the incarnation without the CR 903.9b hand choice.
+    let left = g.move_object(old, Zone::Exile).unwrap();
     let returned = g
         .move_object(left.successor, Zone::Battlefield)
         .unwrap()
