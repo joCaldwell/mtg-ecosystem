@@ -301,14 +301,13 @@ impl RulesTxn {
     /// CR 701.20e: `viewer` alone looked at these cards of another
     /// player's library, in place.
     #[inline]
+    #[inline]
     pub(in crate::engine) fn remember_looked_library_cards(
         &mut self,
         viewer: PlayerId,
         cards: &[ObjectId],
     ) {
-        self.state.knowledge.visibility[viewer.0 as usize]
-            .looked_library
-            .extend(cards.iter().copied());
+        remember_looked_library_cards(self, viewer, cards)
     }
 
     /// Identities this seat knows in other owners' hands, one row per known
@@ -330,6 +329,13 @@ impl RulesTxn {
     ) -> Result<Vec<(PlayerId, String)>, String> {
         publicly_searched_hand(self, viewer)
     }
+}
+
+#[inline]
+fn remember_looked_library_cards(txn: &mut RulesTxn, viewer: PlayerId, cards: &[ObjectId]) {
+    txn.state.knowledge.visibility[viewer.0 as usize]
+        .looked_library
+        .extend(cards.iter().copied());
 }
 
 fn known_hand_cards(txn: &RulesTxn) -> Vec<ObjectId> {

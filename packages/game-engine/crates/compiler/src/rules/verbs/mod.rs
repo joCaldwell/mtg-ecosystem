@@ -1384,15 +1384,29 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
         E::AddMana(e) => {
             uncounted(cx)?;
             let mana_child = cx.event.supplies_object(kir::EventObjectRole::ManaProducer);
+            let mut bound_production = None;
             let player = if mana_child {
                 match &*e.mana {
                     ast::ManaProduction::What(what)
                         if what.mana == ast::ManaProductionWhatMana::Produced =>
                     {
-                        return Err(unsupported(
-                            "mana",
-                            "verb:add-mana:unproved-production-types",
-                        ));
+                        // CR 106.1b, 106.12a: the account must name the
+                        // producer of this event, whose settled types are read.
+                        if fixed_count(&what.amount) != Some(1)
+                            || what.color_only
+                            || !matches!(
+                                referent::resolve(cx, &what.what),
+                                Ok(Ref::EventObject {
+                                    role: kir::EventObjectRole::ManaProducer
+                                })
+                            )
+                        {
+                            return Err(unsupported(
+                                "mana",
+                                "verb:add-mana:unproved-production-types",
+                            ));
+                        }
+                        bound_production = Some(ManaProduction::EventProducedType {});
                     }
                     ast::ManaProduction::ChosenColor(_) => {
                         return Err(unsupported("mana", "verb:add-mana:unproved-entry-color"));
@@ -1431,7 +1445,7 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
                 return Err(unsupported("mana", "unsupported mana recipient"));
             };
             let (production, spend_restriction) =
-                super::activations::lower_mana_output(s, e, cx.context, None, None)?;
+                super::activations::lower_mana_output(s, e, cx.context, None, bound_production)?;
             Ok(cx.act(Verb::AddMana {
                 player,
                 production,

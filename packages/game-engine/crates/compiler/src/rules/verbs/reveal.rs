@@ -5,7 +5,7 @@
 //!
 //! * "Reveal the top N cards of your library. You may put a [filter] card
 //!   from among them into your hand. Put the rest into your graveyard":
-//!   exactly these three sentences as the whole block, [`Node::RevealTop`]
+//!   exactly these three sentences as the whole block, a public library-top [`Node::Inspect`]
 //!   over a [`Node::Choose`] of at most one matching revealed card, which
 //!   moves to its owner's hand, then the revealed cards other than the
 //!   chosen one move to their owner's graveyard. The printed "may" is the
@@ -14,7 +14,7 @@
 //!
 //! * "[player] reveals the top card of their library. If it's a [filter]
 //!   card, [they] put it onto the battlefield": the last step of a sentence
-//!   and the whole next sentence, [`Node::RevealTop`] of one card over a
+//!   and the whole next sentence, a public library-top [`Node::Inspect`] of one card over a
 //!   move of the revealed card matching the filter onto the battlefield
 //!   under the revealing player's control (CR 110.2). A card that does not
 //!   match stays revealed on top of the library. The revealing player is
@@ -674,8 +674,7 @@ pub(super) fn inspect(cx: &mut StepCx<'_>, step: &ast::Effect) -> Result<Instruc
         return Err(reject("unlowered"));
     };
     reads_only(step, &["who", "what"])?;
-    let (viewer, source, owner) = if let Some((set, owner)) = referent::inspection(&revealed.what)
-    {
+    let (viewer, source, owner) = if let Some((set, owner)) = referent::inspection(&revealed.what) {
         if !matches!(revealed.who.as_ref(), ast::PlayerRef::You(_)) {
             return Err(reject("revealer"));
         }

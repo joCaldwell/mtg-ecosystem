@@ -756,9 +756,7 @@ pub(crate) fn selected_from(step: &ast::Effect) -> bool {
 /// CR 608.2c, 701.20a: the inspection variable of the step the account
 /// resolved `what` to, when that step's objects are the cards it inspected,
 /// and those cards' owner.
-pub(crate) fn inspection(
-    what: &ast::ObjectRef,
-) -> Option<(u32, mtg_contracts::kir::PlayerExpr)> {
+pub(crate) fn inspection(what: &ast::ObjectRef) -> Option<(u32, mtg_contracts::kir::PlayerExpr)> {
     use crate::resolution::vocabulary::StepResultRole;
     let RefEntry::Ref(entry) = object(what)?.entry else {
         return None;

@@ -14,37 +14,63 @@ type Inspected = (PlayerId, Vec<ObjectId>, Vec<ObjectId>, Option<u32>);
 impl RulesTxn {
     /// The cards `source` shows now and the viewer, or `None` when the
     /// inspected or viewing player is absent or gone (CR 608.2b, 800.4a).
+    #[inline]
     pub(super) fn inspected_cards(
         &self,
         task: &Task,
         viewer: &PlayerExpr,
         source: &InspectSource,
     ) -> Result<Option<Inspected>, String> {
-        inspected_cards(self, task, viewer, source)
+        inspected_cards_impl(self, task, viewer, source)
     }
 
     /// CR 701.20a, 701.20e: a live `viewer` sees the cards they alone look
     /// at for as long as the look's body is performed, wherever they are.
+    #[inline]
     pub(in crate::engine) fn inspection_visible(&self, viewer: PlayerId, object: ObjectId) -> bool {
-        matches!(&self.state.rules.frame, Frame::Kernel { task }
-            if self.is_live(viewer) && task.inspection_shows(object, Shown::Only(viewer)))
+        inspection_visible(self, viewer, object)
     }
 
     /// Whether `viewer` is looking at cards only they see.
+    #[inline]
     pub(in crate::engine) fn private_inspection_viewer(&self, viewer: PlayerId) -> bool {
-        matches!(&self.state.rules.frame, Frame::Kernel { task }
-            if self.is_live(viewer) && task.looks_privately(viewer))
+        private_inspection_viewer(self, viewer)
     }
 
     /// Remember what each seat saw: a reveal in every seat, a look in the
     /// viewer's alone.
+    #[inline]
     pub(super) fn remember_inspection(
         &mut self,
         cards: &[ObjectId],
         shown: Shown,
     ) -> Result<(), String> {
-        remember_inspection(self, cards, shown)
+        remember_inspection_impl(self, cards, shown)
     }
+}
+
+fn inspected_cards_impl(
+    txn: &RulesTxn,
+    task: &Task,
+    viewer: &PlayerExpr,
+    source: &InspectSource,
+) -> Result<Option<Inspected>, String> {
+    inspected_cards(txn, task, viewer, source)
+}
+fn inspection_visible(txn: &RulesTxn, viewer: PlayerId, object: ObjectId) -> bool {
+    matches!(&txn.state.rules.frame, Frame::Kernel { task }
+            if txn.is_live(viewer) && task.inspection_shows(object, Shown::Only(viewer)))
+}
+fn private_inspection_viewer(txn: &RulesTxn, viewer: PlayerId) -> bool {
+    matches!(&txn.state.rules.frame, Frame::Kernel { task }
+            if txn.is_live(viewer) && task.looks_privately(viewer))
+}
+fn remember_inspection_impl(
+    txn: &mut RulesTxn,
+    cards: &[ObjectId],
+    shown: Shown,
+) -> Result<(), String> {
+    remember_inspection(txn, cards, shown)
 }
 
 fn inspected_cards(

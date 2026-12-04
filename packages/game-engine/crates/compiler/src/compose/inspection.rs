@@ -75,7 +75,11 @@ pub(super) fn fold(instructions: &mut Vec<Instruction>, base: usize) -> Result<(
             let vars = shown_vars(node)?;
             let later = instructions[at + 1..]
                 .iter()
-                .take_while(|Instruction::Kernel { source_block: b, .. }| *b == source_block)
+                .take_while(
+                    |Instruction::Kernel {
+                         source_block: b, ..
+                     }| *b == source_block,
+                )
                 .map(|Instruction::Kernel { node, .. }| node);
             let last = last_reader(later, &vars)?;
             if let Some(last) = last {

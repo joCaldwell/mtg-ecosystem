@@ -227,6 +227,7 @@ const WILD_GROWTH: &str = record!("706ae742-1807-44b7-a4fa-f2e26f61519a");
 const REGAL_BEHEMOTH: &str = record!("797c2b1c-c373-4735-b397-f561559c7c61");
 const FERTILE_GROUND: &str = record!("cf14d4e5-5965-45ad-97f7-26facf2884b5");
 const SIMIC_GROWTH_CHAMBER: &str = record!("046f5783-cc7b-416a-8cf6-2bcef9c2cc1a");
+pub(super) const MANA_FLARE: &str = record!("97159138-c34b-416e-b079-5c952383a243");
 
 fn activate_mana(game: &mut Game, q: u64, card: u32) {
     let object = Driver::object(game, card);
@@ -255,6 +256,204 @@ fn production_rows(game: &Game) -> Vec<&ManaProductionFacts> {
         .occurrences()
         .filter_map(|row| row.actual.mana.as_ref()?.production.as_ref())
         .collect()
+}
+
+/// CR 106.1b, 605.4a, 608.2d, 733.1: the payer chooses a type the land
+/// actually produced. Its parent's and child's credits reverse together.
+#[test]
+fn mana_flare_restores_the_frozen_choice_and_reverses_abandoned_payment() {
+    const BURST_OF_ENERGY: &str = record!("b795ecfd-31ac-4a2a-9679-97b088932d93");
+    for q in [1, Q] {
+        for (color, keep) in [(Color::U, true), (Color::G, false)] {
+            let mut game = Game::with_trace(
+                board_with(&[
+                    MANA_FLARE,
+                    MANA_REFLECTION,
+                    SIMIC_GROWTH_CHAMBER,
+                    MANABARBS,
+                    BURST_OF_ENERGY,
+                ])
+                .permanent_or_hand("Simic Growth Chamber", 0, 0, false)
+                .permanent_or_hand("Mana Flare", 1, 1, false)
+                .permanent_or_hand("Mana Reflection", 0, 0, false)
+                .permanent_or_hand("Manabarbs", 1, 1, false)
+                .permanent_or_hand("Sol Ring", 0, 0, false)
+                .permanent_or_hand("Grizzly Bears", 0, 0, true)
+                .permanent_or_hand("Burst of Energy", 0, 0, true)
+                .libraries("Forest", 4)
+                .prepare(),
+                TraceMode::Detailed,
+            );
+            let chamber = Driver::object(&game, 0);
+            let flare = Driver::object(&game, 1);
+            activate_mana(&mut game, q, 4);
+            assert_eq!(Driver::request(&mut game, q).reason, Reason::Priority);
+            let before = game.state.rules.players[0].mana.clone();
+            assert_eq!(mana(&game, Color::C), 4.into());
+            assert_eq!(production_rows(&game).len(), 1, "Sol Ring is not a land");
+            Driver::cast(&mut game, CardId(if keep { 5 } else { 6 }));
+            if !keep {
+                Driver::pick_object(&mut game, chamber);
+            }
+            activate_mana(&mut game, q, 0);
+            let request = Driver::request(&mut game, q);
+            assert_eq!(request.player, P0);
+            assert_eq!(
+                request.reason,
+                Reason::ManaColor {
+                    source: Some(flare)
+                }
+            );
+            assert_eq!(
+                request.candidates,
+                [
+                    Candidate::Color { color: Color::U },
+                    Candidate::Color { color: Color::G }
+                ]
+            );
+            assert_eq!(mana(&game, Color::U), 2.into());
+            assert_eq!(mana(&game, Color::G), 2.into());
+            let [casting] = game.state.rules.stack.as_slice() else {
+                panic!("only the spell being cast belongs on the stack");
+            };
+            assert!(!matches!(casting.kind, StackKind::Triggered { .. }));
+            assert_eq!(game.state.rules.pending_triggers.len(), 1);
+            assert_recoverable((&game).into());
+
+            let snapshot = game.snapshot().unwrap();
+            let mut forged: Snapshot = strict_read(&snapshot).unwrap();
+            let mut frame = serde_json::to_value(&forged.state.rules.frame).unwrap();
+            let buckets = &mut frame["mana"]["ordered"][0]["witness"]["production"]["buckets"];
+            assert_eq!(buckets.as_array().unwrap().len(), 2);
+            buckets[0]["color"] = serde_json::json!("R");
+            forged.state.rules.frame = serde_json::from_value(frame).unwrap();
+            forged.state_sha256 = digest(&forged.state).unwrap();
+            let error =
+                Game::read_snapshot(game.prepared.as_ref().clone(), &canonical(&forged).unwrap())
+                    .err()
+                    .expect("different types in the witness and parent credit");
+            assert!(
+                error.contains("snapshot immediate mana continuation invariant"),
+                "{error}"
+            );
+
+            let mut game = Game::restore(game.prepared.as_ref().clone(), &snapshot).unwrap();
+            let restored = Driver::request(&mut game, q);
+            assert_eq!(restored, request);
+            assert!(
+                game.respond(
+                    P0,
+                    restored.id,
+                    Answer::Pick {
+                        picks: vec![vec![2]]
+                    }
+                )
+                .is_err()
+            );
+            pick_color(&mut game, q, color);
+            assert!(matches!(
+                Driver::request(&mut game, q).shape,
+                Shape::Pay { .. }
+            ));
+            for kind in [Color::U, Color::G] {
+                assert_eq!(mana(&game, kind), (2 + i64::from(kind == color)).into());
+            }
+            let rows = production_rows(&game);
+            assert_eq!(rows.len(), 3);
+            assert_eq!(rows[2].source, flare);
+            assert!(rows[2].activation.is_none());
+            assert_eq!(
+                rows[2].buckets,
+                [ManaBucket {
+                    color,
+                    amount: 1.into(),
+                    restriction: None
+                }]
+            );
+
+            Driver::pay(&mut game, &[]);
+            assert_eq!(Driver::request(&mut game, q).reason, Reason::Priority);
+            assert_eq!(game.current(chamber).unwrap().tapped, keep);
+            assert_eq!(game.state.rules.stack.len(), if keep { 2 } else { 0 });
+            assert!(game.state.rules.pending_triggers.is_empty());
+            if !keep {
+                assert_eq!(game.state.rules.players[0].mana, before);
+            }
+            assert_recoverable((&game).into());
+        }
+    }
+}
+
+/// CR 106.1b, 605.4a: the first child makes green, but Mana Flare
+/// sees only the colorless parent. Both children wait for the damage rider.
+#[test]
+fn mana_flare_copies_colorless_after_the_rider_and_ignores_sibling_types() {
+    for q in [1, Q] {
+        let mut game = Game::with_trace(
+            board_with(&[MANA_FLARE, ANCIENT_TOMB, WILD_GROWTH])
+                .permanent_or_hand("Wild Growth", 0, 0, true)
+                .permanent_or_hand("Ancient Tomb", 0, 0, false)
+                .permanent_or_hand("Forest", 0, 0, false)
+                .permanent_or_hand("Mana Flare", 1, 1, false)
+                .libraries("Forest", 4)
+                .prepare(),
+            TraceMode::Detailed,
+        );
+        put_aura_on_land(&mut game, 0, 1, &[2]);
+        let start = game.trace().occurrences().count();
+        let mut life = game.state.rules.players[0].life.clone();
+        life.subtract(&2.into());
+        activate_mana(&mut game, q, 1);
+        assert_eq!(Driver::request(&mut game, q).reason, Reason::Priority);
+        assert_eq!(game.state.rules.players[0].life, life);
+        assert_eq!(mana(&game, Color::C), 3.into());
+
+        let committed: Vec<_> = game.trace().occurrences().skip(start).collect();
+        let damage = committed
+            .iter()
+            .position(|row| row.actual.damage.is_some())
+            .unwrap();
+        let mana_rows: Vec<_> = committed
+            .iter()
+            .enumerate()
+            .filter_map(|(index, row)| {
+                let facts = row.actual.mana.as_ref()?.production.as_ref()?;
+                Some((index, facts.source, facts.buckets[0].color))
+            })
+            .collect();
+        assert_eq!(mana_rows.len(), 3);
+        assert!(mana_rows[0].0 < damage && damage < mana_rows[1].0);
+        assert_eq!(mana_rows[1].1, Driver::object(&game, 0));
+        assert_eq!(mana_rows[1].2, Color::G);
+        assert_eq!(mana_rows[2].1, Driver::object(&game, 3));
+        assert_eq!(mana_rows[2].2, Color::C);
+        assert_recoverable((&game).into());
+    }
+}
+
+/// CR 106.12a, 205.3i: the printed subtype disjunction selects the
+/// production event before its type can be copied.
+#[test]
+fn mana_flare_projection_composes_with_the_keepers_land_subtypes() {
+    const KEEPER: &str = record!("a30241b4-5e92-44cd-b19b-7d6d59e95ada");
+    for q in [1, Q] {
+        let mut game = Game::new(
+            board_with(&[KEEPER])
+                .permanent_or_hand("Keeper of Progenitus", 1, 1, false)
+                .permanent_or_hand("Forest", 0, 0, false)
+                .permanent_or_hand("Island", 0, 0, false)
+                .libraries("Forest", 4)
+                .prepare(),
+        );
+        activate_mana(&mut game, q, 1);
+        assert_eq!(Driver::request(&mut game, q).reason, Reason::Priority);
+        assert_eq!(mana(&game, Color::G), 2.into());
+        activate_mana(&mut game, q, 2);
+        assert_eq!(Driver::request(&mut game, q).reason, Reason::Priority);
+        assert_eq!(mana(&game, Color::U), 1.into());
+        assert!(game.state.rules.stack.is_empty());
+        assert_recoverable((&game).into());
+    }
 }
 
 /// CR 106.12a–b, 614.15: ownership is immaterial. The Tower's self-
@@ -694,6 +893,7 @@ fn mana_events_prove_the_exact_own_tap_and_positive_output() {
                 PATH_OF_ANCESTRY,
                 MANABARBS,
                 MANA_REFLECTION,
+                MANA_FLARE,
             ])
             .permanent_or_hand("Relic of Legends", 0, 0, false)
             .permanent_or_hand("Isamaru, Hound of Konda", 0, 0, false)
@@ -702,6 +902,7 @@ fn mana_events_prove_the_exact_own_tap_and_positive_output() {
             .permanent_or_hand("Path of Ancestry", 0, 0, false)
             .permanent_or_hand("Manabarbs", 1, 1, false)
             .permanent_or_hand("Mana Reflection", 0, 0, false)
+            .permanent_or_hand("Mana Flare", 1, 1, false)
             .libraries("Forest", 4)
             .prepare(),
             TraceMode::Detailed,

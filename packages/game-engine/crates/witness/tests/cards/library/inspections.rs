@@ -109,7 +109,10 @@ fn peek_shows_a_hand_to_its_caster_alone() {
         looked.sort();
         assert_eq!(known_hand(&g, 0), looked);
         for seat in 1..4 {
-            assert!(known_hand(&g, seat).is_empty(), "seat {seat} learned a hand");
+            assert!(
+                known_hand(&g, seat).is_empty(),
+                "seat {seat} learned a hand"
+            );
         }
         // The look ended with the spell: only memory remains.
         assert_eq!(shown(&g, 0, hand), 0);
@@ -141,7 +144,10 @@ fn eye_spy_shows_the_top_card_only_while_it_resolves() {
         target_player(&mut g, 1);
         Driver::pay(&mut g, &[1]);
         let d = next_choice(&mut g);
-        assert_eq!((d.player, &d.reason), (PlayerId(0), &Reason::OptionalEffect));
+        assert_eq!(
+            (d.player, &d.reason),
+            (PlayerId(0), &Reason::OptionalEffect)
+        );
         assert_recoverable((&g).into());
         assert_eq!(shown(&g, 0, library), 1, "the looker sees the card");
         for seat in 1..4 {
@@ -156,10 +162,7 @@ fn eye_spy_shows_the_top_card_only_while_it_resolves() {
             assert!(known_tops(&g, seat).is_empty());
         }
         if accept {
-            assert_eq!(
-                g.zone(bears),
-                Some(Zone::Graveyard { owner: PlayerId(1) })
-            );
+            assert_eq!(g.zone(bears), Some(Zone::Graveyard { owner: PlayerId(1) }));
             assert!(known_tops(&g, 0).is_empty());
             continue;
         }
@@ -215,7 +218,10 @@ fn dryad_greenseeker_reveals_only_the_land_it_takes() {
         activate(&mut g, 0);
         if let Some(accept) = choice {
             let d = next_choice(&mut g);
-            assert_eq!((d.player, &d.reason), (PlayerId(0), &Reason::OptionalEffect));
+            assert_eq!(
+                (d.player, &d.reason),
+                (PlayerId(0), &Reason::OptionalEffect)
+            );
             assert_recoverable((&g).into());
             assert_eq!(shown(&g, 0, library), 1);
             for seat in 1..4 {

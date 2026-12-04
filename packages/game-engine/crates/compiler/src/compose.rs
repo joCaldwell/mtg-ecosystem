@@ -25,11 +25,11 @@ mod block_account;
 pub(crate) mod condition;
 mod conditional_mana;
 pub(crate) mod control;
-mod inspection;
 pub(crate) mod costs;
 mod events;
 #[cfg(test)]
 mod exiled_read_tests;
+mod inspection;
 pub(crate) mod keywords;
 pub(crate) mod linked_exile;
 mod modal;
