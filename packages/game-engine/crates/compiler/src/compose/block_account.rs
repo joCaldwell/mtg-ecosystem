@@ -590,6 +590,13 @@ fn event_object(role: EventObjectRole) -> ResolvedRef {
     }))
 }
 
+fn event_members(role: EventObjectRole, antecedent: &str) -> ResolvedRef {
+    ResolvedRef::EventMembers(Box::new(resolution::vocabulary::ResolvedRefEventMembers {
+        role: resolution::object_role_label(role).into(),
+        antecedent: antecedent.into(),
+    }))
+}
+
 fn event_player_ref(role: &str) -> ResolvedRef {
     ResolvedRef::EventPlayer(Box::new(ResolvedRefEventPlayer { role: role.into() }))
 }
