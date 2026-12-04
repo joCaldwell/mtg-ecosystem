@@ -1,17 +1,25 @@
-import { useId, useLayoutEffect, useRef, useState } from 'react';
-import { draftError, draftValue, reorderDraft, setDraftValue, toggleDraft, type LocalControl, type LocalDraft } from '../../decisions/controls.ts';
+import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { draftError, draftValue, reorderDraft, setDraftValue, toggleDraft, type LocalControl, type LocalDraft, type Option } from '../../decisions/controls.ts';
 import styles from './decisions.module.css';
 
 /** Controlled presentation only. Native controls supply keyboard conventions;
  * the parent owns local state and completion. No network/storage/SDK runtime. */
-export function LocalControls({ control, draft, onChange, onComplete, confirmLabel = 'Confirm local draft', readyText = 'Draft shape complete. Core validation is still required.', validationKey, sharedHeading = false, quiet = false }: {
+export function LocalControls({ control, draft, onChange, onComplete, confirmLabel = 'Confirm local draft', readyText = 'Draft shape complete. Core validation is still required.', validationKey, sharedHeading = false, quiet = false, showHandles = true, media }: {
   readonly control: LocalControl; readonly draft: LocalDraft;
   readonly onChange: (draft: LocalDraft) => void; readonly onComplete: () => void;
   readonly confirmLabel?: string;
   readonly readyText?: string;
   readonly validationKey?: string; readonly sharedHeading?: boolean; readonly quiet?: boolean;
+  /** Developer fixtures show exact handles; a player sees names and images, never handles. */
+  readonly showHandles?: boolean;
+  /** A small image of the card an option names. */
+  readonly media?: ((option: Option) => ReactNode) | undefined;
 }) {
   const id = useId();
+  // A player never sees a handle: an option's detail shows only when it is
+  // not the handle of the object it names.
+  const shown = (option: Option | undefined) => !option?.detail ? '' : showHandles || option.detail !== option.object ? option.detail : '';
+  const tagged = (option: Option | undefined) => shown(option) && (showHandles ? `Handle ${shown(option)}` : shown(option));
   const error = draftError(control, draft);
   const key = validationKey ?? JSON.stringify(control);
   const [validation, setValidation] = useState({ key, attempted: false });
@@ -55,23 +63,23 @@ export function LocalControls({ control, draft, onChange, onComplete, confirmLab
         : control.kind === 'counts' ? control.slots.map((slot,index)=><fieldset key={index}><legend>{slot.label}</legend>
           {slot.options.map(option=>{
             const key=`${index}/${option.id}`;
-            return <label key={key} className={styles.quantity}>{option.label} {option.detail}
+            return <label key={key} className={styles.quantity}>{media?.(option)}{option.label} {shown(option)}
               <input type="text" inputMode="numeric" placeholder="0" value={draftValue(draft,key)} aria-invalid={showError || undefined}
                 onChange={event=>onChange(setDraftValue(draft,key,event.currentTarget.value))} />
             </label>;
           })}
         </fieldset>)
         : control.kind === 'mapping' ? <div>{control.rows.map((row, index) => <div key={row.id} className={styles.quantity}>
-          <label htmlFor={`${id}-row-${index}`}>{row.label}{row.detail && <small>{' '}Handle {row.detail}</small>}</label>
+          <label htmlFor={`${id}-row-${index}`}>{media?.(row)}{row.label}{tagged(row) && <small>{' '}{tagged(row)}</small>}</label>
           <select id={`${id}-row-${index}`} name={`choice-${index}`} required value={draftValue(draft, row.id)}
             aria-invalid={showError || undefined} aria-describedby={`${id}-help${showError ? ` ${id}-error` : ''}`}
             onChange={event => onChange(setDraftValue(draft, row.id, event.currentTarget.value))}>
             <option value="" disabled>Choose an option</option>
-            {row.options.map(option => <option key={option.id} value={option.id}>{option.label}{option.detail ? ` (${option.detail})` : ''}</option>)}
+            {row.options.map(option => <option key={option.id} value={option.id}>{option.label}{shown(option) ? ` (${shown(option)})` : ''}</option>)}
           </select>
         </div>)}</div>
         : control.kind === 'quantities' ? <div>{control.fields.map((field, index) => <div key={field.id} className={styles.quantity}>
-          <label htmlFor={`${id}-amount-${index}`}>{field.label}{field.detail && <small>{' '}{field.detail}</small>}</label>
+          <label htmlFor={`${id}-amount-${index}`}>{media?.(field)}{field.label}{shown(field) && <small>{' '}{shown(field)}</small>}</label>
           <input id={`${id}-amount-${index}`} name={`amount-${index}`} type="text" inputMode="numeric" enterKeyHint="done" autoComplete="off" autoCorrect="off" autoCapitalize="none" spellCheck={false} required pattern="0|[1-9][0-9]*" maxLength={control.maxDigits}
             value={draftValue(draft, field.id)} aria-invalid={showError || undefined} aria-describedby={`${id}-help${showError ? ` ${id}-error` : ''}`}
             onBlur={() => { if (draftValue(draft, field.id).length) setValidation({ key, attempted: true }); }}
@@ -79,14 +87,14 @@ export function LocalControls({ control, draft, onChange, onComplete, confirmLab
         </div>)}</div>
         : <div className={styles.options}>{control.options.map((option, index) => <label key={option.id} htmlFor={`${id}-option-${index}`} className={styles.option}>
           <input id={`${id}-option-${index}`} aria-describedby={`${id}-help${showError ? ` ${id}-error` : ''}`} type={control.kind === 'choice' ? 'radio' : 'checkbox'} name={id} value={option.id} checked={draft.selected.includes(option.id)} onChange={() => onChange(toggleDraft(control, draft, option.id))} />
-          <span>{option.label}{option.detail && <small>Handle {option.detail}</small>}</span>
+          {media?.(option)}<span>{option.label}{tagged(option) && <small>{tagged(option)}</small>}</span>
         </label>)}</div>}
       {control.kind === 'selection' && <p className={styles.count}>Selected {draft.selected.length} · Required {control.minimum === control.maximum ? control.minimum : `${control.minimum}–${control.maximum}`}</p>}
       {control.kind === 'selection' && control.ordered && <><h3>Chosen order · first to last</h3><ol className={styles.order}>{draft.selected.map((selected, index) => {
         const option=control.options.find(value=>value.id===selected);
         const label=option?.label ?? 'Unavailable object';
         const row = `${id}-order-${index}`;
-        return <li key={selected}><span><span id={`${row}-label`}>{label}</span>{option?.detail && <small>Handle {option.detail}</small>}</span>
+        return <li key={selected}>{option && media?.(option)}<span><span id={`${row}-label`}>{label}</span>{tagged(option) && <small>{tagged(option)}</small>}</span>
           <span id={`${row}-position`} className={styles.srOnly}>position {index + 1} of {draft.selected.length}</span>
           <button type="button" id={`${row}-earlier`} aria-labelledby={`${row}-earlier ${row}-label ${row}-position`} aria-disabled={index === 0}
             onClick={event => moveItem(selected, label, -1, event.currentTarget)}>Earlier</button>

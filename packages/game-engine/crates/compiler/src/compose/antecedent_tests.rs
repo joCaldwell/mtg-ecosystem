@@ -1012,3 +1012,80 @@ fn that_card_enters_only_from_your_graveyard_unmoved() {
         }
     }
 }
+
+/// `raw`'s frozen row compiled whole: lowered, or its rejection reason.
+fn compiled(raw: &str) -> Result<(), String> {
+    match super::tests::compile(CURRENT, &super::tests::edit_source(raw, |_| {})) {
+        CompileResult::Lowered { .. } => Ok(()),
+        CompileResult::Unsupported { reason, .. } | CompileResult::Invalid { reason, .. } => {
+            Err(reason)
+        }
+    }
+}
+
+const KITESAIL_APPRENTICE: &str = record!("c2157f2c-a3a4-47aa-b33e-b2c65e11c2e5");
+const NOVICE_KNIGHT: &str = record!("916d2a0d-1c3e-4102-958d-524b6b4df509");
+const HOPE_AGAINST_HOPE: &str = record!("553b9606-0519-4b85-b6ae-acc126e537e1");
+
+/// CR 608.2c, 700.7: "As long as this creature is equipped, it gets +1/+1
+/// and has flying" (Kitesail Apprentice) and "As long as this creature is
+/// enchanted or equipped, it can attack as though it didn't have defender"
+/// (Novice Knight): the condition names the source, nothing else in the
+/// sentence competes, so the account resolves the effect's "it" to the
+/// source and the static's scope reads that answer. Hope Against Hope's
+/// "As long as enchanted creature is a Human, it has first strike" resolves
+/// the same pronoun to the enchanted creature instead.
+#[test]
+fn it_after_this_creature_in_a_static_condition_names_the_source() {
+    for (raw, index) in [(KITESAIL_APPRENTICE, 0), (NOVICE_KNIGHT, 1)] {
+        let refs = account_refs(raw, index, None).unwrap();
+        assert_eq!(refs.get("/effect/effect/what"), Some(&spell_source()));
+        assert_eq!(compiled(raw), Ok(()));
+    }
+    let refs = account_refs(HOPE_AGAINST_HOPE, 2, None).unwrap();
+    assert!(matches!(
+        refs.get("/effect/effect/what"),
+        Some(ResolvedRef::AttachedTo(_))
+    ));
+}
+
+/// Neighbours: an "it" the account resolves to anything but the source keeps
+/// its rejection. Hope Against Hope's "it" is the enchanted creature, and the
+/// condition rejects first. Edited Kitesail Apprentice and Novice Knight rows
+/// whose condition names the enchanted creature resolve "it" to that
+/// creature and keep the attachment-kind rejection. The scope's own refusal
+/// of a target, attached-to, scoped or unresolved "it" is
+/// `operand_tests::static_it_scope_reads_only_the_unscoped_source`.
+#[test]
+fn it_naming_another_object_in_a_static_keeps_its_rejection() {
+    assert_eq!(
+        compiled(HOPE_AGAINST_HOPE),
+        Err("static:conditional:is_filter".into())
+    );
+    let enchanted = serde_json::json!({"ref": "enchanted", "noun": "creature"});
+    let edit = |raw: &str,
+                index: usize,
+                field: &dyn Fn(&mut serde_json::Value) -> &mut serde_json::Value| {
+        super::tests::edit_source(raw, |row| {
+            let result = &mut row["faces"][0]["result"];
+            *field(&mut result["abilities"][index]["effect"]["condition"]) = enchanted.clone();
+            let abilities = result["abilities"].as_array().unwrap().clone();
+            for (line, ability) in abilities.into_iter().enumerate() {
+                result["lines"][line]["ability"] = ability;
+            }
+        })
+    };
+    for edited in [
+        edit(KITESAIL_APPRENTICE, 0, &|condition| &mut condition["what"]),
+        edit(NOVICE_KNIGHT, 1, &|condition| {
+            &mut condition["conditions"][1]["what"]
+        }),
+    ] {
+        match super::tests::compile(CURRENT, &edited) {
+            CompileResult::Unsupported { reason, .. } => {
+                assert_eq!(reason, "static:attachment-kind")
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+}

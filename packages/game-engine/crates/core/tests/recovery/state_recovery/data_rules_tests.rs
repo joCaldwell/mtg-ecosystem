@@ -175,7 +175,10 @@ fn flash_and_enters_tapped_are_not_implicitly_hosted_or_search_reviewed() {
         let capability = if enters_tapped {
             d.static_abilities.push(StaticAbility {
                 functioning_zone: FunctioningZone::Battlefield,
-                effect: StaticEffect::EntersTapped,
+                effect: StaticEffect::EntersTapped {
+                    affects: mtg_contracts::kir::Scope::Source,
+                    condition: None,
+                },
             });
             Capability::EntersTappedV1
         } else {

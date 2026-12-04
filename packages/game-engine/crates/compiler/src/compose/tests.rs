@@ -1396,7 +1396,13 @@ fn composed_blocks_keep_their_printed_order_cost_and_operands() {
     ));
     // A land's own entry replacement, entry trigger and mana ability.
     let marsh = composed(MARSH);
-    assert_eq!(marsh.static_abilities[0].effect, StaticEffect::EntersTapped);
+    assert_eq!(
+        marsh.static_abilities[0].effect,
+        StaticEffect::EntersTapped {
+            affects: mtg_contracts::kir::Scope::Source,
+            condition: None,
+        }
+    );
     assert_eq!(
         marsh.triggered[0].condition,
         TriggerCondition::on(EventPattern::self_enters())

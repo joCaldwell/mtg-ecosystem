@@ -658,6 +658,65 @@ fn static_hand_count_requires_unfiltered_cards() {
     );
 }
 
+/// CR 608.2c, 700.7: a static's "it" takes the source's scope only when the
+/// block account resolved it to the unscoped source. A target, the attached
+/// object, a source scoped to a quoted grant, or no answer at all keeps
+/// `static:scope:it`. The frozen rows are in `compose/antecedent_tests.rs`.
+#[test]
+fn static_it_scope_reads_only_the_unscoped_source() {
+    use crate::resolution::vocabulary::{
+        RefEntryRef, ResolvedRefAttachedTo, ResolvedRefSource, ResolvedRefTarget,
+    };
+    use crate::resolution::{RefEntry, ResolvedRef};
+    let site = StaticSite {
+        quoted: &|_| unreachable!("no quoted ability"),
+    };
+    let ability = ast::Ability::deserialize(json!({"kind": "static", "effect": {
+        "static": "modify", "what": {"ref": "it"},
+        "modifiers": [{"modifier": "pt",
+            "power": {"sign": 1, "amount": {"amount": "fixed", "value": 1}},
+            "toughness": {"sign": 1, "amount": {"amount": "fixed", "value": 1}}}]
+    }}))
+    .unwrap();
+    let mut path = None;
+    ability.visit_operands(|at, node| {
+        if matches!(node, ast::AbilityNode::Object(ast::ObjectRef::It(_))) {
+            path = Some(at.to_owned());
+        }
+    });
+    let path = path.expect("the effect's \"it\"");
+    let entry = |scope: Option<&str>, resolved: ResolvedRef| {
+        vec![RefEntry::Ref(Box::new(RefEntryRef {
+            path: path.clone(),
+            scope: scope.map(str::to_owned),
+            r#ref: Box::new(resolved),
+        }))]
+    };
+    let source = || ResolvedRef::Source(Box::new(ResolvedRefSource {}));
+    let lower = |refs: Vec<RefEntry>| {
+        let _account = crate::references::install(&ability, &refs);
+        let ast::Ability::Static(printed) = &ability else {
+            unreachable!("a static ability");
+        };
+        lower_static(&printed.effect, &site)
+    };
+    assert!(lower(entry(None, source())).is_ok());
+    for refs in [
+        vec![],
+        entry(Some("grant"), source()),
+        entry(
+            None,
+            ResolvedRef::Target(Box::new(ResolvedRefTarget { slot: 0 })),
+        ),
+        entry(
+            None,
+            ResolvedRef::AttachedTo(Box::new(ResolvedRefAttachedTo {})),
+        ),
+    ] {
+        assert_eq!(lower(refs).unwrap_err().reason, "static:scope:it");
+    }
+}
+
 /// CR 903.3: "as long as you control your commander" is a battlefield
 /// permanent you control that is a commander you own. Another player's
 /// commander, a commander another player controls, or a count other than
