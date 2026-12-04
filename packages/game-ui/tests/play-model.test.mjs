@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { attachmentTree, decodeHandles, encodeHandles, groupCards, liveSeatChoices, seatOpen } from "../src/play-model.ts";
+import { attachmentTree, decodeHandles, encodeHandles, groupCards, guardAdapter, liveSeatChoices, liveSelection, readOnlyAdapter, seatOpen, viewerModel } from "../src/play-model.ts";
 
 const card = (id, attachments = []) => ({ id, face: { name: id }, attachments });
 
@@ -47,4 +47,106 @@ test("a stack split between seats counts each seat's attackers", () => {
   assert.deepEqual(group.ids, ["a", "b", "c"]);
   assert.deepEqual(group.attacks.map(({ attack: a, count }) => [a.seat, count]), [["seat:1", 2], ["seat:3", 1]]);
   assert.deepEqual(groupCards([hawk("d", 0)])[0].attacks, []);
+});
+
+const zone = (id, cards = []) => ({ id, label: id, cards });
+const tableOf = (battlefield, opponents) => ({
+  player: { name: "You", life: 40, counters: [], designations: [], zones: [] },
+  battlefield: [[{ id: "creatures", label: "Creatures", cards: battlefield }]],
+  hand: zone("hand", [{ id: "h1", face: { name: "Held" } }]), piles: [], opponents,
+});
+const hostAdapter = (calls) => ({
+  activate: () => false, menu: () => [{ id: "tap", label: "Tap" }], canDrag: () => true, canDrop: () => true,
+  move: (ids, place) => calls.push(["move", ids, place.seat]), setLife: (v, seat) => calls.push(["life", seat]),
+  adjustPlayer: () => {}, toggleDesignation: () => {}, counterKinds: () => [],
+  adjustCounter: (ids) => calls.push(["counter", ids]), addToSeat: () => {},
+});
+
+test("a seat the viewer may not act for shows read-only: public faces, no drag, drop, menu or edit", () => {
+  const secret = { name: "Secret Commander" };
+  const hidden = { id: "fd", face: { name: "Face-down 1" }, faceDown: true, hiddenFace: secret,
+    attachments: [{ id: "aura", face: { name: "Aura" }, faceDown: true, hiddenFace: secret }] };
+  const seat = { id: "opponent:1", name: "Opponent 1", life: 40, counters: [], damage: [], designations: [],
+    cards: [hidden], battlefield: [[{ id: "creatures", label: "Creatures", cards: [hidden] }]] };
+  const calls = [], adapter = hostAdapter(calls);
+  // Absent, every seat is granted, as in a playtest: the model is the host's.
+  const open = viewerModel(adapter, tableOf([], [seat]));
+  assert.equal(open.model.opponents[0], seat);
+  assert.equal(guardAdapter(adapter, open.actable), adapter);
+  const host = { ...adapter, canAct: (id) => id !== "opponent:1" };
+  const view = viewerModel(host, tableOf([], [seat]));
+  assert.equal(view.readOnly("opponent:1"), true);
+  // Nothing anywhere in the seat names a hidden face (CR 708.5).
+  assert.doesNotMatch(JSON.stringify(view.model.opponents), /Secret Commander|hiddenFace/);
+  assert.equal(view.model.opponents[0].cards[0].face.name, "Face-down 1");
+  const ro = guardAdapter(host, view.actable);
+  assert.equal(ro.activate("fd", "battlefield", "click", true), true, "a click is handled as nothing, never an action or a selection");
+  assert.deepEqual(ro.menu({ id: "fd", ids: ["fd"], group: ["fd"], zone: "battlefield" }), []);
+  assert.equal(ro.canDrag("fd", "battlefield"), false);
+  assert.equal(ro.canDrop(["h1"], { zone: "battlefield", seat: "opponent:1" }), false, "no drop onto a board the viewer may not act for");
+  assert.equal(ro.canDrop(["h1"], { zone: "opponent:1" }), true, "the seat itself stays a target to attack");
+  ro.move(["h1"], { zone: "battlefield", seat: "opponent:1" });
+  ro.setLife(1, "opponent:1");
+  // The seat's own controls are off entirely.
+  for (const edit of ["setLife", "adjustPlayer", "toggleDesignation", "counterKinds", "adjustCounter", "addToSeat", "seatMenu"])
+    assert.equal(readOnlyAdapter(host)[edit], undefined, edit);
+  assert.deepEqual(calls, []);
+});
+
+test("visibility and permission follow each card's own seat, never its host's", () => {
+  const secret = { name: "Secret Commander" };
+  // Their face-down card on your creature; your face-down card on theirs.
+  const theirs = { id: "their-aura", face: { name: "Face-down 1" }, faceDown: true, hiddenFace: secret, seat: "opponent:1" };
+  const mine = { id: "my-aura", face: { name: "Face-down 2" }, faceDown: true, hiddenFace: { name: "My Morph" } };
+  const yours = { id: "bear", face: { name: "Bear" }, attachments: [theirs] };
+  const seat = { id: "opponent:1", name: "Opponent 1", life: 40, counters: [], damage: [], designations: [],
+    cards: [], battlefield: [[{ id: "creatures", label: "Creatures", cards: [{ id: "ogre", face: { name: "Ogre" }, attachments: [{ ...mine, seat: undefined }] }] }]] };
+  const calls = [], host = { ...hostAdapter(calls), canAct: (id) => id !== "opponent:1" };
+  // The viewer's own attachment in the other seat's area says so.
+  const view = viewerModel(host, tableOf([yours], [{ ...seat, battlefield: [[{ ...seat.battlefield[0][0],
+    cards: [{ ...seat.battlefield[0][0].cards[0], attachments: [{ ...mine, seat: "player" }] }] }]] }]));
+  const host2 = { ...host, canAct: (id) => id === "player" };
+  const view2 = viewerModel(host2, tableOf([yours], [{ ...seat, battlefield: [[{ ...seat.battlefield[0][0],
+    cards: [{ ...seat.battlefield[0][0].cards[0], attachments: [{ ...mine, seat: "player" }] }] }]] }]));
+  for (const v of [view, view2]) {
+    const tucked = v.model.battlefield[0][0].cards[0].attachments[0];
+    assert.equal(tucked.hiddenFace, undefined, "their card on your creature: no hidden face, chip or preview");
+    assert.equal(v.actable("their-aura"), false);
+    assert.equal(v.actable("bear"), true);
+  }
+  const kept = view2.model.opponents[0].battlefield[0][0].cards[0].attachments[0];
+  assert.equal(kept.hiddenFace.name, "My Morph", "your card on their creature stays yours to see");
+  assert.equal(view2.actable("my-aura"), true);
+  assert.equal(view2.actable("ogre"), false);
+});
+
+test("a payload mixing cards the viewer may and may not act on is refused, and a move carries only the viewer's", () => {
+  const calls = [], host = { ...hostAdapter(calls), canAct: (id) => id !== "opponent:1" };
+  const view = viewerModel(host, tableOf([{ id: "bear", face: { name: "Bear" } }],
+    [{ id: "opponent:1", name: "Opponent 1", life: 40, counters: [], damage: [], designations: [], cards: [{ id: "ogre", face: { name: "Ogre" } }] }]));
+  const guarded = guardAdapter(host, view.actable);
+  assert.equal(guarded.canDrop(["bear", "ogre"], { zone: "graveyard" }), false);
+  assert.equal(guarded.canDrop(["bear"], { zone: "graveyard" }), true);
+  assert.deepEqual(guarded.menu({ id: "bear", ids: ["bear", "ogre"], group: ["bear"], zone: "battlefield" }), [], "a selection reaching across opens no menu");
+  // Second guard: a forged payload loses the cards the viewer may not act on.
+  guarded.move(["bear", "ogre"], { zone: "graveyard" });
+  guarded.adjustCounter(["ogre", "bear"], "p1p1", 1);
+  guarded.move(["ogre"], { zone: "graveyard" });
+  assert.deepEqual(calls, [["move", ["bear"], undefined], ["counter", ["bear"]]]);
+});
+
+test("a selected permanent whose control changes leaves the selection without a new click", () => {
+  const host = { ...hostAdapter([]), canAct: (id) => id !== "opponent:1" };
+  const seat = (cards) => ({ id: "opponent:1", name: "Opponent 1", life: 40, counters: [], damage: [], designations: [],
+    cards: [], battlefield: [[{ id: "creatures", label: "Creatures", cards }]] });
+  const before = viewerModel(host, tableOf([card("bear"), card("ogre")], [seat([])]));
+  const selected = new Set(["bear", "ogre"]);
+  assert.equal(liveSelection(selected, before.actable), selected, "nothing changed: the same selection");
+  // The bear now sits under the other seat's control.
+  const after = viewerModel(host, tableOf([card("ogre")], [seat([card("bear")])]));
+  assert.deepEqual([...liveSelection(selected, after.actable)], ["ogre"]);
+  // Permission alone changing prunes the same way: the seat stops being the viewer's.
+  const shared = viewerModel({ ...host, canAct: () => true }, tableOf([card("ogre")], [seat([card("bear")])]));
+  assert.equal(liveSelection(selected, shared.actable), selected);
+  assert.deepEqual([...liveSelection(selected, after.actable)], ["ogre"]);
 });

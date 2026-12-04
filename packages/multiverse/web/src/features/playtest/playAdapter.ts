@@ -2,7 +2,7 @@ import type { PlayAdapter, PlayMenuItem, PlayPlace } from "@multiverse/game-ui";
 import type { PlaytestAction, PlaytestView, TableRow, Zone } from "../../api/client.ts";
 import { ROW_LABELS, TABLE_ZONES, faceOf } from "../../domain/table.ts";
 import {
-  COUNTER_LABELS, DAMAGE_KEY, counterBadge, counterLabel, hasCompanion, isPlaneswalker, opponentsOf, publicNames, seatOf,
+  COUNTER_LABELS, DAMAGE_KEY, counterBadge, counterLabel, hasCompanion, isPlaneswalker, opponentsOf, publicNames, seatName, seatOf,
   type CounterKind, type PlayerCounterKey,
 } from "./playModel.ts";
 
@@ -51,7 +51,9 @@ export interface TableHost {
   askAttack?(ids: readonly string[], seat: number): void;
 }
 
-export function playtestActions(view: PlaytestView, act: (action: PlaytestAction | LateAction) => void, host: TableHost) {
+/** `shown` is the seat whose board the table shows (0, yours): its seat menu
+ * attacks with that player's creatures. */
+export function playtestActions(view: PlaytestView, act: (action: PlaytestAction | LateAction) => void, host: TableHost, shown = 0) {
   const s = view.session, f = s.frame;
   const later = (build: (frame: Frame, latest: PlaytestView) => PlaytestAction | null) => act((latest) => build(latest.session.frame, latest));
   const playing = f.opening.stage === "playing";
@@ -71,20 +73,27 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
   // Seats still in the game, numbered from 1; you are seat 0.
   const seats = opponentsOf(view).flatMap((o, i) => o.defeated_turn === null ? [{ seat: i + 1, name: o.name }] : []);
   const live = (seat: number) => seats.some((x) => x.seat === seat);
+  /** Every player still in the game, you first: whom a creature may attack. */
+  const players = [{ seat: 0, name: seatName(view, 0) }, ...seats];
+  const inGame = (seat: number) => seat === 0 || live(seat);
   const onBattlefield = (id: string) => f.zones.battlefield.includes(id);
-  /** What may attack: a creature you control on the battlefield, untapped
-   * unless it already attacks (CR 508.1a). A face-down permanent is a
-   * creature (CR 708.2a); a permanent in the creatures lane was made one. */
-  const canAttack = (id: string) => {
-    const obj = f.objects[id];
-    if (!obj || !onBattlefield(id) || obj.controller !== 0 || (obj.tapped && !obj.attacking)) return false;
-    return obj.face_down || obj.row === "creatures" || /\bCreature\b/.test(faceOf(s.cards[obj.oracle_id], obj.face).type_line ?? "");
+  /** An attack mark is the player's to place: any permanent on the
+   * battlefield, whoever controls it (the playtest plays every seat). Which
+   * may really attack is the engine's to judge. */
+  const canAttack = (id: string) => !!f.objects[id] && onBattlefield(id);
+  /** Whether it may be marked attacking this player: never its own controller. */
+  const canAttackSeat = (id: string, seat: number) => inGame(seat) && canAttack(id) && f.objects[id].controller !== seat;
+  /** What "attack with all" picks for the player: untapped permanents that
+   * read as creatures (by face, face down, or in the creatures lane). */
+  const looksReady = (id: string) => {
+    const obj = f.objects[id]!;
+    return !obj.tapped && (obj.face_down || obj.row === "creatures" || /\bCreature\b/.test(faceOf(s.cards[obj.oracle_id], obj.face).type_line ?? ""));
   };
   /** Declares attackers against a seat, or removes them from combat (null). */
   function attack(ids: readonly string[], seat: number | null) {
     if (!playing) return;
-    const field = inTableOrder(ids).filter((id) => seat === null ? f.objects[id].attacking !== null : canAttack(id) && f.objects[id].attacking !== seat);
-    if (field.length && (seat === null || live(seat))) act({ type: "attack", ids: field, defender: seat });
+    const field = inTableOrder(ids).filter((id) => seat === null ? f.objects[id].attacking !== null : canAttackSeat(id, seat) && f.objects[id].attacking !== seat);
+    if (field.length) act({ type: "attack", ids: field, defender: seat });
   }
   /** Each attacker deals its current power to the player it attacks. */
   function combatDamage() {
@@ -116,6 +125,11 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
   /** Moves each card by its own route, as one undo step: one move when they
    * all share it, otherwise a batch of moves. */
   function routed(ids: readonly string[], route: (id: string) => Route | null) {
+    const groups = routes(ids, route);
+    if (groups.length === 1) act(groups[0]!);
+    else if (groups.length) act({ type: "batch", actions: groups });
+  }
+  function routes(ids: readonly string[], route: (id: string) => Route | null): Move[] {
     const groups: Move[] = [];
     for (const id of inTableOrder(ids)) {
       const r = route(id);
@@ -124,8 +138,7 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
       if (same) same.ids.push(id);
       else groups.push({ type: "move", ids: [id], ...r });
     }
-    if (groups.length === 1) act(groups[0]!);
-    else if (groups.length) act({ type: "batch", actions: groups });
+    return groups;
   }
   /** Double-click or Play/Cast: a land from the hand is played; an instant or
    * sorcery goes onto the stack; another card is cast onto the battlefield. */
@@ -298,14 +311,16 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
       onSelect: () => faceDown(ids) });
     if (onField && seats.length) {
       const attacking = objs.some((o) => o.attacking !== null);
+      // Any player but a creature's own controller (CR 508.1b).
+      const targets = players.filter(({ seat }) => objs.some((o) => o.controller !== seat));
       if (ids.every(canAttack) || attacking) items.push({ id: "attack", label: "Attack", items: [
-        ...seats.map(({ seat, name: who }): PlayMenuItem => ({ id: `attack-${seat}`, label: who,
+        ...targets.map(({ seat, name: who }): PlayMenuItem => ({ id: `attack-${seat}`, label: who,
           detail: objs.every((o) => o.attacking === seat) ? "Attacking" : undefined,
-          disabled: !ids.every(canAttack) || objs.every((o) => o.attacking === seat), onSelect: () => attack(ids, seat) })),
+          disabled: !ids.every((id) => canAttackSeat(id, seat)) || objs.every((o) => o.attacking === seat), onSelect: () => attack(ids, seat) })),
         ...(attacking ? [{ id: "attack-none", label: "Remove from combat", separated: true, onSelect: () => attack(ids, null) }] : []),
       ] });
       const others = seats.filter(({ seat }) => objs.some((o) => o.controller !== seat));
-      if (objs.some((o) => o.controller === 0) && others.length) items.push({ id: "control", label: "Give control to", items: others.map(({ seat, name: who }) => ({
+      if (others.length) items.push({ id: "control", label: "Give control to", items: others.map(({ seat, name: who }) => ({
         id: `control-${seat}`, label: who, onSelect: () => giveControl(ids, seat) })) });
       if (objs.some((o) => o.controller !== 0)) items.push({ id: "take-control", label: "Take control", onSelect: () => giveControl(ids, 0) });
     }
@@ -388,9 +403,12 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
       const moving = dropping(ids, place);
       if (!moving.length) return false;
       if (!playing) return place.zone === "hand" && moving.every((id) => f.zones.hand.includes(id));
-      // A drag onto an opponent's seat declares those creatures as its attackers.
+      // A drag onto a player's seat declares those creatures as its attackers.
       const seat = seatOf(place.zone);
-      if (seat !== null) return live(seat) && moving.every(canAttack) && moving.some((id) => f.objects[id].attacking !== seat);
+      if (seat !== null) return moving.every((id) => canAttackSeat(id, seat)) && moving.some((id) => f.objects[id].attacking !== seat);
+      // Another player's board takes cards only while they are in the game.
+      const board = place.seat === undefined ? 0 : seatOf(place.seat);
+      if (place.zone === "battlefield" && (board === null || !inGame(board))) return false;
       if (!TABLE_ZONES.includes(place.zone as Zone) || !reachable(place.zone as Zone)) return false;
       // A pile or zone without an order is no destination for cards already in it.
       const zone = place.zone as Zone;
@@ -399,12 +417,16 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
     ...(playing && seats.length ? {
       seatMenu(handle: string): PlayMenuItem[] {
         const seat = seatOf(handle);
-        if (seat === null || !live(seat)) return [];
-        const ready = f.zones.battlefield.filter((id) => canAttack(id) && !f.objects[id].tapped && f.objects[id].attacking !== seat);
+        if (seat === null || !inGame(seat)) return [];
+        // The creatures of the player whose board is shown attack.
+        const ready = f.zones.battlefield.filter((id) => f.objects[id].controller === shown && canAttackSeat(id, seat)
+          && looksReady(id) && f.objects[id].attacking !== seat);
         const on = f.zones.battlefield.filter((id) => f.objects[id].attacking === seat);
         return [
           { id: "attack-all", label: "Attack with all untapped creatures", disabled: !ready.length, onSelect: () => attack(ready, seat) },
           ...(on.length ? [{ id: "attack-clear", label: "Remove its attackers from combat", onSelect: () => attack(on, null) }] : []),
+          // The table enforces no losses: the player marks a seat out.
+          ...(seat ? [{ id: "out", label: "Mark out of the game", separated: true, onSelect: () => act({ type: "out", seat }) }] : []),
         ];
       },
     } : {}),
@@ -420,14 +442,9 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
       const seat = seatOf(place.zone);
       if (seat !== null) {
         // A whole stack may split between seats: the host asks how many.
-        const ready = inTableOrder(moving).filter((id) => canAttack(id) && f.objects[id].attacking !== seat);
+        const ready = inTableOrder(moving).filter((id) => canAttackSeat(id, seat) && f.objects[id].attacking !== seat);
         if (place.stack && ready.length > 1 && host.askAttack) host.askAttack(ready, seat);
         else attack(moving, seat);
-        return;
-      }
-      // An opponent's permanent dragged onto your battlefield comes under your control.
-      if (playing && place.zone === "battlefield" && moving.some((id) => onBattlefield(id) && f.objects[id].controller !== 0)) {
-        giveControl(moving, 0);
         return;
       }
       if (!playing) {
@@ -436,9 +453,28 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
         return;
       }
       const zone = place.zone as Zone;
+      const row = zone === "battlefield" && place.lane ? place.lane as TableRow : undefined;
+      if (zone === "battlefield") {
+        // Onto a board, yours or the shown seat's, every card goes in one
+        // undoable step, so the server applies all of it or refuses all of it
+        // with its reason: another player's permanent comes under this
+        // board's player's control; any other card is put there (played or
+        // cast only onto your own) and, onto another player's board, comes
+        // under their control too.
+        const board = place.seat === undefined ? 0 : seatOf(place.seat) ?? 0;
+        const taken = moving.filter((id) => onBattlefield(id) && f.objects[id].controller !== board);
+        const placed = moving.filter((id) => !taken.includes(id));
+        const index = indexBefore(zone, place.before, placed);
+        const moves = index === "same" ? [] : routes(placed, (id) => {
+          const intent = board ? undefined : dragIntent(id, zone);
+          return { zone, ...(row ? { row } : {}), ...(index !== undefined ? { index } : {}), ...(intent ? { intent } : {}) };
+        });
+        const controlled = [...taken, ...(board ? placed.filter((id) => !onBattlefield(id)) : [])];
+        batch([...moves, ...(controlled.length ? [{ type: "control" as const, ids: inTableOrder(controlled), seat: board }] : [])]);
+        return;
+      }
       const index = indexBefore(zone, place.before, moving);
       if (index === "same") return;
-      const row = zone === "battlefield" && place.lane ? place.lane as TableRow : undefined;
       const at = zone === "library" ? 0 : index;
       routed(moving, (id) => {
         const intent = dragIntent(id, zone);
@@ -487,8 +523,8 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
       adjustPlayer(key: string, delta: number, handle?: string) {
         const seat = seatNumber(handle);
         if (seat === null) return;
-        // An opponent's commander damage is a tally of its own, apart from life (CR 903.10a).
-        if (key.startsWith(DAMAGE_KEY)) { if (seat) act({ type: "commander-damage", seat, id: key.slice(DAMAGE_KEY.length), delta }); }
+        // Commander damage is a tally of its own, apart from life (CR 903.10a).
+        if (key.startsWith(DAMAGE_KEY)) act({ type: "commander-damage", seat, id: key.slice(DAMAGE_KEY.length), delta });
         else act({ type: "player-counter", name: key as PlayerCounterKey, delta, ...(seat ? { seat } : {}) });
       },
       toggleDesignation(key: string, handle?: string) {

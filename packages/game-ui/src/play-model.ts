@@ -55,6 +55,10 @@ export interface PlayCard {
   /** A face-down card's real face, when this viewer may see it. Only the
    * hover preview shows it. */
   readonly hiddenFace?: PlayFace | null;
+  /** The seat that controls this card. Absent, it is the seat whose area the
+   * card is in (the viewer's own areas: the viewer). Visibility and
+   * permission follow it, never the host a card is attached to. */
+  readonly seat?: string;
   /** The seat this card attacks: the card shows `short` (such as "→ 2") in
    * the seat's colour, and pointing at the card lights the seat. */
   readonly attack?: PlayAttack | null;
@@ -102,12 +106,23 @@ export interface PlayZone {
 }
 
 export interface PlayPlayer {
+  /** The viewer's seat handle: drops on the viewer's strip arrive as
+   * `{ zone: id }`, such as another player's creature attacking. */
+  readonly id?: string;
   readonly name: string;
   readonly life: number;
   readonly counters: readonly PlayBadge[];
+  /** Commander damage the viewer has taken, one badge per commander. */
+  readonly damage?: readonly PlayBadge[];
   readonly designations: readonly (PlayBadge & { readonly active: boolean })[];
   /** Command zone and similar small zones beside the player panel. */
   readonly zones: readonly PlayZone[];
+  /** How many creatures attack the viewer now, and what combat damage would
+   * do, as on a seat. */
+  readonly attackers?: number;
+  readonly incoming?: PlayIncoming | null;
+  /** A key hint for showing the viewer's board, such as "0". */
+  readonly hint?: string;
 }
 
 /** Another player at the table, shown in the band above the battlefield:
@@ -124,6 +139,12 @@ export interface PlaySeat {
   readonly designations: readonly (PlayBadge & { readonly active: boolean })[];
   /** Battlefield permanents this player controls; their zone is `battlefield`. */
   readonly cards: readonly PlayCard[];
+  /** The same permanents in battlefield rows, as `PlayTableModel.battlefield`.
+   * Present, the seat's board can be shown at full size in place of the
+   * viewer's; its lane drops carry `seat`. */
+  readonly battlefield?: readonly (readonly PlayLane[])[];
+  /** A key hint for showing this seat's board, such as "1". */
+  readonly hint?: string;
   /** How many creatures attack this player now. */
   readonly attackers?: number;
   /** The seat's colour, 1–5: its attackers carry it. */
@@ -133,7 +154,7 @@ export interface PlaySeat {
    * commander damage it adds; or why combat damage would be refused. */
   readonly incoming?: PlayIncoming | null;
   /** Set once the player has left the game: the seat shrinks to a pill
-   * showing `short` (such as "Opp 3 · Defeated T9"); `label` is its spoken
+   * showing `short` (such as "Opp 3 · Out T9"); `label` is its spoken
    * name. The pill opens the seat's final totals. */
   readonly out?: { readonly label: string; readonly short: string } | null;
 }
@@ -183,6 +204,8 @@ export interface PlayPlace {
   readonly before?: string | null;
   /** The drop carries a whole stack dragged by one of its cards. */
   readonly stack?: boolean;
+  /** The seat whose full-size board took the drop; absent is the viewer's. */
+  readonly seat?: string;
 }
 
 export interface PlayMenuItem {
@@ -219,6 +242,11 @@ export type PlayGesture = 'click' | 'double';
 
 /** The host's meaning for each gesture. The table never decides what is allowed. */
 export interface PlayAdapter {
+  /** Whether the viewer may act for this seat. A seat it may not act for is
+   * shown read-only: its board previews but offers no drag, menu or edit,
+   * and face-down cards show no hidden face. Absent, every seat is granted,
+   * as in a playtest where one person plays the whole table. */
+  canAct?(seat: string): boolean;
   /** A click or double-click. `primary` is true when it is the card's primary
    * action under the current setting. Return true when handled; an unhandled
    * single click selects the card. */
@@ -263,6 +291,93 @@ export interface PlayDrawer {
   /** The content fills the drawer and scrolls itself, so its sticky headings
    * belong to its own scroll container. */
   readonly fill?: boolean;
+}
+
+/** What a read-only seat offers: previews only. Clicks are handled as
+ * nothing, so they neither act nor select; nothing drags, drops or edits. */
+export function readOnlyAdapter(adapter: PlayAdapter): PlayAdapter {
+  return {
+    activate: () => true,
+    menu: () => [],
+    canDrag: () => false,
+    canDrop: () => false,
+    move: () => {},
+    ...(adapter.openPile ? { openPile: adapter.openPile } : {}),
+  };
+}
+/** The table as this viewer may see and use it. Each card is judged by its
+ * own seat (`PlayCard.seat`, else its area's): one the viewer may not act
+ * for keeps only its public face (CR 708.5), even attached to the viewer's
+ * permanent, and previews only. `readOnly` names seats whose own edits (life,
+ * counters, designations) the viewer may not make. */
+export function viewerModel(adapter: PlayAdapter, model: PlayTableModel): {
+  model: PlayTableModel; actable: (id: string) => boolean; readOnly: (seat: string) => boolean;
+} {
+  const canAct = adapter.canAct?.bind(adapter);
+  if (!canAct) return { model, actable: () => true, readOnly: () => false };
+  const may = (seat: string | undefined) => seat === undefined || canAct(seat);
+  const seats = new Map<string, string | undefined>();
+  const see = (area: string | undefined) => (card: PlayCard): PlayCard => {
+    const seat = card.seat ?? area;
+    seats.set(card.id, seat);
+    const attachments = card.attachments?.map(see(area));
+    const { hiddenFace: _, ...open } = card;
+    return { ...(may(seat) ? card : open), ...(seat !== undefined ? { seat } : {}), ...(attachments ? { attachments } : {}) };
+  };
+  const zone = (z: PlayZone, area?: string): PlayZone => ({ ...z, cards: z.cards.map(see(area)) });
+  const rows = (lanes: readonly (readonly PlayLane[])[], area?: string) =>
+    lanes.map((row) => row.map((lane) => ({ ...lane, cards: lane.cards.map(see(area)) })));
+  const seen: PlayTableModel = {
+    ...model,
+    player: { ...model.player, zones: model.player.zones.map((z) => zone(z)) },
+    battlefield: rows(model.battlefield),
+    hand: zone(model.hand),
+    piles: model.piles.map((pile) => pile.top ? { ...pile, top: see(undefined)(pile.top) } : pile),
+    ...(model.stack ? { stack: zone(model.stack) } : {}),
+    ...(model.opponents ? { opponents: model.opponents.map((seat) => ({
+      ...seat, cards: seat.cards.map(see(seat.id)), ...(seat.battlefield ? { battlefield: rows(seat.battlefield, seat.id) } : {}),
+    })) } : {}),
+  };
+  return { model: seen, actable: (id) => may(seats.get(id)), readOnly: (seat) => !canAct(seat) };
+}
+
+/** The adapter as this viewer may use it, whatever a gesture claims: a card
+ * the viewer may not act on opens no menu and neither drags nor drops; a
+ * drop lands only on a board the viewer may act for; a move or counter step
+ * carries only the cards the viewer may act on; and only the viewer's own
+ * seats take edits. Seats are dropped on to attack them, so a seat's own
+ * handle stays a target. */
+export function guardAdapter(adapter: PlayAdapter, actable: (id: string) => boolean): PlayAdapter {
+  const canAct = adapter.canAct?.bind(adapter);
+  if (!canAct) return adapter;
+  const may = (seat: string | undefined) => seat === undefined || canAct(seat);
+  const own = (ids: readonly string[]) => ids.filter(actable);
+  const { adjustCounter, adjustPlayer, toggleDesignation, setLife } = adapter;
+  return {
+    ...adapter,
+    activate: (id, zone, gesture, primary) => actable(id) ? adapter.activate(id, zone, gesture, primary) : true,
+    menu: (target) => actable(target.id) && target.ids.every(actable) ? adapter.menu(target) : [],
+    canDrag: (id, zone) => actable(id) && adapter.canDrag(id, zone),
+    canDrop: (ids, place) => ids.length > 0 && ids.every(actable) && may(place.seat) && (adapter.canDrop?.(ids, place) ?? true),
+    move: (ids, place) => {
+      const mine = own(ids);
+      if (mine.length && may(place.seat)) adapter.move(mine, place);
+    },
+    ...(adjustCounter ? { adjustCounter: (ids: readonly string[], key: string, delta: number) => {
+      const mine = own(ids);
+      if (mine.length) adjustCounter(mine, key, delta);
+    } } : {}),
+    ...(adjustPlayer ? { adjustPlayer: (key: string, delta: number, seat?: string) => { if (may(seat)) adjustPlayer(key, delta, seat); } } : {}),
+    ...(toggleDesignation ? { toggleDesignation: (key: string, seat?: string) => { if (may(seat)) toggleDesignation(key, seat); } } : {}),
+    ...(setLife ? { setLife: (value: number, seat?: string) => { if (may(seat)) setLife(value, seat); } } : {}),
+  };
+}
+
+/** The selection without cards the viewer may no longer act on, such as a
+ * permanent whose control changed; the same set when nothing left it. */
+export function liveSelection(selected: ReadonlySet<string>, actable: (id: string) => boolean): ReadonlySet<string> {
+  for (const id of selected) if (!actable(id)) return new Set([...selected].filter(actable));
+  return selected;
 }
 
 /** Every card attached to this one, directly or through a chain, host-first. */
