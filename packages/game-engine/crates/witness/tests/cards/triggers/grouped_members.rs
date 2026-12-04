@@ -1,5 +1,6 @@
 //! Grouped combat damage preserves each settled hit (CR 510.2, 510.4, 603.2c).
 use super::*;
+use mtg_contracts::kir::CounterKind;
 
 const HEROES: &str = record!("9f2f12cc-0adb-482d-bbce-05e4ce8850c4");
 const VULTURE: &str = record!("c598d97f-fec6-4238-8eed-8051e9541d31");
@@ -327,7 +328,7 @@ fn grouped_members_draw_even_if_every_member_leaves() {
             assert_eq!(counters(&g, Driver::object(&g, 0)), 0.into());
             assert_eq!(
                 counters(&g, Driver::object(&g, 1)),
-                u8::from(!blink_crow).into()
+                i64::from(!blink_crow).into()
             );
             assert_recoverable((&g).into());
         }

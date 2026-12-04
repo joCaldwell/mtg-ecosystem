@@ -3090,7 +3090,13 @@ fn grouped_members_require_a_battlefield_role_in_the_checked_event() {
         if scoped {
             // The same genuine group cannot be read as a singleton.
             assert!(
-                check(&counters(SetExpr::One { object: Ref::EventObject { role } }), &env).is_err()
+                check(
+                    &counters(SetExpr::One {
+                        object: Ref::EventObject { role }
+                    }),
+                    &env
+                )
+                .is_err()
             );
         }
     }
