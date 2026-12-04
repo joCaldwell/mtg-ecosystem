@@ -137,16 +137,10 @@ fn collect_trigger_witness_staged(
                 let matches = match pattern {
                     // CR 106.6, 603.7a: only spending the unit raises it.
                     EventPattern::ManaSpent { .. } => false,
-                    EventPattern::CounterThreshold {
-                        object: pred,
-                        counter,
-                        threshold,
-                        increasing,
-                    } => {
+                    EventPattern::CounterThreshold { .. } | EventPattern::CountersPlaced { .. } => {
                         matches!(&witness, TriggerEventWitness::CounterChanged { change, holder, .. }
-                                if change.counter == *counter
-                                    && change.crosses(*threshold, *increasing)
-                                    && holds(pred, Some(&observers.frozen_event_fact(holder)), you, holder.object, &identity))
+                            if counter_pattern_holds(pattern, change, &observers.frozen_event_fact(holder),
+                                you, &identity))
                     }
                     EventPattern::Enters { object: pred } => {
                         enters && {

@@ -563,12 +563,11 @@ pub(crate) struct EventRoles {
     players: u16,
     objects: u16,
     source_objects: u16,
-    /// CR 608.2c: "that much" is the event's amount.
-    pub(crate) amount: bool,
+    amount: Option<kir::EventAmountRole>,
 }
 
 impl EventRoles {
-    pub(crate) fn of(pattern: &kir::EventPattern, amount: bool) -> Self {
+    pub(crate) fn of(pattern: &kir::EventPattern) -> Self {
         let players = kir::EventPlayerRole::ALL
             .into_iter()
             .filter(|&role| pattern.supplies_player(role))
@@ -591,8 +590,14 @@ impl EventRoles {
             players,
             objects,
             source_objects,
-            amount,
+            amount: pattern
+                .supplies_amount(kir::EventAmountRole::Occurrence)
+                .then_some(kir::EventAmountRole::Occurrence),
         }
+    }
+
+    pub(crate) fn supplies_amount(self, role: kir::EventAmountRole) -> bool {
+        self.amount == Some(role)
     }
 
     pub(crate) fn supplies_object(self, role: kir::EventObjectRole) -> bool {

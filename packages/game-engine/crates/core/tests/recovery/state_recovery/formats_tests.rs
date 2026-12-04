@@ -23,6 +23,7 @@
 //! A restricted mana pool retains its purchase predicates and spend effect.
 //! A mana child awaiting a color holds the parent credit, an earlier child
 //! credit and the frozen occurrence that caused both matches.
+//! The Saga chapter retains a counter placement receipt and its keyed amount.
 use super::*;
 use mtg_contracts::kir::{Atom, Pred};
 use mtg_contracts::{canonical, sha256};
@@ -32,11 +33,11 @@ use std::collections::BTreeSet;
 
 const OBSERVATION_PIN: (u32, &str) = (
     119,
-    "492b593da6f51e5c1e9cef17a21a2f33ab4c14008e26bcee7e11f861cded68a4",
+    "761c898b651a67cf1b2683b69344c14d4dde9d951fe51ff1aae144233c16fa34",
 );
 const SNAPSHOT_PIN: (u32, &str) = (
     151,
-    "f9bb552b0016457d77d95bcefb6b953128dd950b641833a3d6e9d06983bac867",
+    "6f6db40518186dcce915409ac9704f6f7c357c67f05ec1166f0d89b958a8237c",
 );
 const WORK_PIN: (u32, &str) = (
     71,
