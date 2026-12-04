@@ -115,19 +115,29 @@ pub(super) fn moves_source(paths: &AbilityPaths<'_>, costs: bool) -> bool {
 pub(super) enum Produced {
     Objects,
     Battlefield,
-    RevealedPrefix,
+    /// Cards the step names where they are, moving nothing.
+    InPlace,
 }
 
 /// CR 400.7, 608.2c: a later pronoun can name what the step moved, made or
-/// looked at. A public library-prefix reveal produces cards in place
-/// (CR 701.20a–b, e).
+/// looked at. A public library-prefix reveal, a revealed hand and a choice
+/// among a hand's cards produce cards in place (CR 701.20a–b, e, 608.2d).
 pub(super) fn produced(effect: &Effect) -> Option<Produced> {
     match effect {
         Effect::MoveZone(effect) if effect.to.zone == ast::Zone::Battlefield => {
             Some(Produced::Battlefield)
         }
         Effect::Reveal(effect) if matches!(effect.what.as_ref(), ObjectRef::LibraryCards(_)) => {
-            Some(Produced::RevealedPrefix)
+            Some(Produced::InPlace)
+        }
+        // CR 402.3, 701.20a, e: a revealed or looked-at hand stays where it
+        // is; a later "from it" chooses among its cards, and "that card"
+        // names the chosen ones (CR 608.2d).
+        effect if inspects_hand(effect) => Some(Produced::InPlace),
+        Effect::ChooseObject(effect)
+            if matches!(effect.what.as_ref(), ast::AmountCounterCountOn::ObjectRef(_)) =>
+        {
+            Some(Produced::InPlace)
         }
         Effect::CopyCard(_)
         | Effect::CreateToken(_)
@@ -139,6 +149,31 @@ pub(super) fn produced(effect: &Effect) -> Option<Produced> {
         | Effect::ScanLibrary(_) => Some(Produced::Objects),
         _ => None,
     }
+}
+
+/// "[Player] reveals their hand" or "look at [player]'s hand": every card
+/// of one hand (CR 402.3, 701.20a, e).
+pub(super) fn inspects_hand(effect: &Effect) -> bool {
+    match effect {
+        Effect::Reveal(reveal) => reveals_hand(&reveal.what),
+        Effect::LookAt(look) => matches!(
+            look.what.as_ref(),
+            ast::EffectLookAtWhat::ObjectRef(object)
+                if matches!(object.as_ref(), ObjectRef::ZoneCards(cards)
+                    if cards.zone == ast::ObjectRefZoneCardsZone::Hand)
+        ),
+        _ => false,
+    }
+}
+
+/// "[Player] reveals their hand": every card of one hand.
+fn reveals_hand(what: &ObjectRef) -> bool {
+    let ObjectRef::All(all) = what else {
+        return false;
+    };
+    all.filter.zone.as_deref().is_some_and(|zone| {
+        zone.zone == ast::Zone::Hand && zone.position.is_none() && zone.depth.is_none()
+    })
 }
 
 /// Instructions that move the objects they name into a library, a hidden

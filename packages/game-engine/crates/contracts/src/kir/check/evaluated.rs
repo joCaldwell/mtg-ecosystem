@@ -32,10 +32,24 @@ impl Walk<'_, '_> {
                 player,
                 amount,
                 random,
+                what,
             } => {
                 self.audit_evaluated_player(player)?;
-                if random && amount.is_none() {
+                if random && amount.is_none() && what.is_none() {
                     return kind("random discard requires a count");
+                }
+                // CR 701.9b: only cards an inspection or choice of this
+                // resolution bound are discarded by name.
+                if let Some(what) = what {
+                    if random {
+                        return kind("discard of named cards is not random");
+                    }
+                    if amount.is_some() {
+                        return kind("discard of named cards takes no count");
+                    }
+                    if !matches!(what, SetExpr::Revealed { .. }) {
+                        return unaudited("discarded set");
+                    }
                 }
                 Ok(Tiers::SEARCH_HOSTING)
             }

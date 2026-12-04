@@ -692,8 +692,9 @@ pub(super) fn inspect(cx: &mut StepCx<'_>, step: &ast::Effect) -> Result<Instruc
     } else {
         return Err(reject("unlowered"));
     };
+    let hand = matches!(source, kir::InspectSource::Hand { .. });
     let var = cx.vars.bind().hold();
-    crate::references::inspected(step, var, owner);
+    crate::references::inspected(step, var, owner, hand);
     Ok(Instruction::Kernel {
         node: Node::Inspect {
             var,

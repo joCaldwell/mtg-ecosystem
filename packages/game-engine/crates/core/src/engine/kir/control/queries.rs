@@ -431,10 +431,12 @@ fn revealed_objects(
     let you = txn.entry(txn.kernel_root()?.stack_id)?.controller;
     let mut selected = vec![];
     for &id in objects(var)? {
+        // CR 400.7: a current incarnation is still where it was inspected,
+        // a library position or a hand.
         if excluded.contains(&id)
             || !txn
                 .current(id)
-                .is_ok_and(|obj| matches!(obj.zone, Zone::Library { .. }))
+                .is_ok_and(|obj| matches!(obj.zone, Zone::Library { .. } | Zone::Hand { .. }))
         {
             continue;
         }

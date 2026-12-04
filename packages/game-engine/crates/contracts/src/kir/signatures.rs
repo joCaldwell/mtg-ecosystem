@@ -658,6 +658,7 @@ pub enum Evaluated<'a> {
         player: &'a PlayerExpr,
         amount: Option<&'a Amount>,
         random: bool,
+        what: Option<&'a SetExpr>,
     },
     Sacrifice {
         player: &'a PlayerExpr,
@@ -959,12 +960,14 @@ impl Verb {
                 player,
                 amount,
                 random,
+                what,
             } => Some((
                 &DISCARD,
                 Evaluated::Discard {
                     player,
                     amount: amount.as_ref(),
                     random: *random,
+                    what: what.as_ref(),
                 },
             )),
             Self::Draw { player, amount } => {
@@ -1056,6 +1059,7 @@ pub fn group_movement_player(verb: &Verb) -> Option<&PlayerExpr> {
             player,
             amount,
             random: false,
+            what: None,
         } => (player, amount),
         Verb::Sacrifice {
             player,

@@ -299,12 +299,47 @@ fn perform_step(
             }
             txn.begin_existing_counters(task, objects, players, amount, block)
         }
+        // CR 701.9a-b, 609.3: the named cards still in the player's own
+        // hand are discarded in one event, without a choice.
+        (
+            Distribution::CollectThenSimultaneous,
+            Evaluated::Discard {
+                player,
+                amount,
+                random,
+                what: Some(what),
+            },
+        ) => {
+            if amount.is_some() || random {
+                return Err("named discard with a count or random selection".into());
+            }
+            let Resolved::Present(players) = txn.evaluated_players(&task, player)? else {
+                return txn.complete_evaluated(&task, None, [empty]);
+            };
+            let Resolved::Present(objects) = txn.evaluated_objects(&task, what)? else {
+                return txn.complete_evaluated(&task, None, [empty]);
+            };
+            let mut chosen = vec![];
+            for object in objects {
+                let Ok(current) = txn.current(object) else {
+                    continue;
+                };
+                if let Zone::Hand { owner } = current.zone
+                    && players.contains(&owner)
+                    && txn.is_live(owner)
+                {
+                    chosen.push((owner, object));
+                }
+            }
+            txn.commit_kernel_moves(task, chosen, block)
+        }
         (
             Distribution::CollectThenSimultaneous,
             Evaluated::Discard {
                 player,
                 amount: mode,
                 random,
+                what: None,
             },
         ) => {
             let Some(players) = RulesTxn::present_operand(
@@ -1297,6 +1332,7 @@ fn validate_collect(txn: &RulesTxn, task: &Task, progress: &StepProgress) -> Res
             player,
             amount: Some(amount),
             random: false,
+            what: None,
         } if *private => {
             return txn.validate_private_choices(task, player, remaining, chosen, count, amount);
         }

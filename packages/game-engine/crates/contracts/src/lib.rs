@@ -2674,7 +2674,7 @@ fn has_controller_discard(program: &SpellProgram) -> bool {
     program
         .instructions
         .iter()
-        .any(|i| matches!(i.verb(), Some(Verb::Discard { player, amount: Some(amount), random: false }) if player.is_you() && amount.as_fixed().is_some()))
+        .any(|i| matches!(i.verb(), Some(Verb::Discard { player, amount: Some(amount), random: false, what: None }) if player.is_you() && amount.as_fixed().is_some()))
 }
 // Intrinsic keyword capability closure is shared by Rust and exported schema.
 pub(crate) fn intrinsic_keyword_capability(keyword: KeywordAbility) -> Option<Capability> {

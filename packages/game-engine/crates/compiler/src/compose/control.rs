@@ -990,11 +990,11 @@ impl Site<'_> {
                 search,
             }));
         }
-        // A printed "may" over a condition is not offered: the kernel asks
-        // an `Optional` over an `If` without reading its condition, which
-        // is only the private match's question (`compose::inspection`,
-        // CR 402.3), made after this.
-        if matches!(*node, Node::If { .. }) || !kir::optional_feasible(&node) {
+        // A printed "may" over a condition, alone or as a step, is not
+        // offered: the kernel asks an `Optional` over an `If` without
+        // reading its condition, which is only the private match's
+        // question (`compose::inspection`, CR 402.3), made after this.
+        if conditional_step(&node) || !kir::optional_feasible(&node) {
             return reject("optional_feasibility");
         }
         Ok(Node::Optional { chooser, node })
@@ -2949,5 +2949,14 @@ mod tests {
             chooser: you,
             node: Box::new(Node::Seq(vec![gain, mill])),
         }));
+    }
+}
+
+/// Whether `node`, or a step of its sequence, is a condition.
+fn conditional_step(node: &Node) -> bool {
+    match node {
+        Node::If { .. } => true,
+        Node::Seq(members) => members.iter().any(conditional_step),
+        _ => false,
     }
 }
