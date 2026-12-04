@@ -151,12 +151,12 @@ impl RulesTxn {
     #[inline]
     pub(in crate::engine) fn create_resolved_effect(
         &mut self,
-        (frame, path): (&Resolving, &[u32]),
+        origin: (&Resolving, &[u32]),
         kind: ResolvedEffectKind,
         until: &Until,
         block: u32,
     ) -> Result<EventFacts, String> {
-        create_resolved_effect(self, (frame, path), kind, until, block)
+        create_resolved_effect(self, origin, kind, until, block)
     }
 }
 
