@@ -191,18 +191,7 @@ fn followup_event_binding(
     txn: &RulesTxn,
     witness: &TriggerEventWitness,
 ) -> Result<EventBinding, String> {
-    let object = witness
-        .bound_facts()
-        .cloned()
-        .map(Ok)
-        .or_else(|| {
-            witness
-                .binding_subject()
-                .map(|subject| txn.object_before(subject))
-        })
-        .transpose()?
-        .map(Box::new);
-    Ok(EventBinding::from_witness(witness, object))
+    EventBinding::from_witness(witness, txn, txn)
 }
 
 fn enqueue_trigger(

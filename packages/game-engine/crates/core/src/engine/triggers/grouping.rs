@@ -23,7 +23,7 @@ pub(super) fn damage_holds(
     pattern: &EventPattern,
     kind: DamageKind,
     damage: &ActualDamage,
-    source: Option<Frozen<'_>>,
+    (source, target): (Option<Frozen<'_>>, Option<Frozen<'_>>),
     controller: PlayerId,
     identity: &impl Fn(&Ref) -> Option<ObjectId>,
 ) -> bool {
@@ -31,6 +31,7 @@ pub(super) fn damage_holds(
         source: pred,
         combat,
         recipient,
+        permanent_recipient,
     } = pattern
     else {
         return false;
@@ -40,6 +41,13 @@ pub(super) fn damage_holds(
         && recipient.as_ref().is_none_or(|recipient| {
             matches!(damage.recipient, DamageRecipient::Player { player }
                 if player_in(recipient, Some(player), controller))
+        })
+        && permanent_recipient.as_ref().is_none_or(|pred| {
+            let DamageRecipient::Permanent { object } = damage.recipient else { return false };
+            target.is_some_and(|target| {
+                target.facts.object == object && target.facts.zone == Zone::Battlefield
+                    && holds(pred, Some(&target), controller, object, identity)
+            })
         })
         // CR 609.7: identity tests still work if the source left the
         // battlefield. Characteristics read its actual battlefield appearance.
@@ -235,7 +243,7 @@ fn valid_grouped_match(
                     source,
                     controller,
                     None,
-                    (definition, branch, (&member.witness, false)),
+                    (definition, branch, (&member.witness, &BTreeSet::new())),
                 )
                 .is_ok()
             })
@@ -309,14 +317,15 @@ fn grouped_primitive(
                 .as_deref()
                 .map(|facts| txn.frozen_event_fact(facts));
             Ok(
-                damage_holds(pattern, *kind, hit, frozen, controller, identity).then(|| {
-                    TriggerEventWitness::DamageDealt {
+                damage_holds(pattern, *kind, hit, (frozen, None), controller, identity).then(
+                    || TriggerEventWitness::DamageDealt {
                         kind: *kind,
                         transaction: *transaction,
                         damage: hit.clone(),
                         match_source: appearance,
-                    }
-                }),
+                        match_recipient: None,
+                    },
+                ),
             )
         }
         _ => Err("event pattern has no grouped member projection".into()),

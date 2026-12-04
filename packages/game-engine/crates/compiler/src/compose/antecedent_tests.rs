@@ -616,13 +616,14 @@ fn a_keyword_action_introduces_no_candidate() {
 /// its own. Anax's "If that creature had power 4 or greater, create two of
 /// those tokens instead" is checked before either creation, so "that
 /// creature" never means the token its own original event creates. Its
-/// one remaining candidate is the trigger's dying creature, which the
-/// account does not yet represent here, so the block still rejects (were
-/// the token visible, the account would bind it and pass).
+/// one remaining candidate is the trigger's dying creature.
 #[test]
 fn a_replacement_condition_does_not_see_its_own_events_token() {
-    let failure = account_refs(ANAX_HARDENED_IN_THE_FORGE, 1, None).unwrap_err();
-    assert_eq!(code(&failure), "account:account_ref_unrepresented");
+    let refs = account_refs(ANAX_HARDENED_IN_THE_FORGE, 1, None).unwrap();
+    assert_eq!(
+        serde_json::to_value(&refs["/effects/0/steps/0/condition/what"]).unwrap(),
+        serde_json::json!({"ref": "event-object", "role": "dies"})
+    );
 }
 
 /// CR 608.2c: Ezuri's Predation's "those tokens" ties the created tokens

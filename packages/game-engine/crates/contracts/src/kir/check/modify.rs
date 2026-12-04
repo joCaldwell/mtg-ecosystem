@@ -25,8 +25,7 @@ impl Walk<'_, '_> {
                 role,
                 EventObjectRole::Entered
                     | EventObjectRole::Attacked
-                    | EventObjectRole::Blocker
-                    | EventObjectRole::Blocked
+                    | EventObjectRole::CombatCounterpart
                     | EventObjectRole::Damaged
             )
         {

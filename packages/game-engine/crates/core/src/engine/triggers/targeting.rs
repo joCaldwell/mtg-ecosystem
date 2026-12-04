@@ -339,7 +339,7 @@ fn validate_target_triggers(txn: &RulesTxn, entry: &StackInstance) -> Result<(),
             draft.ability,
             draft.controller,
             None,
-            (&draft.witness, false),
+            (&draft.witness, &BTreeSet::new()),
         )?;
     }
     Ok(())

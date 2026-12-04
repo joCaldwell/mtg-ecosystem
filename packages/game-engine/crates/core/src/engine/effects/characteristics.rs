@@ -108,15 +108,6 @@ impl RulesTxn {
         live_effect_keys(self)
     }
 
-    /// CR 603.10: the exact incarnation the resolving trigger's event bound.
-    #[inline]
-    pub(in crate::engine) fn event_object_target(
-        &self,
-        frame: &Resolving,
-    ) -> Result<ObjectId, String> {
-        event_object_target(self, frame)
-    }
-
     #[inline]
     pub(in crate::engine) fn instruction_replacement(
         &self,
@@ -521,16 +512,6 @@ fn live_effect_keys(txn: &RulesTxn) -> Vec<EffectKey> {
         .iter()
         .map(|e| EffectKey::Resolved { id: e.id })
         .collect()
-}
-
-fn event_object_target(txn: &RulesTxn, frame: &Resolving) -> Result<ObjectId, String> {
-    txn.entry(frame.stack_id)?
-        .kind
-        .event_binding()?
-        .object
-        .as_ref()
-        .map(|facts| facts.object)
-        .ok_or_else(|| "missing event object binding".into())
 }
 
 fn instruction_replacement(

@@ -700,21 +700,7 @@ fn measured_object(
             .clone()
             .map(Some)
             .ok_or_else(|| "missing sacrifice cost result".into()),
-        Ref::EventObject { .. } => {
-            let binding = entry.kind.event_binding()?;
-            let Some(object) = binding.object.as_deref() else {
-                return Ok(None);
-            };
-            // CR 608.2h: the event object is read as it is now while
-            // that incarnation exists. Once it has left (always, after a
-            // leaves-the-battlefield event, CR 603.10a) it is read from
-            // last known information, which for such an event is the
-            // object as it last existed on the battlefield.
-            Ok(Some(
-                txn.current_source_facts(object.object)
-                    .unwrap_or_else(|_| binding.last_known.as_deref().unwrap_or(object).clone()),
-            ))
-        }
+        Ref::EventObject { role } => Ok(entry.kind.event_binding()?.measured_object(txn, *role)),
         // CR 608.2h: "If the effect requires information from a specific
         // object, including the source of the ability itself, the effect
         // uses the current information of that object if it's in the
@@ -803,23 +789,8 @@ fn evaluated_object(
                 None => return Ok(Resolved::Absent(AbsentReason::NotChosen)),
             }
         }
-        Ref::EventObject {
-            role: kir::EventObjectRole::ZoneChangeSuccessor,
-        } => {
-            let StackKind::Triggered {
-                witness: TriggerEventWitness::ZoneChange { change, .. },
-                ..
-            } = &entry.kind
-            else {
-                return Ok(Resolved::Absent(AbsentReason::NoEventMember));
-            };
-            if txn.zone(change.successor) != Some(change.destination) {
-                return Ok(Resolved::Absent(AbsentReason::NoEventMember));
-            }
-            change.successor
-        }
-        Ref::EventObject { .. } => match entry.kind.event_binding()?.object.as_deref() {
-            Some(facts) => facts.object,
+        Ref::EventObject { role } => match entry.kind.event_binding()?.live_object(txn, *role) {
+            Some(object) => object,
             None => return Ok(Resolved::Absent(AbsentReason::NoEventMember)),
         },
         Ref::BoundVar { id } => match task.bindings.get(id) {

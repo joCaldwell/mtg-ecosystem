@@ -206,8 +206,9 @@ pub enum EventPattern {
         step: BeginningStep,
         active: PlayerExpr,
     },
-    /// CR 120.3, 510.2: an object deals positive damage to a player in
-    /// `recipient`, or to any player or permanent when it is absent.
+    /// CR 120.1, 120.3, 510.2: an object deals positive damage to a player
+    /// in `recipient` or a permanent in `permanent_recipient`. With neither
+    /// selector it counts all recipients in a source group.
     /// `combat` restricts it to combat damage. The source is matched on
     /// its battlefield appearance as the damage is dealt.
     DealsDamage {
@@ -215,6 +216,8 @@ pub enum EventPattern {
         combat: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         recipient: Option<PlayerExpr>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        permanent_recipient: Option<Pred>,
     },
     /// CR 603.2c: one or more qualifying actual members form one event.
     Grouped {
@@ -309,43 +312,79 @@ impl EventPattern {
         }
     }
 
-    pub fn object_role(&self) -> Option<EventObjectRole> {
-        match self {
-            Self::Enters { .. } => Some(EventObjectRole::Entered),
-            Self::Dies { .. } => Some(EventObjectRole::Died),
-            Self::LeavesBattlefield { .. } => Some(EventObjectRole::LeftBattlefield),
-            Self::Sacrifices { .. } => Some(EventObjectRole::Sacrificed),
-            Self::DealsDamage { .. } => Some(EventObjectRole::DealtDamage),
-            Self::IsDealtDamage { .. } => Some(EventObjectRole::Damaged),
-            Self::Cast { .. } => Some(EventObjectRole::CastSpell),
-            Self::Attacks { .. }
-            | Self::AttacksAlone { .. }
-            | Self::AttacksWithGreaterPower { .. } => Some(EventObjectRole::Attacked),
-            Self::BlockingPair {
-                subject: BlockingSubject::Attacker,
-                ..
-            } => Some(EventObjectRole::Blocker),
-            Self::AnyOf { first, second } => first
-                .object_role()
-                .filter(|role| second.object_role() == Some(*role)),
+    /// CR 603.2: the filter matching a particular object role in one leaf.
+    /// A zone-change successor is proved by the move, not a second filter.
+    pub fn object_role_predicate(&self, role: EventObjectRole) -> Option<&Pred> {
+        use EventObjectRole as Role;
+        match (self, role) {
+            (Self::Enters { object }, Role::Entered)
+            | (Self::Dies { object }, Role::Died)
+            | (Self::LeavesBattlefield { object, .. }, Role::LeftBattlefield)
+            | (Self::Sacrifices { object, .. }, Role::Sacrificed)
+            | (Self::DealsDamage { source: object, .. }, Role::DealtDamage)
+            | (Self::IsDealtDamage { object, .. }, Role::Damaged)
+            | (Self::Cast { spell: object, .. }, Role::CastSpell)
+            | (
+                Self::Attacks {
+                    attacker: object, ..
+                }
+                | Self::AttacksAlone { attacker: object }
+                | Self::AttacksWithGreaterPower { attacker: object },
+                Role::Attacked,
+            )
+            | (
+                Self::BlockingPair {
+                    subject: BlockingSubject::Blocker,
+                    attacker: object,
+                    ..
+                },
+                Role::CombatCounterpart,
+            )
+            | (
+                Self::BlockingPair {
+                    subject: BlockingSubject::Attacker,
+                    blocker: object,
+                    ..
+                },
+                Role::CombatCounterpart,
+            )
+            | (
+                Self::DealsDamage {
+                    permanent_recipient: Some(object),
+                    ..
+                },
+                Role::Damaged,
+            ) => Some(object),
             _ => None,
         }
     }
 
-    /// A scalar object role is in scope only if every alternative supplies it.
+    /// Each alternative must supply the exact role read by the body.
     pub fn supplies_object(&self, role: EventObjectRole) -> bool {
-        if role == EventObjectRole::ZoneChangeSuccessor {
-            return self
-                .alternatives()
-                .all(|event| matches!(event, Self::Enters { .. } | Self::Dies { .. }));
-        }
-        self.object_role() == Some(role)
+        self.alternatives().all(|event| {
+            if role == EventObjectRole::ZoneChangeSuccessor {
+                matches!(event, Self::Enters { .. } | Self::Dies { .. })
+            } else {
+                event.object_role_predicate(role).is_some()
+            }
+        })
     }
 
     /// CR 603.2, 608.2h: whether every alternative supplies the named player.
     pub fn supplies_player(&self, role: EventPlayerRole) -> bool {
+        self.supplies_player_at(role, false)
+    }
+
+    pub(super) fn supplies_condition_player(&self, role: EventPlayerRole) -> bool {
+        self.supplies_player_at(role, true)
+    }
+
+    fn supplies_player_at(&self, role: EventPlayerRole, at_match: bool) -> bool {
         use EventPlayerRole as Role;
         self.alternatives().all(|event| match role {
+            Role::ActivePlayer => matches!(event, Self::StepBegins { .. }),
+            Role::ControllerOfEventObject if at_match => matches!(event, Self::Enters { .. }),
+            _ if at_match => false,
             Role::Caster => matches!(event, Self::Cast { .. }),
             Role::ActivatingPlayer => false,
             Role::DamagedPlayer => matches!(
@@ -377,8 +416,25 @@ impl EventPattern {
                     ..
                 }
             ),
-            Role::ControllerOfEventObject => event.object_role().is_some(),
-            Role::ActivePlayer => matches!(event, Self::StepBegins { .. }),
+            // The frozen controller names the trigger's subject as used by
+            // its printed relation. Body possessives use ControllerOf.
+            Role::ControllerOfEventObject => matches!(
+                event,
+                Self::Enters { .. }
+                    | Self::Dies { .. }
+                    | Self::LeavesBattlefield { .. }
+                    | Self::Sacrifices { .. }
+                    | Self::DealsDamage { .. }
+                    | Self::IsDealtDamage { .. }
+                    | Self::Cast { .. }
+                    | Self::Attacks { .. }
+                    | Self::AttacksAlone { .. }
+                    | Self::AttacksWithGreaterPower { .. }
+                    | Self::BlockingPair {
+                        subject: BlockingSubject::Attacker,
+                        ..
+                    }
+            ),
         })
     }
 
@@ -719,8 +775,27 @@ fn check_event_branches(
                 ))
             };
         }
-        EventPattern::DealsDamage { recipient, .. }
-            if recipient.is_none() != (group == Some(EventGroupBy::Source)) =>
+        EventPattern::DealsDamage {
+            recipient: Some(_),
+            permanent_recipient: Some(_),
+            ..
+        } => {
+            return Err(KirError::Scope(
+                "competing damage recipient selectors".into(),
+            ));
+        }
+        EventPattern::DealsDamage {
+            permanent_recipient: Some(_),
+            ..
+        } if group.is_some() => {
+            return Err(KirError::Scope("grouped permanent damage recipient".into()));
+        }
+        EventPattern::DealsDamage {
+            recipient,
+            permanent_recipient,
+            ..
+        } if (recipient.is_none() && permanent_recipient.is_none())
+            != (group == Some(EventGroupBy::Source)) =>
         {
             return Err(KirError::Scope(
                 "unqualified damage groups by source".into(),
@@ -801,6 +876,13 @@ fn check_event_branches(
         if mentions(target, Ref::Source) || mentions(target, Ref::AttachedTo) {
             return Err(KirError::Unaudited("cast target identity".into()));
         }
+    }
+    if let EventPattern::DealsDamage {
+        permanent_recipient: Some(recipient),
+        ..
+    } = pattern
+    {
+        event_pred(recipient, 0, attachment)?;
     }
     // CR 509.3f: the other creature of a blocking pair is read as it was
     // declared; it is never the source or its host, and has no status here.

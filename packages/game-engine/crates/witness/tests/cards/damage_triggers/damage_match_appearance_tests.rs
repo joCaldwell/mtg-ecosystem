@@ -335,11 +335,15 @@ fn damage_match_appearance_recovery_rejects_invalid_and_coherent_appearance_forg
     // the source identity, type and controller coherent and still matches the
     // complete Research predicate; accepted-input replay proves the actual P/T.
     let mut coherent = baseline;
-    match_source_mut(&mut coherent)
-        .as_mut()
-        .unwrap()
-        .characteristics
-        .power = Some(9.into());
+    let appearance = match_source_mut(&mut coherent).as_mut().unwrap();
+    appearance.characteristics.power = Some(9.into());
+    let appearance = serde_json::to_value(appearance).unwrap();
+    let StackKind::Triggered { binding, .. } = &mut coherent.state.rules.stack[0].kind else {
+        panic!("placed Research Thief trigger");
+    };
+    let mut wire = serde_json::to_value(&*binding).unwrap();
+    wire["objects"]["dealt_damage"]["facts"] = appearance;
+    *binding = serde_json::from_value(wire).unwrap();
     let mut structural = g.fork();
     structural.state = coherent.state.clone();
     structural.validate_trigger_state().unwrap();

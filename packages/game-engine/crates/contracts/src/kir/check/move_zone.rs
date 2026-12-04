@@ -79,6 +79,17 @@ impl Walk<'_, '_> {
             {
                 Ok(Tiers::EXECUTES)
             }
+            // CR 120.1, 400.7, 701.11a: exile the event's damaged
+            // permanent if its original incarnation remains.
+            (
+                SetExpr::One {
+                    object:
+                        Ref::EventObject {
+                            role: EventObjectRole::Damaged,
+                        },
+                },
+                Destination::Exile,
+            ) if self.env.context == Context::Triggered => Ok(Tiers::EXECUTES),
             (
                 SetExpr::One {
                     object:
