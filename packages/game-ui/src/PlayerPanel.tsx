@@ -1,7 +1,7 @@
 import { useState, type CSSProperties } from 'react';
 import { usePlay } from './play-context.ts';
 import { useDrop } from './play-drop.tsx';
-import type { PlayPlayer, PlayZone } from './play-model.ts';
+import { amountIsZero, type PlayPlayer, type PlayZone } from './play-model.ts';
 import { PlayBadgeView, PlayCardView } from './PlayCard.tsx';
 import { PlayCounterPanel } from './PlayCounters.tsx';
 import { PlayIcon } from './PlayIcon.tsx';
@@ -16,24 +16,31 @@ export function PlayerPanel({ player, seat, tone }: { player: PlayPlayer; seat?:
   const { adapter } = usePlay();
   const [editing, setEditing] = useState(false);
   const [panel, setPanel] = useState<HTMLElement | null>(null);
-  const setLife = adapter.setLife;
+  // An exact string total is shown as given and never stepped.
+  const setLife = typeof player.life === 'number' ? adapter.setLife : undefined;
   // Commander damage taken sits with the counters, stepped the same way.
   const rows = player.damage?.length ? [...player.counters, ...player.damage] : player.counters;
-  const counters = rows.filter((badge) => (badge.value ?? 0) !== 0);
+  const counters = rows.filter((badge) => !amountIsZero(badge.value));
   const active = player.designations.filter((d) => d.active);
   const incoming = player.incoming;
   const outcome = incoming && 'life' in incoming ? incoming : null, refused = incoming && 'refused' in incoming ? incoming.refused : null;
   const who = seat ? `${player.name} ` : '';
   // A shown seat, or the player the viewer plays as, takes its colour.
   const shade = seat ? tone ?? 1 : player.tone;
+  // The host's offer of this player for its current choice, such as a target.
+  const handle = seat ?? player.id;
+  const candidate = handle ? adapter.candidate?.(handle) ?? null : null;
   return <section className={styles.panel} aria-label={`${player.name}: player`} data-play-keep="" data-seat={shade !== undefined ? '' : undefined}
+    data-candidate={candidate ? '' : undefined}
     aria-current={player.active || undefined}
     style={shade !== undefined ? { '--game-seat': `var(--game-seat-${shade})` } as CSSProperties : undefined}>
     <div className={styles.vitals}>
       <span className={styles.name} data-active={player.active || undefined}>{player.name}</span>
+      {candidate && handle && <button type="button" className={styles.choose} aria-pressed={candidate.picked ?? false}
+        aria-label={`${candidate.label}: ${player.name}`} onClick={() => adapter.choose?.(handle)}>{candidate.label}</button>}
       <div className={styles.lifeRow}>
         <button type="button" className={styles.lifeStep} aria-label={seat ? `${who}loses one life` : 'Lose one life'} disabled={!setLife}
-          onClick={() => setLife?.(player.life - 1, seat)}><PlayIcon name="minus" /></button>
+          onClick={() => setLife?.(Number(player.life) - 1, seat)}><PlayIcon name="minus" /></button>
         {editing && setLife ? <input className={styles.lifeInput} aria-label={`${who}Life total`} type="number" defaultValue={player.life}
           ref={(el) => { el?.focus(); el?.select(); }}
           onBlur={(e) => { const n = Number(e.currentTarget.value); if (Number.isInteger(n) && n !== player.life) setLife(n, seat); setEditing(false); }}
@@ -45,7 +52,7 @@ export function PlayerPanel({ player, seat, tone }: { player: PlayPlayer; seat?:
           : <button type="button" className={styles.lifeValue} aria-label={`${who}Life ${player.life}. Set life`} disabled={!setLife}
             onClick={() => setEditing(true)}>{player.life}</button>}
         <button type="button" className={styles.lifeStep} aria-label={seat ? `${who}gains one life` : 'Gain one life'} disabled={!setLife}
-          onClick={() => setLife?.(player.life + 1, seat)}><PlayIcon name="plus" /></button>
+          onClick={() => setLife?.(Number(player.life) + 1, seat)}><PlayIcon name="plus" /></button>
       </div>
       {outcome && <span className={styles.after}>
         <span className={styles.outcome} title={`Combat damage: ${outcome.damage} to ${player.name}, leaving ${outcome.life} life`}>

@@ -1,6 +1,6 @@
 import { useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from 'react';
 import { PLAY_DRAG_TYPE, usePlay } from './play-context.ts';
-import { attachmentTree, encodeHandles, type PlayAttackCount, type PlayBadge, type PlayCard, type PlayFace } from './play-model.ts';
+import { amountIsZero, attachmentTree, encodeHandles, type PlayAttackCount, type PlayBadge, type PlayCandidate, type PlayCard, type PlayFace } from './play-model.ts';
 import { PlayIcon } from './PlayIcon.tsx';
 import styles from './PlayCard.module.css';
 
@@ -42,7 +42,7 @@ export function PlayBadgeView({ badge, onAdjust, focusable = false, className }:
 }) {
   const adjust = badge.adjustable && onAdjust;
   return <span className={`${styles.badge} ${className ?? ''}`} data-tone={badge.tone ?? 'neutral'} data-adjustable={adjust ? '' : undefined}
-    data-persistent={focusable || undefined} data-zero={badge.value === 0 || undefined}>
+    data-persistent={focusable || undefined} data-zero={(badge.value !== undefined && amountIsZero(badge.value)) || undefined}>
     {adjust && <button type="button" className={styles.step} aria-label={`Remove one: ${badge.label}`} tabIndex={focusable ? 0 : -1}
       onClick={(e) => { e.stopPropagation(); onAdjust(-1); }}><PlayIcon name="minus" /></button>}
     <span className={styles.badgeBody} title={badge.label}>
@@ -56,8 +56,9 @@ export function PlayBadgeView({ badge, onAdjust, focusable = false, className }:
   </span>;
 }
 
-export function cardLabel(card: PlayCard, selected: boolean, count = 1, attacks: readonly PlayAttackCount[] = []): string {
+export function cardLabel(card: PlayCard, selected: boolean, count = 1, attacks: readonly PlayAttackCount[] = [], candidate: PlayCandidate | null = null): string {
   return [
+    candidate ? `${candidate.picked ? 'Chosen' : 'Choosable'}: ${candidate.label}` : null,
     selected ? 'Selected' : null,
     count > 1 ? `${count} × ${card.face.name}` : card.face.name,
     card.tapped ? 'tapped' : null,
@@ -67,6 +68,8 @@ export function cardLabel(card: PlayCard, selected: boolean, count = 1, attacks:
     ...(card.counters ?? []).map((c) => `${c.value ?? ''} ${c.label}`.trim()),
     ...(card.marks ?? []).map((m) => `${m.label}${m.value !== undefined ? ` ${m.value}` : ''}`),
     card.manualStats ? `set to ${card.manualStats}` : null,
+    // Current state the host states, such as a spell's targets and X.
+    ...(card.facts ?? []),
   ].filter(Boolean).join(', ');
 }
 
@@ -89,6 +92,8 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, style
   const play = usePlay();
   const ids = group && group.length > 1 ? group : [card.id];
   const selected = ids.some((id) => play.selected.has(id));
+  // The host's offer for its current choice, such as a legal target.
+  const candidate = play.adapter.candidate?.(card.id) ?? null;
   const press = useRef<{ x: number; y: number; timer: ReturnType<typeof setTimeout> } | null>(null);
   const suppressClick = useRef(false);
   const cardRef = useRef<HTMLDivElement>(null);
@@ -101,6 +106,7 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, style
   }
   function click(e: MouseEvent<HTMLElement>) {
     if (suppressClick.current) { suppressClick.current = false; return; }
+    if (candidate) { play.adapter.choose?.(card.id); return; }
     if (e.ctrlKey || e.metaKey || e.shiftKey) { play.select(ids, 'toggle'); return; }
     // The host decides per zone what a click means; the setting marks which
     // gesture is primary.
@@ -108,6 +114,7 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, style
     play.select([card.id], 'replace');
   }
   function doubleClick(e: MouseEvent<HTMLElement>) {
+    if (candidate) return;
     if (e.ctrlKey || e.metaKey || e.shiftKey) return;
     play.adapter.activate(card.id, zone, 'double', play.settings.activation === 'double');
   }
@@ -119,7 +126,8 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, style
       openMenu(e.currentTarget, box.left + box.width / 2, box.top + box.height / 2);
     } else if (e.key === 'Enter') {
       e.preventDefault();
-      if (!play.adapter.activate(card.id, zone, play.settings.activation, true)) play.select([card.id], 'replace');
+      if (candidate) play.adapter.choose?.(card.id);
+      else if (!play.adapter.activate(card.id, zone, play.settings.activation, true)) play.select([card.id], 'replace');
     } else if (e.key === ' ') {
       e.preventDefault();
       play.select(ids, 'toggle');
@@ -170,8 +178,9 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, style
       style={{ '--game-tuck': tucked.length - index } as CSSProperties} />)}
     {children}
     <div className={styles.card} data-play-card="" data-play-id={card.id} data-selected={selected || undefined} data-text={showText || undefined}
+      data-candidate={candidate ? candidate.picked ? 'picked' : '' : undefined}
       data-counting={counting || undefined} ref={cardRef}
-      role="button" tabIndex={0} aria-label={cardLabel(card, selected, ids.length, attacks)}
+      role="button" tabIndex={0} aria-label={cardLabel(card, selected, ids.length, attacks, candidate)}
       draggable={draggable}
       onClick={click} onDoubleClick={doubleClick} onKeyDown={keyDown}
       onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); openMenu(e.currentTarget, e.clientX, e.clientY); }}
