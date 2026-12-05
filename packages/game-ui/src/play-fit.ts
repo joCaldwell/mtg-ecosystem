@@ -136,6 +136,11 @@ function fieldWidth(width: number): number {
   return width - FIT.pad * 2 - FIT.rail - FIT.pad;
 }
 
+/** The band spans the table, over the field and the rail. */
+function bandWidth(width: number): number {
+  return width - FIT.pad * 2;
+}
+
 /** A lane's width; an empty lane still renders, its padding and border. */
 function laneWidth(lane: FitLane, card: number): number {
   if (!lane.slots) return FIT.laneInline;
@@ -293,7 +298,7 @@ const NOMINAL: FitInput['rows'] = [0, 1, 2].map(() => [{ slots: 1, tapped: 0, tu
 
 export function fitCards(input: FitInput): FitResult {
   const seats = input.seats ?? [];
-  const width = fieldWidth(input.width), base = baseCard(input.width);
+  const width = fieldWidth(input.width), seatRoom = bandWidth(input.width), base = baseCard(input.width);
   const target = seatTarget(input.width, seats.filter((seat) => !seat.out && !seat.self).length, input.height);
   const top = seats.length ? FIT.seatTop : FIT.fieldTop;
   const room = input.height - FIT.pad - top - FIT.inset - FIT.rowGap;
@@ -304,11 +309,11 @@ export function fitCards(input: FitInput): FitResult {
   // length decides it (the hand counts as FIT.wide cards), so showing
   // another board or drawing never rewraps the band.
   const open = seats.map((seat) => ({ ...seat, shown: false }));
-  const wrapped = seatFrame(open, width, FIT.seatMin);
+  const wrapped = seatFrame(open, seatRoom, FIT.seatMin);
   const nominal = handLayout({ ...input, hand: FIT.wide, opening: false }).hand;
   const wrap = wrapped.rows.length < 2 || (!wrapped.scroll
     && fits(NOMINAL, width, room - nominal * RATIO - seatFill(open, wrapped, FIT.seatMin).band, FIT.min));
-  const frame = seatFrame(seats, width, target, wrap);
+  const frame = seatFrame(seats, seatRoom, target, wrap);
   let fill = seatFill(seats, frame, target);
   const seatResult = () => ({ seatCards: fill.cards, seatWidths: frame.widths, seatGaps: fill.gaps, seatScroll: frame.scroll });
   // The opening hand sits under the band.

@@ -400,7 +400,9 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
           {prompt && <div className={styles.prompt}>{prompt}</div>}
           <div className={styles.handRow}>{hand}</div>
         </>}
-        <aside className={styles.rail} aria-label={`${model.player.name}: command zone and piles`} data-play-rail="">
+        <aside className={styles.rail} aria-label={`${model.player.name}: command zone and piles`} data-play-rail=""
+          style={{ '--game-rail-stacks': model.player.zones.length + model.piles.length,
+            '--game-rail-titles': model.player.zones.reduce((n, zone) => n + Math.max(0, zone.cards.length - 1), 0) } as CSSProperties}>
           {/* The viewer's own, set back while another board is shown. */}
           {model.player.zones.length > 0 && <div className={styles.zones} data-dim={board ? '' : undefined}>
             {model.player.zones.map((zone) => <ZoneView key={zone.id} zone={zone} />)}

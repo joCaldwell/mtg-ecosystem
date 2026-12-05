@@ -20,9 +20,7 @@
   --game-hand-w: 9.375rem;
   --game-hand-step: calc(var(--game-hand-w) + .375rem);
   --game-peek: max(1.5rem, calc(var(--game-card-w) * 1.396 * .13));
-  /* The rail's cards shrink on short tables so the whole column fits. */
   --game-mini-w: clamp(4.25rem, calc((100cqh - 24rem) / 4.4), 6.25rem);
-  --game-pile-w: clamp(4rem, calc((100cqh - 24rem) / 5), 5.625rem);
   position: absolute;
   inset: 0;
   display: grid;
@@ -36,12 +34,13 @@
   transition: inset var(--game-fast) ease-out;
 }
 
-/* Every player, the viewer first, sits in a band above the battlefield, side
-   by side, each as wide as play-fit.ts gives it. The band is as tall as its tallest seat and sits
-   one row gap above the battlefield (FIT.seatTop). */
+/* Every player, the viewer first, sits in a band across the whole table,
+   over the battlefield and the rail, side by side, each as wide as
+   play-fit.ts gives it. The band is as tall as its tallest seat and sits one
+   row gap above the battlefield (FIT.seatTop). */
 .layout[data-seats] {
   grid-template-rows: auto minmax(0, 1fr) auto;
-  grid-template-areas: 'seats rail' 'field rail' 'hand rail';
+  grid-template-areas: 'seats seats' 'field rail' 'hand rail';
 }
 /* Seats too many for one row at FIT.seatFloor wrap onto another, as play-fit.ts breaks them. */
 .seats { grid-area: seats; display: flex; flex-wrap: wrap; align-items: flex-start; gap: .5rem; min-inline-size: 0; }
@@ -174,8 +173,8 @@
 .opening > .hand { flex: none; inline-size: 100%; }
 .openingPrompt { max-inline-size: 100%; }
 
-/* One compact rail: the command zone, then the piles at the bottom. Life and
-   player counters are the viewer's chip in the band. */
+/* One compact rail under the band: the command zone, then the piles. Life
+   and player counters are the viewer's chip in the band. */
 .rail {
   grid-area: rail;
   display: flex;
@@ -184,8 +183,18 @@
   min-block-size: 0;
   /* Room for a drop target's ring inside the scroll box. */
   padding-block: .375rem;
+  /* Its cards size to its own height (below). Only at their floor does it
+     overflow, and then it scrolls with a scrollbar. */
+  container-type: size;
   overflow: hidden auto;
-  scrollbar-width: none;
+  scrollbar-width: thin;
+}
+/* Every stack is a 1rem label and gap over a card, .75rem from the next;
+   each command card after the first adds a 1.125rem title bar. The cards
+   take what is left: PlayTable sets the stack and title counts. */
+.rail > * {
+  --game-pile-w: clamp(2rem, calc((100cqh - var(--game-rail-stacks, 4) * 1.75rem
+    - var(--game-rail-titles, 0) * 1.125rem) / (var(--game-rail-stacks, 4) * 1.396)), 5.625rem);
 }
 /* Bare cards: every zone and pile is a label and count over its
    cards at one size, with no outline; an empty one is a faint card-sized
@@ -234,9 +243,10 @@
 .cascade > [data-play-slot]:hover { z-index: 3; }
 /* The card reached by keyboard stays on top of one under a resting pointer. */
 .cascade > [data-play-slot]:focus-within { z-index: 4; }
+/* Pile-sized, not the stack's width: a wider label must not grow the card. */
 .ghost, .stack[data-empty] .pileCard {
   display: block;
-  inline-size: 100%;
+  inline-size: var(--game-pile-w);
   aspect-ratio: 488 / 680;
   border: 0;
   border-radius: calc(var(--game-pile-w) * .048);
@@ -290,14 +300,17 @@
 }
 .eye svg { inline-size: .75rem; block-size: .75rem; }
 
+/* The scrim dims the whole table, band included; the rail with the open
+   pile stays lit beside its viewer. */
 .scrim {
-  grid-column: 1;
+  grid-column: 1 / -1;
   grid-row: 1 / -1;
   z-index: 14;
   border-radius: .75rem;
   background: rgb(0 0 0 / .5);
   pointer-events: none;
 }
+.layout:has(> .scrim) > .rail { position: relative; z-index: 15; }
 .overlay {
   position: absolute;
   z-index: 15;
