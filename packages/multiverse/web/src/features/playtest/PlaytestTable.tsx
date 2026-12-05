@@ -95,6 +95,9 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
   const [verb, setVerb] = useLocalStorage<LibraryVerb>("playtest.verb",
     (raw) => LIBRARY_VERBS.includes(raw as LibraryVerb) ? raw as LibraryVerb : "look", (value) => value);
   const [count, setCount] = useLocalStorage("playtest.count", (raw) => raw ?? "3", (value) => value);
+  // An open panel works on its own copy, taken when it opens: another tab's
+  // choices are remembered for the next panel, never changed under this one.
+  const [draft, setDraft] = useState<{ verb: LibraryVerb; count: string }>({ verb, count });
   // Focus returns to whatever opened the library panel or the look (the library, or the table).
   const lookOpener = useRef<HTMLElement | null>(null);
   const hovered = useRef<string | null>(null);
@@ -190,11 +193,14 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
   /** Opens the library panel on a verb (Shift+D, Shift+M, S). */
   const askCount = (kind: LibraryVerb) => {
     setVerb(kind);
+    setDraft({ verb: kind, count });
     setViewer(null);
     lookOpener.current = document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : null;
     setDialog("library");
   };
-  const openLibrary = () => (dialog === "library" ? setDialog(null) : askCount(verb));
+  const counting = dialog === "library";
+  const openLibrary = () => (counting ? setDialog(null) : askCount(verb));
+  const closePanel = () => { setDialog(null); returnFocus(); };
   const openToken = (seat: number) => { setTokenSeat(seat); setDialog("token"); };
   const askAttack = (ids: readonly string[], seat: number) => { setDialog(null); setSplitting({ ids, seat, value: String(ids.length) }); };
   const chooseDeck = (seat: number) => setDeckSeat(seat);
@@ -280,7 +286,8 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
     "shift+z": redo,
     "mod+z": (e) => { e.preventDefault(); undo(); },
     "mod+shift+z": (e) => { e.preventDefault(); redo(); },
-    escape: () => (viewer ? setViewer(null) : selectedIds.length || focus === null ? setSelection([]) : setFocus(null)),
+    // The panel's opener (the pile) may hold focus: Escape closes the panel first.
+    escape: () => (counting ? closePanel() : viewer ? setViewer(null) : selectedIds.length || focus === null ? setSelection([]) : setFocus(null)),
     0: showSeat(0),
     1: showSeat(1),
     2: showSeat(2),
@@ -322,11 +329,11 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
   );
 
   const closeViewer = useCallback(() => setViewer(null), []);
-  const counting = dialog === "library";
   function submitCount(n: number) {
     if (!counting || !live || busy) return;
     setCount(String(n));
     setDialog(null);
+    const verb = draft.verb;
     if (verb === "look") {
       setViewer(null);
       setLook(library.slice(0, n));
@@ -400,9 +407,16 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
               onSubmit={(n) => { setSplitting(null); play.attack(splitting.ids.slice(-n), splitting.seat); }}
               onClose={() => setSplitting(null)} />
           ) : counting ? (
-            <LibraryPanel verb={verb} onVerb={setVerb} value={count} onChange={setCount} onSubmit={submitCount}
+            <LibraryPanel verb={draft.verb} value={draft.count} onSubmit={submitCount}
+              onVerb={(next) => { setDraft({ ...draft, verb: next }); setVerb(next); }}
+              onChange={(next) => { setDraft({ ...draft, count: next }); setCount(next); }}
               disabled={busy || !live || !library.length} actions={play.libraryActions().map((a) => ({
-                ...a, onSelect: () => { if (a.id !== "top-revealed") setDialog(null); a.onSelect(); },
+                ...a, onSelect: () => {
+                  // Search opens the viewer; the top-revealed toggle keeps the panel open; any other command closes it, focus back on its opener.
+                  if (a.id === "search") setDialog(null);
+                  else if (a.id !== "top-revealed") closePanel();
+                  a.onSelect();
+                },
               }))}
               onClose={(escaped) => { setDialog(null); if (escaped) returnFocus(); else lookOpener.current = null; }} />
           ) : look && !lookStale ? (

@@ -22,7 +22,7 @@ export interface LibraryAction {
 
 /** The library's one panel, opened by a click or a right-click on the pile:
  * look at, draw or mill a count of cards, then the library's one-click
- * actions. A press on the pile closes it like any outside press. */
+ * actions. A press on the pile's card toggles it; any other outside press closes it. */
 export function LibraryPanel({ verb, onVerb, value, onChange, disabled, onSubmit, actions, onClose }: {
   verb: LibraryVerb;
   onVerb: (verb: LibraryVerb) => void;
@@ -37,7 +37,7 @@ export function LibraryPanel({ verb, onVerb, value, onChange, disabled, onSubmit
   const label = VERBS.find((v) => v.value === verb)!.label;
   return (
     <CountPrompt title="Library" verb={label} value={value} disabled={disabled} onChange={onChange} onSubmit={onSubmit} onClose={onClose}
-      keep='[data-play-pile="library"]'
+      keep='[data-play-pile="library"] > button'
       head={<Segmented label="Library action" options={VERBS} value={verb} onChange={onVerb} className={styles.verbs} />}
       foot={<div className={styles.actions}>
         {actions.map((a) => (
