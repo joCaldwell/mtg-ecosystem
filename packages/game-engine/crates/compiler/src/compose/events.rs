@@ -1430,7 +1430,7 @@ fn gated(
     if !pattern.supports_trigger_gate() {
         return Err(gate_reject(&format!("pattern:{}", pattern.reporting_key())));
     }
-    let cond = intervening(clause, &pattern).map_err(|_| gate_reject("predicate"))?;
+    let cond = intervening(clause, &pattern, None).map_err(|_| gate_reject("predicate"))?;
     kir::check_trigger_gate(&pattern, &cond).map_err(|_| gate_reject("predicate"))?;
     Ok((pattern, cond))
 }
@@ -1443,6 +1443,7 @@ fn gated(
 pub(super) fn intervening(
     clause: &ast::Condition,
     pattern: &EventPattern,
+    leaf: Option<&condition::LeafAt<'_>>,
 ) -> Result<kir::Cond, Failure> {
     let reject = || {
         unsupported(
@@ -1462,10 +1463,10 @@ pub(super) fn intervening(
         reject: &|_| reject(),
         object: None,
         at: condition::ReadAt::Source,
-        leaf: None,
+        leaf,
         vars: &VarIds::default(),
     };
-    let cond = condition::lower(&site, "", clause)?;
+    let cond = condition::lower(&site, "/condition", clause)?;
     kir::check_cond(kir::CondSite::Trigger { pattern }, &cond).map_err(|_| reject())?;
     Ok(cond)
 }

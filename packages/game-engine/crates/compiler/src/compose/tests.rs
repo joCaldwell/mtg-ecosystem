@@ -536,7 +536,7 @@ fn lane_d_observed_triggers_require_complete_alternatives_and_intervening_operan
 fn read_intervening(raw: &serde_json::Value, pattern: &EventPattern) -> Result<kir::Cond, Failure> {
     let condition = ast::Condition::deserialize(raw)
         .map_err(|error| unsupported("abilities.condition", error.to_string()))?;
-    events::intervening(&condition, pattern)
+    events::intervening(&condition, pattern, None)
 }
 
 fn read_activation_restriction(
@@ -4469,6 +4469,76 @@ fn spent_mana_symbols_require_their_own_condition() {
         panic!("a matching symbol in the action went unread");
     };
     assert_eq!(failure.reason, "account:symbols:unread");
+}
+
+#[test]
+fn self_entry_mana_reads_one_symbol_at_the_printed_condition_site() {
+    let grotesque = lower_current(card_fixture!("20c8b03c-303d-4e19-96ec-3fabae843352")).unwrap();
+    let condition = &grotesque.triggered[0].condition;
+    assert_eq!(*condition.pattern(), EventPattern::self_enters());
+    let paid = |color| kir::HistoryQuery::mana_spent(color).compare(kir::Cmp::AtLeast, 1.into());
+    assert_eq!(condition.intervening_if(), Some(&paid(Color::B)));
+
+    let plaxmanta = lower_current(card_fixture!("36780340-824d-420b-b41b-182f88d944de")).unwrap();
+    let ability = &plaxmanta.triggered[1];
+    assert_eq!(*ability.condition.pattern(), EventPattern::self_enters());
+    assert!(ability.condition.intervening_if().is_none());
+    let node = only_node(&ability.program);
+    let kir::Node::If { condition, .. } = node else {
+        panic!("missing resolving unless: {node:?}");
+    };
+    assert_eq!(
+        *condition,
+        kir::Cond::Not {
+            condition: Box::new(paid(Color::G))
+        }
+    );
+
+    let mut wrong_event = ability.condition.clone();
+    let TriggerCondition::Event { pattern, .. } = &mut wrong_event;
+    *pattern = EventPattern::other_creature_enters();
+    let mut env = control_env(
+        Context::Triggered,
+        ability.functioning_zone,
+        &[],
+        Some(&wrong_event),
+    );
+    assert_eq!(
+        kir::check(node, &env),
+        Err(kir::KirError::Scope(
+            "committed cast history requires a spell invocation".into()
+        )),
+    );
+    env.context = Context::Activated;
+    env.event = None;
+    assert!(kir::check(node, &env).is_err());
+}
+
+#[test]
+fn self_entry_mana_symbols_reject_doubled_or_unproved_subjects() {
+    let raw = card_fixture!("20c8b03c-303d-4e19-96ec-3fabae843352");
+    for (field, value) in [
+        ("mana", json!("any")),
+        (
+            "comparison",
+            json!({"op":"ge", "value":{"amount":"fixed", "value":2}}),
+        ),
+    ] {
+        let edited = changed(raw, |row| {
+            row["faces"][0]["result"]["abilities"][1]["condition"][field] = value;
+        });
+        assert_eq!(
+            lower_current(&edited).unwrap_err().reason,
+            "account:symbols:unread"
+        );
+    }
+    let edited = changed(raw, |row| {
+        row["faces"][0]["result"]["abilities"][1]["trigger"]["trigger"] = json!("dies");
+    });
+    assert_eq!(
+        lower_current(&edited).unwrap_err().reason,
+        "account:symbols:unread"
+    );
 }
 
 /// The block account proves every printed symbol against the AST field its

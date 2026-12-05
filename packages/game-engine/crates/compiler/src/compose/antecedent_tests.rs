@@ -114,7 +114,9 @@ fn lower_printed_block(
             event,
             &modifiers,
             TriggerBody::Effects(effects),
-            condition.as_ref(),
+            condition
+                .as_ref()
+                .map(|clause| (clause, resolution.block_refs(index).unwrap())),
             index,
             &crate::compose::vars::VarIds::default(),
         )
