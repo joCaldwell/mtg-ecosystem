@@ -13,9 +13,10 @@
 import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
 import { chromium } from 'playwright-core';
+import { expandView } from '../src/playtest/lean.ts';
+import { originArg, stubExternal } from './lib/browser.mjs';
 
-const base = process.env.CHECKS_URL ?? 'http://127.0.0.1:8830';
-assert.equal(new URL(base).hostname, '127.0.0.1');
+const base = originArg('http://127.0.0.1:8830');
 const DECK = Number(process.env.CHECKS_DECK ?? 2), OPPONENT_DECK = Number(process.env.CHECKS_OPPONENT_DECK ?? 3);
 const shots = process.env.CHECKS_SHOTS;
 if (shots) mkdirSync(shots, { recursive: true });
@@ -25,11 +26,12 @@ const api = async (method, path = '', body) => {
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   assert.equal(response.ok, true, `${method} ${path}: ${response.status} ${await response.clone().text()}`);
-  return (await response.json()).playtest;
+  const data = await response.json();
+  return 'playtest_lean' in data ? expandView(view, data.playtest_lean) : data.playtest;
 };
 let view;
 const act = async (action) => {
-  view = await api('POST', '/actions', { session_id: view.session.id, expected_version: view.session.version, action });
+  view = await api('POST', '/actions?reply=lean', { session_id: view.session.id, expected_version: view.session.version, action });
 };
 const f = () => view.session.frame;
 const typeOf = (id) => { const c = view.session.cards[f().objects[id].oracle_id]; return c.faces?.[0]?.type_line ?? c.type_line ?? ''; };
@@ -92,18 +94,22 @@ await act({ type: 'mill', count: 2 });
 const normalLog = view.session.log.length;
 
 const browser = await chromium.launch({ headless: true });
-const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: 'dark' });
+const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: 'dark', reducedMotion: 'reduce' });
 await context.addCookies([{ name: 'checks_user', value: '1', url: base }]);
+await stubExternal(context, base, { realImages: !!shots });
 const page = await context.newPage();
 const errors = [];
 page.on('pageerror', (e) => errors.push(e.message));
 const drawer = page.locator('aside[aria-label="Log"]');
 const feed = drawer.getByLabel('Action log');
 const openLog = async () => {
-  await page.goto(`${base}/deck/${DECK}/playtest`, { waitUntil: 'networkidle' });
+  await page.goto(`${base}/deck/${DECK}/playtest`);
   await page.getByRole('button', { name: 'Log', exact: true }).click();
   await feed.waitFor();
-  await page.waitForTimeout(300);
+  await page.waitForFunction(() => {
+    const el = document.querySelector('aside[aria-label="Log"]');
+    return el && Math.abs(innerWidth - el.getBoundingClientRect().right - 8) <= 1;
+  });
 };
 const shoot = async (name) => {
   if (!shots) return;
@@ -115,8 +121,10 @@ const shoot = async (name) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.waitForTimeout(250);
 };
-await openLog();
-await shoot('log-normal');
+if (shots) {
+  await openLog();
+  await shoot('log-normal');
+}
 
 // The long fourth turn: more of turn 3, then yours and an opponent's turn 4.
 for (let i = 0; i < 4; i++) await artifact();

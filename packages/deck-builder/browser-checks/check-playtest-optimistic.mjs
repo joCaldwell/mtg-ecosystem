@@ -6,11 +6,11 @@
 // version the first left.
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright-core';
+import { originArg, stubExternal } from './lib/browser.mjs';
 
-const base = process.env.CHECKS_URL ?? 'http://127.0.0.1:8830';
-assert.equal(new URL(base).hostname, '127.0.0.1');
+const base = originArg('http://127.0.0.1:8830');
 const DECK = Number(process.env.CHECKS_DECK ?? 2);
-const DELAY = 300;
+const DELAY = 350;
 const api = async (method, path = '', body) => {
   const response = await fetch(`${base}/api/decks/${DECK}/playtest${path}`, {
     method, headers: { Cookie: 'checks_user=1', Origin: base, 'Content-Type': 'application/json' },
@@ -57,6 +57,7 @@ const browser = await chromium.launch({ headless: true });
 try {
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
   await context.addCookies([{ name: 'checks_user', value: '1', url: base }]);
+  await stubExternal(context, base);
   const page = await context.newPage();
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
@@ -76,7 +77,7 @@ try {
   const { field, hand } = await setup();
   await page.goto(`${base}/deck/${DECK}/playtest`);
   await page.waitForSelector('[aria-label="Playtest table"]');
-  await page.waitForTimeout(800);
+  await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
   const fieldBox = await page.locator('[data-play-field]').first().boundingBox();
   const fieldSpot = { x: fieldBox.x + fieldBox.width * 0.5, y: fieldBox.y + fieldBox.height * 0.75 };
 

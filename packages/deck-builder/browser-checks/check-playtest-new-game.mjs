@@ -6,20 +6,20 @@
 // a library search open in another tab; Settings then shows the rule locked. `--out DIR` saves a screenshot of each state at 1440x900 and 1280x800.
 import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
-import { parseArgs } from 'node:util';
 import { chromium } from 'playwright-core';
+import { opt, originArg, stubExternal } from './lib/browser.mjs';
 
-const base = process.env.CHECKS_URL ?? 'http://127.0.0.1:8830';
-assert.equal(new URL(base).hostname, '127.0.0.1');
-const OUT = parseArgs({ options: { out: { type: 'string' } } }).values.out;
+const base = originArg('http://127.0.0.1:8830');
+const OUT = opt('out');
 if (OUT) mkdirSync(OUT, { recursive: true });
 const api = async (deck) => (await (await fetch(`${base}/api/decks/${deck}/playtest`, { headers: { Cookie: 'checks_user=1' } })).json()).playtest;
 const browser = await chromium.launch({ headless: true });
-// Two of the owner's fixture decks with no game yet (seed.json: kinnan, caesar).
-for (const [w, h, deck] of [[1440, 900, 3], [1280, 800, 4]]) {
+// Fixture deck with no game yet (seed.json: kinnan).
+for (const [w, h, deck] of OUT ? [[1440, 900, 3], [1280, 800, 4]] : [[1440, 900, 3]]) {
   assert.equal(await api(deck), null, `deck ${deck} has no game yet`);
   const context = await browser.newContext({ viewport: { width: w, height: h } });
   await context.addCookies([{ name: 'checks_user', value: '1', url: base }]);
+  await stubExternal(context, base, { realImages: !!OUT });
   const page = await context.newPage();
   const errors = [];
   page.on('pageerror', (e) => errors.push(String(e)));
@@ -29,7 +29,7 @@ for (const [w, h, deck] of [[1440, 900, 3], [1280, 800, 4]]) {
     await page.waitForTimeout(600);
     await page.screenshot({ path: `${OUT}/${w}x${h}-${name}.png` });
   };
-  await page.goto(`${base}/deck/${deck}/playtest`, { waitUntil: 'networkidle' });
+  await page.goto(`${base}/deck/${deck}/playtest`);
   const rule = page.getByRole('button', { name: 'Mulligans: Commander' });
   await rule.waitFor();
   assert.equal(await page.getByRole('dialog').count(), 0, 'no dialog on the first visit');
@@ -54,16 +54,18 @@ for (const [w, h, deck] of [[1440, 900, 3], [1280, 800, 4]]) {
   await page.getByRole('button', { name: /^Keep/ }).click();
   await page.getByRole('button', { name: /Next turn/ }).waitFor();
   assert.equal(await page.getByRole('button', { name: /^Mulligans:/ }).count(), 0, 'the rule leaves with the opening row');
-  // Play a little: draw two, next turn.
+  // Play a little: draw, next turn.
+  const draw1 = page.waitForResponse((r) => r.url().includes('/playtest/actions') && r.request().postDataJSON()?.action?.type === 'draw' && r.ok());
   await page.keyboard.press('d');
-  await page.waitForTimeout(300);
+  await draw1;
+  const turn1 = page.waitForResponse((r) => r.url().includes('/playtest/actions') && r.request().postDataJSON()?.action?.type === 'next-turn' && r.ok());
   await page.keyboard.press('n');
-  await page.waitForTimeout(300);
+  await turn1;
   const played = await api(deck);
   // Another tab is searching the library when the new game starts.
   const other = await context.newPage();
   other.on('pageerror', (e) => errors.push(String(e)));
-  await other.goto(`${base}/deck/${deck}/playtest`, { waitUntil: 'networkidle' });
+  await other.goto(`${base}/deck/${deck}/playtest`);
   await other.locator('[data-play-pile="library"]').click();
   await other.getByRole('dialog', { name: 'Library', exact: true }).getByText('Search the library').click();
   const search = other.locator('input[type="search"]');

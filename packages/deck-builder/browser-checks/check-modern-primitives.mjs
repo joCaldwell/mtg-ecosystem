@@ -1,12 +1,9 @@
 // Browser contracts for shared primitives against a disposable loopback fixture.
 import assert from "node:assert/strict";
 import { chromium, firefox, webkit } from "playwright-core";
+import { originArg, stubExternal } from "./lib/browser.mjs";
 
-const index = process.argv.indexOf("--origin");
-const origin = index < 0 ? "http://127.0.0.1:8872" : process.argv[index + 1];
-const address = new URL(origin);
-assert.equal(address.protocol, "http:");
-assert.ok(["127.0.0.1", "localhost", "[::1]"].includes(address.hostname));
+const origin = originArg("http://127.0.0.1:8872");
 const browserIndex = process.argv.indexOf("--browser");
 const browserName = browserIndex < 0 ? "chromium" : process.argv[browserIndex + 1];
 assert.ok(["chromium", "firefox", "webkit"].includes(browserName));
@@ -20,6 +17,7 @@ try {
   for (const fallback of [false, true]) {
     const context = await browser.newContext({ baseURL: origin, viewport: { width: 1440, height: 900 }, reducedMotion: "reduce" });
     await context.addCookies([{ name: "checks_user", value: "1", url: origin }]);
+    await stubExternal(context, origin);
     if (fallback) await context.addInitScript(() => {
       // Exercise the retained, no-dependency fallback independently of browser age.
       delete HTMLElement.prototype.popover;
@@ -66,12 +64,13 @@ try {
     });
 
     await check(`${mode}: toast focus pauses only the toast that still owns focus`, async () => {
+      await page.clock.install();
       await page.getByRole("button", { name: "With action", exact: true }).click();
       const region = page.getByRole("status");
       const action = region.getByRole("button", { name: /Undo/ });
       await focused(action);
       await page.mouse.move(0, 0);
-      await page.waitForTimeout(6500);
+      await page.clock.fastForward(6500);
       assert.ok(await action.isVisible(), "Focused toast action remains available beyond its timeout");
       await page.keyboard.press("Enter");
       await absent(action);
@@ -81,7 +80,8 @@ try {
       await page.mouse.move(0, 0);
       const message = region.getByText("Deck saved.", { exact: true });
       await message.waitFor();
-      await message.waitFor({ state: "hidden", timeout: 7500 });
+      await page.clock.fastForward(7500);
+      await absent(message);
     });
 
     await check(`${mode}: destructive confirmation autofocuses the safe action`, async () => {
