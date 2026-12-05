@@ -59,6 +59,17 @@ fn can(decision: &Decision<Rules>, action: Action<Rules>) -> bool {
     decision.index(&Candidate::Action { action }).is_some()
 }
 
+/// The names of each row `seat` sees in `zone`.
+fn names_in(game: &Game, seat: u8, zone: Zone) -> Vec<Vec<String>> {
+    view(game, seat)
+        .view
+        .objects
+        .into_iter()
+        .filter(|o| o.zone == zone)
+        .map(|o| o.names.expect("a published row answers its names"))
+        .collect()
+}
+
 fn settle_stack(game: &mut Game) {
     while !game.state.rules.stack.is_empty() {
         Driver::pass(game);
@@ -429,8 +440,19 @@ fn modal_double_faced_permanent_spell_enters_with_the_cast_face() {
     let priority = Driver::request(&mut game, 1);
     assert!(can(&priority, Action::Cast { card }));
     assert!(can(&priority, Action::CastBackFace { card }));
+    // CR 712.8a: in the hand it has only its front face's name. CR 402.3:
+    // the opponent is shown no row for it at all.
+    assert_eq!(
+        names_in(&game, 0, Zone::Hand { owner: PlayerId(0) }),
+        [vec!["Stone Rain"]]
+    );
+    assert!(names_in(&game, 1, Zone::Hand { owner: PlayerId(0) }).is_empty());
     Driver::action(&mut game, Action::CastBackFace { card });
     Driver::pay(&mut game, &[1, 2]);
+    // CR 712.8d: on the stack, the name of the face that is up.
+    for seat in [0, 1] {
+        assert_eq!(names_in(&game, seat, Zone::Stack), [vec!["Grizzly Bears"]]);
+    }
     settle_stack(&mut game);
     let permanent = Driver::object(&game, 0);
     assert_eq!(permanent.face, CardFace::Back);
@@ -438,6 +460,20 @@ fn modal_double_faced_permanent_spell_enters_with_the_cast_face() {
     assert_eq!(
         game.copiable_definition(permanent).unwrap().name,
         "Grizzly Bears"
+    );
+    // CR 712.8e: on the battlefield too.
+    assert!(
+        names_in(&game, 1, Zone::Battlefield)
+            .iter()
+            .any(|names| names == &["Grizzly Bears"])
+    );
+    let facts = game.object_facts(game.current(permanent).unwrap());
+    let front = kir::Atom::Named {
+        name: "Stone Rain".into(),
+    };
+    assert_eq!(
+        query::matches_atom(&facts, PlayerId(0), &front),
+        query::Tri::No
     );
     let characteristics = game.characteristics(permanent).unwrap();
     assert_eq!(characteristics.kind, CardKind::Creature);

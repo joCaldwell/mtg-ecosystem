@@ -214,6 +214,7 @@ fn a_face_down_spell_is_a_nameless_colorless_2_2_for_three_and_stays_private() {
     let own = seen(&view(&game, 0), Zone::Stack);
     assert!(own.face_down);
     assert_eq!(own.oracle_id, printed.oracle_id);
+    assert_eq!((row.names, own.names), (Some(vec![]), Some(vec![])));
     assert_recoverable((&game).into());
     assert_eq!(restore(&game).state_digest(), game.state_digest());
 
@@ -228,6 +229,22 @@ fn a_face_down_spell_is_a_nameless_colorless_2_2_for_three_and_stays_private() {
     assert!(game.state.rules.stack.is_empty());
     let row = seen(&view(&game, 1), Zone::Battlefield);
     assert!(row.face_down && row.oracle_id.is_empty());
+    // CR 708.2a, 201.2: no name, for its controller as well; it shares no
+    // name with anything and is "not named" every name.
+    assert_eq!(row.names, Some(vec![]));
+    assert_eq!(seen(&view(&game, 0), Zone::Battlefield).names, Some(vec![]));
+    let facts = game.object_facts(object);
+    for (name, tri) in [("Thelonite Hermit", query::Tri::No), ("", query::Tri::No)] {
+        let atom = kir::Atom::Named { name: name.into() };
+        assert_eq!(query::matches_atom(&facts, PlayerId(0), &atom), tri);
+    }
+    let atom = kir::Atom::NotNamed {
+        name: "Thelonite Hermit".into(),
+    };
+    assert_eq!(
+        query::matches_atom(&facts, PlayerId(0), &atom),
+        query::Tri::Yes
+    );
     game.validate_state().unwrap();
     assert_recoverable((&game).into());
 }
@@ -511,6 +528,7 @@ fn a_face_down_permanent_is_revealed_as_it_leaves_the_battlefield() {
         })
         .unwrap();
     assert!(!row.face_down);
+    assert_eq!(row.names, Some(vec!["Ainok Survivalist".to_owned()]));
     game.validate_state().unwrap();
 }
 
