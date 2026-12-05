@@ -481,10 +481,20 @@ fn entity_target_legal(
     entry: &StackInstance,
     slot: usize,
 ) -> Result<bool, String> {
+    let program = txn.program_for(entry);
+    if program
+        .as_ref()
+        .is_ok_and(|p| p.uses_mixed_entity_targets())
+    {
+        return match target {
+            TargetEntity::Player { player } => Ok(txn.player_target_legal(entry, slot, player)),
+            TargetEntity::Object { object } => txn.object_target_legal(entry, slot, object),
+        };
+    }
     txn.damage_target_legal(
         target,
         entry.controller,
-        !txn.program_for(entry).is_ok_and(|program| {
+        !program.is_ok_and(|program| {
             program
                 .targets
                 .get(slot)

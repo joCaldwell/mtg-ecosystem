@@ -396,14 +396,15 @@ fn validate_entity_targets(
     if player != top.controller
         || entities.len() != program.targets.len()
         || !legal
-        || entities.iter().enumerate().any(|(slot, _)| {
-            !matches!(
-                program.targets[slot].domain,
-                TargetDomain::AnyDamageTarget | TargetDomain::PlayerOrPlaneswalker
-            )
-        })
+        || (!program.uses_mixed_entity_targets()
+            && program.targets.iter().any(|spec| {
+                !matches!(
+                    spec.domain,
+                    TargetDomain::AnyDamageTarget | TargetDomain::PlayerOrPlaneswalker
+                )
+            }))
     {
-        return Err("invalid damage targets".into());
+        return Err("invalid entity targets".into());
     }
     Ok(())
 }
@@ -512,8 +513,9 @@ fn validate_damage_bindings(txn: &RulesTxn, entry: &StackInstance) -> Result<(),
             return Err("snapshot damage source facts invariant".into());
         }
     }
+    let mixed = program.uses_mixed_entity_targets();
     if !entry.entity_targets.is_empty() {
-        if !damage
+        if !(damage || mixed)
             || !entry.targets.is_empty()
             || !entry.player_targets.is_empty()
             || !entry.stack_targets.is_empty()
@@ -538,7 +540,42 @@ fn validate_damage_bindings(txn: &RulesTxn, entry: &StackInstance) -> Result<(),
     } else if !entry.announced_entity_targets.is_empty() {
         return Err("snapshot entity announcement invariant".into());
     }
-    if damage
+    if mixed {
+        if (txn.stack_entry_complete(entry) || !entry.entity_targets.is_empty())
+            && entry.entity_targets.len() != program.targets.len()
+        {
+            return Err("snapshot mixed entity target count invariant".into());
+        }
+        for (slot, (target, spec)) in entry
+            .entity_targets
+            .iter()
+            .zip(&program.targets)
+            .enumerate()
+        {
+            match *target {
+                TargetEntity::Player { .. } if spec.domain.is_player() => {}
+                TargetEntity::Object { object } if spec.domain.is_battlefield_permanent() => {
+                    // A moved permanent can be legitimately stale (CR 400.7, 608.2b).
+                    if txn
+                        .current(object)
+                        .is_ok_and(|current| current.zone != Zone::Battlefield)
+                        || (0..4).any(|viewer| {
+                            txn.object_handle_id(PlayerId(viewer), object)
+                                .ok()
+                                .is_some_and(|h| {
+                                    entry.announced_entity_targets[viewer as usize][slot].as_ref()
+                                        != Some(h)
+                                })
+                        })
+                    {
+                        return Err("snapshot mixed entity target handle invariant".into());
+                    }
+                }
+                _ => return Err("snapshot mixed entity target slot invariant".into()),
+            }
+        }
+    }
+    if (damage || mixed)
         && (!entry.targets.is_empty()
             || !entry.player_targets.is_empty()
             || !entry.stack_targets.is_empty())
@@ -559,9 +596,8 @@ fn directed_damage_target(
             .bound_damage_target(spell, index)
             .ok_or("missing damage binding")?,
         Some(domain @ (TargetDomain::AnyPlayer | TargetDomain::OpponentPlayer)) => {
-            let player = *spell
-                .player_targets
-                .get(index)
+            let player = *txn
+                .bound_player_target(spell, index)
                 .ok_or("missing opponent damage binding")?;
             if (domain == &TargetDomain::OpponentPlayer && player == spell.controller)
                 || player.0 >= 4
@@ -572,9 +608,8 @@ fn directed_damage_target(
         }
         Some(TargetDomain::BattlefieldPermanent | TargetDomain::ControlledBattlefieldPermanent) => {
             TargetEntity::Object {
-                object: *spell
-                    .targets
-                    .get(index)
+                object: *txn
+                    .bound_object_target(spell, index)
                     .ok_or("missing creature damage binding")?,
             }
         }
