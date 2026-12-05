@@ -353,7 +353,7 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
   const [front = [], ...rest] = board?.battlefield ?? model.battlefield;
   const stack = model.stack;
   const counterCard = counters ? cards.get(counters.id) : undefined;
-  const hand = <HandView hand={model.hand} scroll={fit?.handScroll ?? false} count={!opening} />;
+  const hand = <HandView hand={model.hand} scroll={fit?.handScroll ?? false} inPlay={!opening} />;
   return <PlayContext.Provider value={context}>
     <div ref={root} tabIndex={-1} className={`${surface.surface} ${styles.table}`} role="region" aria-label={label} data-play-table=""
       data-dragging={dragging ? '' : undefined} data-drawer={drawer?.open || undefined} onPointerOver={pointerOver}
@@ -611,16 +611,22 @@ function ZoneView({ zone }: { zone: PlayZone }) {
   </div>;
 }
 
-function HandView({ hand, scroll, count }: { hand: PlayZone; scroll: boolean; count: boolean }) {
+/** In play the hand fans on a gentle arc, flattening from 8 cards to flat at
+ * FAN_FLAT (PlayTable.module.css shapes it from each card's index and the count). */
+const FAN_FLAT = 12;
+
+function HandView({ hand, scroll, inPlay }: { hand: PlayZone; scroll: boolean; inPlay: boolean }) {
   const drop = useDrop({ zone: hand.id }, true);
-  return <div ref={drop.ref} className={styles.hand} role="group" data-play-hand="" aria-label={`${hand.label}, ${hand.cards.length} cards`}
-    data-scroll={scroll || undefined} {...drop.state} {...drop.handlers}>
-    {hand.cards.map((card) => <Fragment key={card.id}>
+  const n = hand.cards.length, fan = inPlay && n < FAN_FLAT;
+  return <div ref={drop.ref} className={styles.hand} role="group" data-play-hand="" aria-label={`${hand.label}, ${n} cards`}
+    data-scroll={scroll || undefined} data-fan={fan || undefined} style={{ '--game-fan-n': n } as CSSProperties}
+    {...drop.state} {...drop.handlers}>
+    {hand.cards.map((card, i) => <Fragment key={card.id}>
       {drop.before === card.id && drop.gap}
-      <PlayCardView card={card} zone={hand.id} size="hand" />
+      <PlayCardView card={card} zone={hand.id} size="hand" style={{ '--game-fan-i': i } as CSSProperties} />
     </Fragment>)}
     {drop.before === null && drop.gap}
-    {count && hand.cards.length > 0 && <span className={styles.handCount} aria-hidden="true" title={`${hand.cards.length} in hand`}>{hand.cards.length}</span>}
+    {inPlay && n > 0 && <span className={styles.handCount} aria-hidden="true" title={`${n} in hand`}>{n}</span>}
   </div>;
 }
 

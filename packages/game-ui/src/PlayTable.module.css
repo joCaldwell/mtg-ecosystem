@@ -179,6 +179,48 @@
   border-radius: .625rem;
 }
 .hand[data-scroll] { overflow: auto hidden; scrollbar-width: thin; }
+/* In play the hand is held in a gentle fan: each card turns about its foot
+   (6° at the ends of seven, the arc's own spacing for fewer) and the ends sit
+   3.5% of a card lower. The cards rise over the rim onto the felt by at most
+   10% of a card and 11px: the felt's 13px under the front lane (FIT.rowGap,
+   lane padding and border) less the turned corners' 2px, so they never cover
+   a battlefield card. From 8 cards the fan eases out, flat at 12 (FAN_FLAT):
+   the bare shelf. Only the card's face turns: its ::before counter-turns to
+   the slot, so the pointer finds the same box whatever the card shows (no
+   hover flicker) and the caret maths see slots. */
+.hand[data-fan] {
+  --game-fan: clamp(0, (12 - var(--game-fan-n)) / 5, 1);
+  --game-fan-mid: calc((var(--game-fan-n) - 1) / 2);
+  --game-fan-h: calc(var(--game-hand-w) * 1.396);
+  --game-fan-lift: calc((.75rem + min(var(--game-fan-h) * .1, .6875rem)) * var(--game-fan));
+  --game-marker-bottom: var(--game-fan-lift);
+}
+.hand[data-fan] > [data-play-slot] {
+  --game-fan-u: calc((var(--game-fan-i) - var(--game-fan-mid)) / max(3, var(--game-fan-mid)));
+  inset-block-start: calc(-1 * var(--game-fan-lift));
+}
+.hand[data-fan] > [data-play-slot] > [data-play-card] {
+  --game-fan-turn: calc(var(--game-fan-u) * 6deg * var(--game-fan));
+  --game-fan-drop: calc(var(--game-fan-u) * var(--game-fan-u) * var(--game-fan-h) * .035 * var(--game-fan));
+  transform-origin: 50% 100%;
+  transform: translateY(var(--game-fan-drop)) rotate(var(--game-fan-turn));
+  transition: transform var(--game-fast) ease-out, box-shadow var(--game-fast), outline-color var(--game-fast);
+  pointer-events: none;
+}
+.hand[data-fan] > [data-play-slot] > [data-play-card]::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  transform-origin: 50% 100%;
+  transform: rotate(calc(-1 * var(--game-fan-turn))) translateY(calc(-1 * var(--game-fan-drop)));
+  transition: transform var(--game-fast) ease-out;
+  pointer-events: auto;
+}
+/* The card pointed at or focused stands straight and rises 10% to read. */
+.hand[data-fan] > [data-play-slot]:is(:hover, :focus-within) > [data-play-card] {
+  --game-fan-turn: 0deg;
+  --game-fan-drop: calc(var(--game-fan-h) * -.1);
+}
 /* How many cards are in hand, just after the last one. */
 .handCount {
   align-self: flex-end;
@@ -421,5 +463,6 @@
   .table[data-drawer] > .drawer { box-shadow: none; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .lane, .pileCard, .layout { transition: none; }
+  .lane, .pileCard, .layout, .hand[data-fan] > [data-play-slot] > [data-play-card],
+  .hand[data-fan] > [data-play-slot] > [data-play-card]::before { transition: none; }
 }
