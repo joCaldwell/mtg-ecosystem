@@ -3745,5 +3745,20 @@ fn name_atoms_are_admitted_only_where_a_name_is_read() {
                 "{pattern:?}"
             );
         }
+        // CR 608.2h: a source or bound object may be gone, and its
+        // last-known facts carry no names.
+        assert!(!super::condition::object_facts_pred(&filter));
+        let upkeep = EventPattern::your_upkeep();
+        let source = Cond::Satisfies {
+            object: Ref::Source,
+            filter: filter.clone(),
+        };
+        for site in [
+            CondSite::Trigger { pattern: &upkeep },
+            CondSite::Duration { recipient: None },
+            CondSite::Activation { source: true },
+        ] {
+            assert!(check_cond(site, &source).is_err(), "{filter:?}");
+        }
     }
 }

@@ -670,9 +670,6 @@ fn facts_pred(filter: &Pred, depth: usize, subject: Subject) -> bool {
             | Atom::NotLegendary
             | Atom::Basic
             | Atom::NotBasic
-            // CR 201.2: the copiable names (CR 707.2).
-            | Atom::Named { .. }
-            | Atom::NotNamed { .. }
             | Atom::Color { .. }
             | Atom::NotColor { .. }
             | Atom::Tapped
@@ -683,6 +680,11 @@ fn facts_pred(filter: &Pred, depth: usize, subject: Subject) -> bool {
             | Atom::NotToken
             | Atom::Keyword { .. }
             | Atom::NotKeyword { .. } => true,
+            // CR 201.2: the copiable names (CR 707.2), on the board only.
+            // A source or bound object read here may be gone (CR 608.2h),
+            // and its last-known facts carry no names, so "named" there
+            // rejects rather than reading unsatisfied.
+            Atom::Named { .. } | Atom::NotNamed { .. } => subject != Subject::Source,
             Atom::AnyType { kinds } => !kinds.is_empty(),
             Atom::Subtype { subtype } | Atom::NotSubtype { subtype } => {
                 crate::cast_subtype::subtype_spelling(subtype)
