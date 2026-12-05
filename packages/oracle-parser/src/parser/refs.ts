@@ -2255,24 +2255,26 @@ export function parseObjectRef(c: Cursor): ObjectRef | null {
  * or qualifier belongs to the ordinary filter grammar.
  * https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt */
 function parseBareSpellOrPermanent(c: Cursor): ObjectFilter | null {
-  return c.attempt(c => {
-    const start = c.pos;
-    const first = nominalAt(c);
-    if (!first || !c.word(first.word) || !c.word("or")) return null;
-    const secondAt = c.pos;
-    const second = nominalAt(c);
-    if (!second || !c.word(second.word)) return null;
-    const spell = (n: typeof first) => n.cls === "class" && n.word === "spell";
-    const permanent = (n: typeof first) => n.cls === "type" && n.word !== "instant" && n.word !== "sorcery";
-    if (!(spell(first) && permanent(second) || permanent(first) && spell(second))) return null;
-    const probe = new Cursor(c.tokens.slice(c.pos));
-    if (nominalAt(probe) || probe.isWord("or", "and") || parseFilterQualifier(probe, {})) return null;
-    const branch = (n: typeof first, at: number): ObjectFilter => c.mark(
-      spell(n) ? { cls: "spell" } : { cls: "permanent", types: [n.word] }, at, at + 1,
-    );
-    const filter: ObjectFilter = { anyOf: [branch(first, start), branch(second, secondAt)] };
-    return c.mark(filter, start);
-  });
+  const start = c.pos;
+  const connector = c.peek(1);
+  if (connector?.kind !== "word" || connector.value !== "or" || connector.possessive) return null;
+  // Keep speculative expectations and captures off the ordinary filter cursor.
+  const probe = new Cursor(c.tokens.slice(start));
+  const first = nominalAt(probe);
+  probe.pos = 2;
+  const second = nominalAt(probe);
+  if (first?.width !== 1 || second?.width !== 1) return null;
+  const spell = (n: typeof first) => n.cls === "class" && n.word === "spell";
+  const permanent = (n: typeof first) => n.cls === "type" && n.word !== "instant" && n.word !== "sorcery";
+  if (!(spell(first) && permanent(second) || permanent(first) && spell(second))) return null;
+  probe.pos = 3;
+  if (nominalAt(probe) || probe.isWord("or", "and") || parseFilterQualifier(probe, {})) return null;
+  const branch = (n: typeof first, at: number): ObjectFilter => c.mark(
+    spell(n) ? { cls: "spell" } : { cls: "permanent", types: [n.word] }, at, at + 1,
+  );
+  c.pos += 3;
+  const filter: ObjectFilter = { anyOf: [branch(first, start), branch(second, start + 2)] };
+  return c.mark(filter, start);
 }
 
 function parseSelectionFilter(c: Cursor, enabled: boolean, singleTarget = false, target = false): { filter: ObjectFilter; groupConstraints?: GroupConstraint[] } | null {
