@@ -73,14 +73,24 @@ fn enchant(g: &mut Game, aura: u32, host: ObjectId) {
 /// each triggered ability still waiting to resolve.
 fn cast_at(g: &mut Game, spell: u32, target: ObjectId) -> bool {
     Driver::cast(g, CardId(spell));
-    mtg_witness::equipped::pay_to_priority(g, u64::MAX, vec![TargetEntity::Object { object: target }]);
+    mtg_witness::equipped::pay_to_priority(
+        g,
+        u64::MAX,
+        vec![TargetEntity::Object { object: target }],
+    );
     let mut triggered = false;
     while !g.state.rules.stack.is_empty() {
         if matches!(g.top().unwrap().kind, StackKind::Triggered { .. }) {
             triggered = true;
             checked(g);
         }
-        Driver::answer(g, u64::MAX, Answer::Pick { picks: vec![vec![0]] });
+        Driver::answer(
+            g,
+            u64::MAX,
+            Answer::Pick {
+                picks: vec![vec![0]],
+            },
+        );
         Driver::request(g, u64::MAX);
     }
     checked(g);
@@ -88,7 +98,11 @@ fn cast_at(g: &mut Game, spell: u32, target: ObjectId) -> bool {
 }
 
 /// Run one combat on seat 0's turn; returns whether a trigger was stacked.
-fn fight(g: &mut Game, attacks: Vec<(ObjectId, PlayerId)>, blocks: Vec<(ObjectId, ObjectId)>) -> bool {
+fn fight(
+    g: &mut Game,
+    attacks: Vec<(ObjectId, PlayerId)>,
+    blocks: Vec<(ObjectId, ObjectId)>,
+) -> bool {
     let mut triggered = false;
     for _ in 0..96 {
         let r = Driver::request(g, u64::MAX);
@@ -98,7 +112,9 @@ fn fight(g: &mut Game, attacks: Vec<(ObjectId, PlayerId)>, blocks: Vec<(ObjectId
         }
         let answer = match r.reason {
             Reason::Priority => {
-                if g.top().is_ok_and(|top| matches!(top.kind, StackKind::Triggered { .. })) {
+                if g.top()
+                    .is_ok_and(|top| matches!(top.kind, StackKind::Triggered { .. }))
+                {
                     triggered = true;
                     checked(g);
                 }
@@ -134,7 +150,10 @@ fn favor_of_the_woods_reads_only_its_host_blocking() {
         let triggered = fight(&mut g, vec![(attacker, P1)], vec![(blocker, attacker)]);
         assert_eq!(triggered, host_blocks);
         let gained = if host_blocks { 3 } else { 0 };
-        assert_eq!([life(&g, 0), life(&g, 1)], [plus(&before[0], gained), before[1].clone()]);
+        assert_eq!(
+            [life(&g, 0), life(&g, 1)],
+            [plus(&before[0], gained), before[1].clone()]
+        );
     }
 }
 
@@ -160,7 +179,10 @@ fn valor_of_the_worthy_looks_back_at_its_departed_host() {
         assert_eq!(triggered, host_dies);
         assert_eq!(g.state.rules.tokens.len(), usize::from(host_dies));
         // CR 704.5m: the Aura leaves with its host.
-        assert_eq!(g.current(aura).is_ok_and(|a| a.zone == Zone::Battlefield), !host_dies);
+        assert_eq!(
+            g.current(aura).is_ok_and(|a| a.zone == Zone::Battlefield),
+            !host_dies
+        );
     }
 }
 
@@ -183,7 +205,10 @@ fn viridian_harvest_reads_its_artifact_host() {
         let before = life(&g, 0);
         let triggered = cast_at(&mut g, 3, if host_destroyed { host } else { other });
         assert_eq!(triggered, host_destroyed);
-        assert_eq!(life(&g, 0), plus(&before, if host_destroyed { 6 } else { 0 }));
+        assert_eq!(
+            life(&g, 0),
+            plus(&before, if host_destroyed { 6 } else { 0 })
+        );
     }
 }
 
@@ -215,10 +240,17 @@ fn lost_jitte_counts_only_its_hosts_combat_damage() {
         let r = Driver::request(&mut g, u64::MAX);
         g.respond(r.player, r.id, r.targets(vec![host])).unwrap();
         mtg_witness::equipped::pay_and_resolve(&mut g, u64::MAX, vec![]);
-        assert_eq!(g.current(jitte).unwrap().attached_to, Some(AttachmentHost::Object(host)));
+        assert_eq!(
+            g.current(jitte).unwrap().attached_to,
+            Some(AttachmentHost::Object(host))
+        );
         checked(&g);
         let attacker = if host_attacks { host } else { other };
-        let blocks = if blocked { vec![(defender, attacker)] } else { vec![] };
+        let blocks = if blocked {
+            vec![(defender, attacker)]
+        } else {
+            vec![]
+        };
         let triggered = fight(&mut g, vec![(attacker, P1)], blocks);
         assert_eq!(triggered, host_attacks);
         assert_eq!(
