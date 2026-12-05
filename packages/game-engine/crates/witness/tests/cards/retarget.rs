@@ -236,7 +236,8 @@ fn separate_damage_occurrences_keep_their_allocation_and_count_repeated_targets(
     let p1 = Candidate::Player { player: P1 };
     Driver::cast(&mut g, CardId(0));
     let d = Driver::request(&mut g, Q);
-    answer(&mut g, &d, &[&[p0.clone()], &[p0.clone()]]);
+    let repeated = std::slice::from_ref(&p0);
+    answer(&mut g, &d, &[repeated, repeated]);
     Driver::pay(&mut g, &[3]);
     let original = top(&g).id;
     let d = priority(&mut g, P1);
@@ -306,13 +307,10 @@ fn redirect_reorders_a_counted_tuple_and_keeps_only_a_finished_distinct_assignme
     cast_target(&mut g, 1, stack(spell), &[7, 8]);
     let d = resolving(&mut g);
     assert_eq!((d.player, &d.reason), (P1, &Reason::ResolveEntityChoice));
+    let duplicate = std::slice::from_ref(&first);
     assert!(
-        g.respond(
-            d.player,
-            d.id,
-            picks(&d, &[&[first.clone()], &[first.clone()]])
-        )
-        .is_err()
+        g.respond(d.player, d.id, picks(&d, &[duplicate, duplicate]))
+            .is_err()
     );
     recover(&g);
     let initial = g.snapshot().unwrap();
@@ -472,7 +470,7 @@ fn wild_ricochet_copies_the_changed_targets_of_the_live_spell() {
     cast_target(&mut g, 1, stack(spell), &[5, 6, 7, 8]);
     let d = resolving(&mut g);
     assert_eq!(d.reason, Reason::ResolveEntityChoice);
-    answer(&mut g, &d, &[&[second.clone()]]);
+    answer(&mut g, &d, &[std::slice::from_ref(&second)]);
     let d = Driver::request(&mut g, Q);
     assert_eq!(d.reason, Reason::ResolveEntityChoice);
     recover(&g);
