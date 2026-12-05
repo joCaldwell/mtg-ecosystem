@@ -6,7 +6,7 @@ import { Chevron } from "../../ui/index.ts";
 import { BarMenu, Keys, useBarMenu, type BarItem } from "./BarMenu.tsx";
 import { STEPS, nextTurn, passed, stepBack, stepForward, stepTo, type TrackToggles } from "./phaseTrack.ts";
 import type { DayNight } from "./playAdapter.ts";
-import { allKept, openingOf, openingStateOf, opponentsOf, ownedIds, seatName } from "./playModel.ts";
+import { allKept, openingOf, opponentsOf, ownedIds, seatName } from "./playModel.ts";
 import styles from "./PlaytestBar.module.css";
 
 export interface TableSettings {
@@ -213,8 +213,7 @@ function DayNightMark({ value }: { value: DayNight }) {
 /** Before the table is played: the shown side's opening hand, or how many
  * seats are still choosing. */
 function Opening({ view, side }: { view: PlaytestView; side: number }) {
-  const opening = openingOf(view, side), state = openingStateOf(view, side);
-  const mode = view.session.frame.opening.mode;
+  const opening = openingOf(view, side);
   if (opening?.stage === "playing" && !allKept(view)) {
     const seats = [0, ...opponentsOf(view).map((_, i) => i + 1)].filter((seat) => openingOf(view, seat));
     const kept = seats.filter((seat) => openingOf(view, seat)?.stage === "playing").length;
@@ -223,15 +222,10 @@ function Opening({ view, side }: { view: PlaytestView; side: number }) {
       <span className={styles.turn}><b>{kept}</b> of {seats.length} kept</span>
     </div>;
   }
-  const required = state?.bottom_required ?? 0;
+  // The mulligans and any bottom choice sit under the hand.
   return <div className={styles.opening}>
     {side > 0 && <span className={styles.who} style={{ "--seat": `var(--game-seat-${side})` } as CSSProperties}>{seatName(view, side)}</span>}
     <span className={styles.turn}><b>Opening hand</b></span>
-    {mode === "commander" && !!opening?.mulligans && <>
-      <span className={styles.rule} />
-      <span className={styles.turn}>Mulligan <b>{opening.mulligans}</b></span>
-      {required > 0 && <span className={styles.quiet}>bottom {opening.bottom.length} of {required}</span>}
-    </>}
   </div>;
 }
 
@@ -301,6 +295,11 @@ function Settings(p: TableBarProps) {
   return <>
     <button type="button" className={styles.icon32} aria-label="Settings" title="Settings" {...m.trigger}><BarIcon name="gear" /></button>
     <BarMenu label="Settings" {...m.menu} items={[
+      // The table's mulligan rule, changeable until your hand is kept.
+      { kind: "radio", id: "mulligans", label: "Mulligans", value: p.view.session.frame.opening.mode, disabled: started || p.busy,
+        options: [{ value: "commander", label: "Commander" }, { value: "practice", label: "Practice" }],
+        onChange: (value) => p.act({ type: "mode", mode: value === "practice" ? "practice" : "commander" }) },
+      { kind: "separator", id: "rule-mulligans" },
       { kind: "radio", id: "cards", label: "Cards", value: p.settings.textCards ? "text" : "images",
         options: [{ value: "images", label: "Images" }, { value: "text", label: "Text" }],
         onChange: (value) => p.onSettings({ ...p.settings, textCards: value === "text" }) },
