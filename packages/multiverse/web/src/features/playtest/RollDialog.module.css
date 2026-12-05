@@ -1,0 +1,488 @@
+/* The dice tray: a recessed felt well where dice land, the rack of dice to
+   pick from below it, then one roll action and the earlier rolls. */
+
+.tray {
+  --tray-w: 34rem;
+  --tray-pad: var(--s-6);
+  --tray-radius: calc(var(--r-xl) * 1.6);
+  --felt-h: 17.5rem;
+  position: fixed;
+  inset: 0;
+  width: calc(100% - var(--s-6) * 2);
+  max-width: var(--tray-w);
+  max-height: calc(100dvh - var(--s-8) * 2);
+  margin: auto;
+  padding: var(--s-4) var(--tray-pad) var(--tray-pad);
+  color: var(--text);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--tray-radius);
+  outline: 0;
+  background: var(--surface);
+  box-shadow: var(--shadow-pop);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.tray[open] {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-5);
+}
+.tray::backdrop { background: var(--scrim); }
+
+@media (prefers-reduced-motion: no-preference) {
+  .tray[open] {
+    opacity: 1;
+    translate: 0 0;
+    transition: opacity 180ms ease-out, translate 260ms cubic-bezier(0.2, 0.9, 0.3, 1.2);
+    @starting-style { opacity: 0; translate: 0 var(--s-6); }
+  }
+}
+
+/* ---------- mode switch and close ---------- */
+
+.top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-4);
+  margin-inline-end: calc(var(--s-4) - var(--tray-pad));
+}
+
+.modes {
+  display: inline-flex;
+  padding: var(--s-1);
+  border-radius: var(--r-pill);
+  background: var(--bg);
+  border: 1px solid var(--line);
+}
+
+.mode {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-3);
+  height: var(--h-lg);
+  padding: 0 var(--s-5) 0 var(--s-4);
+  border: 0;
+  border-radius: var(--r-pill);
+  color: var(--muted);
+  background: transparent;
+  font: inherit;
+  font-size: var(--text-md);
+  font-weight: 600;
+  cursor: pointer;
+  transition: color 120ms, background-color 120ms;
+}
+.mode:hover { color: var(--text); }
+.mode[aria-pressed="true"] {
+  color: var(--text);
+  background: var(--raised);
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+}
+.modeIcon { width: 16px; height: 16px; flex: none; }
+
+/* ---------- the felt ---------- */
+
+.felt {
+  position: relative;
+  display: grid;
+  place-items: center;
+  height: var(--felt-h);
+  container-type: inline-size;
+  padding: var(--s-6);
+  border-radius: calc(var(--tray-radius) - var(--s-3));
+  background:
+    radial-gradient(120% 85% at 50% 0%, color-mix(in srgb, var(--text) 7%, var(--bg)) 0%, var(--bg) 72%);
+  box-shadow:
+    inset 0 2px 14px rgba(0, 0, 0, 0.9),
+    inset 0 0 0 1px var(--line);
+  overflow: clip;
+}
+
+.result {
+  display: grid;
+  justify-items: center;
+  gap: var(--s-5);
+  width: 100%;
+}
+
+/* Balanced rows of --cols dice: each die as large as its pool allows
+   (--die-max) and never wider than the felt can fit. */
+.dice {
+  --die: min(var(--die-max), calc(100cqi / (var(--cols) * 1.22 - 0.22)));
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: calc(var(--die) * 0.22);
+  width: calc(var(--cols) * var(--die) + (var(--cols) - 1) * var(--die) * 0.22);
+  max-width: 100%;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.die {
+  position: relative;
+  width: var(--die);
+  height: var(--die);
+  rotate: var(--rz, 0deg);
+}
+.spin {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 100%;
+  filter: drop-shadow(0 calc(var(--die) * 0.06) calc(var(--die) * 0.05) rgba(0, 0, 0, 0.7));
+}
+.shadow {
+  position: absolute;
+  left: 12%;
+  right: 12%;
+  bottom: -6%;
+  height: 16%;
+  border-radius: 50%;
+  background: radial-gradient(closest-side, rgba(0, 0, 0, 0.75), transparent);
+}
+
+/* The pool before it is thrown: line drawings of the dice waiting in the tray. */
+.waiting .die { color: var(--line-hover); }
+.vacant {
+  width: 7rem;
+  height: 7rem;
+  color: var(--line);
+}
+
+/* ---------- the throw ---------- */
+
+@media (prefers-reduced-motion: no-preference) {
+  .thrown {
+    animation: throw 820ms var(--delay) both;
+  }
+  .thrown .spin {
+    animation: tumble 820ms var(--delay) both;
+  }
+  .thrown .shadow {
+    animation: shadow 820ms var(--delay) both;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .result { animation: appear 160ms ease-out both; }
+}
+
+/* Seen from above: a die thrown in from the player's side is high, so
+   large, with a loose shadow; it strikes the felt, hops once and settles.
+   The spin stays in the felt's plane: 3D tilts leave the flat dice
+   paper-thin and alias their edges mid-flight. */
+@keyframes throw {
+  0% { translate: var(--dx) var(--dy); scale: 1.7; opacity: 0; animation-timing-function: cubic-bezier(0.3, 0.1, 0.7, 0.6); }
+  7% { opacity: 1; }
+  45% { translate: calc(var(--dx) * 0.12) calc(var(--dy) * 0.08); scale: 1; animation-timing-function: cubic-bezier(0.15, 0.6, 0.4, 1); }
+  60% { translate: calc(var(--dx) * 0.04) calc(var(--dy) * 0.02); scale: 1.13; animation-timing-function: cubic-bezier(0.6, 0, 0.9, 0.5); }
+  74% { translate: 0 0; scale: 0.97; animation-timing-function: ease-out; }
+  86% { scale: 1.015; }
+  100% { translate: 0 0; scale: 1; opacity: 1; }
+}
+@keyframes tumble {
+  0% { rotate: var(--turn); animation-timing-function: linear; }
+  45% { rotate: calc(var(--turn) * 0.22); animation-timing-function: cubic-bezier(0.2, 0.7, 0.3, 1); }
+  74%, 100% { rotate: 0deg; }
+}
+@keyframes shadow {
+  0% { opacity: 0; translate: 18% 60%; scale: 1.5; animation-timing-function: cubic-bezier(0.3, 0.1, 0.7, 0.6); }
+  45% { opacity: 1; translate: 0 0; scale: 1; }
+  60% { opacity: 0.55; translate: 4% 14%; scale: 1.15; }
+  74%, 100% { opacity: 1; translate: 0 0; scale: 1; }
+}
+@keyframes appear { from { opacity: 0; } }
+
+/* ---------- totals ---------- */
+
+.sum {
+  display: grid;
+  justify-items: center;
+  gap: var(--s-4);
+  min-height: 5.5rem;
+}
+.total {
+  min-height: 1em;
+  font-family: var(--font-mono);
+  font-size: 4rem;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: -0.04em;
+  font-variant-numeric: tabular-nums;
+}
+.parts {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--s-2) var(--s-6);
+  font-family: var(--font-mono);
+  font-size: var(--text-lg);
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+.partWhat { color: var(--text-soft); }
+.sum:not([data-landed]) .parts { visibility: hidden; }
+@media (prefers-reduced-motion: no-preference) {
+  .sum[data-landed] .total { animation: land 360ms cubic-bezier(0.2, 0.9, 0.3, 1.4) both; }
+  .sum[data-landed] .parts { animation: appear 300ms 80ms ease-out both; }
+}
+@keyframes land {
+  from { opacity: 0; scale: 0.6; }
+}
+
+/* ---------- number mode ---------- */
+
+.number {
+  font-family: var(--font-mono);
+  font-size: clamp(3rem, calc(26rem / var(--digits, 2)), 7.5rem);
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: -0.05em;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.numberIdle { color: var(--line-hover); }
+.number.numberStale { color: var(--line-hover); animation: none; }
+.numberRolling { color: var(--text-soft); }
+@media (prefers-reduced-motion: no-preference) {
+  .numberRolling { animation: shake 90ms linear infinite alternate; }
+  .numberLanded { animation: land 420ms cubic-bezier(0.2, 0.9, 0.3, 1.4) both; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .numberLanded { animation: appear 160ms ease-out both; }
+}
+@keyframes shake {
+  from { translate: 0 -3%; }
+  to { translate: 0 3%; }
+}
+
+/* Both modes' controls share one cell, so switching never resizes the tray. */
+.controls { display: grid; }
+.controls > * { grid-area: 1 / 1; }
+.controls > [inert] { visibility: hidden; }
+
+.range {
+  align-self: center;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: var(--s-5);
+}
+.bound {
+  width: 100%;
+  min-width: 0;
+  height: 3.5rem;
+  padding: 0 var(--s-5);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-xl);
+  color: var(--text);
+  background: var(--bg);
+  font-family: var(--font-mono);
+  font-size: 1.75rem;
+  font-weight: 600;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.bound:hover { border-color: var(--line-hover); }
+.bound:focus-visible { outline: var(--focus-width) solid var(--sel); outline-offset: 1px; }
+.bound[aria-invalid="true"] { border-color: var(--cut-line); }
+.dash { color: var(--muted); font-size: 1.5rem; }
+.error {
+  grid-column: 1 / -1;
+  margin: 0;
+  color: var(--cut);
+  font-size: var(--text-sm);
+  text-align: center;
+}
+
+/* ---------- the rack ---------- */
+
+.rack {
+  --pick: 3.75rem;
+  display: grid;
+  grid-template-columns: repeat(8, 1fr);
+  gap: var(--s-3);
+}
+/* Each slot is exactly its die's size, so the count and minus chips sit on
+   the die's corners whatever the column width. */
+.slot {
+  position: relative;
+  justify-self: center;
+  display: grid;
+  width: 100%;
+  max-width: var(--pick);
+}
+.pick {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  aspect-ratio: 1;
+  padding: var(--s-3);
+  border: 0;
+  border-radius: var(--r-xl);
+  color: var(--muted);
+  background: transparent;
+  cursor: pointer;
+  transition: color 120ms, background-color 120ms;
+}
+.pick:hover { color: var(--text); background: var(--hover); }
+.pick:active svg { scale: 0.92; }
+.pick svg { transition: scale 90ms ease-out; }
+.pick:focus-visible { outline: var(--focus-width) solid var(--sel); outline-offset: 0; }
+
+.count,
+.minus {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  min-width: 1.25rem;
+  height: 1.25rem;
+  border-radius: var(--r-pill);
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  font-weight: 700;
+}
+.count {
+  top: calc(var(--s-1) * -1);
+  right: 0;
+  padding: 0 var(--s-2);
+  color: var(--action-ink);
+  background: var(--action);
+  pointer-events: none;
+}
+.minus {
+  bottom: calc(var(--s-1) * -1);
+  left: 0;
+  width: 1.25rem;
+  min-height: 0;
+  padding: 0;
+  border: 1px solid var(--line-strong);
+  color: var(--text-soft);
+  background: var(--raised);
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 120ms, color 120ms;
+}
+.minus svg { width: 10px; height: 10px; }
+/* The chip stays small; its target reaches a finger's width. */
+.minus::after { content: ""; position: absolute; inset: calc(var(--s-3) * -1); }
+.minus:hover { color: var(--text); border-color: var(--line-hover); }
+.slot:hover .minus,
+.minus:focus-visible { opacity: 1; }
+.minus:focus-visible { outline: var(--focus-width) solid var(--sel); outline-offset: 1px; }
+@media (hover: none) {
+  .minus { opacity: 1; }
+}
+
+/* ---------- roll ---------- */
+
+.actions {
+  display: flex;
+  gap: var(--s-4);
+}
+.clear {
+  width: 3rem;
+  height: 3rem;
+  flex: none;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-xl);
+}
+.clear svg { width: 18px; height: 18px; }
+.roll {
+  flex: 1;
+  display: inline-flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: var(--s-4);
+  min-width: 0;
+  height: 3rem;
+  padding: 0 var(--s-6);
+  border: 0;
+  border-radius: var(--r-xl);
+  color: var(--action-ink);
+  background: var(--action);
+  font: inherit;
+  font-size: var(--text-lg);
+  font-weight: 700;
+  line-height: 3rem;
+  cursor: pointer;
+  transition: background-color 120ms, scale 90ms ease-out;
+}
+.roll:hover:not([aria-disabled="true"]) { background: var(--action-hover); }
+.roll:active:not([aria-disabled="true"]) { scale: 0.985; }
+.roll:focus-visible { outline: var(--focus-width) solid var(--text); outline-offset: 2px; }
+.roll[aria-disabled="true"] {
+  color: var(--disabled-ink);
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--disabled-line);
+  cursor: default;
+}
+.rollWhat {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: var(--text-md);
+  font-weight: 600;
+  opacity: 0.85;
+}
+
+/* ---------- earlier rolls ---------- */
+
+.history {
+  display: flex;
+  gap: var(--s-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow-x: auto;
+  scrollbar-width: none;
+  mask-image: linear-gradient(to right, black calc(100% - var(--s-8)), transparent);
+}
+.past {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-3);
+  height: var(--h-lg);
+  padding: 0 var(--s-4);
+  border: 1px solid var(--line);
+  border-radius: var(--r-pill);
+  color: var(--text);
+  background: transparent;
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: border-color 120ms, background-color 120ms;
+}
+.past:hover { border-color: var(--line-hover); background: var(--hover); }
+.past:focus-visible { outline: var(--focus-width) solid var(--sel); outline-offset: -1px; }
+.pastWhat { color: var(--muted); }
+.pastValue { font-weight: 700; }
+
+/* ---------- phones: a sheet from the bottom edge ---------- */
+
+@media (max-width: 719px) {
+  .tray {
+    --tray-pad: var(--s-5);
+    --felt-h: 15rem;
+    width: 100%;
+    max-width: none;
+    max-height: var(--sheet-max-h);
+    margin: auto 0 0;
+    padding-bottom: max(var(--tray-pad), env(safe-area-inset-bottom));
+    border-bottom: 0;
+    border-radius: var(--tray-radius) var(--tray-radius) 0 0;
+  }
+  .rack { grid-template-columns: repeat(4, 1fr); gap: var(--s-2); }
+  .rack { --pick: 4rem; }
+  .pick { min-height: var(--tap); }
+  .roll, .clear { height: var(--tap); line-height: var(--tap); }
+  .clear { width: var(--tap); }
+  .mode { height: var(--tap); }
+}

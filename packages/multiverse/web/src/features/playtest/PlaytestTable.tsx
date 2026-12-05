@@ -16,7 +16,7 @@ import { PlaytestHeader } from "./PlaytestHeader.tsx";
 import { PlaytestLog } from "./PlaytestLog.tsx";
 import { PlaytestNotes } from "./PlaytestNotes.tsx";
 import { ProliferateDialog } from "./ProliferateDialog.tsx";
-import { RandomNumberDialog, type Roll } from "./RandomNumberDialog.tsx";
+import { RollDialog, type TableRoll } from "./RollDialog.tsx";
 import { SeatDeckDialog } from "./SeatDeckDialog.tsx";
 import { SessionControls, type TableSettings } from "./SessionControls.tsx";
 import { TokenDialog } from "./TokenDialog.tsx";
@@ -58,7 +58,7 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
   const started = f.opening.stage === "playing";
   const busy = c.pending > 0;
   const [dialog, setDialog] = useState<Dialogs>(null),
-    [rolls, setRolls] = useState<Roll[]>([]),
+    [rolls, setRolls] = useState<TableRoll[]>([]),
     [alternate, setAlternate] = useState(false),
     [drawn, setDrawn] = useState<string[]>([]),
     // The side drawer: notes or the log, or closed.
@@ -424,7 +424,7 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
           onStart={(mode) => { setDialog(null); void c.start(mode, true); }} onClose={() => setDialog(null)} />
       )}
       {dialog === "roll" && (
-        <RandomNumberDialog rolls={rolls} onRoll={(roll) => setRolls((previous) => [roll, ...previous].slice(0, 6))}
+        <RollDialog rolls={rolls} onRoll={(roll) => setRolls((previous) => [roll, ...previous].slice(0, 12))}
           onClose={() => setDialog(null)} />
       )}
       {dialog === "token" && (

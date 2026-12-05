@@ -10,7 +10,7 @@ const GROUPS: { title: string; keys: [string, string][] }[] = [
   { title: "Table", keys: [
     ["D", "Draw"], ["Shift D", "Draw several"], ["M", "Mill"], ["Shift M", "Mill several"],
     ["S", "Look at the top N cards"], ["N", "Next turn"], ["U", "Untap all"], ["Ctrl S", "Shuffle library"],
-    ["Z", "Undo"], ["Shift Z", "Redo"], ["R", "Random number"], ["Shift N", "New game"], ["Shift", "Hold to see the other face"],
+    ["Z", "Undo"], ["Shift Z", "Redo"], ["R", "Roll dice or a number"], ["Shift N", "New game"], ["Shift", "Hold to see the other face"],
     ["Esc", "Close the viewer or clear the selection"], ["?", "This list"],
   ] },
   { title: "Mouse", keys: [
