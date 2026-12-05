@@ -127,6 +127,7 @@ struct TriggerMember<'a> {
     face: CardFace,
     ability: EffectiveTriggerAbility,
     event: &'a TriggerOccurrenceId,
+    history_member: Option<u32>,
     subject: Option<ObjectId>,
     damage: Option<DamageId>,
     group_player: Option<PlayerId>,

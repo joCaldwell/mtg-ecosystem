@@ -70,17 +70,6 @@ impl RulesTxn {
     }
 
     #[inline]
-    pub(super) fn valid_trigger_occurrence(
-        &self,
-        event: &TriggerOccurrenceId,
-        witness: &TriggerEventWitness,
-        source: Option<ObjectId>,
-        ability: EffectiveTriggerAbility,
-    ) -> bool {
-        valid_trigger_occurrence(self, event, witness, source, ability)
-    }
-
-    #[inline]
     pub(super) fn history_member_matches(
         &self,
         id: &EventId,
@@ -91,24 +80,11 @@ impl RulesTxn {
     }
 
     #[inline]
-    pub(super) fn validate_trigger_occurrence<'a>(
-        &self,
-        source: Option<ObjectId>,
-        face: CardFace,
-        ability: EffectiveTriggerAbility,
-        event: &'a TriggerOccurrenceId,
-        witness: &TriggerEventWitness,
-        seen: &mut TriggerOccurrences<'a>,
-    ) -> Result<(), String> {
-        validate_trigger_occurrence(self, source, face, ability, event, witness, seen)
-    }
-
-    #[inline]
     pub(crate) fn validate_trigger_entry(
         &self,
         entry: &StackInstance,
     ) -> Result<Option<TriggerId>, String> {
-        validate_trigger_entry(self, entry)
+        validate_trigger_entry(self, entry).map(|checked| checked.map(|(id, _)| id))
     }
 
     #[inline]
@@ -1213,91 +1189,143 @@ fn valid_attacked_attachment(
     })
 }
 
-fn valid_trigger_occurrence(
+/// The precision with which the state check can identify the triggering event.
+enum CheckedOccurrence {
+    Occurrence,
+    HistoryMember(u32),
+}
+
+fn check_trigger_occurrence(
     txn: &RulesTxn,
     event: &TriggerOccurrenceId,
     witness: &TriggerEventWitness,
     source: Option<ObjectId>,
     ability: EffectiveTriggerAbility,
-) -> bool {
-    match (event, witness) {
-            (TriggerOccurrenceId::Cast(id), TriggerEventWitness::SpellCast { cast }) => {
-                id.cast == cast.stack_id && id.cast.0 < txn.state.rules.next_stack_id
-            }
-            (TriggerOccurrenceId::ManaSpent(id), TriggerEventWitness::SpellCast { cast }) => {
-                id.cast == cast.stack_id
-                    && txn
-                        .state
-                        .rules
-                        .history
-                        .cast(id.cast)
-                        .and_then(|row| row.spend_trigger(id.unit))
-                        .is_some_and(|unit| {
-                            Some(unit.source) == source
-                                && ability
-                                    == (EffectiveTriggerAbility::Intrinsic {
-                                        index: unit.ability,
-                                    })
-                        })
-            }
-            (
-                TriggerOccurrenceId::Target(id),
-                TriggerEventWitness::BecameTarget {
-                    target,
-                    actor,
-                    is_spell,
-                    ..
-                },
-            ) => {
-                id.targeting.0 < txn.state.rules.next_stack_id
-                    && txn.entry(id.targeting).map_or(true, |entry| {
-                        entry.controller == *actor
-                            && entry.kind.is_spell() == *is_spell
-                            && RulesTxn::targeted_permanents(entry).contains(&target.object)
-                            && txn.stack_entry_complete(entry)
+) -> Option<CheckedOccurrence> {
+    let valid = match (event, witness) {
+        (TriggerOccurrenceId::Cast(id), TriggerEventWitness::SpellCast { cast }) => {
+            id.cast == cast.stack_id && id.cast.0 < txn.state.rules.next_stack_id
+        }
+        (TriggerOccurrenceId::ManaSpent(id), TriggerEventWitness::SpellCast { cast }) => {
+            id.cast == cast.stack_id
+                && txn
+                    .state
+                    .rules
+                    .history
+                    .cast(id.cast)
+                    .and_then(|row| row.spend_trigger(id.unit))
+                    .is_some_and(|unit| {
+                        Some(unit.source) == source
+                            && ability
+                                == (EffectiveTriggerAbility::Intrinsic {
+                                    index: unit.ability,
+                                })
                     })
-            }
-            (TriggerOccurrenceId::Batch(id), TriggerEventWitness::CardDrawn { player, member, .. }) =>
-                member.occurrence == *id && txn.history_member_matches(member, *player,
-                    |fact| matches!(fact, history_query::HistoryFact::Drew {})),
-            (TriggerOccurrenceId::Batch(id), TriggerEventWitness::LifeGained { player, member, amount, .. }) =>
-                member.occurrence == *id && txn.history_member_matches(member, *player,
-                    |fact| matches!(fact, history_query::HistoryFact::Life { gain: true, amount: recorded } if recorded == amount)),
-            (TriggerOccurrenceId::Batch(id), TriggerEventWitness::Discarded { player, member, cycled, .. }) =>
-                member.occurrence == *id && txn.history_member_matches(member, *player,
-                    |fact| matches!(fact, history_query::HistoryFact::Discarded { cycled: recorded } if recorded == cycled)),
-            (
-                TriggerOccurrenceId::Batch(id),
-                TriggerEventWitness::CounterChanged { member, change, holder },
-            ) => {
-                member.occurrence == *id && id.batch < txn.state.rules.next_batch_id
-                    && (change.current <= change.previous || change.placed_by.is_some_and(|player| {
+        }
+        (
+            TriggerOccurrenceId::Target(id),
+            TriggerEventWitness::BecameTarget {
+                target,
+                actor,
+                is_spell,
+                ..
+            },
+        ) => {
+            id.targeting.0 < txn.state.rules.next_stack_id
+                && txn.entry(id.targeting).map_or(true, |entry| {
+                    entry.controller == *actor
+                        && entry.kind.is_spell() == *is_spell
+                        && RulesTxn::targeted_permanents(entry).contains(&target.object)
+                        && txn.stack_entry_complete(entry)
+                })
+        }
+        (TriggerOccurrenceId::Batch(id), TriggerEventWitness::CardDrawn { player, member, .. }) => {
+            return checked_history_occurrence(txn, id, member, *player, |fact| {
+                matches!(fact, HistoryFact::Drew {})
+            });
+        }
+        (
+            TriggerOccurrenceId::Batch(id),
+            TriggerEventWitness::LifeGained {
+                player,
+                member,
+                amount,
+                ..
+            },
+        ) => {
+            return checked_history_occurrence(
+                txn,
+                id,
+                member,
+                *player,
+                |fact| matches!(fact, HistoryFact::Life { gain: true, amount: recorded } if recorded == amount),
+            );
+        }
+        (
+            TriggerOccurrenceId::Batch(id),
+            TriggerEventWitness::Discarded {
+                player,
+                member,
+                cycled,
+                ..
+            },
+        ) => {
+            return checked_history_occurrence(
+                txn,
+                id,
+                member,
+                *player,
+                |fact| matches!(fact, HistoryFact::Discarded { cycled: recorded } if recorded == cycled),
+            );
+        }
+        (
+            TriggerOccurrenceId::Batch(id),
+            TriggerEventWitness::CounterChanged {
+                member,
+                change,
+                holder,
+            },
+        ) => {
+            member.occurrence == *id
+                && id.batch < txn.state.rules.next_batch_id
+                && (change.current <= change.previous
+                    || change.placed_by.is_some_and(|player| {
                         txn.history_member_matches(member, player, |fact| {
                             matches!(fact, HistoryFact::CountersPlaced {
                                 change: recorded, holder: Some(facts), ..
                             } if recorded == change && facts == holder)
                         })
                     }))
-            }
-            (
-                TriggerOccurrenceId::Batch(id),
-                TriggerEventWitness::ZoneChange { member, .. },
-            ) => member.occurrence == *id && id.batch < txn.state.rules.next_batch_id,
-            (TriggerOccurrenceId::Batch(id), TriggerEventWitness::Grouped { members, .. }) => {
-                members
-                    .first()
-                    .is_some_and(|member| member.id.occurrence == *id)
-                    && id.batch < txn.state.rules.next_batch_id
-            }
-            (TriggerOccurrenceId::Batch(id), w) => {
-                !matches!(
-                    w,
-                    TriggerEventWitness::SpellCast { .. }
-                        | TriggerEventWitness::BecameTarget { .. }
-                ) && id.batch < txn.state.rules.next_batch_id
-            }
-            _ => false,
         }
+        (TriggerOccurrenceId::Batch(id), TriggerEventWitness::ZoneChange { member, .. }) => {
+            member.occurrence == *id && id.batch < txn.state.rules.next_batch_id
+        }
+        (TriggerOccurrenceId::Batch(id), TriggerEventWitness::Grouped { members, .. }) => {
+            members
+                .first()
+                .is_some_and(|member| member.id.occurrence == *id)
+                && id.batch < txn.state.rules.next_batch_id
+        }
+        (TriggerOccurrenceId::Batch(id), w) => {
+            !matches!(
+                w,
+                TriggerEventWitness::SpellCast { .. } | TriggerEventWitness::BecameTarget { .. }
+            ) && id.batch < txn.state.rules.next_batch_id
+        }
+        _ => false,
+    };
+    valid.then_some(CheckedOccurrence::Occurrence)
+}
+
+fn checked_history_occurrence(
+    txn: &RulesTxn,
+    occurrence: &OccurrenceId,
+    member: &EventId,
+    player: PlayerId,
+    predicate: impl Fn(&HistoryFact) -> bool,
+) -> Option<CheckedOccurrence> {
+    (member.occurrence == *occurrence && txn.history_member_matches(member, player, predicate))
+        .then_some(CheckedOccurrence::HistoryMember(member.member))
 }
 
 fn history_member_matches(
@@ -1319,8 +1347,11 @@ fn validate_trigger_occurrence<'a>(
     source: Option<ObjectId>,
     face: CardFace,
     ability: EffectiveTriggerAbility,
-    event: &'a TriggerOccurrenceId,
-    witness: &TriggerEventWitness,
+    (event, witness, checked): (
+        &'a TriggerOccurrenceId,
+        &TriggerEventWitness,
+        CheckedOccurrence,
+    ),
     seen: &mut TriggerOccurrences<'a>,
 ) -> Result<(), String> {
     if matches!(ability, EffectiveTriggerAbility::Followup { .. }) {
@@ -1364,6 +1395,10 @@ fn validate_trigger_occurrence<'a>(
         face,
         ability,
         event,
+        history_member: match checked {
+            CheckedOccurrence::Occurrence => None,
+            CheckedOccurrence::HistoryMember(member) => Some(member),
+        },
         subject,
         damage: damage_member,
         group_player,
@@ -1396,7 +1431,7 @@ fn validate_trigger_occurrence<'a>(
 fn validate_trigger_entry(
     txn: &RulesTxn,
     entry: &StackInstance,
-) -> Result<Option<TriggerId>, String> {
+) -> Result<Option<(TriggerId, CheckedOccurrence)>, String> {
     let StackKind::Triggered {
         ability,
         grantor,
@@ -1417,6 +1452,13 @@ fn validate_trigger_entry(
     validate_trigger_grantor(txn, *ability, grantor.as_deref())?;
     if let EffectiveTriggerAbility::Rule { ability } = *ability {
         txn.validate_rule_trigger(ability, entry.controller, witness)?;
+        let occurrence = check_trigger_occurrence(
+            txn,
+            event,
+            witness,
+            entry.source,
+            EffectiveTriggerAbility::Rule { ability },
+        );
         if entry.source.is_some()
             || entry.source_facts.is_some()
             || !source_handles.is_empty()
@@ -1430,16 +1472,12 @@ fn validate_trigger_entry(
             || !entry.total_cost.colored.is_empty()
             || entry.paid.as_ref() != Some(&entry.total_cost)
             || trigger_id.0 >= txn.state.rules.next_trigger_id
-            || !txn.valid_trigger_occurrence(
-                event,
-                witness,
-                entry.source,
-                EffectiveTriggerAbility::Rule { ability },
-            )
         {
             return Err("snapshot source-independent trigger invariant".into());
         }
-        return Ok(Some(*trigger_id));
+        return occurrence
+            .map(|checked| Some((*trigger_id, checked)))
+            .ok_or_else(|| "snapshot source-independent trigger invariant".into());
     }
     txn.validate_trigger_source(
         entry.source_id()?,
@@ -1474,8 +1512,9 @@ fn validate_trigger_entry(
             (witness, &binding.handle_roles()),
         )?;
     }
+    let checked = check_trigger_occurrence(txn, event, witness, entry.source, *ability)
+        .ok_or("snapshot triggered invocation invariant")?;
     if trigger_id.0 >= txn.state.rules.next_trigger_id
-        || !txn.valid_trigger_occurrence(event, witness, entry.source, *ability)
         || entry.cast_from
             != entry
                 .source_facts
@@ -1506,7 +1545,7 @@ fn validate_trigger_entry(
         &entry.trigger_instance().ok_or("missing trigger instance")?,
         match_condition.as_ref(),
     )?;
-    Ok(Some(*trigger_id))
+    Ok(Some((*trigger_id, checked)))
 }
 
 fn is_immediate_trigger(
@@ -1559,6 +1598,14 @@ fn validate_trigger_state(txn: &RulesTxn) -> Result<(), String> {
     for (trigger, immediate) in pending.chain(immediate.map(|trigger| (trigger, true))) {
         trigger.binding.validate(txn, &trigger.witness)?;
         validate_trigger_grantor(txn, trigger.ability, trigger.grantor.as_deref())?;
+        let checked = check_trigger_occurrence(
+            txn,
+            &trigger.event,
+            &trigger.witness,
+            trigger.source,
+            trigger.ability,
+        )
+        .ok_or("snapshot pending trigger identity invariant")?;
         if (!immediate && !txn.is_live(trigger.controller))
             || immediate
                 != is_immediate_trigger(
@@ -1570,12 +1617,6 @@ fn validate_trigger_state(txn: &RulesTxn) -> Result<(), String> {
                 )?
             || trigger.id.0 >= txn.state.rules.next_trigger_id
             || !ids.insert(trigger.id)
-            || !txn.valid_trigger_occurrence(
-                &trigger.event,
-                &trigger.witness,
-                trigger.source,
-                trigger.ability,
-            )
         {
             return Err("snapshot pending trigger identity invariant".into());
         }
@@ -1627,12 +1668,12 @@ fn validate_trigger_state(txn: &RulesTxn) -> Result<(), String> {
             }
             txn.validate_match_condition(&trigger.instance(), trigger.match_condition.as_ref())?;
         }
-        txn.validate_trigger_occurrence(
+        validate_trigger_occurrence(
+            txn,
             trigger.source,
             trigger.source_face,
             trigger.ability,
-            &trigger.event,
-            &trigger.witness,
+            (&trigger.event, &trigger.witness, checked),
             &mut occurrences,
         )?;
     }
@@ -1643,9 +1684,10 @@ fn validate_trigger_state(txn: &RulesTxn) -> Result<(), String> {
         .iter()
         .chain(txn.state.rules.detached.values())
     {
-        if let Some(id) = txn.validate_trigger_entry(entry)?
-            && !ids.insert(id)
-        {
+        let Some((id, checked)) = validate_trigger_entry(txn, entry)? else {
+            continue;
+        };
+        if !ids.insert(id) {
             return Err("snapshot duplicate trigger identity".into());
         }
         if let StackKind::Triggered {
@@ -1655,12 +1697,12 @@ fn validate_trigger_state(txn: &RulesTxn) -> Result<(), String> {
             ..
         } = &entry.kind
         {
-            txn.validate_trigger_occurrence(
+            validate_trigger_occurrence(
+                txn,
                 entry.source,
                 entry.program_face(),
                 *ability,
-                event,
-                witness,
+                (event, witness, checked),
                 &mut occurrences,
             )?;
         }
