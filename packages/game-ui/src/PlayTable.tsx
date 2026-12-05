@@ -187,15 +187,18 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
   }, []);
 
   // A card's menu opens beside the card, so it never hides the card's counters.
+  // A host with nothing to offer (such as the live client's own card with
+  // no legal action) opens no menu at all, never a heading alone.
   const openMenu = useCallback((target: PlayMenuTarget, x: number, y: number, element: HTMLElement) => {
-    if (!actable(target.id) || !target.ids.every(actable)) return;
+    if (!actable(target.id) || !target.ids.every(actable) || !adapter.menu(target).length) return;
     if (!element.hasAttribute('data-play-card')) { setMenu({ target, x, y, element }); return; }
     const box = element.getBoundingClientRect();
     setMenu({ target, x: box.right + 6, y: Math.max(box.top, Math.min(y, box.bottom - 24)), element, beside: { left: box.left - 6, right: box.right + 6 } });
-  }, [actable]);
+  }, [actable, adapter]);
   const openPileMenu = useCallback((id: string, x: number, y: number, element: HTMLElement) => {
+    if (!adapter.pileMenu?.(id).length) return;
     setMenu({ target: { id, ids: [], group: [], zone: id }, x, y, element, pile: id });
-  }, []);
+  }, [adapter]);
   // The panel sits beside the card it edits, whichever control opened it.
   const openCounters = useCallback((id: string, element: HTMLElement, all: readonly string[] = [id]) => {
     const ids = all.filter(actable);
@@ -295,18 +298,19 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
     // resort use the board's full height on the far half, still clear of the card.
     if (width < PREVIEW_MIN) { width = widthFor(bottom - top); y = top; }
     y = Math.max(top, y);
-    // A card already shown about as large as its preview would be (the
-    // opening hand, a large look) gets none, unless the preview adds
-    // something: counters, marks, facts, attachments or, with Shift, its other face.
+    // A card already shown about as large as its preview would be (often
+    // the opening hand, a large look) gets none, judged by the measured
+    // sizes, unless the preview adds something: counters, marks, facts,
+    // attachments, a face-down card's face the viewer may see or, with
+    // Shift, its other face.
     const adds = Boolean(live.counters?.length || live.marks?.length || live.facts?.length || attachmentTree(live).length
-      || (alternate && live.otherFace));
-    const large = (opening && band?.hasAttribute('data-play-hand')) || width < card.width * PREVIEW_GAIN;
-    if (large && !adds) { setDock(null); return; }
+      || (live.faceDown && live.hiddenFace) || (alternate && live.otherFace));
+    if (width < card.width * PREVIEW_GAIN && !adds) { setDock(null); return; }
     const left = card.left + card.width / 2 < (start + end) / 2;
     const x = left ? end - width : start;
     const next: PreviewDock = { left: x - outer.left, top: y - outer.top, width };
     setDock((prev) => prev && prev.left === next.left && prev.top === next.top && prev.width === next.width ? prev : next);
-  }, [shown, model, box, cards, opening, alternate]);
+  }, [shown, model, box, cards, alternate]);
 
   // A viewer opens beside its pile, growing up and to the left from it.
   const [overlayBox, setOverlayBox] = useState<CSSProperties | null>(null);
@@ -353,6 +357,9 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
   const menuLabel = menu?.pile ? model.piles.find((pile) => pile.id === menu.pile)?.label ?? menu.pile
     : menu ? menuTitle(menu.target, cards) : '';
   const menuItems = menu ? (menu.pile ? adapter.pileMenu?.(menu.pile) ?? [] : adapter.menu(menu.target)) : [];
+  // A menu whose items all went (the table moved on) closes.
+  const menuGone = menu !== null && menuItems.length === 0;
+  useEffect(() => { if (menuGone) setMenu(null); }, [menuGone]);
   const board = shownSeat?.seat;
   const [front = [], ...rest] = board?.battlefield ?? model.battlefield;
   const readOnly = shownSeat?.readOnly ?? false;
@@ -410,7 +417,7 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
       </aside>}
       {live && dock && !dragging && !menu && !counters && <PlayPreview key={live.id} card={live} dock={dock} alternate={alternate}
         textOnly={settings.textCards} onHold={hold} />}
-      {menu && <PlayMenu key={`${menu.target.id}:${menu.x}:${menu.y}`} label={menuLabel}
+      {menu && menuItems.length > 0 && <PlayMenu key={`${menu.target.id}:${menu.x}:${menu.y}`} label={menuLabel}
         items={withPanels(menuItems, () => { pendingCounters.current = menu.target; })}
         x={menu.x} y={menu.y} beside={menu.beside} returnFocus={menu.element} onClose={(inside) => {
           const target = pendingCounters.current;

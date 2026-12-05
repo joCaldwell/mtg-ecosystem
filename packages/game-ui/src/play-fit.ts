@@ -130,8 +130,9 @@ function fieldWidth(width: number): number {
   return width - FIT.pad * 2 - FIT.rail - FIT.pad;
 }
 
+/** A lane's width; an empty lane still renders, its padding and border. */
 function laneWidth(lane: FitLane, card: number): number {
-  if (!lane.slots) return 0;
+  if (!lane.slots) return FIT.laneInline;
   const slots = (lane.slots - lane.tapped) * card + lane.tapped * card * RATIO;
   return FIT.laneInline + slots + FIT.slotGap * (lane.slots - 1) + lane.attached * FIT.tuck;
 }
@@ -152,15 +153,20 @@ function handLayout(input: FitInput): { hand: number; step: number; scroll: bool
   return step >= hand * FIT.overlapLimit ? { hand, step, scroll: false } : { hand, step: hand * FIT.overlapLimit, scroll: true };
 }
 
+/** A row's width: every rendered lane, empty ones included, and the gaps between them. */
+function across(row: readonly FitLane[], card: number): number {
+  return row.reduce((sum, lane) => sum + laneWidth(lane, card), 0) + FIT.laneGap * Math.max(0, row.length - 1);
+}
+
 function fits(rows: FitInput['rows'], width: number, height: number, card: number): boolean {
   let used = 0, count = 0;
   for (const row of rows) {
     if (!row.length) continue;
-    const lanes = row.filter((lane) => lane.slots > 0);
-    const across = lanes.reduce((sum, lane) => sum + laneWidth(lane, card), 0) + FIT.laneGap * Math.max(0, lanes.length - 1);
-    if (across > width) return false;
-    // An empty row keeps FIT.emptyRow (PlayTable.module.css .row) whatever the card size.
-    used += (lanes.length ? FIT.laneBlock + Math.max(...lanes.map((lane) => slotHeight(lane, card))) : FIT.emptyRow) + (count ? FIT.rowGap : 0);
+    if (across(row, card) > width) return false;
+    // Every lane renders, empty or not; an empty row keeps FIT.emptyRow
+    // (PlayTable.module.css .row) whatever the card size.
+    const full = row.filter((lane) => lane.slots > 0);
+    used += (full.length ? FIT.laneBlock + Math.max(...full.map((lane) => slotHeight(lane, card))) : FIT.emptyRow) + (count ? FIT.rowGap : 0);
     count++;
   }
   return used <= height;
@@ -175,11 +181,10 @@ function largest(rows: FitInput['rows'], width: number, height: number, base: nu
  * still too wide at this card size, down to showing FIT.overlapShown of each card. */
 function laneGaps(rows: FitInput['rows'], width: number, card: number): number[][] {
   return rows.map((row) => {
-    const lanes = row.filter((lane) => lane.slots > 0);
-    const across = lanes.reduce((sum, lane) => sum + laneWidth(lane, card), 0) + FIT.laneGap * Math.max(0, lanes.length - 1);
-    const joins = lanes.reduce((sum, lane) => sum + lane.slots - 1, 0);
-    if (across <= width || !joins) return row.map(() => FIT.slotGap);
-    const gap = Math.max(FIT.slotGap - (across - width) / joins, -card * (1 - FIT.overlapShown));
+    const need = across(row, card);
+    const joins = row.reduce((sum, lane) => sum + Math.max(0, lane.slots - 1), 0);
+    if (need <= width || !joins) return row.map(() => FIT.slotGap);
+    const gap = Math.max(FIT.slotGap - (need - width) / joins, -card * (1 - FIT.overlapShown));
     return row.map(() => Math.floor(gap));
   });
 }

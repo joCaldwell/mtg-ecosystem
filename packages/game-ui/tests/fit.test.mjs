@@ -188,3 +188,17 @@ test("an empty lane keeps its drop height, and a full board still fits around it
   // An empty board has nothing to shrink.
   assert.equal(fitCards({ ...at1440, rows: [[lane(0)], [lane(0)], [lane(0)]] }).card, baseCard(1440));
 });
+
+test("an empty lane beside a full one counts toward the row's width", () => {
+  // 1280x800: nine stack entries beside the empty creature lane, as the table renders them.
+  const field = at1280.width - FIT.pad * 2 - FIT.rail - FIT.pad;
+  const rows = [[lane(0), lane(9)], [lane(0)], [lane(0)]];
+  const fit = fitCards({ ...at1280, rows });
+  const [emptyGap, stackGap] = fit.gaps[0];
+  assert.equal(emptyGap, stackGap);
+  const need = FIT.laneInline + FIT.laneGap + FIT.laneInline + 9 * fit.card + 8 * stackGap;
+  assert.ok(need <= field, `${need} > ${field} at card ${fit.card}`);
+  // Alone, the stack lane fits at the base card; the empty lane beside it takes its room.
+  assert.equal(fitCards({ ...at1280, rows: [[lane(9)], [lane(0)], [lane(0)]] }).card, baseCard(1280));
+  assert.ok(fit.card < baseCard(1280));
+});
