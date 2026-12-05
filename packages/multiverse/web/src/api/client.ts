@@ -7,7 +7,7 @@ import type {
   CardArt,
   accountInfo, adminInfo,
   AgentToken,
-  PlaytestView, PlaytestAction, PlaytestUiPatch, TableCard, TableObject, CardFace, Zone, Row as TableRow, Mode, Phase,
+  PlaytestView, PlaytestAction, PlaytestUiPatch, PlaytestReply, LeanPlaytest, TableCard, TableObject, CardFace, Zone, Row as TableRow, Mode, Phase,
   PowerProfile, PowerTargetInput, PowerAssessmentInput, BracketMapping,
   DeckState, PublicDeckState, PublicDecision, DeckToken, TokenProducer,
   PublicProfile, Sharing,
@@ -28,7 +28,7 @@ import type {
   SearchResult,
   PlayerStats
 } from "@mtg-ecosystem/deck-builder/contracts";
-export type { PlaytestView, PlaytestAction, PlaytestUiPatch, TableCard, TableObject, CardFace, Zone, TableRow, Mode, Phase };
+export type { PlaytestView, PlaytestAction, PlaytestUiPatch, PlaytestReply, LeanPlaytest, TableCard, TableObject, CardFace, Zone, TableRow, Mode, Phase };
 // Wire types come through the backend's public type-only contract. Product
 // browser code never reaches private backend files or bundles their runtime;
 // a contract change fails typechecking instead of failing at runtime.
@@ -154,10 +154,15 @@ export const api = {
   createInvite: () => request<{code:string}>("POST","/api/admin/invites",{}),
   enqueueJob: (job:"refresh"|"backup") => request("POST","/api/admin/jobs",{job}),
   tableCard: (oracleId: string) => request<{ card: TableCard }>("GET", `/api/cards/${oracleId}/table`),
-  getPlaytest: (deckId: number) => request<{ playtest: PlaytestView | null }>("GET", `/api/decks/${deckId}/playtest`),
+  /** With the table this tab holds, an unchanged one is not sent again. */
+  getPlaytest: (deckId: number, held?: { id: string; version: number }) =>
+    request<{ playtest: PlaytestView | null } | { playtest_held: { id: string; version: number } }>("GET",
+      `/api/decks/${deckId}/playtest${held ? `?held=${encodeURIComponent(`${held.id}:${held.version}`)}` : ""}`),
   startPlaytest: (deckId: number, mode: Mode, previous?: PlaytestView, replace = false) => request<{ playtest: PlaytestView }>("POST", `/api/decks/${deckId}/playtest`, { mode, replace, session_id: previous?.session.id, expected_version: previous?.session.version }),
-  playtestAction: (deckId: number, sessionId: string, version: number, action: PlaytestAction) => request<{ playtest: PlaytestView }>("POST", `/api/decks/${deckId}/playtest/actions`, { session_id: sessionId, expected_version: version, action }),
-  playtestUi: (deckId: number, sessionId: string, version: number, ui: PlaytestUiPatch) => request<{ playtest: PlaytestView }>("PATCH", `/api/decks/${deckId}/playtest/ui`, { session_id: sessionId, expected_version: version, ui }),
+  // Writes ask for lean replies: the change from the table they were sent
+  // against. A server from before them answers with the whole table.
+  playtestAction: (deckId: number, sessionId: string, version: number, action: PlaytestAction) => request<PlaytestReply>("POST", `/api/decks/${deckId}/playtest/actions?reply=lean`, { session_id: sessionId, expected_version: version, action }),
+  playtestUi: (deckId: number, sessionId: string, version: number, ui: PlaytestUiPatch) => request<PlaytestReply>("PATCH", `/api/decks/${deckId}/playtest/ui?reply=lean`, { session_id: sessionId, expected_version: version, ui }),
   playtestObservation: (deckId: number, input: { session_id: string; request_id: string; text: string; oracle_id: string | null; deck_revision?: number }) => request<{ memory: Memory }>("POST", `/api/decks/${deckId}/playtest/observations`, input),
 
   // ---------- decks ----------
