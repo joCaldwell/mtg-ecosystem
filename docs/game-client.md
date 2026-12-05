@@ -120,7 +120,7 @@ a label's optional `source` names the permitted source card (`oracle_id`, and
 | Order | Select and order the allowed number of distinct listed items. |
 | Distribute | Assign exact decimal quantities to the supplied buckets, satisfying their bounds, total and gates. |
 | Number | Enter an exact decimal quantity within the supplied bounds. |
-| Pay | Activate an offered source or finish the production step. At the spending step, allocate the exact price from the available pool. |
+| Pay | Activate an offered source or finish the production step. At the spending step, allocate the exact price from the available pool. Payment advice (below) may propose either. |
 
 Confirmation goes through the durable command journal with the captured context;
 replacing the decision invalidates its indices. The host validates the complete answer.
@@ -150,7 +150,16 @@ decision's view (step, stack, turn), and nothing else. A token passes at most
 once; a refused pass returns the decision to the player, and every observation
 expires yields whose condition ended. Stops are a per-account browser
 preference (the standalone table keeps them in memory), never journaled or
-sent. Untap has no priority and cleanup always stops, even under a yield. Other shapes use the compact form in the prompt bar, labelled with names
+sent. Untap has no priority and cleanup always stops, even under a yield. Paying
+a spell's mana, offered `activate_mana` sources light their objects and a click
+activates one; other sources and finishing answers stay in the bar. The client
+reads `paymentAdvice` for the current token and revision (aborted on change) and
+previews a `plan` with its final pool, or an `answer`; `none` means manual
+payment. A confirmed Auto-pay sends one answer per fresh decision, checking each
+planned source, ability and color pick is offered and the pool then equals
+`pool_after`, then follows core's advised answers until the spell is cast. Any
+mismatch, refused answer, other player's decision or Stop returns payment with a
+note; no token is answered twice. Other shapes use the compact form in the prompt bar, labelled with names
 and permitted images rather than handles; a number names its source. Display keeps core's exact quantities and
 states only supplied characteristics, targets, X and modes; the view gives no
 graveyard order, so a pile shows a top card only when it holds one.

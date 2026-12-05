@@ -9,7 +9,7 @@ test.use({ trace: 'off', screenshot: 'off', video: 'off' });
 const catalog = JSON.parse(readFileSync(new URL('../../../game-engine/tests/fixtures/expected-match-ir.json', import.meta.url), 'utf8'));
 const deck = { commander: catalog.definitions[0].oracle_id, cards: [{ oracle_id: catalog.definitions[0].oracle_id, count: 99 }] };
 const identity = { protocol_version: 2, match_id: opening.resume.match_id, engine_build_id: opening.resume.engine_build_id, server_build_id: opening.resume.server_build_id, catalog_sha256: opening.resume.catalog_sha256 };
-async function host(page: Page, mode: 'discard' | 'payment' | 'land' | 'number' | 'priority' | 'attack' | 'block') {
+async function host(page: Page, mode: 'discard' | 'payment' | 'produce' | 'land' | 'number' | 'priority' | 'attack' | 'block') {
   const read = structuredClone(opening.resume) as SeatResume;
   if (read.state.status !== 'available') throw Error('fixture');
   const hand = read.state.observation.view.objects.filter(object => object.zone.zone === 'hand' && object.owner === 0);
@@ -18,6 +18,9 @@ async function host(page: Page, mode: 'discard' | 'payment' | 'land' | 'number' 
   const pick = {shape:'pick',slots:[{role:{role:'choice'},subject:null,allowed:[0],min:1,max:1,repeat:false}],rules:[]} satisfies Decision['shape'];
   const request: Decision = mode === 'discard' ? {...base,reason:{reason:'discard'},shape:pick,candidates:[{candidate:'object',object:hand[0]!.handle}]}
     : mode === 'payment' ? {...base,reason:{reason:'spend_mana',source:null},candidates:[],shape:{shape:'pay',cost:{generic:'9007199254740993',colored:['U']},pool:{unrestricted:{U:'1',C:'9007199254740993'}},step:{step:'spend'}}}
+    // A spell's mana payment on its produce step: two offered sources on hand objects.
+    : mode === 'produce' ? {...base,reason:{reason:'mana',source:null},candidates:hand.slice(0,2).map(object=>({candidate:'action' as const,action:{action:'activate_mana' as const,object:object.handle}})),
+      shape:{shape:'pay',cost:{generic:'1',colored:['G']},pool:{unrestricted:{}},step:{step:'produce',sources:[0,1]}}}
     : mode === 'land' ? {...base,reason:{reason:'priority'},shape:pick,candidates:[{candidate:'action',action:{action:'play_land',object:hand[0]!.handle}}]}
     : mode === 'priority' ? {...base,reason:{reason:'priority'},shape:{...pick,slots:[{...pick.slots[0]!,allowed:[0,1]}]},candidates:[{candidate:'action',action:{action:'pass'}},{candidate:'action',action:{action:'play_land',object:hand[0]!.handle}}]}
     // Combat-shaped picks over hand objects: one slot per subject, as core sends them.
@@ -33,6 +36,11 @@ async function host(page: Page, mode: 'discard' | 'payment' | 'land' | 'number' 
   }
   read.state.observation.decision_context = null;
   read.state.observation.decision = request;
+  if (mode === 'produce') read.state.observation.view.stack = [{handle:'synthetic-stack',spell:catalog.definitions[0].oracle_id,controller:0,cast_complete:false,targets:[]}];
+  const advice = { protocol_version: 2, revision: read.next, token, kind: 'plan', stack: 'synthetic-stack', activations: [
+    { source: hand[1]!.handle, ability: { ability: 'intrinsic', color: 'G' }, pool_after: { unrestricted: { G: '1' }, restricted: [] } },
+    { source: hand[0]!.handle, ability: { ability: 'intrinsic', color: 'C' }, pool_after: { unrestricted: { G: '1', C: '1' }, restricted: [] } }] };
+  const advised: unknown[] = [];
   if (mode === 'payment') read.state.observation.decision_context = { source: { kind: 'spell', oracle_id: 'synthetic-source', text: '' } };
   const commands: unknown[] = [];
   await page.route('**/client-config.json', route => route.fulfill({ json: { client_config_version: 1, server_origin: 'http://127.0.0.1:18741' } }));
@@ -42,6 +50,7 @@ async function host(page: Page, mode: 'discard' | 'payment' | 'land' | 'number' 
     if (path.endsWith('/presentation')) { await route.fulfill({ status: 404, json: {} }); return; }
     if (path.endsWith('/resume')) { await route.fulfill({ json: read }); return; }
     if (path.endsWith('/events')) { await route.fulfill({ json: { protocol_version: 2, entries: [], next: read.next, has_more: false } }); return; }
+    if (path.endsWith('/payment-advice') && incoming.method() === 'POST') { advised.push(JSON.parse(incoming.postData()!)); await route.fulfill({ json: advice }); return; }
     if (path.endsWith('/commands') && incoming.method() === 'POST') {
       const body = incoming.postData()!, command = JSON.parse(body);
       const saved = await page.evaluate(async () => {
@@ -60,7 +69,7 @@ async function host(page: Page, mode: 'discard' | 'payment' | 'land' | 'number' 
   await page.getByLabel('Single-seat bootstrap file').setInputFiles({ name: 'synthetic-seat.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({ ...identity, bootstrap_version: 1, server_origin: 'http://127.0.0.1:18741', viewer: 0, capability: 'a'.repeat(64) })) });
   await expect(page.getByRole('heading', { name: 'Connected · Seat 1', exact: true })).toBeVisible();
   await page.getByRole('link', { name: 'Open live table' }).click();
-  return { commands, handle: hand[0]!.handle, names: hand.slice(0, 3).map(object => object.handle) };
+  return { commands, advised, handle: hand[0]!.handle, names: hand.slice(0, 3).map(object => object.handle) };
 }
 
 test('live supplied discard submits its original context and journals exact bytes before sending', async ({ page }) => {
@@ -81,6 +90,32 @@ test('live source-bound mana payment preserves exact quantities beyond Number pr
   await page.getByRole('button', { name: 'Confirm choice', exact: true }).click();
   await expect.poll(() => proof.commands.length).toBe(1);
   expect(proof.commands[0]).toEqual({answer:'pay',pay:{step:'spend',unrestricted:{U:'1',C:'9007199254740993'}}});
+});
+
+test('mana payment lights its offered sources, and auto-pay previews and starts the advised plan', async ({ page }) => {
+  const proof = await host(page, 'produce');
+  // The advice read is bound to this decision's token and revision.
+  await expect.poll(() => proof.advised.length).toBe(1);
+  expect(proof.advised[0]).toMatchObject({ protocol_version: 2, token: 'synthetic-current-decision' });
+  await expect(page.getByText(/^Auto-pay: .+ leaving 1 G · 1 C\. Click a highlighted source/)).toBeVisible();
+  // Planned sources light in plan order.
+  const lit = page.getByRole('button', { name: /^\w+: Auto-pay \d/ });
+  await expect(lit).toHaveCount(2);
+  // Clicking a source activates exactly that offered candidate.
+  await page.getByRole('button', { name: /^\w+: Auto-pay 2\b/ }).click();
+  await expect.poll(() => proof.commands.length).toBe(1);
+  expect(proof.commands[0]).toEqual({answer:'pay',pay:{step:'activate',source:0}});
+});
+
+test('auto-pay sends the first planned source, then waits for the host', async ({ page }) => {
+  const proof = await host(page, 'produce');
+  await page.getByRole('button', { name: 'Auto-pay', exact: true }).click();
+  await expect.poll(() => proof.commands.length).toBe(1);
+  expect(proof.commands[0]).toEqual({answer:'pay',pay:{step:'activate',source:1}});
+  await expect(page.getByRole('button', { name: 'Stop auto-pay', exact: true })).toBeVisible();
+  // The host has not answered; no second step is sent for the same decision.
+  await page.waitForTimeout(300);
+  expect(proof.commands.length).toBe(1);
 });
 
 test('qualified producer action label enables explicit object initiation through the journal', async ({ page }) => {

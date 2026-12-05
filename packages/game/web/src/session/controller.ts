@@ -1,4 +1,4 @@
-import type { PublicManifest, SeatResume, StreamPage } from '@multiverse/game-server-sdk';
+import type { PaymentAdviceResponse, PublicManifest, SeatResume, StreamPage } from '@multiverse/game-server-sdk';
 import type { PresentationArtifact } from '../../../generated/presentation.d.ts';
 import type { ExternalStore } from './contracts.ts';
 import { CommandLifecycle, disabledCommand, journalBinding, type CommandContext, type CommandEffects, type CommandSnapshot, type DecisionIntent } from './command.ts';
@@ -13,6 +13,9 @@ export interface ReadTransport {
   poll(after: string, signal: AbortSignal): Promise<StreamPage>;
   /** Null means an explicit missing metadata response, never failed validation. */
   presentation(signal: AbortSignal): Promise<PresentationArtifact | null>;
+  /** Core's read-only preview of the seat's current payment, bound to the
+   * decision token and the revision it was offered at. */
+  paymentAdvice?(revision: string, token: string, signal: AbortSignal): Promise<PaymentAdviceResponse>;
 }
 export interface Authorization { readonly binding: ReadBinding; readonly transport: ReadTransport; readonly commands?: CommandEffects }
 export interface SessionEffects<Input> {
@@ -41,6 +44,7 @@ interface Run {
   pollCancel: ReturnType<SessionEffects<unknown>['cancellation']> | null;
   release: (() => void) | null;
   commands: CommandLifecycle | null;
+  transport?: ReadTransport;
   commandsBinding?: import('./contracts.ts').JournalBinding;
   finishing: boolean;
   refresh: boolean;
@@ -78,6 +82,13 @@ export class ReadSession<Input> implements ExternalStore<ReadSnapshot> {
     if (!decision) return null;
     return immutable({ binding: run.commandsBinding!, incarnation: run.incarnation, revision: snapshot.read.next, token: decision.token });
   };
+  /** Payment advice for a decision of this authorization; null without a
+   * current session. The read ends with the session or the caller's signal. */
+  paymentAdvice = async (request: { readonly revision: string; readonly token: string }, signal: AbortSignal): Promise<PaymentAdviceResponse | null> => {
+    const run = this.#run;
+    if (!run || !this.#current(run) || !run.transport?.paymentAdvice) return null;
+    return run.transport.paymentAdvice(request.revision, request.token, AbortSignal.any([signal, run.cancel.signal]));
+  };
   submitIntent = async (intent: DecisionIntent): Promise<void> => { await this.#run?.commands?.submitIntent(intent); };
   retryCommand = async (): Promise<void> => { await this.#run?.commands?.reconcile(true); };
   cancelQueuedCommand = async (): Promise<void> => { await this.#run?.commands?.cancelQueued(); };
@@ -95,6 +106,7 @@ export class ReadSession<Input> implements ExternalStore<ReadSnapshot> {
     try {
       const { binding, transport, commands } = await this.#effects.authorize(input, signal);
       if (!this.#current(run)) return;
+      run.transport = transport;
       this.#update({ connection: 'owning', binding });
       const release = await this.#effects.acquire(binding, signal);
       if (!this.#current(run)) { release?.(); return; }

@@ -54,10 +54,9 @@ opponents playing their own decks have landed.
 3. **Live client on the table.** The live game renders on the shared table:
    supplied candidates light up, a click casts or targets, and one prompt bar
    holds the rest with a contextual Space action; attackers and blockers pair
-   by clicking, and phase stops and yields pass priority for the player.
-   Remaining: payment by clicking and an auto-pay preview (SDK-2), readable
-   non-object candidates (SDK-1) and graveyard order (SDK-3), all engine items
-   first.
+   by clicking, phase stops and yields pass priority for the player, and mana
+   is paid by clicking sources or a confirmed auto-pay of core's advice.
+   Remaining: graveyard order (SDK-3), an engine item first.
 4. **Engine on/off (future goal).** Build a board by hand, then let the engine
    resolve from it. Needs an engine entry point that loads a manual state (an
    engine plan item then). Two verbs as in Forge: *place* without triggers and
