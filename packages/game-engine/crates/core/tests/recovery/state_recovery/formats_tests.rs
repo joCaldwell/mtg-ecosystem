@@ -34,7 +34,7 @@ use std::collections::BTreeSet;
 
 const OBSERVATION_PIN: (u32, &str) = (
     119,
-    "7bab54fd783a434e6dd5ea4cf8a1dde8453dcfc860b28c03466c5e6d51718cb7",
+    "ebfdc9b69f9659bc0975a9d47ee067d833f432da3313475920170c37eec7aa54",
 );
 const SNAPSHOT_PIN: (u32, &str) = (
     151,
@@ -2777,8 +2777,8 @@ fn new_trigger_evidence_shapes() -> [String; 4] {
         outpowered: true,
         attached_player: None,
     };
-    let movement = TriggerEventWitness::ResolutionMoved {
-        movement: MoveOutcome {
+    let movement = TriggerEventWitness::ResolutionPerformed {
+        movement: Some(MoveOutcome {
             previous: change.successor,
             successor: ObjectId {
                 incarnation: change.successor.incarnation + 1,
@@ -2787,7 +2787,7 @@ fn new_trigger_evidence_shapes() -> [String; 4] {
             from: change.destination,
             destination: Zone::Exile,
             redirect: None,
-        },
+        }),
     };
     let attacked = TriggerEventWitness::AttackDeclared {
         player: PlayerId(0),

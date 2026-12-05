@@ -2,7 +2,7 @@
 //! Delayed step triggers lower a one-shot body through the shared verb lowerer,
 //! or move the objects the immediately preceding creation made (CR 603.7c).
 //! A reflexive trigger after a resolution payment is that payment's body
-//! (`control::peel`); one after an optional exile reads the exile's result.
+//! (`control::peel`); one after an action reads that action's result.
 //! Departure-trigger returns require a captured object and are rejected until
 //! that capture and its event can be expressed in the ordinary delayed path.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
@@ -193,73 +193,30 @@ fn created_result(
     Ok(u32::try_from(producer).ok())
 }
 
-/// CR 603.12: "you may exile it. When you do, ..." reads the exile's actual
-/// result, not a payment decision, so the whole body lowers here.
-pub(super) fn reflexive_after_exile<'a>(
-    effects: &'a [ast::Sentence],
-    site: &control::Site<'_>,
-    line: &str,
-) -> Result<Option<TriggerBody<'a>>, Failure> {
-    let [before, after] = effects else {
-        return Ok(None);
-    };
-    let (
-        Some(action @ ast::Effect::Exile(exile)),
-        Some(trigger_step @ ast::Effect::CreateReflexiveTrigger(trigger)),
-    ) = (sole_step(before), sole_step(after))
-    else {
-        return Ok(None);
-    };
-    reads_only(trigger_step, &["event", "effects"])?;
-    if !performed_by_you(trigger) {
-        return Err(reject("preceding_action"));
-    }
-    let [sentence] = trigger.effects.as_slice() else {
-        return Err(reject("body"));
-    };
-    sole_step(sentence).ok_or_else(|| reject("body"))?;
-    let segments = site.resolution.segments(site.index)?;
-    if !certified_sentence(&segments, line, "/effects/1")
-        .is_some_and(|text| text.starts_with("When you do, "))
-    {
-        return Err(reject("printed_preceding_action"));
-    }
-    reads_only(action, &["what", "optional"])?;
-    if exile.optional.is_none()
-        || !matches!(exile.what.as_ref(), ast::ObjectRef::It(_))
-        || certified_sentence(&segments, line, "/effects/0") != Some("you may exile it.")
-    {
-        return Err(reject("optional_exile"));
-    }
-    Ok(Some(TriggerBody::ReflexiveAfterOptionalMove(sentence)))
-}
-
 /// "When you do": the event is the preceding action of "you".
 pub(crate) fn performed_by_you(trigger: &ast::EffectCreateReflexiveTrigger) -> bool {
     matches!(trigger.event.as_ref(), ast::EffectCreateReflexiveTriggerEvent::PrecedingAction(action)
         if action.performed && matches!(action.who.as_ref(), ast::PlayerRef::You(_)))
 }
 
-/// CR 603.12: "When you do, ..." after a resolution payment. `control::peel`
-/// wraps this step in that payment's `IfPays`, whose decision to pay is the
-/// event (CR 118.12). The body is its own ability with its own targets and
-/// scope, whose source is the creating ability's source (CR 603.7, 603.7e).
-pub(crate) fn paid_reflexive(
+/// CR 603.12: "When you do, ...". After a resolution payment,
+/// `control::peel` wraps this step in that payment's `IfPays`, whose
+/// decision to pay is the event (CR 118.12). After the one action of the
+/// sentence before it, the event is that action's result: this step joins
+/// the action's instruction and reads it ([`performed_step`]). The body is
+/// its own ability with its own targets and scope, whose source is the
+/// creating ability's source (CR 603.7, 603.7e).
+pub(crate) fn reflexive(
+    cx: &mut crate::rules::StepCx<'_>,
     trigger: &ast::EffectCreateReflexiveTrigger,
-    context: Context,
-    source_block: u32,
 ) -> Result<Instruction, Failure> {
-    // CR 603.7d: a spell's reflexive trigger has the spell as its source,
-    // which core's resolution triggers do not prove.
-    if context == Context::Spell {
-        return Err(reject("spell_source"));
-    }
-    if !performed_by_you(trigger) {
-        return Err(reject("preceding_action"));
-    }
-    if trigger.effects.is_empty() {
-        return Err(reject("body"));
-    }
+    let you = reflexive_actor(trigger, cx.context)?;
+    let when = match crate::references::performed_producer(you) {
+        Some((_, at)) => kir::ReflexiveWhen::Performed {
+            step: performed_step(cx, at)?,
+        },
+        None => kir::ReflexiveWhen::Paid,
+    };
     for sentence in &trigger.effects {
         direct_sentence(sentence)?;
     }
@@ -267,7 +224,7 @@ pub(crate) fn paid_reflexive(
     append_spell_effects(
         &mut program,
         &trigger.effects,
-        source_block as usize,
+        cx.source_block as usize,
         &mut BTreeMap::new(),
         Scope::default(),
         Context::Triggered,
@@ -276,62 +233,62 @@ pub(crate) fn paid_reflexive(
     )?;
     Ok(Instruction::Kernel {
         node: Node::Reflexive {
-            when: kir::ReflexiveWhen::Paid,
+            when,
             program: Box::new(program),
         },
-        source_block,
+        source_block: cx.source_block,
     })
 }
 
-pub(super) fn lower_exile_reflexive(
-    sentence: &ast::Sentence,
-    condition: &TriggerCondition,
-    source_block: u32,
-) -> Result<Instruction, Failure> {
-    if *condition.pattern() != EventPattern::self_dies() {
-        return Err(reject("death_of_source"));
+/// The "you" whose preceding action a reflexive trigger in `context`
+/// reads, once its source and body are admitted.
+pub(crate) fn reflexive_actor(
+    trigger: &ast::EffectCreateReflexiveTrigger,
+    context: Context,
+) -> Result<&ast::PlayerRef, Failure> {
+    // CR 603.7d: a spell's reflexive trigger has the spell as its source,
+    // which core's resolution triggers do not prove.
+    if context == Context::Spell {
+        return Err(reject("spell_source"));
     }
-    let [ast::Effect::ReturnToHand(step)] = sentence.steps.as_slice() else {
-        return Err(reject("exile_followup"));
+    let ast::EffectCreateReflexiveTriggerEvent::PrecedingAction(action) = trigger.event.as_ref()
+    else {
+        return Err(reject("preceding_action"));
     };
-    if step.to != ast::EffectReturnToHandTo::Your {
-        return Err(reject("exile_followup_recipient"));
+    if !performed_by_you(trigger) {
+        return Err(reject("preceding_action"));
     }
-    direct_sentence(sentence)?;
-    let mut program = SpellProgram::instructions(SpellTiming::Instant);
-    append_spell_effects(
-        &mut program,
-        std::slice::from_ref(sentence),
-        source_block as usize,
-        &mut BTreeMap::new(),
-        Scope::default(),
-        Context::Triggered,
-        // CR 603.7, 603.12: the created trigger is its own ability.
-        &VarIds::default(),
-    )?;
-    Ok(Instruction::Kernel {
-        node: Node::Seq(vec![
-            Node::Optional {
-                chooser: PlayerExpr::you(Context::Triggered),
-                node: Box::new(Node::Do(kir::Verb::Move {
-                    what: kir::SetExpr::One {
-                        object: kir::Ref::EventObject {
-                            role: kir::EventObjectRole::ZoneChangeSuccessor,
-                        },
-                    },
-                    to: kir::Destination::Exile,
-                })),
-            },
-            Node::Reflexive {
-                when: kir::ReflexiveWhen::Moved {
-                    step: 0,
-                    to: kir::ResultZone::Exile,
-                },
-                program: Box::new(program),
-            },
-        ]),
-        source_block,
-    })
+    if trigger.effects.is_empty() {
+        return Err(reject("body"));
+    }
+    Ok(&action.who)
+}
+
+/// CR 603.12, 608.2c: the producing action lowered to `at`, the block's
+/// last instruction, and is the controller's own admitted action
+/// ([`kir::performed_producer`]). The trigger joins it in one sequence,
+/// where the action is step 0. A "may" the peel left for that action wraps
+/// only that member later (`control::apply`); the checker then proves the
+/// chooser.
+fn performed_step(cx: &mut crate::rules::StepCx<'_>, at: Option<usize>) -> Result<u32, Failure> {
+    let instructions = &cx.program.instructions;
+    let Some(from) = at.filter(|at| at + 1 == instructions.len()) else {
+        return Err(reject("producer"));
+    };
+    let Instruction::Kernel { node, source_block } = &instructions[from];
+    if from < cx.floor.instructions || *source_block != cx.source_block || cx.result_from.is_some()
+    {
+        return Err(reject("producer"));
+    }
+    kir::performed_producer(node).map_err(|rejection| {
+        reject(match rejection {
+            kir::PerformedRejection::Producer => "producer",
+            kir::PerformedRejection::Verb => "performed_verb",
+            kir::PerformedRejection::Actor => "actor",
+        })
+    })?;
+    cx.result_from = Some(from);
+    Ok(0)
 }
 
 fn sole_step(sentence: &ast::Sentence) -> Option<&ast::Effect> {
@@ -351,16 +308,4 @@ fn sole_step(sentence: &ast::Sentence) -> Option<&ast::Effect> {
         return None;
     };
     Some(step)
-}
-
-fn certified_sentence<'a>(
-    segments: &[(Vec<String>, usize, usize)],
-    line: &'a str,
-    field: &str,
-) -> Option<&'a str> {
-    segments.iter().find_map(|(fields, start, end)| {
-        (fields == &[field])
-            .then(|| line.get(*start..*end))
-            .flatten()
-    })
 }

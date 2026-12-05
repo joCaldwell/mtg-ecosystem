@@ -2818,9 +2818,8 @@ export type ReflexiveWhen =
       performed: "paid";
     }
   | {
-      performed: "moved";
+      performed: "performed";
       step: number;
-      to: ResultZone;
     };
 /**
  * This interface was referenced by `StreamPage`'s JSON-Schema

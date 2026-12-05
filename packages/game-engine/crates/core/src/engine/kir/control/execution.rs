@@ -1065,10 +1065,10 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
             ..
         } => txn.return_kernel(task.resume)?,
         Node::Reflexive {
-            when: mtg_contracts::kir::ReflexiveWhen::Moved { step, to },
+            when: mtg_contracts::kir::ReflexiveWhen::Performed { step },
             ..
         } => {
-            txn.collect_reflexive_step_move(&task, *step, *to)?;
+            txn.collect_reflexive_step(&task, *step)?;
             txn.return_kernel(task.resume)?;
         }
         Node::Delayed { .. } => {

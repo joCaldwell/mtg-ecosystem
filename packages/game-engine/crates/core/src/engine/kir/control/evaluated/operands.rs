@@ -23,13 +23,12 @@ impl RulesTxn {
 
     /// CR 603.12, 608.2c: the result of the earlier action supplies the event.
     #[inline]
-    pub(in crate::engine::kir::control) fn collect_reflexive_step_move(
+    pub(in crate::engine::kir::control) fn collect_reflexive_step(
         &mut self,
         task: &Task,
         step: u32,
-        to: ResultZone,
     ) -> Result<(), String> {
-        collect_reflexive_step_move(self, task, step, to)
+        collect_reflexive_step(self, task, step)
     }
 
     #[inline]
@@ -312,17 +311,60 @@ pub(super) fn record_evaluated_result(
     Ok(())
 }
 
-fn collect_reflexive_step_move(
-    txn: &mut RulesTxn,
-    task: &Task,
-    step: u32,
-    to: ResultZone,
-) -> Result<(), String> {
+/// CR 603.12, 603.12a: the action at `step`, just before the trigger, was
+/// performed when its result amount is positive: tokens created (CR 111.1),
+/// cards milled (CR 701.17b), permanents sacrificed, or objects moved to
+/// exile or the battlefield (`kir::performed_producer`). A declined "may"
+/// leaves no result. One instruction is one occurrence, so the trigger
+/// fires once, on the result's first event.
+fn collect_reflexive_step(txn: &mut RulesTxn, task: &Task, step: u32) -> Result<(), String> {
+    let (parent, current) = txn
+        .enclosing_seq(task)
+        .ok_or("reflexive trigger outside sequence")?;
+    let (Node::Seq(nodes), _) = txn.node_at(&parent)? else {
+        return Err("reflexive trigger outside sequence".into());
+    };
+    if step.checked_add(1) != Some(current) {
+        return Err("reflexive trigger producer is not adjacent".into());
+    }
+    let verb = nodes
+        .get(step as usize)
+        .ok_or("missing reflexive trigger producer")
+        .and_then(|node| kir::performed_producer(node).map_err(|rejection| rejection.detail()))?;
+    let to = match verb {
+        Verb::Move {
+            to: kir::Destination::Exile,
+            ..
+        } => Some(Zone::Exile),
+        Verb::Move {
+            to: kir::Destination::Battlefield { .. },
+            ..
+        } => Some(Zone::Battlefield),
+        Verb::Move { .. } => return Err("reflexive movement without a result zone".into()),
+        _ => None,
+    };
     let Some(result) = txn.read_step_result(task, step)? else {
         return Ok(());
     };
-    let ([event], [member]) = (result.events.as_slice(), result.objects.as_slice()) else {
+    if result
+        .amount
+        .as_ref()
+        .is_none_or(|amount| *amount <= Quantity::zero())
+    {
         return Ok(());
+    }
+    // CR 614.6: a keyword action is performed wherever a replacement sent
+    // what it moved, so only a move reads its one movement.
+    let Some(to) = to else {
+        let event = result
+            .events
+            .first()
+            .cloned()
+            .ok_or("performed step without an event")?;
+        return txn.collect_reflexive_performed(event, None);
+    };
+    let ([event], [member]) = (result.events.as_slice(), result.objects.as_slice()) else {
+        return Err("reflexive move requires one moved object".into());
     };
     let (event, member) = (event.clone(), member.clone());
     let actual = txn
@@ -333,11 +375,11 @@ fn collect_reflexive_step_move(
             movement.previous == member.prior
                 && Some(movement.successor) == member.successor
                 && Some(movement.destination) == member.destination
-                && movement.destination == RulesTxn::result_zone(to)
+                && movement.destination == to
         })
         .cloned()
         .ok_or("missing actual for reflexive move")?;
-    txn.collect_reflexive_move(event, actual)
+    txn.collect_reflexive_performed(event, Some(actual))
 }
 
 fn result_zone(zone: ResultZone) -> Zone {

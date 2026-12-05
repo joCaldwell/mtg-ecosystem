@@ -16,7 +16,7 @@ const SAVAI_THUNDERMANE: &str = record!("620a2037-8bf5-48e0-af94-f4f7d3650c60");
 const BELOVED_BEGGAR: &str = record!("74c9cc13-c03f-4322-82af-b7bce1f2a0d8");
 const FLOURISHING_FOX: &str = record!("44add927-4e6b-408e-907f-6a665add8b16");
 
-fn deliveries(g: &Game) -> usize {
+pub(super) fn deliveries(g: &Game) -> usize {
     g.trace()
         .diagnostics()
         .filter(|e| {
@@ -371,7 +371,7 @@ fn lawbringer_paid(seats: u8) -> (Game, Decision<Rules>) {
 
 /// No payment, no trigger: the payment declined, or impossible because no
 /// other creature can be sacrificed, so nothing is asked (CR 118.3).
-fn no_reflexive_trigger(g: &mut Game) {
+pub(super) fn no_reflexive_trigger(g: &mut Game) {
     for _ in 0..64 {
         let d = Driver::request(g, u64::MAX);
         assert_ne!(d.reason, Reason::OptionalEffect);

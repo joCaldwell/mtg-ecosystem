@@ -454,6 +454,9 @@ struct StepProducer {
     /// Even an empty mandatory discard or sacrifice round settles its
     /// player projection. A guarded leaf can skip the round altogether.
     settled_group_movement: bool,
+    /// CR 603.12: whether "When you do" may read this step, and whether
+    /// it is then a move ([`signatures::performed_producer`]).
+    performed: Result<bool, signatures::PerformedRejection>,
 }
 
 impl StepProducer {
@@ -494,6 +497,8 @@ impl StepProducer {
                 _ => false,
             },
             settled_group_movement: node.verb().and_then(group_movement_player).is_some(),
+            performed: signatures::performed_producer(node)
+                .map(|verb| matches!(verb, Verb::Move { .. })),
         })
     }
 }
@@ -1917,7 +1922,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                         && (matches!(
                             node,
                             Node::Reflexive {
-                                when: ReflexiveWhen::Moved { .. },
+                                when: ReflexiveWhen::Performed { .. },
                                 ..
                             }
                         ) || matches!(node, Node::IfPays { .. })
@@ -2602,7 +2607,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             }
             Node::Reflexive { when, program } => {
                 if self.scan {
-                    if let ReflexiveWhen::Moved { step, .. } = when {
+                    if let ReflexiveWhen::Performed { step } = when {
                         self.step_reads.insert(*step);
                     }
                     if self.event_subject.is_some() {
@@ -2618,19 +2623,33 @@ impl<'a, 'e> Walk<'a, 'e> {
                     ReflexiveWhen::Paid => {
                         return unaudited("reflexive trigger outside its payment");
                     }
-                    ReflexiveWhen::Moved { step, to } => {
-                        self.set(&SetExpr::LiveResult {
-                            step: *step,
-                            zone: *to,
-                            filter: Pred::default(),
-                        })?;
-                        if !self
-                            .steps
-                            .get(*step as usize)
-                            .and_then(Option::as_ref)
-                            .is_some_and(|producer| producer.singleton_move)
-                        {
-                            return unaudited("reflexive movement requires one moved object");
+                    // CR 603.12: "When you do" names the action immediately
+                    // before it, the controller's own action whose result
+                    // amount counts it (`performed_producer`).
+                    ReflexiveWhen::Performed { step } => {
+                        if *step as usize + 1 != self.steps.len() {
+                            return unaudited("reflexive trigger producer adjacency");
+                        }
+                        let Some(producer) =
+                            self.steps.get(*step as usize).and_then(Option::as_ref)
+                        else {
+                            return unaudited(signatures::PerformedRejection::Producer.detail());
+                        };
+                        let (moves, singleton_move, zone) = match producer.performed {
+                            Ok(moves) => (moves, producer.singleton_move, producer.result_zone),
+                            Err(rejection) => return unaudited(rejection.detail()),
+                        };
+                        // The witness carries the one movement, which must
+                        // arrive in its verb's own zone (CR 400.7, 608.2c).
+                        if moves {
+                            let Some(zone) = zone.filter(|_| singleton_move) else {
+                                return unaudited("reflexive movement requires one moved object");
+                            };
+                            self.set(&SetExpr::LiveResult {
+                                step: *step,
+                                zone,
+                                filter: Pred::default(),
+                            })?;
                         }
                     }
                 }
