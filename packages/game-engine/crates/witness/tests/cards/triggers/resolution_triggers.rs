@@ -175,6 +175,62 @@ fn resolution_created_end_step_token_survives_the_activated_sources_sacrifice() 
     assert_recoverable((&g).into());
 }
 
+/// The existing next-end-step token program can also name a checked
+/// predefined recipe. The source has left before the follow-up creates it.
+#[test]
+fn resolution_created_blood_uses_the_delayed_programs_exact_recipe() {
+    use mtg_contracts::kir::{Node, TokenSpec};
+
+    let mut definitions = compiled(&[TRANSLUMINANT], true);
+    let maker = &mut definitions[0];
+    let Instruction::Kernel {
+        node: Node::Delayed { program, .. },
+        ..
+    } = &mut maker.activated[0].program.instructions[0]
+    else {
+        panic!("expected the existing delayed token program");
+    };
+    let Instruction::Kernel {
+        node: Node::Do(Verb::CreateTokens { token, .. }),
+        ..
+    } = &mut program.instructions[0]
+    else {
+        panic!("expected the delayed token creation");
+    };
+    *token = TokenSpec::Predefined {
+        kind: PredefinedToken::Blood,
+    };
+    maker.capabilities = maker.requirements();
+
+    let mut g = Game::with_trace(
+        prepare(
+            board_with(definitions, TurnStep::PostcombatMain)
+                .permanent_or_hand("Transluminant", 0, 0, false)
+                .permanent_or_hand("Plains", 0, 0, false),
+        ),
+        TraceMode::Detailed,
+    );
+    let source = Driver::object(&g, 0);
+    Driver::action(
+        &mut g,
+        Action::ActivateAbility {
+            object: source,
+            ability: ActivatedAbilityIdentity::Printed { index: 0 },
+        },
+    );
+    mtg_witness::equipped::pay_to_priority(&mut g, u64::MAX, vec![]);
+    settle(&mut g);
+    drive(&mut g, &[], triggered);
+    settle(&mut g);
+    let (id, identity) = g.state.rules.tokens.iter().next().unwrap();
+    assert_eq!(identity.source, source);
+    assert_eq!(
+        identity.definition,
+        PredefinedToken::Blood.definition(format!("token:{}", id.0))
+    );
+    assert_recoverable((&g).into());
+}
+
 #[test]
 fn resolution_created_reflexive_targets_after_the_payment() {
     let mut game = Game::new(prepare(

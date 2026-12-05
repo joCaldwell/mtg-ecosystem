@@ -8,6 +8,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use mtg_contracts::kir::{Amount, Verb};
 use mtg_core::testkit::*;
+mod predefined;
 
 macro_rules! record {
     ($id:literal) => {

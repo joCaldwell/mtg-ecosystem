@@ -477,36 +477,19 @@ fn printed_moves(
     for source in sources {
         let abilities = &txn.copiable_definition(source.id)?.static_abilities;
         for (index, ability) in abilities.iter().enumerate() {
-            let StaticEffect::Rule {
-                rule:
-                    StaticRule::Replacement {
-                        effect:
-                            ReplacementRule::Move {
-                                affects,
-                                from,
-                                to,
-                                instead: Destination::Exile,
-                            },
-                    },
-                condition: None,
-            } = &ability.effect
-            else {
+            let Some((affects, instead)) = printed_move(ability, subject.zone, destination) else {
                 continue;
             };
-            if !from
-                .as_ref()
-                .is_none_or(|zone| zone_matches(subject.zone, zone))
-                || !zone_matches(destination, to)
-            {
-                continue;
-            }
             let matches = match affects {
                 Scope::Source => source.id == subject.id,
                 Scope::Matching {
                     filter,
                     member: None,
                 } if source.present_on_battlefield() && (token.is_none() || is_token) => {
-                    matches_subject(txn, filter, subject, is_token)?
+                    matches_subject(filter, is_token, &|kind| {
+                        Ok(subject.hideaway.is_none()
+                            && txn.characteristics(subject.id)?.has_type(kind))
+                    })?
                 }
                 _ => false,
             };
@@ -516,12 +499,97 @@ fn printed_moves(
                         source: source.id,
                         ability: u32::try_from(index).map_err(|_| "static ability index")?,
                     },
-                    Zone::Exile,
+                    instead,
                 );
             }
         }
     }
     Ok(())
+}
+
+fn printed_move(
+    ability: &StaticAbility,
+    origin: Zone,
+    destination: Zone,
+) -> Option<(&Scope, Zone)> {
+    let StaticEffect::Rule {
+        rule:
+            StaticRule::Replacement {
+                effect:
+                    ReplacementRule::Move {
+                        affects,
+                        from,
+                        to,
+                        instead: Destination::Exile,
+                    },
+            },
+        condition: None,
+    } = &ability.effect
+    else {
+        return None;
+    };
+    (from.as_ref().is_none_or(|zone| zone_matches(origin, zone)) && zone_matches(destination, to))
+        .then_some((affects, Zone::Exile))
+}
+
+/// CR 614.6, 701.9: the chosen cost retains its settled move. An external
+/// rule may have left the battlefield since then, so read its printed rule
+/// and the discarded card's frozen facts instead of enumerating live rules.
+pub(in crate::engine) fn paid_move_destination(
+    txn: &RulesTxn,
+    before: &ObjectBefore,
+    movement: &MoveOutcome,
+    proposed: Zone,
+) -> Result<bool, String> {
+    let Some(redirect) = &movement.redirect else {
+        return Ok(movement.destination == proposed);
+    };
+    if redirect.proposed_destination != proposed
+        || redirect.destination == proposed
+        || redirect.destination != movement.destination
+    {
+        return Ok(false);
+    }
+    // The admitted move replacements for a chosen cost are printed rules.
+    // The remaining keys apply to stack departures, battlefield departures,
+    // or hand/library proposals for commanders.
+    let [MoveReplacementKey::Static { source, ability }] = redirect.applied.as_slice() else {
+        return Ok(false);
+    };
+    let source_definition = txn.definition(source.card)?;
+    let faces = if source_definition.transforms() {
+        &[CardFace::Front, CardFace::Back][..]
+    } else {
+        std::slice::from_ref(&source.face)
+    };
+    for &face in faces {
+        let Some((affects, destination)) = source_definition
+            .face(face)
+            .and_then(|face| face.static_abilities.get(*ability as usize))
+            .and_then(|ability| printed_move(ability, before.zone, proposed))
+        else {
+            continue;
+        };
+        if destination != redirect.destination {
+            continue;
+        }
+        let matches = match affects {
+            Scope::Source => *source == before.object,
+            Scope::Matching {
+                member: None,
+                filter,
+            } if *source != before.object && matches!(proposed, Zone::Graveyard { .. }) => {
+                matches_subject(filter, false, &|kind| {
+                    Ok(before.characteristics.has_type(kind))
+                })?
+            }
+            _ => false,
+        };
+        if matches {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 fn zone_matches(proposed: Zone, zone: &ZoneExpr) -> bool {
@@ -535,22 +603,19 @@ fn zone_matches(proposed: Zone, zone: &ZoneExpr) -> bool {
 }
 
 fn matches_subject(
-    txn: &RulesTxn,
     filter: &Pred,
-    subject: &Object,
     token: bool,
+    has_type: &impl Fn(CardKind) -> Result<bool, String>,
 ) -> Result<bool, String> {
     for atom in &filter.0 {
         let matched = match atom {
-            Atom::Type { kind } => {
-                subject.hideaway.is_none() && txn.characteristics(subject.id)?.has_type(*kind)
-            }
+            Atom::Type { kind } => has_type(*kind)?,
             Atom::Token => token,
             Atom::NotToken => !token,
             Atom::AnyOf { alternatives } => {
                 let mut found = false;
                 for alternative in alternatives {
-                    if matches_subject(txn, alternative, subject, token)? {
+                    if matches_subject(alternative, token, has_type)? {
                         found = true;
                         break;
                     }
