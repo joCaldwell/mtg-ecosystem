@@ -138,6 +138,11 @@ fn validate_permanent_mana_costs(
     let o = txn.current(source)?;
     let a = &txn.mana_ability_at(source, slot)?;
     let index = slot.printed();
+    // CR 602.5, 605.1a: a ban that covers mana abilities forbids printed
+    // and granted slots alike (CR 101.2a).
+    if txn.activation_prohibited(source, true)? {
+        return Err("a static ability prohibits activating this mana ability".into());
+    }
     if !o.present_on_battlefield()
         || o.controller != player
         || !txn.is_live(player)

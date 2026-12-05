@@ -345,6 +345,9 @@ pub enum Capability {
     QuantityReplacementV1,
     /// CR 615.12: damage that can't be prevented.
     UnpreventableDamageV1,
+    /// CR 602.5: a static rule that activated abilities of the affected
+    /// permanents can't be activated.
+    ActivationProhibitionV1,
     /// CR 604.3, 613.4a: a characteristic-defining ability that defines the
     /// source's power and/or toughness in every zone.
     CharacteristicPowerToughnessV1,

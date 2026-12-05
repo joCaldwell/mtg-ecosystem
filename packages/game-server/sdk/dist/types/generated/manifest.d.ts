@@ -2322,6 +2322,7 @@ export type Capability =
   | "static_damage_replacement_v1"
   | "quantity_replacement_v1"
   | "unpreventable_damage_v1"
+  | "activation_prohibition_v1"
   | "characteristic_power_toughness_v1"
   | "transforming_double_faced_v1"
   | "adventurer_v1"
@@ -2533,6 +2534,11 @@ export type StaticRule =
   | {
       event: DamageEvent;
       rule: "damage_cant_be_prevented";
+    }
+  | {
+      abilities: ActivationBan;
+      affects: Scope;
+      rule: "activation_prohibition";
     };
 /**
  * This interface was referenced by `PublicManifest`'s JSON-Schema
@@ -2692,6 +2698,14 @@ export type ReplacementOrigin = "effect" | "any";
  * via the `definition` "CounterRecipients".
  */
 export type CounterRecipients = "permanents" | "creatures";
+/**
+ * CR 602.5, 605.1a: the activated abilities a prohibition forbids. The
+ * wider ban orders greater, so several prohibitions combine by `max`.
+ *
+ * This interface was referenced by `PublicManifest`'s JSON-Schema
+ * via the `definition` "ActivationBan".
+ */
+export type ActivationBan = "non_mana" | "all";
 
 /**
  * Only public open-decklist facts. No seed, private profile digest or state ID.
