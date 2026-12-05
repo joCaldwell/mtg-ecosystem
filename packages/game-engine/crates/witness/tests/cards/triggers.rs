@@ -35,6 +35,7 @@ mod keyword_triggers;
 mod object_events;
 mod object_roles;
 mod observed_events;
+mod pending_death_watches;
 mod pending_step_watches;
 mod resolution_triggers;
 mod resolving_life_gain;

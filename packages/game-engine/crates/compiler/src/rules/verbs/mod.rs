@@ -51,6 +51,7 @@ pub(crate) struct StepCx<'a> {
     pub event: EventRoles,
     /// CR 201.5, 700.7: the trigger's event object is the source itself.
     pub event_is_source: bool,
+    pub spell_source: bool,
     /// CR 700.2: the current mode's first target and instruction.
     pub floor: Floor,
     /// CR 608.2c: the object performing this step ("this creature deals
@@ -839,6 +840,7 @@ pub(crate) fn append_spell_effects(
                 context,
                 event,
                 event_is_source: scope.event_is_source,
+                spell_source: context == Context::Spell || scope.spell_source,
                 floor: scope.floor,
                 subject: None,
                 source_block,
@@ -868,6 +870,7 @@ pub(crate) fn append_spell_effects(
                 slots: &mut *slots,
                 event,
                 event_is_source: scope.event_is_source,
+                spell_source: context == Context::Spell || scope.spell_source,
                 floor: scope.floor,
                 subject: None,
                 context,
@@ -1214,9 +1217,33 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
         E::CreateDelayedTrigger(e) => {
             reads_only(
                 s,
-                &["trigger", "effects", "occurrence", "nextOnly", "targets"],
+                &[
+                    "trigger",
+                    "effects",
+                    "occurrence",
+                    "nextOnly",
+                    "targets",
+                    "duration",
+                ],
             )?;
-            compose::resolution_triggers::delayed(e, cx.context, cx.source_block, cx.program)
+            let watched_target = match (e.duration.as_deref(), e.trigger.as_ref()) {
+                (Some(ast::Duration::ThisTurn(_)), ast::Trigger::Dies(death))
+                    if e.trigger.first_unread_field(&["what"]).is_none() =>
+                {
+                    match referent::permanent(cx, &death.what)? {
+                        Ref::Target { slot } => Some(slot),
+                        _ => None,
+                    }
+                }
+                _ => None,
+            };
+            compose::resolution_triggers::delayed(
+                e,
+                cx.context,
+                cx.source_block,
+                cx.program,
+                watched_target,
+            )
         }
         // CR 603.12: reached only as the body of the payment it reads
         // (`compose::control::peel`).
@@ -1693,6 +1720,7 @@ mod tests {
             slots: &mut slots,
             event: EventRoles::default(),
             event_is_source: false,
+            spell_source: true,
             floor: Floor::default(),
             subject: None,
             context: Context::Spell,

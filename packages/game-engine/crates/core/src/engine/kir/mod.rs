@@ -154,8 +154,13 @@ fn execute_kernel(
     if matches!(node, Node::Do(Verb::CopySpell { .. })) {
         return txn.begin_spell_copies(frame);
     }
-    if let Node::Delayed { capture_from, .. } = &node {
-        return txn.execute_delayed_trigger(frame, *capture_from);
+    if let Node::Delayed {
+        event,
+        capture_from,
+        ..
+    } = &node
+    {
+        return txn.execute_delayed_trigger(frame, event, *capture_from);
     }
     if node.verb().is_some_and(Verb::is_evaluated) {
         return txn.begin_kernel_control(frame);
