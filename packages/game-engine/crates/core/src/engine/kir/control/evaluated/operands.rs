@@ -313,8 +313,7 @@ pub(super) fn record_evaluated_result(
 
 /// CR 603.12, 603.12a: the action at `step`, just before the trigger, was
 /// performed when its result amount is positive: tokens created (CR 111.1),
-/// damage dealt after prevention (CR 120.4b, 615), cards milled (CR
-/// 701.17b), permanents sacrificed or objects moved. A declined "may"
+/// cards milled (CR 701.17b), permanents sacrificed or objects moved. A declined "may"
 /// leaves no result. One instruction is one occurrence, so the trigger
 /// fires once, on the result's first event.
 fn collect_reflexive_step(txn: &mut RulesTxn, task: &Task, step: u32) -> Result<(), String> {

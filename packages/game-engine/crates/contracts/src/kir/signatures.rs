@@ -1163,7 +1163,6 @@ impl PerformedRejection {
 /// The one rule for the compiler, the checker and core.
 ///
 /// * Created tokens, however many a replacement made (CR 111.1, 614.1).
-/// * Damage dealt after prevention (CR 120.4b, 615).
 /// * Cards milled: as many as possible (CR 701.17b-c).
 /// * Permanents sacrificed, a redirected one included (CR 701.21a, 614.6).
 /// * Objects moved: only those that reached the verb's destination
@@ -1187,8 +1186,6 @@ pub fn performed_producer(node: &Node) -> Result<&Verb, PerformedRejection> {
     let own = match verb {
         Verb::CreateTokens { controller, .. } => controller.is_you(),
         Verb::Mill { player, .. } | Verb::Sacrifice { player, .. } => player.is_you(),
-        // CR 120.1, 603.12: the ability's own source deals it.
-        Verb::Damage { source, .. } => *source == Ref::Source,
         // CR 608.2c: the resolving ability's controller moves it.
         Verb::Move { .. } => true,
         _ => return Err(PerformedRejection::Verb),

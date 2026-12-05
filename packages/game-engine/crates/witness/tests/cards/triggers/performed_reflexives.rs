@@ -325,105 +325,15 @@ fn when_you_do_restore_refuses_forged_performed_evidence() {
     }));
 }
 
-const RIOT_CONTROL: &str = record!("a189e20f-1072-4608-9e50-da2a9d7a7ee3");
-
-/// No lowered card has a damage producer yet: Elektra, Femme Fatale ("you
-/// may have her deal 2 damage to you. When you do, ...") names its damage
-/// source through the entering object and rejects as
-/// `verb:create-reflexive-trigger:actor`. This derives the same producer,
-/// "you may have this creature deal 2 damage to you", from the frozen
-/// Primal Witchstalker by replacing its mill step, keeping its reflexive
-/// body.
-fn self_damaging_witchstalker() -> Definition {
-    use mtg_contracts::kir::{Amount, Context, DamageTo, Node, PlayerExpr, Ref, Verb};
-    let you = || PlayerExpr::you(Context::Triggered);
-    let [mut definition] = compiled(&[PRIMAL_WITCHSTALKER], false).try_into().unwrap();
-    let mill = serde_json::to_value(Node::Do(Verb::Mill {
-        player: you(),
-        amount: Amount::fixed(4),
-    }))
-    .unwrap();
-    let damage = serde_json::to_value(Node::Optional {
-        chooser: you(),
-        node: Box::new(Node::Do(Verb::Damage {
-            source: Ref::Source,
-            to: DamageTo::Players { players: you() },
-            amount: Amount::fixed(2),
-        })),
-    })
-    .unwrap();
-    fn replace(
-        value: &mut serde_json::Value,
-        from: &serde_json::Value,
-        to: &serde_json::Value,
-    ) -> usize {
-        if value == from {
-            *value = to.clone();
-            return 1;
-        }
-        match value {
-            serde_json::Value::Array(items) => items.iter_mut().map(|v| replace(v, from, to)).sum(),
-            serde_json::Value::Object(map) => map.values_mut().map(|v| replace(v, from, to)).sum(),
-            _ => 0,
-        }
-    }
-    let mut value = serde_json::to_value(&definition).unwrap();
-    assert_eq!(replace(&mut value, &mill, &damage), 1);
-    definition = serde_json::from_value(value).unwrap();
-    definition.source_labels = None;
-    definition.capabilities = definition.requirements();
-    assert_eq!(definition_tiers(&definition).unwrap(), Tiers::EXECUTES);
-    definition
-}
-
-/// The derived Witchstalker cast after Riot Control ("Prevent all damage
-/// that would be dealt to you this turn") when `prevented`; its controller
-/// accepts the damage when `accept`.
-fn self_damage(prevented: bool, accept: bool) -> Game {
-    let mut definitions = compiled(&[RIOT_CONTROL], false);
-    definitions.push(self_damaging_witchstalker());
-    let mut g = Game::with_trace(
-        prepare(
-            board_with(definitions, TurnStep::PrecombatMain)
-                .permanent_or_hand("Primal Witchstalker", 0, 0, true)
-                .permanent_or_hand("Swamp", 0, 0, false)
-                .permanent_or_hand("Forest", 0, 0, false)
-                .permanent_or_hand("Forest", 0, 0, false)
-                .permanent_or_hand("Riot Control", 0, 0, true)
-                .permanent_or_hand("Plains", 0, 0, false)
-                .permanent_or_hand("Plains", 0, 0, false)
-                .permanent_or_hand("Plains", 0, 0, false),
-        ),
-        TraceMode::Detailed,
-    );
-    if prevented {
-        Driver::cast(&mut g, CardId(4));
-        Driver::pay(&mut g, &[5, 6, 7]);
-        settle(&mut g);
-    }
-    Driver::cast(&mut g, CardId(0));
-    Driver::pay(&mut g, &[1, 2, 3]);
-    let choice = vocabulary::until_reason(&mut g, Reason::OptionalEffect);
-    let flag = if accept { Flag::Accept } else { Flag::Decline };
-    let answer = choice.pick_one(&Candidate::Flag { flag }).unwrap();
-    g.respond(choice.player, choice.id, answer).unwrap();
-    g
-}
-
-/// Damage is performed when it is dealt (CR 120.4b): taken, the trigger
-/// fires (and leaves the stack with no land card to target, CR 603.3d);
-/// declined, or fully prevented (CR 615), nothing was dealt and nothing
-/// triggers.
+/// Elektra, Femme Fatale: "When Elektra enters, you may have her deal 2
+/// damage to you. When you do, she deals 4 damage to target creature."
+/// Damage is not yet an admitted producer: its result amount is not
+/// checked as "you do" (CR 120.4b, 603.12), so the card rejects by name.
 #[test]
-fn when_you_do_follows_damage_only_when_it_is_dealt() {
-    let mut g = self_damage(false, true);
-    settle(&mut g);
-    assert_eq!(life(&g, 0), 38.into());
-    assert_eq!(deliveries(&g), 1);
-    assert_recoverable((&g).into());
-    for (prevented, accept) in [(false, false), (true, true)] {
-        let mut g = self_damage(prevented, accept);
-        no_reflexive_trigger(&mut g);
-        assert_eq!(life(&g, 0), 40.into());
-    }
+fn when_you_do_after_damage_rejects_by_name() {
+    let result = mtg_witness::compile_pinned(record!("75f2545d-cd31-4404-953f-1110f646228b"));
+    let mtg_compiler::CompileResult::Unsupported { reason, .. } = &result else {
+        panic!("{result:?}")
+    };
+    assert_eq!(reason, "verb:create-reflexive-trigger:performed_verb");
 }

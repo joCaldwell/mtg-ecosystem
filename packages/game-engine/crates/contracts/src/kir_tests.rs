@@ -3902,16 +3902,23 @@ fn performed_reflexive_triggers_read_only_the_adjacent_own_action() {
         ],
         "reflexive trigger producer",
     );
-    rejected(
-        vec![
-            Node::Do(Verb::Draw {
-                player: you(),
-                amount: Amount::fixed(1),
-            }),
-            reflexive(0),
-        ],
-        "reflexive trigger performed verb",
-    );
+    // Damage's result amount is not yet checked as "you do" (CR 120.4b).
+    for verb in [
+        Verb::Draw {
+            player: you(),
+            amount: Amount::fixed(1),
+        },
+        Verb::Damage {
+            source: Ref::Source,
+            to: DamageTo::Players { players: you() },
+            amount: Amount::fixed(2),
+        },
+    ] {
+        rejected(
+            vec![Node::Do(verb), reflexive(0)],
+            "reflexive trigger performed verb",
+        );
+    }
     for actor in [
         mill(PlayerExpr::EachPlayer),
         mill(PlayerExpr::opponents(Context::Triggered)),
