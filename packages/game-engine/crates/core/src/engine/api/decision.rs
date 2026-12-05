@@ -199,6 +199,9 @@ fn frame_decision(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
             decision
         }
         Frame::Mana { cast } | Frame::SpendMana { cast } => {
+            // CR 601.2g–h: the outer quote belongs to the unfinished top
+            // entry. Resolution payments have a paid top, attack/face-up
+            // payments have no unfinished cast, and nested mana names its source.
             let entry = txn.top()?;
             txn.payment_decision(
                 entry.controller,

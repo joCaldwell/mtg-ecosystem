@@ -273,3 +273,34 @@ fn collect_designation_trigger(
     )?;
     Ok(())
 }
+
+#[cfg(test)]
+#[test]
+fn rule_triggers_do_not_observe_mana_production() {
+    let player = PlayerId(0);
+    let witness = TriggerEventWitness::ManaProduced {
+        member: actuals::EventId {
+            occurrence: OccurrenceId {
+                batch: 1,
+                path: vec![],
+            },
+            member: 0,
+        },
+        recipient: player,
+        production: Box::new(api::ManaProductionFacts {
+            source: ObjectId {
+                card: CardId(0),
+                incarnation: 0,
+                face: CardFace::Front,
+            },
+            buckets: vec![api::ManaBucket {
+                color: Color::G,
+                amount: 1.into(),
+                restriction: None,
+            }],
+            activation: None,
+            producer_at_tap: None,
+        }),
+    };
+    assert_eq!(monarch_trigger(&witness, player), None);
+}

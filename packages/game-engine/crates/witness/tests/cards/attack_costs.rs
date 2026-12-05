@@ -195,6 +195,7 @@ fn each_attacker_pays_the_tax_to_attack_its_controller() {
         declare(&mut g, &d, both);
         let d = Driver::request(&mut g, 1);
         assert!(matches!(&d.shape, Shape::Pay { cost, .. } if *cost == generic(4)));
+        crate::payment_advice::assert_no_advice(&g, d.player);
         // CR 508.1f: the chosen attackers are tapped while the cost is paid.
         assert!(attacking(&g).is_empty());
         assert!(bears.iter().all(|b| g.current(*b).unwrap().tapped));

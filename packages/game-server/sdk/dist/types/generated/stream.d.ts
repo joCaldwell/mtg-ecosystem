@@ -2259,7 +2259,7 @@ export type TokenSpec =
  * This interface was referenced by `StreamPage`'s JSON-Schema
  * via the `definition` "PredefinedToken".
  */
-export type PredefinedToken = "treasure" | "gold" | "food" | "clue" | "blood";
+export type PredefinedToken = "treasure" | "gold" | "food" | "clue";
 /**
  * How long a continuous effect lasts (CR 611.2a-b).
  *

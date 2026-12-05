@@ -3762,3 +3762,66 @@ fn name_atoms_are_admitted_only_where_a_name_is_read() {
         }
     }
 }
+
+#[test]
+fn delayed_programs_cannot_observe_mana_production() {
+    let mut program = crate::SpellProgram::instructions(crate::SpellTiming::Instant);
+    program.instructions.push(crate::Instruction::act(
+        Verb::Draw {
+            player: PlayerExpr::you(Context::Triggered),
+            amount: Amount::fixed(1),
+        },
+        0,
+    ));
+    let node = Node::Delayed {
+        event: DelayedEvent {
+            pattern: EventPattern::BecomesTapped {
+                object: Pred::default(),
+                activator: Some(PlayerExpr::EachPlayer),
+            },
+            next_turn_only: false,
+            this_turn: false,
+        },
+        capture_from: None,
+        program: Box::new(program),
+    };
+    assert_eq!(
+        check(&node, &spell(&[])),
+        Err(KirError::Unaudited("delayed trigger pattern".into()))
+    );
+}
+
+#[test]
+fn mana_quantity_rules_cannot_function_in_hidden_or_off_board_zones() {
+    use crate::{Catalog, FunctioningZone, QuantityModification, StaticAbility};
+
+    let catalog = Catalog::read(include_str!("../../../tests/fixtures/expected-ir.json")).unwrap();
+    let mut permanent = catalog
+        .definitions
+        .into_iter()
+        .find(|d| d.name == "Grizzly Bears")
+        .unwrap();
+    let mut ability = StaticAbility {
+        functioning_zone: FunctioningZone::Battlefield,
+        effect: StaticEffect::Rule {
+            rule: StaticRule::ModifyQuantity {
+                event: QuantityEvent::ProduceMana,
+                change: QuantityModification::Multiply { factor: 2.into() },
+            },
+            condition: None,
+        },
+    };
+    assert!(ability.validate_static(&permanent).is_ok());
+    for zone in [
+        FunctioningZone::Hand,
+        FunctioningZone::Graveyard,
+        FunctioningZone::Stack,
+        FunctioningZone::Any,
+    ] {
+        ability.functioning_zone = zone;
+        assert!(ability.validate_static(&permanent).is_err(), "{zone:?}");
+    }
+    ability.functioning_zone = FunctioningZone::Battlefield;
+    permanent.characteristics.kind = CardKind::Instant;
+    assert!(ability.validate_static(&permanent).is_err());
+}
