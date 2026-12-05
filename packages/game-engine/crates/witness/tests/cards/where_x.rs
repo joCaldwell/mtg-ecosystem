@@ -21,6 +21,7 @@ macro_rules! record {
 const INVADE_THE_CITY: &str = record!("583a4744-89fb-4bd6-8d4c-c3d845e2e19c");
 const ESPER_SENTINEL: &str = record!("5def9f38-0a0b-4e8d-9f9d-29dcb46520b4");
 const THE_MOUTH_OF_SAURON: &str = record!("49e3396a-a125-4cca-b02a-4a96102bcb16");
+const COMMENCE_THE_ENDGAME: &str = record!("fedb1947-9fa5-4655-8d02-b370fa63dd16");
 
 const P0: PlayerId = PlayerId(0);
 const P1: PlayerId = PlayerId(1);
@@ -213,6 +214,38 @@ fn amass_x_counts_the_target_players_graveyard_after_the_mill() {
     let army = g.characteristics(army).unwrap();
     assert!(army.has_subtype("Orc") && army.has_subtype("Army"));
     assert_eq!(army.power, Some(3.into()));
+}
+
+/// Commence the Endgame draws two cards, then amass counts its caster's
+/// hand at that point (CR 608.2c, 608.2h): the two other cards held plus the
+/// two drawn, not the hand as it was cast, and not the opponent's hand.
+#[test]
+fn amass_x_counts_the_hand_after_the_earlier_draw() {
+    let mut b = board(&[COMMENCE_THE_ENDGAME])
+        .permanent_or_hand("Commence the Endgame", 0, 0, true)
+        .permanent_or_hand("Grizzly Bears", 0, 0, true)
+        .permanent_or_hand("Lightning Bolt", 0, 0, true)
+        .permanent_or_hand("Unsummon", 1, 1, true);
+    for land in ["Island", "Island", "Island", "Island", "Island", "Island"] {
+        b = b.permanent_or_hand(land, 0, 0, false);
+    }
+    let mut g = game(b);
+    Driver::cast(&mut g, CardId(0));
+    Driver::pay(&mut g, &[4, 5, 6, 7, 8, 9]);
+    assert_eq!(hand_size(&g, P0), 2, "the spell has left the hand");
+    checked(&g);
+    resolve(&mut g);
+    assert_eq!(hand_size(&g, P0), 4, "two cards were drawn");
+    let armies = armies(&g);
+    let [army] = armies[..] else {
+        panic!("one Army: {armies:?}");
+    };
+    let army = g.characteristics(army).unwrap();
+    assert!(army.has_subtype("Zombie") && army.has_subtype("Army"));
+    assert_eq!(
+        (army.power, army.toughness),
+        (Some(4.into()), Some(4.into()))
+    );
 }
 
 /// "Unless that player pays {X}, where X is this creature's power" lowers
