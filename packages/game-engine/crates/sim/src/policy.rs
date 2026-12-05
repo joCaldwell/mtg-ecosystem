@@ -6,12 +6,27 @@ use mtg_core::{
     Zone,
 };
 use serde::{Deserialize, Serialize};
+#[cfg(test)]
 use std::collections::BTreeMap;
 mod entry_choice;
 mod generic_policy;
-mod mana_policy;
-use crate::mana_spend::{payment, spend};
+use mtg_core::mana_advice as mana_policy;
+#[cfg(test)]
+mod mana_policy_tests;
+use crate::mana_spend::payment;
 pub(crate) use mana_policy::available_tap;
+
+#[cfg(test)]
+fn insert_mana_fixture(catalog: &mut Catalog, definition: mtg_contracts::Definition) {
+    let oracle_id = definition.oracle_id.clone();
+    catalog.definitions.retain(|d| d.oracle_id != oracle_id);
+    catalog.definitions.push(definition);
+    catalog
+        .definitions
+        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
+    assert!(catalog.definition_by_oracle_id(&oracle_id).is_some());
+}
+
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum Policy {
