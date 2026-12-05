@@ -97,6 +97,13 @@ struct Table {
     /// player whose cards they are, and whether they are a whole hand: a
     /// later "it" or "that card" reads them.
     inspected: HashMap<String, (u32, mtg_contracts::kir::PlayerExpr, bool)>,
+    /// The inspections of a library's top cards (CR 401.2, 701.20a,
+    /// 701.20e), by bound variable.
+    prefixes: Vec<u32>,
+    /// Each choice made among the cards of a library-prefix inspection
+    /// (CR 608.2d): the inspection's variable and the choice's. "The rest"
+    /// reads the one such choice of the block (CR 608.2c).
+    prefix_choices: Vec<(u32, u32)>,
 }
 
 impl Table {
@@ -747,28 +754,100 @@ pub(crate) fn inspected(
     });
 }
 
-/// CR 608.2d: whether a later step of the block selects "from among" the
-/// objects `step` results in ("a land card from among them"): a choice of
-/// some of those cards, not a read of all of them.
-pub(crate) fn selected_from(step: &ast::Effect) -> bool {
+/// CR 608.2c-d: `var` binds the cards of `owner` chosen by the selection
+/// printed at `what`, which the account names as that selection's result
+/// ("put it into your hand" after "reveal a card from among them"). A
+/// selection with no placed operand is not recorded.
+pub(crate) fn selected(what: &ast::ObjectRef, var: u32, owner: mtg_contracts::kir::PlayerExpr) {
     BLOCK.with(|block| {
-        let block = block.borrow();
-        let Some(table) = block.as_ref() else {
-            return false;
+        let mut block = block.borrow_mut();
+        let Some(table) = block.as_mut() else {
+            return;
         };
-        let Some(path) = placed(table, step) else {
-            return false;
-        };
-        table.nodes.values().any(|held| {
-            matches!(held.node, Owned::Object(_))
-                && held.path.ends_with("/fromAmong")
-                && held.answer.as_ref().is_some_and(|answer| {
-                    matches!(&answer.entry, RefEntry::Ref(entry)
-                        if matches!(entry.r#ref.as_ref(), ResolvedRef::StepResult(result)
-                            if result.step == path))
-                })
+        if let Some(path) = table.held(Node::Object(what)).map(|held| held.path.clone()) {
+            table.inspected.insert(path, (var, owner, false));
+        }
+    });
+}
+
+/// CR 401.2, 701.20e: the inspection bound to `var` looked at or revealed
+/// the top cards of a library.
+pub(crate) fn inspected_prefix(var: u32) {
+    BLOCK.with(|block| {
+        if let Some(table) = block.borrow_mut().as_mut() {
+            table.prefixes.push(var);
+        }
+    });
+}
+
+/// Whether `var` is the variable of a library-prefix inspection
+/// ([`inspected_prefix`]).
+pub(crate) fn is_prefix(var: u32) -> bool {
+    BLOCK.with(|block| {
+        block
+            .borrow()
+            .as_ref()
+            .is_some_and(|table| table.prefixes.contains(&var))
+    })
+}
+
+/// Whether `var` binds cards of a library prefix: its inspection
+/// ([`inspected_prefix`]) or a choice among them ([`chose_from_prefix`]).
+pub(crate) fn library_cards(var: u32) -> bool {
+    BLOCK.with(|block| {
+        block.borrow().as_ref().is_some_and(|table| {
+            table.prefixes.contains(&var)
+                || table
+                    .prefix_choices
+                    .iter()
+                    .any(|(_, chosen)| *chosen == var)
         })
     })
+}
+
+/// CR 608.2d: `chosen` binds a choice among the cards of the library-prefix
+/// inspection bound to `pool`.
+pub(crate) fn chose_from_prefix(pool: u32, chosen: u32) {
+    BLOCK.with(|block| {
+        if let Some(table) = block.borrow_mut().as_mut() {
+            table.prefix_choices.push((pool, chosen));
+        }
+    });
+}
+
+/// CR 608.2c: when the account resolved `what` to "the rest" of a
+/// selection, the block's choices among library-prefix cards so far, as
+/// (inspection, choice) variables. `None` for any other operand.
+pub(crate) fn remainder(what: &ast::ObjectRef) -> Option<Vec<(u32, u32)>> {
+    use crate::resolution::vocabulary::StepResultRole;
+    let RefEntry::Ref(entry) = object(what)?.entry else {
+        return None;
+    };
+    let ResolvedRef::StepResult(result) = *entry.r#ref else {
+        return None;
+    };
+    if result.role != StepResultRole::Remainder {
+        return None;
+    }
+    BLOCK.with(|block| {
+        block
+            .borrow()
+            .as_ref()
+            .map(|table| table.prefix_choices.clone())
+    })
+}
+
+/// CR 608.2c: the step path the account resolved `what` to, when `what`
+/// names the objects of an earlier step ("from among them").
+pub(crate) fn objects_step(what: &ast::ObjectRef) -> Option<String> {
+    use crate::resolution::vocabulary::StepResultRole;
+    let RefEntry::Ref(entry) = object(what)?.entry else {
+        return None;
+    };
+    let ResolvedRef::StepResult(result) = *entry.r#ref else {
+        return None;
+    };
+    (result.role == StepResultRole::Objects).then_some(result.step)
 }
 
 /// CR 608.2c, 701.20a: the inspection variable of the step the account
@@ -793,7 +872,10 @@ fn inspected_entry(what: &ast::ObjectRef) -> Option<(u32, mtg_contracts::kir::Pl
     let ResolvedRef::StepResult(result) = *entry.r#ref else {
         return None;
     };
-    if result.role != StepResultRole::Objects {
+    if !matches!(
+        result.role,
+        StepResultRole::Objects | StepResultRole::Selection
+    ) {
         return None;
     }
     BLOCK.with(|block| {

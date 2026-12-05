@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import { Button, Icon, IconButton } from "../../ui/index.ts";
 import styles from "./CountPrompt.module.css";
 
@@ -8,8 +8,8 @@ const MAX = 1000;
 /** How many cards to draw, mill or look at, in a small popover beside the
  * library: a number picks and confirms at once; the field takes any other
  * count, with Enter confirming. Keys typed here stay here; Escape and a
- * pointer outside close it. */
-export function CountPrompt({ title, verb, value, disabled, onChange, onSubmit, onClose, max = MAX, field }: {
+ * pointer outside close it, except on `keep` (its opener, which toggles it). */
+export function CountPrompt({ title, verb, value, disabled, onChange, onSubmit, onClose, max = MAX, field, head, foot, keep }: {
   title: string;
   /** The confirm button and the field's name: "Draw", "Mill" or "Look". */
   verb: string;
@@ -22,16 +22,26 @@ export function CountPrompt({ title, verb, value, disabled, onChange, onSubmit, 
   onChange: (value: string) => void;
   onSubmit: (count: number) => void;
   onClose: (escaped: boolean) => void;
+  /** Shown above the numbers, such as a choice of verb. */
+  head?: ReactNode;
+  /** Shown below the field, such as one-click actions. */
+  foot?: ReactNode;
+  /** A selector for elements whose press does not close it. */
+  keep?: string;
 }) {
   const root = useRef<HTMLFormElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const close = useRef(onClose);
   close.current = onClose;
+  const kept = useRef(keep);
+  kept.current = keep;
   useEffect(() => {
     input.current?.focus({ preventScroll: true });
     input.current?.select();
     const outside = (e: PointerEvent) => {
-      if (!root.current?.contains(e.target as Node)) close.current(false);
+      const target = e.target as Element;
+      if (root.current?.contains(target) || (kept.current && target.closest?.(kept.current))) return;
+      close.current(false);
     };
     document.addEventListener("pointerdown", outside, true);
     return () => document.removeEventListener("pointerdown", outside, true);
@@ -46,6 +56,7 @@ export function CountPrompt({ title, verb, value, disabled, onChange, onSubmit, 
         e.stopPropagation();
         if (e.key === "Escape") { e.preventDefault(); onClose(true); }
       }}>
+      {head}
       <div className={styles.quick}>
         {QUICK.filter((q) => q <= max).map((q) => <button key={q} type="button" className={styles.number} data-current={q === n || undefined}
           disabled={disabled} onClick={() => onSubmit(q)}>{q}</button>)}
@@ -56,8 +67,9 @@ export function CountPrompt({ title, verb, value, disabled, onChange, onSubmit, 
           aria-label={field ?? `Number of cards to ${verb.toLowerCase()}`} value={value}
           onChange={(e) => onChange(e.target.value)} onFocus={(e) => e.currentTarget.select()} />
         <IconButton size="sm" label="One more" disabled={ok && n >= max} onClick={() => step(1)}><Icon name="plus" /></IconButton>
-        <Button size="sm" variant="primary" type="submit" disabled={disabled || !ok}>{verb}</Button>
+        <Button size="sm" variant="primary" type="submit" disabled={disabled || !ok}>{ok ? `${verb} ${n}` : verb}</Button>
       </div>
+      {foot}
     </form>
   );
 }

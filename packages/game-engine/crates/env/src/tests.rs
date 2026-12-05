@@ -545,6 +545,7 @@ fn treasure(mut object: VisibleObject) -> VisibleObject {
     object.tapped = false;
     object.oracle_id.clear();
     object.token = Some(VisibleToken {
+        mana_template: None,
         name: "Treasure".into(),
         keywords: vec![],
     });

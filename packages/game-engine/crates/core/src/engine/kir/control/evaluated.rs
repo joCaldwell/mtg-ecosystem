@@ -20,8 +20,6 @@ use play::PlayProgress;
 mod sampled_cards;
 mod search;
 pub(super) use search::SearchProgress;
-mod selection;
-pub(in crate::engine) use selection::CapturedSelection;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct StepInstance {
@@ -115,9 +113,6 @@ impl TryFrom<Vec<(StepKey, StepDecision)>> for StepDecisions {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "progress", rename_all = "snake_case", deny_unknown_fields)]
 pub(super) enum StepProgress {
-    SelectCaptured {
-        captured: CapturedSelection,
-    },
     Search {
         search: SearchProgress,
     },
@@ -185,5 +180,9 @@ pub(super) enum StepProgress {
         paid: Vec<(ObjectId, bool)>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         revealed: Vec<(ObjectId, Option<ObjectId>)>,
+        /// CR 401.4: each owner's order for their cards placed on top or
+        /// bottom of their library, in APNAP order.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        orders: Vec<(PlayerId, Vec<ObjectId>)>,
     },
 }

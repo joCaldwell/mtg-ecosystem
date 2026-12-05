@@ -2,9 +2,43 @@
 //! player, filter, amount, target) to its IR operand, or an explicit rejection.
 use super::*;
 
-pub(crate) fn lower_damage_subject(what: &Subject<'_>) -> Result<Pred, Failure> {
+/// CR 301.5, 303.4: "equipped/enchanted [noun]", the object this Equipment
+/// or Aura is attached to, of the printed card type ("permanent" names
+/// none, CR 110.1). A card type with no "card" or zone names a permanent
+/// (CR 109.2), so the host is always on the battlefield and "is put into a
+/// graveyard" is exactly its death. The words can name whatever the source
+/// is attached to (CR 301.5f, 303.4m); this accepts only the word matching
+/// what the source attaches as, and rejects the rest.
+pub(crate) fn attached_host(
+    card: &crate::compose::Card<'_>,
+    host: &ast::ObjectRefVariant29,
+) -> Result<Pred, Failure> {
+    // The executable tier admits an Equipment only as its sole subtype
+    // (contracts `tiers/executes.rs`); a multi-subtype source waits there.
+    if card.attaches_among_others(host.r#ref) {
+        return Err(unsupported("trigger.what", "host_with_other_subtypes"));
+    }
+    if !card.attaches_as(host.r#ref) {
+        return Err(unsupported("trigger.what", "host_without_attachment"));
+    }
+    let mut pred = Pred(vec![Atom::Is {
+        object: Ref::AttachedTo,
+    }]);
+    if host.noun != "permanent" {
+        pred.0.push(Atom::Type {
+            kind: card_kind(&host.noun, "trigger.what.host")?,
+        });
+    }
+    Ok(pred)
+}
+
+pub(crate) fn lower_damage_subject(
+    card: &crate::compose::Card<'_>,
+    what: &Subject<'_>,
+) -> Result<Pred, Failure> {
     match *what {
         Subject::Source => Ok(Pred::source()),
+        Subject::Host(host) => attached_host(card, host),
         Subject::Filter(filter, 1)
             if strings(&filter.types).iter().any(|t| t == "creature")
                 && filter.properties.is_none() =>
@@ -199,9 +233,13 @@ fn type_term(
 
 /// CR 508.3a: the attacking creature an attack event names: this creature
 /// or a typed creature by its controller's relation to "you".
-pub(crate) fn lower_attack_subject(what: &Subject<'_>) -> Result<Pred, Failure> {
+pub(crate) fn lower_attack_subject(
+    card: &crate::compose::Card<'_>,
+    what: &Subject<'_>,
+) -> Result<Pred, Failure> {
     match *what {
         Subject::Source => Ok(Pred::source()),
+        Subject::Host(host) => attached_host(card, host),
         Subject::Filter(filter, 1) => {
             let controller = match filter.control {
                 None => None,
@@ -416,13 +454,12 @@ pub(crate) fn type_terms_only(filter: &ast::ObjectFilter) -> bool {
         && nested_type_terms(filter)
 }
 
-/// The object one typed trigger row reads: the creature an Equipment or
+/// The object one typed trigger row reads: the object an Equipment or
 /// Aura is attached to (CR 301.5, 303.4), the source the account names
 /// (CR 201.5, 700.7), or one filter with a fixed count.
 #[derive(Clone, Copy)]
 pub(crate) enum Subject<'a> {
-    Equipped(&'a str),
-    Enchanted(&'a str),
+    Host(&'a ast::ObjectRefVariant29),
     Source,
     Filter(&'a ast::ObjectFilter, u32),
 }
@@ -431,15 +468,11 @@ impl<'a> Subject<'a> {
     /// The subject `what` names, when its filter prints only `shape`'s
     /// fields.
     pub(crate) fn of(what: &'a ast::ObjectRef, shape: Shape) -> Option<Self> {
-        use ast::ObjectRefVariant29Ref as Host;
         match what {
             ast::ObjectRef::This(_) => {
                 crate::references::names_source(what).then_some(Self::Source)
             }
-            ast::ObjectRef::Variant29(host) => Some(match host.r#ref {
-                Host::Equipped => Self::Equipped(&host.noun),
-                Host::Enchanted => Self::Enchanted(&host.noun),
-            }),
+            ast::ObjectRef::Variant29(host) => Some(Self::Host(host)),
             ast::ObjectRef::Filter(one)
                 if one.up_to.is_none()
                     && one.group_constraints.is_none()
@@ -504,6 +537,13 @@ pub(crate) fn bind_target(
     id: &str,
     domain: TargetDomain,
 ) -> Result<u32, Failure> {
+    if program.targets.iter().any(|target| {
+        target.selection_id != id
+            && (domain == TargetDomain::StackOrBattlefield
+                || target.domain == TargetDomain::StackOrBattlefield)
+    }) {
+        return Err(operand("target", "cross_zone:multiple_slots"));
+    }
     let battlefield_object_route = |domain: &TargetDomain| {
         matches!(
             domain,
@@ -2004,6 +2044,8 @@ pub(crate) fn bind_optional_target_group(
 pub(crate) fn lower_target_filter(
     filter: &ast::ObjectFilter,
 ) -> Result<(TargetDomain, PermanentFilter), Failure> {
+    // Check a shared qualifier before projecting any field onto the permanent arm.
+    cross_zone_arms(filter)?;
     const TERMS: [&str; 25] = [
         "cls",
         "name",
@@ -2422,6 +2464,7 @@ fn requires_creature(atoms: &[Atom]) -> bool {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TargetRequirement {
     Permanent,
+    OwnerHand,
     /// A rule needs a creature. The caller cites that rule.
     Creature,
     /// The compiler currently admits only a creature in this operand.
@@ -2433,7 +2476,7 @@ pub(crate) enum TargetRequirement {
 impl TargetRequirement {
     pub(crate) fn noncreature_rejection(self) -> Option<&'static str> {
         match self {
-            Self::Permanent => None,
+            Self::Permanent | Self::OwnerHand => None,
             Self::Creature => Some("requires_creature"),
             Self::AdmittedCreature => Some("recipient_type_not_admitted"),
             Self::DamageRecipient => Some("damage_recipient_type"),
@@ -2451,6 +2494,20 @@ pub(crate) fn bind_printed_target(
     requirement: TargetRequirement,
 ) -> Result<u32, Failure> {
     let (printed, selection, optional) = target_occurrence(what)?;
+    if requirement == TargetRequirement::OwnerHand
+        && let Some((domain, filter)) = owner_hand_target(printed)?
+    {
+        if optional {
+            return Err(operand("target", "cross_zone:optional"));
+        }
+        let slot = bind_target(program, slots, selection, domain)?;
+        let target = &mut program.targets[slot as usize];
+        if target.filter.is_some() && target.filter != filter {
+            return Err(operand("target_filter", "conflicting"));
+        }
+        target.filter = filter;
+        return Ok(slot);
+    }
     // CR 115.1, 120.3: "target player or planeswalker" is an entity domain.
     if requirement == TargetRequirement::DamageRecipient
         && !optional
@@ -2494,6 +2551,73 @@ pub(crate) fn bind_printed_target(
     target.filter = Some(filter);
     target.announcement.distinct_from = distinct_from.into_iter().collect();
     Ok(slot)
+}
+
+/// CR 109.2–b: the spell arm is bare. A permanent predicate must belong to
+/// the permanent arm; a shared qualifier cannot silently narrow only that arm.
+fn owner_hand_target(
+    printed: &ast::ObjectFilter,
+) -> Result<Option<(TargetDomain, Option<PermanentFilter>)>, Failure> {
+    use ast::ObjectFilterCls::Spell;
+
+    if printed.cls == Some(Spell) && present_fields(printed) == ["cls"] {
+        return Ok(Some((TargetDomain::stack_spells(), None)));
+    }
+    let Some(permanent) = cross_zone_arms(printed)? else {
+        return Ok(None);
+    };
+    let (domain, filter) = lower_target_filter(permanent)?;
+    if domain != TargetDomain::BattlefieldPermanent {
+        return Err(operand("target_filter", "cross_zone:permanent_controller"));
+    }
+    Ok(Some((TargetDomain::StackOrBattlefield, Some(filter))))
+}
+
+fn cross_zone_qualifier() -> Failure {
+    operand("target_filter", "cross_zone:shared_qualifier")
+}
+
+fn cross_zone_arms(printed: &ast::ObjectFilter) -> Result<Option<&ast::ObjectFilter>, Failure> {
+    use ast::ObjectFilterCls::{Permanent, Spell};
+
+    let mixed = |branches: &[ast::ObjectFilter]| {
+        branches.iter().any(|f| f.cls == Some(Spell))
+            && branches.iter().any(|f| f.cls == Some(Permanent))
+    };
+    let Some(branches) = printed
+        .any_of
+        .as_deref()
+        .filter(|branches| mixed(branches))
+        .or_else(|| {
+            printed
+                .all_of
+                .iter()
+                .flatten()
+                .filter_map(|group| group.any_of.as_deref())
+                .find(|branches| mixed(branches))
+        })
+    else {
+        return Ok(None);
+    };
+    let outer = present_fields(printed);
+    if !(outer == ["any_of"]
+        || (outer == ["all_of"]
+            && matches!(printed.all_of.as_deref(), Some([group]) if present_fields(group) == ["any_of"])))
+    {
+        return Err(cross_zone_qualifier());
+    }
+    let [first, second] = branches else {
+        return Err(cross_zone_qualifier());
+    };
+    let (spell, permanent) = if first.cls == Some(Spell) {
+        (first, second)
+    } else {
+        (second, first)
+    };
+    if present_fields(spell) != ["cls"] || permanent.cls != Some(Permanent) {
+        return Err(cross_zone_qualifier());
+    }
+    Ok(Some(permanent))
 }
 
 /// CR 115.3: "other target" can name a distinct occurrence already introduced

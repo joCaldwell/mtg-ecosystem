@@ -1,37 +1,41 @@
-import { Fragment, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
-import { PlayContext, usePlay } from './play-context.ts';
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { usePlay } from './play-context.ts';
 import { useDrop } from './play-drop.tsx';
-import { amountIsZero, readOnlyAdapter, type PlayCard, type PlayMenuItem, type PlaySeat } from './play-model.ts';
-import { PlayBadgeView, PlayCardView } from './PlayCard.tsx';
+import { amountIsZero, candidateCount, readOnlyAdapter, type PlayMenuItem, type PlaySeat } from './play-model.ts';
+import { PlayBadgeView } from './PlayCard.tsx';
 import { PlayCounterPanel } from './PlayCounters.tsx';
+import { FIT } from './play-fit.ts';
 import { PlayIcon } from './PlayIcon.tsx';
 import { PlayMenu } from './PlayMenu.tsx';
 import styles from './PlaySeat.module.css';
 
-/** Another player's seat: a strip with name, life, counters, commander
- * damage and designations, and, expanded, one lane of the permanents they
- * control. The whole seat is a drop target, `{ zone: seat.id }`, taking a
- * dragged stack whole; what a drop means (an attack) is the host's. A seat
- * that left the game is a small pill that opens its final totals.
- * With `onShow`, the name (or the header) shows the seat's board at full
- * size; `self` is the viewer's own strip while another board is shown. */
-export function PlaySeatView({ seat, open, onToggle, groups, card, gap, width, lit = false, self = false, shown: showing = false, onShow, readOnly = false }: {
+/** Life the ring measures against (Commander's starting total): full at or
+ * above it. At or below `low` the total reads as low, whatever the seat. */
+export const SEAT_LIFE = { start: 40, low: 10 } as const;
+
+/** A player's chip in the band: life first, between its −/+ steps, in a
+ * ring that drains from SEAT_LIFE.start; then the name over counters,
+ * commander damage and designations, and the seat's menu. The whole seat is
+ * a drop target, `{ zone: seat.id }`, taking a dragged stack whole; what a
+ * drop means (an attack) is the host's. A seat that left the game is a
+ * narrower faded chip that opens its final totals. With `onShow`, the chip
+ * shows the seat's board at full size, and only that chip takes the seat's
+ * colour; while it is not shown, the host's candidates on it are counted on
+ * the chip. `self` is the viewer's own chip: counters and designations step
+ * and toggle in place. */
+export function PlaySeatView({ seat, width, lit = false, self = false, shown: showing = false, onShow, readOnly = false, handle = self ? undefined : seat.id }: {
   seat: PlaySeat;
-  open: boolean;
-  onToggle: () => void;
-  /** The viewer's strip: player edits go to the viewer, with no seat handle. */
+  /** The viewer's own chip. */
   self?: boolean;
+  /** The seat handle its edits name; undefined edits the viewer's own side.
+   * By default the seat's id, or none for the viewer's chip. */
+  handle?: string | undefined;
   /** This seat's board is the one shown at full size. */
   shown?: boolean;
   onShow?: (() => void) | undefined;
   /** The viewer may not act for this seat: its cards and totals only show. */
   readOnly?: boolean;
-  /** The seat's cards grouped into slots, as the table groups lanes. */
-  groups: readonly { card: PlayCard; ids: string[] }[];
-  /** The fitted card width and slot gap of the seat's lane. */
-  card?: number | undefined;
-  gap?: number | undefined;
-  /** The seat's fitted width; the band shares out an overflowing row. */
+  /** The seat's fitted width, its share of its row. */
   width?: number | undefined;
   /** A card attacking this seat is pointed at or focused. */
   lit?: boolean;
@@ -40,15 +44,20 @@ export function PlaySeatView({ seat, open, onToggle, groups, card, gap, width, l
   // Drops (attacks) are the viewer's own act; edits are the seat's.
   const drop = useDrop({ zone: seat.id }, false, true);
   const adapter = readOnly ? readOnlyAdapter(host) : host;
-  const handle = self ? undefined : seat.id;
   const [editing, setEditing] = useState(false);
+  // An edit ended by Enter or Escape hands focus back to the life total.
+  const lifeButton = useRef<HTMLButtonElement>(null), refocus = useRef(false);
+  useEffect(() => { if (!editing && refocus.current) { refocus.current = false; lifeButton.current?.focus(); } }, [editing]);
   const [panel, setPanel] = useState<HTMLElement | null>(null);
   const [menu, setMenu] = useState<{ x: number; y: number; element: HTMLElement } | null>(null);
   const opened = useRef<HTMLButtonElement>(null);
   const tone = { '--game-seat': `var(--game-seat-${self ? seat.tone ?? 0 : seat.tone ?? 1})`, ...(width ? { inlineSize: `${width}px`, flex: 'none' } : {}) } as CSSProperties;
-  if (seat.out) return <section className={styles.out} style={tone} aria-label={seat.out.label} data-play-seat={seat.id} data-out="">
-    <button ref={opened} type="button" className={styles.pill} title={seat.out.label} aria-haspopup="dialog" aria-expanded={panel !== null}
-      onClick={(e) => setPanel(panel ? null : e.currentTarget)}>{seat.out.short}</button>
+  if (seat.out) return <section className={styles.seat} style={tone} aria-label={seat.out.label} data-play-seat={seat.id} data-out="">
+    <button ref={opened} type="button" className={styles.final} title={seat.out.label} aria-label={`${seat.out.label}: final totals`}
+      aria-haspopup="dialog" aria-expanded={panel !== null} onClick={(e) => setPanel(panel ? null : e.currentTarget)}>
+      <LifeRing life={seat.life} out><span className={styles.lifeValue}>{seat.life}</span></LifeRing>
+      <span className={styles.name}>{seat.out.short}</span>
+    </button>
     {panel && <PlayCounterPanel title={seat.out.label} anchor={panel} readOnly
       rows={[{ key: 'life', label: 'Life', short: 'Life', value: seat.life }, ...seat.counters, ...seat.damage]}
       onClose={() => setPanel(null)} />}
@@ -57,15 +66,15 @@ export function PlaySeatView({ seat, open, onToggle, groups, card, gap, width, l
   const setLife = typeof seat.life === 'number' ? adapter.setLife : undefined;
   const shown = [...seat.counters, ...seat.damage].filter((badge) => !amountIsZero(badge.value));
   const active = seat.designations.filter((d) => d.active);
-  const shift = gap === undefined ? 0 : Math.min(0, gap - 8);
-  const lane = {
-    ...(card ? { '--game-card-w': `${card}px`, '--game-peek': `max(1.5rem, ${card * 1.396 * .13}px)` } : {}),
-    ...(shift < 0 ? { '--game-lane-shift': `${shift}px` } : {}),
-  } as CSSProperties;
   const attackers = seat.attackers ?? 0, incoming = seat.incoming;
   const outcome = incoming && 'life' in incoming ? incoming : null, refused = incoming && 'refused' in incoming ? incoming.refused : null;
   // The host's offer, such as this player as a target; the viewer's own act.
   const candidate = host.candidate?.(seat.id) ?? null;
+  // Candidates on a board the field does not show: the chip shows it.
+  const choices = onShow && !showing ? candidateCount(seat.cards, host) : 0;
+  // A narrow seat holding a choice gives its life steps' room to the name,
+  // the choice and its count; the total still edits on click.
+  const tight = width !== undefined && width < FIT.seatSteps && (candidate !== null || choices > 0);
   const add = !self && adapter.addToSeat && (() => adapter.addToSeat!(seat.id));
   // The seat menu (such as attacking this player) is the host's, read-only or not.
   const seatItems = host.seatMenu?.(seat.id) ?? [];
@@ -74,77 +83,89 @@ export function PlaySeatView({ seat, open, onToggle, groups, card, gap, width, l
     { id: 'seat-counters', label: 'Counters and designations…', separated: seatItems.length > 0,
       onSelect: () => { if (opened.current) setPanel(opened.current); } },
   ];
+  // The count leaves once its board shows: focus that board's first
+  // candidate, or the table, rather than dropping focus to the page.
+  function showChoices() {
+    const table = drop.ref.current?.closest<HTMLElement>('[data-play-table]');
+    onShow?.();
+    requestAnimationFrame(() => (table?.querySelector<HTMLElement>('[data-play-field] [data-play-card][data-candidate]') ?? table)?.focus());
+  }
   function openMenu(element: HTMLElement, x: number, y: number) { setPanel(null); setMenu({ x, y, element }); }
+  const step = (delta: 1 | -1) => setLife && <button type="button" className={styles.step} aria-label={`${seat.name} ${delta < 0 ? 'loses' : 'gains'} one life`}
+    onClick={() => setLife(Number(seat.life) + delta, handle)}><PlayIcon name={delta < 0 ? 'minus' : 'plus'} /></button>;
+  const marks = outcome || refused || shown.length > 0 || active.length > 0;
   return <section ref={drop.ref} className={styles.seat} style={tone} aria-label={seat.name} data-play-seat={seat.id} data-play-keep=""
-    data-open={open || undefined} data-lit={lit || undefined} data-attacked={attackers > 0 || undefined}
-    data-shown={showing || undefined} data-self={self || undefined} data-candidate={candidate ? '' : undefined} aria-current={seat.active || undefined} {...drop.state} {...drop.handlers}
+    data-lit={lit || undefined} data-attacked={attackers > 0 || undefined} data-show={onShow ? '' : undefined}
+    data-shown={showing || undefined} data-self={self || undefined} data-candidate={candidate ? '' : undefined} data-choices={choices > 0 || undefined} data-tight={tight || undefined} aria-current={seat.active || undefined} {...drop.state} {...drop.handlers}
+    onClick={(e) => {
+      // Only the chip's own surface shows the board: not its controls, nor a
+      // panel or menu whose events bubble here through React.
+      const target = e.target as HTMLElement;
+      if (onShow && e.currentTarget.contains(target) && !target.closest('button, input, [role="dialog"], [role="menu"]')) onShow();
+    }}
     onContextMenu={(e) => {
-      if ((e.target as HTMLElement).closest('[data-play-card]')) return;
       e.preventDefault();
       openMenu(e.currentTarget, e.clientX, e.clientY);
     }}>
-    <header className={styles.head} data-show={onShow ? '' : undefined}
-      onClick={(e) => { if (onShow && !(e.target as HTMLElement).closest('button, input')) onShow(); }}>
+    {step(-1)}
+    <LifeRing life={seat.life}>
+      {editing && setLife ? <input className={styles.lifeInput} aria-label={`${seat.name} life total`} type="number" defaultValue={seat.life}
+        ref={(el) => { el?.focus(); el?.select(); }}
+        onBlur={(e) => { const n = Number(e.currentTarget.value); if (Number.isInteger(n) && n !== seat.life) setLife(n, handle); setEditing(false); }}
+        onKeyDown={(e) => {
+          e.stopPropagation();
+          // Enter's default would press the life button that takes focus back.
+          if (e.key === 'Enter') { e.preventDefault(); refocus.current = true; e.currentTarget.blur(); }
+          if (e.key === 'Escape') { e.preventDefault(); refocus.current = true; e.currentTarget.value = String(seat.life); e.currentTarget.blur(); }
+        }} />
+        : <button ref={lifeButton} type="button" className={styles.lifeValue} aria-label={`${seat.name} life ${seat.life}. Set life`} disabled={!setLife}
+          onClick={() => setEditing(true)}>{seat.life}</button>}
+    </LifeRing>
+    {step(1)}
+    <div className={styles.id}>
       <div className={styles.top}>
-        {!self && !showing && <button type="button" className={styles.toggle} aria-expanded={open} aria-label={`${open ? 'Collapse' : 'Expand'} ${seat.name}`}
-          title={open ? 'Collapse' : 'Expand'} onClick={onToggle}><PlayIcon name="chevron" /></button>}
         {onShow ? <button type="button" className={styles.name} aria-pressed={showing}
           aria-label={self ? `Show your board` : `Show ${seat.name}'s board`}
           title={seat.hint ? `Show board (${seat.hint})` : 'Show board'} onClick={onShow} data-active={seat.active || undefined}>{seat.name}</button>
           : <span className={styles.name} data-active={seat.active || undefined}>{seat.name}</span>}
         {attackers > 0 && <span className={styles.hidden}>{attackers} attacking</span>}
-        {candidate && <button type="button" className={styles.choose} aria-pressed={candidate.picked ?? false}
+        {candidate && <button type="button" className={styles.choose} title={candidate.label} aria-pressed={candidate.picked ?? false}
           aria-label={`${candidate.label}: ${seat.name}`} onClick={() => host.choose?.(seat.id)}>{candidate.label}</button>}
-        {groups.length > 0 && !open && <span className={styles.count} title={`${seat.cards.length} permanents`}>{seat.cards.length}</span>}
+        {choices > 0 && <button type="button" className={styles.choices} title={`${choices} to choose on this board: show it`}
+          aria-label={`${choices} to choose on ${self ? 'your' : `${seat.name}'s`} board. Show it`} onClick={showChoices}>
+          <PlayIcon name="target" />{choices}
+        </button>}
         {add && <button type="button" className={styles.add} aria-label={`Add a card or token for ${seat.name}`}
           title="Add a card or token" onClick={add}><PlayIcon name="token" /></button>}
       </div>
-      <div className={styles.vitals}>
-        <div className={styles.life}>
-          <button type="button" className={styles.step} aria-label={`${seat.name} loses one life`} disabled={!setLife}
-            onClick={() => setLife?.(Number(seat.life) - 1, handle)}><PlayIcon name="minus" /></button>
-          {editing && setLife ? <input className={styles.lifeInput} aria-label={`${seat.name} life total`} type="number" defaultValue={seat.life}
-            ref={(el) => { el?.focus(); el?.select(); }}
-            onBlur={(e) => { const n = Number(e.currentTarget.value); if (Number.isInteger(n) && n !== seat.life) setLife(n, handle); setEditing(false); }}
-            onKeyDown={(e) => {
-              e.stopPropagation();
-              if (e.key === 'Enter') e.currentTarget.blur();
-              if (e.key === 'Escape') { e.preventDefault(); e.currentTarget.value = String(seat.life); e.currentTarget.blur(); }
-            }} />
-            : <button type="button" className={styles.lifeValue} aria-label={`${seat.name} life ${seat.life}. Set life`} disabled={!setLife}
-              onClick={() => setEditing(true)}>{seat.life}</button>}
-          <button type="button" className={styles.step} aria-label={`${seat.name} gains one life`} disabled={!setLife}
-            onClick={() => setLife?.(Number(seat.life) + 1, handle)}><PlayIcon name="plus" /></button>
-        </div>
-        {outcome && <span className={styles.after}>
-          <span className={styles.outcome} title={`Combat damage: ${outcome.damage} to ${seat.name}, leaving ${outcome.life} life`}>
-            <span aria-hidden="true">→</span> {outcome.life} · {outcome.damage} damage
-          </span>
-          {outcome.commander.map((badge) => <span key={badge.key} className={styles.pending} title={badge.label}>
-            +{badge.value} {badge.short}
-          </span>)}
+      {marks && <div className={styles.chips} role="group" aria-label={`${seat.name}: counters`}>
+        {/* What combat damage would do: the damage, the life it leaves and
+            the commander damage it adds; or why it would be refused. */}
+        {outcome && <span className={styles.incoming} title={`Combat damage: ${outcome.damage} to ${seat.name}, leaving ${outcome.life} life`}>
+          <span aria-hidden="true" className={styles.incomingShown}><PlayIcon name="attack" />{outcome.damage}<span>→</span>{outcome.life}</span>
+          <span className={styles.hidden}>{outcome.damage} damage, leaving {outcome.life} life</span>
         </span>}
-        {refused && <span className={styles.after} data-refused=""><span className={styles.outcome} title={refused}>{refused}</span></span>}
-        <div className={styles.chips} role="group" aria-label={`${seat.name}: counters`}>
-          {shown.map((badge) => <PlayBadgeView key={badge.key} badge={badge} className={styles.chip} />)}
-          {active.map((d) => <span key={d.key} className={styles.designation} title={d.label}>
-            {d.icon && <PlayIcon name={d.icon} />}<span className={styles.hidden}>{d.label}</span>
-          </span>)}
-        </div>
-        <button ref={opened} type="button" className={styles.more} aria-label={`${seat.name}: actions, counters and designations`}
-          title="Actions" aria-haspopup="menu" aria-expanded={menu !== null || panel !== null}
-          onClick={(e) => { if (panel || menu) { setPanel(null); setMenu(null); return; }
-            const box = e.currentTarget.getBoundingClientRect(); openMenu(e.currentTarget, box.left, box.bottom + 4); }}>
-          <PlayIcon name="more" />
-        </button>
-      </div>
-    </header>
-    {open && <div className={styles.lane} role="group" aria-label={`${seat.name}: battlefield`} data-play-row=""
-      data-overlap={shift < 0 || undefined} style={lane}>
-      {groups.map(({ card: top, ids }) => <Fragment key={ids[0]}>
-        <PlayCardView card={top} zone="battlefield" group={ids} caption />
-      </Fragment>)}
-    </div>}
+        {outcome?.commander.map((badge) => <span key={badge.key} className={styles.incoming} title={badge.label}>+{badge.value} {badge.short}</span>)}
+        {refused && <span className={styles.refused} title={refused}>{refused}</span>}
+        {/* The viewer's own step on hover and toggle off with a click; every
+            counter and designation is also in the panel, by keyboard too. */}
+        {/* An icon stands for its counter's name, which stays its label. */}
+        {shown.map((badge) => <PlayBadgeView key={badge.key} badge={badge.icon ? { ...badge, short: '' } : badge} className={styles.counter} hover={self}
+          onAdjust={self && adapter.adjustPlayer ? (delta) => adapter.adjustPlayer!(badge.key, delta, handle) : undefined} />)}
+        {active.map((d) => self ? <button key={d.key} type="button" className={styles.designation} aria-pressed="true"
+          title={d.label} aria-label={d.label} disabled={!adapter.toggleDesignation} onClick={() => adapter.toggleDesignation?.(d.key, handle)}>
+          {d.icon && <PlayIcon name={d.icon} />}
+        </button> : <span key={d.key} className={styles.designation} title={d.label}>
+          {d.icon && <PlayIcon name={d.icon} />}<span className={styles.hidden}>{d.label}</span>
+        </span>)}
+      </div>}
+    </div>
+    <button ref={opened} type="button" className={styles.more} aria-label={`${seat.name}: actions, counters and designations`}
+      title="Actions" aria-haspopup="menu" aria-expanded={menu !== null || panel !== null}
+      onClick={(e) => { if (panel || menu) { setPanel(null); setMenu(null); return; }
+        const box = e.currentTarget.getBoundingClientRect(); openMenu(e.currentTarget, box.left, box.bottom + 4); }}>
+      <PlayIcon name="more" />
+    </button>
     {menu && <PlayMenu key={`${menu.x}:${menu.y}`} label={seat.name} items={menuItems} x={menu.x} y={menu.y} returnFocus={menu.element}
       onClose={() => setMenu(null)} />}
     {panel && <PlayCounterPanel title={`${seat.name}: counters`} anchor={panel} rows={[...seat.counters, ...seat.damage]}
@@ -155,10 +176,20 @@ export function PlaySeatView({ seat, open, onToggle, groups, card, gap, width, l
   </section>;
 }
 
-/** Cards inside show and preview only: no menu, counter panel, drag, drop
- * or click action, whatever the host's adapter offers. */
-export function ReadOnlyPlay({ on, children }: { on: boolean; children: ReactNode }) {
-  const play = usePlay();
-  const value = useMemo(() => on ? { ...play, adapter: readOnlyAdapter(play.adapter), openMenu: () => {}, openCounters: () => {}, actable: () => false } : play, [on, play]);
-  return on ? <PlayContext.Provider value={value}>{children}</PlayContext.Provider> : <>{children}</>;
+/** The life total in a ring that drains as life falls from SEAT_LIFE.start:
+ * full at or above it, red numerals at or below SEAT_LIFE.low, dashed once
+ * the player is out. A string that is not a whole number draws the track alone. */
+function LifeRing({ life, out = false, children }: { life: PlaySeat['life']; out?: boolean; children: ReactNode }) {
+  const size = 44, stroke = 3, radius = (size - stroke) / 2, around = 2 * Math.PI * radius;
+  // An exact string total (the engine's) is shown as given; one that is a
+  // whole number also drains the ring and reads low.
+  const total = typeof life === 'number' ? life : /^-?\d+$/.test(life) ? Number(life) : NaN;
+  const share = out || !Number.isFinite(total) ? 0 : Math.max(0, Math.min(total, SEAT_LIFE.start)) / SEAT_LIFE.start;
+  return <span className={styles.ring} data-low={(!out && Number.isFinite(total) && total <= SEAT_LIFE.low) || undefined} data-out={out || undefined}>
+    <svg viewBox={`0 0 ${size} ${size}`} aria-hidden="true">
+      <circle className={styles.track} cx={size / 2} cy={size / 2} r={radius} />
+      {share > 0 && <circle className={styles.arc} cx={size / 2} cy={size / 2} r={radius} strokeDasharray={`${share * around} ${around}`} />}
+    </svg>
+    {children}
+  </span>;
 }

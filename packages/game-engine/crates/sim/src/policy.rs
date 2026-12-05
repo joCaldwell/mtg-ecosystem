@@ -386,15 +386,27 @@ impl Strategy<'_> {
                     .any(|c| matches!(c, Candidate::HybridPayment { .. })) =>
             {
                 let payable = game.and_then(|game| {
-                    d.candidates.iter().find_map(|candidate| {
-                        let Candidate::HybridPayment { payment } = candidate else {
-                            return None;
-                        };
-                        let cost = game
-                            .quote_resolution_hybrid_payment(v.viewer, *payment)
-                            .ok()?;
-                        mana_policy::plan_for(self.catalog, v, &cost, None)
+                    [false, true].into_iter().find_map(|allow_sacrifice| {
+                        d.candidates.iter().find_map(|candidate| {
+                            let Candidate::HybridPayment { payment } = candidate else {
+                                return None;
+                            };
+                            let cost = game
+                                .quote_resolution_hybrid_payment(v.viewer, *payment)
+                                .ok()?;
+                            mana_policy::plan_quotes(
+                                self.catalog,
+                                v,
+                                None,
+                                &[],
+                                &[mana_policy::FundingQuote {
+                                    cost: &cost,
+                                    reserved: &[],
+                                }],
+                                allow_sacrifice,
+                            )
                             .map(|plan| (candidate, plan))
+                        })
                     })
                 });
                 if let Some((candidate, plan)) = payable {
@@ -565,23 +577,23 @@ impl Strategy<'_> {
                     // Modes, X, tax and additional costs can change the final
                     // price. Nested activations consume the outer plan in order.
                     if !payable {
-                        self.memory.mana_plan = mana_policy::plan_with_reservations(
+                        self.memory.mana_plan = mana_policy::plan_quotes(
                             self.catalog,
                             v,
-                            &due,
                             self.memory.payment.exclude.as_ref(),
                             &pool.restricted,
-                            &reserved,
+                            &[
+                                mana_policy::FundingQuote {
+                                    cost: &due,
+                                    reserved: &reserved,
+                                },
+                                mana_policy::FundingQuote {
+                                    cost,
+                                    reserved: &[],
+                                },
+                            ],
+                            true,
                         )
-                        .or_else(|| {
-                            mana_policy::plan_for_payment(
-                                self.catalog,
-                                v,
-                                cost,
-                                self.memory.payment.exclude.as_ref(),
-                                &pool.restricted,
-                            )
-                        })
                         .unwrap_or_default();
                     }
                     self.memory.payment.announced_cost = Some(cost.clone());
@@ -645,6 +657,30 @@ impl Strategy<'_> {
                             .and_then(|n| allowed.get(n))
                             .or_else(|| allowed.first());
                         picks.push(index.copied().into_iter().collect());
+                        continue;
+                    }
+                    if spec.domain == mtg_contracts::TargetDomain::StackOrBattlefield {
+                        let mut spells = Vec::new();
+                        let mut permanents = Vec::new();
+                        for &index in &allowed {
+                            match d.candidate(index)? {
+                                Candidate::Stack { stack } => spells.push(stack.clone()),
+                                Candidate::Object { object } => permanents.push(object.clone()),
+                                _ => return Err("invalid cross-zone target candidate".into()),
+                            }
+                        }
+                        let spell = self.stack_target(v, spec, Some(&spells));
+                        let permanent =
+                            self.object_target(v, definition, program, spec, Some(&permanents));
+                        let chosen = spell
+                            .map(|stack| Candidate::Stack { stack })
+                            .or_else(|| permanent.map(|object| Candidate::Object { object }));
+                        let index = allowed
+                            .iter()
+                            .find(|&&index| d.candidate(index).ok() == chosen.as_ref())
+                            .or_else(|| allowed.first())
+                            .ok_or("empty cross-zone target slot")?;
+                        picks.push(vec![*index]);
                         continue;
                     }
                     // CR 115.3: a counted group slot names `min` distinct
@@ -1049,7 +1085,7 @@ impl Strategy<'_> {
             (
                 Reason::SearchLibrary
                 | Reason::SearchSplitBattlefield
-                | Reason::LookChooseHand
+                | Reason::ChooseInspected
                 | Reason::ResolveCardChoice,
                 Shape::Pick { slots, .. },
             ) => Answer::Pick {

@@ -177,23 +177,6 @@ impl Walk<'_, '_> {
                 self.audit_look(player, amount)?;
                 Ok(Tiers::EXECUTES)
             }
-            Evaluated::CapturedPrefix {
-                player,
-                amount,
-                selection,
-            } => {
-                if let Some(selection) = selection {
-                    Self::library_card_filter(&selection.filter)?;
-                    if selection.maximum == 0
-                        || (selection.reveal && !selection.optional)
-                        || (!selection.filter.is_empty() && !selection.optional)
-                    {
-                        return unaudited("private library selection bounds or reveal");
-                    }
-                }
-                self.audit_look(player, amount)?;
-                Ok(Tiers::EXECUTES)
-            }
             // CR 701.27a,f: a permanent's own ability transforms that permanent.
             Evaluated::ChangeFace {
                 what: Ref::Source,
@@ -377,7 +360,10 @@ impl Walk<'_, '_> {
                 // relation reads the grantor as it is now, or those facts.
                 Ref::Grantor if self.env.granted => Ok(()),
                 Ref::Target { slot }
-                    if !matches!(self.domain(*slot)?, TargetDomain::Stack { .. }) =>
+                    if !matches!(
+                        self.domain(*slot)?,
+                        TargetDomain::Stack { .. } | TargetDomain::StackOrBattlefield
+                    ) =>
                 {
                     Ok(())
                 }

@@ -1290,7 +1290,8 @@ fn spell_announcement_frame(txn: &mut RulesTxn, cast: Casting) -> Result<Frame, 
             | TargetDomain::BattlefieldPermanent
             | TargetDomain::OwnGraveyardCreatureCard
             | TargetDomain::GraveyardCard { .. }
-            | TargetDomain::OwnGraveyardCard,
+            | TargetDomain::OwnGraveyardCard
+            | TargetDomain::StackOrBattlefield,
         ) => Frame::Targets { cast },
     })
 }

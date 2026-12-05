@@ -643,16 +643,33 @@ fn trigger_step(txn: &mut RulesTxn, frame: Frame) -> Result<(), String> {
             if txn.unbound_modes(txn.top()?)? {
                 return txn.bind_trigger_modes(placement, stack_id);
             }
-            if txn.program()?.targets.first().is_some_and(|t| {
-                matches!(
-                    t.domain,
-                    TargetDomain::BattlefieldPermanent
-                        | TargetDomain::ControlledBattlefieldPermanent
-                        | TargetDomain::OwnGraveyardCreatureCard
-                        | TargetDomain::GraveyardCard { .. }
-                        | TargetDomain::OwnGraveyardCard
-                )
-            }) {
+            let mixed_stack = txn
+                .program()?
+                .targets
+                .first()
+                .is_some_and(|t| t.domain == TargetDomain::StackOrBattlefield)
+                && matches!(
+                    txn.state
+                        .rules
+                        .pending
+                        .as_ref()
+                        .ok_or("missing trigger target input")?
+                        .one()?,
+                    Candidate::Stack { .. }
+                );
+            if !mixed_stack
+                && txn.program()?.targets.first().is_some_and(|t| {
+                    matches!(
+                        t.domain,
+                        TargetDomain::StackOrBattlefield
+                            | TargetDomain::BattlefieldPermanent
+                            | TargetDomain::ControlledBattlefieldPermanent
+                            | TargetDomain::OwnGraveyardCreatureCard
+                            | TargetDomain::GraveyardCard { .. }
+                            | TargetDomain::OwnGraveyardCard
+                    )
+                })
+            {
                 return txn.bind_trigger_object_targets(placement, stack_id);
             }
             if txn.program()?.targets.first().is_some_and(|t| {
@@ -673,7 +690,7 @@ fn trigger_step(txn: &mut RulesTxn, frame: Frame) -> Result<(), String> {
                 .targets
                 .first()
                 .is_some_and(|spec| matches!(spec.domain, TargetDomain::Stack { .. }));
-            let players = if stack_slots {
+            let players = if stack_slots || mixed_stack {
                 txn.store_stack_targets(stack_id, input.stack_targets()?)?;
                 Vec::new()
             } else {

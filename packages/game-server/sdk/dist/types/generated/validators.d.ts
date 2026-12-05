@@ -5,6 +5,8 @@ import type { CommandExecution } from './execution.js';
 import type { PublicManifest } from './manifest.js';
 import type { SeatResume } from './resume.js';
 import type { SeatBootstrap } from './bootstrap.js';
+import type { PaymentAdviceRequest } from './payment_advice_request.js';
+import type { PaymentAdviceResponse } from './payment_advice.js';
 import type { PresentationDescriptor } from './presentation_descriptor.js';
 import type { PresentationArtifact } from './presentation.js';
 import type { ClientConfig } from './client_config.js';
@@ -15,6 +17,8 @@ export declare function executionValidator(value: unknown): value is CommandExec
 export declare function manifestValidator(value: unknown): value is PublicManifest;
 export declare function resumeValidator(value: unknown): value is SeatResume;
 export declare function bootstrapValidator(value: unknown): value is SeatBootstrap;
+export declare function payment_advice_requestValidator(value: unknown): value is PaymentAdviceRequest;
+export declare function payment_adviceValidator(value: unknown): value is PaymentAdviceResponse;
 export declare function presentation_descriptorValidator(value: unknown): value is PresentationDescriptor;
 export declare function presentationValidator(value: unknown): value is PresentationArtifact;
 export declare function client_configValidator(value: unknown): value is ClientConfig;

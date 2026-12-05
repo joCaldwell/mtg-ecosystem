@@ -10,9 +10,7 @@
   block-size: 100%;
   min-block-size: 28rem;
   overflow: clip;
-  background:
-    radial-gradient(ellipse 80% 70% at 50% 40%, var(--game-mat-top), var(--game-mat-base) 75%),
-    var(--game-mat-base);
+  background: var(--game-shelf);
 }
 .layout {
   /* First-paint fallbacks. */
@@ -20,15 +18,13 @@
   --game-hand-w: 9.375rem;
   --game-hand-step: calc(var(--game-hand-w) + .375rem);
   --game-peek: max(1.5rem, calc(var(--game-card-w) * 1.396 * .13));
-  /* The rail's cards shrink on short tables so the whole column fits. */
   --game-mini-w: clamp(4.25rem, calc((100cqh - 24rem) / 4.4), 6.25rem);
-  --game-pile-w: clamp(4rem, calc((100cqh - 24rem) / 5), 5.625rem);
   position: absolute;
   inset: 0;
   display: grid;
   grid-template-columns: minmax(0, 1fr) 9.375rem;
   grid-template-rows: minmax(0, 1fr) auto;
-  grid-template-areas: 'field rail' 'hand rail';
+  grid-template-areas: 'field rail' 'hand hand';
   column-gap: .75rem;
   row-gap: .5rem;
   /* The bottom matches FIT.inset: the hand sits clear of the table's edge. */
@@ -36,19 +32,46 @@
   transition: inset var(--game-fast) ease-out;
 }
 
-/* Opponents sit in a band above the battlefield, side by side, each as wide
-   as play-fit.ts gives it. The band is as tall as its tallest seat and sits
-   one row gap above the battlefield (FIT.seatTop). */
+/* Every player, the viewer first, sits in a band across the whole table,
+   over the battlefield and the rail, side by side, each as wide as
+   play-fit.ts gives it. Each row is one strip tall and the band sits one
+   row gap above the battlefield (FIT.seatTop). */
 .layout[data-seats] {
   grid-template-rows: auto minmax(0, 1fr) auto;
-  grid-template-areas: 'seats rail' 'field rail' 'hand rail';
+  grid-template-areas: 'seats seats' 'field rail' 'hand hand';
 }
-/* Seats too many for one row at FIT.seatFloor wrap onto another, as play-fit.ts breaks them. */
-.seats { grid-area: seats; display: flex; flex-wrap: wrap; align-items: flex-start; gap: .5rem; min-inline-size: 0; }
+/* The table is felt: the seats, board and rail sit on it, and it ends in a
+   lit rim over a bare shelf, where the hand is held off the table. */
+.felt {
+  grid-column: 1 / -1;
+  grid-row: 1 / -2;
+  /* Out to the table's edges, and down to the shelf's top. */
+  margin: -.75rem -.75rem -.5rem;
+  border-radius: 0 0 1.125rem 1.125rem;
+  background:
+    radial-gradient(ellipse 80% 70% at 50% 40%, var(--game-mat-top), var(--game-mat-base) 75%),
+    var(--game-mat-base);
+  box-shadow: inset 0 -1px 0 rgb(255 255 255 / .07), inset 0 -3px 0 rgb(0 0 0 / .35), 0 .625rem 1.375rem rgb(0 0 0 / .7);
+  pointer-events: none;
+}
+/* Choosing an opening hand happens on the felt, which then has no shelf. */
+.layout[data-reveal='full'] > .felt { grid-row: 1 / -1; margin-block-end: -1rem; border-radius: 0; box-shadow: none; }
+/* Seats too many for one row at FIT.seatFloor wrap onto another, as play-fit.ts
+   breaks them. One unit (FIT.seatGap) insets the band and parts its chips, so
+   the shown chip's wash sits evenly inside it. */
+.seats {
+  grid-area: seats;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: .375rem;
+  min-inline-size: 0;
+  padding: .375rem;
+  border-radius: 1rem;
+  background: rgb(0 0 0 / .26);
+}
 /* Narrower than one seat's floor, the band scrolls inside itself; the page never does. */
 .seats[data-scroll] { flex-wrap: nowrap; overflow-x: auto; overscroll-behavior-x: contain; }
-/* A defeated seat's pill sits level with the live seats' header rows. */
-.seats:has(> :not([data-out])) > [data-out] { margin-block-start: .875rem; } /* FIT.seatPillDrop */
 .layout[data-seats] .field { padding-block-start: .25rem; }
 
 .field {
@@ -65,8 +88,8 @@
   outline-offset: -1px;
 }
 /* Rows start at the top of the board, so a solo table has no empty band
-   (an opponent area joins above only when there are opponents). Lanes pack
-   from the left and carry no visible title: the cards show which lane is which. */
+   (an opponent area joins above only when there are opponents). Lanes centre
+   their cards, as the hand is, and carry no visible title: the cards show which lane is which. */
 /* The rows share the board's spare height, so the lanes reach the hand with
    no empty band; each lane keeps its cards bottom-aligned, centred in its band.
    Every row stays, empty or not, so each lane is always a drop target; an
@@ -76,20 +99,35 @@
 .lane {
   position: relative;
   display: flex;
-  flex-wrap: wrap; /* one line, so align-content centres it */
+  flex-wrap: wrap; /* lines centre as a block (align-content) */
+  /* Cards centre in the lane; a line wider than the lane starts at its left edge. */
+  justify-content: safe center;
   align-items: flex-end;
   align-content: center;
   gap: .5rem;
-  /* Each lane's band runs the full board width. */
+  /* Each lane's band, its drop surface, spans its share of the row and never
+     more: a lane past its most overlap wraps rather than leaving the field. */
   flex: 1 0 auto;
+  max-inline-size: 100%;
   padding: .25rem;
   border: 1px dashed transparent;
   border-radius: .625rem;
   transition: background var(--game-fast), border-color var(--game-fast), box-shadow var(--game-fast);
 }
 .lane[data-stack] { flex: none; background: rgb(106 163 255 / .05); }
-/* A lane past its smallest cards overlaps them, keeping each card's left edge and title. */
-.lane[data-overlap] > [data-play-slot] ~ [data-play-slot] { margin-inline-start: var(--game-lane-shift); }
+/* A lane past its smallest cards overlaps them, keeping each card's left edge
+   and title. Every slot takes the shift and the lane's start pads it back, so
+   a wrapped line's first card stays inside the lane and the cards stay centred. */
+.lane[data-overlap] { padding-inline-start: calc(.25rem - var(--game-lane-shift)); }
+.lane[data-overlap] > [data-play-slot] { margin-inline-start: var(--game-lane-shift); }
+/* A lane's caret takes no net room, so a full lane never rewraps under the
+   pointer: it sits just before the next card's left edge, over the cards. */
+.lane > [data-play-gap] {
+  z-index: 1;
+  inline-size: 0;
+  margin-inline: calc(var(--game-lane-shift, 0px) - .25rem) calc(-.25rem - var(--game-lane-shift, 0px));
+}
+.lane > [data-play-gap]:last-child { margin-inline: -.25rem; } /* after the last card */
 /* During a drag each legal destination shows as a faint band; the one under
    the pointer is plainly the target. Only colours change, never sizes. */
 .lane[data-eligible] { border-color: rgb(255 255 255 / .1); background: rgb(255 255 255 / .02); }
@@ -104,7 +142,7 @@
 .field[data-seat] {
   border-radius: .75rem;
   background: color-mix(in srgb, var(--game-seat) 5%, transparent);
-  box-shadow: inset 0 3px 0 var(--game-seat), inset 0 0 0 1px color-mix(in srgb, var(--game-seat) 55%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--game-seat) 45%, transparent);
 }
 /* Between lanes the host picks the row: the field shows only a faint outline. */
 .field[data-target] { outline-color: rgb(255 255 255 / .18); }
@@ -117,8 +155,16 @@
   z-index: 8;
 }
 
-/* The hand has its height first; cards sit whole above an 8px inset. */
+/* The hand has its height first; cards sit whole above an 8px inset. In play
+   it lies on the shelf, FIT.shelf under the rim. The whole shelf, under the
+   rail too, is its drop target; the cards stay centred in the field's column
+   (FIT.rail and FIT.pad), as wide as play-fit.ts fits them. */
 .handRow { grid-area: hand; display: flex; min-inline-size: 0; }
+.handRow > .hand {
+  padding-block-start: .75rem;
+  padding-inline-end: calc(9.375rem + .75rem);
+  block-size: calc(var(--game-hand-w) * 1.396 + .75rem);
+}
 .hand {
   --game-marker-w: var(--game-hand-w);
   --game-marker-bottom: 0;
@@ -133,6 +179,54 @@
   border-radius: .625rem;
 }
 .hand[data-scroll] { overflow: auto hidden; scrollbar-width: thin; }
+/* In play the hand is held in a gentle fan: each card turns about its foot
+   (6° at the ends of seven, the arc's own spacing for fewer) and the ends sit
+   3.5% of a card lower. The cards rise over the rim onto the felt by at most
+   10% of a card and 11px: the felt's 13px under the front lane (FIT.rowGap,
+   lane padding and border) less the turned corners' 2px, so they never cover
+   a battlefield card. From 8 cards the fan eases out, flat at 12 (FAN_FLAT):
+   the bare shelf. The caret maths and the preview measure the slots, which
+   never turn. Each card takes the pointer only in its resting pose, in paint
+   order: its ::before holds that pose while the card stands and rises, so
+   the lift never moves the card off the pointer (no flicker). */
+.hand[data-fan] {
+  --game-fan: clamp(0, (12 - var(--game-fan-n)) / 5, 1);
+  --game-fan-mid: calc((var(--game-fan-n) - 1) / 2);
+  --game-fan-h: calc(var(--game-hand-w) * 1.396);
+  --game-fan-lift: calc((.75rem + min(var(--game-fan-h) * .1, .6875rem)) * var(--game-fan));
+  --game-marker-bottom: var(--game-fan-lift);
+}
+.hand[data-fan] > [data-play-slot] {
+  --game-fan-u: calc((var(--game-fan-i) - var(--game-fan-mid)) / max(3, var(--game-fan-mid)));
+  inset-block-start: calc(-1 * var(--game-fan-lift));
+}
+.hand[data-fan] > [data-play-slot] > [data-play-card] {
+  --game-fan-rest-turn: calc(var(--game-fan-u) * 6deg * var(--game-fan));
+  --game-fan-rest-drop: calc(var(--game-fan-u) * var(--game-fan-u) * var(--game-fan-h) * .035 * var(--game-fan));
+  --game-fan-turn: var(--game-fan-rest-turn);
+  --game-fan-drop: var(--game-fan-rest-drop);
+  transform-origin: 50% 100%;
+  transform: translateY(var(--game-fan-drop)) rotate(var(--game-fan-turn));
+  transition: transform var(--game-fast) ease-out, box-shadow var(--game-fast), outline-color var(--game-fast);
+  pointer-events: none;
+}
+/* The card's only pointer target: it undoes the card's pose back to the
+   resting one, step for step, so it holds still while the card animates. */
+.hand[data-fan] > [data-play-slot] > [data-play-card]::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  transform-origin: 50% 100%;
+  transform: rotate(calc(-1 * var(--game-fan-turn))) translateY(calc(-1 * var(--game-fan-drop)))
+    translateY(var(--game-fan-rest-drop)) rotate(var(--game-fan-rest-turn));
+  transition: transform var(--game-fast) ease-out;
+  pointer-events: auto;
+}
+/* The card pointed at or focused stands straight and rises 10% to read. */
+.hand[data-fan] > [data-play-slot]:is(:hover, :focus-within) > [data-play-card] {
+  --game-fan-turn: 0deg;
+  --game-fan-drop: calc(var(--game-fan-h) * -.1);
+}
 /* How many cards are in hand, just after the last one. */
 .handCount {
   align-self: flex-end;
@@ -169,31 +263,91 @@
   gap: 1rem;
   min-block-size: 0;
 }
+/* The viewer's chip keeps its row above the opening hand (FitInput.opening reserves it). */
+.layout[data-seats] > .opening { grid-row: 2 / -1; }
 .opening > .hand { flex: none; inline-size: 100%; }
 .openingPrompt { max-inline-size: 100%; }
 
-/* One compact rail: life and counters, the command zone, then the piles at the bottom. */
+/* One compact rail under the band: the command zone, then the piles. Life
+   and player counters are the viewer's chip in the band. */
 .rail {
   grid-area: rail;
   display: flex;
   flex-direction: column;
   gap: .75rem;
   min-block-size: 0;
+  /* Room for a drop target's ring inside the scroll box. */
+  padding-block: .375rem;
+  /* Its cards size to its own height (below). Only at their floor does it
+     overflow, and then it scrolls with a scrollbar. */
+  container-type: size;
   overflow: hidden auto;
-  scrollbar-width: none;
+  scrollbar-width: thin;
 }
-.piles {
+/* Every stack is a 1rem label and gap over a card, .75rem from the next;
+   each command card after the first adds a 1.125rem title bar. The cards
+   take what is left: PlayTable sets the stack and title counts. */
+.rail > * {
+  --game-pile-w: clamp(2rem, calc((100cqh - var(--game-rail-stacks, 4) * 1.75rem
+    - var(--game-rail-titles, 0) * 1.125rem) / (var(--game-rail-stacks, 4) * 1.396)), 5.625rem);
+}
+/* Bare cards: every zone and pile is a label and count over its
+   cards at one size, with no outline; an empty one is a faint card-sized
+   space; only a drag lights them. */
+.piles, .zones {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: .5rem;
+  gap: .75rem;
 }
-/* The viewer's piles while another board is shown: still theirs, set back. */
-.piles[data-dim] { opacity: .5; transition: opacity var(--game-fast); }
-.piles[data-dim]:hover, .piles[data-dim]:focus-within { opacity: 1; }
-.pile { position: relative; display: grid; gap: .25rem; justify-items: center; border: 1px dashed transparent; border-radius: .5rem; padding: .1875rem; }
-.pile[data-eligible] { border-color: rgb(255 255 255 / .22); }
-.pile[data-target] { border-color: var(--game-accent); background: var(--game-selection); box-shadow: 0 0 0 1px var(--game-accent); }
+/* The viewer's zones and piles while another board is shown: still theirs, set back. */
+.piles[data-dim], .zones[data-dim] { opacity: .5; transition: opacity var(--game-fast); }
+.piles[data-dim]:hover, .piles[data-dim]:focus-within, .zones[data-dim]:hover, .zones[data-dim]:focus-within { opacity: 1; }
+.stack {
+  /* Command cards stand at pile size; each card after the first shows only
+     its title bar above the next. */
+  --game-mini-w: var(--game-pile-w);
+  --game-title: max(1.125rem, calc(var(--game-pile-w) * 1.396 * .13));
+  position: relative;
+  display: grid;
+  gap: .3125rem;
+  inline-size: var(--game-pile-w);
+  border-radius: .375rem;
+  transition: background var(--game-fast), outline-color var(--game-fast);
+}
+.stackHead {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: .25rem;
+  /* The label may run past a narrow card; the count stays at its right edge. */
+  margin-inline: -.25rem;
+  color: var(--game-muted);
+  font: 600 .6875rem/1 var(--game-sans);
+  white-space: nowrap;
+}
+.stackLabel { overflow: hidden; text-overflow: ellipsis; }
+.stackCount { color: var(--game-text); font-weight: 700; font-variant-numeric: tabular-nums; }
+.stack[data-empty] .stackCount { color: var(--game-muted); }
+/* During a drag, places a card could go are faintly ringed; the one under the pointer takes the accent. */
+.stack[data-eligible] { outline: 1px solid rgb(255 255 255 / .18); outline-offset: .25rem; }
+.stack[data-target] { outline: 2px solid var(--game-accent); outline-offset: .25rem; background: var(--game-selection); }
+.stack[data-target] .stackHead { color: var(--game-text); }
+.cascade { display: flex; flex-direction: column; }
+.cascade > [data-play-slot] + [data-play-slot] { margin-block-start: calc(var(--game-title) - var(--game-pile-w) * 1.396); }
+.cascade > [data-play-slot]:hover { z-index: 3; }
+/* The card reached by keyboard stays on top of one under a resting pointer. */
+.cascade > [data-play-slot]:focus-within { z-index: 4; }
+/* Pile-sized, not the stack's width: a wider label must not grow the card. */
+.ghost, .stack[data-empty] .pileCard {
+  display: block;
+  inline-size: var(--game-pile-w);
+  aspect-ratio: 488 / 680;
+  border: 0;
+  border-radius: calc(var(--game-pile-w) * .048);
+  background: rgb(255 255 255 / .035);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / .03);
+}
 .pileCard {
   --game-w: var(--game-pile-w);
   position: relative;
@@ -208,28 +362,12 @@
   box-shadow: 1px 1px 0 #1b1b1b, 2px 2px 0 #151515, 3px 3px 0 #101010, 0 .5rem 1rem rgb(0 0 0 / .4);
   transition: transform var(--game-fast), box-shadow var(--game-fast);
 }
-/* An empty pile is a compact labelled count; during a drag it is outlined in place, never resized. */
-.pile[data-empty] .pileCard {
-  display: inline-flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: .5rem;
-  aspect-ratio: auto;
-  inline-size: 100%;
-  block-size: 2rem;
-  padding-inline: .625rem .375rem;
-  box-shadow: none;
-  border-style: dashed;
-  border-color: rgb(255 255 255 / .22);
-  background: rgb(255 255 255 / .015);
-  color: var(--game-muted);
-  font: 600 .75rem/1 var(--game-sans);
+/* The pile whose viewer is open. */
+.pile[data-open] .stackHead { color: var(--game-text); }
+.pile[data-open] .pileCard, .pile[data-open] .pileCard:hover:not(:disabled) {
+  transform: none;
+  box-shadow: 0 0 0 2px var(--game-text), 0 .5rem 1.25rem rgb(0 0 0 / .55);
 }
-.pile[data-empty] .pileBadge { position: static; translate: none; min-inline-size: 1.5rem; padding: .1875rem .375rem; box-shadow: none; }
-.pile[data-empty] { align-self: stretch; }
-.pile[data-empty] > .pileLabel { display: none; }
-.pile[data-empty][data-eligible] .pileCard { border-color: rgb(255 255 255 / .45); }
-.pile[data-empty][data-target] .pileCard { border-style: solid; border-color: var(--game-accent); color: var(--game-text); }
 .pileCard:hover:not(:disabled) { transform: translateY(-2px); box-shadow: 0 0 0 1px rgb(255 255 255 / .35), 0 .5rem 1.25rem rgb(0 0 0 / .55); }
 .pileCard:disabled { cursor: default; }
 .back {
@@ -241,23 +379,6 @@
     repeating-linear-gradient(45deg, #2a2016 0 6px, #241b12 6px 12px);
   border: 3px solid #120d08;
 }
-.pileBadge {
-  position: absolute;
-  inset-block-end: .375rem;
-  inset-inline-start: 50%;
-  translate: -50% 0;
-  z-index: 2;
-  min-inline-size: 1.75rem;
-  padding: .25rem .5rem;
-  border-radius: 999px;
-  border: 1px solid rgb(255 255 255 / .22);
-  background: rgb(10 10 10 / .9);
-  color: var(--game-text);
-  font: 700 .8125rem/1 var(--game-sans);
-  font-variant-numeric: tabular-nums;
-  box-shadow: 0 2px 6px rgb(0 0 0 / .5);
-}
-.pileLabel { color: var(--game-muted); font: 600 .75rem/1 var(--game-sans); }
 /* A revealed library top shows face up like a graveyard's, marked with an eye. */
 .eye {
   position: absolute;
@@ -274,14 +395,17 @@
 }
 .eye svg { inline-size: .75rem; block-size: .75rem; }
 
+/* The scrim dims the whole table, band included; the rail with the open
+   pile stays lit beside its viewer. */
 .scrim {
-  grid-column: 1;
+  grid-column: 1 / -1;
   grid-row: 1 / -1;
   z-index: 14;
   border-radius: .75rem;
   background: rgb(0 0 0 / .5);
   pointer-events: none;
 }
+.layout:has(> .scrim) > .rail { position: relative; z-index: 15; }
 .overlay {
   position: absolute;
   z-index: 15;
@@ -345,5 +469,6 @@
   .table[data-drawer] > .drawer { box-shadow: none; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .lane, .pileCard, .layout { transition: none; }
+  .lane, .pileCard, .layout, .hand[data-fan] > [data-play-slot] > [data-play-card],
+  .hand[data-fan] > [data-play-slot] > [data-play-card]::before { transition: none; }
 }

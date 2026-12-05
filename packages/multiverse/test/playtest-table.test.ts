@@ -5,6 +5,9 @@ import { playtestActions } from "../web/src/features/playtest/playAdapter.ts";
 import { buildModel, cardMaker, liveStats, publicNames, type ModelOptions } from "../web/src/features/playtest/playModel.ts";
 import { describe, lineText, logTurns, publicEntry, type LogEntry } from "../web/src/features/playtest/playLog.ts";
 import { drawOffer } from "../web/src/features/playtest/drawOffer.ts";
+import { DEFAULT_TOGGLES, decodeToggles, nextTurn, stepBack, stepForward, stepTo } from "../web/src/features/playtest/phaseTrack.ts";
+import { bandSeats } from "../../game-ui/src/play-model.ts";
+import { fitCards } from "../../game-ui/src/play-fit.ts";
 
 // Placeholder cards: the adapter reads only type lines and face counts.
 const cards: Record<string, TableCard> = {
@@ -36,7 +39,7 @@ function table(objects: TableObject[], zones: Partial<Frame["zones"]>, opponents
         objects: Object.fromEntries(objects.map((o) => [o.id, o])), zones: { ...empty, ...zones }, life: 40,
         player: { counters: {}, monarch: false, initiative: false, top_revealed: false, commander_damage: {} }, turn: 1, step: 0, day_night: "neither",
         revealed: null, stats: { drawn: 0, lands: 0, spells: 0, since_turn: null },
-        opening: { stage: "playing", mode: "commander", mulligans: 0, bottom: [] }, opponents, active: 0,
+        opening: { stage: "playing", mode: "commander", mulligans: 0, bottom: [] }, opponents, active: 0, phase: "main", fired: { untap: false, draw: false },
       },
       past: [], future: [], log: [], ui: { selected: [], pinned: null, viewer: null, draft: { text: "", oracle_id: null, request_id: "r" } },
     },
@@ -51,7 +54,7 @@ function recorder(view: PlaytestView, shown = 0, side = 0) {
     if (resolved) sent.push(resolved);
   }, {
     openViewer: (zone, search) => opened.push(search ? `${zone} search` : zone),
-    askCount: (kind) => opened.push(`count ${kind}`),
+    openLibrary: () => opened.push("library panel"),
     openToken: (seat) => opened.push(`token ${seat}`),
     askAttack: (ids, seat) => opened.push(`attack ${seat}: ${ids.join(" ")}`),
     chooseDeck: (seat) => opened.push(`deck ${seat}`),
@@ -231,7 +234,7 @@ test("double-click and Play/Cast carry the intent: lands are played, spells go t
   ]);
 });
 
-test("the library opens on a count prompt; its top shows only when revealed, and never during a look", () => {
+test("the library opens its panel; its top shows only when revealed, and never during a look", () => {
   const view = table([object("a", "creature"), object("b", "walker")], { library: ["a", "b"] });
   const library = (o = options) => buildModel(view, o).piles.find((p) => p.id === "library")!;
   assert.equal(library().top ?? null, null);
@@ -247,17 +250,19 @@ test("the library opens on a count prompt; its top shows only when revealed, and
   assert.equal(library({ ...options, looking: true }).top ?? null, null);
   assert.equal(library({ ...options, looking: true }).revealed, false);
   const { play, sent, opened } = recorder(view);
-  const items = play.adapter.pileMenu!("library");
-  const pick = (id: string) => items.find((item) => item.id === id)!.onSelect!();
-  assert.equal(items.find((item) => item.id === "top-revealed")?.label, "Stop revealing the top card");
-  pick("mill"); pick("draw-bottom"); pick("reveal"); pick("top-revealed"); pick("look"); pick("search"); pick("mill-several");
+  // One panel replaces the pile's menu: a right-click opens it like a click.
+  assert.equal(play.adapter.pileMenu, undefined);
+  const items = play.libraryActions();
+  const pick = (id: string) => items.find((item) => item.id === id)!.onSelect();
+  assert.deepEqual(items.map((item) => item.id), ["search", "shuffle", "draw-bottom", "reveal", "top-revealed"]);
+  assert.equal(items.find((item) => item.id === "top-revealed")?.checked, true);
+  pick("shuffle"); pick("draw-bottom"); pick("reveal"); pick("top-revealed"); pick("search");
   play.adapter.openPile!("library");
   play.adapter.openPile!("graveyard");
   assert.deepEqual(sent, [
-    { type: "mill", count: 1 }, { type: "draw", count: 1, bottom: true }, { type: "reveal" }, { type: "top-revealed", value: false },
+    { type: "shuffle" }, { type: "draw", count: 1, bottom: true }, { type: "reveal" }, { type: "top-revealed", value: false },
   ]);
-  assert.deepEqual(opened, ["count look", "library search", "count mill", "count look", "graveyard"]);
-  assert.deepEqual(play.adapter.pileMenu!("graveyard"), []);
+  assert.deepEqual(opened, ["library search", "library panel", "graveyard"]);
 });
 
 test("day and night are the game's, set from the header, not player toggles", () => {
@@ -547,12 +552,20 @@ test("a seat attacks with every untapped creature, adds a token for itself, and 
   items[1]!.onSelect!();
   items[2]!.onSelect!();
   assert.deepEqual(sent, [{ type: "attack", ids: ["bear"], defender: 2 }, { type: "out", seat: 2 }]);
-  assert.deepEqual(play.adapter.seatMenu!("player").map((item) => item.id), ["attack-all"], "you are never marked out");
+  assert.deepEqual(play.adapter.seatMenu!("player"), [], "your own board never attacks you, and you are never marked out");
+  const theirs = recorder(view, 1).play;
+  assert.deepEqual(theirs.adapter.seatMenu!("player").map((item) => item.id), ["attack-all"], "a shown board's creatures may attack you");
+  // A defender under attack can always clear its attackers, its own board shown or not.
+  const attacked = table([object("bear", "creature", { controller: 1, attacking: 0 })], { battlefield: ["bear"] }, [opponent(1)]);
+  assert.deepEqual(recorder(attacked).play.adapter.seatMenu!("player").map((item) => item.id), ["attack-clear"]);
   assert.deepEqual(play.adapter.seatMenu!("opponent:3"), [], "a seat already out takes nothing");
   play.adapter.addToSeat!("opponent:1");
   assert.deepEqual(opened, ["deck 2", "token 1"]);
   const out = buildModel(view, options).opponents![2]!.out;
   assert.deepEqual(out, { label: "Opponent 3, out on turn 9", short: "Opp 3 · Out T9" });
+  // Playing another seat's side keeps every chip in the band where it was.
+  assert.equal(buildModel(view, options).seatOrder, undefined);
+  assert.deepEqual(buildModel(view, { ...options, side: 2 }).seatOrder, ["player", "opponent:1", "opponent:2", "opponent:3"]);
   const line = (entry: Partial<LogEntry>) => lineText(describe(view.session, { step: 1, turn: 3, seat: 0, ...entry } as LogEntry));
   assert.equal(line({ kind: "defeat", target: 2 }), "Marked Opponent 2 out of the game");
   // An older session's detected loss reads as it was logged.
@@ -611,12 +624,12 @@ test("a seat playing a deck shows its own side: hand, piles, panel and library a
   assert.ok(!yours.opponents![0]!.damage.some((badge) => badge.key === "damage:c1"), "never its own commander under its own control");
 
   const { play, sent } = recorder(view, 1, 1);
-  play.adapter.pileMenu!("library").find((item) => item.id === "draw")!.onSelect!();
+  play.libraryActions().find((item) => item.id === "draw-bottom")!.onSelect();
   play.adapter.adjustPlayer!("poison", 1);
   play.adapter.menu({ id: "bear", ids: ["bear"], group: ["bear"], zone: "battlefield" }).find((item) => item.id === "take-control")!.onSelect!();
   play.tokenCopy(["bear"]);
   assert.deepEqual(sent, [
-    { type: "draw", count: 1, seat: 1 },
+    { type: "draw", count: 1, bottom: true, seat: 1 },
     { type: "player-counter", name: "poison", delta: 1, seat: 1 },
     { type: "control", ids: ["bear"], seat: 1 },
     { type: "token", copy_id: "bear", for: 1 },
@@ -723,4 +736,53 @@ test("the draw's offer goes once the table moves on from the draw", async () => 
   await t.act({ type: "next-turn" } as PlaytestAction);
   t.offer.seen(t.latest());
   assert.deepEqual(t.dismissed, [1]);
+});
+
+test("playing another seat's side moves no chip: yours stays yours and first, the side's keeps its seat", () => {
+  // Three seats at 1440x846, seven permanents on seat two, as Seat 2's board
+  // shown from your side and then as Seat 2's own side.
+  const mine = ["a", "b"].map((id) => object(id, "creature"));
+  const theirs = ["creature", "twoFaced", "walker", "aura", "instant", "sorcery", "land"].map((oracle, n) =>
+    object(`t${n}`, oracle, { owner: 2, controller: 2, row: n < 2 ? "creatures" : n < 6 ? "permanents" : "lands" }));
+  const view = table([...mine, ...theirs], { battlefield: [...mine, ...theirs].map((o) => o.id) }, [opponent(1), opponent(2)]);
+  const shown = buildModel(view, options), side = buildModel(view, { ...options, side: 2 });
+  const shownBand = bandSeats(shown, "opponent:2"), sideBand = bandSeats(side, undefined);
+  const chips = (band: typeof shownBand) => band.map(({ seat, self }) => [seat.id, self, Boolean(seat.out)]);
+  assert.deepEqual(chips(shownBand).map(([id, self]) => [id, self]), [["player", true], ["opponent:1", false], ["opponent:2", false]]);
+  assert.deepEqual(chips(sideBand), chips(shownBand));
+  // Your chip's edits name your seat; the side's chip names its own.
+  assert.deepEqual(sideBand.map(({ handle }) => handle), ["player", "opponent:1", "opponent:2"]);
+  assert.deepEqual(sideBand.map(({ shown: board }) => board), [false, false, true]);
+  const fit = (model: typeof shown, band: typeof shownBand, rows: typeof shown.battlefield) =>
+    fitCards({ width: 1440, height: 846, hand: 7, opening: false, seats: band.map(({ seat }) => ({ out: Boolean(seat.out) })), rows: rows.map((row) => row.map((lane) => ({ slots: lane.cards.length, tapped: 0, tucked: 0, attached: 0 }))) });
+  const before = fit(shown, shownBand, shown.opponents!.find((seat) => seat.id === "opponent:2")!.battlefield!);
+  const after = fit(side, sideBand, side.battlefield);
+  assert.deepEqual(after.seatWidths, before.seatWidths);
+  assert.equal(new Set(before.seatWidths).size, 1, `${before.seatWidths}`);
+});
+
+test("the bar's phase track: Space steps, drawing into Draw and untapping on Untap while those toggles are on; Next turn follows End", () => {
+  const on = DEFAULT_TOGGLES, quiet = { untap: false, draw: false, skip: false }, skip = { ...on, skip: true };
+  assert.deepEqual(stepForward("untap", on), { type: "phase", phase: "upkeep" });
+  assert.deepEqual(stepForward("upkeep", on), { type: "phase", phase: "draw", draw: true });
+  assert.deepEqual(stepForward("upkeep", quiet), { type: "phase", phase: "draw" });
+  assert.deepEqual(stepForward("draw", on), { type: "phase", phase: "main" });
+  assert.deepEqual(stepForward("end", on), { type: "next-turn" });
+  assert.deepEqual(stepForward("end", quiet), { type: "next-turn", untap: false });
+  assert.deepEqual(nextTurn(quiet), { type: "next-turn", untap: false });
+  // Skipping passes over Upkeep and End, both ways.
+  assert.deepEqual(stepForward("untap", skip), { type: "phase", phase: "draw", draw: true });
+  assert.deepEqual(stepForward("main2", skip), { type: "next-turn" });
+  assert.deepEqual(stepBack("draw", skip), { type: "phase", phase: "untap", untap: true });
+  // Back never draws; nothing comes before Untap.
+  assert.deepEqual(stepBack("main", on), { type: "phase", phase: "draw" });
+  assert.equal(stepBack("untap", on), null);
+  // A click jumps: forward past Draw draws, the current step does nothing.
+  assert.deepEqual(stepTo("untap", "combat", on), { type: "phase", phase: "combat", draw: true });
+  assert.deepEqual(stepTo("main", "untap", quiet), { type: "phase", phase: "untap" });
+  assert.equal(stepTo("main", "main", on), null);
+  // Toggles default on, skip off, from nothing or anything unreadable.
+  assert.deepEqual(decodeToggles(null), on);
+  assert.deepEqual(decodeToggles("{"), on);
+  assert.deepEqual(decodeToggles('{"draw":false,"skip":true}'), { untap: true, draw: false, skip: true });
 });

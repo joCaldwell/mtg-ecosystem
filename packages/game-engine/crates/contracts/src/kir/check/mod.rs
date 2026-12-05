@@ -57,6 +57,7 @@ pub enum RefKind {
     /// CR 115.4: "any target" - a creature, player or planeswalker.
     Entity,
     StackObject,
+    StackOrBattlefield,
     Number,
     /// CR 608.2d: a value (not an object) a resolution choice named.
     ChosenValue,
@@ -419,6 +420,10 @@ struct Walk<'a, 'e> {
     /// Variables of enclosing object `Choose` nodes with fixed bounds of
     /// one: each names at most one object (CR 608.2d).
     single_choices: Vec<u32>,
+    /// Inspected variables whose cards are the controller's own library
+    /// cards: an inspection of their library's top, or a choice among one.
+    /// The controller is then the owner who orders them (CR 401.4).
+    own_library: Vec<u32>,
     player_filter: bool,
     /// Completed steps of the innermost enclosing `Seq`.
     steps: Vec<Option<StepProducer>>,
@@ -514,6 +519,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             player_group: None,
             token_choices: vec![],
             single_choices: vec![],
+            own_library: vec![],
             player_filter: false,
             steps: Vec::new(),
             decisions: Vec::new(),
@@ -535,6 +541,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             player_group: None,
             token_choices: vec![],
             single_choices: vec![],
+            own_library: vec![],
             player_filter: false,
             steps: Vec::new(),
             decisions: Vec::new(),
@@ -631,6 +638,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                     }
                     TargetDomain::AnyPlayer | TargetDomain::OpponentPlayer => RefKind::Player,
                     TargetDomain::Stack { .. } => RefKind::StackObject,
+                    TargetDomain::StackOrBattlefield => RefKind::StackOrBattlefield,
                     TargetDomain::PlayerGraveyardCards { .. } => RefKind::Pool,
                 }
             }
@@ -1292,7 +1300,9 @@ impl<'a, 'e> Walk<'a, 'e> {
                 object: Ref::Target { slot },
             } if !matches!(
                 self.domain(*slot)?,
-                TargetDomain::AnyDamageTarget | TargetDomain::Stack { .. }
+                TargetDomain::AnyDamageTarget
+                    | TargetDomain::Stack { .. }
+                    | TargetDomain::StackOrBattlefield
             ) =>
             {
                 Ok(())
@@ -1589,8 +1599,6 @@ impl<'a, 'e> Walk<'a, 'e> {
                 amount,
                 until: None,
             }
-            | Verb::ReorderLibraryTop { player, amount }
-            | Verb::LookChooseHand { player, amount, .. }
             | Verb::PartitionLibraryTop { player, amount, .. } => {
                 self.player(player)?;
                 self.amount(amount)
@@ -1653,6 +1661,24 @@ impl<'a, 'e> Walk<'a, 'e> {
                 }
                 self.destination(to)
             }
+            Verb::Move {
+                what:
+                    SetExpr::One {
+                        object: object @ Ref::Target { .. },
+                    },
+                to: Destination::OwnerHand,
+            } => self
+                .expect(
+                    object,
+                    &[
+                        RefKind::Object,
+                        RefKind::StackObject,
+                        RefKind::StackOrBattlefield,
+                        RefKind::Entity,
+                    ],
+                    "owner-hand move target",
+                )
+                .map(drop),
             Verb::Move { what, to } => {
                 self.set(what)?;
                 self.destination(to)
@@ -1864,6 +1890,14 @@ impl<'a, 'e> Walk<'a, 'e> {
             Node::Do(verb) => {
                 self.operands(verb)?;
                 if !self.scan {
+                    if in_control
+                        && matches!(verb, Verb::Move {
+                            what: SetExpr::One { object: Ref::Target { slot } },
+                            to: Destination::OwnerHand,
+                        } if self.domain(*slot)? == &TargetDomain::StackOrBattlefield)
+                    {
+                        return unaudited("cross-zone target in nested control");
+                    }
                     self.out.tiers = self.out.tiers.meet(self.check_verb(verb)?);
                     if in_control {
                         Self::audit_control_verb(verb, self.iterated)?;
@@ -2122,7 +2156,17 @@ impl<'a, 'e> Walk<'a, 'e> {
                         return Err(error);
                     }
                 }
+                let own =
+                    matches!(source, InspectSource::LibraryTop { player, .. } if player.is_you());
+                if own {
+                    self.own_library.push(*var);
+                    self.own_library.extend(until.map(|until| until.found));
+                }
                 let result = self.nested(body, true);
+                if own {
+                    self.own_library
+                        .truncate(self.own_library.len() - 1 - usize::from(until.is_some()));
+                }
                 if until.is_some() {
                     self.bound.pop();
                 }
@@ -2250,7 +2294,15 @@ impl<'a, 'e> Walk<'a, 'e> {
                 if single {
                     self.single_choices.push(*var);
                 }
+                let own = matches!(from, SetExpr::Revealed { var: pool, .. }
+                    if self.own_library.contains(pool));
+                if own {
+                    self.own_library.push(*var);
+                }
                 let result = self.nested(body, true);
+                if own {
+                    self.own_library.pop();
+                }
                 if single {
                     self.single_choices.pop();
                 }
@@ -2642,13 +2694,13 @@ impl<'a, 'e> Walk<'a, 'e> {
         {
             return kind("reversed choice bounds");
         }
-        // CR 608.2d, 800.4a: a choice among inspected cards is exactly one
-        // or up to a fixed number. Core offers only candidates still present
-        // and asks nothing of a chooser who has left, so these bounds stay
-        // satisfiable after a concession.
+        // CR 608.2d, 800.4a: a choice among inspected cards is exactly or up
+        // to a fixed number. Core caps both bounds at the candidates still
+        // present and asks nothing of a chooser who has left, so these
+        // bounds stay satisfiable after a move or a concession.
         if matches!(from, SetExpr::Revealed { .. })
             && let (Some(min), Some(_)) = (minimum.as_fixed(), maximum.as_fixed())
-            && (*min == Quantity::zero() || minimum == maximum && *min == Quantity::from(1))
+            && (*min == Quantity::zero() || minimum == maximum)
         {
             return Ok(());
         }
@@ -2753,11 +2805,6 @@ impl<'a, 'e> Walk<'a, 'e> {
                 unaudited("keyword action needs a top-level instruction")
             }
             Verb::RemoveCounters { .. } => unaudited("counter removal needs a direct instruction"),
-            // The completed reorder is validated against its own fixed
-            // amount at the resolving instruction's cursor.
-            Verb::ReorderLibraryTop { .. } | Verb::LookChooseHand { .. } => {
-                unaudited("library reorder needs a top-level instruction")
-            }
             // The seeded sampler suspends the owning resolution instruction.
             Verb::Search { search, .. } if search.random => {
                 unaudited("random card selection needs a top-level instruction")
@@ -2912,8 +2959,6 @@ impl<'a, 'e> Walk<'a, 'e> {
             | Verb::Search { .. }
             | Verb::Shuffle { .. }
             | Verb::PartitionLibraryTop { .. }
-            | Verb::ReorderLibraryTop { .. }
-            | Verb::LookChooseHand { .. }
             | Verb::ChangeFace { .. } => unreachable!("evaluated verbs have signatures"),
             Verb::GiveCounters { player, amount, .. } => self.audit_player_counters(player, amount),
             Verb::Fight { first, second } => self.audit_fight(first, second),
@@ -3364,12 +3409,6 @@ fn verb_capabilities(verb: &Verb, out: &mut BTreeSet<Capability>) {
         }
         Verb::Search { search, .. } if search.to == Destination::OneTappedRestOwnerHand => {
             out.insert(Capability::SearchSplitBasicLandsV1);
-        }
-        Verb::ReorderLibraryTop { .. } => {
-            out.insert(Capability::PrivateLibraryReorderV1);
-        }
-        Verb::LookChooseHand { .. } => {
-            out.insert(Capability::PrivateLibrarySelectionV1);
         }
         // CR 701.3a: attaching can use a target or a host chosen during resolution.
         Verb::Attach { .. } => {

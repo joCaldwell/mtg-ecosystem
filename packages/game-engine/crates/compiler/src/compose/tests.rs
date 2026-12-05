@@ -2980,11 +2980,6 @@ macro_rules! card_fixture {
 fn another_target_requires_a_proved_exclusion() {
     let archive = accepted_manifest(CURRENT).unwrap();
     for (raw, reason) in [
-        // Farrel's Mantle excludes the enchanted attacker, not the Aura.
-        (
-            card_fixture!("ffae3ff4-67f7-4e41-b166-c63f88c7aa08"),
-            "account:other:context",
-        ),
         // Myr Retriever would exclude the card in its new zone.
         (
             card_fixture!("d07d3be3-f69d-4484-8467-cffd43871788"),
@@ -4799,307 +4794,187 @@ const GLINT_NEST_CRANE: &str =
 const STOCK_UP: &str =
     include_str!("../../../../tests/fixtures/cards/2251e34e-4ce8-4452-9dc6-d8cce8583996.json");
 
-/// The block's private look, as the single instruction it lowers to.
-fn looked_selection(definition: &Definition) -> (Quantity, kir::LookSelection) {
-    let mut found = vec![];
-    for program in definition
+const GRISLY_SALVAGE: &str =
+    include_str!("../../../../tests/fixtures/cards/a89ebf63-63c9-42cd-98b4-ec852cd9b0a8.json");
+
+/// The one instruction of `raw`'s look or reveal ability: a library-prefix
+/// inspection, its visibility and count, and its body.
+fn prefix_inspection(raw: &str) -> (kir::InspectVisibility, u32, u32, kir::Node) {
+    let CompileResult::Lowered { definition } = compile(CURRENT, raw) else {
+        panic!("library prefix must lower: {:?}", compile(CURRENT, raw));
+    };
+    let programs: Vec<_> = definition
         .spell_programs()
         .chain(definition.triggered.iter().map(|trigger| &trigger.program))
-    {
-        for Instruction::Kernel { node, .. } in &program.instructions {
-            kir::visit_verbs(node, &mut |verb| {
-                if let Verb::LookChooseHand {
-                    amount: kir::Amount::Fixed { value },
-                    selection,
-                    ..
-                } = verb
-                {
-                    found.push((value.clone(), selection.clone()));
-                }
-            });
-        }
-    }
-    let [only] = found.as_slice() else {
-        panic!("{} lowers {} private looks", definition.name, found.len());
+        .filter(|program| !program.instructions.is_empty())
+        .collect();
+    let [program] = programs.as_slice() else {
+        panic!("one program: {programs:?}");
     };
-    only.clone()
+    let [Instruction::Kernel { node, .. }] = program.instructions.as_slice() else {
+        panic!("one kernel instruction: {:?}", program.instructions);
+    };
+    let kir::Node::Inspect {
+        var,
+        source: kir::InspectSource::LibraryTop {
+            count, until: None, ..
+        },
+        visibility,
+        body,
+        ..
+    } = node
+    else {
+        panic!("{node:?}");
+    };
+    (*visibility, *var, *count, (**body).clone())
 }
 
-/// CR 401.2, 608.2d, 701.20e: both private-look rows lower from typed steps
-/// in the shared step lowering, and the optional group stays the selection's
-/// lower bound instead of a control wrap.
-#[test]
-fn private_looks_lower_from_typed_steps_and_reject_their_neighbours() {
-    for (raw, amount, maximum, optional) in
-        [(GLINT_NEST_CRANE, 4, 1, true), (STOCK_UP, 5, 2, false)]
-    {
-        let CompileResult::Lowered { definition } = compile(CURRENT, raw) else {
-            panic!("private look must lower: {:?}", compile(CURRENT, raw));
-        };
-        let (looked, selection) = looked_selection(&definition);
-        assert_eq!(
-            (looked, selection.maximum),
-            (Quantity::from(amount), maximum)
-        );
-        assert_eq!((selection.optional, selection.reveal), (optional, optional));
-        assert!(!selection.random_bottom);
+/// Each move of `node`, in written order, as its set and destination.
+fn prefix_moves(node: &kir::Node, out: &mut Vec<(kir::SetExpr, kir::Destination)>) {
+    match node {
+        kir::Node::Do(Verb::Move { what, to }) => out.push((what.clone(), to.clone())),
+        kir::Node::Do(_) | kir::Node::Delayed { .. } | kir::Node::Reflexive { .. } => {}
+        kir::Node::Seq(members) => members.iter().for_each(|m| prefix_moves(m, out)),
+        kir::Node::If {
+            then, otherwise, ..
+        } => {
+            prefix_moves(then, out);
+            if let Some(otherwise) = otherwise {
+                prefix_moves(otherwise, out);
+            }
+        }
+        kir::Node::Optional { .. } => panic!("a prefix choice is not a yes/no prompt: {node:?}"),
+        kir::Node::Choose { body, .. }
+        | kir::Node::ForEach { body, .. }
+        | kir::Node::Inspect { body, .. }
+        | kir::Node::UnlessPays { node: body, .. }
+        | kir::Node::IfPays { node: body, .. } => prefix_moves(body, out),
     }
+}
+
+/// CR 401.2, 608.2c-d, 701.20a, 701.20e: a look or a reveal of your
+/// library's top cards is an inspection whose body chooses among them; the
+/// chosen cards and the rest move inside that choice, and a printed "may"
+/// is the choice's minimum of zero, not a yes/no prompt.
+#[test]
+fn library_prefix_choices_lower_inside_their_inspection() {
+    use kir::{Destination as D, InspectVisibility as V};
+    for (raw, visibility, count, bounds, chosen_to, rest_to) in [
+        (
+            GLINT_NEST_CRANE,
+            V::Private,
+            4,
+            (0, 1),
+            D::OwnerHand,
+            D::OwnerLibraryBottom,
+        ),
+        (
+            STOCK_UP,
+            V::Private,
+            5,
+            (2, 2),
+            D::OwnerHand,
+            D::OwnerLibraryBottom,
+        ),
+        (
+            GRISLY_SALVAGE,
+            V::Public,
+            5,
+            (0, 1),
+            D::OwnerHand,
+            D::OwnerGraveyard,
+        ),
+    ] {
+        let (shown, look, looked, body) = prefix_inspection(raw);
+        assert_eq!((shown, looked), (visibility, count));
+        let kir::Node::Seq(members) = &body else {
+            panic!("{body:?}");
+        };
+        let [
+            kir::Node::Choose {
+                var: chosen,
+                domain:
+                    kir::ChoiceDomain::Objects {
+                        set:
+                            kir::SetExpr::Revealed {
+                                var: pool,
+                                except: None,
+                                ..
+                            },
+                        minimum,
+                        maximum,
+                    },
+                ..
+            },
+        ] = members.as_slice()
+        else {
+            panic!("{body:?}");
+        };
+        assert_eq!(*pool, look);
+        assert_eq!(
+            (minimum, maximum),
+            (&kir::Amount::fixed(bounds.0), &kir::Amount::fixed(bounds.1))
+        );
+        let mut moves = vec![];
+        prefix_moves(&body, &mut moves);
+        let revealed = |var, except| kir::SetExpr::Revealed {
+            var,
+            filter: kir::Pred::default(),
+            except,
+        };
+        assert_eq!(
+            moves,
+            [
+                (revealed(*chosen, None), chosen_to),
+                (revealed(look, Some(*chosen)), rest_to),
+            ]
+        );
+    }
+}
+
+/// CR 608.2d, 701.20e: the neighbours of a library-prefix choice reject by
+/// name. A private choice whose chosen cards and rest both stay in the
+/// owner's library rejects as `private_library_split`: the partition would
+/// reach a seat that remembered one of those cards' positions (CR 401.4).
+#[test]
+fn library_prefix_choices_reject_their_neighbours() {
     fn effects(row: &mut serde_json::Value) -> &mut Vec<serde_json::Value> {
         row["faces"][0]["result"]["abilities"]
             .as_array_mut()
             .unwrap()
             .iter_mut()
-            .find(|a| a["effects"][0]["steps"][0]["effect"] == "look-at")
+            .find(|a| {
+                let first = &a["effects"][0]["steps"][0]["effect"];
+                first == "look-at" || first == "reveal"
+            })
             .unwrap()["effects"]
             .as_array_mut()
             .unwrap()
     }
-    // Each neighbour rejects whole (often first at the printed account), and
-    // the typed row itself rejects it at the named boundary.
-    let rejects = |raw: &str, change: &dyn Fn(&mut Vec<serde_json::Value>), detail: &str| {
-        let result = compile(CURRENT, &changed(raw, |row| change(effects(row))));
-        assert!(
-            matches!(&result, CompileResult::Unsupported { .. }),
-            "{detail}: {result:?}"
-        );
-        let mut row: serde_json::Value = serde_json::from_str(raw).unwrap();
-        change(effects(&mut row));
-        let typed: Vec<ast::Sentence> = serde_json::from_value(json!(effects(&mut row))).unwrap();
-        let reason = match crate::rules::look::optional_block(&typed) {
-            Some(lowered) => lowered.unwrap_err().reason,
-            None => {
-                crate::rules::look::mandatory_pair(&typed[0], &typed[1], Context::Spell)
-                    .unwrap_err()
-                    .reason
-            }
-        };
-        assert_eq!(reason, format!("verb:look-at:{detail}"));
+    let rejects = |raw: &str, change: &dyn Fn(&mut Vec<serde_json::Value>), wanted: &str| {
+        assert_eq!(rejection(&changed(raw, |row| change(effects(row)))), wanted);
     };
-    // A fourth sentence is outside the whole-block row.
+    // One card on top of your library and the rest on the bottom.
     rejects(
-        GLINT_NEST_CRANE,
-        &|e| e.push(e[2].clone()),
-        "selection_sequence",
-    );
-    // Another chooser for the optional group.
-    rejects(
-        GLINT_NEST_CRANE,
-        &|e| e[1]["steps"][0]["who"] = json!({"player": "target-player"}),
-        "selection_group",
-    );
-    // "Them" names more than the one revealed card.
-    rejects(
-        GLINT_NEST_CRANE,
-        &|e| e[1]["steps"][0]["steps"][1]["what"] = json!({"ref": "them"}),
-        "selected_object",
-    );
-    // "That creature card" includes a new quality, not just a card mention.
-    rejects(
-        GLINT_NEST_CRANE,
+        STOCK_UP,
         &|e| {
-            e[1]["steps"][0]["steps"][1]["what"] =
-                json!({"ref": "that", "filter": {"cls": "card", "types": ["creature"]}});
+            e[1]["steps"][0]["steps"][0]["to"] =
+                json!({"zone": "library", "owner": "your", "position": "top"});
         },
-        "selected_object",
-    );
-    // An optional selection needs a printed bottom order.
-    rejects(
-        GLINT_NEST_CRANE,
-        &|e| {
-            e[2]["steps"][0].as_object_mut().unwrap().remove("order");
-        },
-        "remainder",
+        "compose.inspection:private_library_split",
     );
     // A random pool member is not the chooser's selection.
     rejects(
         STOCK_UP,
         &|e| e[1]["steps"][0]["steps"][0]["what"]["random"] = json!(true),
-        "selection_pool",
+        "verb:look-at:selection",
     );
-    // Three unordered cards on the bottom need their order.
+    // No count to choose.
     rejects(
         STOCK_UP,
-        &|e| {
-            e[1]["steps"][0]["steps"][1]
-                .as_object_mut()
-                .unwrap()
-                .remove("order");
-        },
-        "remainder",
+        &|e| e[1]["steps"][0]["steps"][0]["what"]["count"] = json!({"amount": "fixed", "value": 0}),
+        "verb:look-at:fixed_positive_count",
     );
-    // Someone else's library is not the controller's private prefix.
-    rejects(
-        STOCK_UP,
-        &|e| e[0]["steps"][0]["what"]["of"]["owner"] = json!("their"),
-        "look_prefix",
-    );
-}
-
-const GRISLY_SALVAGE: &str =
-    include_str!("../../../../tests/fixtures/cards/a89ebf63-63c9-42cd-98b4-ec852cd9b0a8.json");
-
-/// CR 608.2d, 701.20a-b: the public library-prefix reveal lowers from typed
-/// steps in the shared step lowering, distinct from a private look, and its
-/// optional choice stays the choice's lower bound instead of a control wrap.
-#[test]
-fn public_reveals_lower_from_typed_steps_and_reject_their_neighbours() {
-    let CompileResult::Lowered { definition } = compile(CURRENT, GRISLY_SALVAGE) else {
-        panic!(
-            "public reveal must lower: {:?}",
-            compile(CURRENT, GRISLY_SALVAGE)
-        );
-    };
-    let [program] = definition.spell_programs().collect::<Vec<_>>()[..] else {
-        panic!("one spell program");
-    };
-    let [Instruction::Kernel { node, .. }] = program.instructions.as_slice() else {
-        panic!("one kernel instruction");
-    };
-    let kir::Node::Inspect {
-        source: kir::InspectSource::LibraryTop { count: 5, .. },
-        visibility: kir::InspectVisibility::Public,
-        body,
-        ..
-    } = node
-    else {
-        panic!("{node:?}");
-    };
-    let kir::Node::Choose {
-        domain:
-            kir::ChoiceDomain::Objects {
-                set:
-                    kir::SetExpr::Revealed {
-                        var: 0,
-                        except: None,
-                        ..
-                    },
-                minimum,
-                maximum,
-            },
-        ..
-    } = body.as_ref()
-    else {
-        panic!("{body:?}");
-    };
-    assert_eq!(
-        (minimum, maximum),
-        (&kir::Amount::fixed(0), &kir::Amount::fixed(1))
-    );
-    fn effects(row: &mut serde_json::Value) -> &mut Vec<serde_json::Value> {
-        row["faces"][0]["result"]["abilities"][0]["effects"]
-            .as_array_mut()
-            .unwrap()
-    }
-    // Each neighbour rejects whole, and the typed row rejects it at the
-    // named boundary.
-    let rejects = |change: &dyn Fn(&mut Vec<serde_json::Value>), detail: &str| {
-        let result = compile(
-            CURRENT,
-            &changed(GRISLY_SALVAGE, |row| change(effects(row))),
-        );
-        assert!(
-            matches!(&result, CompileResult::Unsupported { .. }),
-            "{detail}: {result:?}"
-        );
-        let mut row: serde_json::Value = serde_json::from_str(GRISLY_SALVAGE).unwrap();
-        change(effects(&mut row));
-        let sentences = Vec::<ast::Sentence>::deserialize(json!(effects(&mut row))).unwrap();
-        assert!(control::peel(&sentences).unwrap().is_plain());
-        let reason = crate::rules::reveal::block(&sentences, Context::Spell, 0, &VarIds::default())
-            .expect("the block begins with a public reveal")
-            .unwrap_err()
-            .reason;
-        assert_eq!(reason, format!("verb:reveal:{detail}"));
-    };
-    // A fourth sentence is outside the whole-block row.
-    rejects(&|e| e.push(e[2].clone()), "consumer_sequence");
-    // Another player's library.
-    rejects(
-        &|e| e[0]["steps"][0]["what"]["of"]["owner"] = json!("their"),
-        "library_owner",
-    );
-    // Two cards are not the single optional choice.
-    rejects(
-        &|e| e[1]["steps"][0]["what"]["count"] = json!({"amount": "fixed", "value": 2}),
-        "selection",
-    );
-    // A mandatory choice is not the printed "may".
-    rejects(
-        &|e| {
-            e[1]["steps"][0].as_object_mut().unwrap().remove("optional");
-        },
-        "selection",
-    );
-    // The rest goes to the bottom of the library, not the graveyard.
-    rejects(
-        &|e| {
-            e[2]["steps"][0]["to"] =
-                json!({"zone": "library", "owner": "your", "position": "bottom"})
-        },
-        "remainder",
-    );
-}
-
-/// The reveal takes its ids from the ability's allocator: lowered inside an
-/// enclosing binder, the revealed prefix and the choice from it bind the
-/// next free ids, and the remainder still excludes the chosen card.
-#[test]
-fn a_reveal_inside_an_enclosing_binder_takes_the_next_ids() {
-    let mut row: serde_json::Value = serde_json::from_str(GRISLY_SALVAGE).unwrap();
-    let effects = row["faces"][0]["result"]["abilities"][0]["effects"].take();
-    let sentences = Vec::<ast::Sentence>::deserialize(effects).unwrap();
-    let vars = VarIds::default();
-    let _enclosing = vars.bind();
-    let Instruction::Kernel { node, .. } =
-        crate::rules::reveal::block(&sentences, Context::Spell, 0, &vars)
-            .expect("the block begins with a public reveal")
-            .unwrap();
-    let kir::Node::Inspect {
-        var: 1,
-        visibility: kir::InspectVisibility::Public,
-        body,
-        ..
-    } = node
-    else {
-        panic!("{node:?}");
-    };
-    let kir::Node::Choose {
-        var: 2,
-        domain:
-            kir::ChoiceDomain::Objects {
-                set: kir::SetExpr::Revealed { var: 1, .. },
-                ..
-            },
-        body,
-        ..
-    } = *body
-    else {
-        panic!("{body:?}");
-    };
-    let kir::Node::Seq(moves) = *body else {
-        panic!("{body:?}");
-    };
-    assert!(matches!(
-        moves.as_slice(),
-        [
-            kir::Node::Do(kir::Verb::Move {
-                what: kir::SetExpr::Revealed {
-                    var: 2,
-                    except: None,
-                    ..
-                },
-                ..
-            }),
-            kir::Node::Do(kir::Verb::Move {
-                what: kir::SetExpr::Revealed {
-                    var: 1,
-                    except: Some(2),
-                    ..
-                },
-                ..
-            }),
-        ]
-    ));
 }
 
 const COILING_ORACLE: &str =
@@ -5801,6 +5676,20 @@ fn instruction_choice_neighbours_reject() {
     assert_eq!(failure.path, "account");
 }
 
+/// Respells an attachment word throughout a row's printed text and AST.
+fn respell(value: &mut serde_json::Value, from: &str, to: &str) {
+    match value {
+        serde_json::Value::String(s) if s == from => *s = to.into(),
+        serde_json::Value::String(s) => {
+            let capital = |w: &str| w[..1].to_uppercase() + &w[1..];
+            *s = s.replace(&capital(from), &capital(to));
+        }
+        serde_json::Value::Array(items) => items.iter_mut().for_each(|v| respell(v, from, to)),
+        serde_json::Value::Object(fields) => fields.values_mut().for_each(|v| respell(v, from, to)),
+        _ => {}
+    }
+}
+
 /// CR 301.5, 303.4: "equipped" names an Equipment's host and "enchanted" an
 /// Aura's. The lowered scope reads only the source's attachment, so a static
 /// whose word names the other kind rejects instead of lowering.
@@ -5810,20 +5699,6 @@ fn attachment_words_name_the_sources_own_kind() {
         include_str!("../../../../tests/fixtures/cards/1c169307-71f5-4679-8b5a-d60c1109b9db.json");
     const ENSOUL: &str =
         include_str!("../../../../tests/fixtures/cards/02628058-c9d8-4265-afd1-3fb697ec89f7.json");
-    fn respell(value: &mut serde_json::Value, from: &str, to: &str) {
-        match value {
-            serde_json::Value::String(s) if s == from => *s = to.into(),
-            serde_json::Value::String(s) => {
-                let capital = |w: &str| w[..1].to_uppercase() + &w[1..];
-                *s = s.replace(&capital(from), &capital(to));
-            }
-            serde_json::Value::Array(items) => items.iter_mut().for_each(|v| respell(v, from, to)),
-            serde_json::Value::Object(fields) => {
-                fields.values_mut().for_each(|v| respell(v, from, to))
-            }
-            _ => {}
-        }
-    }
     for (raw, from, to) in [
         (STALACTITE, "equipped", "enchanted"),
         (ENSOUL, "enchanted", "equipped"),
@@ -5839,6 +5714,51 @@ fn attachment_words_name_the_sources_own_kind() {
             "{from}"
         );
     }
+}
+
+/// CR 301.5, 303.4: a trigger's "equipped/enchanted" subject is the host of
+/// the source's own attachment kind. An Equipment's "enchanted" subject and
+/// an Aura's "equipped" one reject at the subject; a multi-subtype source
+/// (Lead Pipe, a Clue Equipment) waits on the executable tier's sole-subtype
+/// row.
+#[test]
+fn trigger_host_subjects_name_the_sources_own_kind() {
+    const LOST_JITTE: &str =
+        include_str!("../../../../tests/fixtures/cards/a9d72f78-2ab5-4e2e-ab7b-ef875e0a0609.json");
+    const FAVOR_OF_THE_WOODS: &str =
+        include_str!("../../../../tests/fixtures/cards/285ba9af-bdb8-4b31-b0c5-59aa40d4e3e9.json");
+    const LEAD_PIPE: &str =
+        include_str!("../../../../tests/fixtures/cards/ed2ef95e-8851-4226-9c63-4c19ea323b82.json");
+    for (raw, from, to) in [
+        (LOST_JITTE, "equipped", "enchanted"),
+        (FAVOR_OF_THE_WOODS, "enchanted", "equipped"),
+    ] {
+        assert!(lower_current(raw).is_ok(), "{from}");
+        let edited = changed(raw, |row| {
+            respell(&mut row["source"]["oracle_text"], from, to);
+            respell(&mut row["faces"][0]["result"], from, to);
+        });
+        let failure = lower_current(&edited).unwrap_err();
+        assert_eq!(
+            (failure.path.as_str(), failure.reason.as_str()),
+            ("trigger.what", "host_without_attachment"),
+            "{from}"
+        );
+    }
+    let failure = lower_current(LEAD_PIPE).unwrap_err();
+    assert_eq!(
+        (failure.path.as_str(), failure.reason.as_str()),
+        ("trigger.what", "host_with_other_subtypes")
+    );
+    // Farrel's Mantle: "Whenever enchanted creature attacks and isn't
+    // blocked, its controller may have it deal damage …". "It" is the
+    // creature that attacked (CR 603.2), which the event names with no
+    // object role; the host words alone do not prove it after a reattach.
+    let failure = lower_current(card_fixture!("ffae3ff4-67f7-4e41-b166-c63f88c7aa08")).unwrap_err();
+    assert_eq!(
+        (failure.path.as_str(), failure.reason.as_str()),
+        ("account", "account:ref:unrepresented")
+    );
 }
 
 #[test]

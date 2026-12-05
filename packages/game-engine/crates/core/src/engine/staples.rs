@@ -141,14 +141,15 @@ fn object_target_legal_by(
         return Ok(false);
     }
     Ok(match spec.domain {
-        TargetDomain::BattlefieldPermanent | TargetDomain::ControlledBattlefieldPermanent => txn
-            .permanent_target_legal(
-                object,
-                controller,
-                source_object,
-                source.power.as_ref(),
-                spec,
-            )?,
+        TargetDomain::BattlefieldPermanent
+        | TargetDomain::ControlledBattlefieldPermanent
+        | TargetDomain::StackOrBattlefield => txn.permanent_target_legal(
+            object,
+            controller,
+            source_object,
+            source.power.as_ref(),
+            spec,
+        )?,
         TargetDomain::GraveyardCard { .. }
         | TargetDomain::OwnGraveyardCreatureCard
         | TargetDomain::OwnGraveyardCard => txn

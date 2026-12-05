@@ -213,6 +213,42 @@ pub enum StaticRule {
     DamageCantBePrevented {
         event: DamageEvent,
     },
+    /// CR 602.5, 101.2: activated abilities of the affected permanents
+    /// can't be activated.
+    ActivationProhibition(ActivationProhibition<Scope>),
+}
+
+/// CR 602.5, 605.1a: the activated abilities a prohibition forbids. The
+/// wider ban orders greater, so several prohibitions combine by `max`.
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum ActivationBan {
+    /// "… unless they're mana abilities": every activated ability that is
+    /// not a mana ability (CR 605.1a).
+    NonMana,
+    /// Every activated ability, mana abilities included.
+    All,
+}
+
+impl ActivationBan {
+    /// Whether this ban forbids an ability of the given kind.
+    pub fn forbids(self, mana_ability: bool) -> bool {
+        self == Self::All || !mana_ability
+    }
+}
+
+/// CR 602.5, 101.2: "Activated abilities of [objects] can't be activated
+/// [unless they're mana abilities]." `affects` is a static's scope; one
+/// payload serves every form of the rule. Granted abilities are forbidden
+/// alike: CR 101.2a exempts only adding or removing abilities. The rule
+/// names permanents (CR 109.2), so it reaches only battlefield objects.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ActivationProhibition<S> {
+    pub affects: S,
+    pub abilities: ActivationBan,
 }
 
 /// CR 614.16: whether a quantity replacement watches only events a resolving
@@ -586,7 +622,8 @@ impl StaticRule {
             | Self::CastAsThoughFlash { affects, .. }
             | Self::Block { affects, .. }
             | Self::AttackRestriction { affects, .. }
-            | Self::AttackCost { affects, .. } => vec![affects],
+            | Self::AttackCost { affects, .. }
+            | Self::ActivationProhibition(ActivationProhibition { affects, .. }) => vec![affects],
             Self::Replacement { effect } => match effect {
                 ReplacementRule::Move { affects, .. } => vec![affects],
                 ReplacementRule::Damage { .. } | ReplacementRule::Destruction { .. } => vec![],
@@ -706,6 +743,10 @@ impl StaticEffect {
                 rule: StaticRule::DamageCantBePrevented { .. },
                 ..
             } => Capability::UnpreventableDamageV1,
+            Self::Rule {
+                rule: StaticRule::ActivationProhibition(_),
+                ..
+            } => Capability::ActivationProhibitionV1,
             Self::Rule {
                 rule: StaticRule::ModifyQuantity { .. },
                 ..
@@ -2186,6 +2227,9 @@ impl crate::StaticAbility {
                     StaticRule::DamageCantBePrevented { event } => {
                         on_battlefield && damage_event_valid(event, definition)
                     }
+                    StaticRule::ActivationProhibition(ActivationProhibition {
+                        affects, ..
+                    }) => on_battlefield && scope_valid(affects, definition, Layer::Ability),
                     // CR 614.1a: tokens only multiply in the first tranche;
                     // counter kinds are object counters (CR 122.1).
                     StaticRule::ModifyQuantity { event, change } => {

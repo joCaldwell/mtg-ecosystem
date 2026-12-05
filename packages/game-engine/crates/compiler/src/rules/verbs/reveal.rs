@@ -1,16 +1,11 @@
-//! Public reveals of the controller's own library prefix (CR 701.20a-b,
-//! 608.2c-d), lowered from typed steps by the shared step lowering.
+//! Public reveals (CR 701.20a-b, 608.2c-d), lowered from typed steps by the
+//! shared step lowering.
 //!
-//! Family inventory (the rows consume exactly the printed steps named):
-//!
-//! * "Reveal the top N cards of your library. You may put a [filter] card
-//!   from among them into your hand. Put the rest into your graveyard":
-//!   exactly these three sentences as the whole block, a public library-top [`Node::Inspect`]
-//!   over a [`Node::Choose`] of at most one matching revealed card, which
-//!   moves to its owner's hand, then the revealed cards other than the
-//!   chosen one move to their owner's graveyard. The printed "may" is the
-//!   choice's lower bound (CR 608.2d), so control does not wrap this
-//!   optional step ([`shows_prefix`]).
+//! * "Reveal the top N cards of your library", a player's hand, or a card an
+//!   earlier inspection of the block showed ("reveal it"): a public
+//!   [`Node::Inspect`] whose body the block's inspection fold fills with the
+//!   later steps that read it ([`inspect`]). A choice among a revealed
+//!   library prefix and "the rest" lower in `selection`.
 //!
 //! * "[player] reveals the top card of their library. If it's a [filter]
 //!   card, [they] put it onto the battlefield": the last step of a sentence
@@ -26,11 +21,9 @@
 //!   [`top_card_pair`] keeps the condition with its reveal.
 //!
 //! Unlike a look (CR 701.20e), every player sees the revealed cards while
-//! they stay on top of the library (CR 701.20a-b). The choice and the rest
-//! are both bound to that one reveal before any card moves, so the rest is
-//! the original prefix less the choice even when the chosen card could not
-//! move. Any other player, library, count, consumer sequence, destination
-//! or rider rejects under `verb:reveal:<detail>`.
+//! they stay where they are (CR 701.20a-b). Any other player, library,
+//! count, consumer sequence, destination or rider rejects under
+//! `verb:reveal:<detail>`.
 //!
 //! Pinned Comprehensive Rules 2026-09-25:
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
@@ -42,33 +35,8 @@ fn reject(detail: &str) -> Failure {
     step("reveal", detail)
 }
 
-/// The library-prefix reveal a sentence consists of, if it does.
-fn reveal(sentence: &ast::Sentence) -> Option<&ast::EffectReveal> {
-    match sentence.steps.as_slice() {
-        [ast::Effect::Reveal(reveal)]
-            if matches!(reveal.what.as_ref(), ast::ObjectRef::LibraryCards(_)) =>
-        {
-            Some(reveal)
-        }
-        _ => None,
-    }
-}
-
-/// CR 701.20a: a block that begins by revealing a library prefix belongs to
-/// this family. The printed "may" of its choice is the choice's own bound, so
-/// the control peel leaves the block whole.
-pub(crate) fn shows_prefix(first: &ast::Sentence) -> bool {
-    reveal(first).is_some()
-}
-
-fn plain(sentence: &ast::Sentence) -> bool {
-    sentence.condition.is_none()
-        && sentence.condition_kind.is_none()
-        && sentence.bindings.as_ref().is_none_or(Vec::is_empty)
-}
-
 /// "The top N cards of your library", N fixed and positive.
-fn your_prefix(effect: &ast::Effect, reveal: &ast::EffectReveal) -> Result<u32, Failure> {
+fn your_prefix(reveal: &ast::EffectReveal) -> Result<u32, Failure> {
     let ast::ObjectRef::LibraryCards(prefix) = reveal.what.as_ref() else {
         return Err(reject("library_prefix"));
     };
@@ -82,9 +50,6 @@ fn your_prefix(effect: &ast::Effect, reveal: &ast::EffectReveal) -> Result<u32, 
     else {
         return Err(reject("library_prefix"));
     };
-    if effect.first_unread_field(&["who", "what"]).is_some() {
-        return Err(reject("qualified"));
-    }
     let ast::ZoneRef {
         zone: ast::Zone::Library,
         owner,
@@ -105,6 +70,12 @@ fn your_prefix(effect: &ast::Effect, reveal: &ast::EffectReveal) -> Result<u32, 
         .ok_or_else(|| reject("count"))
 }
 
+fn plain(sentence: &ast::Sentence) -> bool {
+    sentence.condition.is_none()
+        && sentence.condition_kind.is_none()
+        && sentence.bindings.as_ref().is_none_or(Vec::is_empty)
+}
+
 /// "Into your graveyard" / "into your hand".
 fn own_zone(to: &ast::ZoneRef, kind: ast::Zone) -> bool {
     matches!(
@@ -116,147 +87,6 @@ fn own_zone(to: &ast::ZoneRef, kind: ast::Zone) -> bool {
             position: None,
         } if *zone == kind && **owner == Owner::Your
     )
-}
-
-/// "You may put a [filter] card from among them into your hand": the
-/// choice's card filter.
-fn choice(sentence: &ast::Sentence) -> Result<ast::ObjectFilter, Failure> {
-    let [step @ ast::Effect::MoveZone(movement)] = sentence.steps.as_slice() else {
-        return Err(reject("selection_action"));
-    };
-    if step
-        .first_unread_field(&["what", "to", "optional"])
-        .is_some()
-        || movement.optional.is_none()
-    {
-        return Err(reject("selection"));
-    }
-    let ast::ObjectRef::Filter(selection) = movement.what.as_ref() else {
-        return Err(reject("selection"));
-    };
-    let ast::ObjectRefFilter {
-        filter,
-        count,
-        up_to: None,
-        group_constraints: None,
-        random: None,
-    } = selection.as_ref()
-    else {
-        return Err(reject("selection"));
-    };
-    let mut filter = (**filter).clone();
-    if !matches!(count.as_ref(), ast::Amount::Fixed(n) if n.value == 1)
-        || !matches!(
-            filter.from_among.take().as_deref(),
-            Some(ast::ObjectRef::Them(_))
-        )
-        || !own_zone(&movement.to, ast::Zone::Hand)
-    {
-        return Err(reject("selection"));
-    }
-    Ok(filter)
-}
-
-/// "Put the rest into your graveyard."
-fn rest_to_graveyard(sentence: &ast::Sentence) -> bool {
-    match sentence.steps.as_slice() {
-        [movement] => matches!(
-            plain_move(movement),
-            Some(PlainMove {
-                what: ast::ObjectRef::Rest(rest),
-                to,
-                order: None,
-                tapped: None,
-                controller: None,
-                who: None,
-            }) if matches!(rest.as_ref(), ast::ObjectRefRest { of: None, exclude: None })
-                && own_zone(to, ast::Zone::Graveyard)
-        ),
-        _ => false,
-    }
-}
-
-/// Lower a block beginning with a library-prefix reveal, or `None` when the
-/// block does not begin with one ([`shows_prefix`]) or is a one-card reveal
-/// and its conditional put ([`top_card_pair`]).
-pub(crate) fn block(
-    effects: &[ast::Sentence],
-    context: Context,
-    source_block: u32,
-    vars: &VarIds,
-) -> Option<Result<Instruction, Failure>> {
-    if top_card_pair(effects) {
-        return None;
-    }
-    let first = effects.first()?;
-    let shown = reveal(first)?;
-    Some(lower(effects, first, shown, context, source_block, vars))
-}
-
-fn lower(
-    effects: &[ast::Sentence],
-    first: &ast::Sentence,
-    shown: &ast::EffectReveal,
-    context: Context,
-    source_block: u32,
-    vars: &VarIds,
-) -> Result<Instruction, Failure> {
-    let count = your_prefix(&first.steps[0], shown)?;
-    let [_, choose, rest] = effects else {
-        return Err(reject("consumer_sequence"));
-    };
-    if !effects.iter().all(plain) {
-        return Err(reject("qualified_sentence"));
-    }
-    let filter = lower_card_filter(&choice(choose)?)?;
-    if !rest_to_graveyard(rest) {
-        return Err(reject("remainder"));
-    }
-    let (shown, chosen) = (vars.bind(), vars.bind());
-    Ok(Instruction::Kernel {
-        node: Node::Inspect {
-            var: shown.id(),
-            viewer: kir::PlayerExpr::you(context),
-            source: kir::InspectSource::LibraryTop {
-                player: kir::PlayerExpr::you(context),
-                count,
-                until: None,
-            },
-            visibility: kir::InspectVisibility::Public,
-            body: Box::new(Node::Choose {
-                var: chosen.id(),
-                chooser: kir::PlayerExpr::you(context),
-                domain: kir::ChoiceDomain::Objects {
-                    set: SetExpr::Revealed {
-                        var: shown.id(),
-                        filter,
-                        except: None,
-                    },
-                    minimum: kir::Amount::fixed(0),
-                    maximum: kir::Amount::fixed(1),
-                },
-                body: Box::new(Node::Seq(vec![
-                    Node::Do(Verb::Move {
-                        what: SetExpr::Revealed {
-                            var: chosen.id(),
-                            filter: kir::Pred::default(),
-                            except: None,
-                        },
-                        to: Destination::OwnerHand,
-                    }),
-                    Node::Do(Verb::Move {
-                        what: SetExpr::Revealed {
-                            var: shown.id(),
-                            filter: kir::Pred::default(),
-                            except: Some(chosen.id()),
-                        },
-                        to: Destination::OwnerGraveyard,
-                    }),
-                ])),
-            }),
-        },
-        source_block,
-    })
 }
 
 /// The owner word of the library a one-card reveal names.
@@ -674,7 +504,18 @@ pub(super) fn inspect(cx: &mut StepCx<'_>, step: &ast::Effect) -> Result<Instruc
         return Err(reject("unlowered"));
     };
     reads_only(step, &["who", "what"])?;
-    let (viewer, source, owner) = if let Some((set, owner)) = referent::inspection(&revealed.what) {
+    let (viewer, source, owner) = if let ast::ObjectRef::LibraryCards(_) = revealed.what.as_ref() {
+        // CR 401.2, 701.20a: the top cards of your library, shown to every
+        // player while they stay on top of it.
+        let count = your_prefix(revealed)?;
+        let you = PlayerExpr::you(cx.context);
+        let source = kir::InspectSource::LibraryTop {
+            player: you.clone(),
+            count,
+            until: None,
+        };
+        (you.clone(), source, you)
+    } else if let Some((set, owner)) = referent::inspection(&revealed.what) {
         if !matches!(revealed.who.as_ref(), ast::PlayerRef::You(_)) {
             return Err(reject("revealer"));
         }
@@ -693,8 +534,12 @@ pub(super) fn inspect(cx: &mut StepCx<'_>, step: &ast::Effect) -> Result<Instruc
         return Err(reject("unlowered"));
     };
     let hand = matches!(source, kir::InspectSource::Hand { .. });
+    let prefix = matches!(source, kir::InspectSource::LibraryTop { .. });
     let var = cx.vars.bind().hold();
     crate::references::inspected(step, var, owner, hand);
+    if prefix {
+        crate::references::inspected_prefix(var);
+    }
     Ok(Instruction::Kernel {
         node: Node::Inspect {
             var,

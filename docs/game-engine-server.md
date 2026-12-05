@@ -103,6 +103,12 @@ admitted poll per seat. A command's expected revision is the latest own-stream
 cursor, including lifecycle entries; clients keep their latest Observation/token
 across lifecycle-only pages.
 
+Payment advice is a read-only POST that binds the authenticated seat's current
+revision and decision token. It uses the committed observation and match catalog,
+with independent admission from resume. A stale quote returns 409. A supported
+quote can yield an activation preview or an exact next answer. Each action still
+requires an ordinary command against its current decision.
+
 Public streams contain permitted projections, host statuses and actual rules
 outcomes. The public manifest binds profile, rules, catalog, starting player and all
 four open decklists, omitting the real seed, private profile fingerprint, raw

@@ -1,4 +1,4 @@
-import { useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from 'react';
 import { PLAY_DRAG_TYPE, usePlay } from './play-context.ts';
 import { amountIsZero, attachmentTree, encodeHandles, type PlayAttackCount, type PlayBadge, type PlayCandidate, type PlayCard, type PlayFace } from './play-model.ts';
 import { PlayIcon } from './PlayIcon.tsx';
@@ -6,13 +6,65 @@ import styles from './PlayCard.module.css';
 
 const LONG_PRESS_MS = 500;
 
+/** How long a face shows only its blank card before falling back to text
+ * while its art loads. Art that arrives sooner replaces the blank with no
+ * text frame between; 250 ms keeps a slow load from reading as a stall, and
+ * is enough for a local or cached image, which takes a few ms. */
+export const ART_GRACE_MS = 250;
+
 /** One face: its image when permitted and loadable, otherwise its text. */
 export function PlayFaceView({ face, textOnly = false, className }: { face: PlayFace; textOnly?: boolean; className?: string | undefined }) {
   const { renderText } = usePlay();
-  return <span className={`${styles.face} ${className ?? ''}`}>
-    <span className={styles.text}>{renderText ? renderText(face) : <DefaultText face={face} />}</span>
-    {!textOnly && face.image && <FaceImage key={face.image} src={face.image} />}
+  const text = <span className={styles.text}>{renderText ? renderText(face) : <DefaultText face={face} />}</span>;
+  const cls = `${styles.face} ${className ?? ''}`;
+  return !textOnly && face.image ? <ArtFace key={face.image} src={face.image} className={cls}>{text}</ArtFace>
+    : <span className={cls}>{text}</span>;
+}
+
+/** `wait`: neither text nor art, within the grace period. `text`: the grace
+ * ran out first. `art`: shown at once. `fade`: art that came after the text
+ * fades in over it. `failed`: text only. */
+type ArtPhase = 'wait' | 'text' | 'art' | 'fade' | 'failed';
+
+function ArtFace({ src, className, children }: { src: string; className: string; children: ReactNode }) {
+  const [phase, setPhase] = useState<ArtPhase>('wait');
+  const img = useRef<HTMLImageElement>(null);
+  // Before the first paint: an image already in memory shows at once.
+  useLayoutEffect(() => {
+    const el = img.current;
+    if (el?.complete) { setPhase(el.naturalWidth > 0 ? 'art' : 'failed'); return; }
+    const timer = setTimeout(() => setPhase((p) => p === 'wait' ? 'text' : p), ART_GRACE_MS);
+    return () => clearTimeout(timer);
+  }, []);
+  function loaded() {
+    // Decoded before shown, so the art never paints as a blank frame; art
+    // that cannot decode falls back to the text.
+    img.current?.decode().then(
+      () => setPhase((p) => p === 'wait' ? 'art' : p === 'text' ? 'fade' : p),
+      () => setPhase('failed'));
+  }
+  return <span className={className} data-art={phase}>
+    {children}
+    {phase !== 'failed' && <img ref={img} className={styles.image} src={src} alt=""
+      draggable={false} referrerPolicy="no-referrer" onLoad={loaded} onError={() => setPhase('failed')} />}
   </span>;
+}
+
+/** URLs already requested, oldest first; a failed one may be tried again. */
+const preloaded = new Set<string>();
+const PRELOAD_MEMORY = 512;
+/** Fetch a card's face images ahead of its preview, while the hover delay runs. */
+export function preloadFaces(card: PlayCard) {
+  for (const face of [card.face, card.otherFace, card.hiddenFace]) {
+    const src = face?.image;
+    if (!src || preloaded.has(src)) continue;
+    preloaded.add(src);
+    if (preloaded.size > PRELOAD_MEMORY) preloaded.delete(preloaded.values().next().value!);
+    const image = new Image();
+    image.referrerPolicy = 'no-referrer';
+    image.onerror = () => preloaded.delete(src);
+    image.src = src;
+  }
 }
 
 function DefaultText({ face }: { face: PlayFace }) {
@@ -24,25 +76,20 @@ function DefaultText({ face }: { face: PlayFace }) {
   </>;
 }
 
-function FaceImage({ src }: { src: string }) {
-  const [state, setState] = useState<'pending' | 'ready' | 'failed'>('pending');
-  return state !== 'failed' && <img className={styles.image} data-ready={state === 'ready' || undefined} src={src} alt=""
-    decoding="async" draggable={false} referrerPolicy="no-referrer"
-    ref={(img) => { if (img?.complete && img.naturalWidth > 0 && state === 'pending') setState('ready'); }}
-    onLoad={() => setState('ready')} onError={() => setState('failed')} />;
-}
-
 /** A counter or mark. `focusable` keeps its +/- steps visible and in the tab
- * order, for badges outside a card such as player counters. */
-export function PlayBadgeView({ badge, onAdjust, focusable = false, className }: {
+ * order, for badges outside a card such as player counters; `hover` shows
+ * them only under the pointer, out of the tab order (a panel steps them by
+ * keyboard). */
+export function PlayBadgeView({ badge, onAdjust, focusable = false, hover = false, className }: {
   badge: PlayBadge;
   onAdjust?: ((delta: number) => void) | undefined;
   focusable?: boolean;
+  hover?: boolean;
   className?: string | undefined;
 }) {
   const adjust = badge.adjustable && onAdjust;
   return <span className={`${styles.badge} ${className ?? ''}`} data-tone={badge.tone ?? 'neutral'} data-adjustable={adjust ? '' : undefined}
-    data-persistent={focusable || undefined} data-zero={(badge.value !== undefined && amountIsZero(badge.value)) || undefined}>
+    data-persistent={focusable || undefined} data-hover={(hover && !focusable) || undefined} data-zero={(badge.value !== undefined && amountIsZero(badge.value)) || undefined}>
     {adjust && <button type="button" className={styles.step} aria-label={`Remove one: ${badge.label}`} tabIndex={focusable ? 0 : -1}
       onClick={(e) => { e.stopPropagation(); onAdjust(-1); }}><PlayIcon name="minus" /></button>}
     <span className={styles.badgeBody} title={badge.label}>
@@ -76,7 +123,7 @@ export function cardLabel(card: PlayCard, selected: boolean, count = 1, attacks:
 export type PlayCardSize = 'field' | 'hand' | 'mini' | 'grid' | 'tucked';
 
 /** An interactive card: gestures go to the host's adapter through PlayTable. */
-export function PlayCardView({ card, zone, size = 'field', group, attacks, style, caption = false, children }: {
+export function PlayCardView({ card, zone, size = 'field', group, attacks, style, children }: {
   card: PlayCard;
   zone: string;
   size?: PlayCardSize;
@@ -85,8 +132,6 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, style
   /** The stack's attackers by seat, when they attack more than one. */
   attacks?: readonly PlayAttackCount[];
   style?: CSSProperties;
-  /** The card's name on one line under it, for small cards. */
-  caption?: boolean;
   children?: ReactNode;
 }) {
   const play = usePlay();
@@ -169,8 +214,39 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, style
     play.hover(card, element);
   }
   const attack = card.attack;
+  // A hand card carries its badges inside it, so they turn and rise with
+  // the card in a fanned hand.
+  const overlays = <>
+    {/* Badges have one place each. Top-left: the seat this card attacks.
+        Bottom-right: power/toughness. Lower-left, in one column that starts
+        above the power/toughness line: the stack count, marks, then
+        counters (the counter pills open the counter panel). A token is a
+        small mark in the top-left corner's notch. */}
+    {attacks && attacks.length > 1
+      ? <span className={styles.attack} data-split="" title={attacks.map(({ attack: a, count }) => `${count} ${a.label.toLowerCase()}`).join(', ')}>
+        {attacks.map(({ attack: a, count }, i) => <span key={a.seat} data-tone={a.tone} aria-hidden="true">
+          {i > 0 && <span className={styles.split}>·</span>}{a.short.replace(/\s+/g, '')} ×{count}
+        </span>)}
+      </span>
+      : attack && <span className={styles.attack} title={attack.label}><span aria-hidden="true">{attack.short}</span></span>}
+    {card.token && <span className={styles.token} title="Token" aria-hidden="true" />}
+    {(ids.length > 1 || marks.length > 0 || counters.length > 0) && <div className={styles.badges} data-above={stats ? '' : undefined}>
+      {ids.length > 1 && <span className={styles.mark} data-identity="">
+        <span className={styles.count} aria-hidden="true">×{ids.length}</span>
+      </span>}
+      {marks.map((badge) => <PlayBadgeView key={badge.key} badge={badge} className={styles.mark} />)}
+      {counters.length > 0 && (counterButton
+        ? <button type="button" className={styles.counters} aria-haspopup="dialog" aria-expanded={counting} tabIndex={-1}
+          aria-label={`Counters on ${card.face.name}: ${counters.map((c) => `${c.value ?? ''} ${c.label}`.trim()).join(', ')}`}
+          onClick={(e) => { e.stopPropagation(); editCounters(); }}>
+          {counters.map((badge) => <PlayBadgeView key={badge.key} badge={badge} />)}
+        </button>
+        : <span className={styles.counters}>{counters.map((badge) => <PlayBadgeView key={badge.key} badge={badge} />)}</span>)}
+    </div>}
+    {stats && <span className={styles.stats} title={card.manualStats ? 'Power/toughness set on the table' : 'Current power/toughness'}>{stats}</span>}
+  </>;
   return <div className={styles.slot} data-size={size} data-tapped={card.tapped || undefined} data-stacked={ids.length > 1 || undefined}
-    data-face-down={card.faceDown || undefined} data-caption={caption || undefined} data-attacking={attack ? '' : undefined}
+    data-face-down={card.faceDown || undefined} data-set-aside={card.setAside || undefined} data-attacking={attack ? '' : undefined}
     data-tone={attack?.tone}
     data-play-slot="" data-play-ids={encodeHandles(ids)} data-play-first={ids[0]}
     style={tucked.length ? { ...style, '--game-tucked': tucked.length } as CSSProperties : style}>
@@ -201,6 +277,7 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, style
       onDragEnd={() => play.setDragging(null)}>
       <PlayFaceView face={card.face} textOnly={showText} />
       {card.faceDown && <span className={styles.back} aria-hidden="true" />}
+      {size === 'hand' && overlays}
     </div>
     {counterButton && <button type="button" className={styles.corner} aria-label={`Counters on ${card.face.name}`} aria-haspopup="dialog"
       aria-expanded={counting} onClick={(e) => { e.stopPropagation(); editCounters(); }}>
@@ -210,33 +287,6 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, style
     {tucked.length > 0 && <span className={styles.chain} title={`${tucked.length} attached`} aria-hidden="true">
       <PlayIcon name="link" />{tucked.length}
     </span>}
-    {/* Badges have one place each. Top-left: the seat this card attacks.
-        Bottom-right: power/toughness. Lower-left, in one column that starts
-        above the power/toughness line: the stack count, marks, then
-        counters (the counter pills open the counter panel). A token is a
-        small mark in the top-left corner's notch. */}
-    {attacks && attacks.length > 1
-      ? <span className={styles.attack} data-split="" title={attacks.map(({ attack: a, count }) => `${count} ${a.label.toLowerCase()}`).join(', ')}>
-        {attacks.map(({ attack: a, count }, i) => <span key={a.seat} data-tone={a.tone} aria-hidden="true">
-          {i > 0 && <span className={styles.split}>·</span>}{a.short.replace(/\s+/g, '')} ×{count}
-        </span>)}
-      </span>
-      : attack && <span className={styles.attack} title={attack.label}><span aria-hidden="true">{attack.short}</span></span>}
-    {card.token && <span className={styles.token} title="Token" aria-hidden="true" />}
-    {(ids.length > 1 || marks.length > 0 || counters.length > 0) && <div className={styles.badges} data-above={stats ? '' : undefined}>
-      {ids.length > 1 && <span className={styles.mark} data-identity="">
-        <span className={styles.count} aria-hidden="true">×{ids.length}</span>
-      </span>}
-      {marks.map((badge) => <PlayBadgeView key={badge.key} badge={badge} className={styles.mark} />)}
-      {counters.length > 0 && (counterButton
-        ? <button type="button" className={styles.counters} aria-haspopup="dialog" aria-expanded={counting} tabIndex={-1}
-          aria-label={`Counters on ${card.face.name}: ${counters.map((c) => `${c.value ?? ''} ${c.label}`.trim()).join(', ')}`}
-          onClick={(e) => { e.stopPropagation(); editCounters(); }}>
-          {counters.map((badge) => <PlayBadgeView key={badge.key} badge={badge} />)}
-        </button>
-        : <span className={styles.counters}>{counters.map((badge) => <PlayBadgeView key={badge.key} badge={badge} />)}</span>)}
-    </div>}
-    {stats && <span className={styles.stats} title={card.manualStats ? 'Power/toughness set on the table' : 'Current power/toughness'}>{stats}</span>}
-    {caption && <span className={styles.caption} aria-hidden="true">{card.face.name}</span>}
+    {size !== 'hand' && overlays}
   </div>;
 }

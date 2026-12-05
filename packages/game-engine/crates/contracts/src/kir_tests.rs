@@ -2229,7 +2229,12 @@ fn event_patterns_admit_only_what_collection_and_recovery_agree_on() {
     );
     check_event(
         &EventPattern::Dies {
-            object: Pred::attached_creature(),
+            object: Pred(vec![
+                Atom::Is {
+                    object: Ref::AttachedTo,
+                },
+                creature.clone(),
+            ]),
         },
         true,
     )
@@ -3625,8 +3630,9 @@ fn durable_results_nest_only_under_non_iterating_control() {
 }
 
 /// CR 402.3, 608.2d, 701.9b: "reveal your hand. Choose a card from it. Discard
-/// that card." A choice among inspected cards is exactly one or up to a fixed
-/// number, so it stays satisfiable when cards leave the game (CR 800.4a); the
+/// that card." A choice among inspected cards is exactly or up to a fixed
+/// number. Core caps both bounds at the cards still present and passes over
+/// one that has left the game, so it stays satisfiable (CR 800.4a); the
 /// discard names those cards, with no count and no random selection.
 #[test]
 fn a_choice_among_a_revealed_hand_names_the_discarded_cards() {
@@ -3661,9 +3667,10 @@ fn a_choice_among_a_revealed_hand_names_the_discarded_cards() {
     };
     assert!(check(&program(1, 1, None, false), &spell(&[])).is_ok());
     assert!(check(&program(0, 2, None, false), &spell(&[])).is_ok());
-    // A required choice of two could be left unsatisfiable by a departure.
+    assert!(check(&program(2, 2, None, false), &spell(&[])).is_ok());
+    // "At least one and up to two" is neither exactly nor up to a number.
     assert!(matches!(
-        check(&program(2, 2, None, false), &spell(&[])),
+        check(&program(1, 2, None, false), &spell(&[])),
         Err(KirError::Unaudited(message)) if message == "choice needs a current public object set"
     ));
     assert!(matches!(
@@ -3761,4 +3768,67 @@ fn name_atoms_are_admitted_only_where_a_name_is_read() {
             assert!(check_cond(site, &source).is_err(), "{filter:?}");
         }
     }
+}
+
+#[test]
+fn delayed_programs_cannot_observe_mana_production() {
+    let mut program = crate::SpellProgram::instructions(crate::SpellTiming::Instant);
+    program.instructions.push(crate::Instruction::act(
+        Verb::Draw {
+            player: PlayerExpr::you(Context::Triggered),
+            amount: Amount::fixed(1),
+        },
+        0,
+    ));
+    let node = Node::Delayed {
+        event: DelayedEvent {
+            pattern: EventPattern::BecomesTapped {
+                object: Pred::default(),
+                activator: Some(PlayerExpr::EachPlayer),
+            },
+            next_turn_only: false,
+            this_turn: false,
+        },
+        capture_from: None,
+        program: Box::new(program),
+    };
+    assert_eq!(
+        check(&node, &spell(&[])),
+        Err(KirError::Unaudited("delayed trigger pattern".into()))
+    );
+}
+
+#[test]
+fn mana_quantity_rules_cannot_function_in_hidden_or_off_board_zones() {
+    use crate::{Catalog, FunctioningZone, QuantityModification, StaticAbility};
+
+    let catalog = Catalog::read(include_str!("../../../tests/fixtures/expected-ir.json")).unwrap();
+    let mut permanent = catalog
+        .definitions
+        .into_iter()
+        .find(|d| d.name == "Grizzly Bears")
+        .unwrap();
+    let mut ability = StaticAbility {
+        functioning_zone: FunctioningZone::Battlefield,
+        effect: StaticEffect::Rule {
+            rule: StaticRule::ModifyQuantity {
+                event: QuantityEvent::ProduceMana,
+                change: QuantityModification::Multiply { factor: 2.into() },
+            },
+            condition: None,
+        },
+    };
+    assert!(ability.validate_static(&permanent).is_ok());
+    for zone in [
+        FunctioningZone::Hand,
+        FunctioningZone::Graveyard,
+        FunctioningZone::Stack,
+        FunctioningZone::Any,
+    ] {
+        ability.functioning_zone = zone;
+        assert!(ability.validate_static(&permanent).is_err(), "{zone:?}");
+    }
+    ability.functioning_zone = FunctioningZone::Battlefield;
+    permanent.characteristics.kind = CardKind::Instant;
+    assert!(ability.validate_static(&permanent).is_err());
 }

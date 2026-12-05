@@ -459,7 +459,11 @@ impl Strategy<'_> {
             Tri::No => false,
             Tri::Unknown => authoritative_candidate,
         };
-        if !settled(query::matches_target_domain(&facts, v.viewer, &t.domain)) {
+        let domain = match &t.domain {
+            TargetDomain::StackOrBattlefield => &TargetDomain::BattlefieldPermanent,
+            pure => pure,
+        };
+        if !settled(query::matches_target_domain(&facts, v.viewer, domain)) {
             return false;
         }
         if matches!(
@@ -641,15 +645,19 @@ impl Strategy<'_> {
             })
             .filter(|s| {
                 use mtg_contracts::StackTargetClass;
-                let TargetDomain::Stack { classes, predicate } = &t.domain else {
-                    return false;
+                let (classes, predicate) = match &t.domain {
+                    TargetDomain::Stack { classes, predicate } => {
+                        (classes.as_slice(), predicate.as_ref())
+                    }
+                    TargetDomain::StackOrBattlefield => (&[StackTargetClass::Spell][..], None),
+                    _ => return false,
                 };
-                if s.controller == v.viewer && !predicate.as_ref().is_some_and(|p| p.names_you()) {
+                if s.controller == v.viewer && !predicate.is_some_and(|p| p.names_you()) {
                     return false;
                 }
                 if s.spell.is_some() {
                     classes.contains(&StackTargetClass::Spell)
-                        && predicate.as_ref().is_none_or(|predicate| {
+                        && predicate.is_none_or(|predicate| {
                             self.entry_program(v, s).is_some_and(|(d, _)| {
                                 let mana_value = s
                                     .mana_value
@@ -1167,7 +1175,7 @@ impl Strategy<'_> {
         // CR 601.2f-h: each announcement's total is quoted in lock order
         // (announcements before reductions), then delve, convoke or
         // improvise may pay part of that total.
-        mana_policy::first_announcement(view, symbols, |choices| {
+        mana_policy::first_funded_announcement(view, symbols, |choices, allow_sacrifice| {
             let total = match quote {
                 Some((game, quoted_card, face, x)) => game
                     .quote_hybrid_face_cast_cost(view.viewer, quoted_card, face, x, choices)
@@ -1185,20 +1193,19 @@ impl Strategy<'_> {
             } else {
                 total
             };
-            if let Some(kind) = tap_kind {
-                let (due, reserved) = super::tap_payment_plan(view, &total, kind);
-                if let Some(plan) = mana_policy::plan_with_reservations(
-                    self.catalog,
-                    view,
-                    &due,
-                    None,
-                    &[],
-                    &reserved,
-                ) {
-                    return Some(plan);
-                }
+            let modified = tap_kind.map(|kind| super::tap_payment_plan(view, &total, kind));
+            let mut quotes = Vec::with_capacity(2);
+            if let Some((due, reserved)) = &modified {
+                quotes.push(mana_policy::FundingQuote {
+                    cost: due,
+                    reserved,
+                });
             }
-            mana_policy::plan_with_reservations(self.catalog, view, &total, None, &[], &[])
+            quotes.push(mana_policy::FundingQuote {
+                cost: &total,
+                reserved: &[],
+            });
+            mana_policy::plan_quotes(self.catalog, view, None, &[], &quotes, allow_sacrifice)
         })
     }
 
@@ -1427,6 +1434,10 @@ impl Strategy<'_> {
         p.targets.iter().all(|t| match t.domain {
             TargetDomain::PlayerGraveyardCards { .. } => true, // The owning player is mandatory, cards are optional.
             TargetDomain::Stack { .. } => self.stack_target(v, t, None).is_some(),
+            TargetDomain::StackOrBattlefield => {
+                self.stack_target(v, t, None).is_some()
+                    || self.object_target(v, d, p, t, None).is_some()
+            }
             TargetDomain::PlayerOrPlaneswalker => !v.live_turn_order.is_empty(),
             TargetDomain::AnyPlayer
             | TargetDomain::OpponentPlayer
@@ -2075,8 +2086,18 @@ impl Strategy<'_> {
         // as the ability is activated. The total is the engine's own cost
         // construction over those announcements.
         let announce = |x: Option<&Quantity>| {
-            mana_policy::first_announcement(v, &a.hybrid_mana, |choices| {
-                mana_policy::plan_for(self.catalog, v, &a.announced_cost(choices, x), exclude)
+            mana_policy::first_funded_announcement(v, &a.hybrid_mana, |choices, allow_sacrifice| {
+                mana_policy::plan_quotes(
+                    self.catalog,
+                    v,
+                    exclude,
+                    &[],
+                    &[mana_policy::FundingQuote {
+                        cost: &a.announced_cost(choices, x),
+                        reserved: &[],
+                    }],
+                    allow_sacrifice,
+                )
             })
         };
         let (hybrid, x, plan) = if a.x_mana_cost {

@@ -1314,3 +1314,91 @@ test("a session saved before seat decks loads with board-only seats; a board-onl
   store(t, (stored) => { stored.frame.opponents[0].deck = null; });
   assert.throws(() => getPlaytest(t.db, OWNER, t.deck), /start a new session/);
 });
+
+test("the turn's step is saved with each frame: steps draw and untap on request, next turn lands on untap, older sessions sit in main", () => {
+  const t = table([], 1);
+  const f = () => t.view.session.frame;
+  assert.equal(f().phase, "main");
+  const land = f().zones.hand.find((id) => f().objects[id].oracle_id === "id-forest")!;
+  t.act({ type: "move", ids: [land], zone: "battlefield", intent: "land" });
+  t.act({ type: "tap", ids: [land], tapped: true });
+  // Next turn passes to the next seat that takes turns (only you here) and
+  // lands on untap; untap: false leaves permanents tapped.
+  t.act({ type: "next-turn", untap: false });
+  assert.deepEqual([f().turn, f().phase, f().objects[land].tapped], [2, "untap", true]);
+  // Stepping can draw for the active seat, as one undo step.
+  const hand = f().zones.hand.length;
+  t.act({ type: "next-turn" });
+  assert.deepEqual([f().turn, f().objects[land].tapped], [3, false]);
+  t.act({ type: "phase", phase: "draw", draw: true });
+  assert.deepEqual([f().phase, f().zones.hand.length], ["draw", hand + 1]);
+  assert.equal(t.view.session.log.at(-1)!.kind, "draw");
+  t.act({ type: "undo" });
+  assert.deepEqual([f().phase, f().zones.hand.length], ["untap", hand]);
+  t.act({ type: "redo" });
+  t.act({ type: "phase", phase: "main" });
+  assert.deepEqual([f().phase, f().zones.hand.length], ["main", hand + 1]);
+  // A turn that began without untapping untaps on request.
+  t.act({ type: "tap", ids: [land], tapped: true });
+  t.act({ type: "next-turn", untap: false });
+  t.act({ type: "phase", phase: "untap", untap: true });
+  assert.deepEqual([f().phase, f().objects[land].tapped], ["untap", false]);
+  t.act({ type: "next-turn" });
+  assert.equal(f().phase, "untap");
+  // A session saved before the step tracker reads every frame as main.
+  store(t, (stored) => { for (const fr of [stored.frame, ...stored.past]) delete fr.phase; });
+  const read = getPlaytest(t.db, OWNER, t.deck)!.session;
+  assert.ok([read.frame, ...read.past].every((fr) => fr.phase === "main"));
+  t.act({ type: "phase", phase: "combat" });
+  t.act({ type: "undo" });
+  assert.equal(f().phase, "main");
+});
+
+test("step automation runs at most once a turn: stepping back and forward again neither draws nor untaps twice, undo restores it, older frames have run none", () => {
+  const t = table([], 1);
+  const f = () => t.view.session.frame;
+  const land = f().zones.hand.find((id) => f().objects[id].oracle_id === "id-forest")!;
+  t.act({ type: "move", ids: [land], zone: "battlefield", intent: "land" });
+  t.act({ type: "next-turn" });
+  assert.deepEqual(f().fired, { untap: true, draw: false });
+  const hand = f().zones.hand.length;
+  t.act({ type: "phase", phase: "upkeep" });
+  t.act({ type: "phase", phase: "draw", draw: true });
+  t.act({ type: "phase", phase: "upkeep" });
+  t.act({ type: "phase", phase: "draw", draw: true });
+  assert.equal(f().zones.hand.length, hand + 1);
+  // Untap already happened with the turn; tapping and stepping back keeps it tapped.
+  t.act({ type: "tap", ids: [land], tapped: true });
+  t.act({ type: "phase", phase: "untap", untap: true });
+  assert.equal(f().objects[land].tapped, true);
+  // Undo past the draw restores the record with the cards, so it draws again.
+  for (let i = 0; i < 5; i++) t.act({ type: "undo" });
+  assert.deepEqual([f().phase, f().zones.hand.length, f().fired.draw], ["upkeep", hand, false]);
+  t.act({ type: "phase", phase: "draw", draw: true });
+  assert.equal(f().zones.hand.length, hand + 1);
+  // The next turn starts a fresh record.
+  t.act({ type: "next-turn", untap: false });
+  assert.deepEqual(f().fired, { untap: false, draw: false });
+  // A frame saved before the record has run nothing.
+  store(t, (stored) => { for (const fr of [stored.frame, ...stored.past]) delete fr.fired; });
+  assert.ok([getPlaytest(t.db, OWNER, t.deck)!.session.frame, ...getPlaytest(t.db, OWNER, t.deck)!.session.past]
+    .every((fr) => !fr.fired.untap && !fr.fired.draw));
+});
+
+test("an active seat that leaves keeps its turn without acting: the step moves, nothing draws or untaps, and next turn passes on", () => {
+  for (const leave of [{ type: "out", seat: 1 }, { type: "seat-deck", seat: 1, deck_id: null }] as PlaytestAction[]) {
+    const t = table([], 2);
+    const f = () => t.view.session.frame;
+    t.act({ type: "seat-deck", seat: 1, deck_id: t.deck });
+    t.act({ type: "keep", seat: 1 });
+    t.act({ type: "next-turn" });
+    assert.equal(f().active, 1);
+    t.act({ type: "phase", phase: "upkeep" });
+    t.act(leave);
+    const before = JSON.stringify(f().zones);
+    t.act({ type: "phase", phase: "draw", draw: true });
+    assert.deepEqual([f().phase, JSON.stringify(f().zones)], ["draw", before]);
+    t.act({ type: "next-turn" });
+    assert.deepEqual([f().active, f().turn], [0, 2]);
+  }
+});

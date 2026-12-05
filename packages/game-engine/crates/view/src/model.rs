@@ -305,8 +305,8 @@ pub enum Reason<S: Space> {
     },
     /// CR 608.2d: the found land to put onto the battlefield tapped.
     SearchSplitBattlefield,
-    /// CR 701.20e: choose a looked-at card to put into hand.
-    LookChooseHand,
+    /// CR 701.20e, 608.2d: choose among cards only the chooser looked at.
+    ChooseInspected,
     /// CR 608.2c-d: choose cards of the decider's own hand or graveyard while
     /// applying an instruction. The shape's bounds say how many must be chosen.
     ResolveCardChoice,
@@ -360,7 +360,7 @@ impl<S: Space> Reason<S> {
             Self::ChosenObjectCost { .. } => 32,
             Self::ResolveObjectChoice => 35,
             Self::SearchSplitBattlefield => 36,
-            Self::LookChooseHand => 37,
+            Self::ChooseInspected => 37,
             Self::ResolveCardChoice => 38,
             Self::AttackDestination => 39,
             Self::ChooseValue { .. } => 41,

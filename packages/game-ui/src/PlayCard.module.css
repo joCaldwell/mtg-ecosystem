@@ -25,8 +25,8 @@
 }
 .slot[data-tapped] { inline-size: var(--game-h); }
 /* Hand cards sit side by side up to seven, then overlap (PlayTable sets the
-   step). A pointed-at or focused card takes an inset outline and stays in
-   place; the docked preview shows it full size. */
+   step). A pointed-at or focused card takes an inset outline (in a fanned
+   hand it also stands and rises: PlayTable.module.css); the preview shows it full size. */
 .slot[data-size='hand'] { --game-w: var(--game-hand-w, var(--game-card-w, 8rem)); margin-inline-end: calc(var(--game-hand-step, calc(var(--game-w) + .375rem)) - var(--game-w)); }
 .slot[data-size='hand']:last-of-type { margin-inline-end: 0; }
 .slot[data-size='hand']:hover, .slot[data-size='hand']:focus-within { z-index: 5; }
@@ -47,7 +47,7 @@
   -webkit-user-select: none;
   touch-action: manipulation;
   transform-origin: center;
-  transition: transform 160ms cubic-bezier(.2, .7, .3, 1), box-shadow var(--game-fast), outline-color var(--game-fast);
+  transition: transform 160ms cubic-bezier(.2, .7, .3, 1), translate 160ms cubic-bezier(.2, .7, .3, 1), box-shadow var(--game-fast), outline-color var(--game-fast);
   outline: 2px solid transparent;
   outline-offset: 1px;
   z-index: 1;
@@ -57,6 +57,9 @@
   inset-inline-start: calc((var(--game-h) - var(--game-w)) / 2);
   transform: rotate(90deg);
 }
+/* A card leaving the hand sits lower and dimmer; its marks keep their colour. */
+.slot[data-set-aside] > .card { translate: 0 1.125rem; }
+.slot[data-set-aside] .face { filter: saturate(.55) brightness(.72); }
 .card:hover { box-shadow: 0 0 0 1px rgb(255 255 255 / .35), 0 .5rem 1.25rem rgb(0 0 0 / .55); }
 .card[data-selected] { outline-color: var(--game-accent); box-shadow: 0 0 0 4px rgb(106 163 255 / .28), 0 .5rem 1.25rem rgb(0 0 0 / .55); }
 .card:focus-visible { outline: 2px solid var(--game-text); outline-offset: 2px; }
@@ -108,9 +111,14 @@
   block-size: 100%;
   object-fit: cover;
   opacity: 0;
-  transition: opacity 200ms ease-out;
 }
-.image[data-ready] { opacity: 1; }
+/* Within the grace period the face is blank; art in time shows at once, art
+   after the text fades in over it, then the text hides. Hidden text stays
+   readable to assistive technology: the image has no alt text. */
+.face[data-art='wait'] > .text, .face[data-art='art'] > .text { opacity: 0; }
+.face[data-art='art'] > .image, .face[data-art='fade'] > .image { opacity: 1; }
+.face[data-art='fade'] > .image { transition: opacity 200ms ease-out; }
+.face[data-art='fade'] > .text { opacity: 0; transition: opacity 0s 200ms; }
 .text {
   position: absolute;
   inset: 0;
@@ -271,6 +279,7 @@ button.counters:hover .badge { border-color: rgb(255 255 255 / .6); }
 }
 .step:hover { background: rgb(255 255 255 / .16); }
 .badge[data-persistent] .step { display: inline-flex; opacity: .45; }
+.badge[data-adjustable][data-hover]:hover .step { display: inline-flex; }
 .badge[data-persistent]:hover .step, .badge[data-persistent] .step:focus-visible { opacity: 1; }
 .badge[data-zero] .badgeBody { opacity: .55; }
 .badge[data-tone='loyalty'] .step:hover { background: rgb(0 0 0 / .12); }
@@ -348,35 +357,6 @@ button.counters:hover .badge { border-color: rgb(255 255 255 / .6); }
 }
 .slot[data-tapped] > .token { inset-block-start: calc((var(--game-h) - var(--game-w)) / 2); }
 .slot[data-size='tucked'] > .attack, .slot[data-size='tucked'] > .token { display: none; }
-/* A small card's name, one line under it. */
-.slot[data-caption] { margin-block-end: 1rem; }
-.caption {
-  position: absolute;
-  inset-block-start: calc(100% + .1875rem);
-  inset-inline: 0;
-  overflow: hidden;
-  color: var(--game-muted);
-  font: 600 .625rem/1 var(--game-sans);
-  text-align: center;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-/* Pointed at or focused, the caption shows the whole name over its
-   neighbours. */
-.slot[data-caption]:hover > .caption, .slot[data-caption]:focus-within > .caption {
-  z-index: 6;
-  inset-inline: 50% auto;
-  translate: -50% 0;
-  overflow: visible;
-  inline-size: max-content;
-  max-inline-size: 16rem;
-  padding: .125rem .375rem;
-  margin-block-start: -.125rem;
-  border-radius: .25rem;
-  background: rgb(10 10 10 / .94);
-  box-shadow: 0 0 0 1px rgb(255 255 255 / .18);
-  color: var(--game-text);
-}
 .mark { font-size: .6875rem; min-block-size: 1.125rem; }
 .mark:not(.badge) {
   display: inline-flex;
@@ -396,7 +376,7 @@ button.counters:hover .badge { border-color: rgb(255 255 255 / .6); }
 .hidden { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 @media (prefers-reduced-motion: reduce) {
-  .card, .slot, .image { transition: none; }
+  .card, .slot, .face[data-art] > .image, .face[data-art] > .text { transition: none; }
 }
 @media (forced-colors: active) {
   .card[data-selected] { outline-color: Highlight; }

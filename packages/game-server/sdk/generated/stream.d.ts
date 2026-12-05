@@ -443,7 +443,7 @@ export type Reason =
       reason: "search_split_battlefield";
     }
   | {
-      reason: "look_choose_hand";
+      reason: "choose_inspected";
     }
   | {
       reason: "resolve_card_choice";
@@ -492,6 +492,7 @@ export type TargetDomain =
         predicate?: Pred | null;
       };
     }
+  | "stack_or_battlefield"
   | "any_damage_target";
 /**
  * CR 112.1, 113.1c, 115.1: the sorts of objects that may be targets on the
@@ -1685,6 +1686,14 @@ export type PlayAction = "play" | "cast";
  */
 export type PlayZone = "exile" | "own_graveyard";
 /**
+ * CR 602.5, 605.1a: the activated abilities a prohibition forbids. The
+ * wider ban orders greater, so several prohibitions combine by `max`.
+ *
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "ActivationBan".
+ */
+export type ActivationBan = "non_mana" | "all";
+/**
  * A CR 614.1c choice attached to one public battlefield incarnation.
  *
  * This interface was referenced by `StreamPage`'s JSON-Schema
@@ -2151,17 +2160,6 @@ export type Verb =
     }
   | {
       amount: Amount;
-      player: PlayerExpr;
-      verb: "reorder_library_top";
-    }
-  | {
-      amount: Amount;
-      player: PlayerExpr;
-      selection?: LookSelection;
-      verb: "look_choose_hand";
-    }
-  | {
-      amount: Amount;
       destination: LibraryPartitionDestination;
       player: PlayerExpr;
       verb: "partition_library_top";
@@ -2259,7 +2257,7 @@ export type TokenSpec =
  * This interface was referenced by `StreamPage`'s JSON-Schema
  * via the `definition` "PredefinedToken".
  */
-export type PredefinedToken = "treasure" | "gold" | "food" | "clue";
+export type PredefinedToken = "treasure" | "gold" | "food" | "clue" | "blood";
 /**
  * How long a continuous effect lasts (CR 611.2a-b).
  *
@@ -3388,6 +3386,14 @@ export interface KnownLibraryPosition {
  * via the `definition` "VisibleObject".
  */
 export interface VisibleObject {
+  /**
+   * CR 602.5, 605.1a: the activated abilities of this battlefield
+   * permanent that a rule forbids activating now, for every player who
+   * could activate them. Absent means the server proved that no such rule
+   * applies, not that it was not computed. An object that is not
+   * published (or is off the battlefield) carries no proof either way.
+   */
+  activation_ban?: ActivationBan | null;
   attached_player?: number | null;
   attached_to?: string | null;
   attachments?: string[];
@@ -3639,20 +3645,6 @@ export interface ResolvedPrevention {
   to?: DamageTo | null;
 }
 /**
- * A bounded selection from a privately inspected library prefix (CR 608.2d,
- * 701.20e). The complement goes to the bottom of that library (CR 401.4).
- *
- * This interface was referenced by `StreamPage`'s JSON-Schema
- * via the `definition` "LookSelection".
- */
-export interface LookSelection {
-  filter: Pred;
-  maximum: number;
-  optional: boolean;
-  random_bottom: boolean;
-  reveal: boolean;
-}
-/**
  * CR 701.20a, 608.2c: reveal "until" cards matching `filter` are found;
  * the found cards are also bound as `BoundVar { id: found }`.
  *
@@ -3874,6 +3866,14 @@ export interface TriggeredAbility {
  */
 export interface VisibleToken {
   keywords: KeywordAbility[];
+  /**
+   * Identifies the checked predefined template when all active printed abilities
+   * equal the template, including costs and output, and it prints a mana ability.
+   * Today only Treasure and Gold qualify. Omitted means unproved. This identifies
+   * abilities. Read the object row for usability and use the existing token
+   * identity for display.
+   */
+  mana_template?: PredefinedToken;
   name: string;
 }
 /**

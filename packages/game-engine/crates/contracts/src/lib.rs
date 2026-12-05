@@ -345,6 +345,9 @@ pub enum Capability {
     QuantityReplacementV1,
     /// CR 615.12: damage that can't be prevented.
     UnpreventableDamageV1,
+    /// CR 602.5: a static rule that activated abilities of the affected
+    /// permanents can't be activated.
+    ActivationProhibitionV1,
     /// CR 604.3, 613.4a: a characteristic-defining ability that defines the
     /// source's power and/or toughness in every zone.
     CharacteristicPowerToughnessV1,
@@ -485,12 +488,10 @@ pub enum Capability {
 
     OwnGraveyardCardReturnV1,
     GraveyardCardTargetV1,
-    PrivateLibraryReorderV1,
     SearchLibraryTopV1,
     SearchSplitBasicLandsV1,
     OwnerLibraryBottomMoveV1,
     OwnerLibraryShuffleMoveV1,
-    PrivateLibrarySelectionV1,
     /// CR 608.2c-d: choose cards of your hand or graveyard while resolving.
     ResolutionCardChoiceV1,
 
@@ -588,6 +589,9 @@ pub enum TargetDomain {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         predicate: Option<kir::Pred>,
     },
+    /// CR 109.2–b, 115.2b: one spell on the stack or one permanent
+    /// on the battlefield. A TargetSpec filter describes the permanent arm.
+    StackOrBattlefield,
     /// CR 115.4: creatures, players, planeswalkers and battles. The closed
     /// scenario admits creature, player and planeswalker inhabitants.
     AnyDamageTarget,
@@ -2431,9 +2435,19 @@ fn trigger_capabilities(ability: &TriggeredAbility) -> Vec<Capability> {
     }
     // CR 700.4: a creature you control (optionally another, nontoken or
     // non-Spirit) dying, any creature dying, or the host of this Aura or
-    // Equipment dying.
+    // Equipment dying (CR 301.5, 303.4), keyed on the host identity atom
+    // whatever card types the host is printed with.
+    let host_dies = |p: &Pred| match p.0.split_first() {
+        Some((
+            Atom::Is {
+                object: kir::Ref::AttachedTo,
+            },
+            types,
+        )) => types.iter().all(|atom| matches!(atom, Atom::Type { .. })),
+        _ => false,
+    };
     let creature_dies = |p: &Pred| {
-        *p == Pred::attached_creature() || *p == Pred(vec![creature.clone()]) || {
+        host_dies(p) || *p == Pred(vec![creature.clone()]) || {
             let mut rest = p.0.as_slice();
             let mut take = |atom: &Atom, required: bool| match rest.split_first() {
                 Some((first, tail)) if first == atom => {
@@ -2629,11 +2643,13 @@ fn has_destroy_permanent(program: &SpellProgram) -> bool {
     })
 }
 fn permanent_owner_hand_target(target: &TargetSpec) -> bool {
-    target.domain == TargetDomain::BattlefieldPermanent
-        && !target
-            .filter
-            .as_ref()
-            .is_some_and(PermanentFilter::requires_creature)
+    matches!(
+        target.domain,
+        TargetDomain::BattlefieldPermanent | TargetDomain::StackOrBattlefield
+    ) && !target
+        .filter
+        .as_ref()
+        .is_some_and(PermanentFilter::requires_creature)
 }
 fn has_permanent_owner_hand(program: &SpellProgram) -> bool {
     program
@@ -2783,8 +2799,13 @@ fn add_program_requirements(set: &mut BTreeSet<Capability>, program: &SpellProgr
             }
             continue;
         }
+        if target.domain == TargetDomain::StackOrBattlefield {
+            set.insert(Capability::StackSpellTargetV1);
+        }
         set.insert(match target.domain {
-            TargetDomain::BattlefieldPermanent | TargetDomain::ControlledBattlefieldPermanent => {
+            TargetDomain::BattlefieldPermanent
+            | TargetDomain::ControlledBattlefieldPermanent
+            | TargetDomain::StackOrBattlefield => {
                 if target
                     .filter
                     .as_ref()

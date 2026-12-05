@@ -206,6 +206,7 @@ struct ObjectCore {
     keywords: Vec<KeywordAbility>,
     granted: Vec<(ability_layers::GrantKey, mtg_contracts::kir::GrantedAbility)>,
     restrictions: Vec<CreatureRestriction>,
+    activation_ban: Option<mtg_contracts::kir::ActivationBan>,
     token: Option<VisibleToken>,
     mana_ability_used: Option<bool>,
     characteristics: Characteristics,
@@ -1026,6 +1027,7 @@ where
             keywords: vec![],
             granted_abilities: vec![],
             restrictions: vec![],
+            activation_ban: None,
             attachments: vec![],
             attached_to: None,
             attached_player: None,
@@ -1072,6 +1074,7 @@ where
         keywords,
         granted,
         restrictions,
+        activation_ban,
         token,
         mana_ability_used,
         characteristics,
@@ -1115,6 +1118,7 @@ where
             })
             .collect::<Result<_, String>>()?,
         restrictions,
+        activation_ban,
         token,
         mana_ability_used,
         plus_one_counters: object.plus_one_counters.clone(),
@@ -1172,6 +1176,36 @@ fn object_core(
     index: Option<&ProjectionIndex>,
 ) -> Result<ObjectCore, String> {
     let static_sources = index.map(|index| index.static_sources.as_slice());
+    let definition = txn.copiable_definition(object.id)?;
+    let token = if let Some(token) = txn
+        .state
+        .rules
+        .tokens
+        .get(&object.id.card)
+        .filter(|t| t.is_token(object))
+    {
+        // CR 702.26b, 708.2, 613.1f: prove the active printed text from the
+        // current public incarnation and the same ability layers for every seat.
+        let mana_template = match &token.spec {
+            super::super::tokens::TokenTemplate::Predefined { kind }
+                if object.present_on_battlefield() && !object.face_down =>
+            {
+                let abilities = kind.printed_abilities();
+                (!abilities.mana_abilities.is_empty()
+                    && abilities.matches(definition)
+                    && !txn.printed_abilities_lost_with_sources(object.id, static_sources)?)
+                .then_some(*kind)
+            }
+            _ => None,
+        };
+        Some(VisibleToken {
+            name: token.definition.name.clone(),
+            keywords: token.definition.keywords.clone(),
+            mana_template,
+        })
+    } else {
+        None
+    };
     Ok(ObjectCore {
         names: txn
             .object_names(object)?
@@ -1201,23 +1235,16 @@ fn object_core(
             .filter(|r| current.contains(r))
             .collect()
         },
-        token: txn
-            .state
-            .rules
-            .tokens
-            .get(&object.id.card)
-            .filter(|t| t.is_token(object))
-            .map(|t| VisibleToken {
-                name: t.definition.name.clone(),
-                keywords: t.definition.keywords.clone(),
-            }),
+        // CR 602.5, 109.2: battlefield permanents only; the reader returns
+        // none elsewhere.
+        activation_ban: txn.activation_ban_with_sources(object.id, static_sources)?,
+        token,
         granted: txn
             .granted_abilities(object.id, static_sources)?
             .into_iter()
             .map(|(grant, ability)| (grant, ability.clone()))
             .collect(),
-        mana_ability_used: txn
-            .copiable_definition(object.id)?
+        mana_ability_used: definition
             .mana_abilities
             .first()
             .and_then(|a| a.restriction.map(|_| txn.mana_ability_used(object.id))),

@@ -34,11 +34,11 @@ use std::collections::BTreeSet;
 
 const OBSERVATION_PIN: (u32, &str) = (
     119,
-    "1a52dddf950d1c9a51fd9ee919143bd3b479cfbebee5f8a9f59074997afbfcca",
+    "86d546e94349212eb9432bd456cd5737e59b34a4de7e853fc79e6fd9de936aae",
 );
 const SNAPSHOT_PIN: (u32, &str) = (
     151,
-    "b9b50f29946ca154133abac5ba728d8e099a39cec4d5e4979a83968493d0a5fa",
+    "5a7e616dc7a5321f9dd559657d72f8eb3b75955c3d6a05047f27a8835bb2ad7b",
 );
 const WORK_PIN: (u32, &str) = (
     71,
@@ -559,19 +559,16 @@ fn library_entry_shapes() -> Vec<String> {
             "revealed": [[object, object], [object, null]],
         },
     }));
-    let reorder = capture(
-        "select_captured",
-        serde_json::json!({"phase": "order", "selected": []}),
-    );
     let mut frame = frame.clone();
     frame.cursor = 1;
     frame.outcomes = vec![InstructionOutcome::Effect {
         actual: Some(EventFacts {
             player: Some(PlayerId(0)),
             library: Some(LibraryChange {
-                prefix: Some(LibraryPrefixChange::Top {
-                    looked: vec![object],
-                    top: vec![object],
+                placed: Some(LibraryPlacement {
+                    end: LibraryEnd::Top,
+                    cards: vec![object],
+                    random: false,
                 }),
                 ..Default::default()
             }),
@@ -582,19 +579,6 @@ fn library_entry_shapes() -> Vec<String> {
     completed["state"]["frame"] = serde_json::to_value(Frame::Resolve { frame }).unwrap();
     let split = search(serde_json::json!({"phase": "split", "found": [object, object]}));
     let grouped = search(serde_json::json!({"phase": "pick", "found": [object]}));
-    let look = capture("select_captured", serde_json::json!({"phase": "pick"}));
-    let order = capture(
-        "select_captured",
-        serde_json::json!({"phase": "order", "selected": [object]}),
-    );
-    let selected_move = capture(
-        "select_captured",
-        serde_json::json!({
-            "phase": "settle",
-            "selected": [object],
-            "ordered": [],
-        }),
-    );
     let found_move = search(serde_json::json!({
         "phase": "settle", "found": [object],
     }));
@@ -604,9 +588,10 @@ fn library_entry_shapes() -> Vec<String> {
             actual: Some(EventFacts {
                 player: Some(PlayerId(0)),
                 library: Some(LibraryChange {
-                    prefix: Some(LibraryPrefixChange::Bottom {
-                        looked: vec![object],
-                        bottom: vec![object],
+                    placed: Some(LibraryPlacement {
+                        end: LibraryEnd::Bottom,
+                        cards: vec![object],
+                        random: true,
                     }),
                     ..Default::default()
                 }),
@@ -635,13 +620,9 @@ fn library_entry_shapes() -> Vec<String> {
     [
         search_entry,
         entry,
-        reorder,
         completed,
         split,
         grouped,
-        look,
-        order,
-        selected_move,
         found_move,
         bottomed,
         partition_select,

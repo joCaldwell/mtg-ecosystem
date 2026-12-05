@@ -1196,17 +1196,6 @@ export type Verb =
     }
   | {
       amount: Amount;
-      player: PlayerExpr;
-      verb: "reorder_library_top";
-    }
-  | {
-      amount: Amount;
-      player: PlayerExpr;
-      selection?: LookSelection;
-      verb: "look_choose_hand";
-    }
-  | {
-      amount: Amount;
       destination: LibraryPartitionDestination;
       player: PlayerExpr;
       verb: "partition_library_top";
@@ -1304,7 +1293,7 @@ export type TokenSpec =
  * This interface was referenced by `PublicManifest`'s JSON-Schema
  * via the `definition` "PredefinedToken".
  */
-export type PredefinedToken = "treasure" | "gold" | "food" | "clue";
+export type PredefinedToken = "treasure" | "gold" | "food" | "clue" | "blood";
 /**
  * CR 305.1, 601.2, 611.2: what a permission to play an exiled card allows.
  *
@@ -2114,6 +2103,7 @@ export type TargetDomain =
         predicate?: Pred | null;
       };
     }
+  | "stack_or_battlefield"
   | "any_damage_target";
 /**
  * CR 112.1, 113.1c, 115.1: the sorts of objects that may be targets on the
@@ -2300,12 +2290,10 @@ export type Capability =
       | "graveyard_recursion_v1"
       | "own_graveyard_card_return_v1"
       | "graveyard_card_target_v1"
-      | "private_library_reorder_v1"
       | "search_library_top_v1"
       | "search_split_basic_lands_v1"
       | "owner_library_bottom_move_v1"
       | "owner_library_shuffle_move_v1"
-      | "private_library_selection_v1"
       | "creature_anthem_v1"
       | "continuous_statics_v1"
       | "rule_statics_v1"
@@ -2334,6 +2322,7 @@ export type Capability =
   | "static_damage_replacement_v1"
   | "quantity_replacement_v1"
   | "unpreventable_damage_v1"
+  | "activation_prohibition_v1"
   | "characteristic_power_toughness_v1"
   | "transforming_double_faced_v1"
   | "adventurer_v1"
@@ -2545,6 +2534,11 @@ export type StaticRule =
   | {
       event: DamageEvent;
       rule: "damage_cant_be_prevented";
+    }
+  | {
+      abilities: ActivationBan;
+      affects: Scope;
+      rule: "activation_prohibition";
     };
 /**
  * This interface was referenced by `PublicManifest`'s JSON-Schema
@@ -2704,6 +2698,14 @@ export type ReplacementOrigin = "effect" | "any";
  * via the `definition` "CounterRecipients".
  */
 export type CounterRecipients = "permanents" | "creatures";
+/**
+ * CR 602.5, 605.1a: the activated abilities a prohibition forbids. The
+ * wider ban orders greater, so several prohibitions combine by `max`.
+ *
+ * This interface was referenced by `PublicManifest`'s JSON-Schema
+ * via the `definition` "ActivationBan".
+ */
+export type ActivationBan = "non_mana" | "all";
 
 /**
  * Only public open-decklist facts. No seed, private profile digest or state ID.
@@ -3105,20 +3107,6 @@ export interface ResolvedPrevention {
   kind: DamageKindFilter;
   shield: PreventionShield;
   to?: DamageTo | null;
-}
-/**
- * A bounded selection from a privately inspected library prefix (CR 608.2d,
- * 701.20e). The complement goes to the bottom of that library (CR 401.4).
- *
- * This interface was referenced by `PublicManifest`'s JSON-Schema
- * via the `definition` "LookSelection".
- */
-export interface LookSelection {
-  filter: Pred;
-  maximum: number;
-  optional: boolean;
-  random_bottom: boolean;
-  reveal: boolean;
 }
 /**
  * CR 701.20a, 608.2c: reveal "until" cards matching `filter` are found;

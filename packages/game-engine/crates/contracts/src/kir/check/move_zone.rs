@@ -117,6 +117,14 @@ impl Walk<'_, '_> {
                 SetExpr::LiveResult { .. } | SetExpr::Revealed { .. },
                 Destination::Exile | Destination::OwnerHand | Destination::OwnerGraveyard,
             ) => Ok(Tiers::EXECUTES),
+            // CR 401.4, 400.7: a move into a library never mixes cards
+            // already in that library with cards from another zone, which
+            // the runtime refuses as "library placement mixed with a zone
+            // change". A library destination admits only one object, the
+            // cards of one inspection (all in the one zone it inspected; a
+            // card that left it is a new object, no longer among them), or
+            // the cards an earlier step exiled.
+            //
             // CR 401.4, 701.20a: revealed library cards go beneath their
             // owner's library in a random order.
             // CR 401.4, 702.85a: so do the cards an earlier step exiled.
@@ -209,6 +217,19 @@ impl Walk<'_, '_> {
             {
                 Ok(Tiers::EXECUTES)
             }
+            // CR 401.4: the owner orders cards put on top or bottom of their
+            // library. Only the controller's own inspected library cards are
+            // admitted, so the controller is the owner and the decider.
+            (
+                SetExpr::Revealed { var, .. },
+                Destination::OwnerLibraryTop | Destination::OwnerLibraryBottom,
+            ) => {
+                if self.own_library.contains(var) {
+                    Ok(Tiers::EXECUTES)
+                } else {
+                    unaudited("foreign ordered library")
+                }
+            }
             _ => unaudited("verb"),
         }
     }
@@ -217,14 +238,53 @@ impl Walk<'_, '_> {
     /// object domain. A card from a graveyard enters under its mover's
     /// control; a foreign card does so only for a plain creature filter.
     fn audit_target_move(&self, slot: u32, to: &Destination) -> Result<Tiers, KirError> {
+        let domain = self.domain(slot)?;
+        if *domain == TargetDomain::StackOrBattlefield {
+            let target = &self.env.targets[slot as usize];
+            if *to != Destination::OwnerHand
+                || self.env.targets.len() != 1
+                || target.announcement.optional
+                || !target.announcement.distinct_from.is_empty()
+                || target.filter.is_none()
+            {
+                return unaudited("cross-zone move requires one required owner-hand target");
+            }
+            return Ok(self
+                .audit_target_move_arm(slot, &TargetDomain::stack_spells(), to)?
+                .meet(self.audit_target_move_arm(
+                    slot,
+                    &TargetDomain::BattlefieldPermanent,
+                    to,
+                )?));
+        }
+        self.audit_target_move_arm(slot, domain, to)
+    }
+
+    fn audit_target_move_arm(
+        &self,
+        slot: u32,
+        domain: &TargetDomain,
+        to: &Destination,
+    ) -> Result<Tiers, KirError> {
         let you = PlayerExpr::you(self.env.context);
         let graveyard = matches!(
-            self.domain(slot)?,
+            domain,
             TargetDomain::OwnGraveyardCard
                 | TargetDomain::OwnGraveyardCreatureCard
                 | TargetDomain::GraveyardCard { .. }
         );
-        match (to, self.domain(slot)?) {
+        match (to, domain) {
+            (
+                Destination::OwnerHand,
+                TargetDomain::Stack {
+                    classes,
+                    predicate: None,
+                },
+            ) if classes.as_slice() == [crate::StackTargetClass::Spell]
+                && matches!(self.env.context, Context::Spell | Context::Triggered) =>
+            {
+                Ok(Tiers::EXECUTES)
+            }
             (
                 Destination::ExileUntilSourceLeaves | Destination::ExileLinkedToSource,
                 TargetDomain::BattlefieldPermanent | TargetDomain::ControlledBattlefieldPermanent,
@@ -266,7 +326,14 @@ impl Walk<'_, '_> {
             ) => Ok(Tiers::EXECUTES),
             // The reviewed higher-tier shapes keep their tier labels.
             (Destination::OwnerHand | Destination::OwnerLibraryTop, _)
-                if self.creature_target(slot)? =>
+                if matches!(
+                    domain,
+                    TargetDomain::BattlefieldPermanent
+                        | TargetDomain::ControlledBattlefieldPermanent
+                ) && self.env.targets[slot as usize]
+                    .filter
+                    .as_ref()
+                    .is_some_and(PermanentFilter::requires_creature) =>
             {
                 Ok(Tiers::SEARCH_HOSTING)
             }

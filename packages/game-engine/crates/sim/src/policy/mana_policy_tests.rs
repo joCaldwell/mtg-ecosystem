@@ -2,7 +2,9 @@ use super::insert_mana_fixture;
 use mtg_compiler::compile_frozen_witness as compile_fixture;
 use mtg_contracts::kir::{Amount, SetExpr};
 use mtg_contracts::{CardKind, Catalog, Color, ManaCost, ManaProduction};
-use mtg_core::mana_advice::{first_announcement, plan_for, plan_with_reservations};
+use mtg_core::mana_advice::{
+    FundingQuote, first_announcement, plan_for, plan_quotes, plan_with_reservations,
+};
 use mtg_core::{Budget, CommanderHistory, Game, MatchConfig, Prepared, QueryResult, QueryValue};
 use mtg_core::{ManaAbilityIdentity, ObjectHandle, PermittedView, PlayerId, Zone, query};
 use std::collections::BTreeMap;
@@ -46,6 +48,7 @@ fn land(c: &Catalog, name: &str, controller: u8) -> mtg_core::VisibleObject {
         keywords: vec![],
         granted_abilities: vec![],
         restrictions: vec![],
+        activation_ban: None,
         token: None,
         loyalty_counters: 0.into(),
         loyalty_used_this_turn: false,
@@ -62,6 +65,152 @@ fn land(c: &Catalog, name: &str, controller: u8) -> mtg_core::VisibleObject {
         zone: Zone::Battlefield,
         tapped: false,
     }
+}
+
+fn sacrifice_catalog() -> Catalog {
+    let mut catalog = mtg_compiler::catalog::embedded_catalog("match").unwrap();
+    for record in [
+        include_str!("../../../../tests/fixtures/cards/32e5339e-9e4f-46f8-b305-f9d6d3ba8bb5.json"),
+        include_str!("../../../../tests/fixtures/cards/24472823-d33c-4d96-add1-233116f6f4f7.json"),
+        include_str!("../../../../tests/fixtures/cards/7c427c3d-ecd8-45ef-bebd-8f10f4a311db.json"),
+    ] {
+        let mtg_compiler::CompileResult::Lowered { definition } =
+            compile_fixture(mtg_compiler::fixtures::CURRENT_HEADER, record)
+        else {
+            panic!("frozen mana fixture must lower");
+        };
+        insert_mana_fixture(&mut catalog, *definition);
+    }
+    catalog
+}
+
+#[test]
+fn printed_sacrifice_is_tried_after_both_sacrifice_free_quotes() {
+    let catalog = sacrifice_catalog();
+    let mut view = view();
+    view.objects = vec![
+        land(&catalog, "Lotus Petal", 3),
+        land(&catalog, "Island", 3),
+        land(&catalog, "Forest", 3),
+    ];
+    let reduced = ManaCost {
+        generic: 0.into(),
+        colored: vec![Color::U],
+    };
+    let full = ManaCost {
+        generic: 1.into(),
+        colored: vec![Color::U],
+    };
+    let reserved = [&view.objects[1].handle];
+    let quotes = [
+        FundingQuote {
+            cost: &reduced,
+            reserved: &reserved,
+        },
+        FundingQuote {
+            cost: &full,
+            reserved: &[],
+        },
+    ];
+    let plan = plan_quotes(&catalog, &view, None, &[], &quotes, true).unwrap();
+    assert_eq!(plan[0].source, view.objects[1].handle);
+    assert_eq!(plan[1].source, view.objects[2].handle);
+
+    view.objects[1].tapped = true;
+    let plan = plan_for(&catalog, &view, &reduced, None).unwrap();
+    assert_eq!(plan[0].source, view.objects[0].handle);
+    assert_eq!(
+        plan[0].ability,
+        Some(ManaAbilityIdentity::Printed { index: 0 })
+    );
+    assert_eq!(plan[0].color, Some(Color::U));
+    assert!(
+        plan_with_reservations(
+            &catalog,
+            &view,
+            &reduced,
+            None,
+            &[],
+            &[&view.objects[0].handle],
+        )
+        .is_none()
+    );
+    view.objects[0].tapped = true;
+    assert!(plan_for(&catalog, &view, &reduced, None).is_none());
+}
+
+#[test]
+fn mana_template_uses_the_same_tap_and_sickness_checks_as_printed_mana() {
+    use mtg_contracts::PredefinedToken;
+
+    let catalog = mtg_compiler::catalog::embedded_catalog("match").unwrap();
+    let mut view = view();
+    let mut token = land(&catalog, "Forest", view.viewer.0);
+    token.oracle_id.clear();
+    token.names = None;
+    token.characteristics = Some(
+        PredefinedToken::Treasure
+            .definition("token:test".into())
+            .characteristics,
+    );
+    token
+        .characteristics
+        .as_mut()
+        .unwrap()
+        .additional_types
+        .push(CardKind::Creature);
+    token.token = Some(mtg_core::VisibleToken {
+        name: "Treasure Token".into(),
+        keywords: vec![],
+        mana_template: Some(PredefinedToken::Treasure),
+    });
+    token.attack_ready = false;
+    view.objects.push(token);
+    let green = ManaCost {
+        generic: 0.into(),
+        colored: vec![Color::G],
+    };
+    assert!(plan_for(&catalog, &view, &green, None).is_none());
+    view.objects[0].attack_ready = true;
+    let plan = plan_for(&catalog, &view, &green, None).unwrap();
+    assert_eq!(plan[0].source, view.objects[0].handle);
+    assert_eq!(
+        plan[0].ability,
+        Some(ManaAbilityIdentity::Printed { index: 0 })
+    );
+    view.objects[0].tapped = true;
+    assert!(plan_for(&catalog, &view, &green, None).is_none());
+    view.objects[0].tapped = false;
+    view.objects[0].token.as_mut().unwrap().mana_template = None;
+    assert!(plan_for(&catalog, &view, &green, None).is_none());
+}
+
+#[test]
+fn printed_sacrifice_without_tap_leaves_the_battlefield_before_later_counts() {
+    let catalog = sacrifice_catalog();
+    let mut view = view();
+    let mut cantor = land(&catalog, "Wild Cantor", 3);
+    cantor.tapped = true;
+    cantor.attack_ready = false;
+    view.objects = vec![
+        cantor,
+        land(&catalog, "Gaea's Cradle", 3),
+        land(&catalog, "Grizzly Bears", 3),
+    ];
+    let mut cost = ManaCost {
+        generic: 0.into(),
+        colored: vec![Color::U, Color::G],
+    };
+    let plan = plan_for(&catalog, &view, &cost, None).unwrap();
+    assert_eq!(plan[0].source, view.objects[0].handle);
+    assert_eq!(plan[0].color, Some(Color::U));
+    assert_eq!(plan[1].source, view.objects[1].handle);
+
+    // Cradle counts one surviving creature, and Cantor cannot pay twice.
+    cost.colored.push(Color::G);
+    assert!(plan_for(&catalog, &view, &cost, None).is_none());
+    view.objects.push(land(&catalog, "Yoked Ox", 3));
+    assert!(plan_for(&catalog, &view, &cost, None).is_some());
 }
 
 /// Cryptolith Rite (CR 113.10a, 613.1f): its catalog definition and the
@@ -148,6 +297,7 @@ fn granted_any_color_land_is_planned_by_its_granted_identity() {
     v.objects[0].granted_abilities = granted.clone();
     v.objects[1].oracle_id.clear();
     v.objects[1].token = Some(mtg_core::VisibleToken {
+        mana_template: None,
         name: "Cryptolith Rite".into(),
         keywords: vec![],
     });
@@ -159,6 +309,7 @@ fn granted_any_color_land_is_planned_by_its_granted_identity() {
     let token = &mut v.objects[0];
     token.oracle_id.clear();
     token.token = Some(mtg_core::VisibleToken {
+        mana_template: None,
         name: "Saproling".into(),
         keywords: vec![],
     });

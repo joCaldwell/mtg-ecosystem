@@ -451,6 +451,9 @@ fn printed_abilities_lost_with_sources(
     {
         return Ok(false);
     }
+    // CR 305.7: check for removed rules text when a static land subtype setter
+    // exists. Resolved land subtype setters would also need this read when
+    // admitted (mtg_contracts::kir::check rejects them today).
     if txn.resolved_removal(object)
         || (txn.land_type_setters(sources) && txn.type_layer(object)?.rules_text_removed)
     {

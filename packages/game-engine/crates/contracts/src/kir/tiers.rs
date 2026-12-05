@@ -17,7 +17,9 @@ use crate::{
 };
 
 mod executes;
-pub(super) use executes::{mana_production_supported, validate_resolution_targets};
+pub(super) use executes::{
+    activation_surfaces, mana_production_supported, validate_resolution_targets,
+};
 
 /// CR 113.3: the `Executes` tier of a definition: its card shell and every
 /// non-kernel surface has an executor ([`executes`]) and every kernel node
@@ -151,6 +153,7 @@ pub fn surface_tiers(capability: Capability) -> Tiers {
         | C::StaticDamageReplacementV1
         | C::QuantityReplacementV1
         | C::UnpreventableDamageV1
+        | C::ActivationProhibitionV1
         | C::CharacteristicPowerToughnessV1
         | C::MinusOneCountersV1
         | C::KeywordCountersV1
@@ -253,12 +256,10 @@ pub fn surface_tiers(capability: Capability) -> Tiers {
         | C::MultiTypeCreatureTokensV1
         | C::GraveyardCardTargetV1
         | C::OwnGraveyardCardReturnV1
-        | C::PrivateLibraryReorderV1
         | C::SearchLibraryTopV1
         | C::SearchSplitBasicLandsV1
         | C::OwnerLibraryBottomMoveV1
         | C::OwnerLibraryShuffleMoveV1
-        | C::PrivateLibrarySelectionV1
         | C::ResolutionCardChoiceV1
         | C::PermanentRemovalV1
         | C::SacrificeV1

@@ -7,7 +7,7 @@ import type {
   CardArt,
   accountInfo, adminInfo,
   AgentToken,
-  PlaytestView, PlaytestAction, PlaytestUiPatch, TableCard, TableObject, CardFace, Zone, Row as TableRow, Mode,
+  PlaytestView, PlaytestAction, PlaytestUiPatch, TableCard, TableObject, CardFace, Zone, Row as TableRow, Mode, Phase,
   PowerProfile, PowerTargetInput, PowerAssessmentInput, BracketMapping,
   DeckState, PublicDeckState, PublicDecision, DeckToken, TokenProducer,
   PublicProfile, Sharing,
@@ -28,7 +28,7 @@ import type {
   SearchResult,
   PlayerStats
 } from "@mtg-ecosystem/deck-builder/contracts";
-export type { PlaytestView, PlaytestAction, PlaytestUiPatch, TableCard, TableObject, CardFace, Zone, TableRow, Mode };
+export type { PlaytestView, PlaytestAction, PlaytestUiPatch, TableCard, TableObject, CardFace, Zone, TableRow, Mode, Phase };
 // Wire types come through the backend's public type-only contract. Product
 // browser code never reaches private backend files or bundles their runtime;
 // a contract change fails typechecking instead of failing at runtime.

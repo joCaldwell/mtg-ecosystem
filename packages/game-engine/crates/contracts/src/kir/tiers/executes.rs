@@ -48,6 +48,7 @@ enum Route {
     Entity,
     Player,
     Stack,
+    StackOrBattlefield,
 }
 
 /// The target row: each domain's announcement route and the contexts whose
@@ -64,6 +65,7 @@ fn domain(domain: &TargetDomain) -> Option<(Route, u8)> {
         | TargetDomain::OwnGraveyardCreatureCard
         | TargetDomain::OwnGraveyardCard => (Route::Object, ANY),
         TargetDomain::Stack { .. } => (Route::Stack, ANY),
+        TargetDomain::StackOrBattlefield => (Route::StackOrBattlefield, SPELL | TRIGGERED),
         TargetDomain::PlayerOrPlaneswalker => (Route::Entity, ANY),
         TargetDomain::PlayerGraveyardCards { .. } => return None,
     })
@@ -600,6 +602,18 @@ fn validate_target_bindings(
     context: Option<Context>,
     modal: bool,
 ) -> Result<(), String> {
+    if p.targets
+        .iter()
+        .any(|target| target.domain == TargetDomain::StackOrBattlefield)
+        && (modal
+            || p.targets.len() != 1
+            || p.target_group().is_some()
+            || p.variable_target_count().is_some()
+            || p.has_optional_targets()
+            || !p.targets[0].announcement.distinct_from.is_empty())
+    {
+        return cell("target", "cross_zone_requires_one_required_slot");
+    }
     // CR 115.1d, 601.2c, 608.2b: zero targets is a legal announcement.
     // A skipped occurrence can be read only by an independent leaf whose
     // entire action applies to that one object.
@@ -827,6 +841,7 @@ fn validate_target_bindings(
             if !matches!(
                 t.domain,
                 TargetDomain::BattlefieldPermanent
+                    | TargetDomain::StackOrBattlefield
                     | TargetDomain::ControlledBattlefieldPermanent
                     | TargetDomain::GraveyardCard { .. }
                     | TargetDomain::OwnGraveyardCard
@@ -878,6 +893,7 @@ fn validate_target_bindings(
                 || (matches!(
                     t.domain,
                     TargetDomain::BattlefieldPermanent
+                        | TargetDomain::StackOrBattlefield
                         | TargetDomain::ControlledBattlefieldPermanent
                 ) && f
                     .types
@@ -889,7 +905,9 @@ fn validate_target_bindings(
             }
         } else if matches!(
             t.domain,
-            TargetDomain::BattlefieldPermanent | TargetDomain::ControlledBattlefieldPermanent
+            TargetDomain::BattlefieldPermanent
+                | TargetDomain::ControlledBattlefieldPermanent
+                | TargetDomain::StackOrBattlefield
         ) {
             return Err("permanent target requires explicit filter".into());
         }
@@ -1328,10 +1346,10 @@ fn triggered(d: &Definition, a: &TriggeredAbility) -> Result<(), String> {
     Ok(())
 }
 
-/// The mana row: a tap ability of a creature, artifact or land that adds
-/// fixed, chosen, any-color, commander-color or "could produce" mana, may
-/// also cost mana (CR 605.3a, 601.2g-h) or life (CR 119.4), and may perform
-/// admitted riders after adding mana ([`kir::mana_rider`]).
+/// The mana row: a battlefield ability of a creature, artifact or land
+/// that adds mana, may also cost mana (CR 605.3a, 601.2g-h) or life
+/// (CR 119.4), and may perform admitted riders after adding mana
+/// ([`kir::mana_rider`]).
 /// CR 605.1a, 605.3: mana abilities do not use the stack.
 /// CR 106.1, 106.4, 106.7: the admitted productions.
 pub(crate) fn mana_production_supported(production: &ManaProduction) -> bool {
@@ -1379,6 +1397,7 @@ pub(crate) fn mana_production_supported(production: &ManaProduction) -> bool {
 }
 
 fn mana_ability(d: &Definition, a: &ManaAbility) -> Result<(), String> {
+    let sacrifices_source = a.costs.has_source_object_cost(ChosenCostAction::Sacrifice);
     if let Some(cost) = a.costs.chosen()
         && (!match cost.action {
             ChosenCostAction::Tap => {
@@ -1406,8 +1425,7 @@ fn mana_ability(d: &Definition, a: &ManaAbility) -> Result<(), String> {
         d.characteristics.kind,
         CardKind::Creature | CardKind::Artifact | CardKind::Land
     ) || !a.costs.validate_terms(FunctioningZone::Battlefield, true)
-        || (!a.taps_source() && a.costs.chosen().is_none())
-        || a.costs.has_source_object_cost(ChosenCostAction::Sacrifice)
+        || !a.costs.has_mana_object_payment()
         || a.spend_restriction.as_ref().is_some_and(|r| {
             !r.valid_production()
                 || r.reads_creature_type_choice()
@@ -1425,6 +1443,16 @@ fn mana_ability(d: &Definition, a: &ManaAbility) -> Result<(), String> {
             && !d.static_abilities.iter().any(|a| {
                 matches!(&a.effect, StaticEffect::ChooseOnEntry { choice } if choice.is_color())
             })
+    {
+        return cell("mana", name(&a.production));
+    }
+    // CR 608.2h: a departed source needs last-known information for
+    // riders and counter reads. A chosen color also needs the source at
+    // restore. Reuse the production checker at admission.
+    if sacrifices_source
+        && (!a.riders.is_empty()
+            || a.production.reads_source_chosen()
+            || kir::mana_ability_tiers(a).is_err())
     {
         return cell("mana", name(&a.production));
     }
@@ -2266,14 +2294,8 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
     for a in &d.static_abilities {
         a.validate_static(d)?;
     }
-    for a in &d.mana_abilities {
-        mana_ability(d, a)?;
-    }
-    u32::try_from(d.activated.len()).map_err(|_| "activated ability index limit")?;
+    activation_surfaces(d)?;
     u32::try_from(d.triggered.len()).map_err(|_| "trigger ability index limit")?;
-    for a in &d.activated {
-        activated(d, a)?;
-    }
     for a in &d.triggered {
         triggered(d, a)?;
     }
@@ -2281,6 +2303,19 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
         triggered_mana_body(a)?;
     }
     mana_spent_triggers(d)?;
+    Ok(())
+}
+
+/// CR 111.3, 602.2, 605.3: a predefined token's abilities use the same
+/// decision and resolution surfaces as abilities on printed permanents.
+pub(in crate::kir) fn activation_surfaces(d: &Definition) -> Result<(), String> {
+    for a in &d.mana_abilities {
+        mana_ability(d, a)?;
+    }
+    u32::try_from(d.activated.len()).map_err(|_| "activated ability index limit")?;
+    for a in &d.activated {
+        activated(d, a)?;
+    }
     Ok(())
 }
 
@@ -2298,8 +2333,7 @@ fn mana_spent_triggers(d: &Definition) -> Result<(), String> {
         _ => None,
     };
     // CR 603.7e: the source is the activated permanent; a sacrificed one
-    // would name a later incarnation. (No mana ability with a sacrifice
-    // cost executes today; this keeps the trigger closed if one does.)
+    // would name a later incarnation.
     if d.mana_abilities.iter().any(|m| {
         creates(m).is_some() && m.costs.has_source_object_cost(ChosenCostAction::Sacrifice)
     }) {
@@ -3209,6 +3243,80 @@ mod tests {
         admit_spell(&variable, true).unwrap();
         variable.targets.push(creatures[1].clone());
         assert!(admit_spell(&variable, true).is_err());
+    }
+
+    #[test]
+    fn mixed_targets_admit_only_one_required_owner_hand_slot() {
+        let mut mixed = target(TargetDomain::StackOrBattlefield);
+        mixed.filter = Some(PermanentFilter {
+            types: vec![CardKind::Creature],
+            non_types: vec![],
+            non_colors: vec![],
+            opponent: false,
+            tapped: false,
+            power: None,
+            predicate: None,
+        });
+        let operand = kir::Ref::Target { slot: 0 };
+        let movement = Instruction::move_target(0, kir::Destination::OwnerHand, 0);
+        let valid = program(vec![movement.clone()], vec![mixed.clone()]);
+        admit_spell(&valid, false).unwrap();
+        assert!(super::validate_target_bindings(&valid, Some(Context::Spell), true).is_err());
+
+        for mut second in [mixed.clone(), target(TargetDomain::AnyPlayer)] {
+            second.slot = 1;
+            second.selection_id = "line:0:2".into();
+            let mut invalid = valid.clone();
+            invalid.targets.push(second);
+            assert!(
+                admit_spell(&invalid, false)
+                    .unwrap_err()
+                    .contains("cross_zone_requires_one_required_slot")
+            );
+        }
+
+        let mut optional = valid.clone();
+        optional.targets[0].announcement.optional = true;
+        assert!(admit_spell(&optional, false).is_err());
+
+        let you = PlayerExpr::you(Context::Spell);
+        let what = kir::SetExpr::target(0);
+        for forbidden in [
+            Verb::Counter { what: operand },
+            Verb::CopySpell {
+                what: operand,
+                copier: you.clone(),
+                count: kir::Amount::fixed(1),
+                may_retarget: true,
+            },
+            Verb::Move {
+                what: what.clone(),
+                to: kir::Destination::Exile,
+            },
+            Verb::Continuous {
+                what,
+                changes: vec![kir::Change::Controller { player: you }],
+                until: kir::Until::EndOfTurn,
+            },
+            Verb::Draw {
+                player: PlayerExpr::OwnerOf { object: operand },
+                amount: kir::Amount::fixed(1),
+            },
+            Verb::Draw {
+                player: PlayerExpr::ControllerOf { object: operand },
+                amount: kir::Amount::fixed(1),
+            },
+            Verb::Shuffle {
+                player: PlayerExpr::ControllerOf { object: operand },
+            },
+        ] {
+            let instruction = Instruction::act(forbidden, 0);
+            let invalid = program(
+                vec![movement.clone(), instruction.clone()],
+                vec![mixed.clone()],
+            );
+            assert!(admit_spell(&invalid, false).is_err(), "{instruction:?}");
+        }
     }
 
     #[test]

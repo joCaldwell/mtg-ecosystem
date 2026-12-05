@@ -91,9 +91,10 @@ impl RulesTxn {
         hosts: &[(ObjectId, AttachmentHost)],
         paid: &[(ObjectId, bool)],
         revealed: &[(ObjectId, Option<ObjectId>)],
+        orders: &[(PlayerId, Vec<ObjectId>)],
         block: u32,
     ) -> Result<(), String> {
-        commit_moves(self, task, objects, hosts, paid, revealed, block)
+        commit_moves(self, task, objects, hosts, paid, revealed, orders, block)
     }
 
     /// Whether performing the move could change a zone now (CR 608.2d).
@@ -188,6 +189,35 @@ fn moves_graveyard_cards(txn: &RulesTxn, what: &SetExpr) -> Result<bool, String>
         _ => false,
     })
 }
+/// CR 400.7, 608.2b: the live spell named by the announced slot. Only
+/// the checked owner-hand Move reads this arm of a target as an object.
+fn stack_move_target<'a>(
+    txn: &'a RulesTxn,
+    what: &SetExpr,
+) -> Result<Option<&'a StackInstance>, String> {
+    let SetExpr::One {
+        object: Ref::Target { slot },
+    } = what
+    else {
+        return Ok(None);
+    };
+    let frame = txn.kernel_root()?;
+    let slot = *slot as usize;
+    let invocation = txn.entry(frame.stack_id)?;
+    let Some(target) = txn.bound_stack_target(invocation, slot) else {
+        return Ok(None);
+    };
+    if frame.legal_targets.get(slot) != Some(&true) {
+        return Ok(None);
+    }
+    Ok(txn.state.rules.stack.iter().find(|entry| {
+        entry.id == *target
+            && entry.kind.is_spell()
+            && entry
+                .source
+                .is_some_and(|source| txn.zone(source) == Some(Zone::Stack))
+    }))
+}
 fn move_members(
     txn: &RulesTxn,
     task: &Task,
@@ -229,6 +259,9 @@ fn move_members(
             }
             _ => Resolved::Absent(AbsentReason::NoEventMember),
         });
+    }
+    if let Some(spell) = stack_move_target(txn, what)? {
+        return Ok(Resolved::Present(vec![spell.source_id()?]));
     }
     let graveyard = txn.moves_graveyard_cards(what)?;
     let frame = txn.kernel_root()?;
@@ -353,15 +386,18 @@ fn begin_move(
             .next_entry_question(player, &entrants, &[], &[], &[], Some(player))?
             .is_none()
         {
-            return txn.commit_moves(&task, &objects, &[], &[], &[], block);
+            return txn.commit_moves(&task, &objects, &[], &[], &[], &[], block);
         }
         Some(player)
-    } else if matches!(what, SetExpr::Matching { .. }) && !objects.is_empty() {
+    } else if (matches!(what, SetExpr::Matching { .. }) && !objects.is_empty())
+        || next_library_order(txn, &task, &objects, &[])?.is_some()
+    {
         // CR 608.2c, 800.4a: a concession during replacement choice
         // can change the predicate's current matches. Resume the same set.
+        // CR 401.4: each owner orders their cards before the move.
         None
     } else {
-        return txn.commit_moves(&task, &objects, &[], &[], &[], block);
+        return txn.commit_moves(&task, &objects, &[], &[], &[], &[], block);
     };
     task.stage = Stage::Step(StepProgress::Moves {
         objects,
@@ -369,6 +405,7 @@ fn begin_move(
         hosts: vec![],
         paid: vec![],
         revealed: vec![],
+        orders: vec![],
     });
     txn.install_kernel(task);
     Ok(())
@@ -381,10 +418,23 @@ fn move_request(txn: &RulesTxn, task: &Task) -> Result<Option<Decision<Rules>>, 
         hosts,
         paid,
         revealed,
+        orders,
     }) = &task.stage
     else {
         return Ok(None);
     };
+    if controller.is_none() {
+        return Ok(next_library_order(txn, task, objects, orders)?.map(
+            |(owner, cards, reason)| {
+                let count = cards.len() as u32;
+                let candidates = cards
+                    .into_iter()
+                    .map(|object| Candidate::Object { object })
+                    .collect();
+                txn.order(owner, reason, candidates, count)
+            },
+        ));
+    }
     let Some(player) = controller.filter(|p| txn.is_live(*p)) else {
         return Ok(None);
     };
@@ -401,12 +451,37 @@ fn step_moves(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
         mut hosts,
         mut paid,
         mut revealed,
+        mut orders,
     }) = task.stage.clone()
     else {
         return Err("missing move progress".into());
     };
     let Some(controller) = controller else {
-        return txn.commit_moves(&task, &objects, &[], &[], &[], block);
+        let Some((owner, cards, _)) = next_library_order(txn, &task, &objects, &orders)? else {
+            return txn.commit_moves(&task, &objects, &[], &[], &[], &orders, block);
+        };
+        let input = txn
+            .rules_mut()
+            .pending
+            .take()
+            .ok_or("missing library order")?;
+        let ordered = input.objects()?;
+        if input.player != owner || !RulesTxn::same_cards(&cards, &ordered) {
+            return Err("invalid library order".into());
+        }
+        orders.push((owner, ordered));
+        task.stage = Stage::Step(StepProgress::Moves {
+            objects,
+            controller: None,
+            hosts,
+            paid,
+            revealed,
+            orders,
+        });
+        // CR 401.4: every order is stored before the batch, so a
+        // replacement choice replays this step without asking again.
+        txn.install_kernel(task);
+        return Ok(());
     };
     let input = txn.rules_mut().pending.take();
     let entrants = txn.present_entrants(&objects);
@@ -432,12 +507,13 @@ fn step_moves(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
         hosts: hosts.clone(),
         paid: paid.clone(),
         revealed: revealed.clone(),
+        orders: vec![],
     });
     if txn.move_request(&task)?.is_some() {
         txn.install_kernel(task);
         return Ok(());
     }
-    txn.commit_moves(&task, &objects, &hosts, &paid, &revealed, block)
+    txn.commit_moves(&task, &objects, &hosts, &paid, &revealed, &[], block)
 }
 #[allow(clippy::too_many_arguments)]
 fn commit_moves(
@@ -447,6 +523,7 @@ fn commit_moves(
     hosts: &[(ObjectId, AttachmentHost)],
     paid: &[(ObjectId, bool)],
     revealed: &[(ObjectId, Option<ObjectId>)],
+    orders: &[(PlayerId, Vec<ObjectId>)],
     block: u32,
 ) -> Result<(), String> {
     let (node, _) = rules_txn.node_at(task)?;
@@ -473,45 +550,11 @@ fn commit_moves(
     } else {
         None
     };
-    let graveyard = rules_txn.moves_graveyard_cards(&what)?;
-    let captured = if matches!(
-        what,
-        SetExpr::One {
-            object: Ref::BoundVar { .. }
-        }
-    ) {
-        rules_txn.resolution_capture_members(rules_txn.kernel_root()?)?
-    } else {
-        vec![]
-    };
-    let mut live: Vec<ObjectId> = objects
-        .iter()
-        .copied()
-        .filter(|o| {
-            (match &what {
-                SetExpr::LiveResult {
-                    zone: ResultZone::Exile,
-                    ..
-                } => rules_txn
-                    .current(*o)
-                    .is_ok_and(|object| object.zone == Zone::Exile),
-                // CR 400.7: still where it was inspected.
-                SetExpr::Revealed { .. } => rules_txn.current(*o).is_ok_and(|object| {
-                    matches!(object.zone, Zone::Library { .. } | Zone::Hand { .. })
-                }),
-                SetExpr::One {
-                    object: Ref::BoundVar { .. },
-                } => captured.contains(o),
-                SetExpr::One {
-                    object:
-                        Ref::EventObject {
-                            role: kir::EventObjectRole::ZoneChangeSuccessor,
-                        },
-                } => rules_txn.move_event_successor_present(*o),
-                _ => rules_txn.move_member_present(*o, graveyard),
-            }) && rules_txn.is_live(rules_txn.state.rules.cards[&o.card].owner)
-        })
-        .collect();
+    let mut live = surviving_move_members(rules_txn, &what, objects)?;
+    let stack_move = stack_move_target(rules_txn, &what)?
+        .filter(|spell| spell.source.is_some_and(|source| live.contains(&source)))
+        .map(|spell| spell.id);
+    let placements = library_placements(rules_txn, &to, &mut live, orders)?;
     // CR 401.4: each owner's cards go beneath their library in a random
     // order, drawn from that owner's seat-local stream.
     if to == Destination::OwnerLibraryBottomRandom {
@@ -586,6 +629,22 @@ fn commit_moves(
                 }),
                 _ => Some(EventGroup::Simultaneous { occurrences }),
             };
+            // CR 400.7, 401.4: cards already in their owner's library change
+            // position without changing zones, one placement per owner in
+            // APNAP order.
+            if !placements.is_empty() {
+                let mut children: Vec<_> = group.into_iter().collect();
+                children.extend(
+                    placements
+                        .iter()
+                        .cloned()
+                        .map(|proposed| EventGroup::Occurrence { proposed }),
+                );
+                group = match children.len() {
+                    1 => children.pop(),
+                    _ => Some(EventGroup::Ordered { children }),
+                };
+            }
             // CR 701.24c: the object's owner shuffles even when the object
             // went elsewhere or had already left that zone.
             if to == Destination::OwnerLibraryShuffled {
@@ -637,6 +696,18 @@ fn commit_moves(
                 .transpose()
         }
     })?;
+    // CR 400.7, 405.1: retire the exact spell once its movement has
+    // settled. During a replacement question it still belongs on the stack.
+    if let Some(stack) = stack_move {
+        let position = rules_txn
+            .state
+            .rules
+            .stack
+            .iter()
+            .position(|entry| entry.id == stack)
+            .ok_or("settled spell missing from stack")?;
+        rules_txn.unstack(position)?;
+    }
     let mut result = StepResult {
         amount: Some(Quantity::zero()),
         ..StepResult::default()
@@ -694,6 +765,10 @@ fn commit_moves(
         (SetExpr::One { .. }, [movement]) => InstructionOutcome::Moved {
             movement: movement.clone(),
         },
+        // CR 400.7: a card placed within its library did not change zones.
+        (SetExpr::One { .. }, []) if !placements.is_empty() => {
+            InstructionOutcome::Effect { actual: None }
+        }
         (SetExpr::One { object }, []) => match rules_txn.evaluated_object(task, object)? {
             Resolved::Present(target) => InstructionOutcome::ObjectNoLongerPresent { target },
             Resolved::Absent(_) => InstructionOutcome::Effect { actual: None },
@@ -702,6 +777,180 @@ fn commit_moves(
     };
     rules_txn.complete_evaluated(task, Some(result), [outcome])
 }
+/// CR 400.7, 608.2c: the members still where the step read them, owned by
+/// a player in the game (CR 800.4a).
+fn surviving_move_members(
+    txn: &RulesTxn,
+    what: &SetExpr,
+    objects: &[ObjectId],
+) -> Result<Vec<ObjectId>, String> {
+    let graveyard = txn.moves_graveyard_cards(what)?;
+    let spell = stack_move_target(txn, what)?.and_then(|spell| spell.source);
+    let captured = if matches!(
+        what,
+        SetExpr::One {
+            object: Ref::BoundVar { .. }
+        }
+    ) {
+        txn.resolution_capture_members(txn.kernel_root()?)?
+    } else {
+        vec![]
+    };
+    Ok(objects
+        .iter()
+        .copied()
+        .filter(|o| {
+            (match what {
+                SetExpr::LiveResult {
+                    zone: ResultZone::Exile,
+                    ..
+                } => txn
+                    .current(*o)
+                    .is_ok_and(|object| object.zone == Zone::Exile),
+                // CR 400.7: still where it was inspected.
+                SetExpr::Revealed { .. } => txn.current(*o).is_ok_and(|object| {
+                    matches!(object.zone, Zone::Library { .. } | Zone::Hand { .. })
+                }),
+                SetExpr::One {
+                    object: Ref::BoundVar { .. },
+                } => captured.contains(o),
+                SetExpr::One {
+                    object:
+                        Ref::EventObject {
+                            role: kir::EventObjectRole::ZoneChangeSuccessor,
+                        },
+                } => txn.move_event_successor_present(*o),
+                SetExpr::One {
+                    object: Ref::Target { .. },
+                } if spell.is_some() => spell == Some(*o),
+                _ => txn.move_member_present(*o, graveyard),
+            }) && txn.is_live(txn.state.rules.cards[&o.card].owner)
+        })
+        .collect())
+}
+
+/// CR 401.4: an owner's members already in their library, in its current
+/// order, for a move to the top or bottom of that library.
+fn library_members(txn: &RulesTxn, owner: PlayerId, live: &[ObjectId]) -> Vec<ObjectId> {
+    let library = txn.state.rules.libraries.get(&owner);
+    library
+        .into_iter()
+        .flatten()
+        .filter_map(|card| {
+            live.iter().copied().find(|o| {
+                o.card == *card
+                    && txn.state.rules.cards[&o.card].owner == owner
+                    && txn.zone(*o) == Some(Zone::Library { owner })
+            })
+        })
+        .collect()
+}
+
+/// Each owner with the cards they order, in APNAP order (CR 401.4).
+type LibraryOrders = Vec<(PlayerId, Vec<ObjectId>)>;
+
+/// The owners, in APNAP order, who order two or more of their library's
+/// cards for this move (CR 401.4, 800.4a), with the cards to order.
+fn library_orders_owed(
+    txn: &RulesTxn,
+    task: &Task,
+    objects: &[ObjectId],
+) -> Result<Option<(Reason<Rules>, LibraryOrders)>, String> {
+    let (node, _) = txn.node_at(task)?;
+    let Some(Verb::Move { what, to }) = node.verb() else {
+        return Err("missing admitted move".into());
+    };
+    let reason = match to {
+        Destination::OwnerLibraryTop => Reason::OrderLibraryTop,
+        Destination::OwnerLibraryBottom => Reason::OrderLibraryBottom,
+        _ => return Ok(None),
+    };
+    let live = surviving_move_members(txn, what, objects)?;
+    Ok(Some((
+        reason,
+        txn.apnap_players()
+            .into_iter()
+            .map(|owner| (owner, library_members(txn, owner, &live)))
+            .filter(|(_, cards)| cards.len() > 1)
+            .collect(),
+    )))
+}
+
+/// An owner, the cards they order and the question's reason.
+type LibraryOrderQuestion = (PlayerId, Vec<ObjectId>, Reason<Rules>);
+
+/// The next owner's order question for this move, if any (CR 401.4).
+fn next_library_order(
+    txn: &RulesTxn,
+    task: &Task,
+    objects: &[ObjectId],
+    orders: &[(PlayerId, Vec<ObjectId>)],
+) -> Result<Option<LibraryOrderQuestion>, String> {
+    let Some((reason, owed)) = library_orders_owed(txn, task, objects)? else {
+        return Ok(None);
+    };
+    Ok(owed
+        .into_iter()
+        .find(|(owner, _)| orders.iter().all(|(answered, _)| answered != owner))
+        .map(|(owner, cards)| (owner, cards, reason)))
+}
+
+/// CR 400.7, 401.4: members already in their owner's library become one
+/// placement per owner, in APNAP order, and leave `live`. Members from
+/// other zones keep their zone change.
+fn library_placements(
+    txn: &RulesTxn,
+    to: &Destination,
+    live: &mut Vec<ObjectId>,
+    orders: &[(PlayerId, Vec<ObjectId>)],
+) -> Result<Vec<ProposedEvent>, String> {
+    let (end, random) = match to {
+        Destination::OwnerLibraryTop => (LibraryEnd::Top, false),
+        Destination::OwnerLibraryBottom => (LibraryEnd::Bottom, false),
+        Destination::OwnerLibraryBottomRandom => (LibraryEnd::Bottom, true),
+        _ => return Ok(vec![]),
+    };
+    let mut placements = Vec::new();
+    for owner in txn.apnap_players() {
+        let in_library = library_members(txn, owner, live);
+        if in_library.is_empty() {
+            continue;
+        }
+        if live
+            .iter()
+            .any(|o| txn.state.rules.cards[&o.card].owner == owner && !in_library.contains(o))
+        {
+            return Err("library placement mixed with a zone change".into());
+        }
+        let cards = if random {
+            // The placement draws the random order once (CR 401.4).
+            live.iter()
+                .copied()
+                .filter(|o| in_library.contains(o))
+                .collect()
+        } else if in_library.len() == 1 {
+            in_library.clone()
+        } else {
+            let (_, ordered) = orders
+                .iter()
+                .find(|(answered, _)| *answered == owner)
+                .ok_or("missing library order")?;
+            if !RulesTxn::same_cards(&in_library, ordered) {
+                return Err("stale library order".into());
+            }
+            ordered.clone()
+        };
+        live.retain(|o| !in_library.contains(o));
+        placements.push(ProposedEvent::PlaceInLibrary {
+            owner,
+            cards,
+            end,
+            random,
+        });
+    }
+    Ok(placements)
+}
+
 fn move_performable(
     txn: &RulesTxn,
     task: &Task,
@@ -738,6 +987,7 @@ fn validate_moves(txn: &RulesTxn, task: &Task, progress: &StepProgress) -> Resul
         hosts,
         paid,
         revealed,
+        orders,
     } = progress
     else {
         return Err("missing move progress".into());
@@ -802,7 +1052,7 @@ fn validate_moves(txn: &RulesTxn, task: &Task, progress: &StepProgress) -> Resul
                 ..
             },
             Some(controller),
-        ) => {
+        ) if orders.is_empty() => {
             if txn.measured_player(task, intended)? != Resolved::Present(*controller) {
                 return Err("invalid move controller".into());
             }
@@ -821,12 +1071,56 @@ fn validate_moves(txn: &RulesTxn, task: &Task, progress: &StepProgress) -> Resul
         (Destination::Battlefield { .. }, None) => {
             return Err("missing entry controller".into());
         }
-        (_, None)
-            if matches!(what, SetExpr::Matching { .. })
-                && hosts.is_empty()
-                && paid.is_empty()
-                && revealed.is_empty() => {}
+        (_, None) if !hosts.is_empty() || !paid.is_empty() || !revealed.is_empty() => {
+            return Err("entry questions outside a battlefield move".into());
+        }
+        (_, None) => validate_library_orders(txn, task, what, objects, orders)?,
         _ => return Err("entry questions outside a battlefield move".into()),
+    }
+    Ok(())
+}
+
+/// CR 401.4, 800.4a: the stored orders are the answers of a strict APNAP
+/// prefix of the owners still in the game who owe one, each a permutation
+/// of that owner's cards. A set is installed only to ask or to resume.
+fn validate_library_orders(
+    txn: &RulesTxn,
+    task: &Task,
+    what: &SetExpr,
+    objects: &[ObjectId],
+    orders: &[(PlayerId, Vec<ObjectId>)],
+) -> Result<(), String> {
+    let invalid = || "invalid library order progress".to_owned();
+    let owed = library_orders_owed(txn, task, objects)?
+        .map(|(_, owed)| owed)
+        .unwrap_or_default();
+    let seat = |player: PlayerId| txn.apnap_seats().position(|p| p == player);
+    if orders.iter().any(|(owner, _)| owner.0 >= 4)
+        || !orders
+            .windows(2)
+            .all(|pair| seat(pair[0].0) < seat(pair[1].0))
+    {
+        return Err(invalid());
+    }
+    let answered: Vec<_> = orders
+        .iter()
+        .filter(|(owner, _)| txn.is_live(*owner))
+        .collect();
+    if answered.len() > owed.len()
+        || answered
+            .iter()
+            .zip(&owed)
+            .any(|((owner, ordered), (expected, cards))| {
+                owner != expected || !RulesTxn::same_cards(cards, ordered)
+            })
+        // Only a Matching set or an owed order makes this progress, unless
+        // a member has since left the game with its owner (CR 800.4a).
+        || (orders.is_empty()
+            && owed.is_empty()
+            && !matches!(what, SetExpr::Matching { .. })
+            && objects.iter().all(|object| txn.current(*object).is_ok()))
+    {
+        return Err(invalid());
     }
     Ok(())
 }

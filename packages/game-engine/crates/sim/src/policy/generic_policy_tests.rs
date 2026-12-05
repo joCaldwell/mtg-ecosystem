@@ -43,6 +43,7 @@ mod board {
             keywords: d.keywords.clone(),
             granted_abilities: vec![],
             restrictions: vec![],
+            activation_ban: None,
             token: None,
             loyalty_counters: 0.into(),
             loyalty_used_this_turn: false,
@@ -2268,6 +2269,247 @@ fn mana_policy_stops_when_a_triggered_addition_pays_the_cost() {
     }
     Driver::cast(&mut game, CardId(4));
     assert_mana_policy_finishes_after_one_activation(&catalog, &mut game, enchanted, spare);
+}
+
+#[test]
+fn printed_sacrifice_pays_the_spell_only_when_needed() {
+    use mtg_core::testkit::{Board, CardId, Driver, FixtureCatalog, TurnStep};
+
+    let mut catalog = FixtureCatalog::Witness.get().clone();
+    let mtg_compiler::CompileResult::Lowered { definition } = compile_fixture(
+        mtg_compiler::fixtures::CURRENT_HEADER,
+        entry_record!("32e5339e-9e4f-46f8-b305-f9d6d3ba8bb5"),
+    ) else {
+        panic!("frozen printed mana fixture must lower");
+    };
+    insert_mana_fixture(&mut catalog, *definition);
+    for forest_owner in [0, 1] {
+        let mut game = Game::new(
+            Board::new(catalog.clone(), "mana-policy-printed-sacrifice")
+                .seats(2)
+                .step(TurnStep::PrecombatMain)
+                .permanent_or_hand("Lotus Petal", 0, 0, false)
+                .permanent_or_hand("Forest", forest_owner, forest_owner, false)
+                .permanent_or_hand("Mountain", 0, 0, false)
+                .permanent_or_hand("Grizzly Bears", 0, 0, true)
+                .libraries("Forest", 4)
+                .prepare(),
+        );
+        Driver::cast(&mut game, CardId(3));
+        finish_policy_payment(&catalog, &mut game);
+        let QueryResult::Complete(QueryValue::Observation(before_resolution)) =
+            game.observe(PlayerId(0), Budget::unlimited())
+        else {
+            panic!("no public spell on the stack");
+        };
+        assert_eq!(before_resolution.view.stack.len(), 1);
+        assert!(before_resolution.view.stack[0].cast_complete);
+        for _ in game.live_players() {
+            Driver::pass(&mut game);
+        }
+        let _ = Driver::request(&mut game, 1);
+        let QueryResult::Complete(QueryValue::Observation(after_resolution)) =
+            game.observe(PlayerId(0), Budget::unlimited())
+        else {
+            panic!("no public result");
+        };
+        let zone = |name| {
+            after_resolution.view.objects.iter().find_map(|object| {
+                object
+                    .names
+                    .as_ref()?
+                    .iter()
+                    .any(|n| n == name)
+                    .then_some(object.zone)
+            })
+        };
+        assert_eq!(zone("Grizzly Bears"), Some(Zone::Battlefield));
+        assert_eq!(
+            zone("Lotus Petal"),
+            Some(if forest_owner == 0 {
+                Zone::Battlefield
+            } else {
+                Zone::Graveyard { owner: PlayerId(0) }
+            })
+        );
+    }
+}
+
+fn finish_policy_payment(catalog: &Catalog, game: &mut Game) {
+    use mtg_core::testkit::Driver;
+
+    let mut policy = strategy(catalog);
+    for _ in 0..12 {
+        let request = Driver::request(game, 1);
+        if request.reason == Reason::Priority {
+            return;
+        }
+        let QueryResult::Complete(QueryValue::Observation(observation)) =
+            game.observe(request.player, Budget::unlimited())
+        else {
+            panic!("no permitted payment decision");
+        };
+        let answer = policy.choose_with_game(&observation, game).unwrap();
+        game.respond(request.player, request.id, answer).unwrap();
+    }
+    panic!("policy did not finish payment");
+}
+
+#[test]
+fn mana_template_pays_gold_and_treasure_only_when_needed() {
+    use mtg_contracts::PredefinedToken;
+    use mtg_core::testkit::{Board, CardId, Driver, FixtureCatalog, GameTestkit, TurnStep};
+
+    let mut catalog = FixtureCatalog::Witness.get().clone();
+    for record in [
+        entry_record!("a5530fac-0bae-451d-921d-0dd4865ec91d"),
+        entry_record!("0944ec2e-1dd9-459f-8f1d-667242cf52fe"),
+    ] {
+        let mtg_compiler::CompileResult::Lowered { definition } =
+            compile_fixture(mtg_compiler::fixtures::CURRENT_HEADER, record)
+        else {
+            panic!("frozen token producer must lower");
+        };
+        insert_mana_fixture(&mut catalog, *definition);
+    }
+    for kind in [PredefinedToken::Gold, PredefinedToken::Treasure] {
+        for forest_owner in [0, 1] {
+            let gold = kind == PredefinedToken::Gold;
+            let mut board = Board::new(catalog.clone(), "mana-policy-predefined-sacrifice")
+                .seats(2)
+                .step(TurnStep::PrecombatMain)
+                .permanent_or_hand(if gold { "Gild" } else { "Rapacious Dragon" }, 0, 0, true);
+            for _ in 0..5 {
+                board =
+                    board.permanent_or_hand(if gold { "Swamp" } else { "Mountain" }, 0, 0, false);
+            }
+            let mut game = Game::new(
+                board
+                    .permanent_or_hand("Mountain", 0, 0, false)
+                    .permanent_or_hand("Forest", forest_owner, forest_owner, false)
+                    .permanent_or_hand("Grizzly Bears", 0, 0, true)
+                    .permanent_or_hand("Grizzly Bears", 1, 1, false)
+                    .permanent_or_hand("Icy Manipulator", 1, 1, false)
+                    .permanent_or_hand("Island", 1, 1, false)
+                    .libraries("Forest", 4)
+                    .prepare(),
+            );
+            let settle = |game: &mut Game| {
+                while !game.state.rules.stack.is_empty() {
+                    Driver::pass(game);
+                    Driver::request(game, 1);
+                }
+            };
+            Driver::cast(&mut game, CardId(0));
+            if gold {
+                let target = Driver::object(&game, 9);
+                Driver::pick_object(&mut game, target);
+                Driver::pay(&mut game, &[1, 2, 3, 4]);
+            } else {
+                Driver::pay(&mut game, &[1, 2, 3, 4, 5]);
+            }
+            settle(&mut game);
+            let tokens: Vec<_> = game
+                .state
+                .rules
+                .tokens
+                .keys()
+                .map(|card| game.object_id(*card).unwrap())
+                .collect();
+            assert_eq!(tokens.len(), if gold { 1 } else { 2 });
+            Driver::pass(&mut game);
+            let icy = Driver::object(&game, 10);
+            Driver::action(
+                &mut game,
+                Action::ActivateAbility {
+                    object: icy,
+                    ability: mtg_core::ActivatedAbilityIdentity::Printed { index: 0 },
+                },
+            );
+            Driver::pick_object(&mut game, tokens[0]);
+            Driver::pay(&mut game, &[11]);
+            settle(&mut game);
+            assert!(game.current(tokens[0]).unwrap().tapped);
+            Driver::cast(&mut game, CardId(8));
+            finish_policy_payment(&catalog, &mut game);
+            assert_eq!(game.state.rules.stack.len(), 1);
+            let QueryResult::Complete(QueryValue::Observation(observation)) =
+                game.observe(PlayerId(0), Budget::unlimited())
+            else {
+                panic!("no public spell on the stack");
+            };
+            assert!(observation.view.stack[0].cast_complete);
+            settle(&mut game);
+            assert_eq!(
+                game.current(Driver::object(&game, 8)).unwrap().zone,
+                Zone::Battlefield
+            );
+            assert_eq!(game.current(tokens[0]).is_ok(), !gold || forest_owner == 0);
+            if !gold {
+                assert_eq!(game.current(tokens[1]).is_ok(), forest_owner == 0);
+            }
+        }
+    }
+}
+
+#[test]
+fn printed_mana_requires_a_public_proof_against_ability_loss() {
+    use mtg_core::testkit::{Board, Driver, FixtureCatalog, TurnStep};
+
+    let mut catalog = FixtureCatalog::Witness.get().clone();
+    let mtg_compiler::CompileResult::Lowered { definition } = compile_fixture(
+        mtg_compiler::fixtures::CURRENT_HEADER,
+        entry_record!("c1cbbda0-e02b-4b9c-8669-ea87ca629520"),
+    ) else {
+        panic!("frozen Dress Down fixture must lower");
+    };
+    insert_mana_fixture(&mut catalog, *definition);
+    let green = ManaCost {
+        generic: 0.into(),
+        colored: vec![Color::G],
+    };
+    let two_generic = ManaCost {
+        generic: 2.into(),
+        colored: vec![],
+    };
+    for dress_down in [false, true] {
+        let mut game = Game::new(
+            Board::new(catalog.clone(), "mana-policy-ability-loss")
+                .seats(2)
+                .step(TurnStep::PrecombatMain)
+                .permanent_or_hand("Llanowar Elves", 0, 0, false)
+                .permanent_or_hand("Sol Ring", 0, 0, false)
+                .permanent_or_hand("Dress Down", 1, 1, !dress_down)
+                .libraries("Forest", 4)
+                .prepare(),
+        );
+        Driver::request(&mut game, 1);
+        let QueryResult::Complete(QueryValue::Observation(observation)) =
+            game.observe(PlayerId(0), Budget::unlimited())
+        else {
+            panic!("public battlefield required");
+        };
+        let mut view = observation.view;
+        assert_eq!(
+            mana_policy::plan_for(&catalog, &view, &green, None).is_none(),
+            dress_down
+        );
+        if !dress_down {
+            continue;
+        }
+
+        let ring_id = mtg_core::testkit::oracle_id(&catalog, "Sol Ring");
+        let ring = view
+            .objects
+            .iter()
+            .position(|object| object.oracle_id == ring_id)
+            .unwrap();
+        let plan = mana_policy::plan_for(&catalog, &view, &two_generic, None).unwrap();
+        assert_eq!(plan.len(), 1);
+        assert_eq!(plan[0].source, view.objects[ring].handle);
+        view.objects[ring].characteristics = None;
+        assert!(mana_policy::plan_for(&catalog, &view, &two_generic, None).is_none());
+    }
 }
 
 #[test]

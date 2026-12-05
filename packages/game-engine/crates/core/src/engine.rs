@@ -43,7 +43,6 @@ pub mod wipes;
 pub use removal::TargetFacts;
 pub mod attachments;
 pub mod counter_placement;
-pub mod predefined_token_templates;
 pub mod resolution_payment;
 mod sagas;
 mod timestamps;

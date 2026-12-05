@@ -1,0 +1,62 @@
+/* Bone dice on the tray's black felt. Colours come from the neutral text and
+   canvas tokens, so dice stay outside the semantic palette (DESIGN.md). */
+.die {
+  --die-face: var(--text);
+  --die-edge: color-mix(in srgb, var(--text) 52%, var(--bg));
+  --die-ink: var(--bg);
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+/* Gradient stops: the fills themselves are url() paints set in Die.tsx. */
+.bodyLit { stop-color: color-mix(in srgb, var(--text) 86%, var(--bg)); }
+.bodyShade { stop-color: color-mix(in srgb, var(--text) 64%, var(--bg)); }
+.faceLit { stop-color: var(--die-face); }
+.faceShade { stop-color: color-mix(in srgb, var(--text) 86%, var(--bg)); }
+.solid .face { stroke: rgba(255, 255, 255, 0.7); stroke-width: 1; }
+.solid .back { opacity: 0.72; }
+.solid .edges {
+  fill: none;
+  stroke: var(--die-edge);
+  stroke-width: 1.5;
+  stroke-linejoin: round;
+}
+.solid .value { fill: var(--die-ink); }
+
+/* The rack's unpicked dice: line drawings in the current text colour. */
+.outline .body {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 4;
+  stroke-linejoin: round;
+}
+.outline .back { opacity: 0.55; }
+.outline .face,
+.outline .edges {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linejoin: round;
+  opacity: 0.4;
+}
+.outline .value { fill: currentColor; }
+
+/* Dice carry engraved sans numerals, as printed dice do; the totals beside
+   them are tabular mono like every other number. */
+.value {
+  font-family: var(--font-sans);
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.04em;
+}
+.blurred .value { opacity: 0.45; }
+/* 6 and 9 are underlined on dice that show both, as printed dice are. */
+.marked { text-decoration: underline; text-decoration-thickness: 3px; }
+
+@media (forced-colors: active) {
+  .solid .body, .solid .face { fill: Canvas; stroke: CanvasText; stroke-width: 3; }
+  .solid .edges { stroke: CanvasText; }
+  .solid .value { fill: CanvasText; }
+}

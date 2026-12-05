@@ -1,6 +1,6 @@
 {
   "protocol_version": 2,
-  "protocol_schema_sha256": "cd73c46f260c152282d70069362b5b7734ad7b9d093a584af80315141b881d79",
+  "protocol_schema_sha256": "1b370facbd9729992af2acf74b49423086e854a9e6ffa4fa7d477b6248c3e7eb",
   "opening_provenance_sha256": "ebbd290ed649cb7e0ef4d9e11633aa61b662c527362a7e851b7ec9714caac723",
   "shapes": [
     "combat_distribute",
@@ -24,6 +24,7 @@
     "attackers",
     "blockers",
     "bottom_opening",
+    "choose_inspected",
     "choose_modes",
     "choose_value",
     "chosen_object_cost",
@@ -34,7 +35,6 @@
     "forced_sacrifice",
     "legend_rule",
     "library_partition",
-    "look_choose_hand",
     "mana",
     "mana_ability",
     "mana_color",

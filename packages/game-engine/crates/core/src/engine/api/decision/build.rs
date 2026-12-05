@@ -153,7 +153,7 @@ fn public_candidate_order(
     // does not grant that positional information (CR 701.23a).
     if matches!(
         reason,
-        Reason::LookChooseHand
+        Reason::ChooseInspected
             | Reason::LibraryPartition { .. }
             | Reason::OrderLibraryTop
             | Reason::OrderLibraryBottom
@@ -627,18 +627,31 @@ fn target_decision(txn: &RulesTxn) -> Result<Decision<Rules>, String> {
             | TargetDomain::BattlefieldPermanent
             | TargetDomain::GraveyardCard { .. }
             | TargetDomain::OwnGraveyardCard
-            | TargetDomain::OwnGraveyardCreatureCard => txn
-                .state
-                .rules
-                .objects
-                .values()
-                .map(|o| Ok((o.id, txn.object_target_legal_for(entry, o.id, spec)?)))
-                .collect::<Result<Vec<_>, String>>()?
-                .into_iter()
-                .filter_map(|(object, legal)| legal.then_some(object))
-                .map(|object| candidate_index(&mut candidates, Candidate::Object { object }))
-                .collect(),
-            _ => return Err("target domain outside the admitted decision algebra".into()),
+            | TargetDomain::OwnGraveyardCreatureCard
+            | TargetDomain::StackOrBattlefield => {
+                let mut allowed = Vec::new();
+                for object in txn.state.rules.objects.values() {
+                    if txn.object_target_legal_for(entry, object.id, spec)? {
+                        allowed.push(candidate_index(
+                            &mut candidates,
+                            Candidate::Object { object: object.id },
+                        ));
+                    }
+                }
+                if spec.domain == TargetDomain::StackOrBattlefield {
+                    allowed.extend(
+                        txn.eligible_stack_targets_for(spec, entry.controller, Some(entry.id))
+                            .into_iter()
+                            .map(|stack| {
+                                candidate_index(&mut candidates, Candidate::Stack { stack })
+                            }),
+                    );
+                }
+                allowed
+            }
+            TargetDomain::PlayerGraveyardCards { .. } => {
+                return Err("target domain outside the admitted decision algebra".into());
+            }
         };
         let (min, max) = if let Some(variable) = program.variable_target_count() {
             use mtg_contracts::kir::VariableTargetCount::*;

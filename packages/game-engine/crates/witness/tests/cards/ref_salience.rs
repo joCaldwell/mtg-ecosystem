@@ -89,14 +89,20 @@ fn a_demonstrative_names_the_target_not_the_spell() {
     );
 }
 
-/// An operand names its own sentence's object: "put them back" reorders the
-/// four cards looked at, not the countered spell.
+/// An operand names its own sentence's object: "put them back" puts the four
+/// cards looked at back on top, not the countered spell.
 #[test]
 fn an_operand_names_its_own_sentences_object() {
     let steps = instructions(DISCOMBOBULATE, &["spell"]);
     assert_eq!(steps[0]["verb"], "counter");
-    assert_eq!(steps[1]["verb"], "reorder_library_top");
-    assert_eq!(steps[1]["amount"], json!({"amount": "fixed", "value": "4"}));
+    let mut program = serde_json::to_value(lowered(DISCOMBOBULATE)).unwrap();
+    let inspect = program["spell"]["instructions"][1]["node"]["inspect"].take();
+    assert_eq!(inspect["source"]["count"], 4);
+    assert_eq!(
+        inspect["body"]["seq"][0]["do"],
+        json!({"verb": "move", "to": {"to": "owner_library_top"},
+            "what": {"set": "revealed", "var": inspect["var"], "filter": []}})
+    );
 }
 
 /// CR 608.2h, 400.3: the artifact goes to its owner's graveyard and its

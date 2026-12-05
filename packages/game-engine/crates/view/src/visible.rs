@@ -277,6 +277,13 @@ pub struct VisibleObject<H = ObjectHandle> {
     pub granted_abilities: Vec<VisibleGrantedAbility<H>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub restrictions: Vec<CreatureRestriction>,
+    /// CR 602.5, 605.1a: the activated abilities of this battlefield
+    /// permanent that a rule forbids activating now, for every player who
+    /// could activate them. Absent means the server proved that no such rule
+    /// applies, not that it was not computed. An object that is not
+    /// published (or is off the battlefield) carries no proof either way.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub activation_ban: Option<mtg_contracts::kir::ActivationBan>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub token: Option<VisibleToken>,
     #[serde(default, skip_serializing_if = "quantity_is_zero")]
@@ -326,6 +333,7 @@ impl<H> VisibleObject<H> {
                 .map(|a| a.map_handles(&mut convert))
                 .collect(),
             restrictions: self.restrictions,
+            activation_ban: self.activation_ban,
             token: self.token,
             plus_one_counters: self.plus_one_counters,
             loyalty_counters: self.loyalty_counters,
@@ -723,6 +731,14 @@ pub struct DecisionContext {
 pub struct VisibleToken {
     pub name: String,
     pub keywords: Vec<KeywordAbility>,
+    /// Identifies the checked predefined template when all active printed abilities
+    /// equal the template, including costs and output, and it prints a mana ability.
+    /// Today only Treasure and Gold qualify. Omitted means unproved. This identifies
+    /// abilities. Read the object row for usability and use the existing token
+    /// identity for display.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "mtg_contracts::PredefinedToken")]
+    pub mana_template: Option<mtg_contracts::PredefinedToken>,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "zone", rename_all = "snake_case", deny_unknown_fields)]
