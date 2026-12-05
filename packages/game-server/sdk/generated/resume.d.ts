@@ -2528,7 +2528,9 @@ export type Scope =
  * CR 611.2a-c: a rule a resolving instruction installs for a duration.
  * Each arm carries the payload of the static rule it shares readers with
  * (`StaticRule::PlayerRestriction`, `DamageCantBePrevented`). The affected
- * players are fixed as the rule is installed (CR 611.2c).
+ * players are read once, as the rule is installed (CR 608.2h); the compiler
+ * admits only player sets no game event can grow, since a rules-changing
+ * effect is not locked to its first players (CR 611.2c).
  *
  * This interface was referenced by `SeatResume`'s JSON-Schema
  * via the `definition` "InstallableRule".
