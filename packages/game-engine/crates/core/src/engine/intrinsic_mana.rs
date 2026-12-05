@@ -74,6 +74,11 @@ fn intrinsic_choice_colors(
     source: ObjectId,
 ) -> Result<Vec<Color>, String> {
     txn.validate_simple_tap_mana(player, source)?;
+    // CR 305.6, 602.5: a land's intrinsic ability is an activated mana
+    // ability, so a ban covering mana abilities forbids it too.
+    if txn.activation_prohibited(source, true)? {
+        return Err("a static ability prohibits activating this mana ability".into());
+    }
     let colors = txn.intrinsic_mana_colors(source)?;
     if colors.is_empty() {
         return Err("missing unpaid intrinsic mana colors".into());

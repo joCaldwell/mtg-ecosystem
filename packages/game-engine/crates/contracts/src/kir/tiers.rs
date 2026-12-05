@@ -153,6 +153,7 @@ pub fn surface_tiers(capability: Capability) -> Tiers {
         | C::StaticDamageReplacementV1
         | C::QuantityReplacementV1
         | C::UnpreventableDamageV1
+        | C::ActivationProhibitionV1
         | C::CharacteristicPowerToughnessV1
         | C::MinusOneCountersV1
         | C::KeywordCountersV1
