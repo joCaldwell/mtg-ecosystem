@@ -712,6 +712,10 @@ export type SetExpr =
       filter: Pred;
       set: "result";
       step: number;
+    }
+  | {
+      parts: SetExpr[];
+      set: "union";
     };
 /**
  * This interface was referenced by `CommandEnvelope`'s JSON-Schema
