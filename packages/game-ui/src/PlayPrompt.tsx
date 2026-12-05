@@ -11,6 +11,8 @@ export interface PlayPromptAction {
   readonly title?: string;
   /** A toggle, such as a candidate drafted into the answer. */
   readonly pressed?: boolean;
+  /** A small picture before the label, such as the card the action names. */
+  readonly media?: ReactNode;
   readonly onSelect: () => void;
 }
 
@@ -62,7 +64,7 @@ export function PlayPrompt({ title, detail, status, actions, primary, busy = fal
         data-primary={action.id === main?.id || undefined} disabled={busy || action.disabled} title={action.title}
         aria-keyshortcuts={action.id === main?.id ? 'Space' : undefined} aria-pressed={action.pressed}
         data-pressed={action.pressed || undefined} onClick={action.onSelect}>
-        {action.label}{action.id === main?.id && <kbd className={styles.key} aria-hidden="true">Space</kbd>}
+        {action.media}{action.label}{action.id === main?.id && <kbd className={styles.key} aria-hidden="true">Space</kbd>}
       </button>)}
     </div>}
   </section>;

@@ -250,6 +250,7 @@ outcomes serialize as data; clones are independent.
 - **Policy boundary.** Simulator policies read only `VisibleObject` and
   `PermittedView` through `mtg_core::query`; an unpublished fact answers
   `Unknown`. Policies estimate value but never decide legality.
+  `engine-structure-check.py` bars rules code (`core/src/engine.rs` and `core/src/engine/`) from referring to the permitted-view mana planner (`core/src/mana_advice.rs`).
 - **Hosting boundary.** The host owns auth, HTTP, OS/SQLite, clocks and
   resources. Seeds, snapshots, receipts, raw IDs, sidecars, internal traces,
   another seat's history and global private counters are never exposed
@@ -427,7 +428,7 @@ admit it.
 | `contracts` | Card IR schema 1 (`src/lib.rs`), KIR (`src/kir/`), checker (`kir/check/`), tiers, archive pins and builders |
 | `compiler` | Intake (`src/ingest/`), resolution (`src/resolution*`), composition (`src/compose/`), lowering rules (`src/rules/`), assembly, catalog/bulk/coverage |
 | `oracle-ast` | Generated Rust AST and printed-evidence decoder (never hand-edited) |
-| `core` | Deterministic rules engine (`src/engine/`), queries, formats, embedded profiles, `testkit` |
+| `core` | Deterministic rules engine (`src/engine/`), permitted-view mana planner (`src/mana_advice.rs`), queries, formats, embedded profiles, `testkit` |
 | `view`, `observe` | Permitted wire values, decision `Reason`s, tensor encoding |
 | `sim` | `mtg-sim`: play, policies, pods, analytics, paired benches, search, catalog CLI |
 | `env` | PyO3 batched NumPy environment (`python/mtg_env.pyi` owns its contract) |

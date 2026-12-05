@@ -32,6 +32,38 @@ class StructureTests(unittest.TestCase):
                 f'{selected.relative_to(root)}: decision validation may only depend on Shape'
             ])
 
+    def test_mana_advice_only_uses_permitted_inputs_and_stays_outside_rules(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            core = root / structure.CRATES / 'core/src'
+            engine = core / 'engine'
+            engine.mkdir(parents=True)
+            (core / 'lib.rs').write_text('pub mod mana_advice;')
+            planner = core / 'mana_advice.rs'
+            planner.write_text('use crate::query; use mtg_view::PermittedView;')
+            source = engine / 'payments.rs'
+            source.write_text('// crate::mana_advice::plan_for(...)')
+            self.assertEqual(structure.mana_advice_errors(root), [])
+
+            for expression in (
+                'use crate::mana_advice;',
+                'use crate::{query, mana_advice as planner};',
+                'fn make_plan() { crate::mana_advice::plan_for(); }',
+                'pub use crate::mana_advice::plan_for;',
+            ):
+                with self.subTest(expression=expression):
+                    source.write_text(expression)
+                    self.assertEqual(structure.mana_advice_errors(root), [
+                        f'{source.relative_to(root)}: core rules cannot depend on mana advice'
+                    ])
+            source.unlink()
+            for expression in ('use crate::engine::RulesTxn;', 'use super::Game;'):
+                with self.subTest(expression=expression):
+                    planner.write_text(expression)
+                    self.assertEqual(structure.mana_advice_errors(root), [
+                        f'{planner.relative_to(root)}: mana advice may only use permitted inputs and public queries'
+                    ])
+
     def test_generated_and_binary_outputs_but_not_large_source_fixtures(self):
         self.assertIsNotNone(structure.artifact_reason('generated/run.json', 4, b'{}'))
         self.assertIsNotNone(structure.artifact_reason('saved/engine', 100, b'\x7fELF'))

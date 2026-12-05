@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react';
-import { bindingKey, completeDecision, decisionSurface, emptyDraft, type DecisionBinding, type DecisionCompletion, type DecisionContext, type DecisionRequest, type LocalDraft, type ObjectLabel, type Option } from '../../decisions/controls.ts';
+import { bindingKey, completeDecision, decisionSurface, emptyDraft, type DecisionBinding, type DecisionCompletion, type DecisionContext, type DecisionRequest, type LocalDraft, type Label, type Option } from '../../decisions/controls.ts';
 import { LocalControls } from './LocalControls.tsx';
 import styles from './decisions.module.css';
 
@@ -7,7 +7,7 @@ import styles from './decisions.module.css';
  * preserve its original session context and pass through durable-send gates. */
 export function DecisionPanel({ binding, request, labels, context, onComplete, live = false, embedded = false, media }: {
   readonly binding: DecisionBinding; readonly request: DecisionRequest;
-  readonly labels: readonly ObjectLabel[]; readonly onComplete: (completion: DecisionCompletion) => void;
+  readonly labels: readonly Label[]; readonly onComplete: (completion: DecisionCompletion) => void;
   readonly live?: boolean;
   readonly embedded?: boolean;
   readonly context?: DecisionContext | null;
