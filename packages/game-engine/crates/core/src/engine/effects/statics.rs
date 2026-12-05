@@ -349,7 +349,7 @@ impl RulesTxn {
         object: ObjectId,
         mana_ability: bool,
     ) -> Result<bool, String> {
-        Ok(activation_ban(self, object, None)?.is_some_and(|ban| ban.forbids(mana_ability)))
+        activation_prohibited(self, object, mana_ability)
     }
 
     /// CR 702.61a–c: a completed spell restricts actions anywhere on the
@@ -1064,6 +1064,14 @@ fn combat_statics(
                 .then_some(requirement)
         })
         .collect())
+}
+
+fn activation_prohibited(
+    txn: &RulesTxn,
+    object: ObjectId,
+    mana_ability: bool,
+) -> Result<bool, String> {
+    Ok(activation_ban(txn, object, None)?.is_some_and(|ban| ban.forbids(mana_ability)))
 }
 
 fn activation_ban(
