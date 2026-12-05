@@ -132,9 +132,16 @@ own remove chip. A bare Space with focus in the table passes or confirms; never
 from the page, a modified key or an open dialog. Candidates no click on the
 visible table reaches (pile cards, players' choices) become prompt-bar buttons;
 choices that would read the same even with core's source text use the compact
-form. The client checks only the supplied counts and joint rules, never legality.
-Other shapes use the compact form in the prompt bar, labelled with names and
-permitted images rather than handles. Display keeps core's exact quantities and
+form. Target slots are named per spec and labelled from permitted
+`decision_context.source` text. A pick whose every slot has a `subject`
+(attackers, blockers) pairs by clicking the subject, then an `allowed` partner;
+pairs show on the table as attack arrows and block badges. The client checks only
+the supplied counts and joint rules, never legality. Phase stops and yields
+answer an offered priority decision with its offered pass, judged on that
+decision's view (step, stack, turn), and nothing else; stops are a per-browser
+preference, never journaled or sent. Untap has no priority and cleanup always
+stops. Other shapes use the compact form in the prompt bar, labelled with names
+and permitted images rather than handles; a number names its source. Display keeps core's exact quantities and
 states only supplied characteristics, targets, X and modes; the view gives no
 graveyard order, so a pile shows a top card only when it holds one.
 

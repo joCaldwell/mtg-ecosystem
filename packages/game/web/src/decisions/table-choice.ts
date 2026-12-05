@@ -67,10 +67,13 @@ function verbFor(c: Candidate, target: boolean): string {
 export function tablePick(request: Decision, labels: readonly ObjectLabel[], context: DecisionContext | null | undefined): TablePick | null {
   const { shape } = request;
   if (shape.shape !== 'pick' || shape.slots.length === 0 || shape.slots.some((slot) => slot.subject != null)) return null;
+  const targets = shape.slots.filter((slot) => slot.role.role === 'target').length;
   const drafted = shape.slots.flatMap((slot, i) => slot.allowed.map((index) => {
     const c = request.candidates[index];
     const option = candidateOption(request, labels, context, index);
-    return { index, slot: i, verb: c ? verbFor(c, slot.role.role === 'target') : 'Choose', label: option.label,
+    // Several target slots: each names its spec's slot (CR 601.2c), "Target 2".
+    const verb = slot.role.role === 'target' && targets > 1 ? targetName(slot.role.spec) : c ? verbFor(c, slot.role.role === 'target') : 'Choose';
+    return { index, slot: i, verb, label: option.label,
       handle: candidateHandle(c), source: context?.candidates?.[index]?.source?.text ?? null };
   }));
   // The same candidate in two slots is one choice; only different candidates collide.
@@ -162,4 +165,28 @@ export function promptTableOptions(pick: TablePick, reachable: (handle: string) 
 
 export function tableDraftError(request: Decision, draft: TableDraft): string | null {
   return request.shape.shape === 'pick' ? pickError(request.shape, draft) : 'This choice uses the form.';
+}
+
+function targetName(spec: number): string {
+  return `Target ${spec + 1}`;
+}
+
+/** A target pick's per-slot prompt: what to choose next and what each slot
+ * holds. Core's source text, where the viewer is permitted it, says what the
+ * targets are for; without it the prompt is generic per slot. */
+export function targetPrompt(request: Decision, pick: TablePick, draft: TableDraft): { next: string | null; slots: string[] } | null {
+  const { shape } = request;
+  if (shape.shape !== 'pick') return null;
+  const slots = shape.slots.flatMap((slot, i) => slot.role.role === 'target' ? [{ slot, i, spec: slot.role.spec }] : []);
+  if (!slots.length) return null;
+  const many = slots.length > 1;
+  const name = (spec: number) => many ? targetName(spec) : 'Target';
+  const count = (min: number, max: number) => min === max ? `${min}` : min === 0 ? `up to ${max}` : `${min} to ${max}`;
+  const held = slots.map(({ slot, i, spec }) => {
+    const picks = (draft[i] ?? []).map((index) => pick.options.find((o) => o.slot === i && o.index === index)?.label ?? 'Chosen');
+    return { slot, spec, picks };
+  });
+  const open = held.find(({ slot, picks }) => picks.length < slot.min) ?? held.find(({ slot, picks }) => picks.length < slot.max);
+  const next = open ? `${many ? `Choose ${name(open.spec).toLowerCase()} of ${slots.length}` : 'Choose a target'}: ${count(open.slot.min, open.slot.max)}.` : null;
+  return { next, slots: held.map(({ spec, picks }) => `${name(spec)}: ${picks.length ? picks.join(', ') : 'none yet'}`) };
 }

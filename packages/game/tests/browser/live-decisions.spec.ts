@@ -9,7 +9,7 @@ test.use({ trace: 'off', screenshot: 'off', video: 'off' });
 const catalog = JSON.parse(readFileSync(new URL('../../../game-engine/tests/fixtures/expected-match-ir.json', import.meta.url), 'utf8'));
 const deck = { commander: catalog.definitions[0].oracle_id, cards: [{ oracle_id: catalog.definitions[0].oracle_id, count: 99 }] };
 const identity = { protocol_version: 2, match_id: opening.resume.match_id, engine_build_id: opening.resume.engine_build_id, server_build_id: opening.resume.server_build_id, catalog_sha256: opening.resume.catalog_sha256 };
-async function host(page: Page, mode: 'discard' | 'payment' | 'land' | 'number') {
+async function host(page: Page, mode: 'discard' | 'payment' | 'land' | 'number' | 'priority' | 'attack' | 'block') {
   const read = structuredClone(opening.resume) as SeatResume;
   if (read.state.status !== 'available') throw Error('fixture');
   const hand = read.state.observation.view.objects.filter(object => object.zone.zone === 'hand' && object.owner === 0);
@@ -19,7 +19,18 @@ async function host(page: Page, mode: 'discard' | 'payment' | 'land' | 'number')
   const request: Decision = mode === 'discard' ? {...base,reason:{reason:'discard'},shape:pick,candidates:[{candidate:'object',object:hand[0]!.handle}]}
     : mode === 'payment' ? {...base,reason:{reason:'spend_mana',source:null},candidates:[],shape:{shape:'pay',cost:{generic:'9007199254740993',colored:['U']},pool:{unrestricted:{U:'1',C:'9007199254740993'}},step:{step:'spend'}}}
     : mode === 'land' ? {...base,reason:{reason:'priority'},shape:pick,candidates:[{candidate:'action',action:{action:'play_land',object:hand[0]!.handle}}]}
+    : mode === 'priority' ? {...base,reason:{reason:'priority'},shape:{...pick,slots:[{...pick.slots[0]!,allowed:[0,1]}]},candidates:[{candidate:'action',action:{action:'pass'}},{candidate:'action',action:{action:'play_land',object:hand[0]!.handle}}]}
+    // Combat-shaped picks over hand objects: one slot per subject, as core sends them.
+    : mode === 'attack' ? {...base,reason:{reason:'attackers'},candidates:[{candidate:'object',object:hand[0]!.handle},{candidate:'object',object:hand[1]!.handle},{candidate:'player',player:1},{candidate:'player',player:2}],
+      shape:{shape:'pick',slots:[{role:{role:'attack_with'},subject:0,allowed:[2,3],min:0,max:1,repeat:false},{role:{role:'attack_with'},subject:1,allowed:[3],min:0,max:1,repeat:false}],rules:[]}}
+    : mode === 'block' ? {...base,reason:{reason:'blockers'},candidates:[{candidate:'object',object:hand[0]!.handle},{candidate:'object',object:hand[1]!.handle},{candidate:'object',object:hand[2]!.handle}],
+      shape:{shape:'pick',slots:[{role:{role:'block_with'},subject:0,allowed:[1,2],min:0,max:2,repeat:false}],rules:[]}}
     : {...base,reason:{reason:'announce_x'},candidates:[],shape:{shape:'number',min:'1',max:'3'}};
+  // Past the opening, so stops and yields read a turn step.
+  if (mode === 'priority' || mode === 'attack' || mode === 'block') {
+    read.state.observation.view.setup = null;
+    read.state.observation.view.turn.step = mode === 'priority' ? 'upkeep' : mode === 'attack' ? 'declare_attackers' : 'declare_blockers';
+  }
   read.state.observation.decision_context = null;
   read.state.observation.decision = request;
   if (mode === 'payment') read.state.observation.decision_context = { source: { kind: 'spell', oracle_id: 'synthetic-source', text: '' } };
@@ -49,7 +60,7 @@ async function host(page: Page, mode: 'discard' | 'payment' | 'land' | 'number')
   await page.getByLabel('Single-seat bootstrap file').setInputFiles({ name: 'synthetic-seat.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({ ...identity, bootstrap_version: 1, server_origin: 'http://127.0.0.1:18741', viewer: 0, capability: 'a'.repeat(64) })) });
   await expect(page.getByRole('heading', { name: 'Connected · Seat 1', exact: true })).toBeVisible();
   await page.getByRole('link', { name: 'Open live table' }).click();
-  return { commands, handle: hand[0]!.handle };
+  return { commands, handle: hand[0]!.handle, names: hand.slice(0, 3).map(object => object.handle) };
 }
 
 test('live supplied discard submits its original context and journals exact bytes before sending', async ({ page }) => {
@@ -86,4 +97,64 @@ test('number bounds prevent invalid submission without source labels',async({pag
   await page.getByRole('button',{name:'Confirm choice',exact:true}).click();
   await expect(page.getByText('Number is outside the supplied range.')).toBeVisible();
   expect(proof.commands).toEqual([]);
+});
+
+test('a yield answers only the offered priority pass, and cancelling it is one click', async ({ page }) => {
+  const proof = await host(page, 'priority');
+  const stops = page.getByRole('region', { name: 'Priority stops and yields' });
+  const upkeep = stops.getByRole('group', { name: 'Stops on your turn' }).getByRole('button', { name: 'Upkeep', exact: true });
+  await expect(upkeep).toHaveAttribute('aria-pressed', 'true');
+  await expect(upkeep).toHaveAttribute('aria-current', 'step');
+  // Every stop is on: nothing is sent until the player acts.
+  await page.waitForTimeout(200);
+  expect(proof.commands).toEqual([]);
+  await stops.getByRole('button', { name: 'Yield until end of turn', exact: true }).click();
+  await expect.poll(() => proof.commands.length).toBe(1);
+  expect(proof.commands[0]).toEqual({answer:'pick',picks:[[0]]});
+  await expect(stops.getByRole('button', { name: /Yielding until end of turn/ })).toBeVisible();
+  await stops.getByRole('button', { name: /Yielding until end of turn/ }).click();
+  await expect(stops.getByRole('button', { name: /Yielding/ })).toHaveCount(0);
+});
+
+test('turning off the current stop passes once, and the choice persists in this browser only', async ({ page }) => {
+  const proof = await host(page, 'priority');
+  const upkeep = page.getByRole('group', { name: 'Stops on your turn' }).getByRole('button', { name: 'Upkeep', exact: true });
+  await upkeep.click();
+  await expect(upkeep).toHaveAttribute('aria-pressed', 'false');
+  await expect.poll(() => proof.commands.length).toBe(1);
+  expect(proof.commands[0]).toEqual({answer:'pick',picks:[[0]]});
+  expect(JSON.parse(await page.evaluate(() => localStorage.getItem('multiverse.game.stops.v1') ?? 'null')).own).not.toContain('upkeep');
+});
+
+test('attackers pair by clicking a creature, then the player it attacks', async ({ page }) => {
+  const proof = await host(page, 'attack');
+  const attackers = page.getByRole('button', { name: /^Choosable: Attack\b/ });
+  await expect(attackers).toHaveCount(2);
+  await expect(page.getByRole('button', { name: 'No attacks', exact: true })).toBeEnabled();
+  // Two choices: the first click arms the creature, a seat click pairs it.
+  await attackers.first().click();
+  await page.getByRole('button', { name: /^Attack with .*: Seat 3$/ }).click();
+  // One choice: the second creature pairs at once.
+  await page.getByRole('button', { name: /^Choosable: Attack\b/ }).first().click();
+  await expect(page.getByRole('button', { name: /^Chosen: Attack\b/ })).toHaveCount(2);
+  await expect(page.getByText('2 attackers', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Confirm', exact: true }).click();
+  await expect.poll(() => proof.commands.length).toBe(1);
+  expect(proof.commands[0]).toEqual({answer:'pick',picks:[[3],[3]]});
+});
+
+test('a blocker with room for more blocks several attackers before confirming', async ({ page }) => {
+  const proof = await host(page, 'block');
+  await page.getByRole('button', { name: /^Choosable: Block\b/ }).click();
+  const attackers = page.getByRole('button', { name: /^Choosable: Block with / });
+  await expect(attackers).toHaveCount(2);
+  await attackers.first().click();
+  await page.getByRole('button', { name: /^Choosable: Block with / }).first().click();
+  // Full at its maximum, the blocker disarms and shows as chosen.
+  await expect(page.getByRole('button', { name: /^Chosen: Block\b/ })).toHaveCount(1);
+  await expect(page.getByRole('button', { name: /^Choosable: Block with / })).toHaveCount(0);
+  await expect(page.getByText('2 blocks', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Confirm', exact: true }).click();
+  await expect.poll(() => proof.commands.length).toBe(1);
+  expect(proof.commands[0]).toEqual({answer:'pick',picks:[[1,2]]});
 });

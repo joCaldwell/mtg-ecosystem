@@ -91,3 +91,21 @@ test('quantity syntax preserves values beyond Number precision and rejects coerc
     assert.equal(parseQuantity(text, 3), null, text);
   }
 });
+
+test('a number decision names its source, and a stack candidate names its stack object', () => {
+  const d: DecisionRequest = {...base,reason:{reason:'announce_x'},candidates:[],shape:{shape:'number',min:'0',max:null}};
+  const ctx = { source: { kind: 'spell' as const, oracle_id: 'synthetic', text: 'Synthetic source text', object: 'copy-a' } };
+  const named = decisionSurface(d, labels, ctx);
+  assert.ok(named.status === 'supported' && named.control.kind === 'quantity');
+  assert.deepEqual(named.control.subject, { id: 'source', label: 'Same label', detail: 'Synthetic source text', object: 'copy-a' });
+  const unnamed = decisionSurface(d, [], { source: { ...ctx.source, object: null } });
+  assert.ok(unnamed.status === 'supported' && unnamed.control.kind === 'quantity');
+  assert.deepEqual(unnamed.control.subject, { id: 'source', label: 'Synthetic source text', detail: '' });
+  const plain = decisionSurface(d, labels, null);
+  assert.ok(plain.status === 'supported' && plain.control.kind === 'quantity' && plain.control.subject === undefined);
+  const s: DecisionRequest = {...base,reason:{reason:'targets',specs:[]} as unknown as DecisionRequest['reason'],candidates:[{candidate:'stack',stack:'copy-b'},{candidate:'player',player:1}],
+    shape:{shape:'distribute',buckets:[{candidate:0,min:'0',max:'2'},{candidate:1,min:'0',max:'2'}],gates:[],total:'2'} as unknown as DecisionRequest['shape']};
+  const dist = decisionSurface(s, labels, null);
+  assert.ok(dist.status === 'supported' && dist.control.kind === 'quantities');
+  assert.deepEqual(dist.control.fields.map(f => [f.label, f.object ?? null]), [['Stack item · Same label', 'copy-b'], ['Seat 2', null]]);
+});

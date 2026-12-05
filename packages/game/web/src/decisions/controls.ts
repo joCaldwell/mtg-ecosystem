@@ -58,7 +58,12 @@ export type LocalControl = Base &
         readonly maximum: number;
         readonly ordered: boolean;
       }
-    | { readonly kind: 'quantity'; readonly maxDigits: number }
+    | {
+        readonly kind: 'quantity';
+        readonly maxDigits: number;
+        /** What the number is for: the decision's source, where the viewer is permitted it. */
+        readonly subject?: Option;
+      }
     | {
         readonly kind: 'counts';
         readonly slots: readonly {
@@ -173,7 +178,8 @@ export function candidateOption(
       : c?.candidate === 'replacement' && c.choice.kind === 'source'
         ? c.choice.object
         : null;
-  const identity = candidateObject(c);
+  // A stack candidate names the stack object, as the table shows it.
+  const identity = candidateObject(c) ?? (c?.candidate === 'stack' ? c.stack : null);
   const name = identity && labels.find((l) => l.handle === identity)?.name;
   if (object !== null)
     return {
@@ -254,8 +260,14 @@ export function decisionSurface(
         minimum: shape.min,
         maximum: shape.max,
       });
-    case 'number':
-      return supported({ ...base, kind: 'quantity', maxDigits: 65536 });
+    case 'number': {
+      const source = context?.source;
+      const name = source?.object ? labels.find((l) => l.handle === source.object)?.name : null;
+      const subject: Option | null = source
+        ? { id: 'source', label: name || source.text, detail: name ? source.text : '', ...(source.object ? { object: source.object } : {}) }
+        : null;
+      return supported({ ...base, kind: 'quantity', maxDigits: 65536, ...(subject ? { subject } : {}) });
+    }
     case 'distribute':
       return supported({
         ...base,

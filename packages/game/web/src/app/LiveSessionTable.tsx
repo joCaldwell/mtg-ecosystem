@@ -6,6 +6,7 @@ import { GameSurface } from '@multiverse/game-ui';
 import { LivePlayTable } from '../features/live/LivePlayTable.tsx';
 import type { LiveDecisionDraft } from '../session/live-decision.ts';
 import { CommandStatus } from '../features/opening/CommandStatus.tsx';
+import { loadStops, saveStops } from '../session/effects/priority-stops.ts';
 import styles from './LiveSessionTable.module.css';
 
 /** Shared standalone/product composition. Host owns routing; one session owns
@@ -22,6 +23,7 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   const observation = snapshot.read?.state.status === 'available' ? snapshot.read.state.observation : null;
   const request = observation?.decision ?? null;
   const [captured, setCaptured] = useState<LiveDecisionDraft | null>(null);
+  const [stops, setStops] = useState(loadStops);
   // Capture on draft creation, including build/catalog/schema and incarnation.
   // Never reconstruct context in a completion callback. Keep the disabled draft
   // across transient reads; identity changes reset DecisionPanel synchronously.
@@ -35,6 +37,7 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   const command = <CommandStatus command={snapshot.command} connected={interactive && snapshot.connection === 'ready'} onRetry={() => { if (interactive) void session.retryCommand(); }} />;
   return <GameSurface className={styles.liveSurface}><SessionStatus diagnostics={diagnostics} snapshot={snapshot} onStop={session.stop} />{model && observation
     ? <div className={styles.table}><LivePlayTable model={model} view={observation.view} draft={draft} request={request} enabled={openingEnabled}
-        status={command} onIntent={intent => { void session.submitIntent(intent); }} /></div>
+        status={command} onIntent={intent => { void session.submitIntent(intent); }}
+        stops={stops} onStopsChange={(next) => { setStops(next); saveStops(next); }} /></div>
     : <section className={styles.page}><Heading>Live table</Heading><p>{snapshot.connection === 'pending' ? 'Waiting for the first committed observation.' : 'Import a single-seat file to open your permitted view.'}</p>{command}{emptyActions}</section>}</GameSurface>;
 }

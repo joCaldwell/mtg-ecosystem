@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { Decision } from '@multiverse/game-server-sdk';
-import { admitsTablePick, chooseTablePick, draftedTablePicks, emptyTableDraft, promptTableOptions, removeTablePick, seatHandle, tableDraftError, tablePick, type TableDraft } from '../web/src/decisions/table-choice.ts';
+import { admitsTablePick, chooseTablePick, draftedTablePicks, emptyTableDraft, promptTableOptions, removeTablePick, seatHandle, tableDraftError, tablePick, targetPrompt, type TableDraft } from '../web/src/decisions/table-choice.ts';
+import { draftedPairs, pairTablePick, subjectSlots, tablePairing } from '../web/src/decisions/table-pairing.ts';
 import { seatHandle as tableSeat } from '../web/src/presentation/live-play.ts';
 
 // Hand-built requests with opaque handles: shape tests, not card facts.
@@ -45,7 +46,7 @@ test('targets draft into the first slot with room, give back a held pick and con
   assert.equal(pick.single, false);
   assert.equal(pick.pass, null);
   assert.deepEqual([...new Set(pick.options.map(o => o.handle))], ['h-a', 'h-b', 'seat:2']);
-  assert.ok(pick.options.every(o => o.verb === 'Target'));
+  assert.deepEqual([...new Set(pick.options.map(o => o.verb))], ['Target 1', 'Target 2']);
   let draft = emptyTableDraft(request);
   assert.ok(tableDraftError(request, draft));
   draft = click(request, pick, draft, 'h-a')!;
@@ -141,4 +142,61 @@ test('subject pairings and other shapes use the compact form', () => {
 
 test('decisions light the same seat handles the table renders', () => {
   for (const player of [0, 1, 3]) assert.equal(seatHandle(player), tableSeat(player));
+});
+
+test('target slots name each slot, and the prompt says which comes next', () => {
+  const request: Decision = {
+    reason: { reason: 'targets', specs: [] } as unknown as Decision['reason'], player: 0, token: 't-tp',
+    candidates: [{ candidate: 'object', object: 'h-a' }, { candidate: 'object', object: 'h-b' }],
+    shape: { shape: 'pick', slots: [
+      { role: { role: 'target', spec: 0 }, subject: null, allowed: [0, 1], min: 1, max: 1, repeat: false },
+      { role: { role: 'target', spec: 1 }, subject: null, allowed: [0, 1], min: 0, max: 1, repeat: false },
+    ], rules: [] },
+  };
+  const pick = tablePick(request, labels, null)!;
+  assert.deepEqual([...new Set(pick.options.map(o => o.verb))], ['Target 1', 'Target 2']);
+  let prompt = targetPrompt(request, pick, emptyTableDraft(request))!;
+  assert.equal(prompt.next, 'Choose target 1 of 2: 1.');
+  assert.deepEqual(prompt.slots, ['Target 1: none yet', 'Target 2: none yet']);
+  prompt = targetPrompt(request, pick, [[0], []])!;
+  assert.equal(prompt.next, 'Choose target 2 of 2: up to 1.');
+  assert.deepEqual(prompt.slots, ['Target 1: Card A', 'Target 2: none yet']);
+  assert.equal(targetPrompt(request, pick, [[0], [1]])!.next, null);
+});
+
+// A combat-shaped pick: one slot per creature, subject the creature, allowed what it may pair with.
+const combat = (role: 'attack_with' | 'block_with', slots: { subject: number; allowed: number[]; max: number }[], rules: Extract<Decision['shape'], { shape: 'pick' }>['rules'] = []): Decision => ({
+  reason: { reason: role === 'attack_with' ? 'attackers' : 'blockers' } as Decision['reason'], player: 0, token: `t-${role}`,
+  candidates: [{ candidate: 'object', object: 'h-a' }, { candidate: 'object', object: 'h-b' }, { candidate: 'player', player: 1 }, { candidate: 'object', object: 'b-c' }],
+  shape: { shape: 'pick', slots: slots.map((s) => ({ role: { role }, subject: s.subject, allowed: s.allowed, min: 0, max: s.max, repeat: false })), rules },
+});
+
+test('attack pairing: a creature pairs with what it attacks, a second click undoes it, and slot counts bound it', () => {
+  const request = combat('attack_with', [{ subject: 0, allowed: [2, 3], max: 1 }, { subject: 1, allowed: [2], max: 1 }]);
+  assert.equal(tablePick(request, labels, null), null, 'subject slots never take the single-pick path');
+  const pairing = tablePairing(request, labels, null)!;
+  assert.equal(pairing.role, 'attack');
+  assert.deepEqual(pairing.slots.map(s => [s.subject.handle, s.allowed.map(e => e.handle)]), [['h-a', ['seat:1', 'b-c']], ['h-b', ['seat:1']]]);
+  assert.deepEqual(subjectSlots(pairing, 'h-b').map(s => s.slot), [1]);
+  let draft = emptyTableDraft(request);
+  assert.equal(tableDraftError(request, draft), null, 'no attacks is an answer');
+  draft = pairTablePick(request, draft, 0, 2)!;
+  assert.deepEqual(draft, [[2], []]);
+  assert.equal(pairTablePick(request, draft, 0, 3), null, 'one attack per creature');
+  draft = pairTablePick(request, draft, 1, 2)!;
+  assert.deepEqual(draftedPairs(pairing, draft).map(p => [p.slot.subject.label, p.partner.label]), [['Card A', 'Seat 2'], ['Card B', 'Seat 2']]);
+  assert.deepEqual(pairTablePick(request, draft, 0, 2), [[], [2]]);
+});
+
+test('block pairing: a blocker with max above one takes several attackers, and joint rules bound the draft', () => {
+  const request = combat('block_with', [{ subject: 3, allowed: [0, 1], max: 2 }], [{ rule: 'total', min: 0, max: 1 }]);
+  const pairing = tablePairing(request, labels, null)!;
+  assert.equal(pairing.role, 'block');
+  let draft = pairTablePick(request, emptyTableDraft(request), 0, 0)!;
+  assert.deepEqual(draft, [[0]]);
+  assert.equal(pairTablePick(request, draft, 0, 1), null, 'the total rule caps the draft');
+  const free = combat('block_with', [{ subject: 3, allowed: [0, 1], max: 2 }]);
+  draft = pairTablePick(free, pairTablePick(free, emptyTableDraft(free), 0, 0)!, 0, 1)!;
+  assert.deepEqual(draft, [[0, 1]]);
+  assert.deepEqual(draftedPairs(tablePairing(free, labels, null)!, draft).map(p => p.partner.label), ['Card A', 'Card B']);
 });

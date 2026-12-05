@@ -1,0 +1,59 @@
+import type { Decision } from '@multiverse/game-server-sdk';
+import { candidateOption, type DecisionContext, type ObjectLabel } from './controls.ts';
+import { admitsTablePick, candidateHandle, type TableDraft } from './table-choice.ts';
+
+/** A pick whose every slot pairs a subject with candidates, such as a
+ * combat declaration: one slot per creature, `subject` the creature and
+ * `allowed` what it may attack or block (CR 508.1, 509.1). The table pairs
+ * by clicking the subject, then a partner. Legality is core's: the table
+ * follows only the supplied slot counts, repeat policy and joint rules. */
+export interface TablePairing {
+  readonly role: 'attack' | 'block' | 'pair';
+  readonly slots: readonly PairSlot[];
+}
+export interface PairEnd {
+  readonly index: number;
+  readonly handle: string | null;
+  readonly label: string;
+}
+export interface PairSlot {
+  readonly slot: number;
+  readonly subject: PairEnd;
+  readonly allowed: readonly PairEnd[];
+  readonly min: number;
+  readonly max: number;
+}
+
+export function tablePairing(request: Decision, labels: readonly ObjectLabel[], context: DecisionContext | null | undefined): TablePairing | null {
+  const { shape } = request;
+  if (shape.shape !== 'pick' || shape.slots.length === 0 || shape.slots.some((slot) => slot.subject == null)) return null;
+  const end = (index: number): PairEnd => ({ index, handle: candidateHandle(request.candidates[index]), label: candidateOption(request, labels, context, index).label });
+  const roles = new Set(shape.slots.map((slot) => slot.role.role));
+  const role = roles.size === 1 && roles.has('attack_with') ? 'attack' : roles.size === 1 && roles.has('block_with') ? 'block' : 'pair';
+  return { role, slots: shape.slots.map((slot, i) => ({ slot: i, subject: end(slot.subject!), allowed: slot.allowed.map(end), min: slot.min, max: slot.max })) };
+}
+
+/** Pairs `slot`'s subject with candidate `index`, or undoes that pair when
+ * it is already drafted. Null when the slot cannot take it. */
+export function pairTablePick(request: Decision, draft: TableDraft, slot: number, index: number): TableDraft | null {
+  if (request.shape.shape !== 'pick') return null;
+  const all = request.shape.slots.map((_, i) => draft[i] ?? []);
+  const at = all[slot];
+  if (!at) return null;
+  if (at.includes(index)) return all.map((picks, i) => i === slot ? picks.filter((pick) => pick !== index) : picks);
+  if (!admitsTablePick(request, all, { slot, index })) return null;
+  return all.map((picks, i) => i === slot ? [...picks, index] : picks);
+}
+
+/** Every drafted pair, subject first. */
+export function draftedPairs(pairing: TablePairing, draft: TableDraft): { slot: PairSlot; partner: PairEnd; position: number }[] {
+  return pairing.slots.flatMap((slot) => (draft[slot.slot] ?? []).flatMap((index, position) => {
+    const partner = slot.allowed.find((end) => end.index === index);
+    return partner ? [{ slot, partner, position }] : [];
+  }));
+}
+
+/** The slots whose subject sits on this handle. */
+export function subjectSlots(pairing: TablePairing, handle: string): PairSlot[] {
+  return pairing.slots.filter((slot) => slot.subject.handle === handle);
+}
