@@ -1535,12 +1535,28 @@ impl<'a, 'e> Walk<'a, 'e> {
             }
             Verb::SetDesignation { holder, .. } => self.player(holder),
             Verb::ReturnFromLinkedExile => Ok(()),
-            Verb::Discard { player, amount, .. } => {
+            Verb::Discard {
+                player,
+                amount,
+                random,
+                what,
+            } => {
                 self.player(player)?;
                 if let Some(amount) = amount {
                     self.amount(amount)?;
                 }
-                Ok(())
+                let Some(what) = what else {
+                    return Ok(());
+                };
+                // CR 701.9a-b: named cards are discarded without a count or
+                // a random selection; a choice among them is its own node.
+                if *random {
+                    return kind("discard of named cards is not random");
+                }
+                if amount.is_some() {
+                    return kind("discard of named cards takes no count");
+                }
+                self.set(what)
             }
             // CR 701.57a, 702.85a: the found cards are counted.
             Verb::ExileLibraryTop {
@@ -2473,6 +2489,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                             player,
                             amount: Some(amount),
                             random: true,
+                            what: None,
                         }),
                     ) if *player == PlayerExpr::you(Context::Triggered)
                         && amount.as_fixed().is_some_and(|n| *n > Quantity::zero()) =>
@@ -2617,9 +2634,13 @@ impl<'a, 'e> Walk<'a, 'e> {
         {
             return kind("reversed choice bounds");
         }
+        // CR 608.2d, 800.4a: a choice among inspected cards is exactly one
+        // or up to a fixed number. Core offers only candidates still present
+        // and asks nothing of a chooser who has left, so these bounds stay
+        // satisfiable after a concession.
         if matches!(from, SetExpr::Revealed { .. })
-            && minimum.as_fixed() == Some(&Quantity::zero())
-            && maximum.as_fixed() == Some(&Quantity::from(1))
+            && let (Some(min), Some(_)) = (minimum.as_fixed(), maximum.as_fixed())
+            && (*min == Quantity::zero() || minimum == maximum && *min == Quantity::from(1))
         {
             return Ok(());
         }
@@ -3288,10 +3309,15 @@ fn verb_capabilities(verb: &Verb, out: &mut BTreeSet<Capability>) {
                 Capability::FixedMillProgramV1
             });
         }
+        // CR 701.9b: discarding the cards a choice named asks nothing more.
+        Verb::Discard { what: Some(_), .. } => {
+            out.insert(Capability::KernelControlV1);
+        }
         Verb::Discard {
             player,
             amount,
             random,
+            what: None,
         } => {
             if *random {
                 out.insert(Capability::RandomPlayerDiscardV1);

@@ -72,6 +72,7 @@ fn optional_discard(count: i64) -> Node {
             player: you(),
             amount: Some(Amount::fixed(count)),
             random: false,
+            what: None,
         })),
     }
 }
@@ -294,6 +295,7 @@ fn a_decision_recovers_and_a_tampered_record_is_rejected() {
                 player: you(),
                 amount: Some(Amount::fixed(1)),
                 random: false,
+                what: None,
             }),
         ),
     ]);

@@ -29,6 +29,24 @@ pub(super) fn lower(
         return Err(step("discard", "qualified"));
     }
     let player = pilot_player(cx, who)?;
+    // CR 701.9a-b: "that player discards that card": the cards a choice
+    // of this block named, discarded by the player whose hand they are in.
+    if let ast::CostDiscardWhat::ObjectRef(object) = what.as_ref()
+        && let Some((set, owner)) = referent::inspection(object)
+    {
+        if random.is_some() || for_each.is_some() {
+            return Err(step("discard", "card_selection"));
+        }
+        if player != owner {
+            return Err(step("discard", "named_card_owner"));
+        }
+        return Ok(cx.act(Verb::Discard {
+            player,
+            amount: None,
+            random: false,
+            what: Some(set),
+        }));
+    }
     let random = *random == Some(true);
     let amount = match what.as_ref() {
         ast::CostDiscardWhat::Hand => None,
@@ -84,5 +102,6 @@ pub(super) fn lower(
         player,
         amount,
         random,
+        what: None,
     }))
 }

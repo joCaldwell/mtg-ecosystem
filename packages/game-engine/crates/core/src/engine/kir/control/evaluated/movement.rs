@@ -495,9 +495,10 @@ fn commit_moves(
                 } => rules_txn
                     .current(*o)
                     .is_ok_and(|object| object.zone == Zone::Exile),
-                SetExpr::Revealed { .. } => rules_txn
-                    .current(*o)
-                    .is_ok_and(|object| matches!(object.zone, Zone::Library { .. })),
+                // CR 400.7: still where it was inspected.
+                SetExpr::Revealed { .. } => rules_txn.current(*o).is_ok_and(|object| {
+                    matches!(object.zone, Zone::Library { .. } | Zone::Hand { .. })
+                }),
                 SetExpr::One {
                     object: Ref::BoundVar { .. },
                 } => captured.contains(o),
