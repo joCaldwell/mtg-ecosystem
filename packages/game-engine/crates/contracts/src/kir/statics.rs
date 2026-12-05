@@ -2095,7 +2095,7 @@ impl crate::StaticAbility {
                             })
                     }
                     StaticRule::RedirectDamage { event, to } => {
-                        if !damage_recipient_scope_valid(event) {
+                        if event.to.is_none() || !damage_recipient_scope_valid(event) {
                             return invalid("replacement:damage_recipient:battle");
                         }
                         on_battlefield

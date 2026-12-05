@@ -2412,10 +2412,11 @@ fn static_redirect(r: &ast::DamageRedirection) -> Result<StaticAbility, Failure>
     } else {
         return Err(gap("redirect-damage:destination"));
     };
+    let recipients = r.to.as_deref().ok_or_else(damage_recipient_battle)?;
     Ok(rule(
         FunctioningZone::Battlefield,
         StaticRule::RedirectDamage {
-            event: damage_event(r.kind, by, r.to.as_deref(), None, true)?,
+            event: damage_event(r.kind, by, Some(recipients), None, true)?,
             to,
         },
         None,
