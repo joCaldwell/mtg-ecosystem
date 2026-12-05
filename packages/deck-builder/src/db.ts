@@ -4,12 +4,13 @@ import { mkdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { AppError } from "./errors.ts";
+import { convertFramed } from "./playtest/stored.ts";
 
 export const PKG_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 export const DATA_DIR = resolve(process.env.DECKBUILDER_DATA ?? join(PKG_ROOT, "data"));
 export const DEFAULT_DB_PATH = resolve(process.env.DECKBUILDER_DB ?? join(DATA_DIR, "deck-builder.db"));
 
-export const SCHEMA_VERSION = 20;
+export const SCHEMA_VERSION = 21;
 
 const SCHEMA = `
 -- Explicit physical evidence survives deck membership, forks and deletion.
@@ -610,7 +611,33 @@ const MIGRATIONS: Array<{ version: number; up: (db: Database) => void }> = [
     );`);
   } },
 
+  { version: 21, up: playtestHistorySteps },
+
 ];
+
+// A playtest's undo history is kept as steps instead of whole frames
+// (src/playtest/history.ts). D19: a table that no longer reads, which the
+// build before could not read either, keeps its exact bytes in
+// playtest_unreadable instead of being converted.
+export function playtestHistorySteps(db: Database) {
+  // One stored table in memory at a time: a long game's row is megabytes.
+  const keys = db.prepare("SELECT deck_id, user_id FROM playtest_sessions").all() as { deck_id: number; user_id: number }[];
+  const load = db.prepare("SELECT payload_json FROM playtest_sessions WHERE deck_id = ? AND user_id = ?");
+  const save = db.prepare("UPDATE playtest_sessions SET payload_json = ? WHERE deck_id = ? AND user_id = ?");
+  const keep = db.prepare("INSERT INTO playtest_unreadable (deck_id, user_id, payload_json) VALUES (?, ?, ?)");
+  const drop = db.prepare("DELETE FROM playtest_sessions WHERE deck_id = ? AND user_id = ?");
+  for (const key of keys) {
+    const row = { ...key, ...(load.get(key.deck_id, key.user_id) as { payload_json: string }) };
+    let converted: string | null = null;
+    try {
+      converted = convertFramed(row.payload_json, row.deck_id);
+    } catch {
+      keep.run(row.deck_id, row.user_id, row.payload_json);
+      drop.run(row.deck_id, row.user_id);
+    }
+    if (converted !== null) save.run(converted, row.deck_id, row.user_id);
+  }
+}
 
 function removeDeckStatus(db: Database) {
   const deckColumns = db.prepare("PRAGMA table_info(decks)").all() as unknown as { name: string }[];
@@ -787,7 +814,7 @@ function assertOurs(db: Database, path: string) {
   } catch {
     /* no meta table at all */
   }
-  if (found === String(SCHEMA_VERSION) || found === "2" || found === "3" || found === "4" || found === "5" || found === "6" || found === "7" || found === "8" || found === "9" || found === "10" || found === "11" || found === "12" || found === "13" || found === "14" || found === "15" || found === "16" || found === "17" || found === "18" || found === "19") return found;
+  if (found === String(SCHEMA_VERSION) || found === "2" || found === "3" || found === "4" || found === "5" || found === "6" || found === "7" || found === "8" || found === "9" || found === "10" || found === "11" || found === "12" || found === "13" || found === "14" || found === "15" || found === "16" || found === "17" || found === "18" || found === "19" || found === "20") return found;
   throw new SchemaError(
     `${path} is not a database this version of the deck builder can open ` +
       `(it reports schema ${found ?? "unknown"}; this version uses ${SCHEMA_VERSION}). ` +
