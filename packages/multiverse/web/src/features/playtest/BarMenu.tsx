@@ -6,6 +6,8 @@ import styles from "./PlaytestBar.module.css";
 export type BarItem =
   | { kind: "action"; id: string; label: ReactNode; keys?: readonly string[]; disabled?: boolean; onSelect: () => void }
   | { kind: "check"; id: string; label: ReactNode; checked: boolean; onToggle: () => void }
+  /** One of a set that closes the menu, like a select's option. */
+  | { kind: "choice"; id: string; label: ReactNode; checked: boolean; onSelect: () => void }
   | { kind: "radio"; id: string; label: string; options: readonly { value: string; label: ReactNode }[]; value: string;
     disabled?: boolean; onChange: (value: string) => void }
   | { kind: "separator"; id: string };
@@ -56,7 +58,7 @@ export function useBarMenu() {
  * (native focusgroup, or one legacy ARIA system), with toggles and
  * one-of-a-set rows besides commands. Commands close it; toggles and choices
  * keep it open so the change shows, except Enter on a toggle (APG). */
-export function BarMenu({ label, items, open, anchor, enter, list: shared, onClose, align = "end", note, restore }: {
+export function BarMenu({ label, items, open, anchor, enter, list: shared, onClose, align = "end", placement, className, note, restore }: {
   label: string;
   items: readonly BarItem[];
   open: boolean;
@@ -67,6 +69,8 @@ export function BarMenu({ label, items, open, anchor, enter, list: shared, onClo
   list?: RefObject<HTMLDivElement | null>;
   onClose: () => void;
   align?: "start" | "end";
+  placement?: "below" | "above";
+  className?: string;
   /** A line of plain text above the items, such as why a save failed. */
   note?: ReactNode;
   /** Where focus returns on close; the anchor by default. */
@@ -110,7 +114,8 @@ export function BarMenu({ label, items, open, anchor, enter, list: shared, onClo
   });
 
   return (
-    <Popover anchor={anchor} open={open} onClose={finish} align={align} className={styles.menuPanel}>
+    <Popover anchor={anchor} open={open} onClose={finish} align={align} placement={placement}
+      className={className ? `${styles.menuPanel} ${className}` : styles.menuPanel}>
       {note && <p className={styles.menuNote}>{note}</p>}
       <div ref={list} id={id} {...({ focusgroup: "menu nomemory" } as Record<string, string>)} role={native ? undefined : "menu"}
         aria-label={label} className={styles.menu} onKeyDown={onKeyDown}>
@@ -120,6 +125,11 @@ export function BarMenu({ label, items, open, anchor, enter, list: shared, onClo
               <button {...itemProps(item.disabled)} role={native ? undefined : "menuitem"} className={styles.menuItem}
                 onClick={() => { finish(); item.onSelect(); }}>
                 {item.label}{item.keys && <Keys keys={item.keys} />}
+              </button>
+            ) : item.kind === "choice" ? (
+              <button {...itemProps()} role="menuitemradio" aria-checked={item.checked} className={styles.menuItem}
+                onClick={() => { finish(); item.onSelect(); }}>
+                <span className={styles.slot} />{item.label}
               </button>
             ) : item.kind === "check" ? (
               <button {...itemProps()} role="menuitemcheckbox" aria-checked={item.checked} className={styles.menuItem}

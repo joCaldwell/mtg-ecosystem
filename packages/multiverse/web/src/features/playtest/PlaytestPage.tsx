@@ -1,10 +1,9 @@
+import { useEffect, useRef } from "react";
 import { GameSurface, TableMat } from "@multiverse/game-ui";
 import { useReportFocus } from "../../app/useReportFocus.ts";
 import { api } from "../../api/client.ts";
 import { useQuery } from "../../api/useQuery.ts";
-import { navigate } from "../../app/routes.ts";
 import { Button, EmptyState, Loading, Page } from "../../ui/index.ts";
-import { NewGameDialog } from "./NewGameDialog.tsx";
 import { BarShell, Identity } from "./PlaytestBar.tsx";
 import { PlaytestTable } from "./PlaytestTable.tsx";
 import { usePlaytest } from "./usePlaytest.ts";
@@ -14,6 +13,15 @@ export function PlaytestPage({ deckId }: { deckId: number }) {
   const deck = useQuery(() => api.getDeck(deckId), [deckId], { resources: ["deck"], deckId }),
     controller = usePlaytest(deckId);
   const frame = controller.view?.session.frame;
+  // The first visit deals at once, once: Strict Mode's second effect and a
+  // failed start never deal again until the player asks.
+  const dealt = useRef(false);
+  const none = !!deck.data && !controller.view && !controller.loading && !controller.error && controller.pending === 0;
+  useEffect(() => {
+    if (!none || dealt.current) return;
+    dealt.current = true;
+    void controller.start("commander");
+  }, [none]); // eslint-disable-line react-hooks/exhaustive-deps
   useReportFocus(deckId, deck.data?.state.deck.name ?? null, [...new Set(controller.ui.selected.flatMap(id => frame?.objects[id] ? [frame.objects[id].oracle_id] : []))]);
   if (deck.loading || (controller.loading && !controller.view))
     return <Loading />;
@@ -28,24 +36,24 @@ export function PlaytestPage({ deckId }: { deckId: number }) {
     );
   const state = deck.data.state;
   if (!controller.view)
-    // No game yet: an empty table under the new-game dialog, so starting one
-    // feels like sitting down rather than filling in a form. Closing it
-    // leaves the way it came.
+    // No game yet: the table deals one under the Commander rule, changeable
+    // in the opening row. A saved table that cannot be read stays until the
+    // player replaces it.
     return (
       <GameSurface className={styles.page}>
         <BarShell identity={<Identity deckId={deckId} name={state.deck.name}
           commanders={state.cards.filter((c) => c.role === "commander" && !c.maybe)} />} />
-        <TableMat className={styles.emptyMat} />
-        <NewGameDialog
-          deckName={state.deck.name}
-          commanders={state.cards.filter((c) => c.role === "commander" && !c.maybe)}
-          replaces={controller.error ? "unreadable" : undefined}
-          error={controller.error}
-          busy={controller.pending > 0}
-          onRetry={() => void controller.reload()}
-          onStart={(mode) => void controller.start(mode, !!controller.error)}
-          onClose={() => navigate({ page: "deck", deckId })}
-        />
+        <TableMat className={styles.emptyMat}>
+          {controller.error && controller.pending === 0 && (
+            <EmptyState title="This table could not be opened">
+              {controller.error}
+              <span className={styles.emptyActions}>
+                <Button onClick={() => { dealt.current = false; void controller.reload(); }}>Retry</Button>
+                <Button variant="reject" onClick={() => void controller.start("commander", true)}>New game</Button>
+              </span>
+            </EmptyState>
+          )}
+        </TableMat>
       </GameSurface>
     );
   return (

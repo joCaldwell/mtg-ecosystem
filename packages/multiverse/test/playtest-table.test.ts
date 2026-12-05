@@ -302,6 +302,30 @@ test("the log reads by turn with each turn's counts and hides undone steps", () 
   ]);
 });
 
+test("a new game's log starts at the step its frame names, and undoing it shows the game before", () => {
+  const s = table([], {}).session;
+  s.log = [
+    { step: 1, turn: 0, seat: 0, kind: "keep", value: 7 },
+    { step: 2, turn: 1, seat: 0, kind: "land", cards: ["land"], count: 1, from: "hand", to: "battlefield" },
+    // Step 3 dealt a new game: it writes no entry.
+    { step: 4, turn: 0, seat: 0, kind: "mulligan", value: 1, count: 7 },
+  ];
+  s.frame.turn = 0;
+  s.frame.step = 4;
+  s.frame.game = { step: 3, deck_revision: 2 };
+  assert.deepEqual(logTurns(s).map((t) => [t.label, t.lines.map((l) => l.text)]), [
+    ["Opening hand", ["Started a new game", "Mulliganed to 7"]],
+  ]);
+  // Undone to the first game: its frames start at step 0.
+  s.frame.step = 2;
+  s.frame.turn = 1;
+  s.frame.game = { step: 0, deck_revision: 1 };
+  assert.deepEqual(logTurns(s).map((t) => [t.label, t.lines.map((l) => l.text)]), [
+    ["Opening hand", ["Kept 7"]],
+    ["Turn 1", ["Played Test Land"]],
+  ]);
+});
+
 test("log lines lead with a verb and state what actually happened", () => {
   const s = table([], {}).session;
   const line = (entry: Omit<LogEntry, "step" | "turn" | "seat">) => lineText(describe(s, { step: 1, turn: 1, seat: 0, ...entry } as LogEntry));
@@ -560,7 +584,9 @@ test("a seat attacks with every untapped creature, adds a token for itself, and 
   assert.deepEqual(recorder(attacked).play.adapter.seatMenu!("player").map((item) => item.id), ["attack-clear"]);
   assert.deepEqual(play.adapter.seatMenu!("opponent:3"), [], "a seat already out takes nothing");
   play.adapter.addToSeat!("opponent:1");
-  assert.deepEqual(opened, ["deck 2", "token 1"]);
+  play.adapter.addToSeat!("player");
+  play.adapter.addToSeat!("opponent:3");
+  assert.deepEqual(opened, ["deck 2", "token 1", "token 0"], "every seat in the game, yours too, makes its own tokens");
   const out = buildModel(view, options).opponents![2]!.out;
   assert.deepEqual(out, { label: "Opponent 3, out on turn 9", short: "Opp 3 · Out T9" });
   // Playing another seat's side keeps every chip in the band where it was.

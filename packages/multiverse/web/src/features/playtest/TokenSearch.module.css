@@ -1,0 +1,39 @@
+/* A dropdown under a seat's token button, styled as the table's menus: the
+   field on top, then the results, one compact line each. The table caps its
+   height at the room below the seat. */
+.drop {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  inline-size: min(26rem, 100%);
+  padding: var(--s-2);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-lg);
+  background: var(--overlay);
+  box-shadow: var(--shadow-pop);
+}
+.input {
+  block-size: 2rem;
+  padding: 0 var(--s-3);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-md);
+  background: var(--raised);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--text-sm);
+}
+.input::placeholder { color: var(--faint); }
+.input:focus-visible { outline: var(--focus-width) solid var(--sel); outline-offset: 1px; }
+.results {
+  min-block-size: 0;
+  max-block-size: 24rem;
+  margin-block-start: var(--s-2);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.none { padding: var(--s-2) var(--s-3); }
+.pt {
+  flex: none;
+  color: var(--text-soft);
+  font: 600 var(--text-sm) var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}

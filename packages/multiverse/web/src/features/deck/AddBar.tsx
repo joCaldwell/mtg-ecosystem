@@ -4,7 +4,8 @@
 // to a name that is not a card.
 
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
-import { api, type CardData } from "../../api/client.ts";
+import { api } from "../../api/client.ts";
+import { useCardSearch } from "../../api/useCardSearch.ts";
 import { annotateResults, type AnnotatedResult } from "../../domain/search.ts";
 import { ColorIdentity } from "../../mtg/index.ts";
 import { Button, Checkbox, ErrorNote, Icon, Kbd, placeNear, Text, tokenPx, useHotkeys, useToast } from "../../ui/index.ts";
@@ -27,11 +28,6 @@ export function AddBar() {
 
   const [query, setQuery] = useState("");
   const [everyColour, setEveryColour] = useState(false);
-  const [response, setResponse] = useState<{
-    key: string;
-    results: CardData[] | null;
-    error: string | null;
-  } | null>(null);
   const [open, setOpen] = useState(false);
   const [index, setIndex] = useState(0);
   const input = useRef<HTMLInputElement>(null);
@@ -46,46 +42,17 @@ export function AddBar() {
   const nativePopover = typeof HTMLElement !== "undefined" && Object.hasOwn(HTMLElement.prototype, "popover");
   const anchored = nativePopover && typeof CSS !== "undefined" && CSS.supports("position-area: block-end") && CSS.supports("position-try-order: most-block-size");
 
-  const q = query.trim();
   const hasCommander = state.cards.some((c) => c.role === "commander");
   const identityScope = everyColour ? null : `${hasCommander}:${state.deck.color_identity}`;
   // The search is limited to the commander's colours unless asked otherwise.
   const limited = !everyColour && hasCommander;
-  const queryKey = JSON.stringify([deckId, q, everyColour, identityScope]);
-  // A changed query or colour scope invalidates the previous options at render
-  // time, before the debounce/request runs. Enter cannot pick a stale card.
-  const current = response?.key === queryKey;
-  const results = current ? response.results : null;
-  const error = current ? response.error : null;
-  const loading = q.length >= MIN_QUERY && !current;
-
-  // Search as the owner types. Each keystroke supersedes the last: its timer
-  // is cleared and its request aborted, so a slow answer to "dra" can never
-  // overwrite the answer to "dragon".
-  useEffect(() => {
-    if (q.length < MIN_QUERY) {
-      setResponse(null);
-      return;
-    }
-    const controller = new AbortController();
-    const timer = window.setTimeout(() => {
-      api
-        .search(q, deckId, !everyColour, controller.signal)
-        .then((found) => {
-          if (controller.signal.aborted) return;
-          setResponse({ key: queryKey, results: found, error: null });
-          setIndex(0);
-        })
-        .catch((e: unknown) => {
-          if (controller.signal.aborted) return;
-          setResponse({ key: queryKey, results: null, error: e instanceof Error ? e.message : String(e) });
-        });
-    }, DEBOUNCE_MS);
-    return () => {
-      window.clearTimeout(timer);
-      controller.abort();
-    };
-  }, [q, deckId, everyColour, identityScope]);
+  // Each keystroke supersedes the last search; a changed query or colour
+  // scope invalidates the previous options at render time, so Enter cannot
+  // pick a stale card.
+  const { results, error, loading } = useCardSearch(query, {
+    deckId, filterIdentity: !everyColour, minLength: MIN_QUERY, debounceMs: DEBOUNCE_MS, scope: identityScope ?? "",
+  });
+  useEffect(() => { if (results) setIndex(0); }, [results]);
 
   function close() {
     interaction.current++;
@@ -230,7 +197,6 @@ export function AddBar() {
       return;
     }
     setQuery("");
-    setResponse(null);
     setIndex(0);
     close();
   }
