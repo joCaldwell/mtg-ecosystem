@@ -313,7 +313,7 @@ fn project_effect<
                 )
             });
         if !in_slot_order {
-            members.sort_unstable_by(|(a, _), (b, _)| a.cmp(b));
+            members.sort_unstable_by_key(|(announced, _)| *announced);
         }
         Ok(members
             .into_iter()
