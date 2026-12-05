@@ -912,6 +912,7 @@ fn collect<'a>(
             // CR 701.24a,c: the instruction appends cards from one graveyard
             // and immediately randomizes that library. Append order is not
             // a choice, and replacement effects still read the common prior.
+            // https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
             let shuffle_append = depth == 0
                 && matches!(cause, BatchCause::Instruction { .. })
                 && matches!(
