@@ -88,8 +88,8 @@
   outline-offset: -1px;
 }
 /* Rows start at the top of the board, so a solo table has no empty band
-   (an opponent area joins above only when there are opponents). Lanes pack
-   from the left and carry no visible title: the cards show which lane is which. */
+   (an opponent area joins above only when there are opponents). Lanes centre
+   their cards, as the hand is, and carry no visible title: the cards show which lane is which. */
 /* The rows share the board's spare height, so the lanes reach the hand with
    no empty band; each lane keeps its cards bottom-aligned, centred in its band.
    Every row stays, empty or not, so each lane is always a drop target; an
@@ -99,20 +99,35 @@
 .lane {
   position: relative;
   display: flex;
-  flex-wrap: wrap; /* one line, so align-content centres it */
+  flex-wrap: wrap; /* lines centre as a block (align-content) */
+  /* Cards centre in the lane; a line wider than the lane starts at its left edge. */
+  justify-content: safe center;
   align-items: flex-end;
   align-content: center;
   gap: .5rem;
-  /* Each lane's band runs the full board width. */
+  /* Each lane's band, its drop surface, spans its share of the row and never
+     more: a lane past its most overlap wraps rather than leaving the field. */
   flex: 1 0 auto;
+  max-inline-size: 100%;
   padding: .25rem;
   border: 1px dashed transparent;
   border-radius: .625rem;
   transition: background var(--game-fast), border-color var(--game-fast), box-shadow var(--game-fast);
 }
 .lane[data-stack] { flex: none; background: rgb(106 163 255 / .05); }
-/* A lane past its smallest cards overlaps them, keeping each card's left edge and title. */
-.lane[data-overlap] > [data-play-slot] ~ [data-play-slot] { margin-inline-start: var(--game-lane-shift); }
+/* A lane past its smallest cards overlaps them, keeping each card's left edge
+   and title. Every slot takes the shift and the lane's start pads it back, so
+   a wrapped line's first card stays inside the lane and the cards stay centred. */
+.lane[data-overlap] { padding-inline-start: calc(.25rem - var(--game-lane-shift)); }
+.lane[data-overlap] > [data-play-slot] { margin-inline-start: var(--game-lane-shift); }
+/* A lane's caret takes no net room, so a full lane never rewraps under the
+   pointer: it sits just before the next card's left edge, over the cards. */
+.lane > [data-play-gap] {
+  z-index: 1;
+  inline-size: 0;
+  margin-inline: calc(var(--game-lane-shift, 0px) - .25rem) calc(-.25rem - var(--game-lane-shift, 0px));
+}
+.lane > [data-play-gap]:last-child { margin-inline: -.25rem; } /* after the last card */
 /* During a drag each legal destination shows as a faint band; the one under
    the pointer is plainly the target. Only colours change, never sizes. */
 .lane[data-eligible] { border-color: rgb(255 255 255 / .1); background: rgb(255 255 255 / .02); }

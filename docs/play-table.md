@@ -41,8 +41,8 @@ prompts, yields and dev mode, MTGO multiplayer layout.
   counts choices waiting there; no chip moves.
   The rail holds your command zone (commander with tax badge) and library,
   graveyard and exile piles. In a live game every total is the engine's, read-only.
-  Battlefield lanes (lands back, creatures front, others beside) are
-  reorderable; identical permanents group until anything differs; attachments
+  Centred battlefield lanes (lands back, creatures front, others beside)
+  reorder; identical permanents group until anything differs; attachments
   tuck under their host. Log, observations and tags live in a default-closed
   drawer.
 
