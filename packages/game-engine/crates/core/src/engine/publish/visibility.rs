@@ -253,6 +253,15 @@ impl RulesTxn {
     }
 
     #[inline]
+    pub(in crate::engine) fn reserve_object_handle(
+        &mut self,
+        viewer: PlayerId,
+        object: ObjectId,
+    ) -> Result<publish::StoredObjectHandle, String> {
+        reserve_object_handle(self, viewer, object)
+    }
+
+    #[inline]
     pub(crate) fn resolve_trigger_handle(
         &self,
         viewer: PlayerId,
@@ -668,24 +677,26 @@ fn capture_trigger_source_handles(
     txn: &mut RulesTxn,
     object: ObjectId,
 ) -> Result<Vec<publish::StoredObjectHandle>, String> {
-    let mut handles = vec![];
-    for viewer in 0..4 {
-        let k = &mut txn.state.knowledge.visibility[viewer];
-        let handle = if let Some(handle) = k.handles.handle_for(object) {
-            handle.clone()
-        } else {
-            let handle = HandleId::new(viewer as u8, k.next_handle, k.namespace.as_deref());
-            k.next_handle = k
-                .next_handle
-                .checked_add(1)
-                .ok_or("trigger source handle limit")?;
-            k.handles.insert(handle.clone(), object);
-            handle
-        };
-        handles.push(handle);
-    }
-    Ok(handles)
+    (0..4)
+        .map(|viewer| txn.reserve_object_handle(PlayerId(viewer), object))
+        .collect()
 }
+
+fn reserve_object_handle(
+    txn: &mut RulesTxn,
+    viewer: PlayerId,
+    object: ObjectId,
+) -> Result<publish::StoredObjectHandle, String> {
+    let k = &mut txn.state.knowledge.visibility[usize::from(viewer.0)];
+    if let Some(handle) = k.handles.handle_for(object) {
+        return Ok(handle.clone());
+    }
+    let handle = HandleId::new(viewer.0, k.next_handle, k.namespace.as_deref());
+    k.next_handle = k.next_handle.checked_add(1).ok_or("object handle limit")?;
+    k.handles.insert(handle.clone(), object);
+    Ok(handle)
+}
+
 fn resolve_trigger_handle(
     txn: &RulesTxn,
     viewer: PlayerId,
@@ -1516,16 +1527,10 @@ fn view_header<O: for<'a> From<&'a HandleId<b'o'>>>(
     })
 }
 fn order_view_objects(view: &mut PermittedView) {
-    // A face-down card's position among older exile handles must not
-    // disclose the ordering of its physical card ID.
+    // CR 406.3: this index groups exiled cards by owner without giving
+    // their positions in the physical object table.
     for player in &mut view.players {
-        if view
-            .objects
-            .iter()
-            .any(|o| o.face_down && o.owner == player.player)
-        {
-            player.exile.sort_by(|a, b| a.0.cmp(&b.0));
-        }
+        player.exile.sort_by(|a, b| a.0.cmp(&b.0));
     }
     view.objects.sort_by(|a, b| a.handle.0.cmp(&b.handle.0));
 }
@@ -1582,7 +1587,6 @@ fn stored_view(
     // The handle map is ordered by handle and names every visible
     // object, so walking it yields the rows already in view order.
     let mut objects = Vec::with_capacity(visible.len());
-    let mut face_down = [false; 4];
     let mut previous = knowledge
         .history
         .last()
@@ -1620,39 +1624,17 @@ fn stored_view(
                 }
             }
         };
-        if row.face_down
-            && let Some(owned) = face_down.get_mut(row.owner.0 as usize)
-        {
-            *owned = true;
+        if row.zone == Zone::Exile {
+            players
+                .get_mut(row.owner.0 as usize)
+                .ok_or("invalid exile owner")?
+                .exile
+                .push(handle.clone());
         }
         objects.push(row);
     }
     if objects.len() != visible.len() {
         return Err("object is not visible to this viewer".into());
-    }
-    // Exile lists keep table order unless a face-down card of that owner
-    // would let its position disclose the order of physical card IDs.
-    for object in visible.iter().filter(|object| object.zone == Zone::Exile) {
-        let owner = txn
-            .state
-            .rules
-            .cards
-            .get(&object.id.card)
-            .ok_or("missing object definition")?
-            .owner;
-        players
-            .get_mut(owner.0 as usize)
-            .ok_or("invalid exile owner")?
-            .exile
-            .push(txn.object_handle_id(viewer, object.id)?.clone());
-    }
-    for player in &mut players {
-        if face_down
-            .get(player.player.0 as usize)
-            .is_some_and(|owned| *owned)
-        {
-            player.exile.sort();
-        }
     }
     let mut stack = Vec::with_capacity(txn.state.rules.stack.len());
     for index in 0..txn.state.rules.stack.len() {
@@ -1761,14 +1743,18 @@ fn publish_full(
     let revision = _txn.state.rules.revision;
     for v in 0..4 {
         let viewer = PlayerId(v);
+        let searches = _txn.search_library_viewer() == Some(viewer);
+        let inspects = _txn.inspection_viewer(viewer);
+        let looked_prefix = _txn
+            .active_private_library_prefix()
+            .filter(|(chooser, _)| *chooser == viewer)
+            .map(|(_, pool)| pool);
         // A library card can be visible only through a resolving look, reveal
         // or entry choice. Keep the reference scan independent of the index.
         let current: Vec<_> = if reference
-            || _txn
-                .active_private_library_prefix()
-                .is_some_and(|(chooser, _)| chooser == viewer)
-            || _txn.search_library_viewer() == Some(viewer)
-            || _txn.inspection_viewer(viewer)
+            || looked_prefix.is_some()
+            || searches
+            || inspects
             || matches!(
                 _txn.state.rules.frame,
                 Frame::ResolutionChoice { .. }
@@ -1791,6 +1777,47 @@ fn publish_full(
         };
         let ids = current.iter().map(|object| object.id);
         let current_set = ids.clone().collect::<BTreeSet<_>>();
+        let previous_handles = &_txn.state.knowledge.visibility[v as usize].handles;
+        // CR 701.20, 701.22, 701.25: the viewer sees the prefix in
+        // its bound order. Use that order even if the current library
+        // order has changed since the inspection.
+        let mut looked_set = BTreeSet::new();
+        let looked = looked_prefix
+            .into_iter()
+            .flatten()
+            .copied()
+            .chain(
+                _txn.visible_inspected_cards(viewer)
+                    .filter(|id| matches!(_txn.zone(*id), Some(Zone::Library { .. }))),
+            )
+            .filter(|id| {
+                current_set.contains(id)
+                    && previous_handles.handle_for(*id).is_none()
+                    && looked_set.insert(*id)
+            })
+            .collect::<Vec<_>>();
+        // CR 402.3, 701.20, 701.23: inspected hands and searched library
+        // cards have identities but no disclosed order. A looked-at prefix
+        // and a player-chosen order are separate from these groups.
+        let unordered = current.iter().copied().filter(|object| {
+            (inspects
+                && matches!(object.zone, Zone::Hand { .. })
+                && _txn.inspection_visible(viewer, object.id)
+                || searches
+                    && matches!(object.zone, Zone::Library { .. })
+                    && _txn.search_library_visible(viewer, object.id))
+                && previous_handles.handle_for(object.id).is_none()
+                && !looked_set.contains(&object.id)
+        });
+        let disclosed =
+            actuals::unordered_visibility_order(_txn, unordered.map(|object| object.id));
+        let disclosed_set = disclosed.iter().copied().collect::<BTreeSet<_>>();
+        // Allocate each disclosure group together. The physical slots
+        // occupied by its cards must not govern the aliases of other rows.
+        let ids = ids
+            .filter(|id| !disclosed_set.contains(id) && !looked_set.contains(id))
+            .chain(disclosed)
+            .chain(looked);
         {
             // Written in place: the table is copied only if a fork
             // still shares it.
@@ -1826,8 +1853,6 @@ fn publish_full(
             // consume viewer counters. Equal permitted histories retain equal
             // counters even when hidden cards/IDs differ.
             let mut known = k.handles.objects();
-            // Newly looked-at cards get handles in the permitted top-to-bottom
-            // order before any other row, irrespective of physical CardId.
             for id in ids {
                 if known.insert(id) {
                     let handle = HandleId::new(v, k.next_handle, k.namespace.as_deref());

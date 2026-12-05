@@ -220,6 +220,44 @@ fn elf(top: &[&str]) -> Game {
     g
 }
 
+#[test]
+fn cascade_publishes_the_same_prefix_when_only_the_unseen_suffix_differs() {
+    let mut left = elf(&["Island", "Grizzly Bears", "Forest", "Lightning Bolt"]);
+    let mut right = elf(&["Island", "Grizzly Bears", "Lightning Bolt", "Forest"]);
+    let a = offer(&mut left, &[6]);
+    let b = offer(&mut right, &[6]);
+    let observe = |game: &Game, seat| {
+        let QueryResult::Complete(QueryValue::Observation(view)) =
+            game.observe(seat, Budget::unlimited())
+        else {
+            panic!("cascade observation");
+        };
+        view
+    };
+    for seat in [P0, P1] {
+        assert_eq!(observe(&left, seat), observe(&right, seat));
+    }
+    for (game, request) in [(&mut left, a), (&mut right, b)] {
+        let revealed = game
+            .trace()
+            .occurrences()
+            .filter_map(|row| {
+                row.actual
+                    .movement
+                    .as_ref()
+                    .filter(|movement| movement.destination == Zone::Exile)
+                    .map(|movement| movement.previous.card)
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(revealed, [CardId(5), CardId(6)]);
+        decline(game, &request);
+        settle(game);
+    }
+    for seat in [P0, P1] {
+        assert_eq!(observe(&left, seat), observe(&right, seat));
+    }
+}
+
 /// Bloodbraid Elf (mana value 4) exiles the Island, Colossal Dreadmaw
 /// (6) and a second Elf (4, not less), then stops at Grizzly Bears (2),
 /// which is the only card offered. Lightning Bolt below it is never

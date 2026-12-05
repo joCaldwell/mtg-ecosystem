@@ -219,6 +219,54 @@ fn mill_and_surveil_share_the_source_appearance_in_a_simultaneous_wave() {
 }
 
 #[test]
+fn redirected_mill_keeps_hidden_positions_private_and_retains_lineage() {
+    let views = [["Sol Ring", "Grizzly Bears"], ["Grizzly Bears", "Sol Ring"]].map(|library| {
+        let mut game = Game::new(
+            board(&[RIP])
+                .permanent_or_hand("Rest in Peace", 0, 0, false)
+                .library_card(library[0], 1)
+                .library_card(library[1], 1)
+                .prepare(),
+        );
+        let cards = game.library_prefix(P1, &2.into()).unwrap();
+        let batch = game
+            .commit_batch(
+                BatchCause::Fixture,
+                EventGroup::Occurrence {
+                    proposed: ProposedEvent::Mill {
+                        player: P1,
+                        count: 2.into(),
+                        cards,
+                    },
+                },
+            )
+            .unwrap();
+        let movements = &batch.occurrences[0].actual.movements;
+        assert_eq!(movements.len(), 2);
+        for movement in movements {
+            let redirect = movement
+                .redirect
+                .as_ref()
+                .expect("Rest in Peace replacement");
+            assert_eq!(movement.destination, Zone::Exile);
+            assert_eq!(redirect.proposed_destination, Zone::Graveyard { owner: P1 });
+            assert_eq!(redirect.applied.len(), 1);
+        }
+        game.refresh_visibility().unwrap();
+        [P0, P1].map(|seat| {
+            let QueryResult::Complete(QueryValue::Observation(view)) =
+                game.observe(seat, Budget::unlimited())
+            else {
+                panic!("missing redirected mill observation");
+            };
+            assert_eq!(view.view.players[1].exile.len(), 2);
+            view
+        })
+    });
+    assert_eq!(views[0], views[1]);
+}
+
+#[test]
 fn buyback_and_graveyard_exile_are_distinct_choices_with_an_exact_receipt() {
     for mode in MODES {
         for quantum in [1, u64::MAX] {
