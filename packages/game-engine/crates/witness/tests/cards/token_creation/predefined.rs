@@ -23,6 +23,12 @@ const GILD: &str = record!("a5530fac-0bae-451d-921d-0dd4865ec91d");
 const DOUBLE: &str = record!("01546b7d-a233-4176-8843-d732074dc5b6");
 const RIP: &str = record!("087f9ad7-e74f-40e2-8102-1ed2925d0418");
 const OOZE: &str = record!("1ff25f67-36a7-4cfa-a2b1-2135b5b6fb67");
+const ALLOY_ANIMIST: &str = record!("4acacdd2-a736-43a2-ad67-891b9bd124f8");
+const DRESS_DOWN: &str = record!("c1cbbda0-e02b-4b9c-8669-ea87ca629520");
+const TURN_TO_FROG: &str = record!("74c4c1e2-c50d-4c8f-889a-0d5674dc6d67");
+const WAKE: &str = record!("211868ca-662b-4054-bf50-c9e16bb58c49");
+const AINOK: &str = record!("7a5dae5f-29ab-4996-b236-c754de8769bc");
+const THRABEN_INSPECTOR: &str = record!("caa02547-66e3-4e27-a2d3-5e94f3e7a069");
 
 fn activate(object: ObjectId, index: u32) -> Action<Rules> {
     Action::ActivateAbility {
@@ -38,6 +44,251 @@ fn observation(g: &Game, player: PlayerId) -> Observation {
         panic!("expected an observation");
     };
     observation
+}
+
+fn mana_template(g: &Game, viewer: PlayerId, object: ObjectId) -> Option<PredefinedToken> {
+    let handle = g.handle_for(viewer, object).unwrap();
+    observation(g, viewer)
+        .view
+        .objects
+        .into_iter()
+        .find(|row| row.handle == handle)
+        .unwrap()
+        .token
+        .unwrap()
+        .mana_template
+}
+
+fn dragon_board(board: Board) -> Board {
+    let mut board = board.permanent_or_hand("Rapacious Dragon", 0, 0, true);
+    for _ in 0..5 {
+        board = board.permanent_or_hand("Mountain", 0, 0, false);
+    }
+    board
+}
+
+fn dragon_treasures(g: &mut Game) -> [Object; 2] {
+    Driver::cast(g, CardId(0));
+    Driver::pay(g, &[1, 2, 3, 4, 5]);
+    resolve(g);
+    tokens(g, P0, "Treasure Token").try_into().unwrap()
+}
+
+fn animate_treasure(g: &mut Game, treasure: ObjectId, animist: u32, forests: &[u32]) {
+    Driver::action(g, activate(Driver::object(g, animist), 0));
+    Driver::pick_object(g, treasure);
+    Driver::pay(g, forests);
+    resolve(g);
+    assert!(
+        g.characteristics(treasure)
+            .unwrap()
+            .has_type(CardKind::Creature)
+    );
+}
+
+#[test]
+fn mana_template_tracks_layered_and_resolved_ability_loss() {
+    for dress_down in [false, true] {
+        let mut g = game(
+            dragon_board(board(&[
+                RAPACIOUS_DRAGON,
+                ALLOY_ANIMIST,
+                DRESS_DOWN,
+                TURN_TO_FROG,
+            ]))
+            .permanent_or_hand("Alloy Animist", 0, 0, false)
+            .permanent_or_hand("Forest", 0, 0, false)
+            .permanent_or_hand("Forest", 0, 0, false)
+            .permanent_or_hand("Forest", 0, 0, false)
+            .permanent_or_hand("Dress Down", 1, 1, true)
+            .permanent_or_hand("Turn to Frog", 1, 1, true)
+            .permanent_or_hand("Island", 1, 1, false)
+            .permanent_or_hand("Island", 1, 1, false),
+        );
+        let [animated, artifact] = dragon_treasures(&mut g);
+        animate_treasure(&mut g, animated.id, 6, &[7, 8, 9]);
+        assert_eq!(
+            mana_template(&g, P0, animated.id),
+            Some(PredefinedToken::Treasure)
+        );
+        Driver::pass(&mut g);
+        Driver::cast(&mut g, CardId(if dress_down { 10 } else { 11 }));
+        if !dress_down {
+            Driver::pick_object(&mut g, animated.id);
+        }
+        Driver::pay(&mut g, &[12, 13]);
+        resolve(&mut g);
+        let restored = Game::restore(g.prepared.as_ref().clone(), &g.snapshot().unwrap()).unwrap();
+        for viewer in [P0, P1] {
+            for game in [&g, &restored] {
+                assert_eq!(mana_template(game, viewer, animated.id), None);
+                assert_eq!(
+                    mana_template(game, viewer, artifact.id),
+                    Some(PredefinedToken::Treasure)
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn mana_template_omits_a_token_copy_and_a_phased_out_original() {
+    let mut g = game(
+        dragon_board(board(&[
+            RAPACIOUS_DRAGON,
+            ALLOY_ANIMIST,
+            WAKE,
+            THRABEN_INSPECTOR,
+        ]))
+        .permanent_or_hand("Alloy Animist", 0, 0, false)
+        .permanent_or_hand("Wake the Reflections", 0, 0, true)
+        .permanent_or_hand("Forest", 0, 0, false)
+        .permanent_or_hand("Forest", 0, 0, false)
+        .permanent_or_hand("Forest", 0, 0, false)
+        .permanent_or_hand("Plains", 0, 0, false)
+        .permanent_or_hand("Thraben Inspector", 0, 0, true)
+        .permanent_or_hand("Plains", 0, 0, false),
+    );
+    let [original, _] = dragon_treasures(&mut g);
+    animate_treasure(&mut g, original.id, 6, &[8, 9, 10]);
+    Driver::cast(&mut g, CardId(7));
+    Driver::pay(&mut g, &[11]);
+    for _ in g.live_players() {
+        Driver::pass(&mut g);
+    }
+    Driver::pick_object(&mut g, original.id);
+    resolve(&mut g);
+    let copy = tokens(&g, P0, "Treasure Token").pop().unwrap().id;
+    let original_definition = g.copiable_definition(original.id).unwrap();
+    let copy_definition = g.copiable_definition(copy).unwrap();
+    assert_ne!(original.id, copy);
+    assert_eq!(original_definition.name, copy_definition.name);
+    assert_eq!(
+        original_definition.mana_abilities,
+        copy_definition.mana_abilities
+    );
+    assert_eq!(mana_template(&g, P0, copy), None);
+    assert_eq!(
+        mana_template(&g, P0, original.id),
+        Some(PredefinedToken::Treasure)
+    );
+    Driver::cast(&mut g, CardId(12));
+    Driver::pay(&mut g, &[13]);
+    resolve(&mut g);
+    let [clue]: [Object; 1] = tokens(&g, P0, "Clue Token").try_into().unwrap();
+    assert_token(&g, clue.id, PredefinedToken::Clue);
+
+    // CR 702.26b: use the engine phasing fixture to check the same incarnation
+    // while phased out and again at the controller's untap.
+    g.phase_out_permanents(phasing::PhaseSelection::Target(original.id))
+        .unwrap();
+    assert!(g.current(original.id).unwrap().phased_out.is_some());
+    assert_eq!(mana_template(&g, P0, original.id), None);
+    assert_eq!(
+        g.phase_in_for_next_untap(PlayerId(3)).unwrap(),
+        [original.id]
+    );
+    assert!(g.current(original.id).unwrap().phased_out.is_none());
+    assert_eq!(
+        mana_template(&g, P0, original.id),
+        Some(PredefinedToken::Treasure)
+    );
+}
+
+#[test]
+fn mana_template_ignores_a_face_down_cards_physical_static_text() {
+    let mut catalog = FixtureCatalog::Witness.get().clone();
+    let mut dress_down = lowered(DRESS_DOWN);
+    // Give the checked fixture a morph cost so its actual printed loss rule
+    // is behind a face-down public face. Both games use this same catalog.
+    dress_down.face_down = Some(mtg_contracts::FaceDownCast {
+        kind: mtg_contracts::FaceDownKind::Morph,
+        cost: mtg_contracts::FaceDownCast::cast_cost(),
+    });
+    dress_down.capabilities = dress_down.requirements();
+    catalog.definitions.extend([
+        dress_down,
+        lowered(AINOK),
+        lowered(ALLOY_ANIMIST),
+        lowered(RAPACIOUS_DRAGON),
+    ]);
+    catalog
+        .definitions
+        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
+    catalog
+        .definitions
+        .dedup_by(|a, b| a.oracle_id == b.oracle_id);
+    let observations = ["Dress Down", "Ainok Survivalist"].map(|name| {
+        let mut g = game(
+            dragon_board(Board::new(catalog.clone(), "mana-template-face-down"))
+                .step(TurnStep::PrecombatMain)
+                .seats(4)
+                .permanent_or_hand("Alloy Animist", 0, 0, false)
+                .permanent_or_hand("Forest", 0, 0, false)
+                .permanent_or_hand("Forest", 0, 0, false)
+                .permanent_or_hand("Forest", 0, 0, false)
+                .permanent_or_hand(name, 0, 0, true)
+                .permanent_or_hand("Island", 0, 0, false)
+                .permanent_or_hand("Island", 0, 0, false)
+                .permanent_or_hand("Island", 0, 0, false),
+        );
+        let [animated, _] = dragon_treasures(&mut g);
+        animate_treasure(&mut g, animated.id, 6, &[7, 8, 9]);
+        let card = Driver::object(&g, 10);
+        Driver::action(&mut g, Action::CastFaceDown { card });
+        Driver::pay(&mut g, &[11, 12, 13]);
+        resolve(&mut g);
+        assert!(g.current(Driver::object(&g, 10)).unwrap().face_down);
+        let restored = Game::restore(g.prepared.as_ref().clone(), &g.snapshot().unwrap()).unwrap();
+        for seat in 0..4 {
+            let viewer = PlayerId(seat);
+            assert_eq!(
+                mana_template(&restored, viewer, animated.id),
+                Some(PredefinedToken::Treasure)
+            );
+        }
+        [P1, PlayerId(2), PlayerId(3)]
+            .map(|viewer| serde_json::to_vec(&observation(&restored, viewer)).unwrap())
+    });
+    assert_eq!(observations[0], observations[1]);
+}
+
+#[test]
+fn mana_template_plan_ignores_hidden_hand_and_library_order() {
+    let outcomes = [
+        ("Island", ["Plains", "Forest"]),
+        ("Swamp", ["Forest", "Plains"]),
+    ]
+    .map(|(hand, [first, second])| {
+        let mut g = game(
+            dragon_board(board(&[RAPACIOUS_DRAGON]))
+                .permanent_or_hand(hand, 1, 1, true)
+                .library_card(first, 1)
+                .library_card(second, 1),
+        );
+        let treasures = dragon_treasures(&mut g);
+        let view = observation(&g, P0).view;
+        let cost = ManaCost {
+            generic: 0.into(),
+            colored: vec![Color::G],
+        };
+        let plan =
+            mtg_core::mana_advice::plan_for(&g.prepared.catalog, &view, &cost, None).unwrap();
+        assert_eq!(plan.len(), 1);
+        let step = &plan[0];
+        assert!(
+            treasures
+                .iter()
+                .any(|row| g.handle_for(P0, row.id).unwrap() == step.source)
+        );
+        (
+            serde_json::to_vec(&view).unwrap(),
+            step.source.clone(),
+            step.ability.clone(),
+            step.color,
+        )
+    });
+    assert_eq!(outcomes[0], outcomes[1]);
 }
 
 fn select(g: &mut Game, decision: &Decision<Rules>, candidate: &Candidate<Rules>) {
@@ -71,6 +322,11 @@ fn assert_token(g: &Game, object: ObjectId, kind: PredefinedToken) {
         identity.definition,
         kind.definition(format!("token:{}", object.card.0))
     );
+    let expected = match kind {
+        PredefinedToken::Gold | PredefinedToken::Treasure => Some(kind),
+        PredefinedToken::Food | PredefinedToken::Clue | PredefinedToken::Blood => None,
+    };
+    assert_eq!(mana_template(g, P0, object), expected);
 }
 
 fn finish_discard_cost(g: &mut Game, discard: ObjectId) {
