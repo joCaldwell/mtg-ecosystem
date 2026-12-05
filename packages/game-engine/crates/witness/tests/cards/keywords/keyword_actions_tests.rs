@@ -1114,8 +1114,21 @@ fn matterweaver_copies_bloods_activation_and_no_creator_traits() {
         }
     );
     Driver::pick_object(&mut game, discard);
+    let order = Driver::request(&mut game, 1);
+    assert_eq!(order.reason, Reason::OrderCosts);
+    pick(
+        &mut game,
+        &order,
+        &[Candidate::CostTerm {
+            order: vec![0, 1, 2],
+        }],
+    );
     empty_stack(&mut game);
     assert_eq!(tokens(&game), [original]);
+    assert_eq!(
+        game.state.rules.graveyards[0],
+        [Driver::object(&game, discard.card.0)]
+    );
     assert_eq!(
         game.state.rules.libraries[&PlayerId(0)].len(),
         library_before - 1

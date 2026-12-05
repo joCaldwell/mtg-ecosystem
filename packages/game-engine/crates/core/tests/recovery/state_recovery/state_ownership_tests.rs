@@ -28,6 +28,7 @@ struct FlatStateReference {
     #[serde(default, skip_serializing_if = "triggers::is_zero")]
     next_trigger_id: u64,
     libraries: BTreeMap<PlayerId, Vec<CardId>>,
+    graveyards: [Vec<ObjectId>; 4],
     combat: Vec<Attacker>,
     combat_declared: bool,
     damage_choices: BTreeMap<ObjectId, Vec<(ObjectId, Quantity)>>,

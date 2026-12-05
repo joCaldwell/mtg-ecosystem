@@ -10,9 +10,9 @@ relative to `web/src`. [DESIGN.md](DESIGN.md) owns appearance and interaction an
 
 The [root package table](../../../AGENTS.md) assigns ownership; the Rust host/core
 is authoritative for supported-catalog admission, rules, visibility, durable
-execution and outcomes. The product uses the backend's public `./host` factory and
-type-only `./contracts`; game code uses public deck-builder `./application` ports
-for the existing Actor, reentrant SQL reservation, account authorization and owned
+execution and outcomes. The product uses the backend's public `./host` factory,
+type-only `./contracts` and the `./playtest` reducer; game code uses `./application`
+ports for the Actor, reentrant SQL reservation, account authorization and owned
 deck capture. No cross-package private imports, second identity system or storage
 migration. Preserve DECKBUILDER settings, data defaults, credentials, MCP and shared
 URL formats; the deck library keeps its independent database and release behavior.

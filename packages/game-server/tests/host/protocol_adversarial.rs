@@ -135,7 +135,7 @@ fn page(number: u64, expiry: u64) -> StreamPage {
                 "combat":[],"viewer":0,"active":0,"turn_owner":0,
                 "turn":{"number":number,"step":"precombat_main","lands_played":0},
                 "live_turn_order":[0,1,2,3],"commanders":[],"priority":0,
-                "players":[{"player":0,"status":"live","life":"-9007199254740992","mana":{"W":"9007199254740992"},"hand_count":0,"library_count":0}],
+                "players":[{"player":0,"status":"live","life":"-9007199254740992","mana":{"W":"9007199254740992"},"hand_count":0,"graveyard":[],"library_count":0}],
                 "objects":[],"stack":[],
                 "effects":[{"effect":"prevent_damage","kind":"combat","handle":"viewer-effect","origin":{"source":{"announced":"old-source","current":null},"oracle_id":"public-oracle","controller":0},"duration":{"duration":"end_of_turn","turn":expiry}}]
             },

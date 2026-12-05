@@ -181,6 +181,8 @@ pub struct VisiblePlayer<O = ObjectHandle> {
     /// Public viewer handles, grouped by physical owner (CR406.1–3).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub exile: Vec<O>,
+    /// CR 404.1–2: current public handles in this owner's pile, bottom to top.
+    pub graveyard: Vec<O>,
     #[serde(default, skip_serializing_if = "is_zero")]
     pub library_shuffles: u64,
     #[serde(default, skip_serializing_if = "is_zero_quantity")]
@@ -217,6 +219,7 @@ impl<O> VisiblePlayer<O> {
         VisiblePlayer {
             monarch: self.monarch,
             exile: self.exile.iter().map(T::from).collect(),
+            graveyard: self.graveyard.iter().map(T::from).collect(),
             library_shuffles: self.library_shuffles,
             poison_counters: self.poison_counters,
             energy_counters: self.energy_counters,

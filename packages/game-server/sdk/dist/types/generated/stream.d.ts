@@ -3893,6 +3893,10 @@ export interface VisiblePlayer {
    * Public viewer handles, grouped by physical owner (CR406.1–3).
    */
   exile?: string[];
+  /**
+   * CR 404.1–2: current public handles in this owner's pile, bottom to top.
+   */
+  graveyard: string[];
   hand_count: number;
   library_count: number;
   library_shuffles?: number;

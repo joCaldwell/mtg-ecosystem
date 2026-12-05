@@ -11,9 +11,8 @@ import { getDeck, requireDeck } from "../deck/service.ts";
 import { ServiceError } from "../errors.ts";
 import type { TokenFacts } from "../token-catalog.ts";
 import { getMemory, remember } from "../memory.ts";
+import { applyChange, bump } from "./change.ts";
 import {
-  applyAction,
-  checkSaveRoom,
   actionSchema,
   newGameFrame,
   MAX_OPPONENTS,
@@ -292,12 +291,6 @@ export function startPlaytest(
     return write(db, actor, session);
   });
 }
-/** Counts a save, refused before the version would pass what a stored
- * session reads back (a safe integer). */
-function bump(s: PlaytestSession): void {
-  checkSaveRoom(s);
-  s.version++;
-}
 function checkVersion(
   s: PlaytestSession,
   sessionId: unknown,
@@ -327,16 +320,10 @@ export function changePlaytest(
     if (!s) throw new ServiceError("Start a session first", 404);
     checkVersion(s, input.session_id, input.expected_version);
     const action = parsed.data;
-    // The same count seats no one, but it is still the player's choice for
-    // the next game.
-    if (action.type === "opponents" && action.count === s.frame.opponents.length) {
-      setSetting(db, actor, OPPONENTS_SETTING, String(action.count));
-      return view(s);
-    }
     // A new game is dealt from the deck as it is saved now, seated as a
     // fresh start seats it.
     const own = action.type === "new-game" ? getDeck(db, actor, deckId) : null;
-    applyAction(
+    const changed = applyChange(
       s,
       action,
       action.type === "token" && action.oracle_id
@@ -347,11 +334,9 @@ export function changePlaytest(
       own ? { opponents: opponentCount(db, actor), deck_revision: own.deck.revision } : undefined,
     );
     if (own) s.deck_name = own.deck.name;
-    s.ui.selected = s.ui.selected.filter((id) => !!s.frame.objects[id]);
-    if (s.ui.pinned && !s.frame.objects[s.ui.pinned]) s.ui.pinned = null;
-    bump(s);
+    // The count is the player's choice for the next game, even when it seats no one.
     if (action.type === "opponents") setSetting(db, actor, OPPONENTS_SETTING, String(action.count));
-    return write(db, actor, s);
+    return changed ? write(db, actor, s) : view(s);
   });
 }
 export function savePlaytestUi(
