@@ -2036,22 +2036,22 @@ fn one_discard_consumes_one_known_copy() {
     for batch in [false, true] {
         let mut g = two_forest_sphere();
         assert_eq!(known_forests(&g), 2);
+        let mut expected = g.state.rules.graveyards[0].clone();
         let discard = ProposedEvent::DiscardCard {
             object: Driver::object(&g, 4),
             player: PlayerId(0),
         };
-        if batch {
-            g.commit_batch(
-                BatchCause::Cleanup,
-                EventGroup::Simultaneous {
-                    occurrences: vec![discard],
-                },
-            )
-            .unwrap();
+        let group = if batch {
+            EventGroup::Simultaneous {
+                occurrences: vec![discard],
+            }
         } else {
-            g.apply_occurrence(&discard).unwrap();
-        }
+            EventGroup::Occurrence { proposed: discard }
+        };
+        g.commit_batch(BatchCause::Cleanup, group).unwrap();
         assert_eq!(known_forests(&g), 1, "batch {batch}");
+        expected.push(Driver::object(&g, 4));
+        assert_eq!(g.state.rules.graveyards[0], expected);
         g.validate_state().unwrap();
     }
 }
