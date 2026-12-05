@@ -534,6 +534,7 @@ function LaneView({ lane, zone = 'battlefield', stack = false, gap = FIT.slotGap
 }) {
   const drop = useDrop(stack ? { zone } : { zone, lane: lane.id, ...(seat ? { seat } : {}) }, true);
   const groups = groupCards(lane.cards);
+  useSlide(drop.ref, groups.map(({ ids }) => ids[0]).join(' '));
   const shift = Math.min(0, gap - FIT.slotGap);
   return <div ref={drop.ref} className={styles.lane} role="group" aria-label={lane.label} data-play-lane=""
     data-stack={stack || undefined} data-overlap={shift < 0 || undefined}
@@ -545,6 +546,34 @@ function LaneView({ lane, zone = 'battlefield', stack = false, gap = FIT.slotGap
     {/* An empty lane needs no caret: the whole lane lights as the target. */}
     {drop.before === null && groups.length > 0 && drop.gap}
   </div>;
+}
+
+/** Each slot's left edge in its lane, by its first card. */
+function slotLefts(lane: HTMLElement) {
+  const origin = lane.getBoundingClientRect().left;
+  return new Map(Array.from(lane.querySelectorAll<HTMLElement>(':scope > [data-play-slot]'),
+    (slot) => [slot.dataset.playFirst ?? '', slot.getBoundingClientRect().left - origin]));
+}
+
+/** A centred lane that gains, loses or reorders cards slides the rest to their
+ * new places (FLIP) rather than jumping; the old places are read during render,
+ * before React changes the lane. */
+function useSlide(lane: { readonly current: HTMLElement | null }, order: string) {
+  const committed = useRef(order);
+  const first = useRef<Map<string, number> | null>(null);
+  if (order !== committed.current && lane.current && !first.current) first.current = slotLefts(lane.current);
+  useLayoutEffect(() => {
+    const from = first.current, element = lane.current;
+    committed.current = order;
+    first.current = null;
+    if (!from || !element || typeof matchMedia !== 'function' || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const to = slotLefts(element);
+    for (const slot of element.querySelectorAll<HTMLElement>(':scope > [data-play-slot]')) {
+      const id = slot.dataset.playFirst ?? '', was = from.get(id), now = to.get(id);
+      if (was !== undefined && now !== undefined && Math.abs(was - now) > .5)
+        slot.animate?.([{ transform: `translateX(${was - now}px)` }, { transform: 'none' }], { duration: 160, easing: 'ease-out' });
+    }
+  });
 }
 
 /** A rail stack's label and count, above its cards. */

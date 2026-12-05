@@ -88,18 +88,21 @@
   outline-offset: -1px;
 }
 /* Rows start at the top of the board, so a solo table has no empty band
-   (an opponent area joins above only when there are opponents). Lanes pack
-   from the left and carry no visible title: the cards show which lane is which. */
+   (an opponent area joins above only when there are opponents). Lanes centre
+   their cards, as the hand is, and carry no visible title: the cards show which lane is which. */
 /* The rows share the board's spare height, so the lanes reach the hand with
    no empty band; each lane keeps its cards bottom-aligned, centred in its band.
    Every row stays, empty or not, so each lane is always a drop target; an
    empty one keeps at least FIT.emptyRow (play-fit.ts). */
-.row { display: flex; flex: 1 0 auto; flex-wrap: wrap; justify-content: flex-start; align-items: stretch; gap: .5rem; min-block-size: 2.5rem; }
+.row { display: flex; flex: 1 0 auto; flex-wrap: wrap; justify-content: center; align-items: stretch; gap: .5rem; min-block-size: 2.5rem; }
+/* Lanes side by side (a lane and the stack) centre together; an empty one still spans the row. */
+.row:has(> .lane ~ .lane) > .lane:not(:empty) { flex-grow: 0; }
 /* The board reads as one surface: a lane shows only during a drag. */
 .lane {
   position: relative;
   display: flex;
   flex-wrap: wrap; /* one line, so align-content centres it */
+  justify-content: center;
   align-items: flex-end;
   align-content: center;
   gap: .5rem;
