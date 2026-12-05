@@ -226,6 +226,8 @@ button.designation:disabled { cursor: default; }
 /* The host's candidates wait on this seat's board, which the field does not
    show: the chip lights and counts them, and the count shows the board. */
 .seat[data-choices] { border-color: var(--game-good); box-shadow: 0 0 0 1px rgb(74 222 128 / .35); }
+/* An attacker pointing at a seat that also holds choices keeps both cues. */
+.seat[data-lit]:is([data-candidate], [data-choices]) { border-color: var(--game-seat); box-shadow: 0 0 0 2px var(--game-seat), 0 0 0 4px rgb(74 222 128 / .6); }
 .choices {
   flex: none;
   display: inline-flex;

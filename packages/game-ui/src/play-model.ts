@@ -259,6 +259,9 @@ export interface PlayCandidate {
   readonly label: string;
   /** Already chosen in the answer being built. */
   readonly picked?: boolean;
+  /** How many of the host's choices this handle holds, such as two triggers
+   * of one permanent; 1 when absent. */
+  readonly count?: number;
 }
 
 /** The host's meaning for each gesture. The table never decides what is allowed. */
@@ -499,11 +502,16 @@ export function bandSeats(model: PlayTableModel, shown: string | undefined, open
   return all.sort((a, b) => rank(a) - rank(b));
 }
 
-/** How many of these cards, attachments included, the host offers for its
- * current choice: a chip whose board is not shown counts its own. */
+/** How many choices the host offers among these cards, attachments
+ * included (a card holding several counts each): a chip whose board is not
+ * shown counts its own. */
 export function candidateCount(cards: readonly PlayCard[], adapter: Pick<PlayAdapter, 'candidate'>): number {
-  if (!adapter.candidate) return 0;
-  return cards.reduce((sum, card) => sum + [card, ...attachmentTree(card)].filter(({ id }) => adapter.candidate!(id)).length, 0);
+  const offer = adapter.candidate?.bind(adapter);
+  if (!offer) return 0;
+  return cards.reduce((sum, card) => sum + [card, ...attachmentTree(card)].reduce((n, { id }) => {
+    const candidate = offer(id);
+    return n + (candidate ? Math.max(1, candidate.count ?? 1) : 0);
+  }, 0), 0);
 }
 
 /** A lane's cards as the fit counts them. */

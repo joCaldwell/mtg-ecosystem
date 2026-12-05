@@ -1,4 +1,4 @@
-import { useRef, useState, type CSSProperties } from 'react';
+import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { usePlay } from './play-context.ts';
 import { useDrop } from './play-drop.tsx';
 import { amountIsZero, candidateCount, readOnlyAdapter, type PlayMenuItem, type PlaySeat } from './play-model.ts';
@@ -38,6 +38,9 @@ export function PlaySeatView({ seat, width, lit = false, self = false, shown: sh
   const drop = useDrop({ zone: seat.id }, false, true);
   const adapter = readOnly ? readOnlyAdapter(host) : host;
   const [editing, setEditing] = useState(false);
+  // An edit ended by Enter or Escape hands focus back to the life total.
+  const lifeButton = useRef<HTMLButtonElement>(null), refocus = useRef(false);
+  useEffect(() => { if (!editing && refocus.current) { refocus.current = false; lifeButton.current?.focus(); } }, [editing]);
   const [panel, setPanel] = useState<HTMLElement | null>(null);
   const [menu, setMenu] = useState<{ x: number; y: number; element: HTMLElement } | null>(null);
   const opened = useRef<HTMLButtonElement>(null);
@@ -67,6 +70,13 @@ export function PlaySeatView({ seat, width, lit = false, self = false, shown: sh
     { id: 'seat-counters', label: 'Counters and designations…', separated: seatItems.length > 0,
       onSelect: () => { if (opened.current) setPanel(opened.current); } },
   ];
+  // The count leaves once its board shows: focus that board's first
+  // candidate, or the table, rather than dropping focus to the page.
+  function showChoices() {
+    const table = drop.ref.current?.closest<HTMLElement>('[data-play-table]');
+    onShow?.();
+    requestAnimationFrame(() => (table?.querySelector<HTMLElement>('[data-play-field] [data-play-card][data-candidate]') ?? table)?.focus());
+  }
   function openMenu(element: HTMLElement, x: number, y: number) { setPanel(null); setMenu({ x, y, element }); }
   return <section ref={drop.ref} className={styles.seat} style={tone} aria-label={seat.name} data-play-seat={seat.id} data-play-keep=""
     data-lit={lit || undefined} data-attacked={attackers > 0 || undefined}
@@ -86,7 +96,7 @@ export function PlaySeatView({ seat, width, lit = false, self = false, shown: sh
         {candidate && <button type="button" className={styles.choose} aria-pressed={candidate.picked ?? false}
           aria-label={`${candidate.label}: ${seat.name}`} onClick={() => host.choose?.(seat.id)}>{candidate.label}</button>}
         {choices > 0 && <button type="button" className={styles.choices} title={`${choices} to choose on this board: show it`}
-          aria-label={`${choices} to choose on ${self ? 'your' : `${seat.name}'s`} board. Show it`} onClick={onShow}>
+          aria-label={`${choices} to choose on ${self ? 'your' : `${seat.name}'s`} board. Show it`} onClick={showChoices}>
           <PlayIcon name="target" />{choices}
         </button>}
         {add && <button type="button" className={styles.add} aria-label={`Add a card or token for ${seat.name}`}
@@ -101,10 +111,10 @@ export function PlaySeatView({ seat, width, lit = false, self = false, shown: sh
             onBlur={(e) => { const n = Number(e.currentTarget.value); if (Number.isInteger(n) && n !== seat.life) setLife(n, handle); setEditing(false); }}
             onKeyDown={(e) => {
               e.stopPropagation();
-              if (e.key === 'Enter') e.currentTarget.blur();
-              if (e.key === 'Escape') { e.preventDefault(); e.currentTarget.value = String(seat.life); e.currentTarget.blur(); }
+              if (e.key === 'Enter') { refocus.current = true; e.currentTarget.blur(); }
+              if (e.key === 'Escape') { e.preventDefault(); refocus.current = true; e.currentTarget.value = String(seat.life); e.currentTarget.blur(); }
             }} />
-            : <button type="button" className={styles.lifeValue} aria-label={`${seat.name} life ${seat.life}. Set life`} disabled={!setLife}
+            : <button ref={lifeButton} type="button" className={styles.lifeValue} aria-label={`${seat.name} life ${seat.life}. Set life`} disabled={!setLife}
               onClick={() => setEditing(true)}>{seat.life}</button>}
           <button type="button" className={styles.step} aria-label={`${seat.name} gains one life`} disabled={!setLife}
             onClick={() => setLife?.(Number(seat.life) + 1, handle)}><PlayIcon name="plus" /></button>

@@ -23,6 +23,9 @@ test("a chip counts the host's candidates on its board, attachments included", (
   assert.equal(candidateCount(cards, host), 2);
   assert.equal(candidateCount(cards, {}), 0);
   assert.equal(candidateCount([], host), 0);
+  // A card holding two of the host's choices, such as two triggers of one permanent, counts both.
+  const two = { candidate(id) { return id === "E" ? { label: "2 choices", count: 2 } : null; } };
+  assert.equal(candidateCount(cards, two), 2);
 });
 
 test("every chip carries its board's permanents, the viewer's own too, so each can count its candidates", () => {
