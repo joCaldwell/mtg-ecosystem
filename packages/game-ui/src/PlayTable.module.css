@@ -10,9 +10,7 @@
   block-size: 100%;
   min-block-size: 28rem;
   overflow: clip;
-  background:
-    radial-gradient(ellipse 80% 70% at 50% 40%, var(--game-mat-top), var(--game-mat-base) 75%),
-    var(--game-mat-base);
+  background: var(--game-shelf);
 }
 .layout {
   /* First-paint fallbacks. */
@@ -26,7 +24,7 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr) 9.375rem;
   grid-template-rows: minmax(0, 1fr) auto;
-  grid-template-areas: 'field rail' 'hand rail';
+  grid-template-areas: 'field rail' 'hand .';
   column-gap: .75rem;
   row-gap: .5rem;
   /* The bottom matches FIT.inset: the hand sits clear of the table's edge. */
@@ -40,8 +38,24 @@
    row gap above the battlefield (FIT.seatTop). */
 .layout[data-seats] {
   grid-template-rows: auto minmax(0, 1fr) auto;
-  grid-template-areas: 'seats seats' 'field rail' 'hand rail';
+  grid-template-areas: 'seats seats' 'field rail' 'hand .';
 }
+/* The table is felt: the seats, board and rail sit on it, and it ends in a
+   lit rim over a bare shelf, where the hand is held off the table. */
+.felt {
+  grid-column: 1 / -1;
+  grid-row: 1 / -2;
+  /* Out to the table's edges, and down to the shelf's top. */
+  margin: -.75rem -.75rem -.5rem;
+  border-radius: 0 0 1.125rem 1.125rem;
+  background:
+    radial-gradient(ellipse 80% 70% at 50% 40%, var(--game-mat-top), var(--game-mat-base) 75%),
+    var(--game-mat-base);
+  box-shadow: inset 0 -1px 0 rgb(255 255 255 / .07), inset 0 -3px 0 rgb(0 0 0 / .35), 0 .625rem 1.375rem rgb(0 0 0 / .7);
+  pointer-events: none;
+}
+/* Choosing an opening hand happens on the felt, which then has no shelf. */
+.layout[data-reveal='full'] > .felt { grid-row: 1 / -1; margin-block-end: -1rem; border-radius: 0; box-shadow: none; }
 /* Seats too many for one row at FIT.seatFloor wrap onto another, as play-fit.ts breaks them. */
 .seats { grid-area: seats; display: flex; flex-wrap: wrap; align-items: flex-start; gap: .5rem; min-inline-size: 0; }
 /* Narrower than one seat's floor, the band scrolls inside itself; the page never does. */
@@ -116,8 +130,10 @@
   z-index: 8;
 }
 
-/* The hand has its height first; cards sit whole above an 8px inset. */
+/* The hand has its height first; cards sit whole above an 8px inset. In play
+   it lies on the shelf, FIT.shelf under the rim; the whole shelf is its drop target. */
 .handRow { grid-area: hand; display: flex; min-inline-size: 0; }
+.handRow > .hand { padding-block-start: .75rem; block-size: calc(var(--game-hand-w) * 1.396 + .75rem); }
 .hand {
   --game-marker-w: var(--game-hand-w);
   --game-marker-bottom: 0;

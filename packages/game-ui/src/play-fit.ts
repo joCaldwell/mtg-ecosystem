@@ -73,6 +73,7 @@ export const FIT = {
   handMin: 64,
   pad: 12, // .layout padding and column gap
   inset: 16, // space under the hand
+  shelf: 12, // the shelf above the hand, under the felt's rim
   rail: 150,
   fieldTop: 16, // room above the top row for counter buttons and attachments
   rowGap: 8, // between field rows, and between the field and the hand
@@ -301,7 +302,8 @@ export function fitCards(input: FitInput): FitResult {
   const width = fieldWidth(input.width), seatRoom = bandWidth(input.width), base = baseCard(input.width);
   const target = seatTarget(input.width, seats.filter((seat) => !seat.out && !seat.self).length, input.height);
   const top = seats.length ? FIT.seatTop : FIT.fieldTop;
-  const room = input.height - FIT.pad - top - FIT.inset - FIT.rowGap;
+  // The hand lies on the shelf, FIT.shelf under the felt's rim.
+  const room = input.height - FIT.pad - top - FIT.inset - FIT.shelf - FIT.rowGap;
   // Seats wrap while every wrapped row holds its floors and a board with a
   // card in each row still fits under the wrapped band at its smallest;
   // otherwise they keep one row that scrolls (the band's CSS stops wrapping
