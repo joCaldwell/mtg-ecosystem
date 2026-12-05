@@ -25,8 +25,12 @@ impl RulesTxn {
     }
 }
 
+/// CR 704.5j, 201.2a: a player's legendary permanents that have a name in
+/// common. A permanent with two names (CR 709.4a) can share each with a
+/// different permanent, so groups that share a permanent merge: the player
+/// keeps one of each merged group and every permanent is in one choice.
 fn legend_groups(txn: &RulesTxn) -> Result<Vec<Vec<ObjectId>>, String> {
-    let mut by_name: BTreeMap<(PlayerId, String), Vec<ObjectId>> = BTreeMap::new();
+    let mut by_name: BTreeMap<(PlayerId, &str), Vec<ObjectId>> = BTreeMap::new();
     for object in txn
         .state
         .rules
@@ -34,21 +38,37 @@ fn legend_groups(txn: &RulesTxn) -> Result<Vec<Vec<ObjectId>>, String> {
         .values()
         .filter(|o| o.present_on_battlefield())
     {
-        let definition = txn.copiable_definition(object.id)?;
-        if definition.characteristics.legendary {
-            by_name
-                .entry((object.controller, definition.name.clone()))
-                .or_default()
-                .push(object.id);
+        if txn
+            .copiable_definition(object.id)?
+            .characteristics
+            .legendary
+        {
+            for name in txn.object_names(object)? {
+                by_name
+                    .entry((object.controller, name))
+                    .or_default()
+                    .push(object.id);
+            }
         }
     }
-    let mut groups = by_name
+    let mut groups: Vec<((PlayerId, &str), BTreeSet<ObjectId>)> = vec![];
+    for (mut key, ids) in by_name.into_iter().filter(|(_, ids)| ids.len() > 1) {
+        let mut members: BTreeSet<ObjectId> = ids.into_iter().collect();
+        let (overlapping, disjoint) = std::mem::take(&mut groups)
+            .into_iter()
+            .partition::<Vec<_>, _>(|(_, other)| !other.is_disjoint(&members));
+        groups = disjoint;
+        for (other_key, other) in overlapping {
+            key = key.min(other_key);
+            members.extend(other);
+        }
+        groups.push((key, members));
+    }
+    groups.sort_by_key(|((p, name), _)| ((p.0 + 4 - txn.state.rules.turn_owner.0) % 4, *name));
+    Ok(groups
         .into_iter()
-        .filter(|(_, ids)| ids.len() > 1)
-        .collect::<Vec<_>>();
-    groups
-        .sort_by_key(|((p, name), _)| ((p.0 + 4 - txn.state.rules.turn_owner.0) % 4, name.clone()));
-    Ok(groups.into_iter().map(|(_, ids)| ids).collect())
+        .map(|(_, ids)| ids.into_iter().collect())
+        .collect())
 }
 fn legend_request(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
     let Frame::LegendRule { groups, kept, .. } = &txn.state.rules.frame else {

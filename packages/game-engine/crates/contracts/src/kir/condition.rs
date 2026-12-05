@@ -680,6 +680,11 @@ fn facts_pred(filter: &Pred, depth: usize, subject: Subject) -> bool {
             | Atom::NotToken
             | Atom::Keyword { .. }
             | Atom::NotKeyword { .. } => true,
+            // CR 201.2: the copiable names (CR 707.2), on the board only.
+            // A source or bound object read here may be gone (CR 608.2h),
+            // and its last-known facts carry no names, so "named" there
+            // rejects rather than reading unsatisfied.
+            Atom::Named { .. } | Atom::NotNamed { .. } => subject != Subject::Source,
             Atom::AnyType { kinds } => !kinds.is_empty(),
             Atom::Subtype { subtype } | Atom::NotSubtype { subtype } => {
                 crate::cast_subtype::subtype_spelling(subtype)
@@ -740,9 +745,13 @@ pub(crate) fn object_facts_pred(filter: &Pred) -> bool {
 /// CR 404.2: a graveyard card's types and subtypes.
 fn card_pred(filter: &Pred) -> bool {
     filter.0.iter().all(|atom| match atom {
-        Atom::Type { .. } | Atom::NotType { .. } | Atom::AnyType { .. } | Atom::Subtype { .. } => {
-            true
-        }
+        Atom::Type { .. }
+        | Atom::NotType { .. }
+        | Atom::AnyType { .. }
+        | Atom::Subtype { .. }
+        // CR 201.2: a graveyard card's names (CR 709.4a, 712.8a).
+        | Atom::Named { .. }
+        | Atom::NotNamed { .. } => true,
         Atom::AnyOf { alternatives } => {
             alternatives.len() >= 2 && alternatives.iter().all(|p| !p.0.is_empty() && card_pred(p))
         }
@@ -763,6 +772,8 @@ fn permanent_atom(atom: &Atom) -> bool {
         | Atom::NotLegendary
         | Atom::Basic
         | Atom::NotBasic
+        | Atom::Named { .. }
+        | Atom::NotNamed { .. }
         | Atom::Color { .. }
         | Atom::NotColor { .. }
         | Atom::Token

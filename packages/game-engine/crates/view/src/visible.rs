@@ -291,6 +291,11 @@ pub struct VisibleObject<H = ObjectHandle> {
     pub counters: Vec<VisibleCounter>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub characteristics: Option<Characteristics>,
+    /// CR 201.2: the object's names, published with its identity. Empty for
+    /// a face-down object or a card exiled face down by hideaway, which
+    /// have no name (CR 708.2a, 406.3a); absent when unpublished.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub names: Option<Vec<String>>,
     pub marked_damage: Quantity,
     pub attack_ready: bool,
     pub handle: H,
@@ -327,6 +332,7 @@ impl<H> VisibleObject<H> {
             loyalty_used_this_turn: self.loyalty_used_this_turn,
             counters: self.counters,
             characteristics: self.characteristics,
+            names: self.names,
             marked_damage: self.marked_damage,
             attack_ready: self.attack_ready,
             handle: convert(self.handle),

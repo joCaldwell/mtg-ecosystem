@@ -93,6 +93,22 @@ fn distress_discards_the_chosen_nonland_card() {
     assert_eq!(label.source, None);
     for seat in 0..4 {
         assert_eq!(shown(&g, seat), 2, "seat {seat} does not see the reveal");
+        // CR 201.2: a revealed card's names publish with its identity.
+        let mut names: Vec<_> = observation(&g, seat)
+            .view
+            .objects
+            .into_iter()
+            .filter(|object| object.zone == HAND)
+            .map(|object| object.names)
+            .collect();
+        names.sort();
+        assert_eq!(
+            names,
+            [
+                Some(vec!["Forest".to_owned()]),
+                Some(vec!["Grizzly Bears".to_owned()])
+            ]
+        );
         if seat != 0 {
             assert!(observation(&g, seat).decision_context.is_none());
         }

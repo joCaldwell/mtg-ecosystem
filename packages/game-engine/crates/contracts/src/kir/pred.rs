@@ -47,6 +47,17 @@ pub enum Atom {
     Basic,
     #[serde(deserialize_with = "no_operands")]
     NotBasic,
+    /// CR 201.2a: one of the object's names is this printed Oracle name. A
+    /// name changes only in layer 1 (CR 613.1a); an object with no name
+    /// (CR 708.2a) is named nothing.
+    Named {
+        name: String,
+    },
+    /// CR 201.2, 708.2a: none of the object's names is this Oracle name; an
+    /// object with no name qualifies.
+    NotNamed {
+        name: String,
+    },
     Color {
         color: Color,
     },
