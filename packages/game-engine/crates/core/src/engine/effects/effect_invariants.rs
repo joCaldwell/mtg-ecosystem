@@ -208,8 +208,7 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
                             instead: saved_instead,
                         },
                     ) => {
-                        path.is_empty()
-                            && e.duration.until == Until::EndOfTurn
+                        once && e.duration.until == Until::EndOfTurn
                             && from == saved_from
                             && to == saved_to
                             && instead == saved_instead

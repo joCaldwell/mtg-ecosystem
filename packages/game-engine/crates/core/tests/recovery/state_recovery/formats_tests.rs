@@ -2553,9 +2553,11 @@ fn retarget_shapes() -> [String; 2] {
     [pending, g.snapshot().unwrap()]
 }
 
-fn installed_move_replacement_shape() -> Game {
+fn installed_move_replacement_shape(nested: bool) -> Game {
     use mtg_contracts::Instruction;
-    use mtg_contracts::kir::{Destination, Ref, ReplacementRule, Scope, Until, Verb, ZoneExpr};
+    use mtg_contracts::kir::{
+        Cond, Destination, Node, Ref, ReplacementRule, Scope, Until, Verb, ZoneExpr,
+    };
 
     let mut catalog = FixtureCatalog::Witness.get().clone();
     let spell = catalog
@@ -2566,23 +2568,38 @@ fn installed_move_replacement_shape() -> Game {
     spell.source_labels = None;
     let program = spell.spell.as_mut().unwrap();
     program.targets[0].filter = Some(PermanentFilter::any());
-    program.instructions = vec![Instruction::act(
-        Verb::InstallReplacement {
-            rule: ReplacementRule::Move {
-                affects: Scope::Matching {
-                    filter: Pred(vec![Atom::Is {
-                        object: Ref::Target { slot: 0 },
-                    }]),
-                    member: None,
-                },
-                from: Some(ZoneExpr::Battlefield),
-                to: ZoneExpr::Graveyards,
-                instead: Destination::Exile,
+    let install = Node::Do(Verb::InstallReplacement {
+        rule: ReplacementRule::Move {
+            affects: Scope::Matching {
+                filter: Pred(vec![Atom::Is {
+                    object: Ref::Target { slot: 0 },
+                }]),
+                member: None,
             },
-            until: Until::EndOfTurn,
+            from: Some(ZoneExpr::Battlefield),
+            to: ZoneExpr::Graveyards,
+            instead: Destination::Exile,
         },
-        0,
-    )];
+        until: Until::EndOfTurn,
+    });
+    let node = if nested {
+        Node::If {
+            condition: Cond::Satisfies {
+                object: Ref::Target { slot: 0 },
+                filter: Pred(vec![Atom::Type {
+                    kind: CardKind::Artifact,
+                }]),
+            },
+            then: Box::new(install),
+            otherwise: None,
+        }
+    } else {
+        install
+    };
+    program.instructions = vec![Instruction::Kernel {
+        node,
+        source_block: 0,
+    }];
     spell.capabilities = spell.requirements();
     let mut game = Game::new(
         Board::new(catalog, "snapshot-installed-move-replacement")
@@ -2610,8 +2627,16 @@ fn installed_move_replacement_shape() -> Game {
         effect["kind"]["target"],
         serde_json::to_value(target).unwrap()
     );
+    if nested {
+        assert_eq!(effect["origin"]["path"], serde_json::json!([0]));
+    }
     assert_restorable(&game);
     game
+}
+
+#[test]
+fn nested_installed_move_replacement_restores() {
+    installed_move_replacement_shape(true);
 }
 
 #[test]
@@ -2640,7 +2665,7 @@ fn snapshot_shape_fingerprint_is_pinned_to_snapshot_version() {
             registered_move_capture(),
             registered_exile_capture(),
             registered_death_watch(),
-            installed_move_replacement_shape(),
+            installed_move_replacement_shape(false),
             restricted_mana_pool(),
             suspended_copy_targets(),
             suspended_repeated_mana(),

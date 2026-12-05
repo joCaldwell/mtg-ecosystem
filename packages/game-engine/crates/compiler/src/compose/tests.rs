@@ -5952,7 +5952,8 @@ fn an_installed_move_cannot_choose_among_multiple_antecedents_or_slots() {
     );
     let full = compile(CURRENT, unnatural);
     assert!(
-        matches!(full, CompileResult::Unsupported { .. }),
+        matches!(&full, CompileResult::Unsupported { path, reason }
+            if path == "account" && reason == "account:ref:ambiguous"),
         "{full:?}"
     );
 
