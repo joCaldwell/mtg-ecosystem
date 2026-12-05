@@ -1,4 +1,4 @@
-//! CR 109.5, 400.7, 608.2c/h, 701.22a-d, 701.25a-d. Looking and same-zone ordering
+//! CR 109.5, 400.7, 401.4, 608.2c/h, 701.22a-d, 701.25a-d. Looking and same-zone ordering
 //! never create successor incarnations or a priority window.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
@@ -117,16 +117,18 @@ impl RulesTxn {
         library_partition(looked, parts)
     }
 
-    /// CR 401.2, 701.20e: reorder exactly the privately looked-at
-    /// prefix. Only the chooser remembers the resulting order.
+    /// CR 401.4, 400.7: put cards already in `owner`'s library on one end
+    /// of it, in the given or a random order. The owner remembers the
+    /// order they chose, or how many cards went beneath at random.
     #[inline]
-    pub(super) fn apply_library_top_reorder(
+    pub(super) fn apply_library_placement(
         &mut self,
-        player: PlayerId,
-        looked: &[ObjectId],
-        top: &[ObjectId],
+        owner: PlayerId,
+        cards: &[ObjectId],
+        end: LibraryEnd,
+        random: bool,
     ) -> Result<EventFacts, String> {
-        apply_library_top_reorder(self, player, looked, top)
+        apply_library_placement(self, owner, cards, end, random)
     }
 
     /// CR 701.22a-d, 701.25a-d: settle both parts of the private prefix.
@@ -150,17 +152,6 @@ impl RulesTxn {
         top: &[ObjectId],
     ) -> Result<(), String> {
         remember_library_order(self, player, top)
-    }
-
-    #[inline]
-    pub(super) fn apply_library_prefix_to_bottom(
-        &mut self,
-        player: PlayerId,
-        looked: &[ObjectId],
-        bottom: &[ObjectId],
-        random: bool,
-    ) -> Result<EventFacts, String> {
-        apply_library_prefix_to_bottom(self, player, looked, bottom, random)
     }
 
     /// Use a seat-local stream for the private permutation. This is not a
@@ -237,32 +228,72 @@ fn library_partition(looked: &[ObjectId], parts: [&[ObjectId]; 2]) -> Result<(),
     }
     Ok(())
 }
-fn apply_library_top_reorder(
+fn apply_library_placement(
     txn: &mut RulesTxn,
-    player: PlayerId,
-    looked: &[ObjectId],
-    top: &[ObjectId],
+    owner: PlayerId,
+    cards: &[ObjectId],
+    end: LibraryEnd,
+    random: bool,
 ) -> Result<EventFacts, String> {
-    let count = Quantity::from(i64::try_from(looked.len()).map_err(|_| "look limit")?);
-    if !txn.is_live(player) || looked.is_empty() || txn.library_prefix(player, &count)? != looked {
-        return Err("invalid private library prefix".into());
+    if !txn.is_live(owner)
+        || cards.is_empty()
+        || cards.iter().collect::<BTreeSet<_>>().len() != cards.len()
+        || cards
+            .iter()
+            .any(|object| txn.zone(*object) != Some(Zone::Library { owner }))
+    {
+        return Err("invalid library placement".into());
     }
-    RulesTxn::library_partition(looked, [top, &[]])?;
+    if random && end == LibraryEnd::Top {
+        return Err("unsupported random placement on top of a library".into());
+    }
+    let mut placed = cards.to_vec();
+    let randomized = random && placed.len() > 1;
+    if randomized {
+        txn.randomize_library_remainder(owner, &mut placed)?;
+    }
+    let moving: BTreeSet<CardId> = placed.iter().map(|object| object.card).collect();
+    txn.forget_straddled_library_positions(owner, &moving);
     let library = txn
         .rules_mut()
         .libraries
-        .get_mut(&player)
+        .get_mut(&owner)
         .ok_or("missing library")?;
-    for (slot, object) in library.iter_mut().zip(top) {
-        *slot = object.card;
+    library.retain(|card| !moving.contains(card));
+    match end {
+        LibraryEnd::Top => {
+            let rest = std::mem::take(library);
+            *library = placed
+                .iter()
+                .map(|object| object.card)
+                .chain(rest)
+                .collect();
+        }
+        LibraryEnd::Bottom => library.extend(placed.iter().map(|object| object.card)),
     }
-    txn.remember_library_order(player, top)?;
+    match (end, randomized) {
+        (LibraryEnd::Top, _) => txn.remember_library_order(owner, &placed)?,
+        (LibraryEnd::Bottom, true) => txn.remember_library_action(
+            owner,
+            OwnKnowledgeAction::LibraryBottomRandomized {
+                count: placed.len(),
+            },
+        )?,
+        (LibraryEnd::Bottom, false) => {
+            let sequence = txn.state.knowledge.visibility[owner.0 as usize]
+                .own_knowledge
+                .len();
+            let bottom = txn.remembered(&placed, &format!("memory-{sequence}-bottom"))?;
+            txn.remember_library_action(owner, OwnKnowledgeAction::LibrarySelected { bottom })?;
+        }
+    }
     Ok(EventFacts {
-        player: Some(player),
+        player: Some(owner),
         library: Some(LibraryChange {
-            prefix: Some(LibraryPrefixChange::Top {
-                looked: looked.to_vec(),
-                top: top.to_vec(),
+            placed: Some(LibraryPlacement {
+                end,
+                cards: placed,
+                random,
             }),
             ..Default::default()
         }),
@@ -348,58 +379,6 @@ fn remember_library_order(
             top: txn.remembered(top, &format!("memory-{sequence}-top"))?,
         },
     )
-}
-fn apply_library_prefix_to_bottom(
-    txn: &mut RulesTxn,
-    player: PlayerId,
-    looked: &[ObjectId],
-    bottom: &[ObjectId],
-    random: bool,
-) -> Result<EventFacts, String> {
-    if !txn.is_live(player) || looked.is_empty() {
-        return Err("invalid library prefix for bottom placement".into());
-    }
-    let n = i64::try_from(looked.len()).map_err(|_| "look limit")?;
-    if txn.library_cards_prefix(player, &Quantity::from(n))? != looked {
-        return Err("invalid library prefix for bottom placement".into());
-    }
-    RulesTxn::library_partition(looked, [bottom, &[]])?;
-    let mut bottom = bottom.to_vec();
-    if random && bottom.len() > 1 {
-        txn.randomize_library_remainder(player, &mut bottom)?;
-    }
-    let cards = txn
-        .rules_mut()
-        .libraries
-        .get_mut(&player)
-        .ok_or("missing library")?;
-    let remainder: BTreeSet<_> = looked.iter().map(|id| id.card).collect();
-    cards.retain(|card| !remainder.contains(card));
-    cards.extend(bottom.iter().map(|object| object.card));
-    let action = if random && bottom.len() > 1 {
-        OwnKnowledgeAction::LibraryBottomRandomized {
-            count: bottom.len(),
-        }
-    } else {
-        let sequence = txn.state.knowledge.visibility[player.0 as usize]
-            .own_knowledge
-            .len();
-        OwnKnowledgeAction::LibrarySelected {
-            bottom: txn.remembered(&bottom, &format!("memory-{sequence}-bottom"))?,
-        }
-    };
-    txn.remember_library_action(player, action)?;
-    Ok(EventFacts {
-        player: Some(player),
-        library: Some(LibraryChange {
-            prefix: Some(LibraryPrefixChange::Bottom {
-                looked: looked.to_vec(),
-                bottom,
-            }),
-            ..Default::default()
-        }),
-        ..Default::default()
-    })
 }
 fn randomize_library_remainder(
     txn: &mut RulesTxn,

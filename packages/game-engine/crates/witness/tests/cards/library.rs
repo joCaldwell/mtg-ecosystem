@@ -8,6 +8,7 @@
 mod grouped_search;
 mod hand_choices;
 mod inspections;
+mod placements;
 mod player_antecedents;
 mod pronoun_antecedents;
 mod public_graveyard_shuffle;
@@ -1225,13 +1226,13 @@ fn private_top_selection_replays_and_hides_bottom_order() {
             let mut g = Game::with_trace(prepared, TraceMode::Detailed);
             Driver::cast(&mut g, CardId(0));
             Driver::pay(&mut g, &[1, 2]);
-            assert_eq!(next_choice(&mut g).reason, Reason::LookChooseHand);
+            assert_eq!(next_choice(&mut g).reason, Reason::ChooseInspected);
             private_to(&mut g, 0, size);
             checked(&g);
             assert_recoverable((&g).into());
             let original = library(&g, 0);
             let hand = Driver::object(&g, original[1].0);
-            answer(&mut g, 0, Reason::LookChooseHand, &[hand]);
+            answer(&mut g, 0, Reason::ChooseInspected, &[hand]);
             assert_eq!(next_choice(&mut g).reason, Reason::OrderLibraryBottom);
             private_to(&mut g, 0, size);
             let order_wait = observation(&g, 1);
@@ -1281,7 +1282,7 @@ fn private_top_selection_of_a_commander_from_a_short_library() {
     Driver::cast(&mut g, CardId(0));
     Driver::pay(&mut g, &[1, 2]);
     let commander = Driver::object(&g, 3);
-    answer(&mut g, 0, Reason::LookChooseHand, &[commander]);
+    answer(&mut g, 0, Reason::ChooseInspected, &[commander]);
     let d = next_choice(&mut g);
     assert!(matches!(
         d.reason,
@@ -1326,7 +1327,7 @@ fn private_top_selection_discards_pending_redirect_on_departure() {
     Driver::cast(&mut g, CardId(0));
     Driver::pay(&mut g, &[1, 2]);
     let commander = Driver::object(&g, 3);
-    answer(&mut g, 0, Reason::LookChooseHand, &[commander]);
+    answer(&mut g, 0, Reason::ChooseInspected, &[commander]);
     let d = next_choice(&mut g);
     assert!(matches!(d.reason, Reason::CommanderReturn { .. }));
     let response = d
@@ -3123,7 +3124,7 @@ fn inspect_private_prefix(
     maximum: u32,
 ) -> Vec<Observation> {
     let d = next_choice(game);
-    assert_eq!((d.player, d.reason), (PlayerId(0), Reason::LookChooseHand));
+    assert_eq!((d.player, d.reason), (PlayerId(0), Reason::ChooseInspected));
     let Shape::Pick { slots, .. } = d.shape else {
         panic!("private library selection must be a pick");
     };
@@ -3170,7 +3171,7 @@ fn private_top_selection_takes_multiple_and_bottoms_the_exact_complement() {
             let pending = inspect_private_prefix(&mut game, size, size, 2, 2);
             let original = library(&game, 0);
             let selected = objects(&game, &[original[1].0, original[0].0]);
-            answer(&mut game, 0, Reason::LookChooseHand, &selected);
+            answer(&mut game, 0, Reason::ChooseInspected, &selected);
             assert_eq!(next_choice(&mut game).reason, Reason::OrderLibraryBottom);
             assert_recoverable((&game).into());
             let bottom = original[2..size].iter().rev().copied().collect::<Vec<_>>();
@@ -3234,7 +3235,7 @@ fn private_top_selection_reveals_only_the_optional_match_before_bottom_ordering(
             let pending = inspect_private_prefix(&mut game, 4, 1, 0, 1);
             let original = library(&game, 0);
             let taken = Driver::object(&game, original[0].0);
-            answer(&mut game, 0, Reason::LookChooseHand, &[taken]);
+            answer(&mut game, 0, Reason::ChooseInspected, &[taken]);
             assert_eq!(next_choice(&mut game).reason, Reason::OrderLibraryBottom);
             let identity = identity_in(&game.prepared.catalog, eligible);
             let ordered = (1..4)
@@ -3334,7 +3335,7 @@ fn private_top_selection_randomizes_remainder_after_taking_or_declining() {
                 answer(
                     &mut game,
                     0,
-                    Reason::LookChooseHand,
+                    Reason::ChooseInspected,
                     &eligible_card[..usize::from(take)],
                 );
                 settle(&mut game);
@@ -3416,7 +3417,7 @@ fn private_top_selection_places_a_single_other_card_without_an_order_prompt() {
     Driver::pay(&mut game, &[1]);
     let original = library(&game, 0);
     let taken = Driver::object(&game, original[0].0);
-    answer(&mut game, 0, Reason::LookChooseHand, &[taken]);
+    answer(&mut game, 0, Reason::ChooseInspected, &[taken]);
     settle(&mut game);
     assert_eq!(library(&game, 0), vec![original[2], original[1]]);
 }
@@ -3451,7 +3452,7 @@ fn private_top_selection_decline_invalidates_the_old_opening_bottom_suffix() {
 
     Driver::cast(&mut game, CardId(0));
     Driver::pay(&mut game, &[1]);
-    answer(&mut game, 0, Reason::LookChooseHand, &[]);
+    answer(&mut game, 0, Reason::ChooseInspected, &[]);
     settle(&mut game);
 
     let after = library(&game, 0);
@@ -3493,7 +3494,7 @@ fn private_top_selection_resumes_the_second_commander_replacement() {
     Driver::pay(&mut game, &[1, 2, 3]);
     let original = library(&game, 0);
     let selected = objects(&game, &[4, 5]);
-    answer(&mut game, 0, Reason::LookChooseHand, &selected);
+    answer(&mut game, 0, Reason::ChooseInspected, &selected);
     let bottom = objects(&game, &[8, 7, 6]);
     answer(&mut game, 0, Reason::OrderLibraryBottom, &bottom);
 
