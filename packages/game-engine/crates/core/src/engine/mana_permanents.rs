@@ -419,11 +419,13 @@ fn validate_mana_receipt_ability(
                     .iter()
                     .any(|kind| basic_land_color(kind) == Some(color))
                 && receipt.own_tap.is_some()
+                && !receipt.sacrificed
                 && receipt.tapped_other.is_none()
                 && receipt.tapped_other_before.is_none()
         }
         ManaAbilityIdentity::Granted { .. } => {
             receipt.own_tap.is_some()
+                && !receipt.sacrificed
                 && receipt.tapped_other.is_none()
                 && receipt.tapped_other_before.is_none()
         }
@@ -436,6 +438,10 @@ fn validate_mana_receipt_ability(
                         .get(index as usize)
                         .is_some_and(|ability| {
                             ability.taps_source() == receipt.own_tap.is_some()
+                                && ability
+                                    .costs
+                                    .has_source_object_cost(ChosenCostAction::Sacrifice)
+                                    == receipt.sacrificed
                                 && txn.mana_receipt_tap_matches(ability, receipt)
                         })
                 }

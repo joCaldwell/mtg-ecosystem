@@ -48,3 +48,20 @@
     max-width: calc(var(--sidebar-w) - 2 * var(--s-4));
   }
 }
+
+/* A table page (marked data-toast-rail) has no sidebar: the bottom-left
+   corner is the hand's. The toast sits at the bottom of the table's side
+   rail instead (game-ui PlayTable: 9.375rem wide, .75rem in, 1rem up), below
+   the rail's top-aligned zones, clear of the hand and the board. */
+@media not all and (max-width: 1099px) {
+  :global(body:has([data-toast-rail])) .region {
+    right: .75rem;
+    bottom: 1rem;
+    left: auto;
+    justify-content: flex-end;
+  }
+  :global(body:has([data-toast-rail])) .toast {
+    max-width: 9.375rem;
+    padding-left: var(--s-4);
+  }
+}
