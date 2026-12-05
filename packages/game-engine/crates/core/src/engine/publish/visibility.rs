@@ -209,6 +209,7 @@ struct ObjectCore {
     token: Option<VisibleToken>,
     mana_ability_used: Option<bool>,
     characteristics: Characteristics,
+    names: Vec<String>,
 }
 
 impl RulesTxn {
@@ -1018,6 +1019,8 @@ where
             controller: object.controller,
             zone: object.zone,
             characteristics: None,
+            // CR 406.3a, 702.75a: a card exiled face down has no name.
+            names: Some(vec![]),
             mana_ability_used: None,
             token: None,
             keywords: vec![],
@@ -1072,6 +1075,7 @@ where
         token,
         mana_ability_used,
         characteristics,
+        names,
     } = match cores {
         Some(cores) => {
             let mut cores = cores.borrow_mut();
@@ -1125,6 +1129,9 @@ where
             })
             .collect(),
         characteristics: Some(characteristics),
+        // CR 201.2, 708.5: names are published with identity. An
+        // unidentified object is face down and has none (CR 708.2a).
+        names: Some(if identified { names } else { vec![] }),
         marked_damage: object.marked_damage.clone(),
         attack_ready: object.attack_ready,
         handle: handle(object.id)?,
@@ -1166,6 +1173,11 @@ fn object_core(
 ) -> Result<ObjectCore, String> {
     let static_sources = index.map(|index| index.static_sources.as_slice());
     Ok(ObjectCore {
+        names: txn
+            .object_names(object)?
+            .into_iter()
+            .map(str::to_owned)
+            .collect(),
         faces: txn.visible_faces(object)?,
         // CR 613.1f: abilities can belong to any battlefield permanent.
         // The layer query uses face-down copiable values where applicable.

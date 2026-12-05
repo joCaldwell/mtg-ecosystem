@@ -3675,3 +3675,90 @@ fn a_choice_among_a_revealed_hand_names_the_discarded_cards() {
         Err(KirError::Type(message)) if message == "discard of named cards takes no count"
     ));
 }
+
+/// CR 201.2, 708.2a: a name is read where the reader has the object's
+/// copiable values (a board or graveyard set, a library search, a static
+/// count). A trigger's frozen facts, a damage source's damage-time facts
+/// and a cost's characteristic check carry none, so those sites reject.
+#[test]
+fn name_atoms_are_admitted_only_where_a_name_is_read() {
+    let named = || Atom::Named {
+        name: "Clever Conjurer".into(),
+    };
+    let not_named = || Atom::NotNamed {
+        name: "Clever Conjurer".into(),
+    };
+    let env = spell(&[]);
+    for filter in [
+        Pred(vec![named()]),
+        Pred(vec![not_named()]),
+        Pred(vec![Atom::AnyOf {
+            alternatives: vec![
+                Pred(vec![named()]),
+                Pred(vec![Atom::Subtype {
+                    subtype: "Equipment".into(),
+                }]),
+            ],
+        }]),
+    ] {
+        let destroy = Node::Do(Verb::Destroy {
+            what: SetExpr::battlefield(filter.clone()),
+            regeneration_forbidden: false,
+        });
+        check(&destroy, &env).unwrap();
+        let exile = Node::Do(Verb::Move {
+            what: SetExpr::Matching {
+                zone: ZoneExpr::Graveyards,
+                filter: filter.clone(),
+            },
+            to: Destination::Exile,
+        });
+        check(&exile, &env).unwrap();
+        let tutor = search(
+            PlayerExpr::you(Context::Spell),
+            filter.clone(),
+            3,
+            Destination::OwnerHand,
+        );
+        assert_eq!(check(&tutor, &env).map(|d| d.tiers), Ok(Tiers::EXECUTES));
+        let count = Amount::Count {
+            set: SetExpr::battlefield(filter.clone()),
+        };
+        assert!(super::statics::pt_modifier_amount(&count), "{filter:?}");
+        assert!(super::statics::cda_amount(&count), "{filter:?}");
+        assert!(!super::statics::damage_source_pred_valid(&filter));
+        assert!(!cost_characteristic_predicate(&filter, true));
+        assert!(!cost_characteristic_predicate(&filter, false));
+        for pattern in [
+            EventPattern::Dies {
+                object: filter.clone(),
+            },
+            EventPattern::Cast {
+                caster: PlayerExpr::EachPlayer,
+                spell: filter.clone(),
+                targets_source: false,
+                target: Pred::default(),
+            },
+        ] {
+            assert!(
+                matches!(check_event(&pattern, false), Err(KirError::Unaudited(_))),
+                "{pattern:?}"
+            );
+        }
+        // CR 608.2h: a source or bound object may be gone, and its
+        // last-known facts carry no names.
+        assert!(!super::condition::object_facts_pred(&filter));
+        let upkeep = EventPattern::your_upkeep();
+        let source = Cond::Satisfies {
+            object: Ref::Source,
+            filter: filter.clone(),
+        };
+        for site in [
+            CondSite::Trigger { pattern: &upkeep },
+            CondSite::Duration { recipient: None },
+            CondSite::Activation { source: true },
+        ] {
+            assert!(check_cond(site, &source).is_err(), "{filter:?}");
+        }
+    }
+}

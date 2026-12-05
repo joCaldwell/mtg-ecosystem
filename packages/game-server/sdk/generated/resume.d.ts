@@ -577,6 +577,14 @@ export type Atom =
       atom: "not_basic";
     }
   | {
+      atom: "named";
+      name: string;
+    }
+  | {
+      atom: "not_named";
+      name: string;
+    }
+  | {
       atom: "color";
       color: Color;
     }
@@ -3410,6 +3418,12 @@ export interface VisibleObject {
   loyalty_used_this_turn?: boolean;
   mana_ability_used?: boolean | null;
   marked_damage: ExactQuantity;
+  /**
+   * CR 201.2: the object's names, published with its identity. Empty for
+   * a face-down object or a card exiled face down by hideaway, which
+   * have no name (CR 708.2a, 406.3a); absent when unpublished.
+   */
+  names?: string[] | null;
   oracle_id: string;
   owner: number;
   phased_out?: boolean;

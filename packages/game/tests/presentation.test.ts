@@ -221,3 +221,44 @@ test('review #615 item 9: a spell object handle finds the stack card that shows 
   assert.equal(surface.control.subject?.label, 'Card A');
   assert.equal(surface.control.subject?.object, 'object-1');
 });
+
+test('printed sources name single-face cards by oracle id; with no object the image follows the private-zone rule', async () => {
+  const { printedSources, ownOriginImages } = await import('../web/src/presentation/live-play.ts');
+  const plain = printedSources(metadata);
+  for (const card of metadata.cards) {
+    const entry = plain.get(card.oracle_id);
+    if (card.faces.length !== 1) { assert.equal(entry, undefined, 'a multi-face card is left out'); continue; }
+    assert.equal(entry?.name, card.faces[0]!.name);
+    assert.equal(entry?.image, null, 'no third-party image without a known public zone');
+  }
+  const own = printedSources(metadata, ownOriginImages('/api/card-images'));
+  const imaged = metadata.cards.find((card) => card.faces.length === 1 && card.faces[0]!.image_url);
+  assert.ok(imaged, 'the fixture has a single-face card with an image');
+  assert.match(own.get(imaged.oracle_id)?.image ?? '', /^\/api\/card-images\//);
+  // Every fixture card has one face: a test-local two-face entry, synthetic names only.
+  const face = imaged.faces[0]!;
+  const twoFace: (typeof metadata.cards)[number] = { ...imaged, oracle_id: 'synthetic-two-face', faces: [{ ...face, name: 'Synthetic front' }, { ...face, face_index: 1, name: 'Synthetic back' }] };
+  const withTwo = printedSources({ ...metadata, cards: [...metadata.cards, twoFace] }, ownOriginImages('/api/card-images'));
+  assert.equal(withTwo.has('synthetic-two-face'), false, 'which face applies is unknown without its object');
+  assert.equal(withTwo.has(imaged.oracle_id), true);
+});
+
+test('a source object the table shows keeps its own image decision: a face-down card never shows printed art', async () => {
+  const { livePlayModel, printedSources, ownOriginImages, decisionImage } = await import('../web/src/presentation/live-play.ts');
+  const route = ownOriginImages('/api/card-images');
+  const printed = printedSources(metadata, route);
+  const changed = structuredClone(resume);
+  if (changed.state.status !== 'available') assert.fail();
+  const object = changed.state.observation.view.objects.find((o) => o.zone.zone === 'hand' && printed.get(o.oracle_id)?.image)!;
+  assert.ok(object, 'the fixture has a hand card with printed art');
+  object.zone = { zone: 'battlefield' };
+  const cards = (model: NonNullable<ReturnType<typeof livePlayModel>>) => model.battlefield.flat().flatMap((lane) => lane.cards);
+  const shown = cards(livePlayModel(changed, metadata, route)!).find((card) => card.id === object.handle)!;
+  assert.ok(decisionImage(shown, printed.get(object.oracle_id))?.startsWith('/api/card-images/'));
+  object.face_down = true;
+  const hidden = cards(livePlayModel(changed, metadata, route)!).find((card) => card.id === object.handle)!;
+  assert.equal(hidden.face.name, 'Face-down');
+  assert.equal(decisionImage(hidden, printed.get(object.oracle_id)), null);
+  // Only when no table object resolves does the printed card stand in.
+  assert.ok(decisionImage(undefined, printed.get(object.oracle_id))?.startsWith('/api/card-images/'));
+});

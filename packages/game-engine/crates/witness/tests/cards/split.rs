@@ -210,6 +210,14 @@ fn split_combines_types_in_each_nonstack_zone_and_checks_each_half_before_castin
             },
         ]);
         assert!(query::matches_pred(&game.object_facts(object), me, &predicate).is_yes());
+        // CR 709.4a, 201.2: off the stack the card has both halves' names.
+        for name in ["Warrant", "Warden"] {
+            let facts = game.object_facts(object);
+            let named = kir::Atom::Named { name: name.into() };
+            let not_named = kir::Atom::NotNamed { name: name.into() };
+            assert_eq!(query::matches_atom(&facts, me, &named), query::Tri::Yes);
+            assert_eq!(query::matches_atom(&facts, me, &not_named), query::Tri::No);
+        }
         let facts = game.characteristics(id).unwrap();
         assert!(facts.has_type(CardKind::Instant) && facts.has_type(CardKind::Sorcery));
         assert_eq!(facts.printed_mana_value(), 7.into());
@@ -237,6 +245,33 @@ fn split_combines_types_in_each_nonstack_zone_and_checks_each_half_before_castin
     let half = game.characteristics(Driver::object(&game, 0)).unwrap();
     assert!(half.has_type(CardKind::Sorcery) && !half.has_type(CardKind::Instant));
     assert_eq!(half.printed_mana_value(), 5.into());
+    // CR 709.3b: on the stack only the cast half's name.
+    let spell = game.current(Driver::object(&game, 0)).unwrap();
+    let facts = game.object_facts(spell);
+    for (name, named) in [("Warden", query::Tri::Yes), ("Warrant", query::Tri::No)] {
+        let atom = kir::Atom::Named { name: name.into() };
+        assert_eq!(query::matches_atom(&facts, me, &atom), named);
+    }
+    let names = |seat: u8, zone: Zone| {
+        view(&game, seat)
+            .view
+            .objects
+            .into_iter()
+            .filter(|o| o.zone == zone)
+            .map(|o| o.names)
+            .collect::<Vec<_>>()
+    };
+    let both = Some(vec!["Warrant".to_owned(), "Warden".to_owned()]);
+    assert_eq!(names(0, Zone::Stack), [Some(vec!["Warden".to_owned()])]);
+    assert_eq!(names(1, Zone::Stack), [Some(vec!["Warden".to_owned()])]);
+    assert_eq!(
+        names(1, Zone::Graveyard { owner: me }),
+        std::slice::from_ref(&both)
+    );
+    assert_eq!(names(1, Zone::Exile), [both]);
+    // CR 400.2: library cards are hidden from everyone; nothing is published.
+    assert!(names(0, Zone::Library { owner: me }).is_empty());
+    assert!(names(1, Zone::Library { owner: me }).is_empty());
 }
 
 #[test]

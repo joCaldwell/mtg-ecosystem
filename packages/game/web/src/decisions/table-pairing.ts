@@ -1,5 +1,5 @@
 import type { Decision } from '@multiverse/game-server-sdk';
-import { candidateOption, type DecisionContext, type ObjectLabel } from './controls.ts';
+import { candidateOption, type DecisionContext, type Label } from './controls.ts';
 import { admitsTablePick, candidateHandle, type TableDraft } from './table-choice.ts';
 
 /** A pick whose every slot pairs a subject with candidates, such as a
@@ -24,10 +24,10 @@ export interface PairSlot {
   readonly max: number;
 }
 
-export function tablePairing(request: Decision, labels: readonly ObjectLabel[], context: DecisionContext | null | undefined): TablePairing | null {
+export function tablePairing(request: Decision, labels: readonly Label[], context: DecisionContext | null | undefined): TablePairing | null {
   const { shape } = request;
   if (shape.shape !== 'pick' || shape.slots.length === 0 || shape.slots.some((slot) => slot.subject == null)) return null;
-  const end = (index: number): PairEnd => ({ index, handle: candidateHandle(request.candidates[index]), label: candidateOption(request, labels, context, index).label });
+  const end = (index: number): PairEnd => ({ index, handle: candidateHandle(request.candidates[index], context, index), label: candidateOption(request, labels, context, index).label });
   const roles = new Set(shape.slots.map((slot) => slot.role.role));
   const role = roles.size === 1 && roles.has('attack_with') ? 'attack' : roles.size === 1 && roles.has('block_with') ? 'block' : 'pair';
   return { role, slots: shape.slots.map((slot, i) => ({ slot: i, subject: end(slot.subject!), allowed: slot.allowed.map(end), min: slot.min, max: slot.max })) };

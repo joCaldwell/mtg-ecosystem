@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import type { DecisionRequest, ObjectLabel, Option } from '../../decisions/controls.ts';
+import type { DecisionRequest, Label, Option } from '../../decisions/controls.ts';
 import type { DecisionIntent } from '../../session/command.ts';
 import { liveDecisionBinding, originalDecisionIntent, type LiveDecisionDraft } from '../../session/live-decision.ts';
 import { DecisionPanel } from '../decisions/DecisionPanel.tsx';
@@ -7,7 +7,7 @@ import styles from './LiveDecision.module.css';
 
 export function LiveDecision({ draft, request, labels, enabled, onIntent, media }: {
   readonly draft: LiveDecisionDraft | null; readonly request: DecisionRequest | null;
-  readonly labels: readonly ObjectLabel[]; readonly enabled: boolean;
+  readonly labels: readonly Label[]; readonly enabled: boolean;
   readonly onIntent: (intent: DecisionIntent) => void;
   readonly media?: ((option: Option) => ReactNode) | undefined;
 }) {

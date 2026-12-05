@@ -49,6 +49,7 @@ mod board {
             plus_one_counters: 0.into(),
             counters: vec![],
             characteristics: Some(d.characteristics.clone()),
+            names: Some(vec![d.name.clone()]),
             marked_damage: 0.into(),
             attack_ready: true,
             handle: ObjectHandle(name.into()),

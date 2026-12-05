@@ -433,6 +433,13 @@ fn static_atom(
         Atom::NotLegendary => !characteristics.legendary,
         Atom::Color { color } => characteristics.colors.contains(color),
         Atom::NotColor { color } => !characteristics.colors.contains(color),
+        // CR 201.2, 613.1a: names are copiable values, settled in layer 1.
+        Atom::Named { name } => txn
+            .object_names(target)
+            .is_ok_and(|names| names.contains(&name.as_str())),
+        Atom::NotNamed { name } => txn
+            .object_names(target)
+            .is_ok_and(|names| !names.contains(&name.as_str())),
         Atom::SourceChosenColor {} => matches!(source.entry_selection,
                 Some(EntrySelection::Color { color }) if characteristics.colors.contains(&color)),
         // CR 205.3: a source-linked type choice is read through the one

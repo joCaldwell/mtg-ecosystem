@@ -766,6 +766,8 @@ fn predicate_in_layer(filter: &Pred, layer: Layer) -> bool {
         | Atom::Token
         | Atom::NotToken => true,
         Atom::Color { .. } | Atom::NotColor { .. } => layer > Layer::Color,
+        // CR 613.1a, 613.2: a name changes only in layer 1.
+        Atom::Named { .. } | Atom::NotNamed { .. } => layer > Layer::Copy,
         Atom::SourceChosenColor {} | Atom::SourceChosenCreatureType {} => layer > Layer::Ability,
         // CR 903.3: commander designation belongs to the card; no layer
         // changes it.
@@ -873,6 +875,9 @@ fn cda_pred(filter: &Pred, battlefield: bool) -> bool {
         | Atom::NotLegendary
         | Atom::Basic
         | Atom::NotBasic
+        // CR 201.2, 613.1a: names are layer-1 values; no CDA changes one.
+        | Atom::Named { .. }
+        | Atom::NotNamed { .. }
         | Atom::Color { .. }
         | Atom::NotColor { .. } => true,
         Atom::AnyType { kinds } => !kinds.is_empty(),
@@ -1113,6 +1118,10 @@ fn declaration_pred_valid(filter: &Pred) -> bool {
         | Atom::SharesCreatureTypeWith { .. }
         | Atom::AttachedTo { .. }
         | Atom::History { .. } => false,
+        // CR 609.7a: a damage source's damage-time facts carry no names,
+        // and this check also admits those filters, so no declaration,
+        // block or damage filter reads a name.
+        Atom::Named { .. } | Atom::NotNamed { .. } => false,
     })
 }
 
@@ -1298,6 +1307,9 @@ fn layer4_gate(condition: &Cond) -> Result<bool, String> {
             | Atom::NotLegendary
             | Atom::Basic
             | Atom::NotBasic
+            // CR 613.1a: a name is settled in layer 1.
+            | Atom::Named { .. }
+            | Atom::NotNamed { .. }
             | Atom::Token
             | Atom::NotToken => true,
             Atom::ControlledBy { player } => player_is_bound(player),
@@ -1356,6 +1368,10 @@ fn replacement_scope_valid(scope: &Scope, d: &crate::Definition, changes: &[Chan
             | Atom::NotLegendary
             | Atom::Basic
             | Atom::NotBasic
+            // CR 614.12: a name is a copiable value an entering
+            // permanent shows, like its card types.
+            | Atom::Named { .. }
+            | Atom::NotNamed { .. }
             | Atom::Token
             | Atom::NotToken => true,
             Atom::ControlledBy { player } => player_is_bound(player),
