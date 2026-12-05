@@ -9,13 +9,13 @@ import { CARD_COLUMNS } from "../cards.ts";
 import { getSetting, setSetting, withTransaction } from "../db.ts";
 import { getDeck, requireDeck } from "../deck/service.ts";
 import { ServiceError } from "../errors.ts";
+import type { TokenFacts } from "../token-catalog.ts";
 import { getMemory, remember } from "../memory.ts";
 import {
   applyAction,
   checkSaveRoom,
   actionSchema,
-  dealDeck,
-  makeOpponent,
+  newGameFrame,
   MAX_OPPONENTS,
   uiSchema,
   view,
@@ -67,6 +67,19 @@ export function tableCard(db: Database, _actor: Actor | null, oracleId: string):
     toughness: c.toughness,
     loyalty: c.loyalty,
     faces: c.faces_json ? JSON.parse(c.faces_json) : [],
+  };
+}
+/** A card, or else a token or emblem from the token catalog (ingest keeps
+ * their layouts out of cards), as the table shows it. The catalog keeps one
+ * printing's front: a two-sided token shows its front and its joined text. */
+function tokenSource(db: Database, actor: Actor, oracleId: string): TableCard {
+  const row = db.prepare("SELECT facts_json FROM token_catalog WHERE oracle_id = ?").get(oracleId) as { facts_json: string } | undefined;
+  if (!row) return tableCard(db, actor, oracleId);
+  const t = JSON.parse(row.facts_json) as TokenFacts;
+  return {
+    image_small: t.image_small, image_normal: t.image_normal, image_art_crop: t.image_art_crop,
+    oracle_id: t.oracle_id, name: t.name, mana_cost: null, type_line: t.type_line, oracle_text: t.oracle_text,
+    power: t.power, toughness: t.toughness, loyalty: null, faces: [],
   };
 }
 // Two-sided layouts print a separate back image. Ingest stores only the front
@@ -224,6 +237,10 @@ export function startPlaytest(
       } catch (error) {
         if (!(error instanceof ServiceError) || error.status !== 422)
           throw error;
+        // D19: a table that no longer reads is kept byte for byte before
+        // anything replaces it.
+        db.prepare("INSERT INTO playtest_unreadable (deck_id, user_id, payload_json) VALUES (?, ?, ?)")
+          .run(deckId, actor.user_id, existingRow.payload_json);
       }
       if (previous)
         checkVersion(
@@ -234,32 +251,9 @@ export function startPlaytest(
     }
     const deck = getDeck(db, actor, deckId),
       cards: Record<string, TableCard> = {};
-    const frame: Frame = {
-      step: 0,
-      objects: {},
-      zones: Object.fromEntries(
-        ZONES.map((z) => [z, [] as string[]]),
-      ) as Frame["zones"],
-      life: 40,
-      player: { counters: {}, monarch: false, initiative: false, top_revealed: false, commander_damage: {} },
-      opponents: Array.from({ length: opponentCount(db, actor) }, (_, i) => makeOpponent(i + 1)),
-      day_night: "neither",
-      revealed: null,
-      stats: { drawn: 0, lands: 0, spells: 0, since_turn: null },
-      turn: 0,
-      active: 0,
-      phase: "main",
-      fired: { untap: false, draw: false },
-      opening: {
-        stage: "choosing",
-        mode: parsed.data.mode as Mode,
-        mulligans: 0,
-        bottom: [],
-      },
-    };
     const dealt = deckCards(db, actor, deck.cards);
     for (const { card } of dealt) cards[card.oracle_id] = card;
-    dealDeck(frame, dealt, 0);
+    const frame = newGameFrame(parsed.data.mode as Mode, opponentCount(db, actor), dealt);
     const session: PlaytestSession = {
       format: 1,
       id: randomUUID(),
@@ -339,14 +333,20 @@ export function changePlaytest(
       setSetting(db, actor, OPPONENTS_SETTING, String(action.count));
       return view(s);
     }
+    // A new game is dealt from the deck as it is saved now, seated as a
+    // fresh start seats it.
+    const own = action.type === "new-game" ? getDeck(db, actor, deckId) : null;
     applyAction(
       s,
       action,
       action.type === "token" && action.oracle_id
-        ? tableCard(db, actor, action.oracle_id)
+        ? tokenSource(db, actor, action.oracle_id)
         : undefined,
-      action.type === "seat-deck" && action.deck_id !== null ? seatDeck(db, actor, action.deck_id) : undefined,
+      own ? { id: deckId, name: own.deck.name, cards: deckCards(db, actor, own.cards) }
+        : action.type === "seat-deck" && action.deck_id !== null ? seatDeck(db, actor, action.deck_id) : undefined,
+      own ? { opponents: opponentCount(db, actor), deck_revision: own.deck.revision } : undefined,
     );
+    if (own) s.deck_name = own.deck.name;
     s.ui.selected = s.ui.selected.filter((id) => !!s.frame.objects[id]);
     if (s.ui.pinned && !s.frame.objects[s.ui.pinned]) s.ui.pinned = null;
     bump(s);

@@ -89,7 +89,7 @@
    the same gap before the name. */
 .ring:not(:has(+ .step)), .seat[data-tight] .ring { margin-inline-end: .75rem; }
 .add { display: none; inline-size: 1.25rem; block-size: 1.25rem; border-radius: .3125rem; }
-.seat:is(:hover, :has(:focus-visible)) .add { display: grid; }
+.seat:is(:hover, :has(:focus-visible)) .add, .add[aria-expanded="true"] { display: grid; }
 .add:hover { color: var(--game-text); background: rgb(255 255 255 / .08); }
 
 /* Life in its ring: SEAT_LIFE in PlaySeat.tsx sets the arc and when it is low. */

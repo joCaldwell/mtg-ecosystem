@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from "react";
-import type { DeckCard, PlaytestAction, PlaytestView } from "../../api/client.ts";
+import type { DeckCard, Mode, PlaytestAction, PlaytestView } from "../../api/client.ts";
 import { href } from "../../app/routes.ts";
 import { artCredit, creditedArt } from "../../domain/art.ts";
 import { Chevron } from "../../ui/index.ts";
@@ -100,7 +100,9 @@ export interface TableBarProps {
   drawer: "notes" | "log" | null;
   onDrawer: (drawer: "notes" | "log" | null) => void;
   act: (action: PlaytestAction) => void;
-  onDialog: (dialog: "restart" | "roll" | "proliferate" | "hotkeys") => void;
+  onDialog: (dialog: "roll" | "proliferate" | "hotkeys") => void;
+  /** Deals a new game as one undo step. */
+  onNewGame: () => void;
   onDrawSeveral: () => void;
   onCreateToken: () => void;
   onOpponents: (count: number) => void;
@@ -120,7 +122,7 @@ export function TableBar(p: TableBarProps) {
   const center = p.won !== null ? <>
     <span className={styles.won}><BarIcon name="trophy" />Won on turn {p.won}</span>
     <span className={styles.rule} />
-    <button type="button" className={styles.go} onClick={() => p.onDialog("restart")}>New game<Keys keys={["⇧", "N"]} /></button>
+    <button type="button" className={styles.go} disabled={p.busy} onClick={p.onNewGame}>New game<Keys keys={["⇧", "N"]} /></button>
   </> : p.live ? <Track {...p} seat={seat} attacking={seated ? attacking : null} />
     : <Opening view={v} side={p.side} />;
 
@@ -128,7 +130,7 @@ export function TableBar(p: TableBarProps) {
     center={center} end={<>
       <SaveState busy={p.busy} status={p.status} error={p.error} failure={p.failure} landed={p.landed}
         onRetry={p.onRetrySave} onReload={p.onReload} />
-      <StaleDeck stale={p.deckRevision !== s.deck_revision} revision={p.deckRevision} onNewGame={() => p.onDialog("restart")} />
+      <StaleDeck stale={p.deckRevision !== s.deck_revision} revision={p.deckRevision} onNewGame={p.onNewGame} />
       <button type="button" className={styles.icon32} aria-label="Undo" title="Undo (Z)" disabled={p.busy || !v.computed.can_undo}
         onClick={() => p.act({ type: "undo" })}><BarIcon name="undo" /></button>
       <button type="button" className={styles.icon32} aria-label="Redo" title="Redo (Shift+Z)" disabled={p.busy || !v.computed.can_redo}
@@ -277,7 +279,7 @@ function StaleDeck({ stale, revision, onNewGame }: { stale: boolean; revision: n
     <button type="button" className={styles.stale} {...m.trigger}>Deck changed<Chevron /></button>
     <BarMenu label="Deck changed" {...m.menu} items={[
       { kind: "action", id: "continue", label: "Continue this test", onSelect: () => setContinued(revision) },
-      { kind: "action", id: "restart", label: "New game with the saved deck…", onSelect: onNewGame },
+      { kind: "action", id: "restart", label: "New game with the saved deck", onSelect: onNewGame },
     ]} />
   </>;
 }
@@ -288,6 +290,33 @@ const DAY_NIGHT: { value: DayNight; label: ReactNode }[] = [
   { value: "night", label: <><BarIcon name="moon" />Night</> },
 ];
 
+const RULES: readonly { value: Mode; label: string }[] = [{ value: "commander", label: "Commander" }, { value: "practice", label: "Practice" }];
+/** The table's mulligan rule, changeable until your hand is kept: Settings
+ * and the opening row set it the same way. A change redeals every hand still
+ * choosing, so the rule already in force does nothing; a pending save
+ * ignores presses rather than disabling the option, which would drop the
+ * menu's focus. */
+function chooseRule(view: PlaytestView, busy: boolean, act: (action: PlaytestAction) => void, value: string) {
+  const next: Mode = value === "practice" ? "practice" : "commander";
+  if (!busy && next !== view.session.frame.opening.mode) act({ type: "mode", mode: next });
+}
+
+/** The mulligan rule at the start of the opening row: the rule in force, and
+ * a menu of the two. */
+export function RuleMenu({ view, busy, act, className }: {
+  view: PlaytestView; busy: boolean; act: (action: PlaytestAction) => void; className: string;
+}) {
+  const m = useBarMenu();
+  const mode = view.session.frame.opening.mode;
+  const label = RULES.find((r) => r.value === mode)?.label ?? "Commander";
+  return <>
+    <button type="button" className={className} aria-label={`Mulligans: ${label}`} {...m.trigger}>{label}<Chevron /></button>
+    <BarMenu label="Mulligans" {...m.menu} align="start" placement="above" className={styles.menuNarrow}
+      items={RULES.map((r) => ({ kind: "choice", id: r.value, label: r.label, checked: r.value === mode,
+        onSelect: () => chooseRule(view, busy, act, r.value) }))} />
+  </>;
+}
+
 function Settings(p: TableBarProps) {
   const m = useBarMenu();
   const day = (p.view.session.frame.day_night ?? "neither") as DayNight;
@@ -296,16 +325,8 @@ function Settings(p: TableBarProps) {
   return <>
     <button type="button" className={styles.icon32} aria-label="Settings" title="Settings" {...m.trigger}><BarIcon name="gear" /></button>
     <BarMenu label="Settings" {...m.menu} items={[
-      // The table's mulligan rule, changeable until your hand is kept. A
-      // change redeals every hand still choosing, so the rule already in
-      // force does nothing; a pending save ignores presses rather than
-      // disabling the option, which would drop the menu's focus.
-      { kind: "radio", id: "mulligans", label: "Mulligans", value: mode, disabled: started,
-        options: [{ value: "commander", label: "Commander" }, { value: "practice", label: "Practice" }],
-        onChange: (value) => {
-          const next = value === "practice" ? "practice" : "commander";
-          if (!p.busy && next !== mode) p.act({ type: "mode", mode: next });
-        } },
+      { kind: "radio", id: "mulligans", label: "Mulligans", value: mode, disabled: started, options: RULES,
+        onChange: (value) => chooseRule(p.view, p.busy, p.act, value) },
       { kind: "separator", id: "rule-mulligans" },
       { kind: "radio", id: "cards", label: "Cards", value: p.settings.textCards ? "text" : "images",
         options: [{ value: "images", label: "Images" }, { value: "text", label: "Text" }],
@@ -329,7 +350,7 @@ function GameMenu(p: TableBarProps & { disabled: boolean; mine: { seat?: number 
   return <>
     <button type="button" className={styles.icon32} aria-label="Game" title="Game" {...m.trigger}><BarIcon name="more" /></button>
     <BarMenu label="Game" {...m.menu} items={[
-      { kind: "action", id: "restart", label: "New game…", keys: ["⇧", "N"], disabled: p.busy, onSelect: () => p.onDialog("restart") },
+      { kind: "action", id: "restart", label: "New game", keys: ["⇧", "N"], disabled: p.busy, onSelect: p.onNewGame },
       { kind: "radio", id: "opponents", label: "Opponents", value: count, disabled: p.busy,
         options: SEAT_COUNTS.map((n) => ({ value: n, label: n })), onChange: (n) => p.onOpponents(Number(n)) },
       { kind: "separator", id: "rule" },
