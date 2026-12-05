@@ -5,6 +5,8 @@ import { playtestActions } from "../web/src/features/playtest/playAdapter.ts";
 import { buildModel, cardMaker, liveStats, publicNames, type ModelOptions } from "../web/src/features/playtest/playModel.ts";
 import { describe, lineText, logTurns, publicEntry, type LogEntry } from "../web/src/features/playtest/playLog.ts";
 import { drawOffer } from "../web/src/features/playtest/drawOffer.ts";
+import { bandFit, bandSeats } from "../../game-ui/src/play-model.ts";
+import { fitCards } from "../../game-ui/src/play-fit.ts";
 
 // Placeholder cards: the adapter reads only type lines and face counts.
 const cards: Record<string, TableCard> = {
@@ -550,6 +552,9 @@ test("a seat attacks with every untapped creature, adds a token for itself, and 
   assert.deepEqual(play.adapter.seatMenu!("player"), [], "your own board never attacks you, and you are never marked out");
   const theirs = recorder(view, 1).play;
   assert.deepEqual(theirs.adapter.seatMenu!("player").map((item) => item.id), ["attack-all"], "a shown board's creatures may attack you");
+  // A defender under attack can always clear its attackers, its own board shown or not.
+  const attacked = table([object("bear", "creature", { controller: 1, attacking: 0 })], { battlefield: ["bear"] }, [opponent(1)]);
+  assert.deepEqual(recorder(attacked).play.adapter.seatMenu!("player").map((item) => item.id), ["attack-clear"]);
   assert.deepEqual(play.adapter.seatMenu!("opponent:3"), [], "a seat already out takes nothing");
   play.adapter.addToSeat!("opponent:1");
   assert.deepEqual(opened, ["deck 2", "token 1"]);
@@ -728,4 +733,28 @@ test("the draw's offer goes once the table moves on from the draw", async () => 
   await t.act({ type: "next-turn" } as PlaytestAction);
   t.offer.seen(t.latest());
   assert.deepEqual(t.dismissed, [1]);
+});
+
+test("playing another seat's side moves no chip: yours stays yours and first, the side's keeps its seat", () => {
+  // Three seats at 1440x846, seven permanents on seat two, as Seat 2's board
+  // shown from your side and then as Seat 2's own side.
+  const mine = ["a", "b"].map((id) => object(id, "creature"));
+  const theirs = ["creature", "twoFaced", "walker", "aura", "instant", "sorcery", "land"].map((oracle, n) =>
+    object(`t${n}`, oracle, { owner: 2, controller: 2, row: n < 2 ? "creatures" : n < 6 ? "permanents" : "lands" }));
+  const view = table([...mine, ...theirs], { battlefield: [...mine, ...theirs].map((o) => o.id) }, [opponent(1), opponent(2)]);
+  const shown = buildModel(view, options), side = buildModel(view, { ...options, side: 2 });
+  const shownBand = bandSeats(shown, "opponent:2", new Map()), sideBand = bandSeats(side, undefined, new Map());
+  const chips = (band: typeof shownBand) => band.map(({ seat, self, shown: board, handle }) =>
+    ({ id: seat.id, self, shown: board, handle: handle ?? null, cards: seat.cards.map((card) => card.id).sort() }));
+  assert.deepEqual(chips(shownBand).map(({ id, self }) => [id, self]), [["player", true], ["opponent:1", false], ["opponent:2", false]]);
+  assert.deepEqual(chips(sideBand).map(({ id, self, cards }) => [id, self, cards.length]), chips(shownBand).map(({ id, self, cards }) => [id, self, cards.length]));
+  // Your chip's edits name your seat; the side's chip names its own.
+  assert.deepEqual(sideBand.map(({ handle }) => handle), ["player", "opponent:1", "opponent:2"]);
+  assert.deepEqual(sideBand.map(({ shown: board }) => board), [false, false, true]);
+  const fit = (model: typeof shown, band: typeof shownBand, rows: typeof shown.battlefield) =>
+    fitCards({ width: 1440, height: 846, hand: 7, opening: false, seats: bandFit(band), rows: rows.map((row) => row.map((lane) => ({ slots: lane.cards.length, tapped: 0, tucked: 0, attached: 0 }))) });
+  const before = fit(shown, shownBand, shown.opponents!.find((seat) => seat.id === "opponent:2")!.battlefield!);
+  const after = fit(side, sideBand, side.battlefield);
+  assert.deepEqual(after.seatWidths, before.seatWidths);
+  assert.equal(new Set(before.seatWidths).size > 1, true, `${before.seatWidths}`);
 });

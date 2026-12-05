@@ -1,14 +1,14 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from 'react';
 import { PLAY_DRAG_TYPE, PlayContext, usePlay, type PlayContextValue } from './play-context.ts';
 import { useDrop } from './play-drop.tsx';
-import { attachmentTree, decodeHandles, groupCards, guardAdapter, liveSeatChoices, liveSelection, seatOpen, viewerModel, type SeatChoice, type PlayAdapter, type PlayCard, type PlayDrawer, type PlayFace, type PlayLane, type PlayMenuItem, type PlayMenuTarget, type PlayPile, type PlayPlayer, type PlaySeat, type PlaySettings, type PlayTableModel, type PlayZone } from './play-model.ts';
+import { attachmentTree, bandFit, bandSeats, decodeHandles, fitLane, groupCards, guardAdapter, liveSeatChoices, liveSelection, viewerModel, type SeatChoice, type PlayAdapter, type PlayCard, type PlayDrawer, type PlayFace, type PlayLane, type PlayMenuItem, type PlayMenuTarget, type PlayPile, type PlaySeat, type PlaySettings, type PlayTableModel, type PlayZone } from './play-model.ts';
 import { PlayCounterPanel } from './PlayCounters.tsx';
 import { PlayCardView, PlayFaceView } from './PlayCard.tsx';
 import { PlaySeatView } from './PlaySeat.tsx';
 import { PlayIcon } from './PlayIcon.tsx';
 import { PlayMenu } from './PlayMenu.tsx';
 import { PlayPreview, PREVIEW_CHIPS, PREVIEW_MIN, PREVIEW_W, type PreviewDock } from './PlayPreview.tsx';
-import { fitCards, FIT, RATIO, type FitLane } from './play-fit.ts';
+import { fitCards, FIT, RATIO } from './play-fit.ts';
 import surface from './surface.module.css';
 import styles from './PlayTable.module.css';
 
@@ -232,45 +232,25 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
   // do; a seat the player toggles keeps that until it gains its first
   // permanent or loses its last, which forgets the choice.
   const [toggled, setToggled] = useState<ReadonlyMap<string, SeatChoice>>(new Map());
-  useEffect(() => { setToggled((prev) => liveSeatChoices(prev, model.opponents ?? [])); }, [model]);
   // Every player has a chip in the band, the viewer's among them, in an order
   // that never changes: showing another seat's board only marks its chip.
   const shownSeat = opening ? undefined : access.find(({ seat }) => seat.id === focusId && seat.battlefield && !seat.out);
-  const seats = useMemo(() => {
-    if (opening) return [];
-    const others = access.map(({ seat, readOnly }) => {
-      const empty = seat.cards.length === 0, shown = seat.id === shownSeat?.seat.id, natural = seatOpen(empty, toggled.get(seat.id));
-      // A shown seat's lane is the board: its chip folds to its strip.
-      return { seat, groups: groupCards(seat.cards), open: !shown && natural, natural, shown, readOnly, self: false };
-    });
-    const id = model.player.id;
-    const self = { seat: playerSeat(model.player), groups: [], open: false, natural: false, shown: !shownSeat,
-      readOnly: id !== undefined && view.readOnly(id), self: true };
-    const all = [self, ...others], order = model.seatOrder;
-    if (!order) return all;
-    const rank = ({ seat }: { seat: PlaySeat }) => { const i = order.indexOf(seat.id); return i < 0 ? order.length : i; };
-    return all.sort((a, b) => rank(a) - rank(b));
-  }, [model, view, access, opening, toggled, shownSeat]);
+  const band = useMemo(() => bandSeats(model, shownSeat?.seat.id, toggled, opening), [model, shownSeat, toggled, opening]);
+  useEffect(() => { setToggled((prev) => liveSeatChoices(prev, bandSeats(model, undefined, new Map()).map(({ seat }) => seat))); }, [model]);
+  const seats = useMemo(() => band.map((entry) => {
+    const { seat, self, shown, natural } = entry;
+    // A shown seat's lane is the board: its chip folds to its strip.
+    return { ...entry, groups: self ? [] : groupCards(seat.cards), open: !self && !shown && natural, readOnly: view.readOnly(seat.id) };
+  }), [band, view]);
   const toggleSeat = useCallback((id: string, open: boolean, empty: boolean) => {
     setToggled((prev) => new Map(prev).set(id, { open: !open, empty }));
   }, []);
   const fit = useMemo(() => {
     if (!box) return null;
-    const lane = (zone: PlayZone): FitLane => {
-      const groups = groupCards(zone.cards);
-      return {
-        slots: groups.length,
-        tapped: groups.filter(({ card }) => card.tapped).length,
-        tucked: Math.max(0, ...groups.map(({ card }) => attachmentTree(card).length)),
-        attached: groups.reduce((sum, { card }) => sum + attachmentTree(card).length, 0),
-        stacked: groups.filter(({ ids }) => ids.length > 1).length,
-      };
-    };
-    const rows = (shownSeat?.seat.battlefield ?? model.battlefield).map((row) => row.map(lane));
-    if (model.stack?.cards.length) rows[0] = [...(rows[0] ?? []), lane(model.stack)];
-    return fitCards({ ...box, rows, hand: model.hand.cards.length, opening,
-      seats: seats.map(({ seat, natural, shown, self }) => ({ open: natural, shown, self, out: Boolean(seat.out), lane: lane({ id: seat.id, label: seat.name, cards: seat.cards }) })) });
-  }, [box, model, opening, seats, shownSeat]);
+    const rows = (shownSeat?.seat.battlefield ?? model.battlefield).map((row) => row.map((lane) => fitLane(lane.cards)));
+    if (model.stack?.cards.length) rows[0] = [...(rows[0] ?? []), fitLane(model.stack.cards)];
+    return fitCards({ ...box, rows, hand: model.hand.cards.length, opening, seats: bandFit(band) });
+  }, [box, model, opening, band, shownSeat]);
   const sizing = (fit ? {
     '--game-card-w': `${fit.card}px`, '--game-hand-w': `${fit.hand}px`, '--game-hand-step': `${fit.handStep}px`,
   } : {}) as CSSProperties;
@@ -384,10 +364,11 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
       }}>
       <div ref={layout} className={styles.layout} style={sizing} data-reveal={model.handReveal ?? 'peek'} data-seats={seats.length > 0 || undefined}>
         {seats.length > 0 && <div className={styles.seats} role="group" aria-label="Players" data-scroll={fit?.seatScroll || undefined}>
-          {seats.map(({ seat, groups, open, shown, readOnly, self }, i) => <PlaySeatView key={seat.id} seat={seat} groups={groups} open={open}
+          {seats.map(({ seat, groups, open, shown, readOnly, self, player, handle }, i) => <PlaySeatView key={seat.id} seat={seat} groups={groups} open={open}
             onToggle={() => toggleSeat(seat.id, open, seat.cards.length === 0)} card={fit?.seatCards[i]} gap={fit?.seatGaps[i]}
-            width={fit?.seatWidths[i]} lit={lit === seat.id} self={self} shown={shown} readOnly={readOnly}
-            onShow={shown && self ? undefined : self || shown ? () => setFocus(null) : seat.battlefield && !seat.out ? () => setFocus(seat.id) : undefined} />)}
+            width={fit?.seatWidths[i]} lit={lit === seat.id} self={self} shown={shown} readOnly={readOnly} handle={handle}
+            // The viewer's chip returns to their own board; another shown board's chip unshows it.
+            onShow={shown && (self || player) ? undefined : self || shown ? () => setFocus(null) : seat.battlefield && !seat.out ? () => setFocus(seat.id) : undefined} />)}
         </div>}
         {opening ? <div className={styles.opening}>
           {hand}
@@ -479,15 +460,6 @@ function menuTitle(target: PlayMenuTarget, cards: ReadonlyMap<string, PlayCard>)
   return target.group.length > 1 ? `${target.group.length} × ${name}` : name;
 }
 
-/** The viewer's chip in the band: their totals, with no lane (their board is the field's). */
-function playerSeat(player: PlayPlayer): PlaySeat {
-  return {
-    id: player.id ?? 'player', name: player.name, life: player.life, counters: player.counters, damage: player.damage ?? [],
-    designations: player.designations, cards: [], attackers: player.attackers ?? 0, incoming: player.incoming ?? null,
-    ...(player.hint ? { hint: player.hint } : {}), ...(player.tone !== undefined ? { tone: player.tone } : {}),
-    ...(player.active ? { active: true } : {}),
-  };
-}
 function indexCards(model: PlayTableModel, seats: readonly PlaySeat[]): Map<string, PlayCard> {
   const map = new Map<string, PlayCard>();
   const add = (card: PlayCard) => { map.set(card.id, card); card.attachments?.forEach(add); };

@@ -432,12 +432,14 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
       const seat = seatOf(handle);
       if (seat === null || !inGame(seat)) return [];
       const items: PlayMenuItem[] = [];
-      // The creatures of the player whose board is shown attack; never that player.
-      if (playing && seat !== shown) {
-        const ready = f.zones.battlefield.filter((id) => f.objects[id].controller === shown && canAttackSeat(id, seat)
-          && looksReady(id) && f.objects[id].attacking !== seat);
+      if (playing) {
+        // The creatures of the player whose board is shown attack; never that player.
+        if (seat !== shown) {
+          const ready = f.zones.battlefield.filter((id) => f.objects[id].controller === shown && canAttackSeat(id, seat)
+            && looksReady(id) && f.objects[id].attacking !== seat);
+          items.push({ id: "attack-all", label: "Attack with all untapped creatures", disabled: !ready.length, onSelect: () => attack(ready, seat) });
+        }
         const on = f.zones.battlefield.filter((id) => f.objects[id].attacking === seat);
-        items.push({ id: "attack-all", label: "Attack with all untapped creatures", disabled: !ready.length, onSelect: () => attack(ready, seat) });
         if (on.length) items.push({ id: "attack-clear", label: "Remove its attackers from combat", onSelect: () => attack(on, null) });
       }
       // Any opponent may play one of the player's decks, or go back to a board.

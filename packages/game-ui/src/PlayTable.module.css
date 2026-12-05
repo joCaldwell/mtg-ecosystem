@@ -169,6 +169,8 @@
   gap: 1rem;
   min-block-size: 0;
 }
+/* The viewer's chip keeps its row above the opening hand (FitInput.opening reserves it). */
+.layout[data-seats] > .opening { grid-row: 2 / -1; }
 .opening > .hand { flex: none; inline-size: 100%; }
 .openingPrompt { max-inline-size: 100%; }
 

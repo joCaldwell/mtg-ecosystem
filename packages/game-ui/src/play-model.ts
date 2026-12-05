@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import type { FitLane, FitSeat } from './play-fit.ts';
 
 /** Display models for the interactive play table. The host fills them from
  * whatever it is allowed to show; the table reads no card text for meaning and
@@ -211,6 +212,10 @@ export interface PlayTableModel {
    * is not the player then `opponents`: such as while the player plays
    * another seat's side, so that no chip moves. Unlisted chips go last. */
   readonly seatOrder?: readonly string[];
+  /** The viewer's own seat, one of `opponents`, while the table shows
+   * another seat's side as `player`: that seat keeps the viewer's chip and
+   * `player` takes a seat chip, so switching sides moves no chip. */
+  readonly viewer?: string;
   /** Battlefield rows, front (toward the middle) first; lanes in a row sit side by side. */
   readonly battlefield: readonly (readonly PlayLane[])[];
   readonly hand: PlayZone;
@@ -474,4 +479,71 @@ export function groupCards(cards: readonly PlayCard[]): { card: PlayCard; ids: s
     return { card: group[group.length - 1]!, ids: group.map((card) => card.id),
       attacks: [...attacks.values()].sort((a, b) => a.attack.tone - b.attack.tone) };
   });
+}
+
+/** A chip in the band above the battlefield. */
+export interface BandSeat {
+  readonly seat: PlaySeat;
+  /** The viewer's own chip: never a lane; counters step in place. */
+  readonly self: boolean;
+  /** The chip of `model.player`, the side whose board the field shows by default. */
+  readonly player: boolean;
+  /** Its board is the one the field shows. */
+  readonly shown: boolean;
+  /** Whether its lane shows when its board is not the field's. */
+  readonly natural: boolean;
+  /** The seat handle its edits name; undefined edits the viewer's own side. */
+  readonly handle: string | undefined;
+}
+
+/** Every player's chip, in an order that never changes: the viewer's first
+ * (or where `seatOrder` puts it). `shown` is the seat whose board the field
+ * shows in place of the player's; `choices` the lanes the player opened or
+ * closed. While the opening hand is chosen only the player's chip shows. */
+export function bandSeats(model: PlayTableModel, shown: string | undefined, choices: ReadonlyMap<string, SeatChoice>, opening = false): BandSeat[] {
+  const opponents = model.opponents ?? [];
+  const viewer = model.viewer !== undefined && opponents.some((seat) => seat.id === model.viewer) ? model.viewer : undefined;
+  const own = viewer === undefined;
+  const cards = own ? [] : model.battlefield.flatMap((row) => row.flatMap((lane) => lane.cards));
+  const id = model.player.id ?? 'player';
+  const player: BandSeat = { seat: playerSeat(model.player, cards), self: own, player: true, shown: shown === undefined,
+    natural: !own && seatOpen(cards.length === 0, choices.get(id)), handle: own ? undefined : model.player.id };
+  if (opening) return [player];
+  const others = opponents.map((seat): BandSeat => seat.id === viewer
+    // The viewer's chip is never a lane, whichever side the field shows.
+    ? { seat: { ...withoutBoard(seat), cards: [] }, self: true, player: false, shown: seat.id === shown, natural: false, handle: seat.id }
+    : { seat, self: false, player: false, shown: seat.id === shown, natural: seatOpen(seat.cards.length === 0, choices.get(seat.id)), handle: seat.id });
+  const all = own ? [player, ...others] : [...others, player], order = model.seatOrder;
+  if (!order) return all;
+  const rank = ({ seat }: BandSeat) => { const i = order.indexOf(seat.id); return i < 0 ? order.length : i; };
+  return all.sort((a, b) => rank(a) - rank(b));
+}
+
+/** The band as the fit sizes it: each chip's lane, open or not. */
+export function bandFit(band: readonly BandSeat[]): FitSeat[] {
+  return band.map(({ seat, natural, shown, self }) => ({ open: natural, shown, self, out: Boolean(seat.out), lane: fitLane(seat.cards) }));
+}
+
+/** A lane's cards as the fit counts them. */
+export function fitLane(cards: readonly PlayCard[]): FitLane {
+  const groups = groupCards(cards);
+  return {
+    slots: groups.length,
+    tapped: groups.filter(({ card }) => card.tapped).length,
+    tucked: Math.max(0, ...groups.map(({ card }) => attachmentTree(card).length)),
+    attached: groups.reduce((sum, { card }) => sum + attachmentTree(card).length, 0),
+    stacked: groups.filter(({ ids }) => ids.length > 1).length,
+  };
+}
+
+function withoutBoard({ battlefield: _, ...seat }: PlaySeat): PlaySeat { return seat; }
+
+/** A player as a band chip: their totals and, given, their permanents. */
+function playerSeat(player: PlayPlayer, cards: readonly PlayCard[]): PlaySeat {
+  return {
+    id: player.id ?? 'player', name: player.name, life: player.life, counters: player.counters, damage: player.damage ?? [],
+    designations: player.designations, cards, attackers: player.attackers ?? 0, incoming: player.incoming ?? null,
+    ...(player.hint ? { hint: player.hint } : {}), ...(player.tone !== undefined ? { tone: player.tone } : {}),
+    ...(player.active ? { active: true } : {}),
+  };
 }

@@ -16,12 +16,15 @@ import styles from './PlaySeat.module.css';
  * With `onShow`, the name (or the header) shows the seat's board at full
  * size. `self` is the viewer's own chip: never a lane, a larger life total,
  * and counters and designations stepped and toggled in place. */
-export function PlaySeatView({ seat, open, onToggle, groups, card, gap, width, lit = false, self = false, shown: showing = false, onShow, readOnly = false }: {
+export function PlaySeatView({ seat, open, onToggle, groups, card, gap, width, lit = false, self = false, shown: showing = false, onShow, readOnly = false, handle = self ? undefined : seat.id }: {
   seat: PlaySeat;
   open: boolean;
   onToggle: () => void;
-  /** The viewer's chip: player edits go to the viewer, with no seat handle. */
+  /** The viewer's own chip. */
   self?: boolean;
+  /** The seat handle its edits name; undefined edits the viewer's own side.
+   * By default the seat's id, or none for the viewer's chip. */
+  handle?: string | undefined;
   /** This seat's board is the one shown at full size. */
   shown?: boolean;
   onShow?: (() => void) | undefined;
@@ -41,7 +44,6 @@ export function PlaySeatView({ seat, open, onToggle, groups, card, gap, width, l
   // Drops (attacks) are the viewer's own act; edits are the seat's.
   const drop = useDrop({ zone: seat.id }, false, true);
   const adapter = readOnly ? readOnlyAdapter(host) : host;
-  const handle = self ? undefined : seat.id;
   const [editing, setEditing] = useState(false);
   const [panel, setPanel] = useState<HTMLElement | null>(null);
   const [menu, setMenu] = useState<{ x: number; y: number; element: HTMLElement } | null>(null);
@@ -129,10 +131,10 @@ export function PlaySeatView({ seat, open, onToggle, groups, card, gap, width, l
         <div className={styles.chips} role="group" aria-label={`${seat.name}: counters`}>
           {/* The viewer's own step on hover and toggle off with a click; every
               counter and designation is also in the panel, by keyboard too. */}
-          {shown.map((badge) => <PlayBadgeView key={badge.key} badge={badge} className={styles.chip}
-            onAdjust={self && adapter.adjustPlayer ? (delta) => adapter.adjustPlayer!(badge.key, delta) : undefined} />)}
+          {shown.map((badge) => <PlayBadgeView key={badge.key} badge={badge} className={styles.chip} hover={self}
+            onAdjust={self && adapter.adjustPlayer ? (delta) => adapter.adjustPlayer!(badge.key, delta, handle) : undefined} />)}
           {active.map((d) => self ? <button key={d.key} type="button" className={styles.designation} aria-pressed="true"
-            title={d.label} aria-label={d.label} disabled={!adapter.toggleDesignation} onClick={() => adapter.toggleDesignation?.(d.key)}>
+            title={d.label} aria-label={d.label} disabled={!adapter.toggleDesignation} onClick={() => adapter.toggleDesignation?.(d.key, handle)}>
             {d.icon && <PlayIcon name={d.icon} />}
           </button> : <span key={d.key} className={styles.designation} title={d.label}>
             {d.icon && <PlayIcon name={d.icon} />}<span className={styles.hidden}>{d.label}</span>

@@ -145,34 +145,43 @@ test("a seat never narrows past its life controls and menu; seats that cannot al
   }
 });
 
-test("at 1280x800 with the drawer open, the board fits under the seat band, wrapped or not", () => {
+test("with the drawer open, the band wraps or scrolls by its seats alone, and an unwrapped band leaves the board its room", () => {
   const out = { lane: lane(0), open: false, out: true };
   const live = { lane: lane(3), open: true };
-  const box = { ...at1280, width: 890 }; // the log drawer takes the rest
-  const band = box.width - FIT.pad * 3 - FIT.rail;
+  const short = { ...at1280, width: 890 }, tall = { ...short, height: 900 }; // the log drawer takes the rest
+  const band = short.width - FIT.pad * 3 - FIT.rail;
   const early = [[lane(1)], [], [lane(3)]];
   const cases = [
     // Four pills narrow so the live seat keeps their row: no pill-only row.
-    { rows: crowded, seats: [out, out, out, out, live], wraps: false },
-    // Four live seats and a pill wrap while the board still fits under them...
-    { rows: early, seats: [out, live, live, live, live], wraps: true },
-    // ...and otherwise keep one row that scrolls inside itself.
-    { rows: small, seats: [out, live, live, live, live], wraps: false },
-    { rows: crowded, seats: [live, live, live, live, live], wraps: false },
+    { box: short, seats: [out, out, out, out, live], wraps: false },
+    // Four live seats and a pill keep one row that scrolls inside itself on
+    // a short table, and wrap on a taller one...
+    { box: short, seats: [out, live, live, live, live], wraps: false },
+    { box: tall, seats: [out, live, live, live, live], wraps: true },
+    { box: short, seats: [live, live, live, live, live], wraps: false },
   ];
-  for (const { rows: board, seats, wraps } of cases) {
-    const fit = fitCards({ ...box, rows: board, seats });
-    const rows = fit.seatScroll ? [seats.map((_, i) => i)] : bandRows(fit.seatWidths, band);
-    assert.equal(rows.length > 1, wraps, `${fit.seatWidths}`);
-    assert.equal(fit.seatScroll, !wraps && seats.filter((s) => !s.out).length > 1, `${fit.seatWidths}`);
-    assert.ok(fit.seatWidths.every((w, i) => w >= (seats[i].out ? FIT.seatPillMin : FIT.seatFloor)), `${fit.seatWidths}`);
-    const height = (i) => seats[i].out ? FIT.seatPillHeight + FIT.seatPillDrop
-      : FIT.seatStrip + FIT.laneBlock + fit.seatCards[i] * RATIO + FIT.seatCaption + FIT.seatFoot;
-    const seatBand = rows.reduce((sum, row) => sum + Math.max(...row.map(height)), 0) + FIT.seatGap * (rows.length - 1) + FIT.rowGap;
-    const used = board.reduce((sum, row, i) => sum + (i ? FIT.rowGap : 0) + FIT.laneBlock + fit.card * RATIO
-      + Math.max(...row.map((l) => l.tucked)) * peek(fit.card), 0);
-    const room = box.height - FIT.pad - FIT.seatTop - FIT.inset - FIT.rowGap - fit.hand * RATIO - seatBand;
-    assert.ok(used <= room, `${seats.length} seats, ${rows.length} rows: ${used} > ${room}`);
+  for (const { box, seats, wraps } of cases) {
+    // ...whichever board the field shows: the band never rewraps on a switch.
+    const fits = [early, small, crowded].map((board) => fitCards({ ...box, rows: board, seats }));
+    for (const fit of fits.slice(1)) {
+      assert.deepEqual(fit.seatWidths, fits[0].seatWidths);
+      assert.equal(fit.seatScroll, fits[0].seatScroll);
+    }
+    [early, small, crowded].forEach((board, b) => {
+      const fit = fits[b];
+      const rows = fit.seatScroll ? [seats.map((_, i) => i)] : bandRows(fit.seatWidths, band);
+      assert.equal(rows.length > 1, wraps, `${fit.seatWidths}`);
+      assert.equal(fit.seatScroll, !wraps && seats.filter((s) => !s.out).length > 1, `${fit.seatWidths}`);
+      assert.ok(fit.seatWidths.every((w, i) => w >= (seats[i].out ? FIT.seatPillMin : FIT.seatFloor)), `${fit.seatWidths}`);
+      if (wraps && board === crowded) return; // a crowded board under a wrapped band falls to FIT.min
+      const height = (i) => seats[i].out ? FIT.seatPillHeight + FIT.seatPillDrop
+        : FIT.seatStrip + FIT.laneBlock + fit.seatCards[i] * RATIO + FIT.seatCaption + FIT.seatFoot;
+      const seatBand = rows.reduce((sum, row) => sum + Math.max(...row.map(height)), 0) + FIT.seatGap * (rows.length - 1) + FIT.rowGap;
+      const used = board.reduce((sum, row, i) => sum + (i ? FIT.rowGap : 0) + (row.length ? FIT.laneBlock + fit.card * RATIO
+        + Math.max(...row.map((l) => l.tucked)) * peek(fit.card) : FIT.emptyRow), 0);
+      const room = box.height - FIT.pad - FIT.seatTop - FIT.inset - FIT.rowGap - fit.hand * RATIO - seatBand;
+      assert.ok(used <= room, `${seats.length} seats, ${rows.length} rows: ${used} > ${room}`);
+    });
   }
 });
 
@@ -223,4 +232,29 @@ test("the viewer's chip always heads the band; showing a seat's board moves no c
   const theirs = fitCards({ ...at1440, rows: small, seats: seats.map((seat, i) => i === 1 ? { ...seat, shown: true } : seat) });
   assert.deepEqual(theirs.seatWidths, mine.seatWidths);
   assert.ok(theirs.card >= mine.card, `${theirs.card} ${mine.card}`);
+  // Nor does the board shown change the band's rows: six seats at 1100x650,
+  // from a crowded board of your own to a seat whose board is nearly bare
+  // (which once wrapped five 176px chips over a 914px one).
+  const bare = [[lane(0)], [lane(0)], [lane(1)]];
+  for (const six of [[self, empty, open(3), empty, empty, empty], [self, open(7), open(2), empty, open(4), open(1)]]) {
+    for (const box of [{ ...at1280, width: 1100, height: 650 }, at1280, at1440]) {
+      const own = fitCards({ ...box, rows: crowded, seats: six });
+      for (const [shown, rows] of [[2, bare], [3, small], [4, crowded]]) {
+        const other = fitCards({ ...box, rows, seats: six.map((seat, i) => ({ ...seat, shown: i === shown })) });
+        assert.deepEqual(other.seatWidths, own.seatWidths, `${box.width}x${box.height}, seat ${shown}`);
+        assert.equal(other.seatScroll, own.seatScroll, `${box.width}x${box.height}, seat ${shown}`);
+      }
+    }
+  }
+});
+
+test("the opening hand keeps the viewer's chip above it and still fits with its choice", () => {
+  const self = { lane: lane(0), open: false, self: true };
+  for (const box of [at1280, at1440, at1920, { ...at1280, width: 1100, height: 650 }]) {
+    const bare = fitCards({ ...box, rows: [], opening: true });
+    const opening = fitCards({ ...box, rows: [], opening: true, seats: [self] });
+    assert.equal(opening.seatWidths.length, 1);
+    assert.ok(opening.hand <= bare.hand, `${box.width}: ${opening.hand} ${bare.hand}`);
+    assert.ok(FIT.seatStrip + FIT.rowGap + opening.hand * RATIO + FIT.promptRoom + FIT.pad * 2 <= box.height, `${box.width}: ${opening.hand}`);
+  }
 });

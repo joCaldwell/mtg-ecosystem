@@ -38,8 +38,9 @@ prompts, yields and dev mode, MTGO multiplayer layout.
 - **Layout.** A seat bar heads the table: your chip first, then opponents in
   turn order, each with life, counters, designations and a menu (counters and
   designations panel). Your chip has the larger life total and is never a
-  lane; solo it is the whole bar. Order and widths never change: showing
-  another board only highlights its chip, which folds to its strip. The rail
+  lane; solo it is the whole bar, and it stays above the opening hand. Order,
+  widths and rows never change: showing or playing another board only marks
+  its chip, which folds to its strip. The rail
   holds your command zone (commander with tax badge) and the library,
   graveyard and exile piles, set back while another board shows. In a live
   game your life and counters are the engine's, read-only like opponents'.
