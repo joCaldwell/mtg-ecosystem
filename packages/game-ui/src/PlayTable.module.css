@@ -68,11 +68,11 @@
    (an opponent area joins above only when there are opponents). Lanes pack
    from the left and carry no visible title: the cards show which lane is which. */
 /* The rows share the board's spare height, so the lanes reach the hand with
-   no empty band; each lane keeps its cards bottom-aligned, centred in its band. */
-.row { display: flex; flex: 1 0 auto; flex-wrap: wrap; justify-content: flex-start; align-items: stretch; gap: .5rem; }
-/* Empty lanes, and rows of them, take no height: a drop on the field finds the row. */
-.row:not(:has([data-play-slot])) { display: none; }
-.lane:not(:has([data-play-slot])) { display: none; }
+   no empty band; each lane keeps its cards bottom-aligned, centred in its band.
+   Every row stays, empty or not, so each lane is always a drop target; an
+   empty one keeps at least FIT.emptyRow (play-fit.ts). */
+.row { display: flex; flex: 1 0 auto; flex-wrap: wrap; justify-content: flex-start; align-items: stretch; gap: .5rem; min-block-size: 2.5rem; }
+/* The board reads as one surface: a lane shows only during a drag. */
 .lane {
   position: relative;
   display: flex;
@@ -85,20 +85,20 @@
   padding: .25rem;
   border: 1px dashed transparent;
   border-radius: .625rem;
-  background: rgb(255 255 255 / .018);
-  transition: background var(--game-fast), border-color var(--game-fast);
+  transition: background var(--game-fast), border-color var(--game-fast), box-shadow var(--game-fast);
 }
 .lane[data-stack] { flex: none; background: rgb(106 163 255 / .05); }
 /* A lane past its smallest cards overlaps them, keeping each card's left edge and title. */
 .lane[data-overlap] > [data-play-slot] ~ [data-play-slot] { margin-inline-start: var(--game-lane-shift); }
-/* During a drag only legal destinations show a faint outline; the one under
-   the pointer is plainly stronger. The field itself only shows as a target. */
-.lane[data-eligible], .hand[data-eligible] { border-color: rgb(255 255 255 / .22); }
+/* During a drag each legal destination shows as a faint band; the one under
+   the pointer is plainly the target. Only colours change, never sizes. */
+.lane[data-eligible] { border-color: rgb(255 255 255 / .1); background: rgb(255 255 255 / .02); }
+.hand[data-eligible] { border-color: rgb(255 255 255 / .22); }
 .lane[data-target], .hand[data-target] {
   border-style: solid;
-  border-color: var(--game-accent);
-  background: var(--game-selection);
-  box-shadow: inset 0 0 0 1px var(--game-accent);
+  border-color: color-mix(in srgb, var(--game-accent) 70%, transparent);
+  background: color-mix(in srgb, var(--game-accent) 9%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--game-accent) 25%, transparent);
 }
 /* Another player's board, shown at full size: its frame takes the seat's colour. */
 .field[data-seat] {
@@ -106,7 +106,8 @@
   background: color-mix(in srgb, var(--game-seat) 5%, transparent);
   box-shadow: inset 0 3px 0 var(--game-seat), inset 0 0 0 1px color-mix(in srgb, var(--game-seat) 55%, transparent);
 }
-.field[data-target] { outline: 2px solid var(--game-accent); outline-offset: -2px; background: rgb(106 163 255 / .05); }
+/* Between lanes the host picks the row: the field shows only a faint outline. */
+.field[data-target] { outline-color: rgb(255 255 255 / .18); }
 .box {
   position: absolute;
   border: 1px solid var(--game-accent);
