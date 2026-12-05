@@ -40,13 +40,18 @@ export interface SyncState {
   landed: boolean | null;
 }
 const EMPTY_UI: TableUi = { selected: [], pinned: null, draft: { text: "", oracle_id: null, request_id: "" } };
-/** A table change waiting in the queue: an action (built when its turn
- * comes, or already known), or a new game. */
-interface Change { action: PlaytestAction | null; build: Build | null; start: boolean; dropped: boolean; shown?: boolean }
+/** A table change waiting in the queue: an action (known, or built when its
+ * turn comes), or a new game. `sent` is the table it was sent against. */
+interface Change {
+  action: PlaytestAction | null; build: Build | null; start: boolean; dropped: boolean; shown?: boolean;
+  sent?: { id: string; version: number };
+}
 /** A job that found its change dropped: it leaves the save state alone. */
 const SKIPPED = Symbol("skipped");
 /** The same table by content, so a confirmed prediction keeps the object the
- * page already shows and nothing re-renders or moves. */
+ * page already shows and nothing re-renders or moves. The frame and UI are
+ * compared whole; the rest by size, since the server bumps the version with
+ * every saved change. */
 function sameTable(a: PlaytestView, b: PlaytestView): boolean {
   const x = a.session, y = b.session;
   return x.id === y.id && x.version === y.version && x.past.length === y.past.length && x.future.length === y.future.length
@@ -83,7 +88,7 @@ export class PlaytestSync {
   private open = false;
   /** The table a failed action or new game was sent against, until a reread
    * shows whether it landed. */
-  private uncertain: { id: string; version: number } | null = null;
+  private uncertain: { id: string; version: number; refused?: boolean } | null = null;
   private edited = zero();
   private sent = zero();
   private acked = zero();
@@ -145,10 +150,13 @@ export class PlaytestSync {
     return true;
   }
   /** Shows the server's table with each queued action it can predict, in
-   * order, up to the first it cannot. */
+   * order, up to the first it cannot. An action the server's table already
+   * includes (a reread that overtook its answer) is not applied again. */
   private show() {
     let view = this.server, behind = 0;
+    const saved = this.server?.session;
     for (const change of this.changes) {
+      if (change.sent && saved && (saved.id !== change.sent.id || saved.version > change.sent.version)) continue;
       const next = !behind && view && change.action ? this.io.predict(view, change.action) : null;
       change.shown = !!next;
       if (next) view = next;
@@ -162,11 +170,15 @@ export class PlaytestSync {
   private settle(change: Change) {
     this.changes = this.changes.filter((c) => c !== change);
   }
-  /** A refused change goes, with every action queued after it, which was
-   * built on its result; the table shows the server's again. */
+  /** A refused change goes, with every action queued after it up to the next
+   * new game, which were built on its result; the table shows the server's
+   * again. */
   private refuse(change: Change, error: unknown) {
     const at = this.changes.indexOf(change), gone = [change];
-    for (const later of this.changes.slice(at + 1)) if (!later.start) gone.push(Object.assign(later, { dropped: true }));
+    for (const later of this.changes.slice(at + 1)) {
+      if (later.start) break;
+      gone.push(Object.assign(later, { dropped: true }));
+    }
     this.changes = this.changes.filter((c) => !gone.includes(c));
     this.show();
     if (gone.some((c) => c.shown)) this.set({ rollback: { error: error instanceof Error ? error.message : String(error) } });
@@ -279,7 +291,7 @@ export class PlaytestSync {
         // table means the action landed and an unchanged one means it did not.
         const was = this.uncertain;
         this.uncertain = null;
-        this.set({ landed: !!read && read.session.id === was.id && read.session.version > was.version });
+        this.set({ landed: !was.refused && !!read && read.session.id === was.id && read.session.version > was.version });
       }
       this.set({ error: null, failure: null });
       if (read && UI_FIELDS.some(this.unsent) && this.timer === null) void this.flush();
@@ -365,11 +377,14 @@ export class PlaytestSync {
         return;
       }
       if (change.build) this.show();
-      this.uncertain = { id: s.id, version: s.version };
+      this.uncertain = change.sent = { id: s.id, version: s.version };
       this.set({ landed: null });
       try {
         applied = (await this.io.act(s.id, s.version, change.action)).playtest;
       } catch (e) {
+        // A 4xx answer saved nothing, even if another tab's save follows.
+        const status = (e as { status?: unknown }).status;
+        if (typeof status === "number" && status >= 400 && status < 500) this.uncertain = { ...this.uncertain, refused: true };
         this.refuse(change, e);
         throw e;
       }

@@ -264,3 +264,17 @@ test("a change only the server can work out holds back the table and every chang
   await respond("act");
   assert.deepEqual(server.moved, ["c1", "c2"]);
 });
+
+test("a reread that overtakes an action's answer never shows the action twice", async () => {
+  const server = new Server();
+  const { tab, commit, respond } = await opened(server, predictMove);
+  // The reread waits for an idle queue; the move is queued just after it.
+  void tab.reload();
+  const done = tab.act({ type: "move", ids: ["c2"], zone: "graveyard" });
+  await commit("act");
+  await respond("get");
+  assert.deepEqual(moved(tab.state.view), ["c2"], "the reread already holds the move");
+  await respond("act");
+  assert.deepEqual(moved((await done)!), ["c2"]);
+  assert.deepEqual(moved(tab.state.view), ["c2"]);
+});

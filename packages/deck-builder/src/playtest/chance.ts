@@ -22,10 +22,11 @@ export function randomUUID(): string {
 
 /** Runs `work` with chance refused. */
 export function withoutChance<T>(work: () => T): T {
+  const was = allowed;
   allowed = false;
   try {
     return work();
   } finally {
-    allowed = true;
+    allowed = was;
   }
 }
