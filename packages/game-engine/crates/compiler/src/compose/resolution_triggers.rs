@@ -17,67 +17,37 @@ fn reject(field: &str) -> Failure {
     )
 }
 
-/// Register a one-shot ability with its own scope (CR 603.7a, 603.7e).
+/// Register a delayed ability with its own scope (CR 603.7a, 603.7e).
 pub(crate) fn delayed(
     effect: &ast::EffectCreateDelayedTrigger,
     context: Context,
     source_block: u32,
     enclosing: &SpellProgram,
+    watched_target: Option<u32>,
 ) -> Result<Instruction, Failure> {
-    let reject = |field| {
-        unsupported(
-            "effects.steps",
-            format!("verb:create-delayed-trigger:{field}"),
-        )
-    };
-    if matches!(effect.trigger.as_ref(), ast::Trigger::Leaves(_)) {
-        return Err(reject("departure_capture"));
-    }
-    if effect.occurrence != ast::EffectCreateDelayedTriggerOccurrence::Next {
-        return Err(reject("occurrence"));
-    }
-    use ast::{PhaseName, Trigger, TriggerAnyOfInPhasePhase, TriggerVariant37Whose, TurnOwner};
-    let trigger = effect.trigger.as_ref();
-    // CR 511.2, 603.7b: "at end of combat" names the first such step
-    // to begin after registration, without a printed "next".
-    if effect.next_only.is_none()
-        && !matches!(trigger, Trigger::Variant37(phase) if phase.phase == PhaseName::EndOfCombat)
-    {
-        return Err(reject("nextOnly"));
-    }
-    let event = match trigger {
-        Trigger::Variant37(phase) if trigger.first_unread_field(&["phase", "whose"]).is_none() => {
-            let step = match phase.phase {
-                PhaseName::EndStep => BeginningStep::End,
-                PhaseName::Upkeep => BeginningStep::Upkeep,
-                PhaseName::EndOfCombat => BeginningStep::EndOfCombat,
-                _ => return Err(reject("trigger")),
-            };
-            let active = match phase.whose.as_ref() {
-                TriggerVariant37Whose::TurnOwner(TurnOwner::EachPlayer) => PlayerExpr::EachPlayer,
-                TriggerVariant37Whose::TurnOwner(TurnOwner::Your) => PlayerExpr::you(context),
-                _ => return Err(reject("trigger")),
-            };
-            // The admitted end-of-combat wording has no player filter.
-            if step == BeginningStep::EndOfCombat && active != PlayerExpr::EachPlayer {
-                return Err(reject("trigger"));
+    let reject = delayed_reject;
+    let event = match effect.duration.as_deref() {
+        None => delayed_step(effect, context)?,
+        Some(ast::Duration::ThisTurn(_)) => {
+            if effect.occurrence != ast::EffectCreateDelayedTriggerOccurrence::Each
+                || effect.next_only.is_some()
+            {
+                return Err(reject("occurrence"));
             }
-            DelayedEvent::step(step, active, false)
+            DelayedEvent::target_dies_this_turn(watched_target.ok_or_else(|| reject("duration"))?)
         }
-        Trigger::PhaseInTurn(phase)
-            if trigger.first_unread_field(&["phase", "turn"]).is_none()
-                && phase.phase == TriggerAnyOfInPhasePhase::Upkeep
-                && matches!(phase.turn.as_ref(), ast::TurnRef::Next(next) if next.whose.is_none()) =>
-        {
-            DelayedEvent::step(BeginningStep::Upkeep, PlayerExpr::EachPlayer, true)
-        }
-        _ => return Err(reject("trigger")),
+        Some(_) => return Err(reject("duration")),
     };
     let [sentence] = effect.effects.as_slice() else {
         return Err(reject("effects"));
     };
     let child = sole_step(sentence).ok_or_else(|| reject("effects"))?;
-    let capture_from = if let ast::Effect::MoveZone(movement) = child {
+    let mut scope = Scope::default();
+    let capture_from = if event.this_turn {
+        scope.event = crate::operands::EventRoles::of(&event.pattern);
+        scope.spell_source = context == Context::Spell;
+        None
+    } else if let ast::Effect::MoveZone(movement) = child {
         // CR 400.7j, 603.7c: the owner return names the actual exile of
         // the immediately preceding announced target.
         let producer = crate::references::objects_result_instruction(&movement.what)
@@ -102,6 +72,7 @@ pub(crate) fn delayed(
     } else {
         created_result(child, enclosing, context)?
     };
+    scope.captured_result = capture_from;
     let mut program = SpellProgram::instructions(SpellTiming::Instant);
     direct_sentence(sentence)?;
     let body = std::slice::from_ref(sentence);
@@ -110,10 +81,7 @@ pub(crate) fn delayed(
         body,
         source_block as usize,
         &mut BTreeMap::new(),
-        Scope {
-            captured_result: capture_from,
-            ..Scope::default()
-        },
+        scope,
         Context::Triggered,
         // CR 603.7, 603.12: the created trigger is its own ability.
         &VarIds::default(),
@@ -126,6 +94,67 @@ pub(crate) fn delayed(
         },
         source_block,
     })
+}
+
+fn delayed_reject(field: &str) -> Failure {
+    unsupported(
+        "effects.steps",
+        format!("verb:create-delayed-trigger:{field}"),
+    )
+}
+
+fn delayed_step(
+    effect: &ast::EffectCreateDelayedTrigger,
+    context: Context,
+) -> Result<DelayedEvent, Failure> {
+    use ast::{PhaseName, Trigger, TriggerAnyOfInPhasePhase, TriggerVariant37Whose, TurnOwner};
+    let reject = delayed_reject;
+    let trigger = effect.trigger.as_ref();
+    if matches!(trigger, Trigger::Leaves(_)) {
+        return Err(reject("departure_capture"));
+    }
+    if effect.occurrence != ast::EffectCreateDelayedTriggerOccurrence::Next {
+        return Err(reject("occurrence"));
+    }
+    // CR 511.2, 603.7b: "at end of combat" names the first such step
+    // to begin after registration, without a printed "next".
+    if effect.next_only.is_none()
+        && !matches!(trigger, Trigger::Variant37(phase) if phase.phase == PhaseName::EndOfCombat)
+    {
+        return Err(reject("nextOnly"));
+    }
+    match trigger {
+        Trigger::Variant37(phase) if trigger.first_unread_field(&["phase", "whose"]).is_none() => {
+            let step = match phase.phase {
+                PhaseName::EndStep => BeginningStep::End,
+                PhaseName::Upkeep => BeginningStep::Upkeep,
+                PhaseName::EndOfCombat => BeginningStep::EndOfCombat,
+                _ => return Err(reject("trigger")),
+            };
+            let active = match phase.whose.as_ref() {
+                TriggerVariant37Whose::TurnOwner(TurnOwner::EachPlayer) => PlayerExpr::EachPlayer,
+                TriggerVariant37Whose::TurnOwner(TurnOwner::Your) => PlayerExpr::you(context),
+                _ => return Err(reject("trigger")),
+            };
+            // The admitted end-of-combat wording has no player filter.
+            if step == BeginningStep::EndOfCombat && active != PlayerExpr::EachPlayer {
+                return Err(reject("trigger"));
+            }
+            Ok(DelayedEvent::step(step, active, false))
+        }
+        Trigger::PhaseInTurn(phase)
+            if trigger.first_unread_field(&["phase", "turn"]).is_none()
+                && phase.phase == TriggerAnyOfInPhasePhase::Upkeep
+                && matches!(phase.turn.as_ref(), ast::TurnRef::Next(next) if next.whose.is_none()) =>
+        {
+            Ok(DelayedEvent::step(
+                BeginningStep::Upkeep,
+                PlayerExpr::EachPlayer,
+                true,
+            ))
+        }
+        _ => Err(reject("trigger")),
+    }
 }
 
 /// The instruction whose created objects the delayed `step` acts on: the

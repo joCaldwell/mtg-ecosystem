@@ -58,7 +58,12 @@ export type LocalControl = Base &
         readonly maximum: number;
         readonly ordered: boolean;
       }
-    | { readonly kind: 'quantity'; readonly maxDigits: number }
+    | {
+        readonly kind: 'quantity';
+        readonly maxDigits: number;
+        /** What the number is for: the decision's source, where the viewer is permitted it. */
+        readonly subject?: Option;
+      }
     | {
         readonly kind: 'counts';
         readonly slots: readonly {
@@ -173,6 +178,14 @@ export function candidateOption(
       : c?.candidate === 'replacement' && c.choice.kind === 'source'
         ? c.choice.object
         : null;
+  // A stack candidate names the stack object as the table shows it: its
+  // display name first, never text that is only its handle.
+  if (c?.candidate === 'stack') {
+    const shown = labels.find((l) => l.handle === c.stack)?.name;
+    const text = label?.text && label.text !== c.stack ? label.text : null;
+    const source = label?.source?.text && label.source.text !== c.stack ? label.source.text : '';
+    return { id: String(index), label: shown || text || 'Stack item', detail: source, object: c.stack };
+  }
   const identity = candidateObject(c);
   const name = identity && labels.find((l) => l.handle === identity)?.name;
   if (object !== null)
@@ -190,7 +203,7 @@ export function candidateOption(
     label: [label?.text || (c ? candidateFallback(c) : 'Option'), isBackFaceAction && label?.text ? null : name]
       .filter(Boolean)
       .join(' · '),
-    detail: label?.source?.text ?? identity ?? (c?.candidate === 'stack' ? c.stack : ''),
+    detail: label?.source?.text ?? identity ?? '',
     ...(identity ? { object: identity } : {}),
   };
 }
@@ -254,8 +267,14 @@ export function decisionSurface(
         minimum: shape.min,
         maximum: shape.max,
       });
-    case 'number':
-      return supported({ ...base, kind: 'quantity', maxDigits: 65536 });
+    case 'number': {
+      const source = context?.source;
+      const name = source?.object ? labels.find((l) => l.handle === source.object)?.name : null;
+      const subject: Option | null = source
+        ? { id: 'source', label: name || source.text, detail: name ? source.text : '', ...(source.object ? { object: source.object } : {}) }
+        : null;
+      return supported({ ...base, kind: 'quantity', maxDigits: 65536, ...(subject ? { subject } : {}) });
+    }
     case 'distribute':
       return supported({
         ...base,

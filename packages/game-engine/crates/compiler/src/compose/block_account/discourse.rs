@@ -379,30 +379,47 @@ impl Walker<'_> {
     /// CR 608.2c: what an object anaphor names (module docs).
     pub(super) fn antecedent(&self, anaphor: &Anaphor<'_>) -> Proof<ResolvedRef> {
         let path = anaphor.path;
-        // CR 603.7c: a delayed trigger's instructions may name its own
-        // event's object, which the account does not model.
-        if self
-            .delayed_events
-            .iter()
-            .any(|d| path.starts_with(d.as_str()))
-        {
-            return Err(no("ref:unrepresented"));
-        }
+        // CR 603.7c–e: a delayed body's event is independent of the
+        // registering ability. Run the same antecedent proof with its own
+        // printed event roles. Its registration header was read separately.
+        let local = self.delayed_body(path).and_then(|(at, delayed)| {
+            let header = format!("{at}/trigger");
+            let roles = trigger_object_mentions(&delayed.trigger, &header);
+            (!roles.is_empty() || self.tree.filled(&format!("{header}/what"))).then(|| {
+                let named = roles
+                    .into_iter()
+                    .map(|(at, role)| (Named::TriggerRole { role, alias: false }, at))
+                    .collect::<Vec<_>>();
+                (&*delayed.trigger, named)
+            })
+        });
+        let (trigger, named) = match &local {
+            Some((trigger, named)) if anaphor.one => (Some(*trigger), named.as_slice()),
+            Some(_) => return Err(no("ref:unrepresented")),
+            None => (self.trigger, self.named.as_slice()),
+        };
+        let grouped = trigger.is_some_and(ast::Trigger::grouped);
         let mut agreement = Agreement::default();
         let mut candidates: Vec<Referent> = vec![];
-        for (named, at) in &self.named {
-            if !self.visible(anaphor, named, at)? || !self.agrees(anaphor, named, at) {
+        for (named, at) in named {
+            if !self.visible(anaphor, named, at)? || !self.agrees(anaphor, named, at, trigger) {
                 continue;
             }
-            let Some(candidate) = self.referent(anaphor, named, at)? else {
+            let Some(candidate) = self.referent(anaphor, named, at, grouped)? else {
                 continue;
             };
             agreement.observe(self, anaphor, named, at, &candidate);
             push(&mut candidates, candidate);
         }
         agreement.filter(&mut candidates);
+        if local.is_some() && candidates.is_empty() {
+            return Err(no("ref:unrepresented"));
+        }
         let pick = self.salient(anaphor, candidates, &agreement)?;
         let mut entry = pick.named.map_err(no)?;
+        if local.is_some() && !matches!(entry, ResolvedRef::EventObject(_)) {
+            return Err(no("ref:unrepresented"));
+        }
         // CR 400.7, 603.7e: when the enclosing event explicitly names
         // the source, its object is the creating ability's source
         // incarnation. A delayed ability has no enclosing event binding.
@@ -539,7 +556,13 @@ impl Walker<'_> {
     }
 
     /// Stage 2: whether the mention agrees with the anaphor's noun.
-    fn agrees(&self, anaphor: &Anaphor<'_>, named: &Named, at: &str) -> bool {
+    fn agrees(
+        &self,
+        anaphor: &Anaphor<'_>,
+        named: &Named,
+        at: &str,
+        trigger: Option<&ast::Trigger>,
+    ) -> bool {
         // A cast's bare spell filter is available to a noun restating
         // its class. It has no standalone object pronoun in the trigger.
         if matches!(
@@ -569,7 +592,7 @@ impl Walker<'_> {
             }
             if matches!(named, Named::TriggerRole { .. })
                 && matches!(
-                    self.trigger,
+                    trigger,
                     Some(
                         ast::Trigger::Enters(_)
                             | ast::Trigger::Attacks(_)
@@ -777,7 +800,13 @@ impl Walker<'_> {
 
     /// Stage 3: the mention's referent and tier. `None` is a mention that
     /// names no object (a player).
-    fn referent(&self, anaphor: &Anaphor<'_>, named: &Named, at: &str) -> Proof<Option<Referent>> {
+    fn referent(
+        &self,
+        anaphor: &Anaphor<'_>,
+        named: &Named,
+        at: &str,
+        grouped: bool,
+    ) -> Proof<Option<Referent>> {
         let path = anaphor.path;
         let (_, at_local) = mode_split(at);
         let (_, path_local) = mode_split(path);
@@ -843,7 +872,7 @@ impl Walker<'_> {
                     Tier::Subject
                 };
                 // CR 603.2c: a grouped mention names multiple objects.
-                if self.grouped {
+                if grouped {
                     let entry = if self.proves_event_member_noun(anaphor, at) {
                         Ok(event_members(*role, at))
                     } else {
