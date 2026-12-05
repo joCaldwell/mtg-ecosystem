@@ -1764,7 +1764,27 @@ fn publish_full(
                 .filter(|o| _txn.visible_to(viewer, o))
                 .collect()
         };
+        let ids = current.iter().map(|object| object.id);
+        let current_set = ids.clone().collect::<BTreeSet<_>>();
         let previous_handles = &_txn.state.knowledge.visibility[v as usize].handles;
+        // CR 701.20, 701.22, 701.25: the viewer sees the prefix in
+        // its bound order. Use that order even if the current library
+        // order has changed since the inspection.
+        let mut looked_set = BTreeSet::new();
+        let looked = looked_prefix
+            .into_iter()
+            .flatten()
+            .copied()
+            .chain(
+                _txn.visible_inspected_cards(viewer)
+                    .filter(|id| matches!(_txn.zone(*id), Some(Zone::Library { .. }))),
+            )
+            .filter(|id| {
+                current_set.contains(id)
+                    && previous_handles.handle_for(*id).is_none()
+                    && looked_set.insert(*id)
+            })
+            .collect::<Vec<_>>();
         // CR 402.3, 701.20, 701.23: inspected hands and searched library
         // cards have identities but no disclosed order. A looked-at prefix
         // and a player-chosen order are separate from these groups.
@@ -1776,21 +1796,12 @@ fn publish_full(
                     && matches!(object.zone, Zone::Library { .. })
                     && _txn.search_library_visible(viewer, object.id))
                 && previous_handles.handle_for(object.id).is_none()
+                && !looked_set.contains(&object.id)
         });
-        let disclosed = actuals::unordered_visibility_order(_txn, unordered);
+        let disclosed =
+            actuals::unordered_visibility_order(_txn, unordered.map(|object| object.id));
         let disclosed_set = disclosed.iter().copied().collect::<BTreeSet<_>>();
         let mut disclosed = disclosed.into_iter();
-        let ids = current.iter().map(|object| object.id);
-        let current_set = ids.clone().collect::<BTreeSet<_>>();
-        // CR 701.22, 701.25: the chooser sees a looked-at prefix in
-        // positional order. New aliases follow the same entitled order.
-        let looked = looked_prefix
-            .into_iter()
-            .flatten()
-            .copied()
-            .filter(|id| current_set.contains(id) && previous_handles.handle_for(*id).is_none())
-            .collect::<Vec<_>>();
-        let looked_set = looked.iter().copied().collect::<BTreeSet<_>>();
         let mut looked = looked.into_iter();
         let ids = ids.map(|id| {
             if disclosed_set.contains(&id) {

@@ -429,20 +429,10 @@ fn complete_search(
     txn: &mut RulesTxn,
     task: Task,
     chooser: PlayerId,
-    mut found: Vec<ObjectId>,
+    found: Vec<ObjectId>,
 ) -> Result<(), String> {
     let search = txn.search_operands(&task)?.1.clone();
-    if RulesTxn::search_enters(&search.to) && search.from != SelectionZone::Graveyard {
-        // CR 701.23, 614.12: the found set has no printed order. Use the
-        // disclosure order for individual entry offers as well as arrival.
-        let cards = found
-            .iter()
-            .map(|&id| txn.current(id))
-            .collect::<Result<Vec<_>, _>>()?;
-        found = actuals::unordered_visibility_order(txn, cards.into_iter());
-    } else {
-        found.sort();
-    }
+    let found = order_found_cards(txn, &search, found);
     if search.reveal && !found.is_empty() {
         txn.commit(
             ProposedEvent::RevealFound {
@@ -489,6 +479,23 @@ fn complete_search(
         );
     }
     txn.route_found_cards(task, chooser, &search, found)
+}
+
+fn order_found_cards(
+    txn: &RulesTxn,
+    search: &SearchSpec,
+    mut found: Vec<ObjectId>,
+) -> Vec<ObjectId> {
+    if matches!(search.to, Destination::Battlefield { .. })
+        && search.from != SelectionZone::Graveyard
+    {
+        // CR 701.23, 614.12: the found set has no printed order. Use the
+        // disclosure order for individual entry offers as well as arrival.
+        actuals::unordered_visibility_order(txn, found.into_iter())
+    } else {
+        found.sort();
+        found
+    }
 }
 fn search_cause(txn: &RulesTxn, task: &Task) -> Result<BatchCause, String> {
     let (_, block) = txn.node_at(task)?;
@@ -782,6 +789,8 @@ fn validate_search(txn: &RulesTxn, task: &Task, progress: &SearchProgress) -> Re
                 as usize;
             RulesTxn::search_enters(&search.to)
                 && valid_found(found)?
+                && (search.to == Destination::OneTappedRestOwnerHand
+                    || order_found_cards(txn, search, found.clone()) == *found)
                 && txn.valid_entry_answers(
                     chooser,
                     maximum,

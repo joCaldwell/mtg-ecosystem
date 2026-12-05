@@ -38,6 +38,15 @@ impl RulesTxn {
         inspection_viewer(self, viewer)
     }
 
+    /// The order of the cards shown to this seat by the active inspection.
+    #[inline]
+    pub(in crate::engine) fn visible_inspected_cards(
+        &self,
+        viewer: PlayerId,
+    ) -> impl Iterator<Item = ObjectId> + '_ {
+        visible_inspected_cards(self, viewer)
+    }
+
     /// Remember what each seat saw: a reveal in every seat, a look in the
     /// viewer's alone.
     #[inline]
@@ -72,6 +81,27 @@ fn inspection_viewer(txn: &RulesTxn, viewer: PlayerId) -> bool {
     txn.active_kernel_task()
         .is_some_and(|task| txn.is_live(viewer) && task.inspected_by(viewer))
 }
+
+fn visible_inspected_cards(
+    txn: &RulesTxn,
+    viewer: PlayerId,
+) -> impl Iterator<Item = ObjectId> + '_ {
+    txn.active_kernel_task()
+        .filter(move |_| txn.is_live(viewer))
+        .into_iter()
+        .flat_map(|task| task.bindings.values())
+        .filter_map(move |binding| match binding {
+            Binding::Inspected { cards, shown_to }
+                if *shown_to == Shown::All || *shown_to == Shown::Only(viewer) =>
+            {
+                Some(cards)
+            }
+            _ => None,
+        })
+        .flatten()
+        .copied()
+}
+
 fn remember_inspection_impl(
     txn: &mut RulesTxn,
     cards: &[ObjectId],
@@ -157,7 +187,7 @@ fn inspected_cards(
                 .objects
                 .values()
                 .filter(|object| object.zone == Zone::Hand { owner: player });
-            let cards = actuals::unordered_visibility_order(txn, hand);
+            let cards = actuals::unordered_visibility_order(txn, hand.map(|object| object.id));
             Ok(Some((viewer, cards, vec![], None)))
         }
         // CR 701.20a: cards an enclosing inspection bound, still where it

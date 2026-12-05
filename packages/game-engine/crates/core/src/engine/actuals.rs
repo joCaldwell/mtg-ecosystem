@@ -1481,13 +1481,16 @@ fn exiling_instruction(txn: &RulesTxn, actual: &Actual) -> Option<ExilingInstruc
 // one unordered wave do not disclose their earlier hidden positions or IDs.
 // Equal keys occupy interchangeable slots under the incarnation reset
 // in CR 400.7. Public links such as a commander designation survive.
-pub(super) fn unordered_visibility_order<'a>(
-    txn: &'a RulesTxn,
-    objects: impl Iterator<Item = &'a Object>,
+pub(super) fn unordered_visibility_order(
+    txn: &RulesTxn,
+    objects: impl Iterator<Item = ObjectId>,
 ) -> Vec<ObjectId> {
     let mut rows = objects
-        .map(|successor| {
-            let zone = match successor.zone {
+        .map(|id| {
+            // A departed searcher can retain its found set in the saved
+            // turn. Its members all left the game and still have card IDs.
+            let object = txn.current(id).ok();
+            let zone = object.map(|object| match object.zone {
                 Zone::Battlefield => 0,
                 Zone::Graveyard { .. } => 1,
                 Zone::Exile => 2,
@@ -1495,16 +1498,16 @@ pub(super) fn unordered_visibility_order<'a>(
                 Zone::Stack => 4,
                 Zone::Hand { .. } => 5,
                 Zone::Library { .. } => 6,
-            };
-            let card = &txn.state.rules.cards[&successor.id.card];
+            });
+            let card = &txn.state.rules.cards[&id.card];
             let commander = txn
                 .state
                 .rules
                 .commanders
                 .records
                 .keys()
-                .position(|id| *id == successor.id.card);
-            let selection = match successor.entry_selection {
+                .position(|card| *card == id.card);
+            let selection = match object.and_then(|row| row.entry_selection) {
                 Some(EntrySelection::Color { color }) => (Some(color), None, None),
                 Some(EntrySelection::CreatureType { kind }) => (None, Some(kind), None),
                 Some(EntrySelection::Player { player }) => (None, None, Some(player)),
@@ -1514,14 +1517,16 @@ pub(super) fn unordered_visibility_order<'a>(
                 card.owner,
                 zone,
                 card.oracle_id.as_str(),
-                successor.id.face,
+                id.face,
                 commander,
-                successor.controller,
+                object.map(|row| row.controller),
                 selection,
-                successor.tapped,
-                successor.attached_to.and_then(AttachmentHost::player),
+                object.is_some_and(|row| row.tapped),
+                object
+                    .and_then(|row| row.attached_to)
+                    .and_then(AttachmentHost::player),
             );
-            (key, successor.id)
+            (key, id)
         })
         .collect::<Vec<_>>();
     rows.sort_by(|(left, _), (right, _)| left.cmp(right));
@@ -1549,7 +1554,7 @@ fn publish_actuals(
         });
     // Reserve at the settlement boundary, before a trigger can capture a
     // successor and before general visibility walks the physical table.
-    let public_order = unordered_visibility_order(txn, hidden_departures);
+    let public_order = unordered_visibility_order(txn, hidden_departures.map(|object| object.id));
     for &object in &public_order {
         txn.capture_trigger_source_handles(object)?;
     }
@@ -1564,7 +1569,7 @@ fn publish_actuals(
             .filter(|movement| matches!(movement.from, Zone::Library { .. }))
             .filter_map(|movement| txn.current(movement.successor).ok())
             .filter(|object| matches!(object.zone, Zone::Hand { .. }));
-        let hand_order = unordered_visibility_order(txn, found);
+        let hand_order = unordered_visibility_order(txn, found.map(|object| object.id));
         if hand_order.len() > 1 {
             for object in hand_order {
                 if let Zone::Hand { owner } = txn.current(object)?.zone {

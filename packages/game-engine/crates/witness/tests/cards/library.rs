@@ -981,7 +981,9 @@ fn split_basic_land_searches_put_one_found_land_onto_the_battlefield() {
         Driver::pay(&mut g, &[1, 2, 3]);
         let d = pending(&mut g, quantum);
         assert_eq!((d.player, &d.reason), (PlayerId(0), &Reason::SearchLibrary));
-        assert_eq!(offered(&d), objects(&g, &[4, 6, 7]));
+        let mut offered_lands = offered(&d);
+        offered_lands.sort();
+        assert_eq!(offered_lands, objects(&g, &[4, 6, 7]));
         let Shape::Pick { slots, .. } = &d.shape else {
             panic!("{d:?}")
         };
@@ -2408,7 +2410,7 @@ fn flooded_strand_finding_a_shockland_offers_its_life_payment() {
 }
 
 /// Skyshroud Claim finding Temple Garden and Breeding Pool: CR 614.12 the
-/// two enter simultaneously; each payment is asked in object order, and a
+/// two enter simultaneously; each payment is asked in disclosed identity order, and a
 /// payment the remaining life no longer covers is not offered.
 #[test]
 fn skyshroud_claim_collects_each_shockland_payment_before_one_entry() {
@@ -2443,7 +2445,7 @@ fn skyshroud_claim_collects_each_shockland_payment_before_one_entry() {
         let paid = answers.iter().filter(|p| **p).count() as i64;
         assert_eq!(life(&g, 0), minus(Quantity::from(starting), 2 * paid));
         let mut batches = vec![];
-        for (card, untapped) in [5, 6].into_iter().zip(untapped) {
+        for (card, untapped) in [6, 5].into_iter().zip(untapped) {
             let land = g.current(Driver::object(&g, card)).unwrap().clone();
             assert_eq!((land.zone, land.tapped), (Zone::Battlefield, !untapped));
             batches.push(
@@ -2512,7 +2514,7 @@ fn searched_entry_choices_and_handles_keep_library_order_private() {
     }
     for (game, ids) in [&mut left, &mut right] {
         settle(game);
-        for (object, tapped) in objects(game, ids).into_iter().zip([false, true]) {
+        for (object, tapped) in objects(game, ids).into_iter().zip([true, false]) {
             let row = game.current(object).unwrap();
             assert_eq!((row.zone, row.tapped), (Zone::Battlefield, tapped));
         }
@@ -2605,7 +2607,7 @@ fn skyshroud_claim_asks_each_entry_reveal_after_the_payments() {
                 (vec![(pool, Some(garden))], "a found card revealed"),
                 (vec![(garden, Some(card))], "a payment land revealed"),
             ] {
-                let forged = entry_phase(vec![garden, pool], vec![], vec![(garden, pay)], revealed);
+                let forged = entry_phase(vec![pool, garden], vec![], vec![(garden, pay)], revealed);
                 forged_choice_rejected(&mut g, &forged, what);
             }
             let pick = if reveal {
@@ -2667,11 +2669,11 @@ fn search_entry_state_rejects_forged_entrants_and_answers() {
         ),
         (forged(vec![garden, garden], vec![]), "a card found twice"),
         (
-            forged(vec![garden, pool], vec![(pool, true)]),
+            forged(vec![pool, garden], vec![(garden, true)]),
             "answered out of order",
         ),
         (
-            forged(vec![garden, pool], vec![(garden, true), (pool, false)]),
+            forged(vec![pool, garden], vec![(pool, true), (garden, false)]),
             "nothing left to ask",
         ),
     ] {
@@ -2709,18 +2711,18 @@ fn offered_entrant(d: &Decision<Rules>) -> ObjectId {
     }
 }
 
-/// The found set is saved in object order whatever order the searcher
-/// picked it in, so at 3 life the lower object is the one offered.
+/// The found set is saved in disclosed identity order whatever order the
+/// searcher picked it in. Breeding Pool's Oracle ID precedes Temple Garden's.
 #[test]
-fn search_entry_found_cards_are_in_object_order() {
+fn search_entry_found_cards_are_in_disclosed_order() {
     let (mut g, [garden, pool]) = claim(3, 2);
-    answer(&mut g, 0, Reason::SearchLibrary, &[pool, garden]);
+    answer(&mut g, 0, Reason::SearchLibrary, &[garden, pool]);
     let d = next_choice(&mut g);
     assert_eq!(d.reason, Reason::OptionalEffect);
-    assert_eq!(offered_entrant(&d), garden);
+    assert_eq!(offered_entrant(&d), pool);
     assert_eq!(
         search_progress(&g.state.rules.frame)["phase"]["found"],
-        json!([garden, pool])
+        json!([pool, garden])
     );
 }
 
@@ -2731,7 +2733,7 @@ fn a_pending_entry_payment_binds_to_its_entrant() {
     let (mut g, [garden, pool]) = claim(40, 2);
     answer(&mut g, 0, Reason::SearchLibrary, &[garden, pool]);
     let d = next_choice(&mut g);
-    assert_eq!(offered_entrant(&d), garden);
+    assert_eq!(offered_entrant(&d), pool);
     g.respond(
         d.player,
         d.id,
@@ -2740,7 +2742,7 @@ fn a_pending_entry_payment_binds_to_its_entrant() {
     .unwrap();
     g.validate_state().unwrap();
     let original = g.state.rules.frame.clone();
-    forge_search(&mut g, |search| search["phase"]["found"] = json!([pool]));
+    forge_search(&mut g, |search| search["phase"]["found"] = json!([garden]));
     assert!(
         g.validate_state().is_err(),
         "payment moved to another entrant"
@@ -2761,8 +2763,8 @@ fn departed_search_entry_rejects_skipped_payments() {
         search_progress(&g.state.rules.frame)["phase"]["phase"],
         "entry"
     );
-    let forged = entry_phase(vec![garden, pool], vec![], vec![(pool, true)], vec![]);
-    let unsorted = entry_phase(vec![pool, garden], vec![], vec![], vec![]);
+    let forged = entry_phase(vec![pool, garden], vec![], vec![(garden, true)], vec![]);
+    let unsorted = entry_phase(vec![garden, pool], vec![], vec![], vec![]);
     g.concede(PlayerId(0)).unwrap();
     forged_choice_rejected(&mut g, &forged, "queued: skipped payable entrant");
     forged_choice_rejected(&mut g, &unsorted, "queued: unsorted found set");
@@ -3046,22 +3048,22 @@ fn search_entry_answers_name_only_auras_and_affordable_payments() {
         );
         let forest = Driver::object(&g, 1);
         let entry = |hosts: Vec<(ObjectId, ObjectId)>, paid: Vec<(ObjectId, bool)>| {
-            entry_phase(vec![garden, pool], hosts, paid, vec![])
+            entry_phase(vec![pool, garden], hosts, paid, vec![])
         };
         let (forged, what) = match case {
-            // Temple Garden posing as an Aura, skipping its payment.
+            // Breeding Pool posing as an Aura, skipping its payment.
             0 => (
-                entry(vec![(garden, forest)], vec![(pool, true)]),
+                entry(vec![(pool, forest)], vec![(garden, true)]),
                 "non-Aura host entry skipping a payment",
             ),
-            // Temple Garden posing as an Aura beside its own payment.
+            // Breeding Pool posing as an Aura beside its own payment.
             1 => (
-                entry(vec![(garden, forest)], vec![(garden, true)]),
+                entry(vec![(pool, forest)], vec![(pool, true)]),
                 "non-Aura host entry",
             ),
             // Two 2-life payments from 3 life.
             _ => (
-                entry(vec![], vec![(garden, true), (pool, true)]),
+                entry(vec![], vec![(pool, true), (garden, true)]),
                 "unaffordable payments",
             ),
         };
