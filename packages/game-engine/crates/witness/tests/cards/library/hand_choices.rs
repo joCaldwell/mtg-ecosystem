@@ -86,6 +86,15 @@ fn distress_discards_the_chosen_nonland_card() {
     // CR 400.7: the discarded card is a new object in the graveyard.
     assert_eq!(g.zone(Driver::object(&g, 4)), Some(GRAVEYARD));
     assert_eq!(g.zone(forest), Some(HAND));
+    // CR 402.3: once the reveal's instruction is done, the hand is hidden
+    // again from every other seat, live and after a restore.
+    let restored = Game::restore(g.prepared.as_ref().clone(), &g.snapshot().unwrap()).unwrap();
+    for game in [&g, &restored] {
+        assert_eq!(shown(game, 1), 1, "the owner sees their hand");
+        for seat in [0, 2, 3] {
+            assert_eq!(shown(game, seat), 0, "seat {seat} still sees the hand");
+        }
+    }
 }
 
 /// CR 608.2d: with no nonland card in the hand there is nothing to choose,

@@ -3661,7 +3661,7 @@ export interface ManaRequirement {
   hybrid_mana?: ColorHybridSymbol[];
 }
 /**
- * CR 603.7b, 603.7c: a one-shot watch of an ordinary event pattern.
+ * CR 603.7b, 603.7c: a delayed watch of an ordinary event pattern.
  *
  * This interface was referenced by `SeatResume`'s JSON-Schema
  * via the `definition` "DelayedEvent".
@@ -3669,6 +3669,10 @@ export interface ManaRequirement {
 export interface DelayedEvent {
   next_turn_only?: boolean;
   pattern: EventPattern;
+  /**
+   * CR 603.7b: register through the end of the current turn.
+   */
+  this_turn?: boolean;
 }
 /**
  * CR 508.1b, 508.3a–e: the player or planeswalker that was actually

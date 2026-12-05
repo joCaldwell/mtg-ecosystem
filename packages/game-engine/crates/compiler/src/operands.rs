@@ -547,6 +547,8 @@ pub(crate) fn bind_target(
 pub(crate) struct Scope {
     pub(crate) event: EventRoles,
     pub(crate) event_is_source: bool,
+    /// CR 603.7d: a delayed trigger created by a spell has that spell as its source.
+    pub(crate) spell_source: bool,
     pub(crate) floor: Floor,
     /// CR 603.7c: the enclosing instruction whose result this ability captured.
     pub(crate) captured_result: Option<u32>,

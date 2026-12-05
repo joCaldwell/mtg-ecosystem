@@ -1,6 +1,7 @@
-//! One-shot triggered abilities owned by a resolving invocation.
+//! Triggered abilities owned by a resolving invocation.
 //!
 //! Step watchers consume committed step-beginning occurrences.
+//! Turn watches observe the death of a captured announced permanent.
 //! Reflexive watchers fire on the invocation's actual payment or move. A permanent
 //! spell's paid alternative cost can register a step watcher against the
 //! battlefield incarnation produced by resolution.
@@ -10,7 +11,7 @@
 use super::tokens::{TokenOrigin, TokenTemplate};
 use super::*;
 use history_query::{ExilingInstruction, HistoryFact, HistoryId};
-use mtg_contracts::kir::{DelayedEvent, EventPattern, Node, PlayerExpr};
+use mtg_contracts::kir::{self, DelayedEvent, EventPattern, Node, PlayerExpr};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
@@ -48,6 +49,8 @@ enum Capture {
     Created { created: Vec<ObjectId> },
     /// CR 400.7j, 603.7c: a single announced permanent's actual exile.
     Exiled { exiled: Vec<ObjectId> },
+    /// CR 603.7c: a legal announced target's incarnation at registration.
+    Watched { watched: ObjectId },
 }
 
 impl Capture {
@@ -56,6 +59,7 @@ impl Capture {
             Self::Moved { actual, .. } => std::slice::from_ref(&actual.successor),
             Self::Created { created } => created.as_slice(),
             Self::Exiled { exiled } => exiled.as_slice(),
+            Self::Watched { watched } => std::slice::from_ref(watched),
         }
     }
 }
@@ -155,6 +159,10 @@ impl CreatorProgram {
 }
 
 impl ResolutionTrigger {
+    fn watch_expired(&self, turn: u64) -> bool {
+        matches!(self.capture, Some(Capture::Watched { .. })) && self.turn < turn
+    }
+
     fn observes_step(
         &self,
         event: &DelayedEvent,
@@ -168,6 +176,44 @@ impl ResolutionTrigger {
             && (turn.number, turn.step) > (self.turn, self.step)
             && (!event.next_turn_only || self.turn.checked_add(1) == Some(turn.number))
             && triggers::step_pattern_holds(&event.pattern, witness, self.controller)
+    }
+
+    /// CR 603.7b–c, 603.10a, 700.4: the looked-back subject is the
+    /// registered incarnation. Its characteristics may have changed.
+    fn observes_death(
+        &self,
+        event: &DelayedEvent,
+        occurrence: &OccurrenceId,
+        witness: &TriggerEventWitness,
+        turn: u64,
+    ) -> bool {
+        let (
+            Some(slot),
+            EventPattern::Dies { object },
+            Some(Capture::Watched { watched }),
+            TriggerEventWitness::ZoneChange { member, change },
+        ) = (
+            event.watched_target(),
+            &event.pattern,
+            &self.capture,
+            witness,
+        )
+        else {
+            return false;
+        };
+        let identity =
+            |reference: &kir::Ref| (*reference == kir::Ref::Target { slot }).then_some(*watched);
+        self.turn == turn
+            && occurrence.batch >= self.first_batch
+            && *occurrence == member.occurrence
+            && witness.dies()
+            && triggers::holds::<triggers::Frozen<'_>>(
+                object,
+                None,
+                self.controller,
+                change.previous,
+                &identity,
+            )
     }
 
     /// CR 503.1a, 511.2, 513.2, 603.7b. The checked steps occur in order
@@ -304,9 +350,10 @@ impl RulesTxn {
     pub(super) fn execute_delayed_trigger(
         &mut self,
         frame: Resolving,
+        event: &DelayedEvent,
         capture_from: Option<u32>,
     ) -> Result<(), String> {
-        execute_delayed_trigger(self, frame, capture_from)
+        execute_delayed_trigger(self, frame, event, capture_from)
     }
 
     #[inline]
@@ -329,12 +376,13 @@ impl RulesTxn {
     }
 
     #[inline]
-    pub(super) fn collect_resolution_step(
+    pub(super) fn collect_delayed_triggers(
         &mut self,
+        before: &RulesTxn,
         event: &OccurrenceId,
         witness: &TriggerEventWitness,
     ) -> Result<(), String> {
-        collect_resolution_step(self, event, witness)
+        collect_delayed_triggers(self, before, event, witness)
     }
 
     #[inline]
@@ -615,9 +663,18 @@ fn entry_move_outcome<'a>(
 fn execute_delayed_trigger(
     txn: &mut RulesTxn,
     frame: Resolving,
+    event: &DelayedEvent,
     capture_from: Option<u32>,
 ) -> Result<(), String> {
-    if let Some(producer) = capture_from {
+    if let Some(slot) = event.watched_target() {
+        // CR 608.2b, 603.7c: registration uses the legal announced
+        // identity even when a replacement prevented the preceding damage.
+        if let Some(&watched) = txn.legal_kernel_object_targets(&frame, &[slot])?.first()
+            && txn.is_battlefield_object(watched)
+        {
+            txn.register_resolution_trigger(&frame, Some(Capture::Watched { watched }))?;
+        }
+    } else if let Some(producer) = capture_from {
         let outcome = frame
             .outcomes
             .get(producer as usize)
@@ -912,12 +969,13 @@ fn collect_reflexive_move(
         binding,
     )
 }
-fn collect_resolution_step(
+fn collect_delayed_triggers(
     txn: &mut RulesTxn,
+    before: &RulesTxn,
     event: &OccurrenceId,
     witness: &TriggerEventWitness,
 ) -> Result<(), String> {
-    if !matches!(witness, TriggerEventWitness::StepBegan { .. }) {
+    if !matches!(witness, TriggerEventWitness::StepBegan { .. }) && !witness.dies() {
         return Ok(());
     }
     let mut ready = Vec::new();
@@ -927,7 +985,8 @@ fn collect_resolution_step(
             continue;
         }
         if let Node::Delayed { event: pattern, .. } = txn.resolution_trigger_node(row)?
-            && row.observes_step(pattern, event, witness)
+            && (row.observes_step(pattern, event, witness)
+                || row.observes_death(pattern, event, witness, txn.state.rules.turn.number))
         {
             if ready.len() == unreserved {
                 return txn.preflight_trigger_emission(ready.len() + 1);
@@ -939,7 +998,7 @@ fn collect_resolution_step(
         return Ok(());
     }
     txn.preflight_trigger_emission(ready.len())?;
-    let binding = txn.followup_event_binding(witness)?;
+    let binding = triggers::EventBinding::from_witness(witness, before, txn)?;
     for creator in ready {
         txn.fire_resolution_trigger(
             creator,
@@ -1172,7 +1231,9 @@ fn retire_resolution_triggers(txn: &mut RulesTxn) {
         .iter()
         .filter_map(|(&id, row)| {
             (!row.retired
-                && (row.firing.is_some() || !txn.is_live(row.controller))
+                && (row.firing.is_some()
+                    || !txn.is_live(row.controller)
+                    || row.watch_expired(txn.state.rules.turn.number))
                 && !in_flight.contains(&id))
             .then_some(id)
         })
@@ -1221,12 +1282,70 @@ fn validate_resolution_trigger_invocation(
     }
     Ok(())
 }
+
+fn validate_death_watch(
+    txn: &RulesTxn,
+    creator: StackId,
+    row: &ResolutionTrigger,
+    event: &DelayedEvent,
+    slot: u32,
+) -> Result<(), String> {
+    let Some(Capture::Watched { watched }) = row.capture else {
+        return Err("delayed watch is missing its target capture".into());
+    };
+    let rules = &txn.state.rules;
+    let card = rules
+        .cards
+        .get(&watched.card)
+        .ok_or("delayed watch target has no card identity")?;
+    if txn.copiable_definition(watched).is_err()
+        || rules
+            .objects
+            .get(&watched.card)
+            .is_some_and(|object| object.id.incarnation < watched.incarnation)
+        || txn
+            .entry(creator)
+            .is_ok_and(|entry| txn.bound_object_target(entry, slot as usize) != Some(&watched))
+    {
+        return Err("delayed watch target capture invariant".into());
+    }
+    if let Some(firing) = &row.firing {
+        let (
+            TriggerOccurrenceId::Batch(occurrence),
+            TriggerEventWitness::ZoneChange { member, change },
+        ) = (&firing.occurrence, &firing.witness)
+        else {
+            return Err("invalid delayed death occurrence".into());
+        };
+        // CR 400.7, 603.7c: the old and new identities belong to the same
+        // committed departure. Accepted-input replay also proves the lookback facts.
+        if occurrence.batch >= rules.next_batch_id
+            || !row.observes_death(event, occurrence, &firing.witness, row.turn)
+            || change.successor.card != watched.card
+            || watched.incarnation.checked_add(1) != Some(change.successor.incarnation)
+            || change.destination != (Zone::Graveyard { owner: card.owner })
+            || (row.turn >= rules.turn.number.saturating_sub(1)
+                && !rules.history.records.iter().any(|record| {
+                    record.turn == row.turn
+                        && matches!(&record.id, HistoryId::Actual(id) if id == member)
+                        && matches!(&record.fact, HistoryFact::Moved { from, to, appearance, .. }
+                            if *from == Some(change.from) && *to == Some(change.destination)
+                                && appearance.object == Some(watched))
+                }))
+        {
+            return Err("delayed death occurrence evidence invariant".into());
+        }
+    }
+    Ok(())
+}
+
 fn validate_resolution_triggers(txn: &RulesTxn) -> Result<(), String> {
     let rules = &txn.state.rules;
     let seated = |player| rules.original_seating.contains(&player);
     let in_flight = txn.resolution_triggers_in_flight();
     let mut consumed_ids = BTreeSet::new();
     for (&creator, row) in &rules.resolution_triggers {
+        let expired = row.watch_expired(rules.turn.number);
         if creator.0 >= rules.next_stack_id
                 || row.first_batch > rules.next_batch_id
                 || row.turn == 0
@@ -1246,8 +1365,8 @@ fn validate_resolution_triggers(txn: &RulesTxn) -> Result<(), String> {
                     .is_none_or(|card| card.owner != row.source_facts.owner)
                 || !seated(row.source_facts.controller)
                 || !seated(row.source_facts.default_controller)
-                || (!row.retired && row.firing.is_none() && !txn.is_live(row.controller))
-                || (row.retired && row.firing.is_none() && txn.is_live(row.controller))
+                || (row.firing.is_none()
+                    && row.retired != (expired || !txn.is_live(row.controller)))
                 || in_flight.contains(&creator) != (row.firing.is_some() && !row.retired)
                 // CR 712.18: only a transforming card changes face or count.
                 || ((row.source_face != row.source.face || row.source_transforms > 0)
@@ -1285,6 +1404,13 @@ fn validate_resolution_triggers(txn: &RulesTxn) -> Result<(), String> {
         match txn.resolution_trigger_node(row)? {
             Node::Delayed {
                 event,
+                capture_from: None,
+                ..
+            } if let Some(slot) = event.watched_target() => {
+                validate_death_watch(txn, creator, row, event, slot)?;
+            }
+            Node::Delayed {
+                event,
                 capture_from,
                 ..
             } => {
@@ -1304,8 +1430,11 @@ fn validate_resolution_triggers(txn: &RulesTxn) -> Result<(), String> {
                         })
                 {
                     validate_exile_capture(txn, creator, row, index, block, slot)?;
-                } else if matches!(row.capture, Some(Capture::Exiled { .. })) {
-                    return Err("resolution trigger has no exiling instruction".into());
+                } else if matches!(
+                    row.capture,
+                    Some(Capture::Exiled { .. } | Capture::Watched { .. })
+                ) {
+                    return Err("resolution trigger has no capture producer".into());
                 } else if let Some(Capture::Created { created }) = &row.capture {
                     // The checker admits only a direct `Do(CreateTokens)`
                     // producer (`kir::tiers::is_controller_token_creation`),
