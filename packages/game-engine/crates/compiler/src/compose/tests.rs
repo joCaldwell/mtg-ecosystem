@@ -4190,7 +4190,7 @@ fn typed_reflexive_bodies_bind_payment_source_and_child_target() {
             panic!("the printed reflexive step");
         };
         assert!(matches!(
-            resolution_triggers::paid_reflexive(&trigger, Context::Spell, 0),
+            resolution_triggers::reflexive_actor(&trigger, Context::Spell),
             Err(failure) if failure.unsupported
                 && failure.reason == "verb:create-reflexive-trigger:spell_source"
         ));

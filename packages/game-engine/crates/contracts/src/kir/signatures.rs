@@ -1133,6 +1133,74 @@ pub fn step_producer_verb(node: &Node) -> Option<(&Verb, Option<u32>)> {
     }
 }
 
+/// Why an instruction cannot be the event of a "When you do" trigger
+/// ([`performed_producer`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PerformedRejection {
+    /// Not a direct or optional action: a payment's decision is
+    /// [`super::ReflexiveWhen::Paid`]'s event (CR 118.12, 603.12a).
+    Producer,
+    /// The verb's result amount has not been checked to count its action.
+    Verb,
+    /// Not the ability controller's own action.
+    Actor,
+}
+
+impl PerformedRejection {
+    /// The checker's and the compiler's shared name.
+    pub fn detail(self) -> &'static str {
+        match self {
+            Self::Producer => "reflexive trigger producer",
+            Self::Verb => "reflexive trigger performed verb",
+            Self::Actor => "reflexive trigger actor",
+        }
+    }
+}
+
+/// CR 603.12, 603.12a: the action `node` performs, when "When you do"
+/// may read it as the trigger event: the ability controller's own direct
+/// or optional action whose result amount counts how much of it happened.
+/// The one rule for the compiler, the checker and core.
+///
+/// * Created tokens, however many a replacement made (CR 111.1, 614.1).
+/// * Cards milled: as many as possible (CR 701.17b-c).
+/// * Permanents sacrificed, a redirected one included (CR 701.21a, 614.6).
+/// * Objects moved to exile or the battlefield: only those that reached
+///   the verb's destination (CR 608.2c, 614.6).
+///
+/// Any other verb or destination rejects by name until its amount is
+/// checked.
+pub fn performed_producer(node: &Node) -> Result<&Verb, PerformedRejection> {
+    let verb = match node {
+        Node::Do(verb) => verb,
+        Node::Optional { chooser, node } => {
+            let Node::Do(verb) = node.as_ref() else {
+                return Err(PerformedRejection::Producer);
+            };
+            if !chooser.is_you() {
+                return Err(PerformedRejection::Actor);
+            }
+            verb
+        }
+        _ => return Err(PerformedRejection::Producer),
+    };
+    let own = match verb {
+        Verb::CreateTokens { controller, .. } => controller.is_you(),
+        Verb::Mill { player, .. } | Verb::Sacrifice { player, .. } => player.is_you(),
+        // CR 608.2c: the resolving ability's controller moves it.
+        Verb::Move {
+            to: Destination::Exile | Destination::Battlefield { .. },
+            ..
+        } => true,
+        _ => return Err(PerformedRejection::Verb),
+    };
+    if own {
+        Ok(verb)
+    } else {
+        Err(PerformedRejection::Actor)
+    }
+}
+
 /// CR 118.3, 608.2d, 701.26a: whether the resolving continuation decides,
 /// before it offers "[a player] may [do something]", that `node` can be
 /// started now. A player can't choose an impossible action, and an action

@@ -463,9 +463,16 @@ pub(super) fn perform_tokens(
     let cause = txn.instruction_cause(txn.kernel_root()?, block)?;
     let actuals = txn.create_evaluated_tokens(quantities, spec, tapped, (cause, &task.path))?;
     // CR 111.1, 614.1: the step's objects are the tokens it
-    // created, however many a replacement made.
+    // created, however many a replacement made, and its events are their
+    // creations (CR 603.12: "When you do" reads the first).
     let mut result = performed;
-    for creation in actuals.iter().filter_map(|actual| actual.creation.as_ref()) {
+    for (occurrence, actual) in &actuals {
+        let Some(creation) = actual.creation.as_ref() else {
+            continue;
+        };
+        if !result.events.contains(occurrence) {
+            result.events.push(occurrence.clone());
+        }
         result
             .amount
             .as_mut()
@@ -490,7 +497,7 @@ pub(super) fn perform_tokens(
         Some(result),
         actuals
             .into_iter()
-            .map(|actual| InstructionOutcome::Effect {
+            .map(|(_, actual)| InstructionOutcome::Effect {
                 actual: Some(actual),
             }),
     )
