@@ -292,7 +292,7 @@ fn captured_request(
             let (eligible, min, max) = txn.selection_candidates(captured, spec);
             txn.pick(
                 chooser,
-                Reason::LookChooseHand,
+                Reason::ChooseInspected,
                 candidates(eligible),
                 min as u32,
                 max as u32,
@@ -367,10 +367,11 @@ fn step_captured_selection(
             }
             if spec.is_none() {
                 let actual = txn.commit(
-                    ProposedEvent::ReorderLibraryTop {
-                        player: chooser,
-                        looked: captured.pool,
-                        top: ordered,
+                    ProposedEvent::PlaceInLibrary {
+                        owner: chooser,
+                        cards: ordered,
+                        end: LibraryEnd::Top,
+                        random: false,
                     },
                     txn.instruction_cause(txn.kernel_root()?, block)?,
                 )?;
@@ -474,16 +475,15 @@ fn commit_look_selection(
 ) -> Result<(), String> {
     let CapturedSelection {
         chooser: player,
-        pool,
         phase: SelectionPhase::Settle {
             selected,
             ordered: bottom,
         },
+        ..
     } = captured
     else {
         return Err("missing captured partition".into());
     };
-    let before_bottom = RulesTxn::rest(&pool, &selected);
     let moves: Vec<_> = selected
         .iter()
         .map(|object| ProposedEvent::Move {
@@ -501,10 +501,10 @@ fn commit_look_selection(
     }
     if !bottom.is_empty() {
         children.push(EventGroup::Occurrence {
-            proposed: ProposedEvent::PutLibraryPrefixOnBottom {
-                player,
-                looked: before_bottom,
-                bottom,
+            proposed: ProposedEvent::PlaceInLibrary {
+                owner: player,
+                cards: bottom,
+                end: LibraryEnd::Bottom,
                 random: spec.random_bottom,
             },
         });
@@ -550,18 +550,23 @@ fn validate_library_reorder_outcome(
                     player: Some(player),
                     library:
                         Some(LibraryChange {
-                            prefix: Some(LibraryPrefixChange::Top { looked, top }),
+                            placed:
+                                Some(LibraryPlacement {
+                                    end: LibraryEnd::Top,
+                                    cards,
+                                    random,
+                                }),
                             ..
                         }),
                     ..
                 }),
-        } => Some((player, looked, top)),
+        } => Some((player, cards, *random)),
         InstructionOutcome::Damage {
             actual:
                 Some(EventFacts {
                     library:
                         Some(LibraryChange {
-                            prefix: Some(LibraryPrefixChange::Top { .. }),
+                            placed: Some(_),
                             ..
                         }),
                     ..
@@ -572,7 +577,7 @@ fn validate_library_reorder_outcome(
                 Some(EventFacts {
                     library:
                         Some(LibraryChange {
-                            prefix: Some(LibraryPrefixChange::Top { .. }),
+                            placed: Some(_),
                             ..
                         }),
                     ..
@@ -588,10 +593,10 @@ fn validate_library_reorder_outcome(
     };
     if let Some(Verb::ReorderLibraryTop { amount, .. }) = instruction.and_then(Instruction::verb) {
         let controller = txn.entry(frame.stack_id)?.controller;
-        if let Some((player, looked, top)) = result {
+        if let Some((player, looked, random)) = result {
             if *player == controller
+                && !random
                 && txn.valid_looked(frame, *player, looked, amount)?
-                && RulesTxn::same_cards(looked, top)
                 && looked.iter().all(|id| {
                     txn.state.rules.objects.get(&id.card).map_or_else(
                         || !txn.is_live(*player),
@@ -639,7 +644,10 @@ fn validate_look_selection_outcome(
             result,
             Some(EventFacts {
                 library: Some(LibraryChange {
-                    prefix: Some(LibraryPrefixChange::Bottom { .. }),
+                    placed: Some(LibraryPlacement {
+                        end: LibraryEnd::Bottom,
+                        ..
+                    }),
                     ..
                 }),
                 ..
@@ -657,16 +665,21 @@ fn validate_look_selection_outcome(
             player: Some(actor),
             library:
                 Some(LibraryChange {
-                    prefix: Some(LibraryPrefixChange::Bottom { looked, bottom }),
+                    placed:
+                        Some(LibraryPlacement {
+                            end: LibraryEnd::Bottom,
+                            cards: looked,
+                            random,
+                        }),
                     ..
                 }),
             ..
         }) => {
             let count = Quantity::from(looked.len() as i64);
             *actor == player
+                && *random == selection.random_bottom
                 && txn.valid_looked(frame, player, looked, amount)?
                 && (selection.optional || count < prefix_size)
-                && RulesTxn::same_cards(looked, bottom)
         }
         Some(EventFacts {
             movement: Some(movement),

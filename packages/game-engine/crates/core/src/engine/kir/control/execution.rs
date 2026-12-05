@@ -329,6 +329,54 @@ fn validate_kernel_task(txn: &RulesTxn, task: &Task, depth: usize) -> Result<(),
             }
             Ok(())
         }
+        // CR 701.20e: one private choice over the inspected pool, with the
+        // eligible cards and bounds the node gives now.
+        (
+            Stage::Ask(AskKind::PickInspected {
+                chooser,
+                eligible,
+                minimum,
+                maximum,
+            }),
+            Node::Choose {
+                chooser: named,
+                domain:
+                    ChoiceDomain::Objects {
+                        set:
+                            from @ SetExpr::Revealed {
+                                var: pool, except, ..
+                            },
+                        minimum: admitted_minimum,
+                        maximum: admitted_maximum,
+                    },
+                ..
+            },
+        ) => {
+            if txn.control_players(task, named)? != [*chooser] {
+                return Err("kernel choice differs from its chooser".into());
+            }
+            if !txn.is_live(*chooser) {
+                return Ok(());
+            }
+            let bound = |q: Quantity| (q.to_u32().unwrap_or(u32::MAX) as usize).min(eligible.len());
+            if !matches!(
+                task.bindings.get(pool),
+                Some(Binding::Inspected {
+                    shown_to: Shown::Only(_),
+                    ..
+                })
+            ) || txn
+                .revealed_objects(task, *pool, &Pred::default(), *except)?
+                .is_empty()
+                || txn.control_objects(task, from)? != *eligible
+                || bound(txn.control_amount(task, admitted_minimum)?) != *minimum
+                || bound(txn.control_amount(task, admitted_maximum)?) != *maximum
+                || minimum > maximum
+            {
+                return Err("invalid inspected choice".into());
+            }
+            Ok(())
+        }
         // CR 608.2d, 800.4a: the saved candidates are the admitted
         // domain's players, less any who have since left the game.
         (
@@ -529,6 +577,56 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
         txn.install_kernel(child);
         return Ok(());
     }
+    if let Stage::Ask(AskKind::PickInspected {
+        chooser,
+        ref eligible,
+        minimum,
+        maximum,
+    }) = task.stage
+    {
+        let input = txn.rules_mut().pending.take();
+        // CR 800.4a: a chooser who has left the game makes no choice.
+        if !txn.is_live(chooser) {
+            return txn.return_kernel(task.resume);
+        }
+        let chosen = input.ok_or("missing inspected choice")?.objects()?;
+        if chosen.len() < minimum
+            || chosen.len() > maximum
+            || chosen.iter().collect::<BTreeSet<_>>().len() != chosen.len()
+            || chosen.iter().any(|object| !eligible.contains(object))
+        {
+            return Err("invalid inspected choice".into());
+        }
+        let Node::Choose {
+            var,
+            domain:
+                ChoiceDomain::Objects {
+                    set: SetExpr::Revealed { var: pool, .. },
+                    ..
+                },
+            ..
+        } = node
+        else {
+            return Err("missing inspected choice node".into());
+        };
+        let Some(Binding::Inspected { shown_to, .. }) = task.bindings.get(&pool) else {
+            return Err("missing inspected pool binding".into());
+        };
+        // CR 701.20e: the chosen cards stay shown as their pool was, in
+        // the order they were looked at.
+        let binding = Binding::Inspected {
+            cards: eligible
+                .iter()
+                .copied()
+                .filter(|object| chosen.contains(object))
+                .collect(),
+            shown_to: *shown_to,
+        };
+        let mut child = task.child(0);
+        child.bindings.insert(var, binding);
+        txn.install_kernel(child);
+        return Ok(());
+    }
     if let Some(player) = task.chooser() {
         let offered = txn.is_live(player) && txn.still_offered(&task)?;
         let perform = if offered {
@@ -607,6 +705,7 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
             | Stage::Complete { .. }
             | Stage::Ask(AskKind::Value { .. })
             | Stage::Ask(AskKind::PickPlayers { .. })
+            | Stage::Ask(AskKind::PickInspected { .. })
             | Stage::Ask(AskKind::ObjectPayment { .. }) => {
                 return Err("unexpected kernel input".into());
             }
@@ -792,6 +891,31 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
             }
             let bound = |q: Quantity| (q.to_u32().unwrap_or(u32::MAX) as usize).min(objects.len());
             let (min, max) = (bound(min), bound(max));
+            // CR 701.20e: a choice among cards only the chooser looked at is
+            // one question whenever any were looked at, however many qualify.
+            if let SetExpr::Revealed {
+                var: pool, except, ..
+            } = from
+                && matches!(
+                    task.bindings.get(pool),
+                    Some(Binding::Inspected {
+                        shown_to: Shown::Only(_),
+                        ..
+                    })
+                )
+                && !txn
+                    .revealed_objects(&task, *pool, &Pred::default(), *except)?
+                    .is_empty()
+            {
+                task.stage = Stage::Ask(AskKind::PickInspected {
+                    chooser: player,
+                    eligible: objects,
+                    minimum: min,
+                    maximum: max,
+                });
+                txn.install_kernel(task);
+                return Ok(());
+            }
             objects.reverse();
             // CR 701.3a, 608.2c: an earlier step's live result is "it" in
             // the printed text; there is something to choose only when

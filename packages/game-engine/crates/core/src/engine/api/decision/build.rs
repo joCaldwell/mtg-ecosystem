@@ -153,7 +153,7 @@ fn public_candidate_order(
     // does not grant that positional information (CR 701.23a).
     if matches!(
         reason,
-        Reason::LookChooseHand
+        Reason::ChooseInspected
             | Reason::LibraryPartition { .. }
             | Reason::OrderLibraryTop
             | Reason::OrderLibraryBottom

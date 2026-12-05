@@ -78,7 +78,7 @@ pub use engine::{
     payment_choice_minimum, policy_digest, validate_pod,
 };
 pub use engine::{
-    AttachmentChange, DamageSettlement, LandPlayChange, LibraryChange, LibraryPrefixChange,
+    AttachmentChange, DamageSettlement, LandPlayChange, LibraryChange, LibraryEnd, LibraryPlacement,
     ManaActivationEvidence, ManaBucket, ManaChange, ManaCredit, ManaProductionFacts, StackChange,
     TokenCreation, TurnChange,
 };

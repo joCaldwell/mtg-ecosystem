@@ -569,9 +569,10 @@ fn library_entry_shapes() -> Vec<String> {
         actual: Some(EventFacts {
             player: Some(PlayerId(0)),
             library: Some(LibraryChange {
-                prefix: Some(LibraryPrefixChange::Top {
-                    looked: vec![object],
-                    top: vec![object],
+                placed: Some(LibraryPlacement {
+                    end: LibraryEnd::Top,
+                    cards: vec![object],
+                    random: false,
                 }),
                 ..Default::default()
             }),
@@ -604,9 +605,10 @@ fn library_entry_shapes() -> Vec<String> {
             actual: Some(EventFacts {
                 player: Some(PlayerId(0)),
                 library: Some(LibraryChange {
-                    prefix: Some(LibraryPrefixChange::Bottom {
-                        looked: vec![object],
-                        bottom: vec![object],
+                    placed: Some(LibraryPlacement {
+                        end: LibraryEnd::Bottom,
+                        cards: vec![object],
+                        random: true,
                     }),
                     ..Default::default()
                 }),

@@ -25,18 +25,14 @@ pub enum ProposedEvent {
         count: Quantity,
         cards: Vec<ObjectId>,
     },
-    /// CR 401.2, 701.20e: a private look followed by ordering the prefix.
-    ReorderLibraryTop {
-        player: PlayerId,
-        looked: Vec<ObjectId>,
-        top: Vec<ObjectId>,
-    },
-    /// CR 401.2, 401.4: move the remaining privately inspected prefix to
-    /// the bottom, still in the library, in the selected or a random order.
-    PutLibraryPrefixOnBottom {
-        player: PlayerId,
-        looked: Vec<ObjectId>,
-        bottom: Vec<ObjectId>,
+    /// CR 401.4, 400.7: put `cards`, already in `owner`'s library, on its
+    /// `end`, top first in this order or, with `random`, in an order drawn
+    /// as the event applies. The cards need not be contiguous. This is not
+    /// a zone change: they keep their incarnations.
+    PlaceInLibrary {
+        owner: PlayerId,
+        cards: Vec<ObjectId>,
+        end: LibraryEnd,
         random: bool,
     },
     /// Settle both parts of an inspected library prefix in one occurrence.

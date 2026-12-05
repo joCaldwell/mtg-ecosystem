@@ -615,6 +615,16 @@ fn schedule(
 }
 
 fn kernel_request(txn: &RulesTxn, task: &Task) -> Result<Option<Decision<Rules>>, String> {
+    // CR 401.4: each owner in turn orders their own cards.
+    if matches!(
+        task.stage,
+        Stage::Step(StepProgress::Moves {
+            controller: None,
+            ..
+        })
+    ) {
+        return txn.move_request(task);
+    }
     let Some(player) = task.chooser().filter(|p| txn.is_live(*p)) else {
         return Ok(None);
     };
@@ -740,6 +750,27 @@ fn kernel_request(txn: &RulesTxn, task: &Task) -> Result<Option<Decision<Rules>>
             offered,
             bound((*minimum).min(maximum))?,
             bound(maximum)?,
+        )));
+    }
+    if let Stage::Ask(AskKind::PickInspected {
+        eligible,
+        minimum,
+        maximum,
+        ..
+    }) = &task.stage
+    {
+        // CR 701.20e: one question, even when no card qualifies, so the
+        // other players learn nothing from whether it is asked.
+        let bound = |n: usize| u32::try_from(n).map_err(|_| "too many inspected candidates");
+        return Ok(Some(txn.pick(
+            player,
+            Reason::ChooseInspected,
+            eligible
+                .iter()
+                .map(|&object| Candidate::Object { object })
+                .collect(),
+            bound(*minimum)?,
+            bound(*maximum)?,
         )));
     }
     if let Some((_, remaining)) = task.single_pick() {
