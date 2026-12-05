@@ -93,6 +93,36 @@ test("a seat the viewer may not act for shows read-only: public faces, no drag, 
   assert.deepEqual(calls, []);
 });
 
+test("a hand the viewer may not act for shows only as many backs", () => {
+  const hand = { ...zone("hand", [{ id: "secret-1", face: { name: "Secret Tutor" } }, { id: "secret-2", face: { name: "Sol Ring" } }]), seat: "opponent:1" };
+  const host = { ...hostAdapter([]), canAct: (id) => id !== "opponent:1" };
+  const view = viewerModel(host, { ...tableOf([], []), hand });
+  assert.equal(view.model.hand.cards.length, 2);
+  assert.ok(view.model.hand.cards.every((c) => c.faceDown && c.seat === "opponent:1"));
+  assert.doesNotMatch(JSON.stringify(view.model.hand), /Secret Tutor|Sol Ring|secret-/);
+  assert.ok(view.model.hand.cards.every((c) => !view.actable(c.id)), "a back is not actable");
+  // In a playtest every seat is the player's: the hand shows whole.
+  assert.equal(viewerModel({ ...host, canAct: () => true }, { ...tableOf([], []), hand }).model.hand.cards[0].face.name, "Secret Tutor");
+  // A card's own seat decides, even in a hand that names none.
+  const mixed = zone("hand", [{ id: "mine", face: { name: "Forest" } }, { id: "theirs", face: { name: "Secret Tutor" }, seat: "opponent:1" }]);
+  const seen = viewerModel(host, { ...tableOf([], []), hand: mixed });
+  assert.equal(seen.model.hand.cards[0].face.name, "Forest");
+  assert.ok(seen.actable("mine"));
+  assert.doesNotMatch(JSON.stringify(seen.model.hand.cards[1]), /Secret Tutor|theirs/);
+  assert.equal(seen.actable(seen.model.hand.cards[1].id), false);
+});
+
+test("a pile of a seat the viewer may not act for keeps no drag handle", () => {
+  const host = { ...hostAdapter([]), canAct: (id) => id !== "opponent:1" };
+  const library = { id: "library", label: "Library", count: 3, dragId: "top-card" };
+  const theirs = viewerModel(host, { ...tableOf([], []), piles: [{ ...library, seat: "opponent:1" }] });
+  assert.equal(theirs.model.piles[0].dragId, null);
+  assert.equal(theirs.actable("top-card"), false);
+  const mine = viewerModel(host, { ...tableOf([], []), piles: [library] });
+  assert.equal(mine.model.piles[0].dragId, "top-card");
+  assert.ok(mine.actable("top-card"));
+});
+
 test("visibility and permission follow each card's own seat, never its host's", () => {
   const secret = { name: "Secret Commander" };
   // Their face-down card on your creature; your face-down card on theirs.
@@ -149,4 +179,48 @@ test("a selected permanent whose control changes leaves the selection without a 
   const shared = viewerModel({ ...host, canAct: () => true }, tableOf([card("ogre")], [seat([card("bear")])]));
   assert.equal(liveSelection(selected, shared.actable), selected);
   assert.deepEqual([...liveSelection(selected, after.actable)], ["ogre"]);
+});
+
+test("the host's candidates stay choosable on read-only and guarded views", () => {
+  const chosen = [];
+  const host = {
+    canAct: (seat) => seat === "me", activate: () => false, menu: () => [], canDrag: () => true, move: () => {},
+    candidate: (id) => (id === "theirs" ? { label: "Target" } : null),
+    choose: (id) => chosen.push(id),
+  };
+  const model = { player: { name: "Me", life: 40, counters: [], designations: [], zones: [] }, battlefield: [], hand: { id: "hand", label: "Hand", cards: [] }, piles: [],
+    opponents: [{ id: "them", name: "Them", life: 40, counters: [], damage: [], designations: [], cards: [{ id: "theirs", face: { name: "Bear" } }] }] };
+  const view = viewerModel(host, model);
+  const guarded = guardAdapter(host, view.actable);
+  assert.equal(view.actable("theirs"), false);
+  assert.equal(guarded.activate("theirs", "battlefield", "click", true), true);
+  assert.deepEqual(guarded.candidate("theirs"), { label: "Target" });
+  guarded.choose("theirs");
+  const ro = readOnlyAdapter(host);
+  assert.deepEqual(ro.candidate("theirs"), { label: "Target" });
+  ro.choose("theirs");
+  assert.deepEqual(chosen, ["theirs", "theirs"]);
+  assert.equal(readOnlyAdapter({ activate: () => false, menu: () => [], canDrag: () => false, move: () => {} }).candidate, undefined);
+});
+
+test("Space takes the prompt's primary action only inside the table, bare and with no dialog open", async () => {
+  const { takesPrimaryKey } = await import("../src/prompt-key.ts");
+  const doc = { open: false, querySelector: (q) => (q === "dialog[open]" && doc.open ? {} : null) };
+  const el = (inside, control = false) => ({ closest: () => (control ? {} : null), inside });
+  const scope = { ownerDocument: doc, contains: (t) => !!t.inside };
+  const press = (target, extra = {}) => ({ key: " ", repeat: false, defaultPrevented: false, altKey: false, ctrlKey: false, metaKey: false, shiftKey: false, target, ...extra });
+  assert.equal(takesPrimaryKey(press(el(true)), scope), true);
+  assert.equal(takesPrimaryKey(press(el(false)), scope), false, "focus elsewhere on the page, such as body scrolling");
+  assert.equal(takesPrimaryKey(press(el(true, true)), scope), false, "a button or field answers Space itself");
+  for (const mod of ["shiftKey", "altKey", "ctrlKey", "metaKey", "repeat", "defaultPrevented"])
+    assert.equal(takesPrimaryKey(press(el(true), { [mod]: true }), scope), false, mod);
+  assert.equal(takesPrimaryKey(press(el(true), { key: "Enter" }), scope), false);
+  assert.equal(takesPrimaryKey(press(el(true)), null), false);
+  doc.open = true;
+  assert.equal(takesPrimaryKey(press(el(true)), scope), false, "a native host dialog is open");
+});
+
+test("exact string amounts count as zero only when they are zero", async () => {
+  const { amountIsZero } = await import("../src/play-model.ts");
+  assert.deepEqual([undefined, 0, "0", 1, "9007199254740993", "-1"].map(amountIsZero), [true, true, true, false, false, false]);
 });

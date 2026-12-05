@@ -401,16 +401,20 @@ fn a_binder_rejects_an_id_already_in_scope() {
     ));
     // CR 701.20a: a reveal's found subset is a second binder, under the
     // same rule.
-    let reveal = |found| Node::RevealTop {
+    let reveal = |found| Node::Inspect {
         var: 0,
-        player: PlayerExpr::you(Context::Spell),
-        count: 1,
-        until: Some(RevealUntil {
-            filter: Pred(vec![Atom::Type {
-                kind: CardKind::Creature,
-            }]),
-            found,
-        }),
+        viewer: PlayerExpr::you(Context::Spell),
+        source: InspectSource::LibraryTop {
+            player: PlayerExpr::you(Context::Spell),
+            count: 1,
+            until: Some(RevealUntil {
+                filter: Pred(vec![Atom::Type {
+                    kind: CardKind::Creature,
+                }]),
+                found,
+            }),
+        },
+        visibility: InspectVisibility::Public,
         body: Box::new(Node::Do(Verb::Move {
             what: SetExpr::Revealed {
                 var: found,
@@ -2483,6 +2487,133 @@ fn attachment_host_is_the_duration_recipient() {
     assert!(code(duration(Some(0)), &counted).contains("satisfies"));
 }
 
+#[test]
+fn attachment_host_is_the_static_source() {
+    // CR 301.5a, 303.4b, 604.1: "as long as this creature is equipped".
+    let attached = |host: Ref| {
+        Pred(vec![
+            Atom::Subtype {
+                subtype: "Equipment".into(),
+            },
+            Atom::AttachedTo { host },
+        ])
+    };
+    let exists = |host| Cond::Exists {
+        set: SetExpr::battlefield(attached(host)),
+    };
+    let equipped = exists(Ref::Source);
+    assert_eq!(check_cond(CondSite::Static, &equipped), Ok(()));
+    // "enchanted or equipped": each Exists is its own top level.
+    let not = |cond: &Cond| Cond::Not {
+        condition: Box::new(cond.clone()),
+    };
+    let either = not(&Cond::All {
+        conditions: vec![not(&equipped), not(&equipped)],
+    });
+    assert_eq!(check_cond(CondSite::Static, &either), Ok(()));
+    let code = |site, cond: &Cond| check_cond(site, cond).unwrap_err().to_string();
+    // Another host, a second atom or a nested atom at the static site.
+    let twice = Cond::Exists {
+        set: SetExpr::battlefield(Pred(vec![
+            Atom::AttachedTo { host: Ref::Source },
+            Atom::AttachedTo { host: Ref::Source },
+        ])),
+    };
+    let nested = Cond::Exists {
+        set: SetExpr::battlefield(Pred(vec![Atom::AnyOf {
+            alternatives: vec![attached(Ref::Source), Pred(vec![Atom::Tapped])],
+        }])),
+    };
+    let counted = Cond::Compare {
+        left: Amount::Count {
+            set: SetExpr::battlefield(attached(Ref::Source)),
+        },
+        cmp: Cmp::AtLeast,
+        right: Amount::Fixed { value: 2.into() },
+    };
+    for cond in [
+        exists(Ref::Target { slot: 0 }),
+        exists(Ref::AttachedTo),
+        twice,
+        nested,
+    ] {
+        assert!(
+            code(CondSite::Static, &cond).contains("attached_to:site"),
+            "{cond:?}"
+        );
+    }
+    // A static amount reads no attachment ("enchanted by exactly one").
+    assert!(code(CondSite::Static, &counted).contains("static_amount"));
+    // The source's own facts never name a host.
+    let own = Cond::Satisfies {
+        object: Ref::Source,
+        filter: attached(Ref::Source),
+    };
+    assert!(check_cond(CondSite::Static, &own).is_err());
+    // Sites other than a static's condition keep rejecting the source host.
+    let entry = EventPattern::self_enters();
+    for site in [
+        CondSite::Trigger { pattern: &entry },
+        CondSite::Activation { source: true },
+        CondSite::Entry,
+        CondSite::Duration { recipient: Some(0) },
+    ] {
+        assert!(check_cond(site, &equipped).is_err());
+    }
+}
+
+#[test]
+fn a_static_count_names_one_attachment_host_at_top_level() {
+    // CR 301.5, 303.4: "for each Aura attached to it" and "for each
+    // Equipment attached to it" on an Equipment, whose "it" is the
+    // equipped creature.
+    let attached = |host: Ref| {
+        Pred(vec![
+            Atom::Subtype {
+                subtype: "Aura".into(),
+            },
+            Atom::AttachedTo { host },
+        ])
+    };
+    let count = |set| Amount::Count { set };
+    let admitted = |amount: &Amount| super::statics::pt_modifier_amount(amount);
+    for host in [Ref::Source, Ref::AttachedTo] {
+        assert!(admitted(&count(SetExpr::battlefield(attached(host)))));
+    }
+    // CR 604.3: a characteristic-defining P/T may read the same count; the
+    // attachments on the battlefield are public state.
+    assert!(super::statics::cda_amount(&count(SetExpr::battlefield(
+        attached(Ref::Source)
+    ))));
+    let nested = SetExpr::battlefield(Pred(vec![Atom::AnyOf {
+        alternatives: vec![attached(Ref::Source), Pred(vec![Atom::Tapped])],
+    }]));
+    let twice = SetExpr::battlefield(Pred(vec![
+        Atom::AttachedTo { host: Ref::Source },
+        Atom::AttachedTo {
+            host: Ref::AttachedTo,
+        },
+    ]));
+    let graveyard = SetExpr::Matching {
+        zone: ZoneExpr::Graveyards,
+        filter: attached(Ref::Source),
+    };
+    for set in [
+        SetExpr::battlefield(attached(Ref::Target { slot: 0 })),
+        nested,
+        twice,
+        graveyard,
+    ] {
+        assert!(!admitted(&count(set.clone())), "{set:?}");
+    }
+    // The host is read only by a count: the greatest mana value among the
+    // Auras attached to it stays unsupported.
+    assert!(!admitted(&Amount::Greatest {
+        set: SetExpr::battlefield(attached(Ref::Source)),
+        stat: Stat::ManaValue,
+    }));
+}
+
 /// CR 611.2b: a duration bound reads the source incarnation and the
 /// battlefield, with the effect's controller as "you"; a spell, which is
 /// never on the battlefield, has no such bound.
@@ -2965,6 +3096,79 @@ fn unqualified_damage_groups_supply_amount_without_a_recipient_or_object() {
 }
 
 #[test]
+fn grouped_members_require_a_battlefield_role_in_the_checked_event() {
+    let hit = |combat, source| EventPattern::DealsDamage {
+        source,
+        combat,
+        recipient: Some(PlayerExpr::EachPlayer),
+        permanent_recipient: None,
+    };
+    let grouped = |by, pattern| EventPattern::Grouped {
+        by,
+        pattern: Box::new(pattern),
+    };
+    let counters = |on| {
+        Node::Do(Verb::PutCounters {
+            on,
+            counter: CounterKind::PlusOnePlusOne,
+            amount: Amount::fixed(1),
+        })
+    };
+    let dealt = EventObjectRole::DealtDamage;
+    let entries = grouped(EventGroupBy::Event, EventPattern::self_enters());
+    let hits = grouped(EventGroupBy::Recipient, hit(true, Pred::default()));
+    let noncombat_creature = grouped(
+        EventGroupBy::Recipient,
+        hit(
+            false,
+            Pred(vec![Atom::Type {
+                kind: crate::CardKind::Creature,
+            }]),
+        ),
+    );
+    let member_set = SetExpr::EventMembers { role: dealt };
+    assert!(check(&counters(member_set.clone()), &spell(&[])).is_err());
+    for (pattern, role, scoped) in [
+        (hits.clone(), dealt, true),
+        (entries.clone(), EventObjectRole::Entered, true),
+        (entries, EventObjectRole::ZoneChangeSuccessor, false),
+        (hit(true, Pred::default()), dealt, false),
+        (
+            grouped(EventGroupBy::Recipient, hit(false, Pred::default())),
+            dealt,
+            false,
+        ),
+        (noncombat_creature, dealt, false),
+        (hits.clone(), EventObjectRole::Damaged, false),
+    ] {
+        let event = TriggerCondition::on(pattern);
+        let env = Env {
+            context: Context::Triggered,
+            source_zone: crate::FunctioningZone::Battlefield,
+            event: Some(&event),
+            ..spell(&[])
+        };
+        assert_eq!(
+            check(&counters(SetExpr::EventMembers { role }), &env).is_ok(),
+            scoped,
+            "{event:?}, {role:?}"
+        );
+        if scoped {
+            // The same genuine group cannot be read as a singleton.
+            assert!(
+                check(
+                    &counters(SetExpr::One {
+                        object: Ref::EventObject { role }
+                    }),
+                    &env
+                )
+                .is_err()
+            );
+        }
+    }
+}
+
+#[test]
 fn permanent_damage_roles_require_an_ordinary_hit_with_one_recipient_selector() {
     let hit = |recipient| EventPattern::DealsDamage {
         source: Pred::source(),
@@ -3418,4 +3622,143 @@ fn durable_results_nest_only_under_non_iterating_control() {
             "durable result inside an iteration or choice body".into()
         ))
     );
+}
+
+/// CR 402.3, 608.2d, 701.9b: "reveal your hand. Choose a card from it. Discard
+/// that card." A choice among inspected cards is exactly one or up to a fixed
+/// number, so it stays satisfiable when cards leave the game (CR 800.4a); the
+/// discard names those cards, with no count and no random selection.
+#[test]
+fn a_choice_among_a_revealed_hand_names_the_discarded_cards() {
+    let you = PlayerExpr::you(Context::Spell);
+    let revealed = |var| SetExpr::Revealed {
+        var,
+        filter: Pred::default(),
+        except: None,
+    };
+    let program = |minimum, maximum, amount: Option<Amount>, random| Node::Inspect {
+        var: 0,
+        viewer: you.clone(),
+        source: InspectSource::Hand {
+            player: you.clone(),
+        },
+        visibility: InspectVisibility::Public,
+        body: Box::new(Node::Choose {
+            var: 1,
+            chooser: you.clone(),
+            domain: ChoiceDomain::Objects {
+                set: revealed(0),
+                minimum: Amount::fixed(minimum),
+                maximum: Amount::fixed(maximum),
+            },
+            body: Box::new(Node::Do(Verb::Discard {
+                player: you.clone(),
+                amount,
+                random,
+                what: Some(revealed(1)),
+            })),
+        }),
+    };
+    assert!(check(&program(1, 1, None, false), &spell(&[])).is_ok());
+    assert!(check(&program(0, 2, None, false), &spell(&[])).is_ok());
+    // A required choice of two could be left unsatisfiable by a departure.
+    assert!(matches!(
+        check(&program(2, 2, None, false), &spell(&[])),
+        Err(KirError::Unaudited(message)) if message == "choice needs a current public object set"
+    ));
+    assert!(matches!(
+        check(&program(1, 1, None, true), &spell(&[])),
+        Err(KirError::Type(message)) if message == "discard of named cards is not random"
+    ));
+    assert!(matches!(
+        check(&program(1, 1, Some(Amount::fixed(1)), false), &spell(&[])),
+        Err(KirError::Type(message)) if message == "discard of named cards takes no count"
+    ));
+}
+
+/// CR 201.2, 708.2a: a name is read where the reader has the object's
+/// copiable values (a board or graveyard set, a library search, a static
+/// count). A trigger's frozen facts, a damage source's damage-time facts
+/// and a cost's characteristic check carry none, so those sites reject.
+#[test]
+fn name_atoms_are_admitted_only_where_a_name_is_read() {
+    let named = || Atom::Named {
+        name: "Clever Conjurer".into(),
+    };
+    let not_named = || Atom::NotNamed {
+        name: "Clever Conjurer".into(),
+    };
+    let env = spell(&[]);
+    for filter in [
+        Pred(vec![named()]),
+        Pred(vec![not_named()]),
+        Pred(vec![Atom::AnyOf {
+            alternatives: vec![
+                Pred(vec![named()]),
+                Pred(vec![Atom::Subtype {
+                    subtype: "Equipment".into(),
+                }]),
+            ],
+        }]),
+    ] {
+        let destroy = Node::Do(Verb::Destroy {
+            what: SetExpr::battlefield(filter.clone()),
+            regeneration_forbidden: false,
+        });
+        check(&destroy, &env).unwrap();
+        let exile = Node::Do(Verb::Move {
+            what: SetExpr::Matching {
+                zone: ZoneExpr::Graveyards,
+                filter: filter.clone(),
+            },
+            to: Destination::Exile,
+        });
+        check(&exile, &env).unwrap();
+        let tutor = search(
+            PlayerExpr::you(Context::Spell),
+            filter.clone(),
+            3,
+            Destination::OwnerHand,
+        );
+        assert_eq!(check(&tutor, &env).map(|d| d.tiers), Ok(Tiers::EXECUTES));
+        let count = Amount::Count {
+            set: SetExpr::battlefield(filter.clone()),
+        };
+        assert!(super::statics::pt_modifier_amount(&count), "{filter:?}");
+        assert!(super::statics::cda_amount(&count), "{filter:?}");
+        assert!(!super::statics::damage_source_pred_valid(&filter));
+        assert!(!cost_characteristic_predicate(&filter, true));
+        assert!(!cost_characteristic_predicate(&filter, false));
+        for pattern in [
+            EventPattern::Dies {
+                object: filter.clone(),
+            },
+            EventPattern::Cast {
+                caster: PlayerExpr::EachPlayer,
+                spell: filter.clone(),
+                targets_source: false,
+                target: Pred::default(),
+            },
+        ] {
+            assert!(
+                matches!(check_event(&pattern, false), Err(KirError::Unaudited(_))),
+                "{pattern:?}"
+            );
+        }
+        // CR 608.2h: a source or bound object may be gone, and its
+        // last-known facts carry no names.
+        assert!(!super::condition::object_facts_pred(&filter));
+        let upkeep = EventPattern::your_upkeep();
+        let source = Cond::Satisfies {
+            object: Ref::Source,
+            filter: filter.clone(),
+        };
+        for site in [
+            CondSite::Trigger { pattern: &upkeep },
+            CondSite::Duration { recipient: None },
+            CondSite::Activation { source: true },
+        ] {
+            assert!(check_cond(site, &source).is_err(), "{filter:?}");
+        }
+    }
 }

@@ -93,6 +93,13 @@ pub struct ResolvedRefEventObject {
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
+pub struct ResolvedRefEventMembers {
+    pub role: String,
+    pub antecedent: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct ResolvedRefEventPlayer {
     pub role: String,
 }
@@ -145,6 +152,7 @@ pub enum ResolvedRef {
     Target(Box<ResolvedRefTarget>),
     AttachedTo(Box<ResolvedRefAttachedTo>),
     EventObject(Box<ResolvedRefEventObject>),
+    EventMembers(Box<ResolvedRefEventMembers>),
     EventPlayer(Box<ResolvedRefEventPlayer>),
     StepResult(Box<ResolvedRefStepResult>),
     BoundVar(Box<ResolvedRefBoundVar>),
@@ -164,6 +172,9 @@ impl Serialize for ResolvedRef {
             }
             ResolvedRef::EventObject(member) => {
                 tagged(member, &[("ref", "\"event-object\"")], serializer)
+            }
+            ResolvedRef::EventMembers(member) => {
+                tagged(member, &[("ref", "\"event-members\"")], serializer)
             }
             ResolvedRef::EventPlayer(member) => {
                 tagged(member, &[("ref", "\"event-player\"")], serializer)
@@ -217,6 +228,12 @@ impl<'de> Deserialize<'de> for ResolvedRef {
                     strict(Value::Object(object))
                         .map(ResolvedRef::EventObject)
                         .map_err(|e| format!("ResolvedRef::EventObject: {e}"))
+                }
+                Some("\"event-members\"") => {
+                    object.remove("ref");
+                    strict(Value::Object(object))
+                        .map(ResolvedRef::EventMembers)
+                        .map_err(|e| format!("ResolvedRef::EventMembers: {e}"))
                 }
                 Some("\"event-player\"") => {
                     object.remove("ref");

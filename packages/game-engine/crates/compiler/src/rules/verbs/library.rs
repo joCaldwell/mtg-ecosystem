@@ -9,8 +9,8 @@
 //!   split destination.
 //! * Shuffle, then put the single found card on top: one `Search` that
 //!   shuffles the remaining cards (CR 701.24b).
-//! * Shuffle your library alone: `Shuffle`. Shuffle this spell or an
-//!   announced permanent into its owner's library: `Move`.
+//! * Shuffle your library alone: `Shuffle`. Shuffle this spell, an announced
+//!   permanent, or a target player's graveyard into its owner's library: `Move`.
 //! * Scry or surveil a fixed positive number: `PartitionLibraryTop`.
 //!
 //! Other search arrangements reject under `verb:search:<detail>`.
@@ -302,8 +302,8 @@ pub(super) fn shuffle(
     }))
 }
 
-/// CR 701.24c: shuffle this resolving spell, or the sole announced
-/// permanent, into the physical object's owner's library.
+/// CR 401.1, 404.1, 608.2c, 701.24c: shuffle the checked object's cards or
+/// the announced player's whole graveyard into the corresponding owner's library.
 pub(super) fn shuffle_into(
     cx: &mut StepCx<'_>,
     who: &ast::PlayerRef,
@@ -346,6 +346,21 @@ pub(super) fn shuffle_into(
                 return Err(reject());
             }
             SetExpr::target(slot)
+        }
+        (ast::PlayerRef::TargetPlayer(_), ast::ObjectRef::ZoneCards(cards))
+            if cards.zone == ast::ObjectRefZoneCardsZone::Graveyard
+                && zone_is(library, ast::Zone::Library, Some(&Owner::Their), None) =>
+        {
+            let player = pilot_player(cx, who)?;
+            // The account must resolve the graveyard to the same player as
+            // the explicit shuffler. "Their library" belongs to that player.
+            if referent::player(cx, &cards.owner)? != Some(player.clone()) {
+                return Err(reject());
+            }
+            SetExpr::Matching {
+                zone: kir::ZoneExpr::Graveyard { of: player },
+                filter: Pred::default(),
+            }
         }
         _ => return Err(reject()),
     };

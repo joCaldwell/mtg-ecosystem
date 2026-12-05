@@ -22,10 +22,9 @@ enum SelectionPhase {
     Order {
         selected: Vec<ObjectId>,
     },
-    Redirect {
+    Settle {
         selected: Vec<ObjectId>,
         ordered: Vec<ObjectId>,
-        choices: Vec<(ObjectId, bool)>,
     },
 }
 
@@ -84,16 +83,11 @@ impl RulesTxn {
     }
 
     #[inline]
-    fn selection_commanders(&self, selected: &[ObjectId]) -> impl Iterator<Item = ObjectId> {
-        selection_commanders(self, selected)
-    }
-
-    #[inline]
     pub(in crate::engine::kir::control) fn captured_request(
         &self,
         task: &Task,
         captured: &CapturedSelection,
-    ) -> Result<Decision<Rules>, String> {
+    ) -> Result<Option<Decision<Rules>>, String> {
         captured_request(self, task, captured)
     }
 
@@ -279,17 +273,11 @@ fn selection_candidates(
     let maximum = (spec.maximum as usize).min(eligible.len());
     (eligible, if spec.optional { 0 } else { maximum }, maximum)
 }
-fn selection_commanders(txn: &RulesTxn, selected: &[ObjectId]) -> impl Iterator<Item = ObjectId> {
-    selected
-        .iter()
-        .copied()
-        .filter(|id| txn.state.rules.commanders.history(id.card).is_some())
-}
 fn captured_request(
     txn: &RulesTxn,
     task: &Task,
     captured: &CapturedSelection,
-) -> Result<Decision<Rules>, String> {
+) -> Result<Option<Decision<Rules>>, String> {
     let (_, _, spec) = txn.captured_spec(task)?;
     let chooser = captured.chooser;
     let candidates = |objects: Vec<ObjectId>| {
@@ -298,7 +286,7 @@ fn captured_request(
             .map(|object| Candidate::Object { object })
             .collect()
     };
-    Ok(match &captured.phase {
+    Ok(Some(match &captured.phase {
         SelectionPhase::Pick => {
             let spec = spec.ok_or("missing selection bounds")?;
             let (eligible, min, max) = txn.selection_candidates(captured, spec);
@@ -320,17 +308,10 @@ fn captured_request(
             };
             txn.order(chooser, reason, candidates(remaining), count)
         }
-        SelectionPhase::Redirect {
-            selected, choices, ..
-        } => {
-            let commander = txn
-                .selection_commanders(selected)
-                .nth(choices.len())
-                .ok_or("missing selected commander")?;
-            txn.commander_decision(commander, Zone::Hand { owner: chooser }, vec![])
-        }
-    })
+        SelectionPhase::Settle { .. } => return Ok(None),
+    }))
 }
+
 fn step_captured_selection(
     txn: &mut RulesTxn,
     task: Task,
@@ -346,15 +327,16 @@ fn step_captured_selection(
             [InstructionOutcome::PlayerActionSkipped { player: chooser }],
         );
     }
-    let input = input.ok_or("missing captured selection answer")?;
-    if input.player != chooser {
+    if input.as_ref().is_some_and(|input| input.player != chooser) {
         return Err("captured selection chooser invariant".into());
     }
     let spec = txn.captured_spec(&task)?.2.cloned();
     match captured.phase {
         SelectionPhase::Pick => {
             let spec = spec.as_ref().ok_or("missing selection bounds")?;
-            let chosen = input.objects()?;
+            let chosen = input
+                .ok_or("missing captured selection answer")?
+                .objects()?;
             let (eligible, min, max) = txn.selection_candidates(&captured, spec);
             if !(min..=max).contains(&chosen.len()) || !RulesTxn::subset(&eligible, &chosen) {
                 return Err("invalid captured selection answer".into());
@@ -376,14 +358,10 @@ fn step_captured_selection(
                 captured.phase = SelectionPhase::Order { selected };
                 return txn.suspend_selection(task, captured);
             }
-            captured.phase = SelectionPhase::Redirect {
-                selected,
-                ordered,
-                choices: vec![],
-            };
+            captured.phase = SelectionPhase::Settle { selected, ordered };
         }
         SelectionPhase::Order { selected } => {
-            let ordered = input.objects()?;
+            let ordered = input.ok_or("missing captured order")?.objects()?;
             if !RulesTxn::same_cards(&RulesTxn::rest(&captured.pool, &selected), &ordered) {
                 return Err("captured order must permute the offered cards".into());
             }
@@ -404,50 +382,18 @@ fn step_captured_selection(
                     }],
                 );
             }
-            captured.phase = SelectionPhase::Redirect {
-                selected,
-                ordered,
-                choices: vec![],
-            };
+            captured.phase = SelectionPhase::Settle { selected, ordered };
         }
-        SelectionPhase::Redirect {
-            selected,
-            ordered,
-            mut choices,
-        } => {
-            let commander = txn
-                .selection_commanders(&selected)
-                .nth(choices.len())
-                .ok_or("missing selected commander")?;
-            choices.push((commander, input.flag(Flag::CommandZone)?));
-            captured.phase = SelectionPhase::Redirect {
-                selected,
-                ordered,
-                choices,
-            };
+        SelectionPhase::Settle { .. } => {
+            return txn.commit_look_selection(
+                &task,
+                captured,
+                block,
+                &spec.ok_or("missing selection settlement")?,
+            );
         }
     }
-    let SelectionPhase::Redirect {
-        ref selected,
-        ref choices,
-        ..
-    } = captured.phase
-    else {
-        return Err("missing captured selection settlement".into());
-    };
-    if txn
-        .selection_commanders(selected)
-        .nth(choices.len())
-        .is_some()
-    {
-        return txn.suspend_selection(task, captured);
-    }
-    txn.commit_look_selection(
-        &task,
-        captured,
-        block,
-        &spec.ok_or("missing selection settlement")?,
-    )
+    txn.suspend_selection(task, captured)
 }
 fn validate_captured_selection(
     txn: &RulesTxn,
@@ -484,26 +430,14 @@ fn validate_captured_selection(
         (SelectionPhase::Order { selected }, Some(spec)) => {
             !spec.random_bottom && valid_pick(selected, spec) && pool.len() - selected.len() > 1
         }
-        (
-            SelectionPhase::Redirect {
-                selected,
-                ordered,
-                choices,
-            },
-            Some(spec),
-        ) => {
+        (SelectionPhase::Settle { selected, ordered }, Some(spec)) => {
             let remaining = RulesTxn::rest(pool, selected);
-            let mut commanders = txn.selection_commanders(selected);
             valid_pick(selected, spec)
                 && (if spec.random_bottom {
                     remaining == *ordered
                 } else {
                     RulesTxn::same_cards(&remaining, ordered)
                 })
-                && choices
-                    .iter()
-                    .all(|(answered, _)| commanders.next() == Some(*answered))
-                && commanders.next().is_some()
         }
         _ => false,
     };
@@ -513,9 +447,7 @@ fn validate_captured_selection(
     Ok(())
 }
 fn active_captured_selection(txn: &RulesTxn) -> Option<(&Task, &CapturedSelection)> {
-    let Frame::Kernel { task } = &txn.state.rules.frame else {
-        return None;
-    };
+    let task = txn.active_kernel_task()?;
     let captured = task.captured_selection()?;
     txn.is_live(captured.chooser).then_some((task, captured))
 }
@@ -525,7 +457,7 @@ fn captured_reveals(txn: &RulesTxn) -> Result<Option<(PlayerId, &[ObjectId])>, S
     };
     let revealed = txn.captured_spec(task)?.2.is_some_and(|spec| spec.reveal);
     Ok(match &captured.phase {
-        SelectionPhase::Order { selected } | SelectionPhase::Redirect { selected, .. }
+        SelectionPhase::Order { selected } | SelectionPhase::Settle { selected, .. }
             if revealed =>
         {
             Some((captured.chooser, selected))
@@ -543,12 +475,10 @@ fn commit_look_selection(
     let CapturedSelection {
         chooser: player,
         pool,
-        phase:
-            SelectionPhase::Redirect {
-                selected,
-                ordered: bottom,
-                choices,
-            },
+        phase: SelectionPhase::Settle {
+            selected,
+            ordered: bottom,
+        },
     } = captured
     else {
         return Err("missing captured partition".into());
@@ -558,11 +488,7 @@ fn commit_look_selection(
         .iter()
         .map(|object| ProposedEvent::Move {
             object: *object,
-            destination: if choices.contains(&(*object, true)) {
-                Zone::Command { owner: player }
-            } else {
-                Zone::Hand { owner: player }
-            },
+            destination: Zone::Hand { owner: player },
         })
         .collect();
     let mut children = vec![];

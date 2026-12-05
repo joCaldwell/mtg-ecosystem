@@ -748,14 +748,7 @@ impl Walk<'_, '_, '_> {
     fn current_history(&self, query: &HistoryQuery) -> Result<Quantity, String> {
         let cast = match self.ctx {
             CondCtx::Trigger(read) if query.window == HistoryWindow::CommittedCast => {
-                match read.witness {
-                    TriggerEventWitness::ZoneChange { member, change }
-                        if change.successor == read.source =>
-                    {
-                        self.txn.state.rules.history.completed_cast(member, change)
-                    }
-                    _ => None,
-                }
+                entry_cast(self.txn, read.source, read.witness)
             }
             _ => None,
         };
@@ -775,6 +768,21 @@ impl Walk<'_, '_, '_> {
                 ..HistoryContext::for_controller(self.ctx.you(self.txn)?)
             },
         )
+    }
+}
+
+/// CR 400.7d: the source's entry witnessed this cast becoming a permanent.
+/// A copied spell has a stack predecessor but was never cast (CR 707.10).
+pub(super) fn entry_cast(
+    txn: &RulesTxn,
+    source: ObjectId,
+    witness: &TriggerEventWitness,
+) -> Option<StackId> {
+    match witness {
+        TriggerEventWitness::ZoneChange { member, change } if change.successor == source => {
+            txn.state.rules.history.completed_cast(member, change)
+        }
+        _ => None,
     }
 }
 
@@ -1033,16 +1041,14 @@ impl Walk<'_, '_, '_> {
                     .max()
                     .unwrap_or(0),
             )?,
-            // CR 201.2, 707.2: copiable names of the matching permanents.
-            // CR 201.2a: objects with no name (face-down, CR 708.2a) share
-            // no name with anything.
+            // CR 201.2a: the most matching permanents with one name in
+            // common. An object with no name (CR 708.2a) shares none.
             Measure::SharedName { filter } => {
-                let mut names: BTreeMap<String, usize> = BTreeMap::new();
+                let mut names: BTreeMap<&str, usize> = BTreeMap::new();
                 for o in txn.state.rules.objects.values() {
                     if matching(o, filter) {
-                        let name = &txn.copiable_definition(o.id)?.name;
-                        if !name.is_empty() {
-                            *names.entry(name.clone()).or_default() += 1;
+                        for name in txn.object_names(o)? {
+                            *names.entry(name).or_default() += 1;
                         }
                     }
                 }

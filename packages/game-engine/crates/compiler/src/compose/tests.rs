@@ -158,6 +158,64 @@ fn lower_current<'a>(fixture: impl Into<Fixture<'a>>) -> Result<Definition, Fail
     lower(accepted_manifest(CURRENT).unwrap(), fixture)
 }
 
+const GROUPED_MEMBERS_CARDS: [&str; 2] = [
+    include_str!("../../../../tests/fixtures/cards/9f2f12cc-0adb-482d-bbce-05e4ce8850c4.json"),
+    include_str!("../../../../tests/fixtures/cards/c598d97f-fec6-4238-8eed-8051e9541d31.json"),
+];
+
+#[test]
+fn grouped_members_account_pins_the_damage_subject() {
+    for raw in GROUPED_MEMBERS_CARDS {
+        let (account, _) = accounted(raw, 1, None).unwrap();
+        let selected = account
+            .block_refs(1)
+            .unwrap()
+            .iter()
+            .find(|entry| resolution::entry_path(entry) == "/effects/0/steps/0/on")
+            .unwrap();
+        let resolution::RefEntry::Ref(row) = selected else {
+            panic!("expected an accounted reference, got {selected:?}");
+        };
+        let resolution::ResolvedRef::EventMembers(members) = row.r#ref.as_ref() else {
+            panic!("expected event members, got {:?}", row.r#ref);
+        };
+        assert_eq!(members.antecedent, "/trigger/what");
+        assert_eq!(
+            resolution::object_role(&members.role),
+            Some(kir::EventObjectRole::DealtDamage)
+        );
+        let definition = lower_current(raw).unwrap();
+        let trigger = &definition.triggered[0];
+        assert!(matches!(
+            trigger.condition.pattern(),
+            kir::EventPattern::Grouped {
+                by: kir::EventGroupBy::Recipient,
+                ..
+            }
+        ));
+        assert!(trigger.programs().any(kir::reads_event_subject));
+    }
+}
+
+#[test]
+fn grouped_members_prevent_the_once_each_turn_fold() {
+    let capped = edit_source(GROUPED_MEMBERS_CARDS[0], |row| {
+        let printed = format!(
+            "{} This ability triggers only once each turn.",
+            row["source"]["oracle_text"].as_str().unwrap()
+        );
+        row["source"]["oracle_text"] = json!(printed);
+        let result = &mut row["faces"][0]["result"];
+        result["abilities"][1]["limit"] = json!({"maximum": 1, "period": "turn"});
+        result["lines"][1]["ability"] = result["abilities"][1].clone();
+        result["lines"][1]["text"] = json!(printed.lines().last().unwrap());
+    });
+    assert_eq!(
+        lower_current(&capped).unwrap_err().reason,
+        "trigger:grouping:event-reference"
+    );
+}
+
 fn card(kind: CardKind) -> Card<'static> {
     Card {
         kind,
@@ -321,6 +379,52 @@ fn event_gates_read_designations_on_supported_events() {
 }
 
 #[test]
+fn produced_mana_type_requires_the_accounted_parent_and_one_unit() {
+    let flare =
+        include_str!("../../../../tests/fixtures/cards/97159138-c34b-416e-b079-5c952383a243.json");
+    let definition = lower_current(flare).unwrap();
+    let [trigger] = definition.triggered.as_slice() else {
+        panic!("expected one trigger");
+    };
+    assert_eq!(
+        trigger.immediate_mana_output(),
+        Some((
+            &kir::PlayerExpr::event(kir::EventPlayerRole::ActivatingPlayer),
+            &mtg_contracts::ManaProduction::EventProducedType {},
+        ))
+    );
+
+    for (field, value) in [
+        ("amount", json!({"amount":"fixed","value":2})),
+        ("colorOnly", json!(true)),
+        ("what", json!({"ref":"this","noun":"enchantment"})),
+    ] {
+        let edit = edit_source(flare, |row| {
+            let result = &mut row["faces"][0]["result"];
+            result["abilities"][0]["effects"][0]["steps"][0]["mana"][field] = value;
+            result["lines"][0]["ability"] = result["abilities"][0].clone();
+        });
+        let failure = lower_current(&edit).unwrap_err();
+        assert_eq!(
+            failure.reason, "verb:add-mana:unproved-production-types",
+            "{field}: {failure:?}"
+        );
+    }
+
+    let mut tomb = lower_current(include_str!(
+        "../../../../tests/fixtures/cards/23467047-6dba-4498-b783-1ebc4f74b8c2.json"
+    ))
+    .unwrap();
+    tomb.mana_abilities[0].production = mtg_contracts::ManaProduction::EventProducedType {};
+    assert_eq!(
+        kir::mana_ability_tiers(&tomb.mana_abilities[0]),
+        Err(kir::KirError::Unaudited(
+            "unbound event mana production".into()
+        )),
+    );
+}
+
+#[test]
 fn spell_step_damage_is_not_a_trigger_participant() {
     let raw =
         include_str!("../../../../tests/fixtures/cards/ac844303-487b-49e9-9170-02892153ca6a.json");
@@ -432,7 +536,7 @@ fn lane_d_observed_triggers_require_complete_alternatives_and_intervening_operan
 fn read_intervening(raw: &serde_json::Value, pattern: &EventPattern) -> Result<kir::Cond, Failure> {
     let condition = ast::Condition::deserialize(raw)
         .map_err(|error| unsupported("abilities.condition", error.to_string()))?;
-    events::intervening(&condition, pattern)
+    events::intervening(&condition, pattern, None)
 }
 
 fn read_activation_restriction(
@@ -810,7 +914,7 @@ fn printed_life_and_discard_lower() {
     ));
     assert!(matches!(
         only_verb(&lower(archive, HYMN).unwrap()),
-        Verb::Discard { player: PlayerExpr::Is { who: kir::Ref::Target { slot: 0 } }, amount: Some(amount), random: true }
+        Verb::Discard { player: PlayerExpr::Is { who: kir::Ref::Target { slot: 0 } }, amount: Some(amount), random: true, what: None }
             if *amount == Amount::fixed(2)
     ));
 }
@@ -895,7 +999,7 @@ fn linked_counts_read_the_cards_discarded_this_way() {
     assert!(syphon.spell.as_ref().unwrap().targets.is_empty());
     let [discard, draw] = linked_verbs(&syphon);
     assert!(matches!(discard,
-        Verb::Discard { player: PlayerExpr::Where { .. }, amount: Some(amount), random: false }
+        Verb::Discard { player: PlayerExpr::Where { .. }, amount: Some(amount), random: false, what: None }
             if *amount == Amount::fixed(1)));
     assert!(
         matches!(draw, Verb::Draw { player, amount } if player.is_you() && *amount == result(vec![]))
@@ -904,7 +1008,7 @@ fn linked_counts_read_the_cards_discarded_this_way() {
     let verdict = lower(archive, VERDICT).unwrap();
     let [discard, gain] = linked_verbs(&verdict);
     assert!(matches!(discard,
-        Verb::Discard { player: PlayerExpr::Is { who: kir::Ref::Target { slot: 0 } }, amount: Some(amount), random: false }
+        Verb::Discard { player: PlayerExpr::Is { who: kir::Ref::Target { slot: 0 } }, amount: Some(amount), random: false, what: None }
             if *amount == Amount::fixed(2)));
     let land = vec![kir::Atom::Type {
         kind: CardKind::Land,
@@ -1350,7 +1454,13 @@ fn composed_blocks_keep_their_printed_order_cost_and_operands() {
     ));
     // A land's own entry replacement, entry trigger and mana ability.
     let marsh = composed(MARSH);
-    assert_eq!(marsh.static_abilities[0].effect, StaticEffect::EntersTapped);
+    assert_eq!(
+        marsh.static_abilities[0].effect,
+        StaticEffect::EntersTapped {
+            affects: mtg_contracts::kir::Scope::Source,
+            condition: None,
+        }
+    );
     assert_eq!(
         marsh.triggered[0].condition,
         TriggerCondition::on(EventPattern::self_enters())
@@ -3799,6 +3909,7 @@ fn delayed_registration_on_self_death_uses_source_identity() {
                         active: kir::PlayerExpr::EachPlayer,
                     },
                     next_turn_only: false,
+                    this_turn: false,
                 },
                 ..
             },
@@ -3892,6 +4003,105 @@ fn declared_permanent_is_metadata_and_the_shuffle_reads_its_antecedent() {
     .unwrap_err();
     assert_eq!(failure.path, "compose.control");
     assert_eq!(failure.reason, "empty_wrapped_range");
+}
+
+#[test]
+fn graveyard_shuffle_requires_the_announced_players_whole_zone() {
+    const RAW: &str =
+        include_str!("../../../../tests/fixtures/cards/296c4d2b-e41c-416b-807e-5b4db638ec57.json");
+    let (resolution, typed) = accounted(RAW, 0, None).unwrap();
+    let _references = crate::references::install(&typed, resolution.block_refs(0).unwrap());
+    let ast::Ability::Spell(spell) = &typed else {
+        panic!("spell block");
+    };
+    let raw: serde_json::Value = serde_json::from_str(RAW).unwrap();
+    let effects = raw["faces"][0]["result"]["abilities"][0]["effects"]
+        .as_array()
+        .unwrap();
+    let lower = |change: Option<(&str, serde_json::Value)>, announced: Option<&str>| {
+        let mut copy = effects.clone();
+        if let Some((path, replacement)) = change {
+            *copy[0]["steps"][0].pointer_mut(path).unwrap() = replacement;
+        }
+        let copy = copy
+            .iter()
+            .map(ast::Sentence::deserialize)
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        let copied = crate::references::copied_sentences(&spell.effects, copy);
+        let mut program = SpellProgram::instructions(SpellTiming::MainPhase);
+        let mut slots = BTreeMap::new();
+        if let Some(selection) = announced {
+            crate::operands::bind_target(
+                &mut program,
+                &mut slots,
+                selection,
+                TargetDomain::AnyPlayer,
+            )?;
+        }
+        append_effects(
+            &mut program,
+            &copied,
+            0,
+            &mut slots,
+            Context::Spell,
+            Scope::default(),
+            &crate::compose::vars::VarIds::default(),
+        )?;
+        Ok::<_, Failure>(program)
+    };
+    let program = lower(None, None).unwrap();
+    assert_eq!(program.targets.len(), 1);
+    assert_eq!(program.targets[0].domain, TargetDomain::AnyPlayer);
+    assert_eq!(
+        program.instructions,
+        [Instruction::act(
+            kir::Verb::Move {
+                what: kir::SetExpr::Matching {
+                    zone: kir::ZoneExpr::Graveyard {
+                        of: PlayerExpr::target(0),
+                    },
+                    filter: kir::Pred::default(),
+                },
+                to: kir::Destination::OwnerLibraryShuffled,
+            },
+            0,
+        )]
+    );
+    let reject = |change, announced| {
+        assert_eq!(
+            lower(Some(change), announced).unwrap_err().reason,
+            "verb:shuffle-into-library:object_or_owner"
+        );
+    };
+    // The graveyard's recorded owner is the earlier, already bound slot.
+    reject(("/who/selectionId", json!("another:0")), Some("line:0:0"));
+    reject(("/what/0/owner", json!({"player": "that-player"})), None);
+    reject(("/library/owner", json!("your")), None);
+    reject(("/who", json!({"player": "each-player"})), None);
+    reject(
+        (
+            "/what",
+            json!([
+                {"ref": "zone-cards", "zone": "graveyard", "owner": {"player": "they"}},
+                {"ref": "zone-cards", "zone": "hand", "owner": {"player": "they"}}
+            ]),
+        ),
+        None,
+    );
+    reject(
+        (
+            "/what/0",
+            json!({
+                "ref": "target",
+                "filter": {"cls": "card", "zone": {"zone": "graveyard", "owner": "their"}},
+                "count": {"amount": "fixed", "value": 3},
+                "upTo": true,
+                "selectionId": "line:0:6"
+            }),
+        ),
+        None,
+    );
 }
 
 #[test]
@@ -4069,7 +4279,8 @@ fn typed_delayed_departure_requires_an_event_and_capture() {
             &delayed,
             Context::Triggered,
             1,
-            &SpellProgram::instructions(SpellTiming::Instant)
+            &SpellProgram::instructions(SpellTiming::Instant),
+            None,
         ),
         Err(failure) if failure.unsupported && failure.path == "effects.steps" && failure.reason == "verb:create-delayed-trigger:departure_capture"
     ));
@@ -4357,6 +4568,76 @@ fn spent_mana_symbols_require_their_own_condition() {
         panic!("a matching symbol in the action went unread");
     };
     assert_eq!(failure.reason, "account:symbols:unread");
+}
+
+#[test]
+fn self_entry_mana_reads_one_symbol_at_the_printed_condition_site() {
+    let grotesque = lower_current(card_fixture!("20c8b03c-303d-4e19-96ec-3fabae843352")).unwrap();
+    let condition = &grotesque.triggered[0].condition;
+    assert_eq!(*condition.pattern(), EventPattern::self_enters());
+    let paid = |color| kir::HistoryQuery::mana_spent(color).compare(kir::Cmp::AtLeast, 1.into());
+    assert_eq!(condition.intervening_if(), Some(&paid(Color::B)));
+
+    let plaxmanta = lower_current(card_fixture!("36780340-824d-420b-b41b-182f88d944de")).unwrap();
+    let ability = &plaxmanta.triggered[1];
+    assert_eq!(*ability.condition.pattern(), EventPattern::self_enters());
+    assert!(ability.condition.intervening_if().is_none());
+    let node = only_node(&ability.program);
+    let kir::Node::If { condition, .. } = node else {
+        panic!("missing resolving unless: {node:?}");
+    };
+    assert_eq!(
+        *condition,
+        kir::Cond::Not {
+            condition: Box::new(paid(Color::G))
+        }
+    );
+
+    let mut wrong_event = ability.condition.clone();
+    let TriggerCondition::Event { pattern, .. } = &mut wrong_event;
+    *pattern = EventPattern::other_creature_enters();
+    let mut env = control_env(
+        Context::Triggered,
+        ability.functioning_zone,
+        &[],
+        Some(&wrong_event),
+    );
+    assert_eq!(
+        kir::check(node, &env),
+        Err(kir::KirError::Scope(
+            "committed cast history requires a spell invocation".into()
+        )),
+    );
+    env.context = Context::Activated;
+    env.event = None;
+    assert!(kir::check(node, &env).is_err());
+}
+
+#[test]
+fn self_entry_mana_symbols_reject_doubled_or_unproved_subjects() {
+    let raw = card_fixture!("20c8b03c-303d-4e19-96ec-3fabae843352");
+    for (field, value) in [
+        ("mana", json!("any")),
+        (
+            "comparison",
+            json!({"op":"ge", "value":{"amount":"fixed", "value":2}}),
+        ),
+    ] {
+        let edited = changed(raw, |row| {
+            row["faces"][0]["result"]["abilities"][1]["condition"][field] = value;
+        });
+        assert_eq!(
+            lower_current(&edited).unwrap_err().reason,
+            "account:symbols:unread"
+        );
+    }
+    let edited = changed(raw, |row| {
+        row["faces"][0]["result"]["abilities"][1]["trigger"]["trigger"] = json!("dies");
+    });
+    assert_eq!(
+        lower_current(&edited).unwrap_err().reason,
+        "account:symbols:unread"
+    );
 }
 
 /// The block account proves every printed symbol against the AST field its
@@ -4674,7 +4955,13 @@ fn public_reveals_lower_from_typed_steps_and_reject_their_neighbours() {
     let [Instruction::Kernel { node, .. }] = program.instructions.as_slice() else {
         panic!("one kernel instruction");
     };
-    let kir::Node::RevealTop { count: 5, body, .. } = node else {
+    let kir::Node::Inspect {
+        source: kir::InspectSource::LibraryTop { count: 5, .. },
+        visibility: kir::InspectVisibility::Public,
+        body,
+        ..
+    } = node
+    else {
         panic!("{node:?}");
     };
     let kir::Node::Choose {
@@ -4767,7 +5054,13 @@ fn a_reveal_inside_an_enclosing_binder_takes_the_next_ids() {
         crate::rules::reveal::block(&sentences, Context::Spell, 0, &vars)
             .expect("the block begins with a public reveal")
             .unwrap();
-    let kir::Node::RevealTop { var: 1, body, .. } = node else {
+    let kir::Node::Inspect {
+        var: 1,
+        visibility: kir::InspectVisibility::Public,
+        body,
+        ..
+    } = node
+    else {
         panic!("{node:?}");
     };
     let kir::Node::Choose {
@@ -4826,7 +5119,13 @@ fn a_revealed_cards_otherwise_lowers_with_its_put_and_rejects_its_neighbours() {
     else {
         panic!("one kernel instruction");
     };
-    let kir::Node::RevealTop { count: 1, body, .. } = node else {
+    let kir::Node::Inspect {
+        source: kir::InspectSource::LibraryTop { count: 1, .. },
+        visibility: kir::InspectVisibility::Public,
+        body,
+        ..
+    } = node
+    else {
         panic!("{node:?}");
     };
     let kir::Node::Seq(steps) = body.as_ref() else {
@@ -5563,4 +5862,48 @@ fn an_ordinary_trigger_antecedent_requires_a_checked_amount() {
     };
     assert_eq!(path, "operand");
     assert_eq!(reason, "operand:amount:quantity_event_unavailable");
+}
+
+/// CR 608.2c: an inspection's body is a new sequence, so a step it takes in
+/// that reads an earlier step's result would silently read a different step.
+/// The fold rejects it; a body that reads no step result folds.
+#[test]
+fn inspection_fold_rejects_a_moved_step_read() {
+    let you = json!({"player": "is", "who": {"ref": "controller", "role": "ability_controller"}});
+    let node = |value: serde_json::Value| serde_json::from_value::<kir::Node>(value).unwrap();
+    let draw = node(
+        json!({"do": {"verb": "draw", "player": you, "amount": {"amount": "fixed", "value": "1"}}}),
+    );
+    let gain = node(
+        json!({"do": {"verb": "gain_life", "player": you, "amount": {"amount": "fixed", "value": "1"}}}),
+    );
+    let untap_drawn = node(json!({"do": {"verb": "untap", "what": {"set": "pool",
+        "pool": {"ref": "step_result", "role": "objects", "step": 0}}}}));
+    let inspect = node(
+        json!({"inspect": {"var": 0, "viewer": you, "visibility": "private",
+        "source": {"from": "library_top", "player": you, "count": 1}, "body": {"seq": []}}}),
+    );
+    let mill = node(
+        json!({"do": {"verb": "move", "what": {"set": "revealed", "var": 0, "filter": []},
+        "to": {"to": "owner_graveyard"}}}),
+    );
+    let mut moved = kir::Node::Seq(vec![
+        draw.clone(),
+        inspect.clone(),
+        gain.clone(),
+        untap_drawn,
+        mill.clone(),
+    ]);
+    let failure = super::inspection::fold_node(&mut moved).unwrap_err();
+    assert!(
+        format!("{failure:?}").contains("readdressed_step"),
+        "{failure:?}"
+    );
+    let mut kept = kir::Node::Seq(vec![draw, inspect, gain, mill]);
+    super::inspection::fold_node(&mut kept).unwrap();
+    let kir::Node::Seq(members) = &kept else {
+        unreachable!()
+    };
+    assert!(matches!(&members[..], [_, kir::Node::Inspect { body, .. }]
+        if matches!(body.as_ref(), kir::Node::Seq(inner) if inner.len() == 2)));
 }

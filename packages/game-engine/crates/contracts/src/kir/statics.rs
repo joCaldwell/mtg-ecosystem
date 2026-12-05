@@ -54,7 +54,13 @@ pub enum StaticEffect {
     ChooseOnEntry {
         choice: EntryChoiceSpec,
     },
-    EntersTapped,
+    /// CR 614.1d, 614.12: the entrant matching this scope enters tapped.
+    /// A self-entry condition reads the common prior battlefield.
+    EntersTapped {
+        affects: Scope,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        condition: Option<Cond>,
+    },
     PayLifeOrEnterTapped {
         amount: Quantity,
     },
@@ -62,11 +68,6 @@ pub enum StaticEffect {
     /// matching `filter` from their hand; otherwise it enters tapped.
     RevealOrEnterTapped {
         filter: Pred,
-    },
-    /// CR 614.12: enters tapped when `condition` holds against the
-    /// pre-entry battlefield, with the incoming controller as "you".
-    EntersTappedIf {
-        condition: Cond,
     },
     /// CR 122.6, 614.1c: the placement is part of the modified entry.
     EntersWithCounters {
@@ -186,6 +187,11 @@ pub enum StaticRule {
         event: DamageEvent,
         prevent: PreventionAmount,
     },
+    /// CR 614.9: redirect the whole event to the source or its attached host.
+    RedirectDamage {
+        event: DamageEvent,
+        to: Ref,
+    },
     /// CR 614.1a, 120.8: "deals double/that much plus N damage instead" for
     /// each matching nonzero damage event, ordered with prevention under
     /// CR 616.1.
@@ -283,8 +289,8 @@ pub struct DamageEvent {
 }
 
 /// CR 120.1: the recipients a damage rule names. A player matches
-/// `players`; a permanent (only creatures are dealt damage here) matches
-/// `permanents`. At least one is present.
+/// `players`; a creature or planeswalker matches `permanents`.
+/// At least one is present.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DamageRecipients {
@@ -312,7 +318,8 @@ pub enum DamageModification {
 }
 
 /// CR 615.1, 615.7, 611.2a: a prevention effect a resolving spell or
-/// ability creates. `to` names an announced recipient and `by` the damage
+/// ability creates. `to` names an announced recipient or a player set.
+/// `by` names the damage
 /// source; absent parts match every recipient or source. `Next` is the
 /// CR 615.7 shield for exactly one recipient.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -321,7 +328,7 @@ pub struct ResolvedPrevention {
     pub kind: DamageKindFilter,
     pub shield: PreventionShield,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub to: Option<Ref>,
+    pub to: Option<DamageTo>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub by: Option<PreventionSources>,
 }
@@ -351,6 +358,32 @@ pub enum PreventionSources {
 /// Filters read nothing else.
 pub fn damage_source_pred_valid(filter: &Pred) -> bool {
     declaration_pred_valid(filter)
+}
+
+/// CR 120.1: every matching permanent must have a supported damageable type.
+pub fn damage_recipient_types_proved(filter: &Pred) -> bool {
+    let supported = |kind| matches!(kind, CardKind::Creature | CardKind::Planeswalker);
+    filter.0.iter().any(|atom| match atom {
+        Atom::Type { kind } => supported(*kind),
+        Atom::AnyType { kinds } => !kinds.is_empty() && kinds.iter().copied().all(supported),
+        Atom::AnyOf { alternatives } => {
+            !alternatives.is_empty() && alternatives.iter().all(damage_recipient_types_proved)
+        }
+        _ => false,
+    })
+}
+
+fn damage_recipient_scope_valid(event: &DamageEvent) -> bool {
+    event
+        .to
+        .as_ref()
+        .and_then(|to| to.permanents.as_ref())
+        .is_none_or(|scope| {
+            matches!(scope, Scope::Source)
+                || scope
+                    .filter()
+                    .is_some_and(|filter| damage_recipient_types_proved(&filter))
+        })
 }
 
 fn damage_scope_valid(scope: &Scope, d: &crate::Definition) -> bool {
@@ -559,6 +592,7 @@ impl StaticRule {
                 ReplacementRule::Damage { .. } | ReplacementRule::Destruction { .. } => vec![],
             },
             Self::PreventDamage { event, .. }
+            | Self::RedirectDamage { event, .. }
             | Self::ModifyDamage { event, .. }
             | Self::DamageCantBePrevented { event } => event.scopes().collect(),
             Self::RestrictStackActions
@@ -572,10 +606,14 @@ impl StaticRule {
 impl StaticEffect {
     pub(crate) fn capability(&self, kind: CardKind) -> Capability {
         match self {
-            Self::EntersTappedIf { .. } => Capability::ConditionalEntryTappedV1,
+            Self::EntersTapped {
+                condition: Some(_), ..
+            } => Capability::ConditionalEntryTappedV1,
             Self::PayLifeOrEnterTapped { .. } => Capability::EntryLifePaymentV1,
             Self::RevealOrEnterTapped { .. } => Capability::EntryRevealV1,
-            Self::EntersTapped => Capability::EntersTappedV1,
+            Self::EntersTapped {
+                condition: None, ..
+            } => Capability::EntersTappedV1,
             Self::ChooseOnEntry { .. } => Capability::EntryChoiceV1,
             Self::EntersWithCounters { .. }
             | Self::EntersWithAnnouncedXCounters { .. }
@@ -661,7 +699,7 @@ impl StaticEffect {
                 ..
             } => Capability::DamagePreventionV1,
             Self::Rule {
-                rule: StaticRule::ModifyDamage { .. },
+                rule: StaticRule::ModifyDamage { .. } | StaticRule::RedirectDamage { .. },
                 ..
             } => Capability::StaticDamageReplacementV1,
             Self::Rule {
@@ -695,6 +733,20 @@ pub(super) fn player_is_bound(player: &PlayerExpr) -> bool {
         || matches!(player, PlayerExpr::EachPlayer)
 }
 
+/// CR 614.12: these predicates read prospective permanent types and
+/// control, including unions of printed types.
+pub fn entry_tap_filter(filter: &Pred) -> bool {
+    filter.0.iter().all(|atom| match atom {
+        Atom::Type { .. } => true,
+        Atom::AnyType { kinds } => !kinds.is_empty(),
+        Atom::ControlledBy { player } => player_is_bound(player),
+        Atom::AnyOf { alternatives } => {
+            !alternatives.is_empty() && alternatives.iter().all(entry_tap_filter)
+        }
+        _ => false,
+    })
+}
+
 fn predicate_in_layer(filter: &Pred, layer: Layer) -> bool {
     filter.0.iter().all(|atom| match atom {
         Atom::Type { .. } | Atom::NotType { .. } | Atom::AnyType { .. } => layer > Layer::Type,
@@ -714,6 +766,8 @@ fn predicate_in_layer(filter: &Pred, layer: Layer) -> bool {
         | Atom::Token
         | Atom::NotToken => true,
         Atom::Color { .. } | Atom::NotColor { .. } => layer > Layer::Color,
+        // CR 613.1a, 613.2: a name changes only in layer 1.
+        Atom::Named { .. } | Atom::NotNamed { .. } => layer > Layer::Copy,
         Atom::SourceChosenColor {} | Atom::SourceChosenCreatureType {} => layer > Layer::Ability,
         // CR 903.3: commander designation belongs to the card; no layer
         // changes it.
@@ -744,6 +798,18 @@ fn predicate_in_layer(filter: &Pred, layer: Layer) -> bool {
     })
 }
 
+/// CR 400.6, 614.1a: a zone replacement reads the proposed mover's
+/// current-zone type and card/token status. No choice or member is read.
+fn move_subject(filter: &Pred) -> bool {
+    filter.0.iter().all(|atom| match atom {
+        Atom::Type { .. } | Atom::Token | Atom::NotToken => true,
+        Atom::AnyOf { alternatives } => {
+            !alternatives.is_empty() && alternatives.iter().all(move_subject)
+        }
+        _ => false,
+    })
+}
+
 pub(super) fn condition_set(set: &SetExpr) -> bool {
     match set {
         SetExpr::Matching { zone, filter } => {
@@ -760,6 +826,7 @@ pub(super) fn condition_set(set: &SetExpr) -> bool {
         | SetExpr::Result { .. }
         | SetExpr::LiveResult { .. }
         | SetExpr::Captured {}
+        | SetExpr::EventMembers { .. }
         | SetExpr::Revealed { .. } => false,
     }
 }
@@ -808,6 +875,9 @@ fn cda_pred(filter: &Pred, battlefield: bool) -> bool {
         | Atom::NotLegendary
         | Atom::Basic
         | Atom::NotBasic
+        // CR 201.2, 613.1a: names are layer-1 values; no CDA changes one.
+        | Atom::Named { .. }
+        | Atom::NotNamed { .. }
         | Atom::Color { .. }
         | Atom::NotColor { .. } => true,
         Atom::AnyType { kinds } => !kinds.is_empty(),
@@ -853,14 +923,49 @@ fn cda_set(set: &SetExpr) -> bool {
     }
 }
 
+/// CR 301.5, 303.4: a battlefield count whose filter names one top-level
+/// attachment host, the source or what the source is attached to ("each
+/// Aura attached to it"), without that atom; `None` for any other set.
+/// Attachment is public battlefield state, not a characteristic, so the
+/// host adds no layer read to the count.
+fn attachment_count(set: &SetExpr) -> Option<SetExpr> {
+    let SetExpr::Matching {
+        zone: ZoneExpr::Battlefield,
+        filter,
+    } = set
+    else {
+        return None;
+    };
+    let host = |atom: &Atom| {
+        matches!(
+            atom,
+            Atom::AttachedTo {
+                host: Ref::Source | Ref::AttachedTo
+            }
+        )
+    };
+    (filter.0.iter().filter(|atom| host(atom)).count() == 1).then(|| {
+        SetExpr::battlefield(Pred(
+            filter
+                .0
+                .iter()
+                .filter(|atom| !host(atom))
+                .cloned()
+                .collect(),
+        ))
+    })
+}
+
 /// The CR 208.2a values a characteristic-defining ability can define:
 /// nonnegative fixed terms, counts, multiples and sums of those, the
 /// greatest mana value among permanents or graveyard cards, devotion (CR 700.5) and the number
 /// of distinct card types, basic land types or colors among a set.
-fn cda_amount(amount: &Amount) -> bool {
+pub(super) fn cda_amount(amount: &Amount) -> bool {
     match amount {
         Amount::Fixed { value } => !value.is_negative(),
-        Amount::Count { set } => cda_set(set),
+        Amount::Count { set } => {
+            attachment_count(set).map_or_else(|| cda_set(set), |s| cda_set(&s))
+        }
         Amount::Times { factor, of } => *factor > Quantity::zero() && cda_amount(of),
         Amount::Sum { terms } => terms.len() >= 2 && terms.iter().all(cda_amount),
         Amount::Greatest {
@@ -891,7 +996,7 @@ fn cda_amount(amount: &Amount) -> bool {
     }
 }
 
-fn pt_modifier_amount(amount: &Amount) -> bool {
+pub(super) fn pt_modifier_amount(amount: &Amount) -> bool {
     match amount {
         Amount::History { query } => query.command_zone_casts(),
         Amount::Times { factor, of } => *factor > Quantity::zero() && pt_modifier_amount(of),
@@ -1013,6 +1118,10 @@ fn declaration_pred_valid(filter: &Pred) -> bool {
         | Atom::SharesCreatureTypeWith { .. }
         | Atom::AttachedTo { .. }
         | Atom::History { .. } => false,
+        // CR 609.7a: a damage source's damage-time facts carry no names,
+        // and this check also admits those filters, so no declaration,
+        // block or damage filter reads a name.
+        Atom::Named { .. } | Atom::NotNamed { .. } => false,
     })
 }
 
@@ -1198,6 +1307,9 @@ fn layer4_gate(condition: &Cond) -> Result<bool, String> {
             | Atom::NotLegendary
             | Atom::Basic
             | Atom::NotBasic
+            // CR 613.1a: a name is settled in layer 1.
+            | Atom::Named { .. }
+            | Atom::NotNamed { .. }
             | Atom::Token
             | Atom::NotToken => true,
             Atom::ControlledBy { player } => player_is_bound(player),
@@ -1256,6 +1368,10 @@ fn replacement_scope_valid(scope: &Scope, d: &crate::Definition, changes: &[Chan
             | Atom::NotLegendary
             | Atom::Basic
             | Atom::NotBasic
+            // CR 614.12: a name is a copiable value an entering
+            // permanent shows, like its card types.
+            | Atom::Named { .. }
+            | Atom::NotNamed { .. }
             | Atom::Token
             | Atom::NotToken => true,
             Atom::ControlledBy { player } => player_is_bound(player),
@@ -1451,8 +1567,18 @@ impl crate::StaticAbility {
             }
             StaticEffect::ChooseOnEntry { .. } if on_battlefield => Ok(()),
             StaticEffect::ChooseOnEntry { .. } => invalid("entry-choice"),
-            StaticEffect::EntersTapped if on_battlefield => Ok(()),
-            StaticEffect::EntersTapped => invalid("enters-tapped"),
+            StaticEffect::EntersTapped { affects, condition } => match affects {
+                Scope::Source if on_battlefield => match condition {
+                    None => Ok(()),
+                    Some(condition) if check_cond(CondSite::Entry, condition).is_ok() => Ok(()),
+                    Some(_) => invalid("conditional-entry-tapped"),
+                },
+                Scope::Matching {
+                    filter,
+                    member: None,
+                } if on_battlefield && condition.is_none() && entry_tap_filter(filter) => Ok(()),
+                _ => invalid("enters-tapped"),
+            },
             StaticEffect::PayLifeOrEnterTapped { amount } => {
                 if on_battlefield && kind == CardKind::Land && *amount > Quantity::zero() {
                     Ok(())
@@ -1469,13 +1595,6 @@ impl crate::StaticAbility {
                     Ok(())
                 } else {
                     invalid("entry-reveal")
-                }
-            }
-            StaticEffect::EntersTappedIf { condition } => {
-                if on_battlefield && check_cond(CondSite::Entry, condition).is_ok() {
-                    Ok(())
-                } else {
-                    invalid("conditional-entry-tapped")
                 }
             }
             StaticEffect::EntersWithAnnouncedXCounters { kind } => {
@@ -1902,12 +2021,30 @@ impl crate::StaticAbility {
                                     | ZoneExpr::Stack
                             )
                         };
-                        self.functioning_zone == crate::FunctioningZone::Any
-                            && condition.is_none()
-                            && matches!(effect, ReplacementRule::Move {
-                                affects: Scope::Source, from, to,
-                                instead: Destination::Exile,
-                            } if from.as_ref().is_none_or(public) && public(to))
+                        condition.is_none()
+                            && match effect {
+                                ReplacementRule::Move {
+                                    affects: Scope::Source,
+                                    from,
+                                    to,
+                                    instead: Destination::Exile,
+                                } => {
+                                    self.functioning_zone == crate::FunctioningZone::Any
+                                        && from.as_ref().is_none_or(public)
+                                        && public(to)
+                                }
+                                ReplacementRule::Move {
+                                    affects:
+                                        Scope::Matching {
+                                            filter,
+                                            member: None,
+                                        },
+                                    from: None | Some(ZoneExpr::Battlefield),
+                                    to: ZoneExpr::Graveyards,
+                                    instead: Destination::Exile,
+                                } => on_battlefield && move_subject(filter),
+                                _ => false,
+                            }
                     }
                     StaticRule::SpellCost {
                         affects,
@@ -2008,7 +2145,27 @@ impl crate::StaticAbility {
                                     && !m.as_fixed().is_some_and(Quantity::is_negative)
                             })
                     }
+                    StaticRule::RedirectDamage { event, to } => {
+                        if event.to.is_none() || !damage_recipient_scope_valid(event) {
+                            return invalid("replacement:damage_recipient:battle");
+                        }
+                        on_battlefield
+                            && damage_event_valid(event, definition)
+                            && match to {
+                                Ref::Source => true,
+                                Ref::AttachedTo => {
+                                    host_bound(&Scope::attached(Pred(vec![])), definition)
+                                }
+                                _ => false,
+                            }
+                    }
                     StaticRule::PreventDamage { event, prevent } => {
+                        // Preserve the existing per-event partial prevention
+                        // shapes, including "half" to you and your permanents.
+                        if *prevent == PreventionAmount::All && !damage_recipient_scope_valid(event)
+                        {
+                            return invalid("replacement:damage_recipient:battle");
+                        }
                         on_battlefield
                             && damage_event_valid(event, definition)
                             && match prevent {

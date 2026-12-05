@@ -7,6 +7,7 @@ use super::*;
 use crate::step_shape::{PlainMove, is_evaluated, plain_move, reads_x};
 
 pub(crate) mod card_result;
+mod choose_object;
 mod combat;
 mod continuous;
 mod copy_spell;
@@ -51,6 +52,7 @@ pub(crate) struct StepCx<'a> {
     pub event: EventRoles,
     /// CR 201.5, 700.7: the trigger's event object is the source itself.
     pub event_is_source: bool,
+    pub spell_source: bool,
     /// CR 700.2: the current mode's first target and instruction.
     pub floor: Floor,
     /// CR 608.2c: the object performing this step ("this creature deals
@@ -717,6 +719,9 @@ pub(crate) fn append_spell_effects(
         return Err(unsupported("abilities.effects", "empty spell effects"));
     }
     let source_block = source_block(block)?;
+    // CR 701.20a, 701.20e: an inspection's id is held for the rest of the
+    // block, whose readers fold into its body.
+    let _inspections = vars.scope();
     let mut sentences = effects.iter().peekable();
     // CR 115.1d, 601.2c: a leading declaration of a counted group ("Choose
     // two target creature cards in your graveyard") is announced by the one
@@ -836,6 +841,7 @@ pub(crate) fn append_spell_effects(
                 context,
                 event,
                 event_is_source: scope.event_is_source,
+                spell_source: context == Context::Spell || scope.spell_source,
                 floor: scope.floor,
                 subject: None,
                 source_block,
@@ -865,6 +871,7 @@ pub(crate) fn append_spell_effects(
                 slots: &mut *slots,
                 event,
                 event_is_source: scope.event_is_source,
+                spell_source: context == Context::Spell || scope.spell_source,
                 floor: scope.floor,
                 subject: None,
                 context,
@@ -986,7 +993,7 @@ pub(crate) fn append_spell_effects(
                 at += 1;
                 continue;
             }
-            if matches!(s, ast::Effect::LookAt(_)) {
+            if matches!(s, ast::Effect::LookAt(_)) && look::reorders(&sentence.steps[at..]) {
                 let instruction = look::reorder_top(&mut cx, &sentence.steps[at..])?;
                 if reads(at..at + 2) {
                     return Err(unsupported("bindings", "unconsumed count binding"));
@@ -1211,9 +1218,33 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
         E::CreateDelayedTrigger(e) => {
             reads_only(
                 s,
-                &["trigger", "effects", "occurrence", "nextOnly", "targets"],
+                &[
+                    "trigger",
+                    "effects",
+                    "occurrence",
+                    "nextOnly",
+                    "targets",
+                    "duration",
+                ],
             )?;
-            compose::resolution_triggers::delayed(e, cx.context, cx.source_block, cx.program)
+            let watched_target = match (e.duration.as_deref(), e.trigger.as_ref()) {
+                (Some(ast::Duration::ThisTurn(_)), ast::Trigger::Dies(death))
+                    if e.trigger.first_unread_field(&["what"]).is_none() =>
+                {
+                    match referent::permanent(cx, &death.what)? {
+                        Ref::Target { slot } => Some(slot),
+                        _ => None,
+                    }
+                }
+                _ => None,
+            };
+            compose::resolution_triggers::delayed(
+                e,
+                cx.context,
+                cx.source_block,
+                cx.program,
+                watched_target,
+            )
         }
         // CR 603.12: reached only as the body of the payment it reads
         // (`compose::control::peel`).
@@ -1221,6 +1252,12 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
             reads_only(s, &["event", "effects"])?;
             compose::resolution_triggers::paid_reflexive(e, cx.context, cx.source_block)
         }
+        // CR 701.20a-b, 701.20e: a look or a reveal; a reorder of the
+        // looked-at prefix is consumed with its put by the block loop.
+        E::LookAt(_) => look::inspect(cx, s),
+        E::Reveal(_) => reveal::inspect(cx, s),
+        // CR 608.2d: a choice among the cards of an inspected hand.
+        E::ChooseObject(_) => choose_object::lower(cx, s),
         E::GainControl(e) => {
             reads_only(s, &["who", "what", "duration"])?;
             continuous::control(cx, &e.who, &e.what, e.duration.as_deref())
@@ -1377,15 +1414,29 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
         E::AddMana(e) => {
             uncounted(cx)?;
             let mana_child = cx.event.supplies_object(kir::EventObjectRole::ManaProducer);
+            let mut bound_production = None;
             let player = if mana_child {
                 match &*e.mana {
                     ast::ManaProduction::What(what)
                         if what.mana == ast::ManaProductionWhatMana::Produced =>
                     {
-                        return Err(unsupported(
-                            "mana",
-                            "verb:add-mana:unproved-production-types",
-                        ));
+                        // CR 106.1b, 106.12a: the account must name the
+                        // producer of this event, whose settled types are read.
+                        if fixed_count(&what.amount) != Some(1)
+                            || what.color_only
+                            || !matches!(
+                                referent::resolve(cx, &what.what),
+                                Ok(Ref::EventObject {
+                                    role: kir::EventObjectRole::ManaProducer
+                                })
+                            )
+                        {
+                            return Err(unsupported(
+                                "mana",
+                                "verb:add-mana:unproved-production-types",
+                            ));
+                        }
+                        bound_production = Some(ManaProduction::EventProducedType {});
                     }
                     ast::ManaProduction::ChosenColor(_) => {
                         return Err(unsupported("mana", "verb:add-mana:unproved-entry-color"));
@@ -1424,7 +1475,7 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
                 return Err(unsupported("mana", "unsupported mana recipient"));
             };
             let (production, spend_restriction) =
-                super::activations::lower_mana_output(s, e, cx.context, None, None)?;
+                super::activations::lower_mana_output(s, e, cx.context, None, bound_production)?;
             Ok(cx.act(Verb::AddMana {
                 player,
                 production,
@@ -1472,7 +1523,6 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
         | E::LoseCounters(_)
         | E::GetEmblem(_)
         | E::DeclareTarget(_)
-        | E::ChooseObject(_)
         | E::ChooseFriendOrFoe(_)
         | E::Color(_)
         | E::CardType(_)
@@ -1549,9 +1599,7 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
         | E::ExchangeLifeTotals(_)
         | E::ExchangeValues(_)
         | E::ExchangeZones(_)
-        | E::Reveal(_)
         | E::ScanLibrary(_)
-        | E::LookAt(_)
         | E::LookTopMayRevealForMana(_)
         | E::FightEachOther(_)
         | E::Modal(_)
@@ -1674,6 +1722,7 @@ mod tests {
             slots: &mut slots,
             event: EventRoles::default(),
             event_is_source: false,
+            spell_source: true,
             floor: Floor::default(),
             subject: None,
             context: Context::Spell,

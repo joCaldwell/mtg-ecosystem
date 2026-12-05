@@ -48,15 +48,16 @@ prompts, yields and dev mode, MTGO multiplayer layout.
 
 Saved playtest sessions stay readable across every phase: new fields get
 defaults, older sessions are migrated or explicitly restarted, never misread.
-The shared table, playtester depth and dummy opponents have landed.
+The shared table, playtester depth, dummy opponents and hot-seat
+opponents playing their own decks have landed.
 
-3. **Live client on the table.** Own-origin images; lift the private-hand image
-   restriction in the [client contract](game-client.md#package-privacy-and-presentation-boundaries).
-   Highlight legal candidates, click to cast and target, one prompt bar with a
-   contextual Space action, compact forms only for distribute, order and number
-   (with images, never raw handles), phase stops, visible yields, auto-pay
-   preview. Agree SDK decision shapes with the engine lanes first. Playtest
-   opponents become full hot-seat players with deck, hand and library.
+3. **Live client on the table.** The live game renders on the shared table:
+   supplied candidates light up, a click casts or targets, and one prompt bar
+   holds the rest with a contextual Space action; attackers and blockers pair
+   by clicking, and phase stops and yields pass priority for the player.
+   Remaining: payment by clicking and an auto-pay preview (SDK-2), readable
+   non-object candidates (SDK-1) and graveyard order (SDK-3), all engine items
+   first.
 4. **Engine on/off (future goal).** Build a board by hand, then let the engine
    resolve from it. Needs an engine entry point that loads a manual state (an
    engine plan item then). Two verbs as in Forge: *place* without triggers and

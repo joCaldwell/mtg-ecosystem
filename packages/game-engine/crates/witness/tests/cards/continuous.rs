@@ -56,8 +56,10 @@ const MOTORCYCLE: &str = record!("19e60344-57a8-41e0-8eca-87dbedf5a81a");
 const FANG_GUARDIAN: &str = record!("1e0b9767-8e51-4021-a8fb-22259e2f5347");
 
 mod affected_set;
+mod attached_statics;
 mod durations;
 mod enchant_restriction;
+mod granted_protection;
 mod keyword_grants;
 mod power_toughness;
 mod recipient;

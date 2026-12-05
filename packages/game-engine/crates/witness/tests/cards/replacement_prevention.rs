@@ -9,9 +9,16 @@ use mtg_core::testkit::*;
 
 macro_rules! record {
     ($id:literal) => {
-        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
+        include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../tests/fixtures/cards/",
+            $id,
+            ".json"
+        ))
     };
 }
+
+mod redirection;
 
 const FOG_BANK: &str = record!("3a2bb47d-228d-499e-a34b-9e10d99e9b2c");
 const FOG: &str = record!("27e9db49-7af7-4bef-ad4c-bf5dfb92030d");
@@ -287,9 +294,38 @@ fn replacement_prevention_shield_depletes_across_simultaneous_events() {
             ("Grizzly Bears", 0, bf()),
         ]);
         cast(&mut g, 0, vec![TargetEntity::Player { player: P1 }]);
+        assert_eq!(zone(&g, 0), Zone::Graveyard { owner: P0 });
         let choices = combat(&mut g, &[2, 3], &[], |g, d| {
             assert_eq!(d.player, P1);
             assert_eq!(d.candidates.len(), 2);
+            let seen = crate::checked_decision_labels(g, d);
+            for (candidate, label) in d
+                .candidates
+                .iter()
+                .zip(seen.decision_context.unwrap().candidates)
+            {
+                let Candidate::Replacement {
+                    choice: ReplacementOption::Damage { effect, damage },
+                } = candidate
+                else {
+                    panic!("{candidate:?}");
+                };
+                let published = g
+                    .visible_damage_effect_candidate(
+                        P1,
+                        &DamageEffectCandidate {
+                            effect: effect.clone(),
+                            damage: *damage,
+                        },
+                    )
+                    .unwrap();
+                assert_eq!(published.effect_source.current, None);
+                assert_eq!(published.label.as_deref(), Some(label.text.as_str()));
+                assert_eq!(
+                    label.text,
+                    "Prevent the next 3 damage that would be dealt to any target this turn."
+                );
+            }
             let tx = g.pending_damage().unwrap();
             d.candidates
                 .iter()
@@ -383,7 +419,7 @@ fn replacement_prevention_qualified_shield_absorbs_two_damage() {
     assert!(matches!(
         &effect.kind,
         ResolvedEffectKind::PreventDamage { to: Some(to), remaining: Some(remaining), .. }
-            if *to == target && *remaining == 2.into()
+            if *to == [target] && *remaining == 2.into()
     ));
 
     cast(&mut g, 4, vec![target]);
@@ -443,7 +479,7 @@ fn replacement_prevention_noncreature_shield_survives_restore_and_animation() {
     assert!(matches!(
         &effect.kind,
         ResolvedEffectKind::PreventDamage { to: Some(to), remaining: Some(remaining), .. }
-            if *to == target && *remaining == 3.into()
+            if *to == [target] && *remaining == 3.into()
     ));
     Driver::cast(&mut g, CardId(2));
     Driver::pay(&mut g, &[5, 6, 7]);
@@ -485,6 +521,31 @@ fn replacement_prevention_affected_player_orders_replacement_and_prevention() {
         let choices = combat(&mut g, &[0], &[], |g, d| {
             assert_eq!(d.player, P1);
             assert_eq!(d.candidates.len(), 2);
+            let seen = crate::checked_decision_labels(g, d);
+            let labels = seen.decision_context.unwrap().candidates;
+            for (candidate, label) in d.candidates.iter().zip(labels) {
+                let Candidate::Replacement {
+                    choice:
+                        ReplacementOption::Damage {
+                            effect: EffectKey::StaticAbility { source, .. },
+                            ..
+                        },
+                } = candidate
+                else {
+                    panic!("{candidate:?}");
+                };
+                let text = if *source == dictate {
+                    "If a source would deal damage to a permanent or player, it deals double that damage to that permanent or player instead."
+                } else {
+                    assert_eq!(*source, armor);
+                    "If a source would deal damage to you, prevent 1 of that damage."
+                };
+                assert_eq!(label.text, text);
+                assert_eq!(
+                    label.source.unwrap().object,
+                    Some(g.handle_for(P1, *source).unwrap())
+                );
+            }
             let dictate = object(g, 1);
             d.candidates
                 .iter()
@@ -795,8 +856,8 @@ fn replacement_prevention_shield_on_a_planeswalker_is_created_and_used_up() {
         panic!("the shield on Jace is created")
     };
     assert!(matches!(&effect.kind,
-        ResolvedEffectKind::PreventDamage { to: Some(TargetEntity::Object { object }), remaining: Some(r), .. }
-            if *object == jace && *r == 3.into()));
+        ResolvedEffectKind::PreventDamage { to: Some(to), remaining: Some(r), .. }
+            if *to == [TargetEntity::Object { object: jace }] && *r == 3.into()));
     let mut choices = 0;
     for _ in 0..80 {
         let r = Driver::request(&mut g, u64::MAX);

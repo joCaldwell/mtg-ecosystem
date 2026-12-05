@@ -131,6 +131,41 @@ export type ReplacementOption =
       damage: string;
       effect: string;
       kind: "damage";
+    }
+  | {
+      destination: Zone;
+      grants_play: boolean;
+      kind: "move";
+    };
+/**
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "Zone".
+ */
+export type Zone =
+  | {
+      zone: "battlefield";
+    }
+  | {
+      owner: number;
+      zone: "hand";
+    }
+  | {
+      owner: number;
+      zone: "graveyard";
+    }
+  | {
+      owner: number;
+      zone: "library";
+    }
+  | {
+      owner: number;
+      zone: "command";
+    }
+  | {
+      zone: "exile";
+    }
+  | {
+      zone: "stack";
     };
 /**
  * This interface was referenced by `StreamPage`'s JSON-Schema
@@ -513,6 +548,14 @@ export type Atom =
     }
   | {
       atom: "not_basic";
+    }
+  | {
+      atom: "named";
+      name: string;
+    }
+  | {
+      atom: "not_named";
+      name: string;
     }
   | {
       atom: "color";
@@ -1044,6 +1087,10 @@ export type SetExpr =
       slots: number[];
     }
   | {
+      role: EventObjectRole;
+      set: "event_members";
+    }
+  | {
       set: "captured";
     }
   | {
@@ -1259,36 +1306,6 @@ export type CreaturePowerFilter =
  */
 export type EvaluationStage = "announcement";
 /**
- * This interface was referenced by `StreamPage`'s JSON-Schema
- * via the `definition` "Zone".
- */
-export type Zone =
-  | {
-      zone: "battlefield";
-    }
-  | {
-      owner: number;
-      zone: "hand";
-    }
-  | {
-      owner: number;
-      zone: "graveyard";
-    }
-  | {
-      owner: number;
-      zone: "library";
-    }
-  | {
-      owner: number;
-      zone: "command";
-    }
-  | {
-      zone: "exile";
-    }
-  | {
-      zone: "stack";
-    };
-/**
  * CR 118.1, 701.9, 701.13, 701.21, 701.26. Discard takes an owned hand
  * card, exile takes an owned graveyard card, and tap and sacrifice take a
  * controlled battlefield permanent. Written tap also requires it untapped.
@@ -1497,6 +1514,7 @@ export type VisibleEffect =
       remaining?: ExactQuantity | null;
       to_object?: VisibleTarget | null;
       to_player?: number | null;
+      to_players?: number[] | null;
     }
   | {
       count: ExactQuantity;
@@ -1807,6 +1825,9 @@ export type ManaProduction =
       mana: "lands_could_produce";
     }
   | {
+      mana: "event_produced_type";
+    }
+  | {
       condition: ManaReplacementCondition;
       mana: "instead";
       original: ManaProduction;
@@ -1879,12 +1900,12 @@ export type Node =
       };
     }
   | {
-      reveal_top: {
+      inspect: {
         body: Node;
-        count: number;
-        player: PlayerExpr;
-        until?: RevealUntil | null;
+        source: InspectSource;
         var: number;
+        viewer: PlayerExpr;
+        visibility: InspectVisibility;
       };
     }
   | {
@@ -2063,6 +2084,12 @@ export type Verb =
       player: PlayerExpr;
       random?: boolean;
       verb: "discard";
+      /**
+       * CR 701.9a-b, 609.3: the cards to discard, with no count and no
+       * choice: `player` discards those members still in their own hand,
+       * in one event (another player may have chosen them).
+       */
+      what?: SetExpr | null;
     }
   | {
       count?: Amount | null;
@@ -2485,6 +2512,34 @@ export type ValueDomain =
       among: CardTypeName[];
       value: "card_type";
     };
+/**
+ * CR 701.20a, 701.20e: the cards an [`Node::Inspect`] shows.
+ *
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "InspectSource".
+ */
+export type InspectSource =
+  | {
+      count: number;
+      from: "library_top";
+      player: PlayerExpr;
+      until?: RevealUntil | null;
+    }
+  | {
+      from: "hand";
+      player: PlayerExpr;
+    }
+  | {
+      from: "objects";
+      set: SetExpr;
+    };
+/**
+ * CR 701.20a, 701.20e: who an [`Node::Inspect`] shows its cards to.
+ *
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "InspectVisibility".
+ */
+export type InspectVisibility = "public" | "private";
 /**
  * This interface was referenced by `StreamPage`'s JSON-Schema
  * via the `definition` "CostTerm2".
@@ -3237,6 +3292,11 @@ export interface PermittedView {
   commanders: VisibleCommander[];
   effects?: VisibleEffect[];
   known_library_positions?: KnownLibraryPosition[];
+  /**
+   * Identities this seat knows in hands, one row per known copy: those
+   * every player saw (CR 701.20a) and those it alone looked at in
+   * another player's hand (CR 701.20e).
+   */
   known_searched_hand?: [number, string][];
   live_turn_order: number[];
   objects: VisibleObject[];
@@ -3356,6 +3416,12 @@ export interface VisibleObject {
   loyalty_used_this_turn?: boolean;
   mana_ability_used?: boolean | null;
   marked_damage: ExactQuantity;
+  /**
+   * CR 201.2: the object's names, published with its identity. Empty for
+   * a face-down object or a card exiled face down by hideaway, which
+   * have no name (CR 708.2a, 406.3a); absent when unpublished.
+   */
+  names?: string[] | null;
   oracle_id: string;
   owner: number;
   phased_out?: boolean;
@@ -3558,7 +3624,8 @@ export interface SearchSpec {
 }
 /**
  * CR 615.1, 615.7, 611.2a: a prevention effect a resolving spell or
- * ability creates. `to` names an announced recipient and `by` the damage
+ * ability creates. `to` names an announced recipient or a player set.
+ * `by` names the damage
  * source; absent parts match every recipient or source. `Next` is the
  * CR 615.7 shield for exactly one recipient.
  *
@@ -3569,7 +3636,7 @@ export interface ResolvedPrevention {
   by?: PreventionSources | null;
   kind: DamageKindFilter;
   shield: PreventionShield;
-  to?: Ref | null;
+  to?: DamageTo | null;
 }
 /**
  * A bounded selection from a privately inspected library prefix (CR 608.2d,
@@ -3608,7 +3675,7 @@ export interface ManaRequirement {
   hybrid_mana?: ColorHybridSymbol[];
 }
 /**
- * CR 603.7b, 603.7c: a one-shot watch of an ordinary event pattern.
+ * CR 603.7b, 603.7c: a delayed watch of an ordinary event pattern.
  *
  * This interface was referenced by `StreamPage`'s JSON-Schema
  * via the `definition` "DelayedEvent".
@@ -3616,6 +3683,10 @@ export interface ManaRequirement {
 export interface DelayedEvent {
   next_turn_only?: boolean;
   pattern: EventPattern;
+  /**
+   * CR 603.7b: register through the end of the current turn.
+   */
+  this_turn?: boolean;
 }
 /**
  * CR 508.1b, 508.3a–e: the player or planeswalker that was actually

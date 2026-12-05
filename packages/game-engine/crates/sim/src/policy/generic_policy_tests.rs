@@ -49,6 +49,7 @@ mod board {
             plus_one_counters: 0.into(),
             counters: vec![],
             characteristics: Some(d.characteristics.clone()),
+            names: Some(vec![d.name.clone()]),
             marked_damage: 0.into(),
             attack_ready: true,
             handle: ObjectHandle(name.into()),
@@ -133,11 +134,8 @@ fn entry_catalog(records: &[&str]) -> Catalog {
         let mtg_compiler::CompileResult::Lowered { definition } = lowered else {
             panic!("entry choice fixture failed to lower: {lowered:?}");
         };
-        catalog.definitions.push(*definition);
+        insert_mana_fixture(&mut catalog, *definition);
     }
-    catalog
-        .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
     catalog
 }
 
@@ -325,10 +323,7 @@ fn split_development_plays_a_land_first_and_retries_only_the_other_half() {
     ) else {
         panic!("expected the frozen split spell")
     };
-    catalog.definitions.push(*definition);
-    catalog
-        .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
+    insert_mana_fixture(&mut catalog, *definition);
 
     let mut v = board::view();
     let seat = v.viewer;
@@ -1788,8 +1783,7 @@ fn life_payment_activation_respects_affordability_and_offered_candidates() {
         panic!("Greed lowers");
     };
     let mut c = mtg_compiler::catalog::embedded_catalog("witness").unwrap();
-    c.definitions.push(*greed);
-    c.definitions.sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
+    insert_mana_fixture(&mut c, *greed);
     let mut v = board::view();
     v.active = Some(v.viewer);
     v.turn.step = TurnStep::PrecombatMain;
@@ -2251,10 +2245,7 @@ fn mana_policy_stops_when_a_triggered_addition_pays_the_cost() {
     ) else {
         panic!("Wild Growth fixture did not lower");
     };
-    catalog.definitions.push(*definition);
-    catalog
-        .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
+    insert_mana_fixture(&mut catalog, *definition);
     let mut game = Game::new(
         Board::new(catalog.clone(), "mana-policy-triggered-addition")
             .seats(2)
@@ -2290,10 +2281,7 @@ fn mana_policy_stops_when_a_replaced_production_pays_the_cost() {
     ) else {
         panic!("Mana Reflection fixture did not lower");
     };
-    catalog.definitions.push(*definition);
-    catalog
-        .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
+    insert_mana_fixture(&mut catalog, *definition);
     let mut game = Game::new(
         Board::new(catalog.clone(), "mana-policy-multiplied-production")
             .seats(2)
@@ -2309,6 +2297,73 @@ fn mana_policy_stops_when_a_replaced_production_pays_the_cost() {
     let spare = Driver::object(&game, 2);
     Driver::cast(&mut game, CardId(3));
     assert_mana_policy_finishes_after_one_activation(&catalog, &mut game, forest, spare);
+}
+
+#[test]
+fn mana_policy_answers_a_produced_type_choice_during_payment() {
+    use mtg_core::testkit::{Board, CardId, Driver, FixtureCatalog, TurnStep};
+
+    let mut catalog = FixtureCatalog::Witness.get().clone();
+    for row in [
+        entry_record!("97159138-c34b-416e-b079-5c952383a243"),
+        entry_record!("046f5783-cc7b-416a-8cf6-2bcef9c2cc1a"),
+    ] {
+        let mtg_compiler::CompileResult::Lowered { definition } =
+            compile_fixture(mtg_compiler::fixtures::CURRENT_HEADER, row)
+        else {
+            panic!("frozen mana fixture did not lower");
+        };
+        insert_mana_fixture(&mut catalog, *definition);
+    }
+    let mut game = Game::new(
+        Board::new(catalog.clone(), "mana-policy-produced-type")
+            .seats(2)
+            .step(TurnStep::PrecombatMain)
+            .permanent_or_hand("Simic Growth Chamber", 0, 0, false)
+            .permanent_or_hand("Mana Flare", 1, 1, false)
+            .permanent_or_hand("Grizzly Bears", 0, 0, true)
+            .libraries("Forest", 4)
+            .prepare(),
+    );
+    Driver::cast(&mut game, CardId(2));
+    let mut policy = strategy(&catalog);
+    let mut step = || {
+        let request = Driver::request(&mut game, 1);
+        assert_eq!(request.player, PlayerId(0));
+        let QueryResult::Complete(QueryValue::Observation(observation)) =
+            game.observe(request.player, Budget::unlimited())
+        else {
+            panic!("no permitted payment decision");
+        };
+        let picked = policy.choose_with_game(&observation, &game).unwrap();
+        game.respond(request.player, request.id, picked.clone())
+            .unwrap();
+        (request.reason, picked)
+    };
+    assert!(matches!(
+        step().1,
+        Answer::Pay {
+            pay: PayAnswer::Activate { .. }
+        }
+    ));
+    assert!(matches!(
+        step(),
+        (Reason::ManaColor { .. }, Answer::Pick { .. })
+    ));
+    assert!(matches!(
+        step().1,
+        Answer::Pay {
+            pay: PayAnswer::Finish { .. }
+        }
+    ));
+    assert!(matches!(
+        step().1,
+        Answer::Pay {
+            pay: PayAnswer::Spend { .. }
+        }
+    ));
+    assert_eq!(Driver::request(&mut game, 1).reason, Reason::Priority);
+    assert_eq!(game.state.rules.stack.len(), 1);
 }
 
 fn assert_mana_policy_finishes_after_one_activation(

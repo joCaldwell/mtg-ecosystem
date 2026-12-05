@@ -225,6 +225,8 @@ impl Walk<'_, '_> {
             | Atom::NotBasic
             | Atom::Color { .. }
             | Atom::NotColor { .. } => {}
+            // CR 201.2: a card's names are printed characteristics.
+            Atom::Named { .. } | Atom::NotNamed { .. } => {}
             // CR 205.2a, 205.3, 608.2c-d: the bound value reads as the one
             // type atom it names before the core reads the filter.
             Atom::ChosenValue { .. } => {}

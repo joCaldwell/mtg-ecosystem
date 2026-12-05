@@ -213,6 +213,24 @@ def decision_validator_errors(root):
     return errors
 
 
+def mana_advice_errors(root):
+    """Keep the permitted-view planner out of the rules and their helpers."""
+    core = root / CRATES / 'core/src'
+    errors = []
+    for path in sorted(core.rglob('*.rs')):
+        code = rust_code(path.read_text())
+        if path == core / 'mana_advice.rs':
+            code = re.sub(r'\bcrate\s*::\s*query\b', '', code)
+            if re.search(r'\b(?:crate|super|engine)\b', code):
+                errors.append(f'{path.relative_to(root)}: mana advice may only use permitted inputs and public queries')
+            continue
+        if path == core / 'lib.rs':
+            code = re.sub(r'\bpub\s+mod\s+mana_advice\s*;', '', code)
+        if re.search(r'\bmana_advice\b', code):
+            errors.append(f'{path.relative_to(root)}: core rules cannot depend on mana advice')
+    return errors
+
+
 RUST_CODE = re.compile(r"//[^\n]*|/\*.*?\*/|r(#+)\".*?\"\1|\"(?:\\.|[^\"\\])*\"|'(?:\\u\{[0-9a-fA-F]+\}|\\.|[^'\\\n])'", re.S)
 RULESTXN_IMPL = re.compile(r'\bimpl\s+RulesTxn\s*\{')
 WRAPPER_BODY = re.compile(r'\{\s*(\w+)\s*(?:::\s*<[^{};]*>\s*)?\(\s*((?:\w+\s*,\s*)*(?:\w+\s*)?)\)\s*\}$')
@@ -374,7 +392,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--root', type=Path, default=Path(__file__).resolve().parents[1])
     args = parser.parse_args()
-    errors = unsafe_errors(args.root) + dependency_errors(args.root) + testkit_errors(args.root) + test_module_errors(args.root) + decision_validator_errors(args.root) + rulestxn_wrapper_errors(args.root) + doctest_errors(args.root) + topology_errors(args.root) + artifact_errors(args.root)
+    errors = unsafe_errors(args.root) + dependency_errors(args.root) + testkit_errors(args.root) + test_module_errors(args.root) + decision_validator_errors(args.root) + mana_advice_errors(args.root) + rulestxn_wrapper_errors(args.root) + doctest_errors(args.root) + topology_errors(args.root) + artifact_errors(args.root)
     for error in errors:
         print(error, file=sys.stderr)
     if not errors:

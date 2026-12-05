@@ -1,16 +1,18 @@
-import { useState } from 'react';
-import { bindingKey, completeDecision, decisionSurface, emptyDraft, type DecisionBinding, type DecisionCompletion, type DecisionContext, type DecisionRequest, type LocalDraft, type ObjectLabel } from '../../decisions/controls.ts';
+import { useState, type ReactNode } from 'react';
+import { bindingKey, completeDecision, decisionSurface, emptyDraft, type DecisionBinding, type DecisionCompletion, type DecisionContext, type DecisionRequest, type LocalDraft, type Label, type Option } from '../../decisions/controls.ts';
 import { LocalControls } from './LocalControls.tsx';
 import styles from './decisions.module.css';
 
 /** onComplete is explicit local human intent only. Future app composition must
  * preserve its original session context and pass through durable-send gates. */
-export function DecisionPanel({ binding, request, labels, context, onComplete, live = false, embedded = false }: {
+export function DecisionPanel({ binding, request, labels, context, onComplete, live = false, embedded = false, media }: {
   readonly binding: DecisionBinding; readonly request: DecisionRequest;
-  readonly labels: readonly ObjectLabel[]; readonly onComplete: (completion: DecisionCompletion) => void;
+  readonly labels: readonly Label[]; readonly onComplete: (completion: DecisionCompletion) => void;
   readonly live?: boolean;
   readonly embedded?: boolean;
   readonly context?: DecisionContext | null;
+  /** A small image of the card an option names; live forms show no handles. */
+  readonly media?: ((option: Option) => ReactNode) | undefined;
 }) {
   const surface = decisionSurface(request, labels, context);
   const identity = bindingKey(binding);
@@ -28,7 +30,7 @@ export function DecisionPanel({ binding, request, labels, context, onComplete, l
   return <section className={`${styles.panel} ${live || embedded ? styles.livePanel : ''}`} aria-label="Local decision draft">
     <p className={styles.announcement} role="status">{state.announcement}</p>
     {!bound ? <><h2>Decision binding unavailable</h2><p>No draft can be completed for this seat or token.</p></>
-      : surface.status === 'supported' ? <LocalControls sharedHeading={(live || embedded) && request.reason.reason === 'opening_hand'} quiet={live || embedded} validationKey={`${identity}:${fingerprint}`} control={surface.control} draft={draft} onChange={next => setState({ ...state, draft: next })}
+      : surface.status === 'supported' ? <LocalControls showHandles={!live} media={media} sharedHeading={(live || embedded) && request.reason.reason === 'opening_hand'} quiet={live || embedded} validationKey={`${identity}:${fingerprint}`} control={surface.control} draft={draft} onChange={next => setState({ ...state, draft: next })}
         confirmLabel={live ? 'Confirm choice' : embedded ? 'Confirm preview choice' : 'Confirm local draft'}
         readyText={live ? 'Ready to confirm. The table will check your choice.' : 'Draft shape complete. Core validation is still required.'}
         onComplete={() => { const response = completeDecision(request, labels, draft, context); if (response) onComplete({ binding: { ...binding }, response }); }} />

@@ -14,16 +14,15 @@ import {
   applyAction,
   checkSaveRoom,
   actionSchema,
-  makeObject,
+  dealDeck,
   makeOpponent,
   MAX_OPPONENTS,
-  shuffle,
   uiSchema,
   view,
   ZONES,
   sessionSchema,
 } from "./model.ts";
-import type { Frame, Mode, PlaytestSession, TableCard } from "./model.ts";
+import type { Frame, Mode, PlaytestSession, SeatDeck, TableCard } from "./model.ts";
 export type {
   PlaytestAction,
   PlaytestUiPatch,
@@ -36,6 +35,8 @@ export type {
   Mode,
   PlayerState,
   Opponent,
+  Opening,
+  OpeningState,
   PlayerCounter,
   CounterKind,
   DayNight,
@@ -79,6 +80,16 @@ function backImage(layout: string | null, front: string | null | undefined): str
 }
 function withBack(back: string | null | undefined): { image_back?: string | null } {
   return back === undefined ? {} : { image_back: back };
+}
+/** A deck's main cards for the table, maybeboard left out. */
+function deckCards(db: Database, actor: Actor, entries: ReturnType<typeof getDeck>["cards"]): SeatDeck["cards"] {
+  return entries.filter((c) => !c.maybe).map((entry) => ({ card: tableCard(db, actor, entry.oracle_id), role: entry.role, quantity: entry.quantity }));
+}
+/** A deck an opponent seat plays, read as opening it would be: one of the
+ * player's own decks, any other a 404 (`requireDeck`). */
+function seatDeck(db: Database, actor: Actor, deckId: number): SeatDeck {
+  const deck = getDeck(db, actor, deckId);
+  return { id: deckId, name: deck.deck.name, cards: deckCards(db, actor, deck.cards) };
 }
 function read(db: Database, actor: Actor, deckId: number): PlaytestSession | null {
   requireDeck(db, actor, deckId);
@@ -127,14 +138,14 @@ function read(db: Database, actor: Actor, deckId: number): PlaytestSession | nul
           o.id !== id ||
           !s.cards[o.oracle_id] ||
           (o.attached_to && !f.zones.battlefield.includes(o.attached_to)) ||
-          // Seats exist; dummies own only tokens; off the battlefield the
-          // owner controls; a creature attacks a live player other than its
+          // Seats exist; a board-only seat owns only tokens; off the
+          // battlefield the owner controls; a creature attacks a live player other than its
           // controller (CR 508.1b).
           o.owner > seats ||
           o.controller > seats ||
           o.control.some((seat) => seat > seats) ||
           (o.control.length > 0 && o.control.at(-1) !== o.controller) ||
-          (o.owner !== 0 && (!o.token || !onField)) ||
+          (o.owner !== 0 && (o.token ? !onField : !f.opponents[o.owner - 1]!.deck)) ||
           (!onField && o.controller !== o.owner) ||
           (o.attacking !== null &&
             (!onField || o.attacking === o.controller || o.attacking > seats ||
@@ -235,6 +246,7 @@ export function startPlaytest(
       revealed: null,
       stats: { drawn: 0, lands: 0, spells: 0, since_turn: null },
       turn: 0,
+      active: 0,
       opening: {
         stage: "choosing",
         mode: parsed.data.mode as Mode,
@@ -242,27 +254,9 @@ export function startPlaytest(
         bottom: [],
       },
     };
-    for (const entry of deck.cards.filter((c) => !c.maybe)) {
-      const card = tableCard(db, actor, entry.oracle_id);
-      cards[card.oracle_id] = card;
-      for (let i = 0; i < entry.quantity; i++) {
-        const obj = makeObject(card, entry.role);
-        frame.objects[obj.id] = obj;
-        frame.zones[
-          entry.role === "commander"
-            ? "command"
-            : entry.role === "companion"
-              ? "companion"
-              : "library"
-        ].push(obj.id);
-      }
-    }
-    if (frame.zones.library.length < 7)
-      throw new ServiceError(
-        "Add at least seven non-commander cards before testing opening hands",
-      );
-    frame.zones.library = shuffle(frame.zones.library);
-    frame.zones.hand = frame.zones.library.splice(0, 7);
+    const dealt = deckCards(db, actor, deck.cards);
+    for (const { card } of dealt) cards[card.oracle_id] = card;
+    dealDeck(frame, dealt, 0);
     const session: PlaytestSession = {
       format: 1,
       id: randomUUID(),
@@ -348,6 +342,7 @@ export function changePlaytest(
       action.type === "token" && action.oracle_id
         ? tableCard(db, actor, action.oracle_id)
         : undefined,
+      action.type === "seat-deck" && action.deck_id !== null ? seatDeck(db, actor, action.deck_id) : undefined,
     );
     s.ui.selected = s.ui.selected.filter((id) => !!s.frame.objects[id]);
     if (s.ui.pinned && !s.frame.objects[s.ui.pinned]) s.ui.pinned = null;

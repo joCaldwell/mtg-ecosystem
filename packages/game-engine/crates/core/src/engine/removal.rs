@@ -188,28 +188,26 @@ fn target_information_frame(txn: &mut RulesTxn) -> Option<&mut Resolving> {
     let rules = txn.rules_mut();
     let mut frame = &mut rules.frame;
     let mut frames = rules.frames.as_mut_slice();
-    while let Frame::Stabilize { resume, .. }
-    | Frame::LegendRule { resume, .. }
-    | Frame::CommanderReturn {
-        continuation:
-            CommanderContinuation::StateBased { resume }
-            | CommanderContinuation::StateBasedBatch { resume, .. },
-        ..
-    } = frame
-    {
+    loop {
+        let resume = match frame {
+            Frame::Stabilize { resume, .. }
+            | Frame::LegendRule { resume, .. }
+            | Frame::CommanderReturn {
+                continuation:
+                    CommanderContinuation::StateBased { resume }
+                    | CommanderContinuation::StateBasedBatch { resume, .. },
+                ..
+            } => *resume,
+            Frame::ReplacementOrder { order } => order.resume,
+            _ => break,
+        };
         let (rest, top) = frames.split_at_mut(resume.0);
         frame = &mut top[0];
         frames = rest;
     }
 
-    if matches!(
-        frame,
-        Frame::Kernel { .. }
-            | Frame::CommanderReturn {
-                continuation: CommanderContinuation::ResolutionDraw { .. },
-                ..
-            }
-    ) || matches!(frame, Frame::SettleBatch { batch } if matches!(batch.completion, BatchCompletion::Evaluated { .. }))
+    if matches!(frame, Frame::Kernel { .. })
+        || matches!(frame, Frame::SettleBatch { batch } if matches!(batch.completion, BatchCompletion::Evaluated { .. }))
         || matches!(frame, Frame::CounterPlacement { transaction } if transaction.kernel.is_some())
     {
         return match frames.first_mut() {

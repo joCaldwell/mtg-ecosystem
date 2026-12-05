@@ -252,6 +252,7 @@ fn mana_production_units(
             color.into_iter().map(|c| (c, amount.clone())).collect()
         }
         ManaProduction::Instead { .. } => return Err("nested mana replacement".into()),
+        ManaProduction::EventProducedType {} => return Err("unbound event mana production".into()),
         _ => color.into_iter().map(|c| (c, Quantity::from(1))).collect(),
     })
 }
@@ -422,6 +423,7 @@ fn begin_mana_rider_damage(
         id: DamageId(0),
         source: txn.object_before(a.source)?,
         controller: a.player,
+        original_recipient: DamageRecipient::Player { player: a.player },
         recipient: DamageRecipient::Player { player: a.player },
         original_amount: amount.clone(),
         amount,
@@ -517,7 +519,7 @@ fn validate_mana_rider_damage(
         || !txn.activation_matches(a)?
         || amount.as_fixed() != Some(&damage.original_amount)
         || *cause != a.cause()
-        || damage.recipient != (DamageRecipient::Player { player: a.player })
+        || damage.original_recipient != (DamageRecipient::Player { player: a.player })
         || damage.controller != a.player
         || damage.source.object != a.source
     {
@@ -652,7 +654,7 @@ fn reverse_mana_activation(
         payer.mana.entry(*color).or_default().add(amount);
     }
     if txn.is_live(r.source.owner) {
-        if r.sacrificed {
+        if let Some(destination) = r.sacrifice_destination()? {
             let now = txn
                 .state
                 .rules
@@ -665,10 +667,8 @@ fn reverse_mana_activation(
                     .incarnation
                     .checked_add(1)
                     .ok_or("incarnation overflow")?
-                || now.zone
-                    != (Zone::Graveyard {
-                        owner: r.source.owner,
-                    })
+                || now.id.face != CardFace::Front
+                || now.zone != destination
             {
                 return Err("sacrificed mana source changed".into());
             }

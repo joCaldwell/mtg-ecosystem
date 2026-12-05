@@ -85,20 +85,11 @@ impl RulesTxn {
         &mut self,
         cause: BatchCause,
         group: EventGroup,
-        library_append: bool,
         entry_override: &[(ObjectId, EntryOverride)],
         settlement: Option<batch_settlement::SettlementAuthority>,
         bound: BoundBatch<'_>,
     ) -> Result<CommittedBatch, String> {
-        commit_batch_inner(
-            self,
-            cause,
-            group,
-            library_append,
-            entry_override,
-            settlement,
-            bound,
-        )
+        commit_batch_inner(self, cause, group, entry_override, settlement, bound)
     }
 
     #[inline]
@@ -187,7 +178,7 @@ fn commit_activated_mana(
     group: EventGroup,
     paid: Option<&ManaActivationReceipt>,
 ) -> Result<CommittedBatch, String> {
-    txn.commit_batch_inner(cause, group, false, &[], None, BoundBatch::Mana(paid))
+    txn.commit_batch_inner(cause, group, &[], None, BoundBatch::Mana(paid))
 }
 
 fn control_before(txn: &RulesTxn) -> Result<Option<Box<ControlBefore>>, String> {
@@ -777,7 +768,7 @@ fn commit_batch(
     cause: BatchCause,
     group: EventGroup,
 ) -> Result<CommittedBatch, String> {
-    txn.commit_batch_inner(cause, group, false, &[], None, BoundBatch::None)
+    txn.commit_batch_inner(cause, group, &[], None, BoundBatch::None)
 }
 
 fn commit_settled_batch(
@@ -786,7 +777,7 @@ fn commit_settled_batch(
     group: EventGroup,
     settlement: Option<batch_settlement::SettlementAuthority>,
 ) -> Result<CommittedBatch, String> {
-    txn.commit_batch_inner(cause, group, false, &[], settlement, BoundBatch::None)
+    txn.commit_batch_inner(cause, group, &[], settlement, BoundBatch::None)
 }
 
 fn commit_entry_batch(
@@ -798,7 +789,7 @@ fn commit_entry_batch(
     if entries.is_empty() {
         return Err("an entry batch names its entrants".into());
     }
-    txn.commit_batch_inner(cause, group, false, entries, None, BoundBatch::None)
+    txn.commit_batch_inner(cause, group, entries, None, BoundBatch::None)
 }
 
 fn commit_ordered_payment_batch(
@@ -808,14 +799,13 @@ fn commit_ordered_payment_batch(
     payment: &[Option<activation_payment::BoundCostTerm>],
 ) -> Result<CommittedBatch, String> {
     let group = EventGroup::Ordered { children };
-    txn.commit_batch_inner(cause, group, false, &[], None, BoundBatch::Payment(payment))
+    txn.commit_batch_inner(cause, group, &[], None, BoundBatch::Payment(payment))
 }
 
 fn commit_batch_inner(
     txn: &mut RulesTxn,
     cause: BatchCause,
     group: EventGroup,
-    library_append: bool,
     entry_override: &[(ObjectId, EntryOverride)],
     settlement: Option<batch_settlement::SettlementAuthority>,
     bound: BoundBatch<'_>,
@@ -866,7 +856,7 @@ fn commit_batch_inner(
         0,
         txn.event_group_limit(),
         &mut events,
-        library_append,
+        false,
         (&cause, entry_override),
     )?;
     if cause == BatchCause::StateBased {
@@ -1239,12 +1229,19 @@ fn apply_group(
             let offset = out.len();
             let mut facts = vec![];
             let mut orders = BTreeMap::new();
-            for event in occurrences {
+            for (index, event) in occurrences.iter().enumerate() {
                 let before = common.facts(&[event], authority.entry_overrides())?;
                 let mut validation = common.fork();
-                if let Err(error) =
-                    validation.apply_prepared_occurrence(event, Some(&before), authority)
-                {
+                path.push(u32::try_from(index).map_err(|_| "event path resource limit")?);
+                let movement = MoveContext::for_leaf(batch, path, cause, Some(&common));
+                let result = validation.apply_occurrence_with_entry_state(
+                    event,
+                    Some(&before),
+                    authority,
+                    movement,
+                );
+                path.pop();
+                if let Err(error) = result {
                     if let Some(request) = validation.replacement_request.take() {
                         // CR 616.1, 101.4: pick the next chooser in APNAP
                         // order, keeping the first member for each player.
@@ -1405,7 +1402,7 @@ fn apply_leaf(
         replaced.as_ref().unwrap_or(proposed),
         Some(&before),
         authority,
-        common,
+        MoveContext::for_leaf(batch, path, cause, common),
     )?;
     if let Some(production) = actual
         .mana

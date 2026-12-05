@@ -113,6 +113,7 @@ pub struct Lineage {
     pub proposal: OccurrenceId,
     pub original: Box<ProposedEvent>,
     pub applied: Vec<ReplacementKey>,
+    pub applied_moves: Vec<MoveReplacementKey>,
     /// A resolved replacement effect, such as a consumed regeneration shield.
     pub resolved_effect: Option<EffectId>,
 }
@@ -1224,6 +1225,7 @@ fn member_lineage(
     {
         if change.destination != redirect.destination
             || redirect.proposed_destination == redirect.destination
+            || redirect.applied.is_empty()
         {
             return Err("zone-change replacement disagrees with the settled move".into());
         }
@@ -1231,7 +1233,8 @@ fn member_lineage(
             proposal: occurrence.id.clone(),
             original: Box::new(occurrence.proposed.clone()),
             applied: vec![],
-            resolved_effect: redirect.effect,
+            applied_moves: redirect.applied.clone(),
+            resolved_effect: None,
         }));
     }
     if let EventFacts {
@@ -1244,6 +1247,7 @@ fn member_lineage(
             proposal: occurrence.id.clone(),
             original: Box::new(occurrence.proposed.clone()),
             applied: vec![],
+            applied_moves: vec![],
             resolved_effect: Some(*effect),
         }));
     }
@@ -1304,6 +1308,7 @@ fn member_lineage(
         proposal: occurrence.id.clone(),
         original: Box::new(occurrence.proposed.clone()),
         applied: application.applied.clone(),
+        applied_moves: vec![],
         resolved_effect: None,
     }))
 }

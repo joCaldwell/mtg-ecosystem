@@ -643,6 +643,31 @@ fn unlimited_blocking_allows_joint_lethal_assignments_from_two_tramplers() {
     };
     assert_eq!(groups.len(), 2);
     assert_eq!(lethal.len(), 2);
+    let seen = crate::checked_decision_labels(&g, &d);
+    let labels = seen.decision_context.unwrap().candidates;
+    assert!(d.candidates.iter().any(|candidate| matches!(
+        candidate,
+        Candidate::Player {
+            player: PlayerId(1)
+        }
+    )));
+    for (candidate, label) in d.candidates.iter().zip(labels) {
+        match candidate {
+            Candidate::Object { object } => {
+                let name = match object.card {
+                    CardId(0 | 1) => "Colossal Dreadmaw",
+                    CardId(3) => "Palace Guard",
+                    _ => panic!("{candidate:?}"),
+                };
+                assert_eq!(label.text, name);
+            }
+            Candidate::Player {
+                player: PlayerId(1),
+            } => assert_eq!(label.text, "Player 2"),
+            _ => panic!("{candidate:?}"),
+        }
+        assert_eq!(label.source, None);
+    }
     checked(&g);
     let answer = |amounts: [i64; 4]| Answer::Distribute {
         amounts: amounts.into_iter().map(Quantity::from).collect(),

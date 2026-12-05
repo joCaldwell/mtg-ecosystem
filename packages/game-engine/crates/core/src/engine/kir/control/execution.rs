@@ -119,40 +119,35 @@ fn validate_kernel_task(txn: &RulesTxn, task: &Task, depth: usize) -> Result<(),
         return Err("missing kernel completion".into());
     }
     txn.validate_step_address(task)?;
+    // A replacement order saves the step it will replay. That step still
+    // owns its picks and progress while the replacement decision is active.
+    let active = depth == txn.state.rules.frames.len()
+        || matches!(&txn.state.rules.frame, Frame::ReplacementOrder { order } if order.resume.0 == depth);
     match (&task.stage, node) {
-        (Stage::Step(StepProgress::SelectCaptured { captured }), Node::Do(_))
-            if depth == txn.state.rules.frames.len() =>
-        {
+        (Stage::Step(StepProgress::SelectCaptured { captured }), Node::Do(_)) if active => {
             txn.validate_captured_selection(task, captured)
         }
         (Stage::Step(StepProgress::Search { search: progress }), Node::Do(Verb::Search { .. }))
-            if depth == txn.state.rules.frames.len() =>
+            if active =>
         {
             txn.validate_search(task, progress)
         }
-        (Stage::Step(StepProgress::PartitionCaptured { captured }), Node::Do(_))
-            if depth == txn.state.rules.frames.len() =>
-        {
+        (Stage::Step(StepProgress::PartitionCaptured { captured }), Node::Do(_)) if active => {
             txn.validate_partition(task, captured)
         }
-        (Stage::Step(progress), Node::Do(verb @ Verb::Draw { .. }))
-            if depth == txn.state.rules.frames.len()
-                || matches!(txn.state.rules.frame, Frame::CommanderReturn {
-                        continuation: CommanderContinuation::ResolutionDraw { resume }, ..
-                    } if resume.0 == depth) =>
-        {
+        (Stage::Step(progress), Node::Do(verb @ Verb::Draw { .. })) if active => {
             txn.validate_sequence(task, progress, verb)
         }
         (
             Stage::Step(progress @ StepProgress::Collect { .. }),
             Node::Do(Verb::Sacrifice { .. } | Verb::Discard { .. }),
-        ) if depth == txn.state.rules.frames.len() => txn.validate_collect(task, progress),
+        ) if active => txn.validate_collect(task, progress),
         (
             Stage::Step(progress @ StepProgress::Sample { .. }),
             Node::Do(Verb::Discard { random: true, .. }),
-        ) if depth == txn.state.rules.frames.len() => txn.validate_sample(task, progress),
+        ) if active => txn.validate_sample(task, progress),
         (Stage::Step(StepProgress::SampleCards { .. }), Node::Do(Verb::Search { .. }))
-            if depth == txn.state.rules.frames.len() =>
+            if active =>
         {
             txn.validate_sampled_cards(task)
         }
@@ -160,7 +155,7 @@ fn validate_kernel_task(txn: &RulesTxn, task: &Task, depth: usize) -> Result<(),
             txn.validate_plays(task, play, depth)
         }
         (Stage::Step(progress @ StepProgress::Moves { .. }), Node::Do(Verb::Move { .. }))
-            if depth == txn.state.rules.frames.len() =>
+            if active =>
         {
             txn.validate_moves(task, progress)
         }
@@ -717,57 +712,34 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
             task.stage = Stage::Ask(AskKind::Value { chooser });
             txn.install_kernel(task);
         }
-        Node::RevealTop {
+        Node::Inspect {
             var,
-            player,
-            count,
-            until,
+            viewer,
+            source,
+            visibility,
             ..
         } => {
-            // CR 701.20b: revealing leaves each card in its place.
-            // A token that was put in the library is not a card (111.6).
-            let Resolved::Present(player) = txn.measured_player(&task, player)? else {
+            let Some((viewer, cards, found, until)) = txn.inspected_cards(&task, viewer, source)?
+            else {
                 return txn.return_kernel(task.resume);
             };
-            if !txn.is_live(player) {
-                return txn.return_kernel(task.resume);
-            }
-            // CR 701.20a: "until" reveals through the `count`th
-            // matching card, or the whole library when fewer match.
-            let you = txn.entry(txn.kernel_root()?.stack_id)?.controller;
-            let library = txn.state.rules.libraries[&player].clone();
-            let (mut objects, mut found) = (vec![], vec![]);
-            for card in library {
-                if txn.state.rules.tokens.contains_key(&card) {
-                    continue;
-                }
-                let object = txn.object_id(card).ok_or("missing revealed library card")?;
-                objects.push(object);
-                let enough = match until {
-                    None => objects.len(),
-                    Some(until) => {
-                        if txn.damage_fact_matches(
-                            &until.filter,
-                            you,
-                            None,
-                            &txn.object_before(object)?,
-                        ) {
-                            found.push(object);
-                        }
-                        found.len()
-                    }
-                };
-                if enough >= *count as usize {
-                    break;
-                }
-            }
-            for &object in &objects {
-                txn.remember_revealed_library_top(object);
-            }
+            let shown_to = match visibility {
+                mtg_contracts::kir::InspectVisibility::Public => Shown::All,
+                mtg_contracts::kir::InspectVisibility::Private => Shown::Only(viewer),
+            };
+            txn.remember_inspection(&cards, shown_to)?;
             let mut child = task.child(0);
-            child.bindings.insert(*var, Binding::Revealed(objects));
+            child
+                .bindings
+                .insert(*var, Binding::Inspected { cards, shown_to });
             if let Some(until) = until {
-                child.bindings.insert(until.found, Binding::Revealed(found));
+                child.bindings.insert(
+                    until,
+                    Binding::Inspected {
+                        cards: found,
+                        shown_to,
+                    },
+                );
             }
             txn.install_kernel(child);
         }
@@ -1000,6 +972,15 @@ fn performable(txn: &RulesTxn, task: &Task, node: &Node) -> Result<bool, String>
                 && txn.copy_operand_present(txn.kernel_root()?, *what)?
         }
         Node::Do(verb) if verb.is_evaluated() => txn.evaluated_performable(task, verb)?,
+        // CR 701.20a: revealing cards already looked at is possible exactly
+        // when what is done with them is; the body reads the looked-at
+        // binding, which is live here.
+        Node::Inspect {
+            source: mtg_contracts::kir::InspectSource::Objects { .. },
+            visibility: mtg_contracts::kir::InspectVisibility::Public,
+            body,
+            ..
+        } => txn.performable(task, body)?,
         // CR 608.2d: a value from a nonempty domain can always be chosen.
         Node::Choose {
             domain: ChoiceDomain::Value { .. },
@@ -1009,6 +990,15 @@ fn performable(txn: &RulesTxn, task: &Task, node: &Node) -> Result<bool, String>
             domain: ChoiceDomain::Instructions { options },
             ..
         } => !txn.possible_options(task, options)?.is_empty(),
+        // CR 402.3: the condition reads cards only the chooser looked at,
+        // so offering the question must read nothing of them, neither the
+        // condition nor whether the instruction could move them (an instant
+        // can't enter the battlefield). It is asked whatever they are;
+        // accepting does as much as possible (CR 609.3). The compiler makes
+        // this shape only for a private match (`compose::inspection`).
+        Node::If {
+            otherwise: None, ..
+        } => true,
         // The checker admits optional bodies of the verbs above only
         // (`kir::optional_feasible`).
         _ => return Err("optional body outside kir::optional_feasible".into()),
@@ -1132,15 +1122,23 @@ fn choose_next(
             selected.extend(remaining.into_iter().rev());
         }
         let mut child = task.child(0);
+        // CR 701.20a, 701.20e: a choice among inspected cards keeps
+        // them shown as its pool was.
         let binding = match txn.node_at(&task)?.0 {
             Node::Choose {
                 domain:
                     ChoiceDomain::Objects {
-                        set: SetExpr::Revealed { .. },
+                        set: SetExpr::Revealed { var: pool, .. },
                         ..
                     },
                 ..
-            } => Binding::Revealed(selected),
+            } => match task.bindings.get(pool) {
+                Some(Binding::Inspected { shown_to, .. }) => Binding::Inspected {
+                    cards: selected,
+                    shown_to: *shown_to,
+                },
+                _ => return Err("missing inspected pool binding".into()),
+            },
             _ => Binding::Objects(selected),
         };
         child.bindings.insert(var, binding);

@@ -659,7 +659,7 @@ function ToastDemo() {
             With two actions
           </Button>
           <Button onClick={() => toast("Stays for 20 seconds.", { duration: 20000 })}>Long</Button>
-          <Button variant="ghost" onClick={dismiss}>Dismiss</Button>
+          <Button variant="ghost" onClick={() => dismiss()}>Dismiss</Button>
         </Row>
       </Demo>
     </Section>

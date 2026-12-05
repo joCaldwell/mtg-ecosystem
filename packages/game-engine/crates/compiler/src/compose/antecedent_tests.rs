@@ -114,7 +114,9 @@ fn lower_printed_block(
             event,
             &modifiers,
             TriggerBody::Effects(effects),
-            condition.as_ref(),
+            condition
+                .as_ref()
+                .map(|clause| (clause, resolution.block_refs(index).unwrap())),
             index,
             &crate::compose::vars::VarIds::default(),
         )
@@ -1010,5 +1012,161 @@ fn that_card_enters_only_from_your_graveyard_unmoved() {
             CompileResult::Unsupported { reason, .. } => assert_eq!(reason, expected),
             other => panic!("{expected}: {other:?}"),
         }
+    }
+}
+
+/// `raw`'s frozen row compiled whole: lowered, or its rejection reason.
+fn compiled(raw: &str) -> Result<(), String> {
+    match super::tests::compile(CURRENT, &super::tests::edit_source(raw, |_| {})) {
+        CompileResult::Lowered { .. } => Ok(()),
+        CompileResult::Unsupported { reason, .. } | CompileResult::Invalid { reason, .. } => {
+            Err(reason)
+        }
+    }
+}
+
+const KITESAIL_APPRENTICE: &str = record!("c2157f2c-a3a4-47aa-b33e-b2c65e11c2e5");
+const NOVICE_KNIGHT: &str = record!("916d2a0d-1c3e-4102-958d-524b6b4df509");
+const HOPE_AGAINST_HOPE: &str = record!("553b9606-0519-4b85-b6ae-acc126e537e1");
+
+/// CR 608.2c, 700.7: "As long as this creature is equipped, it gets +1/+1
+/// and has flying" (Kitesail Apprentice) and "As long as this creature is
+/// enchanted or equipped, it can attack as though it didn't have defender"
+/// (Novice Knight): the condition names the source, nothing else in the
+/// sentence competes, so the account resolves the effect's "it" to the
+/// source and the static's scope reads that answer. Hope Against Hope's
+/// "As long as enchanted creature is a Human, it has first strike" resolves
+/// the same pronoun to the enchanted creature instead.
+#[test]
+fn it_after_this_creature_in_a_static_condition_names_the_source() {
+    for (raw, index) in [(KITESAIL_APPRENTICE, 0), (NOVICE_KNIGHT, 1)] {
+        let refs = account_refs(raw, index, None).unwrap();
+        assert_eq!(refs.get("/effect/effect/what"), Some(&spell_source()));
+        assert_eq!(compiled(raw), Ok(()));
+    }
+    let refs = account_refs(HOPE_AGAINST_HOPE, 2, None).unwrap();
+    assert!(matches!(
+        refs.get("/effect/effect/what"),
+        Some(ResolvedRef::AttachedTo(_))
+    ));
+}
+
+/// Neighbours: an "it" the account resolves to anything but the source keeps
+/// its rejection. Hope Against Hope's "it" is the enchanted creature, and the
+/// condition rejects first. Edited Kitesail Apprentice and Novice Knight rows
+/// whose condition names the enchanted creature resolve "it" to that
+/// creature and keep the attachment-kind rejection. The scope's own refusal
+/// of a target, attached-to, scoped or unresolved "it" is
+/// `operand_tests::static_it_scope_reads_only_the_unscoped_source`.
+#[test]
+fn it_naming_another_object_in_a_static_keeps_its_rejection() {
+    assert_eq!(
+        compiled(HOPE_AGAINST_HOPE),
+        Err("static:conditional:is_filter".into())
+    );
+    let enchanted = serde_json::json!({"ref": "enchanted", "noun": "creature"});
+    let edit = |raw: &str,
+                index: usize,
+                field: &dyn Fn(&mut serde_json::Value) -> &mut serde_json::Value| {
+        super::tests::edit_source(raw, |row| {
+            let result = &mut row["faces"][0]["result"];
+            *field(&mut result["abilities"][index]["effect"]["condition"]) = enchanted.clone();
+            let abilities = result["abilities"].as_array().unwrap().clone();
+            for (line, ability) in abilities.into_iter().enumerate() {
+                result["lines"][line]["ability"] = ability;
+            }
+        })
+    };
+    for edited in [
+        edit(KITESAIL_APPRENTICE, 0, &|condition| &mut condition["what"]),
+        edit(NOVICE_KNIGHT, 1, &|condition| {
+            &mut condition["conditions"][1]["what"]
+        }),
+    ] {
+        match super::tests::compile(CURRENT, &edited) {
+            CompileResult::Unsupported { reason, .. } => {
+                assert_eq!(reason, "static:attachment-kind")
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+}
+
+const GRACEBLADE_ARTISAN: &str = record!("2fa4e241-6b2f-4372-8bb6-a876e5ae7c50");
+const GOLEM_SKIN_GAUNTLETS: &str = record!("2a956224-8bdb-40d8-8405-2aa29eb228e0");
+const MYR_ADAPTER: &str = record!("714f916a-10ac-4c54-b1c7-a97b7ad8b9e5");
+
+/// CR 301.5a, 303.4b: "This creature gets +2/+2 for each Aura attached to
+/// it" (Graceblade Artisan, Myr Adapter) counts permanents attached to the
+/// source; "Equipped creature gets +1/+0 for each Equipment attached to it"
+/// (Golem-Skin Gauntlets) counts those attached to the equipped creature.
+/// The account names each host, and the count lowers.
+#[test]
+fn an_attachment_count_names_the_host_the_account_resolves() {
+    for raw in [GRACEBLADE_ARTISAN, MYR_ADAPTER, GOLEM_SKIN_GAUNTLETS] {
+        assert_eq!(compiled(raw), Ok(()));
+    }
+}
+
+const STRONG_BACK: &str = record!("097992a9-7b88-4c3f-8191-1ff10a4a735d");
+const EARNEST_FELLOWSHIP: &str = record!("26f87a39-29ed-4649-b5d8-204f6a40a41d");
+const ABSOLUTE_LAW: &str = record!("f4aa8391-34d5-4ad2-a981-9aa08f8229db");
+const ETCHED_CHAMPION: &str = record!("7cd7102d-6413-4f46-9434-9130aefa2f88");
+const WHITE_WARD: &str = record!("860468b3-625a-4663-a5ae-336ae10fc7d0");
+const EMPTY_SHRINE_KANNUSHI: &str = record!("39a32629-8b05-4539-9ce7-1a6e467d0064");
+const RIDERS_OF_GAVONY: &str = record!("60dabe9e-4872-4aec-9e8e-35358b3b7dd5");
+
+/// Strong Back's "+2/+2 for each Aura and Equipment attached to it": the
+/// account resolves "it" to the enchanted creature, so the count's host is
+/// the source's own host. Its earlier cost lines were refused by the
+/// granted-ability guard; they now pass the account and stop at the cost
+/// change's own boundary.
+#[test]
+fn strong_back_counts_attachments_to_the_enchanted_creature() {
+    let refs = account_refs(STRONG_BACK, 3, None).unwrap();
+    assert!(matches!(
+        refs.get("/effect/modifiers/0/forEach/attachedTo"),
+        Some(ResolvedRef::AttachedTo(_))
+    ));
+    for block in 1..3 {
+        assert!(
+            account_refs(STRONG_BACK, block, None).is_ok(),
+            "block {block}"
+        );
+    }
+    assert_eq!(
+        compiled(STRONG_BACK),
+        Err("static:cost-modification:activation".into())
+    );
+}
+
+/// CR 702.16a, 702.16g, 105.2: granted protection from a named colour
+/// (Absolute Law), from each colour (Etched Champion) and from each of a
+/// recipient's own colours (Earnest Fellowship, whose "its" the account
+/// resolves to each recipient) lowers. The colours of other objects, a
+/// non-colour quality and an attachment exception ("This effect doesn't
+/// remove this Aura", CR 702.16c-d) stay located.
+#[test]
+fn granted_protection_from_colors_lowers() {
+    let refs = account_refs(EARNEST_FELLOWSHIP, 0, None).unwrap();
+    assert!(matches!(
+        refs.get("/effect/modifiers/0/abilities/0/keyword/from/0/what"),
+        Some(ResolvedRef::BoundVar(_))
+    ));
+    for raw in [ABSOLUTE_LAW, ETCHED_CHAMPION, EARNEST_FELLOWSHIP] {
+        assert_eq!(compiled(raw), Ok(()));
+    }
+    for (raw, reason) in [
+        (
+            EMPTY_SHRINE_KANNUSHI,
+            "static:modifier:protection:colors-of",
+        ),
+        (RIDERS_OF_GAVONY, "static:modifier:protection:filter"),
+        (
+            WHITE_WARD,
+            "static:modifier:protection:attachment-exception",
+        ),
+    ] {
+        assert_eq!(compiled(raw), Err(reason.into()));
     }
 }

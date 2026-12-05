@@ -1,7 +1,7 @@
 import { Fragment, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { PlayContext, usePlay } from './play-context.ts';
 import { useDrop } from './play-drop.tsx';
-import { readOnlyAdapter, type PlayCard, type PlayMenuItem, type PlaySeat } from './play-model.ts';
+import { amountIsZero, readOnlyAdapter, type PlayCard, type PlayMenuItem, type PlaySeat } from './play-model.ts';
 import { PlayBadgeView, PlayCardView } from './PlayCard.tsx';
 import { PlayCounterPanel } from './PlayCounters.tsx';
 import { PlayIcon } from './PlayIcon.tsx';
@@ -45,7 +45,7 @@ export function PlaySeatView({ seat, open, onToggle, groups, card, gap, width, l
   const [panel, setPanel] = useState<HTMLElement | null>(null);
   const [menu, setMenu] = useState<{ x: number; y: number; element: HTMLElement } | null>(null);
   const opened = useRef<HTMLButtonElement>(null);
-  const tone = { '--game-seat': `var(--game-seat-${self ? 0 : seat.tone ?? 1})`, ...(width ? { inlineSize: `${width}px`, flex: 'none' } : {}) } as CSSProperties;
+  const tone = { '--game-seat': `var(--game-seat-${self ? seat.tone ?? 0 : seat.tone ?? 1})`, ...(width ? { inlineSize: `${width}px`, flex: 'none' } : {}) } as CSSProperties;
   if (seat.out) return <section className={styles.out} style={tone} aria-label={seat.out.label} data-play-seat={seat.id} data-out="">
     <button ref={opened} type="button" className={styles.pill} title={seat.out.label} aria-haspopup="dialog" aria-expanded={panel !== null}
       onClick={(e) => setPanel(panel ? null : e.currentTarget)}>{seat.out.short}</button>
@@ -53,8 +53,9 @@ export function PlaySeatView({ seat, open, onToggle, groups, card, gap, width, l
       rows={[{ key: 'life', label: 'Life', short: 'Life', value: seat.life }, ...seat.counters, ...seat.damage]}
       onClose={() => setPanel(null)} />}
   </section>;
-  const setLife = adapter.setLife;
-  const shown = [...seat.counters, ...seat.damage].filter((badge) => (badge.value ?? 0) !== 0);
+  // An exact string total is shown as given and never stepped.
+  const setLife = typeof seat.life === 'number' ? adapter.setLife : undefined;
+  const shown = [...seat.counters, ...seat.damage].filter((badge) => !amountIsZero(badge.value));
   const active = seat.designations.filter((d) => d.active);
   const shift = gap === undefined ? 0 : Math.min(0, gap - 8);
   const lane = {
@@ -63,6 +64,8 @@ export function PlaySeatView({ seat, open, onToggle, groups, card, gap, width, l
   } as CSSProperties;
   const attackers = seat.attackers ?? 0, incoming = seat.incoming;
   const outcome = incoming && 'life' in incoming ? incoming : null, refused = incoming && 'refused' in incoming ? incoming.refused : null;
+  // The host's offer, such as this player as a target; the viewer's own act.
+  const candidate = host.candidate?.(seat.id) ?? null;
   const add = !self && adapter.addToSeat && (() => adapter.addToSeat!(seat.id));
   // The seat menu (such as attacking this player) is the host's, read-only or not.
   const seatItems = host.seatMenu?.(seat.id) ?? [];
@@ -74,7 +77,7 @@ export function PlaySeatView({ seat, open, onToggle, groups, card, gap, width, l
   function openMenu(element: HTMLElement, x: number, y: number) { setPanel(null); setMenu({ x, y, element }); }
   return <section ref={drop.ref} className={styles.seat} style={tone} aria-label={seat.name} data-play-seat={seat.id} data-play-keep=""
     data-open={open || undefined} data-lit={lit || undefined} data-attacked={attackers > 0 || undefined}
-    data-shown={showing || undefined} data-self={self || undefined} {...drop.state} {...drop.handlers}
+    data-shown={showing || undefined} data-self={self || undefined} data-candidate={candidate ? '' : undefined} aria-current={seat.active || undefined} {...drop.state} {...drop.handlers}
     onContextMenu={(e) => {
       if ((e.target as HTMLElement).closest('[data-play-card]')) return;
       e.preventDefault();
@@ -87,9 +90,11 @@ export function PlaySeatView({ seat, open, onToggle, groups, card, gap, width, l
           title={open ? 'Collapse' : 'Expand'} onClick={onToggle}><PlayIcon name="chevron" /></button>}
         {onShow ? <button type="button" className={styles.name} aria-pressed={showing}
           aria-label={self ? `Show your board` : `Show ${seat.name}'s board`}
-          title={seat.hint ? `Show board (${seat.hint})` : 'Show board'} onClick={onShow}>{seat.name}</button>
-          : <span className={styles.name}>{seat.name}</span>}
+          title={seat.hint ? `Show board (${seat.hint})` : 'Show board'} onClick={onShow} data-active={seat.active || undefined}>{seat.name}</button>
+          : <span className={styles.name} data-active={seat.active || undefined}>{seat.name}</span>}
         {attackers > 0 && <span className={styles.hidden}>{attackers} attacking</span>}
+        {candidate && <button type="button" className={styles.choose} aria-pressed={candidate.picked ?? false}
+          aria-label={`${candidate.label}: ${seat.name}`} onClick={() => host.choose?.(seat.id)}>{candidate.label}</button>}
         {groups.length > 0 && !open && <span className={styles.count} title={`${seat.cards.length} permanents`}>{seat.cards.length}</span>}
         {add && <button type="button" className={styles.add} aria-label={`Add a card or token for ${seat.name}`}
           title="Add a card or token" onClick={add}><PlayIcon name="token" /></button>}
@@ -97,7 +102,7 @@ export function PlaySeatView({ seat, open, onToggle, groups, card, gap, width, l
       <div className={styles.vitals}>
         <div className={styles.life}>
           <button type="button" className={styles.step} aria-label={`${seat.name} loses one life`} disabled={!setLife}
-            onClick={() => setLife?.(seat.life - 1, handle)}><PlayIcon name="minus" /></button>
+            onClick={() => setLife?.(Number(seat.life) - 1, handle)}><PlayIcon name="minus" /></button>
           {editing && setLife ? <input className={styles.lifeInput} aria-label={`${seat.name} life total`} type="number" defaultValue={seat.life}
             ref={(el) => { el?.focus(); el?.select(); }}
             onBlur={(e) => { const n = Number(e.currentTarget.value); if (Number.isInteger(n) && n !== seat.life) setLife(n, handle); setEditing(false); }}
@@ -109,7 +114,7 @@ export function PlaySeatView({ seat, open, onToggle, groups, card, gap, width, l
             : <button type="button" className={styles.lifeValue} aria-label={`${seat.name} life ${seat.life}. Set life`} disabled={!setLife}
               onClick={() => setEditing(true)}>{seat.life}</button>}
           <button type="button" className={styles.step} aria-label={`${seat.name} gains one life`} disabled={!setLife}
-            onClick={() => setLife?.(seat.life + 1, handle)}><PlayIcon name="plus" /></button>
+            onClick={() => setLife?.(Number(seat.life) + 1, handle)}><PlayIcon name="plus" /></button>
         </div>
         {outcome && <span className={styles.after}>
           <span className={styles.outcome} title={`Combat damage: ${outcome.damage} to ${seat.name}, leaving ${outcome.life} life`}>
@@ -140,7 +145,7 @@ export function PlaySeatView({ seat, open, onToggle, groups, card, gap, width, l
         <PlayCardView card={top} zone="battlefield" group={ids} caption />
       </Fragment>)}
     </div>}
-    {menu && <PlayMenu label={seat.name} items={menuItems} x={menu.x} y={menu.y} returnFocus={menu.element}
+    {menu && <PlayMenu key={`${menu.x}:${menu.y}`} label={seat.name} items={menuItems} x={menu.x} y={menu.y} returnFocus={menu.element}
       onClose={() => setMenu(null)} />}
     {panel && <PlayCounterPanel title={`${seat.name}: counters`} anchor={panel} rows={[...seat.counters, ...seat.damage]}
       onStep={adapter.adjustPlayer && ((key, delta) => adapter.adjustPlayer!(key, delta, handle))}

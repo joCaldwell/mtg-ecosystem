@@ -257,7 +257,7 @@ fn face_account(source: &SourceFace, face: &ParseResult) -> Result<Proof<FaceAcc
             Ok(spans) => spans,
             Err(decline) => return Ok(Err(decline)),
         };
-        if let Err(decline) = printed_symbols(&fields, &tree, line, &spans) {
+        if let Err(decline) = printed_symbols(&fields, &tree, line, &spans, &paths, &refs) {
             return Ok(Err(decline));
         }
         if let Err(reason) = super::printed::action_operands(typed, &line.text, &spans) {
@@ -590,6 +590,13 @@ fn event_object(role: EventObjectRole) -> ResolvedRef {
     }))
 }
 
+fn event_members(role: EventObjectRole, antecedent: &str) -> ResolvedRef {
+    ResolvedRef::EventMembers(Box::new(resolution::vocabulary::ResolvedRefEventMembers {
+        role: resolution::object_role_label(role).into(),
+        antecedent: antecedent.into(),
+    }))
+}
+
 fn event_player_ref(role: &str) -> ResolvedRef {
     ResolvedRef::EventPlayer(Box::new(ResolvedRefEventPlayer { role: role.into() }))
 }
@@ -837,7 +844,7 @@ fn admitted_node(tree: &Tree<'_>, path: &str, node: &ast::AbilityNode<'_>) -> Pr
         N::Ability(ability) if !admitted_ability(ability) => return Err(tag("kind")),
         N::Effect(effect) => {
             instruction_position(tree, path)?;
-            if !admitted_effect(effect) {
+            if !admitted_effect(effect) && !hand_choice(tree, path, effect) {
                 return Err(tag("effect"));
             }
         }
@@ -998,6 +1005,45 @@ fn admitted_effect(effect: &ast::Effect) -> bool {
     }
 }
 
+/// CR 402.3, 608.2d: "choose ... from it" among the cards of a whole hand
+/// an earlier step of the same instruction list revealed or looked at
+/// (`rules::verbs::choose_object`). Every other choice of objects stays
+/// unadmitted.
+fn hand_choice(tree: &Tree<'_>, path: &str, effect: &ast::Effect) -> bool {
+    let ast::Effect::ChooseObject(choice) = effect else {
+        return false;
+    };
+    let ast::AmountCounterCountOn::ObjectRef(what) = choice.what.as_ref() else {
+        return false;
+    };
+    let ast::ObjectRef::Filter(selection) = what.as_ref() else {
+        return false;
+    };
+    if !matches!(
+        selection.filter.from_among.as_deref(),
+        Some(ast::ObjectRef::It(_) | ast::ObjectRef::Them(_))
+    ) {
+        return false;
+    }
+    let Some((list, at)) = step_position(path) else {
+        return false;
+    };
+    tree.nodes.iter().any(|(other, nodes)| {
+        step_position(other).is_some_and(|(other, before)| other == list && before < at)
+            && nodes
+                .iter()
+                .any(|node| matches!(node, ast::AbilityNode::Effect(effect) if object_evidence::inspects_hand(effect)))
+    })
+}
+
+/// The instruction list and (sentence, step) position of a step path.
+fn step_position(path: &str) -> Option<(&str, (u32, u32))> {
+    let (list, rest) = path.rsplit_once("/effects/")?;
+    let (sentence, step) = rest.split_once("/steps/")?;
+    Some((list, (sentence.parse().ok()?, step.parse().ok()?)))
+}
+
+/// A reveal or look whose cards are one whole hand.
 fn admitted_static(effect: &ast::StaticEffect) -> bool {
     use ast::StaticEffect as S;
     matches!(
@@ -1019,6 +1065,7 @@ fn admitted_static(effect: &ast::StaticEffect) -> bool {
             | S::PlayPermission(_)
             | S::PlayerRule(_)
             | S::PreventDamage(_)
+            | S::RedirectDamage(_)
             | S::Prohibit(_)
             | S::Replacement(_)
     )
@@ -1473,9 +1520,6 @@ struct Walker<'a> {
     event_objects: Vec<(String, EventObjectRole)>,
     /// The selections the block's sacrifices choose (CR 701.21a).
     sacrificed: Vec<String>,
-    /// The instructions and intervening conditions of delayed triggers
-    /// whose events have objects.
-    delayed_events: Vec<String>,
     /// The instructions that moved an object they named, in order.
     moves: Vec<String>,
     /// The objects instructions moved into a library, and those
@@ -1491,6 +1535,10 @@ struct Walker<'a> {
     source_event: bool,
     /// Instructions whose objects a later selection was drawn from.
     refined: Vec<String>,
+    /// CR 608.2c, 608.2d: (pool, choice) where "you choose ... from it"
+    /// chose among an instruction's objects in place; after the choice,
+    /// "that card" names the chosen cards, not the pool.
+    chosen: Vec<(String, String)>,
     /// Members walked ahead of a later-ranked sibling that holds an object
     /// ([`Walker::ordered`]): the printed order between them is unproved.
     unordered: usize,
@@ -1916,7 +1964,6 @@ fn refs(
         left: trigger.is_some_and(object_evidence::departure),
         named,
         event_objects,
-        delayed_events: vec![],
         sacrificed: vec![],
         moves: vec![],
         hidden: vec![],
@@ -1925,6 +1972,7 @@ fn refs(
         mentioned: false,
         source_event: false,
         refined: vec![],
+        chosen: vec![],
         unordered: 0,
         subjects: vec![],
         permanent_targets: vec![],
@@ -1938,12 +1986,11 @@ fn refs(
     }
     walker.walk(0, role)?;
     walker.resolve_players()?;
-    // CR 113.10: a granted ability's references belong to its own scope.
-    if walker
-        .out
-        .iter()
-        .any(|row| entry_path(row).contains("/abilities/"))
-    {
+    // CR 113.10: a quoted granted ability's references belong to its own
+    // scope (`walker.granted`). A keyword grant's operands ("protection
+    // from its own colors") and a cost change's `abilities` scope are not
+    // quoted bodies and stay in the block's.
+    if walker.out.iter().any(|row| in_quoted(entry_path(row))) {
         return Err(no("scope:granted-ability"));
     }
     walker.out.append(&mut walker.granted);
@@ -2420,16 +2467,25 @@ impl<'a> Walker<'a> {
         // ability, with independent targets and bindings still unproved.
         if let Some(ast::Effect::CreateDelayedTrigger(delayed)) = effect {
             let (before, slots) = (self.out.len(), self.slots.len());
-            // CR 603.4, 603.7c: its intervening "if" as much as its
-            // instructions may name its own event's object.
-            if tree.filled(&format!("{path}/trigger/what")) {
-                self.delayed_events.push(format!("{path}/effects/"));
-                self.delayed_events.push(format!("{path}/condition/"));
-            }
             self.delayed.push(format!("{path}/"));
             self.object(index, you)?;
             let inner = format!("{path}/");
-            if self.slots.len() > slots
+            // CR 603.3d, 603.7: a target announced by the creating ability
+            // to identify what it watches is fixed at registration. It is
+            // separate from any target of the delayed ability itself.
+            let new_targets = &self.slots[slots..];
+            let child_targets = !new_targets.is_empty()
+                && (delayed.trigger_targets.is_none()
+                    || self.out[before..].iter().any(|entry| {
+                        let at = entry_path(entry);
+                        at.strip_prefix(&inner)
+                            .is_some_and(|rest| !rest.starts_with("trigger/"))
+                            && self
+                                .paths
+                                .selection_id(at)
+                                .is_some_and(|id| new_targets.iter().any(|target| target == id))
+                    }));
+            if child_targets
                 || self.out[before..].iter().any(|entry| {
                     entry_path(entry).starts_with(&inner)
                         && match entry {
@@ -2448,6 +2504,26 @@ impl<'a> Walker<'a> {
             return Ok(());
         }
         self.object(index, you)
+    }
+
+    /// CR 603.4, 603.7c: the delayed event is in scope for its own
+    /// intervening condition and body. The registration header is
+    /// evaluated in the enclosing ability.
+    fn delayed_body<'p>(
+        &self,
+        path: &'p str,
+    ) -> Option<(&'p str, &ast::EffectCreateDelayedTrigger)> {
+        path.rmatch_indices('/').find_map(|(end, _)| {
+            let rest = &path[end..];
+            if !rest.starts_with("/effects/") && !rest.starts_with("/condition/") {
+                return None;
+            }
+            let at = &path[..end];
+            match self.paths.effect(at) {
+                Some(ast::Effect::CreateDelayedTrigger(delayed)) => Some((at, delayed.as_ref())),
+                _ => None,
+            }
+        })
     }
 
     /// CR 110.2a, 400.7j, 603.7c: a return may read the owner of the
@@ -3120,6 +3196,14 @@ impl<'a> Walker<'a> {
                                 && result.step.ends_with("/for")))
                     {
                         self.refined.push(result.step.clone());
+                        if let Some(choice) = step_of(path)
+                            && matches!(
+                                self.paths.effect(choice),
+                                Some(ast::Effect::ChooseObject(_))
+                            )
+                        {
+                            self.chosen.push((result.step.clone(), choice.to_owned()));
+                        }
                     }
                     names_source = matches!(named, ResolvedRef::Source(_))
                         || matches!(&named, ResolvedRef::EventObject(event) if self.is_event_source(event));
@@ -3214,12 +3298,12 @@ impl<'a> Walker<'a> {
                 // CR 614.1a: this static replacement's affected object is
                 // the object named in the replaced move.
                 Reference::Object(ObjectRef::ReplacementEventObject(_))
-                    if self
+                    if let Some(affected) = self
                         .paths
                         .ability("")
-                        .is_some_and(|block| affected_source(block, path)) =>
+                        .and_then(|block| affected_move(block, path)) =>
                 {
-                    self.refer(path.to_owned(), source());
+                    self.refer(path.to_owned(), affected);
                 }
                 // CR 614.1a: the folded "exile it instead" exiles the spell
                 // the preceding resolution cast made.
@@ -3612,9 +3696,9 @@ impl<'a> Walker<'a> {
                 .into_iter()
                 .partition(|(_, at)| at.starts_with(&inside));
             self.named = kept;
-            // CR 701.20a: the revealed prefix is the instruction's objects,
-            // not an earlier object it moved.
-            let moved = if produced == evidence::Produced::RevealedPrefix {
+            // CR 701.20a, 608.2d: cards revealed or chosen in place are the
+            // instruction's objects, not an earlier object it moved.
+            let moved = if produced == evidence::Produced::InPlace {
                 vec![]
             } else {
                 moved
@@ -4091,6 +4175,8 @@ fn printed_symbols(
     tree: &Tree<'_>,
     line: &ingest::SourceLine,
     spans: &BlockResolutionSpans,
+    paths: &AbilityPaths<'_>,
+    refs: &[RefEntry],
 ) -> Proof<()> {
     use ast::PrintedSymbol;
 
@@ -4168,7 +4254,18 @@ fn printed_symbols(
                     || !owned_fields
                         .iter()
                         .any(|field| fields.owns_symbol(field, path, &nested_fields(field)))
-                    || !spent_mana_symbol(condition, &text[start..=index])
+                    || !spent_mana_symbol(
+                        turn_facts::spell_cast(condition, kir::HistoryWindow::CommittedCast)
+                            .or_else(|| {
+                                turn_facts::entry_mana(
+                                    paths.trigger("/trigger"),
+                                    refs,
+                                    path,
+                                    condition,
+                                )
+                            }),
+                        &text[start..=index],
+                    )
                 {
                     return Err(no("symbols:unread"));
                 }
@@ -4226,7 +4323,7 @@ fn printed_symbols(
     Ok(())
 }
 
-fn spent_mana_symbol(condition: &ast::Condition, symbol: &str) -> bool {
+fn spent_mana_symbol(check: Option<turn_facts::Check>, symbol: &str) -> bool {
     let Some(turn_facts::Check {
         query:
             kir::HistoryQuery {
@@ -4238,7 +4335,7 @@ fn spent_mana_symbol(condition: &ast::Condition, symbol: &str) -> bool {
             },
         cmp: kir::Cmp::AtLeast,
         value,
-    }) = turn_facts::spell_cast(condition, kir::HistoryWindow::CommittedCast)
+    }) = check
     else {
         return false;
     };
@@ -4282,36 +4379,39 @@ fn symbol_factor(before_brace: &str) -> Proof<u64> {
 /// CR 614.1a: the affected object of the source's proposed move is the
 /// source itself ("if this would die, exile it instead"). The static
 /// lowerer proves the complete replacement.
-fn affected_source(ability: &ast::Ability, path: &str) -> bool {
+fn affected_move(ability: &ast::Ability, path: &str) -> Option<ResolvedRef> {
     if path != "/effect/replacement/replace/effects/0/steps/0/what" {
-        return false;
+        return None;
     }
     let ast::Ability::Static(block) = ability else {
-        return false;
+        return None;
     };
     let ast::StaticEffect::Replacement(replacement) = block.effect.as_ref() else {
-        return false;
+        return None;
     };
     let ast::ReplacementEvent::MoveZone(event) = replacement.replacement.event.as_ref() else {
-        return false;
+        return None;
     };
     let ast::ReplacementInstructionReplace::Effects(effect) =
         replacement.replacement.replace.as_ref()
     else {
-        return false;
+        return None;
     };
-    matches!(
-        event.what.as_ref(),
-        ast::ObjectRef::SelfObject(_) | ast::ObjectRef::This(_)
-    ) && effect
-        .effects
-        .first()
-        .and_then(|sentence| sentence.steps.first())
-        .is_some_and(|step| {
-            matches!(step, ast::Effect::Exile(exile) if matches!(exile.what.as_ref(),
-                ast::ObjectRef::ReplacementEventObject(object)
-                    if object.role == ast::ObjectRefReplacementEventObjectRole::Affected))
-        })
+    let step = effect.effects.first()?.steps.first()?;
+    let ast::Effect::Exile(exile) = step else {
+        return None;
+    };
+    let ast::ObjectRef::ReplacementEventObject(object) = exile.what.as_ref() else {
+        return None;
+    };
+    if object.role != ast::ObjectRefReplacementEventObjectRole::Affected {
+        return None;
+    }
+    match event.what.as_ref() {
+        ast::ObjectRef::SelfObject(_) | ast::ObjectRef::This(_) => Some(source()),
+        ast::ObjectRef::Filter(_) => Some(bound_var("/effect/replacement/event/what")),
+        _ => None,
+    }
 }
 
 #[cfg(test)]
@@ -5456,5 +5556,29 @@ mod tests {
             with_duration(json!({"ref": "it"})).unwrap_err().0,
             "other:context"
         );
+    }
+
+    /// CR 113.10: the granted-ability guard in [`refs`] refuses a block
+    /// entry only inside a quoted ability a static grants. A keyword
+    /// grant's operand (Earnest Fellowship's "protection from its own
+    /// colors") and a cost change's `abilities` scope (Strong Back's equip
+    /// cost) stay in the block's own scope.
+    #[test]
+    fn the_granted_ability_guard_reads_only_quoted_bodies() {
+        for quoted in [
+            "/effect/modifiers/0/abilities/0/ability",
+            "/effect/modifiers/0/abilities/1/ability/effect/what",
+            "/effect/abilities/0/ability/trigger/what",
+        ] {
+            assert!(in_quoted(quoted), "{quoted}");
+        }
+        for outer in [
+            "/effect/modifiers/0/abilities/0/keyword/from/0/what",
+            "/effect/scope/abilities/filter/targets",
+            "/effect/modifiers/0/forEach/attachedTo",
+            "/effect/abilities/0/abilityless",
+        ] {
+            assert!(!in_quoted(outer), "{outer}");
+        }
     }
 }

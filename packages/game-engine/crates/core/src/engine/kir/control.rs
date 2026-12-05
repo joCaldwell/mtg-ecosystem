@@ -11,6 +11,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
 mod execution;
+mod inspect;
 mod queries;
 use mtg_contracts::kir::{
     ChoiceDomain, ChosenValue, Cond, CreatureType, Domain, ManaRequirement, ResolutionCost,
@@ -28,9 +29,24 @@ enum Binding {
     /// player choice binds every player it chose.
     Players(Vec<PlayerId>),
     Objects(Vec<ObjectId>),
-    Revealed(Vec<ObjectId>),
+    /// CR 701.20a, 701.20e: cards an inspection shows in place, and to whom.
+    Inspected {
+        cards: Vec<ObjectId>,
+        shown_to: Shown,
+    },
     /// CR 608.2d: a named value, not an object.
     Value(ChosenValue),
+}
+
+/// CR 701.20a, 701.20e: who sees an inspection's cards while its body is
+/// performed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(in crate::engine) enum Shown {
+    /// Revealed to every player.
+    All,
+    /// Looked at by this player only.
+    Only(PlayerId),
 }
 
 /// CR 608.2c-d: `filter` with each value an enclosing choice bound read as
@@ -221,9 +237,23 @@ impl Task {
         self.private_library_prefix().is_some() || self.search_progress().is_some()
     }
     pub(in crate::engine) fn publicly_reveals(&self, object: ObjectId) -> bool {
-        self.bindings
-            .values()
-            .any(|binding| matches!(binding, Binding::Revealed(cards) if cards.contains(&object)))
+        self.inspection_shows(object, Shown::All)
+    }
+    /// CR 701.20a, 701.20e: whether an inspection whose body is being
+    /// performed shows `object` as `shown`.
+    pub(in crate::engine) fn inspection_shows(&self, object: ObjectId, shown: Shown) -> bool {
+        self.bindings.values().any(|binding| {
+            matches!(binding, Binding::Inspected { cards, shown_to }
+                if *shown_to == shown && cards.contains(&object))
+        })
+    }
+    /// CR 701.20a, 701.20e: whether some cards are revealed, or looked at
+    /// by `viewer` alone, while the inspection's body is performed.
+    pub(in crate::engine) fn inspected_by(&self, viewer: PlayerId) -> bool {
+        self.bindings.values().any(|binding| {
+            matches!(binding, Binding::Inspected { shown_to, .. }
+                if *shown_to == Shown::All || *shown_to == Shown::Only(viewer))
+        })
     }
     pub(in crate::engine) fn sacrifice_choices(&self) -> &[(PlayerId, ObjectId)] {
         match &self.stage {
@@ -283,11 +313,7 @@ impl Task {
             Stage::Step(StepProgress::PartitionCaptured { ref captured }) => Some(captured.chooser),
             Stage::Step(StepProgress::Collect { ref remaining, .. }) => remaining.first().copied(),
             Stage::Step(StepProgress::Plays { ref play }) => Some(play.chooser),
-            Stage::Step(StepProgress::Moves {
-                ref remaining,
-                controller,
-                ..
-            }) => remaining.first().map(|(owner, _)| *owner).or(controller),
+            Stage::Step(StepProgress::Moves { controller, .. }) => controller,
             Stage::Run | Stage::AwaitProcedure | Stage::Complete { .. } | Stage::Step(_) => None,
             Stage::Ask(AskKind::Optional { chooser })
             | Stage::Ask(AskKind::Value { chooser })

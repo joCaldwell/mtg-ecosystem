@@ -73,7 +73,10 @@ fn set_names(set: &SetExpr, named: Ref) -> bool {
                     .is_some_and(|zone| zone_names(zone, named))
         }
         // The compact indices carry no explicit Ref operand.
-        SetExpr::Targets { .. } | SetExpr::LiveResult { .. } | SetExpr::Captured {} => false,
+        SetExpr::Targets { .. }
+        | SetExpr::LiveResult { .. }
+        | SetExpr::Captured {}
+        | SetExpr::EventMembers { .. } => false,
     }
 }
 
@@ -97,6 +100,8 @@ fn pred_names(pred: &Pred, named: Ref) -> bool {
         | Atom::NotLegendary
         | Atom::Basic
         | Atom::NotBasic
+        | Atom::Named { .. }
+        | Atom::NotNamed { .. }
         | Atom::Color { .. }
         | Atom::NotColor { .. }
         | Atom::SourceChosenColor {}

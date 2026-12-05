@@ -433,6 +433,13 @@ fn static_atom(
         Atom::NotLegendary => !characteristics.legendary,
         Atom::Color { color } => characteristics.colors.contains(color),
         Atom::NotColor { color } => !characteristics.colors.contains(color),
+        // CR 201.2, 613.1a: names are copiable values, settled in layer 1.
+        Atom::Named { name } => txn
+            .object_names(target)
+            .is_ok_and(|names| names.contains(&name.as_str())),
+        Atom::NotNamed { name } => txn
+            .object_names(target)
+            .is_ok_and(|names| !names.contains(&name.as_str())),
         Atom::SourceChosenColor {} => matches!(source.entry_selection,
                 Some(EntrySelection::Color { color }) if characteristics.colors.contains(&color)),
         // CR 205.3: a source-linked type choice is read through the one
@@ -489,6 +496,19 @@ fn static_atom(
         Atom::Is {
             object: Ref::AttachedTo,
         } => source.is_attached_to(target.id),
+        // CR 301.5a, 303.4b: a permanent attached to the source; the
+        // checker admits this host in a static's own Exists and, with the
+        // next host, at the top of a battlefield count.
+        Atom::AttachedTo { host: Ref::Source } => target.is_attached_to(source.id),
+        // CR 301.5, 303.4: a permanent attached to the object the source is
+        // attached to ("each Equipment attached to equipped creature"); an
+        // unattached source has no host, so nothing matches.
+        Atom::AttachedTo {
+            host: Ref::AttachedTo,
+        } => source
+            .attached_to
+            .and_then(AttachmentHost::object)
+            .is_some_and(|host| target.is_attached_to(host)),
         Atom::AnyOf { alternatives } => alternatives
             .iter()
             .any(|p| txn.static_predicate(p, source, target, characteristics, controller)),
@@ -497,7 +517,7 @@ fn static_atom(
         | Atom::Keyword { .. }
         | Atom::NotKeyword { .. }
         | Atom::Is { .. }
-        // CR 611.2b: read only by a duration's battlefield set.
+        // CR 611.2b: any other host is read only by a duration's set.
         | Atom::AttachedTo { .. }
         | Atom::History { .. }
         | Atom::SharesCreatureTypeWith { .. }

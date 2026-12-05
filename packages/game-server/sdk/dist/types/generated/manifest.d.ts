@@ -119,6 +119,14 @@ export type Atom =
       atom: "not_basic";
     }
   | {
+      atom: "named";
+      name: string;
+    }
+  | {
+      atom: "not_named";
+      name: string;
+    }
+  | {
       atom: "color";
       color: Color;
     }
@@ -648,6 +656,10 @@ export type SetExpr =
       slots: number[];
     }
   | {
+      role: EventObjectRole;
+      set: "event_members";
+    }
+  | {
       set: "captured";
     }
   | {
@@ -933,12 +945,12 @@ export type Node =
       };
     }
   | {
-      reveal_top: {
+      inspect: {
         body: Node;
-        count: number;
-        player: PlayerExpr;
-        until?: RevealUntil | null;
+        source: InspectSource;
         var: number;
+        viewer: PlayerExpr;
+        visibility: InspectVisibility;
       };
     }
   | {
@@ -1117,6 +1129,12 @@ export type Verb =
       player: PlayerExpr;
       random?: boolean;
       verb: "discard";
+      /**
+       * CR 701.9a-b, 609.3: the cards to discard, with no count and no
+       * choice: `player` discards those members still in their own hand,
+       * in one event (another player may have chosen them).
+       */
+      what?: SetExpr | null;
     }
   | {
       count?: Amount | null;
@@ -1353,6 +1371,9 @@ export type ManaProduction =
       colors_only: boolean;
       controller: ManaLandController;
       mana: "lands_could_produce";
+    }
+  | {
+      mana: "event_produced_type";
     }
   | {
       condition: ManaReplacementCondition;
@@ -1978,6 +1999,34 @@ export type ValueDomain =
 export type CardTypeName =
   "artifact" | "battle" | "creature" | "enchantment" | "instant" | "kindred" | "land" | "planeswalker" | "sorcery";
 /**
+ * CR 701.20a, 701.20e: the cards an [`Node::Inspect`] shows.
+ *
+ * This interface was referenced by `PublicManifest`'s JSON-Schema
+ * via the `definition` "InspectSource".
+ */
+export type InspectSource =
+  | {
+      count: number;
+      from: "library_top";
+      player: PlayerExpr;
+      until?: RevealUntil | null;
+    }
+  | {
+      from: "hand";
+      player: PlayerExpr;
+    }
+  | {
+      from: "objects";
+      set: SetExpr;
+    };
+/**
+ * CR 701.20a, 701.20e: who an [`Node::Inspect`] shows its cards to.
+ *
+ * This interface was referenced by `PublicManifest`'s JSON-Schema
+ * via the `definition` "InspectVisibility".
+ */
+export type InspectVisibility = "public" | "private";
+/**
  * This interface was referenced by `PublicManifest`'s JSON-Schema
  * via the `definition` "CostTerm2".
  */
@@ -2326,10 +2375,15 @@ export type FaceLayout = "single" | "modal_double_faced" | "transforming" | "adv
  * via the `definition` "StaticEffect".
  */
 export type StaticEffect =
-  | "enters_tapped"
   | {
       choose_on_entry: {
         choice: EntryChoiceSpec;
+      };
+    }
+  | {
+      enters_tapped: {
+        affects: Scope;
+        condition?: Cond | null;
       };
     }
   | {
@@ -2340,11 +2394,6 @@ export type StaticEffect =
   | {
       reveal_or_enter_tapped: {
         filter: Pred;
-      };
-    }
-  | {
-      enters_tapped_if: {
-        condition: Cond;
       };
     }
   | {
@@ -2477,6 +2526,11 @@ export type StaticRule =
       event: DamageEvent;
       prevent: PreventionAmount;
       rule: "prevent_damage";
+    }
+  | {
+      event: DamageEvent;
+      rule: "redirect_damage";
+      to: Ref;
     }
   | {
       change: DamageModification;
@@ -3038,7 +3092,8 @@ export interface AttackDefenderTest {
 }
 /**
  * CR 615.1, 615.7, 611.2a: a prevention effect a resolving spell or
- * ability creates. `to` names an announced recipient and `by` the damage
+ * ability creates. `to` names an announced recipient or a player set.
+ * `by` names the damage
  * source; absent parts match every recipient or source. `Next` is the
  * CR 615.7 shield for exactly one recipient.
  *
@@ -3049,7 +3104,7 @@ export interface ResolvedPrevention {
   by?: PreventionSources | null;
   kind: DamageKindFilter;
   shield: PreventionShield;
-  to?: Ref | null;
+  to?: DamageTo | null;
 }
 /**
  * A bounded selection from a privately inspected library prefix (CR 608.2d,
@@ -3088,7 +3143,7 @@ export interface ManaRequirement {
   hybrid_mana?: ColorHybridSymbol[];
 }
 /**
- * CR 603.7b, 603.7c: a one-shot watch of an ordinary event pattern.
+ * CR 603.7b, 603.7c: a delayed watch of an ordinary event pattern.
  *
  * This interface was referenced by `PublicManifest`'s JSON-Schema
  * via the `definition` "DelayedEvent".
@@ -3096,6 +3151,10 @@ export interface ManaRequirement {
 export interface DelayedEvent {
   next_turn_only?: boolean;
   pattern: EventPattern;
+  /**
+   * CR 603.7b: register through the end of the current turn.
+   */
+  this_turn?: boolean;
 }
 /**
  * CR 702.33a/e: one source-bound optional fixed mana declaration. The
@@ -3337,8 +3396,8 @@ export interface DamageEvent {
 }
 /**
  * CR 120.1: the recipients a damage rule names. A player matches
- * `players`; a permanent (only creatures are dealt damage here) matches
- * `permanents`. At least one is present.
+ * `players`; a creature or planeswalker matches `permanents`.
+ * At least one is present.
  *
  * This interface was referenced by `PublicManifest`'s JSON-Schema
  * via the `definition` "DamageRecipients".

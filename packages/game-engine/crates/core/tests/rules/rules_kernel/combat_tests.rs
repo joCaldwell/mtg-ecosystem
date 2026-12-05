@@ -81,7 +81,6 @@ fn empty_library_requires_attempt_and_loss_preserves_surviving_turn_order() {
     g.commit(
         ProposedEvent::DrawAttempt {
             player: PlayerId(1),
-            to_command: false,
         },
         BatchCause::DrawStep {
             player: PlayerId(1),

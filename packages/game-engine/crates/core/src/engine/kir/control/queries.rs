@@ -15,6 +15,10 @@ impl RulesTxn {
     }
 
     #[inline]
+    pub(in crate::engine) fn active_kernel_task(&self) -> Option<&Task> {
+        active_kernel_task(self)
+    }
+    #[inline]
     pub(in crate::engine) fn kernel_root(&self) -> Result<&Resolving, String> {
         kernel_root(self)
     }
@@ -241,6 +245,18 @@ fn install_kernel(txn: &mut RulesTxn, task: Task) {
     };
 }
 
+// A replacement pauses the producer without changing its inspection scope.
+fn active_kernel_task(txn: &RulesTxn) -> Option<&Task> {
+    let mut frame = &txn.state.rules.frame;
+    if let Frame::ReplacementOrder { order } = frame {
+        frame = txn.saved_frame(order.resume).ok()?;
+    }
+    match frame {
+        Frame::Kernel { task } => Some(task),
+        _ => None,
+    }
+}
+
 fn kernel_root(txn: &RulesTxn) -> Result<&Resolving, String> {
     match txn.state.rules.frames.first() {
         Some(Frame::Resolve { frame }) => Ok(frame),
@@ -408,17 +424,19 @@ fn revealed_objects(
     except: Option<u32>,
 ) -> Result<Vec<ObjectId>, String> {
     let objects = |var| match task.bindings.get(&var) {
-        Some(Binding::Revealed(objects)) => Ok(objects.as_slice()),
-        _ => Err("missing revealed library binding"),
+        Some(Binding::Inspected { cards, .. }) => Ok(cards.as_slice()),
+        _ => Err("missing inspected binding"),
     };
     let excluded = except.map(objects).transpose()?.unwrap_or_default();
     let you = txn.entry(txn.kernel_root()?.stack_id)?.controller;
     let mut selected = vec![];
     for &id in objects(var)? {
+        // CR 400.7: a current incarnation is still where it was inspected,
+        // a library position or a hand.
         if excluded.contains(&id)
             || !txn
                 .current(id)
-                .is_ok_and(|obj| matches!(obj.zone, Zone::Library { .. }))
+                .is_ok_and(|obj| matches!(obj.zone, Zone::Library { .. } | Zone::Hand { .. }))
         {
             continue;
         }
@@ -613,7 +631,7 @@ fn kernel_request(txn: &RulesTxn, task: &Task) -> Result<Option<Decision<Rules>>
         return txn.partition_request(task, captured).map(Some);
     }
     if let Some(captured) = task.captured_selection() {
-        return txn.captured_request(task, captured).map(Some);
+        return txn.captured_request(task, captured);
     }
     if matches!(task.stage, Stage::Step(StepProgress::Moves { .. })) {
         return txn.move_request(task);
@@ -747,6 +765,15 @@ fn still_offered(txn: &RulesTxn, task: &Task) -> Result<bool, String> {
         }
         (Stage::Ask(AskKind::PickPlayers { candidates, .. }), _) => {
             Ok(candidates.iter().any(|player| txn.is_live(*player)))
+        }
+        // CR 608.2d, 800.4a: an up-to-N choice asks about one candidate at
+        // a time; one that has left the game since the choice began is
+        // passed over, not offered. A single pick offers its current
+        // candidates as a whole.
+        (Stage::Ask(AskKind::Pick { remaining, .. }), _) if task.single_pick().is_none() => {
+            Ok(remaining
+                .last()
+                .is_some_and(|object| txn.current(*object).is_ok()))
         }
         (Stage::Ask(AskKind::ObjectPayment { payer }), node)
             if RulesTxn::is_sacrifice_payment(node) =>

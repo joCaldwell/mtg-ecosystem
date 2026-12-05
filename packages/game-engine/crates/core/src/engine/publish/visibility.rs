@@ -98,8 +98,16 @@ pub struct Knowledge {
     /// Oracle identity known to be in each owner's hand.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub revealed_hand: BTreeMap<PlayerId, BTreeMap<String, u32>>,
+    /// CR 701.20e, 402.3: the minimum number of copies of each Oracle
+    /// identity this seat alone looked at in another owner's hand.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub looked_hand: BTreeMap<PlayerId, BTreeMap<String, u32>>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub public_tucked_cards: BTreeSet<ObjectId>,
+    /// CR 701.20e: library cards of another owner this seat alone looked
+    /// at, known in place until their order may have changed.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub looked_library: BTreeSet<ObjectId>,
     /// CR 708.9: face-down cards revealed as their owner left the game.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub revealed_face_down: Vec<RevealedFaceDown>,
@@ -201,6 +209,7 @@ struct ObjectCore {
     token: Option<VisibleToken>,
     mana_ability_used: Option<bool>,
     characteristics: Characteristics,
+    names: Vec<String>,
 }
 
 impl RulesTxn {
@@ -353,6 +362,15 @@ impl RulesTxn {
         object: ObjectId,
     ) -> Result<&str, String> {
         visible_ability_oracle_id(self, object)
+    }
+
+    #[inline]
+    pub(in crate::engine) fn object_identity_visible(
+        &self,
+        viewer: PlayerId,
+        object: &Object,
+    ) -> bool {
+        object_identity_visible(self, viewer, object)
     }
 
     // Unindexed reference projection, kept for the frozen query oracle.
@@ -802,6 +820,11 @@ fn visible_to(txn: &RulesTxn, viewer: PlayerId, object: &Object) -> bool {
     {
         return true;
     }
+    // CR 701.20a, 701.20e: a card revealed to every player, or one a
+    // player alone looks at, while the inspection's body is performed.
+    if txn.inspection_visible(viewer, object.id) {
+        return true;
+    }
     // CR 614.1c: the entering card whose entry payment its controller
     // decides, wherever it enters from.
     if txn.battlefield_entry_visible(viewer, object.id) {
@@ -946,6 +969,17 @@ fn visible_object_indexed(
     txn.project_visible_object(viewer, object, Some(index), None)
         .map(Some)
 }
+fn object_identity_visible(txn: &RulesTxn, viewer: PlayerId, object: &Object) -> bool {
+    if let Some(link) = &object.hideaway {
+        return txn.is_live(viewer) && link.may_look(viewer);
+    }
+    // CR 708.5, 708.9: only the controller may look at a face-down spell
+    // or permanent during the game. All face-down cards are revealed at its end.
+    !object.face_down
+        || (viewer == object.controller && txn.is_live(viewer))
+        || matches!(txn.state.rules.frame, Frame::Finished { .. })
+}
+
 fn project_visible_object<H>(
     txn: &RulesTxn,
     viewer: PlayerId,
@@ -964,17 +998,18 @@ where
         .get(&object.id.card)
         .ok_or("missing object definition")?;
     if let Some(link) = &object.hideaway {
+        let identified = txn.object_identity_visible(viewer, object);
         return Ok(VisibleObject {
             entry_selection: None,
             entered_this_turn: false,
-            faces: if txn.is_live(viewer) && link.may_look(viewer) {
+            faces: if identified {
                 txn.visible_faces(object)?
             } else {
                 None
             },
             face_down: true,
             exiled_by: Some(H::from(link.source_handle(viewer))),
-            oracle_id: if txn.is_live(viewer) && link.may_look(viewer) {
+            oracle_id: if identified {
                 physical.oracle_id.clone()
             } else {
                 String::new()
@@ -984,6 +1019,8 @@ where
             controller: object.controller,
             zone: object.zone,
             characteristics: None,
+            // CR 406.3a, 702.75a: a card exiled face down has no name.
+            names: Some(vec![]),
             mana_ability_used: None,
             token: None,
             keywords: vec![],
@@ -1038,6 +1075,7 @@ where
         token,
         mana_ability_used,
         characteristics,
+        names,
     } = match cores {
         Some(cores) => {
             let mut cores = cores.borrow_mut();
@@ -1051,12 +1089,7 @@ where
         }
         None => txn.object_core(object, index)?,
     };
-    // CR 708.5: only the controller of a face-down spell or permanent may
-    // look at it; CR 708.9: every face-down card is revealed at the end
-    // of the game. Others see only its face-down characteristics.
-    let identified = !object.face_down
-        || (viewer == object.controller && txn.is_live(viewer))
-        || matches!(txn.state.rules.frame, Frame::Finished { .. });
+    let identified = txn.object_identity_visible(viewer, object);
     Ok(VisibleObject {
         entry_selection: object.entry_selection,
         faces: faces.filter(|_| identified),
@@ -1096,6 +1129,9 @@ where
             })
             .collect(),
         characteristics: Some(characteristics),
+        // CR 201.2, 708.5: names are published with identity. An
+        // unidentified object is face down and has none (CR 708.2a).
+        names: Some(if identified { names } else { vec![] }),
         marked_damage: object.marked_damage.clone(),
         attack_ready: object.attack_ready,
         handle: handle(object.id)?,
@@ -1137,6 +1173,11 @@ fn object_core(
 ) -> Result<ObjectCore, String> {
     let static_sources = index.map(|index| index.static_sources.as_slice());
     Ok(ObjectCore {
+        names: txn
+            .object_names(object)?
+            .into_iter()
+            .map(str::to_owned)
+            .collect(),
         faces: txn.visible_faces(object)?,
         // CR 613.1f: abilities can belong to any battlefield permanent.
         // The layer query uses face-down copiable values where applicable.
@@ -1373,7 +1414,7 @@ fn view_header<O: for<'a> From<&'a HandleId<b'o'>>>(
         return Err("invalid viewer".into());
     }
     Ok(PermittedView {
-        known_searched_hand: txn.publicly_searched_hand(viewer)?,
+        known_searched_hand: txn.known_hand_rows(viewer)?,
         known_library_positions: txn.known_library_positions(viewer)?,
         revealed_library_cards: txn.revealed_library_cards()?,
         revealed_face_down: txn.state.knowledge.visibility[viewer.0 as usize]
@@ -1696,6 +1737,7 @@ fn publish_full(
                 .active_private_library_prefix()
                 .is_some_and(|(chooser, _)| chooser == viewer)
             || _txn.search_library_viewer() == Some(viewer)
+            || _txn.inspection_viewer(viewer)
             || matches!(
                 _txn.state.rules.frame,
                 Frame::ResolutionChoice { .. }

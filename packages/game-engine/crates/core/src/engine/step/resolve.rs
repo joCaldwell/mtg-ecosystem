@@ -75,30 +75,10 @@ fn finish_spell(txn: &mut RulesTxn, id: StackId, resolved: bool) -> Result<(), R
         // targetless spells do not fail the targeted-spell legality test.
         // https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
         let program = txn.program_for(stack)?;
-        // CR 715.3d: a resolving Adventure is exiled instead of going to
-        // its owner's graveyard; a countered or fizzled one is not.
-        let adventure = resolved && txn.cast_as_adventure(stack)?;
         let destination = if resolved && program.resolution == SpellResolution::Permanent {
             Zone::Battlefield
-        } else if adventure {
-            Zone::Exile
         } else {
-            // CR 702.27a, 707.10a: buyback changes successful completion
-            // for the original spell. Flashback still exiles it on departure.
-            let destination = if resolved
-                && !txn.is_spell_copy(stack)
-                && stack.paid.is_some()
-                && stack
-                    .selected_additional_costs
-                    .as_ref()
-                    .is_some_and(|costs| {
-                        costs.iter().any(|cost| cost == mtg_contracts::BUYBACK_COST)
-                    }) {
-                Zone::Hand { owner }
-            } else {
-                Zone::Graveyard { owner }
-            };
-            txn.stack_departure(stack, destination)
+            Zone::Graveyard { owner }
         };
         if destination == Zone::Battlefield
             && txn
@@ -123,6 +103,7 @@ fn finish_spell(txn: &mut RulesTxn, id: StackId, resolved: bool) -> Result<(), R
                     stack_id: id,
                     player: controller,
                     source,
+                    resolved,
                 },
             )?;
             if let Some(facts) = facts
@@ -130,15 +111,6 @@ fn finish_spell(txn: &mut RulesTxn, id: StackId, resolved: bool) -> Result<(), R
                 && txn.current(movement.successor).map(|o| o.id) == Ok(movement.successor)
             {
                 txn.register_permanent_completion(id, controller, facts, movement.clone())?;
-            }
-            // CR 715.3d: for as long as it remains exiled, its controller
-            // may play it, though not as an Adventure.
-            if adventure && movement.destination == Zone::Exile {
-                txn.rules_mut()
-                    .objects
-                    .get_mut(&movement.successor.card)
-                    .ok_or("missing exiled adventurer")?
-                    .adventure_player = Some(controller);
             }
         }
         txn.unstack(index)?;

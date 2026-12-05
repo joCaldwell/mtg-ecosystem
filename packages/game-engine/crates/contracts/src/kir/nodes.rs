@@ -345,6 +345,35 @@ pub struct RevealUntil {
     pub found: u32,
 }
 
+/// CR 701.20a, 701.20e: the cards an [`Node::Inspect`] shows.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "from", rename_all = "snake_case", deny_unknown_fields)]
+pub enum InspectSource {
+    /// A library prefix. With `until`, the prefix runs through the
+    /// `count`th card matching its filter, or is the whole library when
+    /// fewer match.
+    LibraryTop {
+        player: PlayerExpr,
+        count: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        until: Option<RevealUntil>,
+    },
+    /// The whole hand of one player.
+    Hand { player: PlayerExpr },
+    /// Cards an enclosing inspection already bound ("reveal it").
+    Objects { set: SetExpr },
+}
+
+/// CR 701.20a, 701.20e: who an [`Node::Inspect`] shows its cards to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum InspectVisibility {
+    /// Revealed: every player.
+    Public,
+    /// Looked at: only the viewer.
+    Private,
+}
+
 /// Control over verbs. A node is performed in written order (CR 608.2c).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
@@ -379,16 +408,16 @@ pub enum Node {
         domain: ChoiceDomain,
         body: Box<Node>,
     },
-    /// CR 701.20a, 701.20b: publicly reveal a library prefix in place and
-    /// bind the cards named by the following instructions. With `until`,
-    /// the prefix runs through the `count`th card matching its filter, or
-    /// is the whole library when fewer match.
-    RevealTop {
+    /// CR 701.20a-b, 701.20e: show cards in a hidden zone in place and bind
+    /// them as `var` for `body`. A public inspection is a reveal, shown to
+    /// every player; a private one is a look, shown only to `viewer`
+    /// (CR 402.3: no other player sees a hand). The cards stay where they are
+    /// and are shown only while `body` is performed (CR 701.20a).
+    Inspect {
         var: u32,
-        player: PlayerExpr,
-        count: u32,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        until: Option<RevealUntil>,
+        viewer: PlayerExpr,
+        source: InspectSource,
+        visibility: InspectVisibility,
         body: Box<Node>,
     },
     /// CR 118.12a: perform `node` unless `payer` pays.
@@ -523,7 +552,7 @@ impl Node {
             | Self::UnlessPays { node, .. }
             | Self::IfPays { node, .. }
             | Self::ForEach { body: node, .. }
-            | Self::RevealTop { body: node, .. } => node.any_node(wanted),
+            | Self::Inspect { body: node, .. } => node.any_node(wanted),
             Self::Delayed { program, .. } | Self::Reflexive { program, .. } => program
                 .instructions
                 .iter()
@@ -551,7 +580,7 @@ impl Node {
             } if index > 0 => options.get(index as usize - 1),
             Self::ForEach { body, .. }
             | Self::Choose { body, .. }
-            | Self::RevealTop { body, .. }
+            | Self::Inspect { body, .. }
             | Self::Optional { node: body, .. }
             | Self::UnlessPays { node: body, .. }
             | Self::IfPays { node: body, .. }
@@ -573,7 +602,7 @@ impl Node {
     /// branch, or the body of an optional or paid action. The root may
     /// also be a player-distributing `ForEach`, which the kernel performs
     /// as one action across its members (CR 608.2e). Iterating and choice
-    /// bodies (`ForEach`, `Choose`, `RevealTop`) bind per member and are
+    /// bodies (`ForEach`, `Choose`, `Inspect`) bind per member and are
     /// not addressed here. A durable result (a token or a resolved effect)
     /// records this address as its provenance (CR 111.1, 611.2).
     pub fn performed_once_at(&self, path: &[u32]) -> Option<&Self> {
@@ -651,7 +680,7 @@ impl Node {
             | Self::If { .. }
             | Self::ForEach { .. }
             | Self::Choose { .. }
-            | Self::RevealTop { .. }
+            | Self::Inspect { .. }
             | Self::UnlessPays { .. }
             | Self::IfPays { .. } => true,
             Self::Reflexive { .. } => true,

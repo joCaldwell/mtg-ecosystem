@@ -24,6 +24,7 @@
 //! A mana child awaiting a color holds the parent credit, an earlier child
 //! credit and the frozen occurrence that caused both matches.
 //! The Saga chapter retains a counter placement receipt and its keyed amount.
+//! The delayed death sample retains its watched battlefield incarnation.
 use super::*;
 use mtg_contracts::kir::{Atom, Pred};
 use mtg_contracts::{canonical, sha256};
@@ -33,19 +34,19 @@ use std::collections::BTreeSet;
 
 const OBSERVATION_PIN: (u32, &str) = (
     119,
-    "c0132756a88efe9082b7cd894c17d4eae6ab0f5eb929d8c12708c283d828dbcd",
+    "1a52dddf950d1c9a51fd9ee919143bd3b479cfbebee5f8a9f59074997afbfcca",
 );
 const SNAPSHOT_PIN: (u32, &str) = (
     151,
-    "6f6db40518186dcce915409ac9704f6f7c357c67f05ec1166f0d89b958a8237c",
+    "b9b50f29946ca154133abac5ba728d8e099a39cec4d5e4979a83968493d0a5fa",
 );
 const WORK_PIN: (u32, &str) = (
     71,
-    "9449af73dd951bd7774c5bf2a47e2750f30436416d84c5775dd9f4714f5cfc72",
+    "c4ddf4e8cc1789cc146f0645de6c4d3b7660b4dbbefb8880eeb378bdc697c42d",
 );
 const CAPTURE_PIN: (u32, &str) = (
     3,
-    "3366c46f6ba3fc0fc930c0ecd3854dd5789effd34b17204a570af72b5772ed1a",
+    "bc3720d79eb68fbed7b2bdbe6417b12fdce12732aed6937cdc62952f73fc7b24",
 );
 
 #[test]
@@ -551,7 +552,7 @@ fn library_entry_shapes() -> Vec<String> {
         )
     };
     let search_entry = search(serde_json::json!({
-        "phase": "entry", "found": [object], "choices": [[object, false]],
+        "phase": "entry", "found": [object],
         "answers": {
             "hosts": [[object, object]],
             "paid": [[object, true]],
@@ -586,17 +587,16 @@ fn library_entry_shapes() -> Vec<String> {
         "select_captured",
         serde_json::json!({"phase": "order", "selected": [object]}),
     );
-    let commander = capture(
+    let selected_move = capture(
         "select_captured",
         serde_json::json!({
-            "phase": "redirect",
+            "phase": "settle",
             "selected": [object],
             "ordered": [],
-            "choices": [[object, false]],
         }),
     );
-    let found_commander = search(serde_json::json!({
-        "phase": "redirect", "found": [object], "choices": [[object, false]],
+    let found_move = search(serde_json::json!({
+        "phase": "settle", "found": [object],
     }));
     let mut bottomed = completed.clone();
     bottomed["state"]["frame"]["frame"]["outcomes"][0] =
@@ -641,8 +641,8 @@ fn library_entry_shapes() -> Vec<String> {
         grouped,
         look,
         order,
-        commander,
-        found_commander,
+        selected_move,
+        found_move,
         bottomed,
         partition_select,
         partition_top,
@@ -1470,11 +1470,17 @@ fn suspended_commander_move() -> Game {
         Driver::request(&mut game, u64::MAX).reason,
         Reason::CommanderReturn { .. }
     ));
-    let snapshot: Value = serde_json::from_str(&game.snapshot().unwrap()).unwrap();
-    assert_eq!(
-        snapshot["state"]["frame"]["task"]["stage"]["progress"],
-        "moves"
+    let Frame::ReplacementOrder { order } = &game.state.rules.frame else {
+        panic!("expected move settlement order");
+    };
+    let saved = &game.state.rules.frames[order.resume.0];
+    assert!(
+        matches!(saved, Frame::Resolve { .. } | Frame::Kernel { .. }),
+        "{saved:?}"
     );
+    let request = serde_json::to_value(&order.request).unwrap();
+    assert_eq!(request["choice"]["choice"], "move");
+    assert_eq!(request["choice"]["offer"]["commander_consent"], true);
     game
 }
 
@@ -1796,7 +1802,17 @@ fn kernel_choice_shapes() -> impl Iterator<Item = String> {
         ),
         (
             json!({"stage": "run"}),
-            json!({"0": {"revealed": [Driver::object(&game, 0)]}}),
+            json!({"0": {"inspected": {
+                "cards": [Driver::object(&game, 0)],
+                "shown_to": "all",
+            }}}),
+        ),
+        (
+            json!({"stage": "run"}),
+            json!({"0": {"inspected": {
+                "cards": [Driver::object(&game, 0)],
+                "shown_to": {"only": PlayerId(0)},
+            }}}),
         ),
     ]
     .into_iter()
@@ -2038,6 +2054,69 @@ fn registered_move_capture() -> Game {
     let registration = rows.values().next().unwrap();
     assert!(registration["capture"].is_object());
     assert!(registration.get("watched").is_none());
+    game
+}
+
+/// CR 603.7b–c: a turn-duration watch stores the legal announced incarnation.
+fn registered_death_watch() -> Game {
+    use mtg_contracts::Instruction;
+    use mtg_contracts::kir::{Amount, Context, DelayedEvent, Node, PlayerExpr, Verb};
+
+    let mut catalog = FixtureCatalog::Witness.get().clone();
+    let spell = catalog
+        .definitions
+        .iter_mut()
+        .find(|d| d.name == "Unsummon")
+        .unwrap();
+    spell.source_labels = None;
+    let program = spell.spell.as_mut().unwrap();
+    program.targets[0].filter = Some(PermanentFilter::any());
+    program.instructions = vec![Instruction::Kernel {
+        source_block: 0,
+        node: Node::Delayed {
+            event: DelayedEvent::target_dies_this_turn(0),
+            capture_from: None,
+            program: Box::new(
+                SpellProgram::instructions(SpellTiming::Instant).with_instructions([
+                    Instruction::act(
+                        Verb::Draw {
+                            player: PlayerExpr::you(Context::Triggered),
+                            amount: Amount::fixed(1),
+                        },
+                        0,
+                    ),
+                ]),
+            ),
+        },
+    }];
+    spell.capabilities = spell.requirements();
+    let mut game = Game::new(
+        Board::new(catalog, "snapshot-delayed-death")
+            .seats(2)
+            .step(TurnStep::PrecombatMain)
+            .permanent_or_hand("Unsummon", 0, 0, true)
+            .permanent_or_hand("Sol Ring", 1, 1, false)
+            .permanent_or_hand("Island", 0, 0, false)
+            .libraries("Island", 4)
+            .prepare(),
+    );
+    Driver::cast(&mut game, CardId(0));
+    let watched = Driver::object(&game, 1);
+    Driver::pick_object(&mut game, watched);
+    Driver::pay(&mut game, &[2]);
+    for _ in 0..game.live_players().len() {
+        Driver::pass(&mut game);
+    }
+    Driver::request(&mut game, u64::MAX);
+    let value: Value = serde_json::from_str(&game.snapshot().unwrap()).unwrap();
+    let rows = value["state"]["resolution_triggers"].as_object().unwrap();
+    assert_eq!(rows.len(), 1);
+    let row = rows.values().next().unwrap();
+    assert_eq!(
+        row["capture"]["watched"],
+        serde_json::to_value(watched).unwrap()
+    );
+    assert_restorable(&game);
     game
 }
 
@@ -2350,6 +2429,7 @@ fn snapshot_shape_fingerprint_is_pinned_to_snapshot_version() {
             registered_permanent_completion(),
             registered_move_capture(),
             registered_exile_capture(),
+            registered_death_watch(),
             restricted_mana_pool(),
             suspended_copy_targets(),
             suspended_repeated_mana(),
@@ -2371,7 +2451,7 @@ fn snapshot_shape_fingerprint_is_pinned_to_snapshot_version() {
         .chain(library_entry_shapes())
         .chain(kernel_choice_shapes())
         .chain(intervening_comparison_shapes())
-        .chain([settled_action_shapes(), damage_settlement_shape()])
+        .chain([settled_action_shapes(), damage_settlement_shape(false), damage_settlement_shape(true)])
         .chain([
             pending_batch_shape(),
             suspended_random_selection_shape(),
@@ -2886,14 +2966,42 @@ fn batch_shape(game: &Game, receipts: Vec<(ProposedEvent, EventFacts)>) -> Trace
 }
 
 /// The bounded resolving outcome and detailed trace carry the same typed receipts.
-fn damage_settlement_shape() -> String {
+fn damage_settlement_shape(redirected: bool) -> String {
     let game = mid_resolution();
     let object = Driver::object(&game, 0);
     let player = PlayerId(1);
     let recipient = DamageRecipient::Player { player };
+    let final_recipient = if redirected {
+        DamageRecipient::Permanent { object }
+    } else {
+        recipient
+    };
     let transaction = DamageTransactionId(1);
     let damage = DamageId(0);
     let effect = EffectKey::Resolved { id: EffectId(1) };
+    let mut applications = vec![DamageApplication {
+        qualification: None,
+        damage,
+        effect: effect.clone(),
+        before: 4.into(),
+        after: 3.into(),
+        prevented: 1.into(),
+        recipient_after: None,
+    }];
+    if redirected {
+        applications.push(DamageApplication {
+            qualification: None,
+            damage,
+            effect: EffectKey::StaticAbility {
+                source: object,
+                ability: 0,
+            },
+            before: 3.into(),
+            after: 3.into(),
+            prevented: Quantity::zero(),
+            recipient_after: Some(final_recipient),
+        });
+    }
     let receipts = vec![(
         ProposedEvent::Damage {
             group: Box::new(DamageGroup {
@@ -2905,19 +3013,13 @@ fn damage_settlement_shape() -> String {
                     source_appearance: None,
                     source_handles: vec![],
                     controller: PlayerId(0),
-                    recipient,
+                    original_recipient: recipient,
+                    recipient: final_recipient,
                     original_amount: 4.into(),
                     amount: 3.into(),
-                    applied: vec![effect.clone()],
+                    applied: applications.iter().map(|row| row.effect.clone()).collect(),
                 }],
-                applications: vec![DamageApplication {
-                    qualification: None,
-                    damage,
-                    effect: effect.clone(),
-                    before: 4.into(),
-                    after: 3.into(),
-                    prevented: 1.into(),
-                }],
+                applications,
             }),
         },
         EventFacts {
@@ -2927,21 +3029,25 @@ fn damage_settlement_shape() -> String {
                     id: damage,
                     source: game.object_before(object).unwrap(),
                     controller: PlayerId(0),
-                    recipient,
+                    recipient: final_recipient,
                     amount: 3.into(),
                 }],
                 results: vec![DamageResult {
-                    recipient,
-                    previous: 40.into(),
-                    current: 37.into(),
+                    recipient: final_recipient,
+                    previous: if redirected { 0 } else { 40 }.into(),
+                    current: if redirected { 3 } else { 37 }.into(),
                 }],
-                commander_damage: vec![CommanderDamageResult {
-                    commander: object.card,
-                    recipient: player,
-                    amount: 3.into(),
-                    previous: 0.into(),
-                    current: 3.into(),
-                }],
+                commander_damage: if redirected {
+                    vec![]
+                } else {
+                    vec![CommanderDamageResult {
+                        commander: object.card,
+                        recipient: player,
+                        amount: 3.into(),
+                        previous: 0.into(),
+                        current: 3.into(),
+                    }]
+                },
                 cancelled: vec![DamageId(1)],
                 life_gains: vec![],
             }),
@@ -3047,13 +3153,7 @@ fn settled_action_shapes() -> String {
                     ..Default::default()
                 },
             ),
-            (
-                ProposedEvent::DrawAttempt {
-                    player,
-                    to_command: false
-                },
-                EventFacts::default(),
-            ),
+            (ProposedEvent::DrawAttempt { player }, EventFacts::default()),
             (
                 ProposedEvent::CounterStackObject {
                     target: StackId(0),
@@ -3086,7 +3186,10 @@ fn settled_action_shapes() -> String {
                         redirect: Some(ZoneRedirect {
                             proposed_destination: graveyard,
                             destination: Zone::Exile,
-                            effect: Some(EffectId(1)),
+                            applied: vec![MoveReplacementKey::Static {
+                                source: object,
+                                ability: 0
+                            }],
                         }),
                     }),
                     ..Default::default()

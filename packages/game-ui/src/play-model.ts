@@ -6,6 +6,14 @@ import type { ReactNode } from 'react';
 
 export type PlayIconName = 'poison' | 'energy' | 'experience' | 'rad' | 'monarch' | 'initiative' | 'tax' | 'plus' | 'minus' | 'close' | 'loyalty' | 'shield' | 'link' | 'day' | 'night' | 'eye' | 'attack' | 'chevron' | 'more' | 'token';
 
+/** A count or total. A string is an exact value the host supplies, such as
+ * an engine's arbitrary-precision decimal: shown as given, never stepped. */
+export type PlayAmount = number | string;
+/** Zero or absent, as hidden badges are. */
+export function amountIsZero(value: PlayAmount | undefined): boolean {
+  return value === undefined || value === 0 || value === '0';
+}
+
 /** A counter, mark or player counter: a short label and an optional value. */
 export interface PlayBadge {
   readonly key: string;
@@ -13,7 +21,7 @@ export interface PlayBadge {
   readonly short: string;
   /** Full spoken name, such as "+1/+1 counters". */
   readonly label: string;
-  readonly value?: number;
+  readonly value?: PlayAmount;
   readonly icon?: PlayIconName;
   readonly tone?: 'good' | 'bad' | 'loyalty' | 'neutral' | 'accent';
   /** The host accepts +/- changes to this badge. */
@@ -97,12 +105,17 @@ export interface PlayPile {
   readonly revealed?: boolean;
   /** The handle a drag from the pile moves, if the host allows it. */
   readonly dragId?: string | null;
+  /** The seat the pile belongs to, when it is not the viewer's own. */
+  readonly seat?: string;
 }
 
 export interface PlayZone {
   readonly id: string;
   readonly label: string;
   readonly cards: readonly PlayCard[];
+  /** The seat whose zone this is, when it is not the viewer's own: a hand
+   * the viewer may not act for shows only card backs. */
+  readonly seat?: string;
 }
 
 export interface PlayPlayer {
@@ -110,7 +123,7 @@ export interface PlayPlayer {
    * `{ zone: id }`, such as another player's creature attacking. */
   readonly id?: string;
   readonly name: string;
-  readonly life: number;
+  readonly life: PlayAmount;
   readonly counters: readonly PlayBadge[];
   /** Commander damage the viewer has taken, one badge per commander. */
   readonly damage?: readonly PlayBadge[];
@@ -123,6 +136,10 @@ export interface PlayPlayer {
   readonly incoming?: PlayIncoming | null;
   /** A key hint for showing the viewer's board, such as "0". */
   readonly hint?: string;
+  /** This player takes the current turn. */
+  readonly active?: boolean;
+  /** The seat colour, 0–5, when the viewer plays another seat's side. */
+  readonly tone?: number;
 }
 
 /** Another player at the table, shown in the band above the battlefield:
@@ -132,7 +149,7 @@ export interface PlaySeat {
   /** The seat's handle: drops on the seat arrive as `{ zone: id }`. */
   readonly id: string;
   readonly name: string;
-  readonly life: number;
+  readonly life: PlayAmount;
   readonly counters: readonly PlayBadge[];
   /** Commander damage taken, one badge per commander. */
   readonly damage: readonly PlayBadge[];
@@ -147,7 +164,7 @@ export interface PlaySeat {
   readonly hint?: string;
   /** How many creatures attack this player now. */
   readonly attackers?: number;
-  /** The seat's colour, 1–5: its attackers carry it. */
+  /** The seat's colour, 0–5 (0 is the player the viewer plays first): its attackers carry it. */
   readonly tone?: number;
   /** What the declared attack would do on combat damage, shown on the life
    * line before it is dealt: the life left, the damage dealt and the
@@ -157,6 +174,8 @@ export interface PlaySeat {
    * showing `short` (such as "Opp 3 · Out T9"); `label` is its spoken
    * name. The pill opens the seat's final totals. */
   readonly out?: { readonly label: string; readonly short: string } | null;
+  /** This player takes the current turn. */
+  readonly active?: boolean;
 }
 
 export type PlayIncoming =
@@ -240,6 +259,16 @@ export interface PlayMenuTarget {
 
 export type PlayGesture = 'click' | 'double';
 
+/** A card, seat or player the rules host offers for the current choice,
+ * such as a legal target or a spell that may be cast. The table only shows
+ * and forwards it; legality is the host's. */
+export interface PlayCandidate {
+  /** What choosing it does, such as "Cast" or "Target"; shown on hover and spoken. */
+  readonly label: string;
+  /** Already chosen in the answer being built. */
+  readonly picked?: boolean;
+}
+
 /** The host's meaning for each gesture. The table never decides what is allowed. */
 export interface PlayAdapter {
   /** Whether the viewer may act for this seat. A seat it may not act for is
@@ -275,6 +304,12 @@ export interface PlayAdapter {
   addToSeat?(seat: string): void;
   /** A pile's menu, such as library actions, opened by right-click or the menu key. */
   pileMenu?(id: string): readonly PlayMenuItem[];
+  /** Whether a card, seat or the viewer's own handle is offered for the
+   * host's current choice. A candidate is lit and its click goes to
+   * `choose` before anything else, even on a card or seat the viewer may not
+   * act for: choosing an opponent's creature as a target is the viewer's own act. */
+  candidate?(id: string): PlayCandidate | null;
+  choose?(id: string): void;
 }
 
 export interface PlaySettings {
@@ -303,8 +338,14 @@ export function readOnlyAdapter(adapter: PlayAdapter): PlayAdapter {
     canDrop: () => false,
     move: () => {},
     ...(adapter.openPile ? { openPile: adapter.openPile } : {}),
+    ...candidates(adapter),
   };
 }
+/** The host's candidate pair, kept whole on every read-only or guarded view. */
+function candidates(adapter: PlayAdapter): Pick<PlayAdapter, 'candidate' | 'choose'> {
+  return adapter.candidate && adapter.choose ? { candidate: adapter.candidate.bind(adapter), choose: adapter.choose.bind(adapter) } : {};
+}
+
 /** The table as this viewer may see and use it. Each card is judged by its
  * own seat (`PlayCard.seat`, else its area's): one the viewer may not act
  * for keeps only its public face (CR 708.5), even attached to the viewer's
@@ -325,14 +366,28 @@ export function viewerModel(adapter: PlayAdapter, model: PlayTableModel): {
     return { ...(may(seat) ? card : open), ...(seat !== undefined ? { seat } : {}), ...(attachments ? { attachments } : {}) };
   };
   const zone = (z: PlayZone, area?: string): PlayZone => ({ ...z, cards: z.cards.map(see(area)) });
+  // A hand card of a player the viewer may not act for is a back: never its
+  // face or id, and nothing acts on it.
+  const hand = (z: PlayZone): PlayZone => ({ ...z, cards: z.cards.map((card, i) => {
+    const seat = card.seat ?? z.seat;
+    if (may(seat)) return see(z.seat)(card);
+    const id = `${z.id}:${i}`;
+    seats.set(id, seat);
+    return { id, face: { name: '' }, faceDown: true, ...(seat !== undefined ? { seat } : {}) };
+  }) });
+  // A pile's drag handle is its seat's to use.
+  const pile = (p: PlayPile): PlayPile => {
+    if (p.dragId) seats.set(p.dragId, p.seat);
+    return { ...p, ...(p.top ? { top: see(p.seat)(p.top) } : {}), ...(p.dragId && !may(p.seat) ? { dragId: null } : {}) };
+  };
   const rows = (lanes: readonly (readonly PlayLane[])[], area?: string) =>
     lanes.map((row) => row.map((lane) => ({ ...lane, cards: lane.cards.map(see(area)) })));
   const seen: PlayTableModel = {
     ...model,
     player: { ...model.player, zones: model.player.zones.map((z) => zone(z)) },
     battlefield: rows(model.battlefield),
-    hand: zone(model.hand),
-    piles: model.piles.map((pile) => pile.top ? { ...pile, top: see(undefined)(pile.top) } : pile),
+    hand: hand(model.hand),
+    piles: model.piles.map(pile),
     ...(model.stack ? { stack: zone(model.stack) } : {}),
     ...(model.opponents ? { opponents: model.opponents.map((seat) => ({
       ...seat, cards: seat.cards.map(see(seat.id)), ...(seat.battlefield ? { battlefield: rows(seat.battlefield, seat.id) } : {}),
@@ -346,7 +401,7 @@ export function viewerModel(adapter: PlayAdapter, model: PlayTableModel): {
  * drop lands only on a board the viewer may act for; a move or counter step
  * carries only the cards the viewer may act on; and only the viewer's own
  * seats take edits. Seats are dropped on to attack them, so a seat's own
- * handle stays a target. */
+ * handle stays a target, and the host's candidates stay choosable. */
 export function guardAdapter(adapter: PlayAdapter, actable: (id: string) => boolean): PlayAdapter {
   const canAct = adapter.canAct?.bind(adapter);
   if (!canAct) return adapter;

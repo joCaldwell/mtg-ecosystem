@@ -117,6 +117,7 @@ impl OperandClass {
             SetExpr::Matching { .. } => Some(Self::Measure),
             SetExpr::Pool { pool } => Self::reference(pool),
             SetExpr::Targets { .. } => Some(Self::Target),
+            SetExpr::EventMembers { .. } => Some(Self::EventObject),
             SetExpr::Result { .. } | SetExpr::LiveResult { .. } | SetExpr::Captured {} => {
                 Some(Self::StepResult)
             }
@@ -658,6 +659,7 @@ pub enum Evaluated<'a> {
         player: &'a PlayerExpr,
         amount: Option<&'a Amount>,
         random: bool,
+        what: Option<&'a SetExpr>,
     },
     Sacrifice {
         player: &'a PlayerExpr,
@@ -959,12 +961,14 @@ impl Verb {
                 player,
                 amount,
                 random,
+                what,
             } => Some((
                 &DISCARD,
                 Evaluated::Discard {
                     player,
                     amount: amount.as_ref(),
                     random: *random,
+                    what: what.as_ref(),
                 },
             )),
             Self::Draw { player, amount } => {
@@ -1056,6 +1060,7 @@ pub fn group_movement_player(verb: &Verb) -> Option<&PlayerExpr> {
             player,
             amount,
             random: false,
+            what: None,
         } => (player, amount),
         Verb::Sacrifice {
             player,
@@ -1192,6 +1197,23 @@ pub fn optional_feasible(node: &Node) -> bool {
                 }) if (*step as usize) < index
                     && nodes.get(*step as usize).is_some_and(optional_feasible))
         }),
+        // CR 701.20a: revealing cards already looked at is possible
+        // exactly when what is done with them is.
+        Node::Inspect {
+            source: InspectSource::Objects { .. },
+            visibility: InspectVisibility::Public,
+            body,
+            ..
+        } => optional_feasible(body),
+        // CR 402.3: a question over a condition on privately looked-at
+        // cards is asked whatever they are; the kernel offers it without
+        // reading them (CR 609.3: accepting does as much as possible), so
+        // only the instruction's own kind decides this.
+        Node::If {
+            then,
+            otherwise: None,
+            ..
+        } => optional_feasible(then),
         // CR 707.10: the copier is live and the copied object is present.
         Node::Do(Verb::CopySpell { .. }) => true,
         // CR 608.2d: a value is chosen from a domain the checker keeps

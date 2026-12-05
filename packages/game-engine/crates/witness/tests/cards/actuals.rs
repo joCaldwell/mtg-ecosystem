@@ -277,12 +277,23 @@ fn creation_and_entry_publish_one_actual_per_token_with_or_without_a_listener() 
 
 /// Lightning Bolt kills an opponent's Grizzly Bears with Overseer of the
 /// Damned under `observer`'s control.
-fn bolt_the_bears(mode: TraceMode, observer: u8) -> (Game, ActualJournal) {
-    let p = prepared(&[OVERSEER_OF_THE_DAMNED], |b| {
-        b.permanent_or_hand("Overseer of the Damned", observer, observer, false)
+fn bolt_the_bears(mode: TraceMode, observer: u8, rest_in_peace: bool) -> (Game, ActualJournal) {
+    use super::move_replacements::RIP;
+    let mut records = vec![OVERSEER_OF_THE_DAMNED];
+    if rest_in_peace {
+        records.push(RIP);
+    }
+    let p = prepared(&records, |b| {
+        let b = b
+            .permanent_or_hand("Overseer of the Damned", observer, observer, false)
             .permanent_or_hand("Lightning Bolt", 0, 0, true)
             .permanent_or_hand("Mountain", 0, 0, false)
-            .permanent_or_hand("Grizzly Bears", 1, 1, false)
+            .permanent_or_hand("Grizzly Bears", 1, 1, false);
+        if rest_in_peace {
+            b.permanent_or_hand("Rest in Peace", 0, 0, false)
+        } else {
+            b
+        }
     });
     let mut g = Game::with_trace(p, mode);
     let bears = Driver::object(&g, 3);
@@ -305,7 +316,7 @@ fn bolt_the_bears(mode: TraceMode, observer: u8) -> (Game, ActualJournal) {
 /// the same member and ledger change.
 #[test]
 fn movement_retains_the_prior_row_with_or_without_a_listener() {
-    let (g, journal) = parity(|mode| bolt_the_bears(mode, 0));
+    let (g, journal) = parity(|mode| bolt_the_bears(mode, 0, false));
     let bears = Driver::object(&prepared_game(0), 3);
     let death = journal
         .actuals
@@ -375,7 +386,7 @@ fn movement_retains_the_prior_row_with_or_without_a_listener() {
     checked(&g);
     assert_recoverable((&g).into());
 
-    let (quiet, silent) = parity(|mode| bolt_the_bears(mode, 1));
+    let (quiet, silent) = parity(|mode| bolt_the_bears(mode, 1, false));
     let silent_death = silent
         .actuals
         .iter()
@@ -386,6 +397,12 @@ fn movement_retains_the_prior_row_with_or_without_a_listener() {
     assert!(ledger_facts(&silent.ledger, P0).is_empty());
     assert!(created(&silent).is_empty());
     assert_recoverable((&quiet).into());
+
+    let (exiled, redirected) = parity(|mode| bolt_the_bears(mode, 0, true));
+    assert_eq!(exiled.zone(Driver::object(&exiled, 3)), Some(Zone::Exile));
+    assert_eq!(departures(&redirected.ledger), 0);
+    assert!(created(&redirected).is_empty());
+    assert_recoverable((&exiled).into());
 }
 
 fn prepared_game(observer: u8) -> Game {
@@ -403,8 +420,13 @@ fn prepared_game(observer: u8) -> Game {
 /// Reversal applies the receipt's exact inverse ledger change, removes
 /// Korvold's trigger by the cost's event identity and synthesizes nothing:
 /// the ledger, triggers and Treasure are exactly as before the payment.
-fn reversed_treasure(mode: TraceMode) -> (Game, ActualJournal) {
-    let p = prepared(&[RAPACIOUS_DRAGON, KORVOLD], |mut b| {
+fn reversed_treasure(mode: TraceMode, rest_in_peace: bool) -> (Game, ActualJournal) {
+    use super::move_replacements::RIP;
+    let mut records = vec![RAPACIOUS_DRAGON, KORVOLD];
+    if rest_in_peace {
+        records.push(RIP);
+    }
+    let p = prepared(&records, |mut b| {
         b = b
             .permanent_or_hand("Rapacious Dragon", 0, 0, true)
             .permanent_or_hand("Murder", 0, 0, true)
@@ -412,6 +434,9 @@ fn reversed_treasure(mode: TraceMode) -> (Game, ActualJournal) {
             .permanent_or_hand("Grizzly Bears", 1, 1, false);
         for _ in 0..5 {
             b = b.permanent_or_hand("Mountain", 0, 0, false);
+        }
+        if rest_in_peace {
+            b = b.permanent_or_hand("Rest in Peace", 1, 1, false);
         }
         b
     });
@@ -422,6 +447,7 @@ fn reversed_treasure(mode: TraceMode) -> (Game, ActualJournal) {
     let prior = (
         g.state.rules.history.clone(),
         format!("{:?}", g.state.rules.pending_triggers),
+        g.state.rules.players[0].mana.clone(),
     );
     let facts: Vec<_> = turn_history(&g, 0).collect();
     assert_eq!(
@@ -496,12 +522,18 @@ fn reversed_treasure(mode: TraceMode) -> (Game, ActualJournal) {
                 .all(|e| journal.events.contains(e))
         );
         assert_eq!(receipt.ledger, journal.ledger);
+        let destination = if rest_in_peace {
+            Zone::Exile
+        } else {
+            Zone::Graveyard { owner: P0 }
+        };
         assert!(matches!(
             ledger_facts(&receipt.ledger, P0).as_slice(),
             [HistoryFact::Moved {
                 from: Some(Zone::Battlefield),
+                to: Some(actual),
                 ..
-            }]
+            }] if *actual == destination
         ));
         let departure = journal
             .actuals
@@ -514,6 +546,39 @@ fn reversed_treasure(mode: TraceMode) -> (Game, ActualJournal) {
             Some(&Facet::ZoneAction(ZoneAction::Sacrifice { player: P0 })),
         );
         assert!(receipt.cost_events.contains(&departure.id));
+        let moved = departure.zone_change().unwrap();
+        assert_eq!(moved.destination, destination);
+        assert_eq!(g.zone(moved.successor), Some(destination));
+        if rest_in_peace {
+            assert_eq!(
+                moved.redirect.as_ref().unwrap().applied,
+                [MoveReplacementKey::Static {
+                    source: Driver::object(&g, 9),
+                    ability: 0,
+                }]
+            );
+            assert_recoverable((&g).into());
+            let mut forged =
+                Game::restore(g.prepared.as_ref().clone(), &g.snapshot().unwrap()).unwrap();
+            let (Frame::Mana { cast } | Frame::Payment { cast, .. }) =
+                &mut forged.state.rules.frame
+            else {
+                unreachable!()
+            };
+            let receipt = cast
+                .mana_activations
+                .iter_mut()
+                .find(|r| r.sacrificed)
+                .unwrap();
+            for record in &mut receipt.ledger.records {
+                if let HistoryFact::Moved { to, .. } = &mut record.fact {
+                    *to = Some(Zone::Graveyard { owner: P0 });
+                }
+            }
+            assert!(
+                Game::restore(g.prepared.as_ref().clone(), &forged.snapshot().unwrap()).is_err()
+            );
+        }
         // Korvold's sacrifice trigger waits on the departure.
         assert_eq!(triggers_from(&g, korvold), 1);
         assert!(turn_history(&g, 0).any(|fact| matches!(
@@ -539,7 +604,8 @@ fn reversed_treasure(mode: TraceMode) -> (Game, ActualJournal) {
     assert_eq!(
         (
             g.state.rules.history.clone(),
-            format!("{:?}", g.state.rules.pending_triggers)
+            format!("{:?}", g.state.rules.pending_triggers),
+            g.state.rules.players[0].mana.clone(),
         ),
         prior
     );
@@ -551,9 +617,11 @@ fn reversed_treasure(mode: TraceMode) -> (Game, ActualJournal) {
 
 #[test]
 fn reversed_mana_sacrifice_restores_the_prior_ledger_and_synthesizes_no_trigger() {
-    let (g, _) = parity(reversed_treasure);
-    checked(&g);
-    assert_recoverable((&g).into());
+    for rest_in_peace in [false, true] {
+        let (g, _) = parity(|mode| reversed_treasure(mode, rest_in_peace));
+        checked(&g);
+        assert_recoverable((&g).into());
+    }
 }
 
 /// CR 111.13, 608.3: a resolving copy of a permanent spell becomes a token

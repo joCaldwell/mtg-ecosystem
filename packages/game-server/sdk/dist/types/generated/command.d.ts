@@ -149,6 +149,14 @@ export type Atom =
       atom: "not_basic";
     }
   | {
+      atom: "named";
+      name: string;
+    }
+  | {
+      atom: "not_named";
+      name: string;
+    }
+  | {
       atom: "color";
       color: Color;
     }
@@ -676,6 +684,10 @@ export type SetExpr =
   | {
       set: "targets";
       slots: number[];
+    }
+  | {
+      role: EventObjectRole;
+      set: "event_members";
     }
   | {
       set: "captured";

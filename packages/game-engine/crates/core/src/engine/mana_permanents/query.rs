@@ -473,6 +473,7 @@ fn validate_mana_condition_receipt(
         return Err("mana receipt source cannot be its written tap subject".into());
     }
     txn.validate_mana_receipt_ability(receipt)?;
+    receipt.sacrifice_destination()?;
     // Source costs can record a departure or death.
     // The facts still hold and the cost events name published batches.
     if receipt.ledger.records.iter().any(|record| {
@@ -698,6 +699,7 @@ fn mana_colors(
             return Err("unbound mana production".into());
         }
         ManaProduction::Instead { .. } => return Err("nested mana replacement".into()),
+        ManaProduction::EventProducedType {} => return Err("unbound event mana production".into()),
         ManaProduction::Repeated { symbols, count } => {
             if txn.immediate_mana_count(player, source, count)? > Quantity::zero() {
                 symbols.clone()

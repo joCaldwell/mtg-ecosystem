@@ -84,7 +84,7 @@ export function LiveGamePage({ gameId, host }: { gameId: string; host: GameBrows
     {inactive && <section className={current?.file ? styles.notice : styles.summary} aria-labelledby="saved-game-status"><h2 id="saved-game-status">{game.state === "completed" ? "Game complete" : game.state === "provisioning" ? "Preparing game" : game.state === "paused" ? "Game paused" : "Game interrupted"}</h2><p className={styles.stateDetail} role="status">{savedStatus(game)}</p></section>}
     {record?.error && <div className={styles.notice}><ErrorNote>{record.error}</ErrorNote></div>}
     {current?.file ? <div className={styles.workspace}><GameSession gameId={gameId} bootstrapFile={current.file} headingLevel={2} interactive={!inactive && record?.denied !== true}
-      {...(host.requestFetch ? { requestFetch: host.requestFetch } : {})} /></div>
+      {...(host.requestFetch ? { requestFetch: host.requestFetch } : {})} {...(host.cardImages ? { cardImages: host.cardImages } : {})} {...(host.account ? { account: host.account } : {})} /></div>
       : inactive ? null
       : <div className={styles.notice}>
         {current?.error && <ErrorNote>{current.error}</ErrorNote>}

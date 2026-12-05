@@ -543,13 +543,16 @@ impl SelectionZone {
     }
 }
 
-/// CR 603.7b, 603.7c: a one-shot watch of an ordinary event pattern.
+/// CR 603.7b, 603.7c: a delayed watch of an ordinary event pattern.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DelayedEvent {
     pub pattern: EventPattern,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub next_turn_only: bool,
+    /// CR 603.7b: register through the end of the current turn.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub this_turn: bool,
 }
 
 impl DelayedEvent {
@@ -557,6 +560,36 @@ impl DelayedEvent {
         Self {
             pattern: EventPattern::StepBegins { step, active },
             next_turn_only,
+            this_turn: false,
+        }
+    }
+
+    /// CR 400.7, 603.7c, 700.4: test the captured target's identity at death.
+    pub fn target_dies_this_turn(slot: u32) -> Self {
+        Self {
+            pattern: EventPattern::Dies {
+                object: Pred(vec![Atom::Is {
+                    object: Ref::Target { slot },
+                }]),
+            },
+            next_turn_only: false,
+            this_turn: true,
+        }
+    }
+
+    pub fn watched_target(&self) -> Option<u32> {
+        match &self.pattern {
+            EventPattern::Dies { object } if self.this_turn && !self.next_turn_only => {
+                match object.0.as_slice() {
+                    [
+                        Atom::Is {
+                            object: Ref::Target { slot },
+                        },
+                    ] => Some(*slot),
+                    _ => None,
+                }
+            }
+            _ => None,
         }
     }
 }
@@ -725,6 +758,11 @@ pub enum Verb {
         amount: Option<Amount>,
         #[serde(default, skip_serializing_if = "is_false")]
         random: bool,
+        /// CR 701.9a-b, 609.3: the cards to discard, with no count and no
+        /// choice: `player` discards those members still in their own hand,
+        /// in one event (another player may have chosen them).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        what: Option<SetExpr>,
     },
     /// CR 701.21: each denoted player chooses and sacrifices. Omitting the
     /// count sacrifices every qualifying permanent each denoted player

@@ -111,6 +111,7 @@ pub(super) fn capabilities(what: &SetExpr, out: &mut BTreeSet<Capability>) {
         | SetExpr::Result { .. }
         | SetExpr::LiveResult { .. }
         | SetExpr::Captured {}
+        | SetExpr::EventMembers { .. }
         | SetExpr::Revealed { .. } => {}
     }
 }

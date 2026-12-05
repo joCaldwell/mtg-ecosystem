@@ -35,20 +35,6 @@ impl RulesTxn {
     }
 
     #[inline]
-    pub(in crate::engine) fn saved_draw_player(&self, link: FrameLink) -> Result<PlayerId, String> {
-        saved_draw_player(self, link)
-    }
-
-    #[inline]
-    pub(in crate::engine) fn finish_commander_draw(
-        &mut self,
-        link: FrameLink,
-        to_command: Option<bool>,
-    ) -> Result<(), String> {
-        finish_commander_draw(self, link, to_command)
-    }
-
-    #[inline]
     pub(super) fn draw_cause(&self, task: &Task, player: PlayerId) -> Result<BatchCause, String> {
         draw_cause(self, task, player)
     }
@@ -56,8 +42,8 @@ impl RulesTxn {
     // CR 121.2, 121.4: one batch per attempt. The caller also persists its
     // projection and advances the sequence within this same RulesTxn.
     #[inline]
-    pub(super) fn commit_draw(&mut self, task: Task, to_command: bool) -> Result<(), String> {
-        commit_draw(self, task, to_command)
+    pub(super) fn commit_draw(&mut self, task: Task) -> Result<(), String> {
+        commit_draw(self, task)
     }
 
     #[inline]
@@ -153,44 +139,7 @@ fn step_sequence(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
         // inspecting the library or offering an individual replacement.
         settled_counts[*at] = Some(txn.settle_draw_instruction(cause, player, total.clone())?);
     }
-    let object = txn
-        .top_library_card(player)
-        .and_then(|card| txn.object_id(card));
-    if let Some(object) = object
-        && txn.state.rules.commanders.history(object.card).is_some()
-    {
-        let resume = txn.save_frame(Frame::Kernel {
-            task: Box::new(task),
-        });
-        txn.rules_mut().frame = Frame::CommanderReturn {
-            object,
-            destination: Zone::Hand { owner: player },
-            continuation: CommanderContinuation::ResolutionDraw { resume },
-        };
-        return Ok(());
-    }
-    txn.commit_draw(task, false)
-}
-
-fn saved_draw_player(txn: &RulesTxn, link: FrameLink) -> Result<PlayerId, String> {
-    let Frame::Kernel { task } = txn.saved_frame(link)? else {
-        return Err("missing saved draw sequence".into());
-    };
-    RulesTxn::draw_player(task)
-}
-
-fn finish_commander_draw(
-    txn: &mut RulesTxn,
-    link: FrameLink,
-    to_command: Option<bool>,
-) -> Result<(), String> {
-    let Frame::Kernel { task } = txn.saved_frame(link)?.clone() else {
-        return Err("missing saved draw sequence".into());
-    };
-    match to_command {
-        Some(to_command) => txn.commit_draw(*task, to_command),
-        None => txn.draw_result(*task, None, None),
-    }
+    txn.commit_draw(task)
 }
 
 fn draw_cause(txn: &RulesTxn, task: &Task, player: PlayerId) -> Result<BatchCause, String> {
@@ -205,7 +154,7 @@ fn draw_cause(txn: &RulesTxn, task: &Task, player: PlayerId) -> Result<BatchCaus
     })
 }
 
-fn commit_draw(txn: &mut RulesTxn, task: Task, to_command: bool) -> Result<(), String> {
+fn commit_draw(txn: &mut RulesTxn, task: Task) -> Result<(), String> {
     let player = RulesTxn::draw_player(&task)?;
     let cause = txn.draw_cause(&task, player)?;
     let controller_before = txn
@@ -213,9 +162,8 @@ fn commit_draw(txn: &mut RulesTxn, task: Task, to_command: bool) -> Result<(), S
         .and_then(|card| txn.object_id(card))
         .map(|object| txn.current(object).map(|prior| prior.controller))
         .transpose()?;
-    let (_, journal) = txn.with_actual_journal(|this| {
-        this.commit(ProposedEvent::DrawAttempt { player, to_command }, cause)
-    })?;
+    let (_, journal) =
+        txn.with_actual_journal(|this| this.commit(ProposedEvent::DrawAttempt { player }, cause))?;
     let [actual] = journal.actuals.as_slice() else {
         return Err("unexpected draw actual count".into());
     };

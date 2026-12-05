@@ -165,7 +165,7 @@ fn cost_conditions<'a>(node: &'a kir::Node, out: &mut Vec<&'a str>) -> Result<()
         }
         kir::Node::ForEach { body, .. }
         | kir::Node::Choose { body, .. }
-        | kir::Node::RevealTop { body, .. } => cost_conditions(body, out),
+        | kir::Node::Inspect { body, .. } => cost_conditions(body, out),
         kir::Node::Delayed { .. } | kir::Node::Reflexive { .. } => Ok(()),
     }
 }
@@ -1374,7 +1374,7 @@ pub(crate) fn mana_production_supported(production: &ManaProduction) -> bool {
                 && !colors.contains(&Color::C)
                 && *amount == Quantity::from(1)
         }
-        ManaProduction::Instead { .. } => false,
+        ManaProduction::Instead { .. } | ManaProduction::EventProducedType {} => false,
     }
 }
 

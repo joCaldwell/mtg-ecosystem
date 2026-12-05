@@ -60,7 +60,8 @@ pub enum RefKind {
     Number,
     /// CR 608.2d: a value (not an object) a resolution choice named.
     ChosenValue,
-    RevealedLibrary,
+    /// CR 701.20a, 701.20e: the cards an inspection shows.
+    Inspected,
     Pool,
     /// CR 608.2d: the players a player choice chose together; it denotes
     /// a group, never one player.
@@ -207,6 +208,9 @@ fn battlefield_target_atom(atom: &Atom, top: bool) -> Result<(), KirError> {
         | Atom::NotLegendary
         | Atom::Basic
         | Atom::NotBasic
+        // CR 201.2, 708.2a: names, read on the permanent's copiable values.
+        | Atom::Named { .. }
+        | Atom::NotNamed { .. }
         | Atom::Color { .. }
         | Atom::NotColor { .. }
         | Atom::Tapped
@@ -273,6 +277,9 @@ pub fn cost_characteristic_predicate(filter: &Pred, battlefield: bool) -> bool {
                 })
         }
         Atom::Token | Atom::NotToken => battlefield,
+        // No cost reads a name; a chosen-cost reader would need the hidden
+        // card's names, so the card audit's admission does not carry over.
+        Atom::Named { .. } | Atom::NotNamed { .. } => false,
         // The card audit already admits exactly the printed characteristic
         // reads, including fixed comparisons, at a hidden-card site.
         _ => Walk::library_card_atom(atom).is_ok(),
@@ -313,6 +320,15 @@ pub fn step_reads(node: &Node) -> Option<BTreeSet<u32>> {
     let mut walk = Walk::scan(&env, None);
     walk.node(node, false).ok()?;
     Some(walk.step_reads)
+}
+
+/// The bound variables a node reads, nested ones included, whether or not
+/// the node binds them. `None` when the scan could not inspect an operand.
+pub fn bound_reads(node: &Node) -> Option<BTreeSet<u32>> {
+    let env = scan_env();
+    let mut walk = Walk::scan(&env, None);
+    walk.node(node, false).ok()?;
+    Some(walk.bound_reads)
 }
 
 /// Whether a program can distinguish the subjects of a grouped trigger
@@ -414,7 +430,7 @@ struct Walk<'a, 'e> {
     /// earlier steps' results (core `enclosing_seq`).
     direct_sequence_member: bool,
     /// Whether the node being checked is inside an iteration or choice body
-    /// (`ForEach`, `Choose`, `RevealTop`), which may perform it once per
+    /// (`ForEach`, `Choose`, `Inspect`), which may perform it once per
     /// member or choice. A durable result's origin records only its node
     /// address (`Node::performed_once_at`), so it is admitted outside such
     /// bodies only.
@@ -576,6 +592,9 @@ impl<'a, 'e> Walk<'a, 'e> {
                     if let Some(found) = &mut self.event_subject {
                         *found = true;
                     }
+                }
+                Ref::BoundVar { id } => {
+                    self.bound_reads.insert(*id);
                 }
                 _ => {}
             }
@@ -842,6 +861,8 @@ impl<'a, 'e> Walk<'a, 'e> {
                 | Atom::NotLegendary
                 | Atom::Basic
                 | Atom::NotBasic
+                | Atom::Named { .. }
+                | Atom::NotNamed { .. }
                 | Atom::Color { .. }
                 | Atom::NotColor { .. }
                 | Atom::Tapped
@@ -922,6 +943,13 @@ impl<'a, 'e> Walk<'a, 'e> {
 
     fn set(&mut self, set: &SetExpr) -> Result<(), KirError> {
         match set {
+            SetExpr::EventMembers { role } if !self.scan => self.event_members(*role),
+            SetExpr::EventMembers { .. } => {
+                if let Some(found) = &mut self.event_subject {
+                    *found = true;
+                }
+                Ok(())
+            }
             SetExpr::Captured {} if self.capture || self.scan => Ok(()),
             SetExpr::Captured {} => scope("captured objects outside a delayed ability"),
             SetExpr::One { object } => self
@@ -974,13 +1002,13 @@ impl<'a, 'e> Walk<'a, 'e> {
             } => {
                 self.expect(
                     &Ref::BoundVar { id: *var },
-                    &[RefKind::RevealedLibrary],
+                    &[RefKind::Inspected],
                     "revealed pool",
                 )?;
                 if let Some(id) = except {
                     self.expect(
                         &Ref::BoundVar { id: *id },
-                        &[RefKind::RevealedLibrary],
+                        &[RefKind::Inspected],
                         "excluded pool",
                     )?;
                 }
@@ -1039,6 +1067,18 @@ impl<'a, 'e> Walk<'a, 'e> {
                 }
                 Self::library_card_filter(filter)
             }
+        }
+    }
+
+    fn event_members(&self, role: EventObjectRole) -> Result<(), KirError> {
+        if self
+            .env
+            .event
+            .is_some_and(|event| event.pattern().supplies_battlefield_members(role))
+        {
+            Ok(())
+        } else {
+            scope("event has no grouped battlefield members in this role")
         }
     }
 
@@ -1388,6 +1428,19 @@ impl<'a, 'e> Walk<'a, 'e> {
 
     fn condition_operands(&mut self, condition: &Cond) -> Result<(), KirError> {
         match condition {
+            // CR 400.7d: the mana-symbol comparison reads the cast that
+            // became this exact source, even in the trigger's resolving body.
+            Cond::Compare { .. }
+                if self.env.context == Context::Triggered
+                    && self
+                        .env
+                        .event
+                        .is_some_and(|event| *event.pattern() == EventPattern::self_enters())
+                    && HistoryQuery::compared(condition)
+                        .is_some_and(|(query, cmp, value)| query.entry_mana_test(cmp, value)) =>
+            {
+                Ok(())
+            }
             Cond::Compare { left, right, .. } => {
                 self.amount(left)?;
                 self.amount(right)
@@ -1441,6 +1494,24 @@ impl<'a, 'e> Walk<'a, 'e> {
     }
 
     fn delayed(&mut self, event: &DelayedEvent) -> Result<(), KirError> {
+        if let Some(slot) = event.watched_target() {
+            // CR 601.2c, 603.7c: the enclosing program supplies the
+            // announced permanent; the event tests its identity only.
+            self.reference(&Ref::Target { slot })?;
+            if !self.scan
+                && !matches!(
+                    self.domain(slot)?,
+                    TargetDomain::BattlefieldPermanent
+                        | TargetDomain::ControlledBattlefieldPermanent
+                )
+            {
+                return unaudited("delayed watch needs a permanent target");
+            }
+            return Ok(());
+        }
+        if event.this_turn {
+            return unaudited("delayed trigger duration");
+        }
         let EventPattern::StepBegins { step, active } = &event.pattern else {
             return unaudited("delayed trigger pattern");
         };
@@ -1472,12 +1543,28 @@ impl<'a, 'e> Walk<'a, 'e> {
             }
             Verb::SetDesignation { holder, .. } => self.player(holder),
             Verb::ReturnFromLinkedExile => Ok(()),
-            Verb::Discard { player, amount, .. } => {
+            Verb::Discard {
+                player,
+                amount,
+                random,
+                what,
+            } => {
                 self.player(player)?;
                 if let Some(amount) = amount {
                     self.amount(amount)?;
                 }
-                Ok(())
+                let Some(what) = what else {
+                    return Ok(());
+                };
+                // CR 701.9a-b: named cards are discarded without a count or
+                // a random selection; a choice among them is its own node.
+                if *random {
+                    return kind("discard of named cards is not random");
+                }
+                if amount.is_some() {
+                    return kind("discard of named cards takes no count");
+                }
+                self.set(what)
             }
             // CR 701.57a, 702.85a: the found cards are counted.
             Verb::ExileLibraryTop {
@@ -1662,11 +1749,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                 ..
             } => {
                 if let Some(to) = &prevention.to {
-                    self.expect(
-                        to,
-                        &[RefKind::Object, RefKind::Player, RefKind::Entity],
-                        "shielded recipient",
-                    )?;
+                    self.damage_to(to)?;
                 }
                 match &prevention.by {
                     Some(PreventionSources::One { object }) => self
@@ -1758,7 +1841,7 @@ impl<'a, 'e> Walk<'a, 'e> {
 
     /// A child node with its own step numbering.
     ///
-    /// Every such body is a `ForEach`, `Choose` or `RevealTop` body. One
+    /// Every such body is a `ForEach`, `Choose` or `Inspect` body. One
     /// walked as direct (`in_control` false) is the top-level
     /// player-distributing `ForEach`, performed once across its members
     /// (CR 608.2e), or a per-player control change whose one step core
@@ -1968,31 +2051,72 @@ impl<'a, 'e> Walk<'a, 'e> {
                 }
                 Ok(())
             }
-            Node::RevealTop {
+            Node::Inspect {
                 var,
-                player,
-                count,
-                until,
+                viewer,
+                source,
+                visibility,
                 body,
             } => {
-                self.player(player)?;
-                if *count == 0
-                    || !(player.is_you()
+                self.single_player(viewer)?;
+                // CR 701.20e: a look shows cards only to the controller,
+                // who stays the one viewer while the body is performed.
+                if *visibility == InspectVisibility::Private && !viewer.is_you() {
+                    return unaudited("private inspection viewer");
+                }
+                // The inspected player is the controller or an announced
+                // target, or the owner of one (CR 115.1, 608.2c).
+                let inspected = |player: &PlayerExpr| {
+                    player.is_you()
+                        || player.target_slot().is_some()
                         || matches!(
                             player,
                             PlayerExpr::OwnerOf {
                                 object: Ref::Target { .. }
                             }
-                        ))
-                {
-                    return unaudited("reveal library subject or count");
-                }
-                self.bind(*var, RefKind::RevealedLibrary)?;
+                        )
+                };
+                let until = match source {
+                    InspectSource::LibraryTop {
+                        player,
+                        count,
+                        until,
+                    } => {
+                        self.single_player(player)?;
+                        if *count == 0 || !inspected(player) {
+                            return unaudited("inspected library subject or count");
+                        }
+                        // CR 701.20a: only a reveal runs "until" a match.
+                        if until.is_some() && *visibility != InspectVisibility::Public {
+                            return unaudited("private inspection until");
+                        }
+                        until.as_ref()
+                    }
+                    InspectSource::Hand { player } => {
+                        self.single_player(player)?;
+                        if !inspected(player) {
+                            return unaudited("inspected hand subject");
+                        }
+                        None
+                    }
+                    // CR 701.20a: revealing cards an enclosing inspection
+                    // already bound.
+                    InspectSource::Objects { set } => {
+                        if *visibility != InspectVisibility::Public
+                            || !matches!(set, SetExpr::Revealed { .. })
+                        {
+                            return unaudited("inspected objects");
+                        }
+                        self.control_set(set)?;
+                        None
+                    }
+                };
+                self.bind(*var, RefKind::Inspected)?;
                 // CR 701.20a: the found cards are revealed library cards
                 // matching a filter that reads no hidden or private state.
                 if let Some(until) = until {
                     let found = Self::library_card_filter(&until.filter)
-                        .and_then(|()| self.bind(until.found, RefKind::RevealedLibrary));
+                        .and_then(|()| self.bind(until.found, RefKind::Inspected));
                     if let Err(error) = found {
                         self.bound.pop();
                         return Err(error);
@@ -2112,7 +2236,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                 self.bind(
                     *var,
                     if revealed {
-                        RefKind::RevealedLibrary
+                        RefKind::Inspected
                     } else {
                         RefKind::Pool
                     },
@@ -2303,7 +2427,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                 match reflexive {
                     Some(Node::Reflexive { program, .. }) if !self.scan => {
                         let children = resolution_trigger_instructions(program)?;
-                        self.resolution_trigger_children(program, &children, false)?;
+                        self.resolution_trigger_children(program, &children, false, None)?;
                         self.resolution_trigger();
                         Ok(())
                     }
@@ -2316,7 +2440,9 @@ impl<'a, 'e> Walk<'a, 'e> {
                 program,
             } => {
                 if self.scan {
-                    if self.event_subject.is_some() {
+                    if event.watched_target().is_some() {
+                        self.delayed(event)?;
+                    } else if self.event_subject.is_some() {
                         self.delayed(event)?;
                         self.program(program)?;
                     }
@@ -2330,6 +2456,12 @@ impl<'a, 'e> Walk<'a, 'e> {
                 }
                 self.delayed(event)?;
                 let child = resolution_trigger_body(program)?;
+                let condition = event
+                    .this_turn
+                    .then(|| TriggerCondition::on(event.pattern.clone()));
+                if condition.is_some() && capture_from.is_some() {
+                    return unaudited("delayed watch with a prior result capture");
+                }
                 match (capture_from, child) {
                     (Some(_), child) if child.returns_captured_members() => {
                         // CR 603.7c: restore proves the exiled identities
@@ -2365,6 +2497,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                             player,
                             amount: Some(amount),
                             random: true,
+                            what: None,
                         }),
                     ) if *player == PlayerExpr::you(Context::Triggered)
                         && amount.as_fixed().is_some_and(|n| *n > Quantity::zero()) =>
@@ -2375,7 +2508,20 @@ impl<'a, 'e> Walk<'a, 'e> {
                         if player.is_you()
                             && amount.as_fixed().is_some_and(|n| *n > Quantity::zero()) =>
                     {
-                        self.resolution_trigger_child(program, child, false)?;
+                        self.resolution_trigger_children(
+                            program,
+                            &[child],
+                            false,
+                            condition.as_ref(),
+                        )?;
+                    }
+                    (None, Node::Do(Verb::Damage { .. })) if condition.is_some() => {
+                        self.resolution_trigger_children(
+                            program,
+                            &[child],
+                            false,
+                            condition.as_ref(),
+                        )?;
                     }
                     (
                         None,
@@ -2457,7 +2603,7 @@ impl<'a, 'e> Walk<'a, 'e> {
         child: &Node,
         capture: bool,
     ) -> Result<(), KirError> {
-        self.resolution_trigger_children(program, &[child], capture)
+        self.resolution_trigger_children(program, &[child], capture, None)
     }
 
     fn resolution_trigger_children(
@@ -2465,6 +2611,7 @@ impl<'a, 'e> Walk<'a, 'e> {
         program: &SpellProgram,
         children: &[&Node],
         capture: bool,
+        event: Option<&TriggerCondition>,
     ) -> Result<(), KirError> {
         super::tiers::validate_resolution_targets(program).map_err(KirError::Unaudited)?;
         let env = Env {
@@ -2472,7 +2619,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             context: Context::Triggered,
             source_zone: self.env.source_zone,
             targets: &program.targets,
-            event: None,
+            event,
             announced_x: false,
             single_cost_object: false,
         };
@@ -2495,9 +2642,13 @@ impl<'a, 'e> Walk<'a, 'e> {
         {
             return kind("reversed choice bounds");
         }
+        // CR 608.2d, 800.4a: a choice among inspected cards is exactly one
+        // or up to a fixed number. Core offers only candidates still present
+        // and asks nothing of a chooser who has left, so these bounds stay
+        // satisfiable after a concession.
         if matches!(from, SetExpr::Revealed { .. })
-            && minimum.as_fixed() == Some(&Quantity::zero())
-            && maximum.as_fixed() == Some(&Quantity::from(1))
+            && let (Some(min), Some(_)) = (minimum.as_fixed(), maximum.as_fixed())
+            && (*min == Quantity::zero() || minimum == maximum && *min == Quantity::from(1))
         {
             return Ok(());
         }
@@ -2928,6 +3079,9 @@ impl<'a, 'e> Walk<'a, 'e> {
                 | Atom::NotLegendary
                 | Atom::Basic
                 | Atom::NotBasic
+                // CR 201.2: names are copiable values, read in any zone.
+                | Atom::Named { .. }
+                | Atom::NotNamed { .. }
                 | Atom::Color { .. }
                 | Atom::NotColor { .. }
                 // CR 205.2a, 205.3: the chosen type is a characteristic,
@@ -3166,10 +3320,15 @@ fn verb_capabilities(verb: &Verb, out: &mut BTreeSet<Capability>) {
                 Capability::FixedMillProgramV1
             });
         }
+        // CR 701.9b: discarding the cards a choice named asks nothing more.
+        Verb::Discard { what: Some(_), .. } => {
+            out.insert(Capability::KernelControlV1);
+        }
         Verb::Discard {
             player,
             amount,
             random,
+            what: None,
         } => {
             if *random {
                 out.insert(Capability::RandomPlayerDiscardV1);
@@ -3277,7 +3436,7 @@ fn visit_verbs_in<'a>(node: &'a Node, enter_triggers: bool, visit: &mut impl FnM
             }
             visit_verbs_in(body, enter_triggers, visit)
         }
-        Node::ForEach { body, .. } | Node::Choose { body, .. } | Node::RevealTop { body, .. } => {
+        Node::ForEach { body, .. } | Node::Choose { body, .. } | Node::Inspect { body, .. } => {
             visit_verbs_in(body, enter_triggers, visit)
         }
         Node::Delayed { program, .. } | Node::Reflexive { program, .. } if enter_triggers => {

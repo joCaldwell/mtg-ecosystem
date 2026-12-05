@@ -120,7 +120,7 @@ fn cda_value(value: &ast::Amount) -> Result<Amount, Failure> {
     Ok(match value {
         A::Fixed(n) if n.value >= 0 => Amount::fixed(n.value),
         A::Count(n) => Amount::Count {
-            set: cda_set(&n.of)?,
+            set: count_set(&n.of)?,
         },
         A::Plus(x) => {
             let mut terms = Vec::new();
@@ -186,6 +186,44 @@ fn cda_value(value: &ast::Amount) -> Result<Amount, Failure> {
         }
         other => return Err(gap(&format!("cda-pt:amount:{}", variant(other)))),
     })
+}
+
+/// CR 301.5a, 303.4b: a count may name one attachment host at its top,
+/// "each Aura attached to it": the source, or the permanent the source is
+/// attached to, as the block account resolves the host. Any other host
+/// (a player, a target, a recipient, an unresolved "it") keeps
+/// `cda-pt:filter:attached_to`.
+fn count_set(filter: &ast::ObjectFilter) -> Result<SetExpr, Failure> {
+    // The account's table is keyed by the printed node, so the host is
+    // read from `filter` itself, not from the copy without it.
+    let Some(host) = filter.attached_to.as_deref() else {
+        return cda_set(filter);
+    };
+    let mut terms = filter.clone();
+    terms.attached_to = None;
+    // A quoted static's source is its holder, a host no count binds.
+    let host = match host {
+        ast::DamageHistoryPredicateSourceTo::ObjectRef(node) if !crate::references::in_quoted() => {
+            if crate::references::names_source(node) {
+                kir::Ref::Source
+            } else if crate::references::names_attached_host(node) {
+                kir::Ref::AttachedTo
+            } else {
+                return Err(gap("cda-pt:filter:attached_to"));
+            }
+        }
+        _ => return Err(gap("cda-pt:filter:attached_to")),
+    };
+    match cda_set(&terms)? {
+        SetExpr::Matching {
+            zone: ZoneExpr::Battlefield,
+            mut filter,
+        } => {
+            filter.0.push(kir::Atom::AttachedTo { host });
+            Ok(SetExpr::battlefield(filter))
+        }
+        _ => Err(gap("cda-pt:filter:attached_to")),
+    }
 }
 
 /// CR 400.2, 404.2: the public objects a characteristic-defining count
@@ -294,19 +332,32 @@ pub(crate) fn lower_static(
     use ast::StaticEffect as S;
     let one = match effect {
         S::EntersTapped(x) => {
-            if !crate::references::names_source(&x.what) {
+            let affects = if crate::references::names_source(&x.what) {
+                Scope::Source
+            } else if matches!(&*x.what, ast::ObjectRef::Each(_) | ast::ObjectRef::All(_)) {
+                match scope(&x.what, false) {
+                    Ok(Scope::Matching {
+                        filter,
+                        member: None,
+                    }) if kir::entry_tap_filter(&filter) => Scope::matching(filter),
+                    _ => return Err(gap("enters-tapped:source")),
+                }
+            } else {
                 return Err(gap("enters-tapped:source"));
-            }
-            let effect = match (x.condition.as_deref(), x.condition_kind) {
-                (None, None) => StaticEffect::EntersTapped,
-                (Some(condition), Some(ast::SentenceConditionKind::Unless)) => {
-                    StaticEffect::EntersTappedIf {
-                        condition: entry_condition(condition)?,
-                    }
+            };
+            let condition = match (x.condition.as_deref(), x.condition_kind) {
+                (None, None) => None,
+                (Some(condition), Some(ast::SentenceConditionKind::Unless))
+                    if affects == Scope::Source =>
+                {
+                    Some(entry_condition(condition)?)
                 }
                 _ => return Err(gap("enters-tapped:conditional")),
             };
-            ability(Battlefield, effect)
+            ability(
+                Battlefield,
+                StaticEffect::EntersTapped { affects, condition },
+            )
         }
         S::Modify(x) => return modify(x, site),
         S::Conditional(x) => {
@@ -352,10 +403,16 @@ pub(crate) fn lower_static(
                     }
                     StaticEffect::Continuous { condition, .. }
                     | StaticEffect::Rule { condition, .. } => condition,
-                    StaticEffect::EntersTappedIf { .. } => {
+                    StaticEffect::EntersTapped {
+                        condition: Some(_), ..
+                    } => {
                         return Err(gap("enters-tapped:nested-conditional"));
                     }
-                    StaticEffect::EntersTapped => return Err(gap("enters-tapped:conditional")),
+                    StaticEffect::EntersTapped {
+                        condition: None, ..
+                    } => {
+                        return Err(gap("enters-tapped:conditional"));
+                    }
                     StaticEffect::PayLifeOrEnterTapped { .. }
                     | StaticEffect::RevealOrEnterTapped { .. }
                     | StaticEffect::ChooseOnEntry { .. } => {
@@ -454,6 +511,7 @@ pub(crate) fn lower_static(
                 quantity_replacement(&x.replacement)?
             }
             ast::ReplacementEvent::TapForMana(event) => mana_replacement(&x.replacement, event)?,
+            ast::ReplacementEvent::MoveZone(event) => move_replacement(&x.replacement, event)?,
             _ => damage_replacement(&x.replacement)?,
         },
         S::SpellAdditionalCost(_) => return Err(gap("spell-additional-cost")),
@@ -503,12 +561,12 @@ pub(crate) fn lower_static(
             ability(Battlefield, StaticEffect::PayLifeOrEnterTapped { amount })
         }
         S::PreventDamage(x) => static_prevention(&x.prevention)?,
-        S::RedirectDamage(_) => return Err(gap("redirect-damage")),
+        S::RedirectDamage(x) => static_redirect(&x.redirection)?,
         S::Prohibit(x) => match &*x.prohibition {
             ast::GameProhibition::PreventDamage(x) if x.when.is_none() => rule(
                 Battlefield,
                 StaticRule::DamageCantBePrevented {
-                    event: damage_event(x.kind, x.by.as_deref(), x.to.as_deref(), None)?,
+                    event: damage_event(x.kind, x.by.as_deref(), x.to.as_deref(), None, false)?,
                 },
                 None,
             ),
@@ -767,6 +825,16 @@ fn scope(what: &ast::ObjectRef, spell: bool) -> Result<Scope, Failure> {
             Ok(Scope::Source)
         }
         R::SelfObject(_) if !crate::references::in_quoted() => Ok(Scope::Source),
+        // CR 608.2c, 700.7: any other node the block account resolved to the
+        // unscoped source, such as "it" after "this creature". The account,
+        // not the wording, names it. `this` and `~` keep their own guards above.
+        other
+            if !spell
+                && !matches!(other, R::This(_) | R::SelfObject(_))
+                && crate::references::names_source(other) =>
+        {
+            Ok(Scope::Source)
+        }
         R::Each(x) => matching(&x.filter, spell),
         R::All(x) => matching(&x.filter, spell),
         // CR 301.5, 303.4: the host is whatever the source is attached to;
@@ -1113,10 +1181,38 @@ fn condition(value: &ast::Condition) -> Result<Cond, Failure> {
         reject: &|what| gap(&format!("conditional:{what}")),
         object: None,
         at: crate::compose::condition::ReadAt::Source,
-        leaf: None,
+        leaf: Some(&attached_to_source),
         vars: &crate::compose::vars::VarIds::default(),
     };
     crate::compose::condition::lower(&site, "", value)
+}
+
+/// CR 301.5a, 303.4b, 604.1: "as long as this creature is equipped" (or
+/// "enchanted"): some Equipment (or Aura) is attached to the source now.
+/// The creature requirement of "equipped" is CR 301.5c and 704.5n's, which
+/// unattach an Equipment from anything else; the read is the attachment.
+fn attached_to_source(_: &str, clause: &ast::Condition) -> Result<Option<Cond>, Failure> {
+    let ast::Condition::Status(status) = clause else {
+        return Ok(None);
+    };
+    let ast::ConditionStatus { what, status, time } = status.as_ref();
+    let Some(kind) = crate::compose::attachment_status(status) else {
+        return Ok(None);
+    };
+    // A quoted static's "this" would name the holder, a host no reader binds.
+    if time.is_some() || crate::references::in_quoted() || !crate::references::names_source(what) {
+        return Err(gap("conditional:status"));
+    }
+    Ok(Some(Cond::Exists {
+        set: kir::SetExpr::battlefield(Pred(vec![
+            kir::Atom::Subtype {
+                subtype: crate::compose::attachment_subtype(kind).into(),
+            },
+            kir::Atom::AttachedTo {
+                host: kir::Ref::Source,
+            },
+        ])),
+    }))
 }
 
 fn prohibition(action: &ast::CantAction) -> Result<CombatRequirement, Failure> {
@@ -1759,6 +1855,132 @@ fn keyword(grant: &ast::GainedAbility) -> Result<KeywordAbility, Failure> {
     .map_err(|_| gap(&format!("keyword:{keyword}")))
 }
 
+/// CR 702.16a, 702.16g: a granted protection from named colors, or from
+/// each color, is one independent protection keyword per color, read by
+/// the protection runtime as a printed one is. Any other quality keeps a
+/// located `modifier:protection:<quality>`. `Ok(None)` is protection from
+/// the colors of each recipient itself ("from its own colors"): the
+/// account resolves that object to the effect's own member, and
+/// [`own_color_protection`] lowers it per color. Every other grant is
+/// [`keyword`]'s.
+fn granted_keywords(
+    grant: &ast::GainedAbility,
+    what: &ast::ObjectRef,
+) -> Result<Option<Vec<KeywordAbility>>, Failure> {
+    use mtg_contracts::fixed_color_protection::{KEYWORDS, keyword_for_name};
+    let ast::GainedAbility::Keyword(g) = grant else {
+        return keyword(grant).map(|k| Some(vec![k]));
+    };
+    let ast::GainedAbilityKeyword {
+        keyword: k,
+        protection_attachment_exception,
+        cost_definition,
+    } = &**g;
+    // CR 702.16c-d: "This effect doesn't remove <this Aura>" exempts an
+    // attachment from the protection's SBA, which the printed keyword's
+    // runtime has no exception for; a defined cost is a cost no keyword
+    // here reads.
+    if protection_attachment_exception.is_some() {
+        return Err(gap("modifier:protection:attachment-exception"));
+    }
+    if cost_definition.is_some() {
+        return Err(gap("modifier:grant:cost-definition"));
+    }
+    let k = &**k;
+    let (true, Some(from)) = (k.keyword == "protection", k.from.as_deref()) else {
+        return keyword(grant).map(|k| Some(vec![k]));
+    };
+    let mut bare = k.clone();
+    bare.from = None;
+    if !bare_keyword(&bare, "protection") {
+        return Err(gap("modifier:parameterized-keyword"));
+    }
+    use ast::ProtectionScope as P;
+    match from {
+        [P::AllColors(_)] => Ok(Some(KEYWORDS.to_vec())),
+        [P::ColorsOf(of)] => {
+            let Some(crate::references::Resolved {
+                entry: crate::resolution::RefEntry::Ref(entry),
+            }) = crate::references::object(&of.what)
+            else {
+                return Err(gap("modifier:protection:colors-of"));
+            };
+            match &*entry.r#ref {
+                crate::resolution::ResolvedRef::BoundVar(bound)
+                    if crate::references::path(what).as_deref() == Some(bound.id.as_str()) =>
+                {
+                    Ok(None)
+                }
+                _ => Err(gap("modifier:protection:colors-of")),
+            }
+        }
+        scopes => {
+            let mut out = Vec::new();
+            for scope in scopes {
+                let P::Color(c) = scope else {
+                    return Err(gap(&format!("modifier:protection:{}", variant(scope))));
+                };
+                let keyword = keyword_for_name(c.color.as_str())
+                    .ok_or_else(|| gap("modifier:protection:color"))?;
+                if out.contains(&keyword) {
+                    return Err(gap("modifier:protection:repeated"));
+                }
+                out.push(keyword);
+            }
+            Ok(Some(out))
+        }
+    }
+}
+
+/// CR 702.16a, 105.2, 613.1e-f: "each creature has protection from its own
+/// colors". A recipient's colors are settled in layer 5, before this
+/// layer-6 grant, so the effect is one grant per color over the recipients
+/// of that color: a colorless one gets none, a multicolored one each of its
+/// colors. The grant must be the effect's only change.
+fn own_color_protection(
+    affects: Scope,
+    changes: Vec<Change>,
+    rules: Vec<StaticAbility>,
+    every_type: Vec<StaticAbility>,
+    condition: Option<Cond>,
+    reads_member: bool,
+) -> Result<Vec<StaticAbility>, Failure> {
+    use mtg_contracts::fixed_color_protection::KEYWORDS;
+    let Scope::Matching {
+        filter,
+        member: None,
+    } = affects
+    else {
+        return Err(gap("modifier:protection:colors-of:scope"));
+    };
+    if !changes.is_empty() || !rules.is_empty() || !every_type.is_empty() || reads_member {
+        return Err(gap("modifier:protection:colors-of:mixed"));
+    }
+    KEYWORDS
+        .iter()
+        .map(|&keyword| {
+            let color = keyword
+                .fixed_protection_color()
+                .ok_or_else(|| gap("modifier:protection:color"))?;
+            let mut filter = filter.clone();
+            filter.0.push(kir::Atom::Color { color });
+            Ok(ability(
+                FunctioningZone::Battlefield,
+                StaticEffect::Continuous {
+                    affects: Scope::Matching {
+                        filter,
+                        member: None,
+                    },
+                    changes: vec![Change::AddKeywords {
+                        keywords: vec![keyword],
+                    }],
+                    condition: condition.clone(),
+                },
+            ))
+        })
+        .collect()
+}
+
 fn modify(
     x: &ast::StaticEffectModify,
     site: &StaticSite<'_>,
@@ -1777,6 +1999,7 @@ fn modify(
     let vars = crate::compose::vars::VarIds::default();
     let member = vars.bind();
     let mut reads_member = false;
+    let mut own_colors = false;
     let mut changes = Vec::new();
     let mut rules = Vec::new();
     let mut every_type = Vec::new();
@@ -1814,7 +2037,7 @@ fn modify(
                         && m.condition.is_none()
                         && m.condition_scope.is_none() =>
                 {
-                    let set = cda_set(each).map_err(|e| {
+                    let set = count_set(each).map_err(|e| {
                         gap(&format!(
                             "modifier:for-each:{}",
                             e.reason.strip_prefix("static:cda-pt:").unwrap_or(&e.reason)
@@ -1882,7 +2105,10 @@ fn modify(
                                 }
                             });
                         }
-                        other => keywords.push(keyword(other)?),
+                        other => match granted_keywords(other, &x.what)? {
+                            Some(granted) => keywords.extend(granted),
+                            None => own_colors = true,
+                        },
                     }
                 }
                 // One change per quoted ability: each is a grant of its own.
@@ -2059,6 +2285,9 @@ fn modify(
     if !rules.is_empty() && changes.iter().any(|c| c.layer() <= kir::Layer::Color) {
         return Err(gap("modifier:mixed-selection-layer"));
     }
+    if own_colors {
+        return own_color_protection(affects, changes, rules, every_type, condition, reads_member);
+    }
     if reads_member {
         // Only the effect's own changes read the member, so only its
         // `affects` binds it.
@@ -2229,7 +2458,10 @@ fn damage_source_filter(filter: &ast::ObjectFilter) -> Result<Scope, Failure> {
 }
 
 /// CR 120.1: the players and permanents a static damage rule names.
-fn damage_recipients(to: &[ast::AmountCounterCountOn]) -> Result<kir::DamageRecipients, Failure> {
+fn damage_recipients(
+    to: &[ast::AmountCounterCountOn],
+    prove_types: bool,
+) -> Result<kir::DamageRecipients, Failure> {
     let mut out = kir::DamageRecipients {
         players: None,
         permanents: None,
@@ -2256,10 +2488,10 @@ fn damage_recipients(to: &[ast::AmountCounterCountOn]) -> Result<kir::DamageReci
                             && x.group_constraints.is_none()
                             && x.random.is_none() =>
                     {
-                        recipient_filter(&x.filter)?
+                        recipient_filter(&x.filter, prove_types)?
                     }
-                    ast::ObjectRef::Each(x) => recipient_filter(&x.filter)?,
-                    ast::ObjectRef::All(x) => recipient_filter(&x.filter)?,
+                    ast::ObjectRef::Each(x) => recipient_filter(&x.filter, prove_types)?,
+                    ast::ObjectRef::All(x) => recipient_filter(&x.filter, prove_types)?,
                     other => scope(other, false)?,
                 });
             }
@@ -2269,10 +2501,37 @@ fn damage_recipients(to: &[ast::AmountCounterCountOn]) -> Result<kir::DamageReci
     Ok(out)
 }
 
-fn recipient_filter(filter: &ast::ObjectFilter) -> Result<Scope, Failure> {
-    Ok(Scope::matching(lower_declaration_filter(filter).map_err(
-        |e| gap(&format!("damage:recipient:{}", e.reason)),
-    )?))
+fn damage_recipient_battle() -> Failure {
+    unsupported("static.replacement", "replacement:damage_recipient:battle")
+}
+
+fn recipient_filter(filter: &ast::ObjectFilter, prove_types: bool) -> Result<Scope, Failure> {
+    let lowered = lower_declaration_filter(filter);
+    if prove_types {
+        if let Ok(pred) = &lowered {
+            if !kir::damage_recipient_types_proved(pred) {
+                return Err(damage_recipient_battle());
+            }
+        } else if let Err(err) = &lowered {
+            if err.reason.ends_with("type:battle") {
+                return Err(damage_recipient_battle());
+            }
+            // Test the range without the unsupported exclusion. Only the
+            // original filter can be used to match a damage recipient.
+            if filter.other.is_some() && filter.cls == Some(ast::ObjectFilterCls::Permanent) {
+                let mut range = filter.clone();
+                range.other = None;
+                if lower_declaration_filter(&range)
+                    .is_ok_and(|pred| !kir::damage_recipient_types_proved(&pred))
+                {
+                    return Err(damage_recipient_battle());
+                }
+            }
+        }
+    }
+    Ok(Scope::matching(lowered.map_err(|e| {
+        gap(&format!("damage:recipient:{}", e.reason))
+    })?))
 }
 
 fn damage_event(
@@ -2280,13 +2539,59 @@ fn damage_event(
     by: Option<&ast::ObjectRef>,
     to: Option<&[ast::AmountCounterCountOn]>,
     involving: Option<&ast::ObjectRef>,
+    prove_types: bool,
 ) -> Result<kir::DamageEvent, Failure> {
     Ok(kir::DamageEvent {
         kind: super::verbs::damage_kind(kind),
         by: by.map(damage_source_scope).transpose()?,
-        to: to.map(damage_recipients).transpose()?,
+        to: to
+            .map(|to| damage_recipients(to, prove_types))
+            .transpose()?,
         involving: involving.map(damage_source_scope).transpose()?,
     })
+}
+
+/// CR 614.9, 616.1: a mandatory whole-event redirect to the named
+/// permanent. The printed account supplies its source or attached host.
+fn static_redirect(r: &ast::DamageRedirection) -> Result<StaticAbility, Failure> {
+    use crate::resolution::vocabulary::{RefEntry, ResolvedRef};
+    use ast::DamagePreventionEventScopeSources::Simultaneous;
+    if r.optional.is_some()
+        || r.event_scope.sources != Simultaneous
+        || r.event_scope.recipients != Simultaneous
+        || !matches!(r.shield.as_ref(), ast::DamageRedirectionShield::Events(events)
+            if events.occurrence == ast::EffectCreateDelayedTriggerOccurrence::Each)
+    {
+        return Err(gap("redirect-damage:whole-event"));
+    }
+    let by = match r.by.as_deref() {
+        None => None,
+        Some(ast::DamagePreventionBy::ObjectRef(what)) => Some(&**what),
+        Some(_) => return Err(gap("redirect-damage:source-choice")),
+    };
+    let ast::AmountCounterCountOn::ObjectRef(destination) = r.redirect_to.as_ref() else {
+        return Err(gap("redirect-damage:destination"));
+    };
+    let to = if crate::references::names_source(destination) {
+        kir::Ref::Source
+    } else if crate::references::object(destination).is_some_and(|resolved| {
+        matches!(resolved.entry, RefEntry::Ref(entry)
+            if entry.scope.is_none() && matches!(*entry.r#ref, ResolvedRef::AttachedTo(_)))
+    }) && scope(destination, false)?.attachment().is_some()
+    {
+        kir::Ref::AttachedTo
+    } else {
+        return Err(gap("redirect-damage:destination"));
+    };
+    let recipients = r.to.as_deref().ok_or_else(damage_recipient_battle)?;
+    Ok(rule(
+        FunctioningZone::Battlefield,
+        StaticRule::RedirectDamage {
+            event: damage_event(r.kind, by, Some(recipients), None, true)?,
+            to,
+        },
+        None,
+    ))
 }
 
 /// CR 615.1, 615.10: "Prevent all [combat] damage that would be dealt
@@ -2329,14 +2634,194 @@ fn static_prevention(p: &ast::DamagePrevention) -> Result<StaticAbility, Failure
         Some(ast::DamagePreventionBy::ObjectRef(what)) => Some(&**what),
         Some(_) => return Err(gap("prevent-damage:source-choice")),
     };
+    let event = damage_event(
+        p.kind,
+        by,
+        p.to.as_deref(),
+        p.involving.as_deref(),
+        prevent == kir::PreventionAmount::All,
+    )?;
     Ok(rule(
         FunctioningZone::Battlefield,
-        StaticRule::PreventDamage {
-            event: damage_event(p.kind, by, p.to.as_deref(), p.involving.as_deref())?,
-            prevent,
+        StaticRule::PreventDamage { event, prevent },
+        None,
+    ))
+}
+
+/// CR 400.6, 614.1a: a static changes the destination of the exact object
+/// whose proposed move it describes. Consume the account's binding locally.
+fn move_replacement(
+    replacement: &ast::ReplacementInstruction,
+    event: &ast::ReplacementEventMoveZone,
+) -> Result<StaticAbility, Failure> {
+    use crate::resolution::{RefEntry, ResolvedRef};
+    use ast::ObjectFilterZoneChangeHistoryFrom as From;
+    let reject = |reason| unsupported("static.replacement", format!("replacement:move:{reason}"));
+    let ast::ReplacementEventMoveZone {
+        what,
+        from,
+        to,
+        not_controlled_by_before: None,
+        resolving: None,
+    } = event
+    else {
+        return Err(reject("event_qualifier"));
+    };
+    if !matches!(to.as_deref(), Some(ast::ZoneRef {
+        zone: ast::Zone::Graveyard,
+        position: None,
+        depth: None,
+        owner: Some(owner),
+    }) if **owner == ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner::Any)
+        || replacement.condition.is_some()
+        || replacement.optional.is_some()
+        || replacement.occurrence != ast::EffectCreateDelayedTriggerOccurrence::Each
+    {
+        return Err(reject("event_qualifier"));
+    }
+    let ast::ReplacementInstructionReplace::Effects(result) = replacement.replace.as_ref() else {
+        return Err(reject("result"));
+    };
+    let [
+        ast::Sentence {
+            steps,
+            condition: None,
+            condition_kind: None,
+            condition_position: None,
+            otherwise: None,
+            bindings: None,
+            after_conditional: None,
+        },
+    ] = result.effects.as_slice()
+    else {
+        return Err(reject("result"));
+    };
+    let [ast::Effect::Exile(exile)] = steps.as_slice() else {
+        return Err(reject("result"));
+    };
+    let ast::EffectExile {
+        what: affected,
+        optional: None,
+        decided_by: None,
+        starting_with: None,
+        for_each: None,
+        for_each_beyond: None,
+        for_each_vote: None,
+        duration: None,
+        from: None,
+        who: None,
+        face_down: None,
+        counters: None,
+        pile: None,
+    } = exile.as_ref()
+    else {
+        return Err(reject("result"));
+    };
+    let Some(crate::references::Resolved {
+        entry: RefEntry::Ref(row),
+    }) = crate::references::object(affected)
+    else {
+        return Err(reject("affected"));
+    };
+    let (zone, affects, origin) = match (row.r#ref.as_ref(), what.as_ref()) {
+        (ResolvedRef::Source(_), _)
+            if crate::references::names_source(what)
+                && from.as_deref() == Some(&From::Anywhere) =>
+        {
+            // CR 113.6, 702.146b: the affected face's own rule applies
+            // whenever it would move to a graveyard.
+            (FunctioningZone::Any, Scope::Source, None)
+        }
+        (ResolvedRef::BoundVar(bound), ast::ObjectRef::Filter(selection))
+            if crate::references::path(what).as_deref() == Some(bound.id.as_str())
+                && one(&selection.count)
+                && selection.up_to.is_none()
+                && selection.group_constraints.is_none()
+                && selection.random.is_none() =>
+        {
+            let battlefield = match from.as_deref() {
+                Some(From::Anywhere) => false,
+                Some(From::ZoneRef(zone))
+                    if zone.zone == ast::Zone::Battlefield
+                        && zone.position.is_none()
+                        && zone.depth.is_none()
+                        && zone.owner.is_none() =>
+                {
+                    true
+                }
+                None if selection.filter.cls == Some(ast::ObjectFilterCls::Permanent) => true,
+                _ => return Err(reject("origin")),
+            };
+            let filter =
+                move_subject(&selection.filter, battlefield).ok_or_else(|| reject("subject"))?;
+            (
+                FunctioningZone::Battlefield,
+                Scope::matching(filter),
+                battlefield.then_some(ZoneExpr::Battlefield),
+            )
+        }
+        _ => return Err(reject("affected")),
+    };
+    Ok(rule(
+        zone,
+        StaticRule::Replacement {
+            effect: kir::ReplacementRule::Move {
+                affects,
+                from: origin,
+                to: ZoneExpr::Graveyards,
+                instead: kir::Destination::Exile,
+            },
         },
         None,
     ))
+}
+
+/// The domain is physical cards and tokens. An explicit battlefield origin
+/// further restricts it to permanents (CR 108.2, 110.1, 111.1, 707.10).
+fn move_subject(filter: &ast::ObjectFilter, battlefield: bool) -> Option<Pred> {
+    use ast::ObjectFilterCls as Class;
+    if present_fields(filter)
+        .into_iter()
+        .any(|field| !matches!(field, "cls" | "types" | "all_of" | "any_of"))
+    {
+        return None;
+    }
+    let mut atoms = match filter.cls {
+        Some(Class::Card) => vec![Atom::NotToken],
+        Some(Class::Token) => vec![Atom::Token],
+        Some(Class::Permanent) if battlefield => vec![],
+        None => vec![],
+        _ => return None,
+    };
+    if let Some(types) = &filter.types {
+        if types.is_empty() {
+            return None;
+        }
+        for kind in types {
+            atoms.push(Atom::Type {
+                kind: card_kind(kind, "replacement subject").ok()?,
+            });
+        }
+    }
+    if let Some(children) = &filter.all_of {
+        if children.is_empty() {
+            return None;
+        }
+        for child in children {
+            atoms.extend(move_subject(child, battlefield)?.0);
+        }
+    }
+    if let Some(children) = &filter.any_of {
+        if children.is_empty() {
+            return None;
+        }
+        let alternatives = children
+            .iter()
+            .map(|child| move_subject(child, battlefield))
+            .collect::<Option<_>>()?;
+        atoms.push(Atom::AnyOf { alternatives });
+    }
+    Some(Pred(atoms))
 }
 
 /// CR 614.1a, 120.8: "If [a source] would deal damage to [recipients], it
@@ -2378,6 +2863,7 @@ fn damage_replacement(r: &ast::ReplacementInstruction) -> Result<StaticAbility, 
                 event.source.as_deref(),
                 event.to.as_deref(),
                 None,
+                false,
             )?,
             change,
         },
@@ -2543,4 +3029,40 @@ fn mana_replacement(
 
 fn one(count: &ast::Amount) -> bool {
     matches!(count, ast::Amount::Fixed(n) if n.value == 1)
+}
+
+#[cfg(test)]
+mod damage_recipient_tests {
+    use super::*;
+
+    #[test]
+    fn whole_event_damage_permanent_scope_needs_a_supported_type() {
+        // CR 120.1: battle recipients do not have a damage executor.
+        for raw in [
+            serde_json::json!({"types": ["battle"]}),
+            serde_json::json!({"cls": "permanent"}),
+            serde_json::json!({"anyOf": [{"types": ["creature"]}, {"cls": "permanent"}]}),
+        ] {
+            let filter = serde_json::from_value(raw).unwrap();
+            assert_eq!(
+                recipient_filter(&filter, true).unwrap_err().reason,
+                "replacement:damage_recipient:battle",
+            );
+        }
+        let attacking_soldier = serde_json::from_value(serde_json::json!({
+            "other": true, "status": ["attacking"], "subtypes": ["Soldier"], "control": "you",
+        }))
+        .unwrap();
+        assert_eq!(
+            recipient_filter(&attacking_soldier, true)
+                .unwrap_err()
+                .reason,
+            "static:damage:recipient:operand:filter:declaration:other",
+        );
+        let alternatives = serde_json::from_value(serde_json::json!({
+            "anyOf": [{"types": ["creature"]}, {"types": ["planeswalker"]}],
+        }))
+        .unwrap();
+        assert!(recipient_filter(&alternatives, true).is_ok());
+    }
 }

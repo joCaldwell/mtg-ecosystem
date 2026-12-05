@@ -321,16 +321,35 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
                             remaining,
                         },
                     ) => {
-                        use mtg_contracts::kir::{PreventionShield, PreventionSources};
+                        use mtg_contracts::kir::{
+                            DamageTo, PlayerExpr, PreventionShield, PreventionSources,
+                        };
                         let known =
                             |object: &ObjectId| txn.state.rules.cards.contains_key(&object.card);
                         once && e.duration.until == Until::EndOfTurn
                             && *saved_kind == prevention.kind
-                            && to.is_some() == prevention.to.is_some()
-                            && match to {
-                                Some(TargetEntity::Player { player }) => player.0 < 4,
-                                Some(TargetEntity::Object { object }) => known(object),
-                                None => true,
+                            && match (&prevention.to, to.as_deref()) {
+                                (None, None) => true,
+                                (Some(DamageTo::Ref { who: Ref::Target { .. } }), Some([entity])) => {
+                                    match entity {
+                                        TargetEntity::Player { player } => {
+                                            txn.state.rules.original_seating.contains(player)
+                                        }
+                                        TargetEntity::Object { object } => known(object),
+                                    }
+                                }
+                                (Some(DamageTo::Players { players }), Some(seats)) if players.is_you() => {
+                                    seats == [TargetEntity::Player { player: e.origin.controller }]
+                                }
+                                (Some(DamageTo::Players { players: PlayerExpr::EachPlayer }), Some(seats)) => {
+                                    seats.windows(2).all(|pair| pair[0] < pair[1])
+                                        && seats.iter().all(|entity| matches!(entity,
+                                            TargetEntity::Player { player }
+                                                if txn.state.rules.original_seating.contains(player)))
+                                        && txn.live_players().into_iter().all(|player|
+                                            seats.contains(&TargetEntity::Player { player }))
+                                }
+                                _ => false,
                             }
                             && match (&prevention.by, by) {
                                 (None, None) => true,

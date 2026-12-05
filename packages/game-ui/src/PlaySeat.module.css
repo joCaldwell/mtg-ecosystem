@@ -209,3 +209,28 @@ button.name:hover, button.name:focus-visible { color: var(--game-text); text-dec
 @media (prefers-reduced-motion: reduce) {
   .seat, .toggle svg { transition: none; }
 }
+/* The player taking the turn: a dot before the name. */
+.name[data-active]::before {
+  content: '';
+  display: inline-block;
+  inline-size: .375rem;
+  block-size: .375rem;
+  margin-inline-end: .3125rem;
+  border-radius: 50%;
+  background: var(--game-seat);
+  vertical-align: .0625rem;
+}
+
+/* The rules host offers this player for its current choice, such as a target. */
+.seat[data-candidate] { border-color: var(--game-good); box-shadow: 0 0 0 2px rgb(74 222 128 / .35); }
+.choose {
+  padding: .125rem .5rem;
+  border: 1px solid var(--game-good);
+  border-radius: 999px;
+  background: rgb(74 222 128 / .12);
+  color: var(--game-text);
+  font: inherit;
+  font-size: var(--game-text-small);
+  cursor: pointer;
+}
+.choose[aria-pressed='true'] { background: var(--game-good); color: var(--game-ink); }

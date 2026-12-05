@@ -143,6 +143,10 @@ pub enum ReplacementOption<S: Space> {
         effect: S::Effect,
         damage: S::Damage,
     },
+    Move {
+        destination: Zone,
+        grants_play: bool,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

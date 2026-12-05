@@ -5,7 +5,7 @@
 //!
 //! * "Reveal the top N cards of your library. You may put a [filter] card
 //!   from among them into your hand. Put the rest into your graveyard":
-//!   exactly these three sentences as the whole block, [`Node::RevealTop`]
+//!   exactly these three sentences as the whole block, a public library-top [`Node::Inspect`]
 //!   over a [`Node::Choose`] of at most one matching revealed card, which
 //!   moves to its owner's hand, then the revealed cards other than the
 //!   chosen one move to their owner's graveyard. The printed "may" is the
@@ -14,7 +14,7 @@
 //!
 //! * "[player] reveals the top card of their library. If it's a [filter]
 //!   card, [they] put it onto the battlefield": the last step of a sentence
-//!   and the whole next sentence, [`Node::RevealTop`] of one card over a
+//!   and the whole next sentence, a public library-top [`Node::Inspect`] of one card over a
 //!   move of the revealed card matching the filter onto the battlefield
 //!   under the revealing player's control (CR 110.2). A card that does not
 //!   match stays revealed on top of the library. The revealing player is
@@ -214,11 +214,15 @@ fn lower(
     }
     let (shown, chosen) = (vars.bind(), vars.bind());
     Ok(Instruction::Kernel {
-        node: Node::RevealTop {
+        node: Node::Inspect {
             var: shown.id(),
-            player: kir::PlayerExpr::you(context),
-            count,
-            until: None,
+            viewer: kir::PlayerExpr::you(context),
+            source: kir::InspectSource::LibraryTop {
+                player: kir::PlayerExpr::you(context),
+                count,
+                until: None,
+            },
+            visibility: kir::InspectVisibility::Public,
             body: Box::new(Node::Choose {
                 var: chosen.id(),
                 chooser: kir::PlayerExpr::you(context),
@@ -483,11 +487,15 @@ pub(crate) fn top_card_put(
             Some(_) => return Err(reject("top_card_otherwise_owner")),
         };
         Ok(Instruction::Kernel {
-            node: Node::RevealTop {
+            node: Node::Inspect {
                 var: shown.id(),
-                player,
-                count: 1,
-                until: None,
+                viewer: player.clone(),
+                source: kir::InspectSource::LibraryTop {
+                    player,
+                    count: 1,
+                    until: None,
+                },
+                visibility: kir::InspectVisibility::Public,
                 body: Box::new(body),
             },
             source_block: cx.source_block,
@@ -627,14 +635,18 @@ pub(crate) fn until_put(
         // CR 701.20a: the found cards are bound inside the revealed prefix.
         let (shown, found) = (cx.vars.bind(), cx.vars.bind());
         Ok(Instruction::Kernel {
-            node: Node::RevealTop {
+            node: Node::Inspect {
                 var: shown.id(),
-                player: kir::PlayerExpr::you(cx.context),
-                count,
-                until: Some(kir::RevealUntil {
-                    filter,
-                    found: found.id(),
-                }),
+                viewer: kir::PlayerExpr::you(cx.context),
+                source: kir::InspectSource::LibraryTop {
+                    player: kir::PlayerExpr::you(cx.context),
+                    count,
+                    until: Some(kir::RevealUntil {
+                        filter,
+                        found: found.id(),
+                    }),
+                },
+                visibility: kir::InspectVisibility::Public,
                 body: Box::new(Node::Seq(vec![
                     Node::Do(Verb::Move {
                         what: revealed(shown.id(), Some(found.id())),
@@ -649,4 +661,70 @@ pub(crate) fn until_put(
             source_block: cx.source_block,
         })
     })())
+}
+
+/// CR 701.20a-b, 402.3: a player reveals their hand, or "you" reveal a card
+/// an earlier inspection of this block looked at ("reveal it"). Every player
+/// sees the cards while the instructions that read them resolve, and they
+/// stay where they are; the block folds those instructions into the
+/// inspection's body. Any other revealer or revealed set rejects by name.
+pub(super) fn inspect(cx: &mut StepCx<'_>, step: &ast::Effect) -> Result<Instruction, Failure> {
+    uncounted(cx)?;
+    let ast::Effect::Reveal(revealed) = step else {
+        return Err(reject("unlowered"));
+    };
+    reads_only(step, &["who", "what"])?;
+    let (viewer, source, owner) = if let Some((set, owner)) = referent::inspection(&revealed.what) {
+        if !matches!(revealed.who.as_ref(), ast::PlayerRef::You(_)) {
+            return Err(reject("revealer"));
+        }
+        (
+            PlayerExpr::you(cx.context),
+            kir::InspectSource::Objects { set },
+            owner,
+        )
+    } else if revealers_hand(&revealed.what) {
+        let player = pilot_player(cx, &revealed.who)?;
+        let source = kir::InspectSource::Hand {
+            player: player.clone(),
+        };
+        (player.clone(), source, player)
+    } else {
+        return Err(reject("unlowered"));
+    };
+    let hand = matches!(source, kir::InspectSource::Hand { .. });
+    let var = cx.vars.bind().hold();
+    crate::references::inspected(step, var, owner, hand);
+    Ok(Instruction::Kernel {
+        node: Node::Inspect {
+            var,
+            viewer,
+            source,
+            visibility: kir::InspectVisibility::Public,
+            body: Box::new(Node::Seq(vec![])),
+        },
+        source_block: cx.source_block,
+    })
+}
+
+/// "Their hand": every card in the revealing player's hand, and nothing
+/// else printed.
+fn revealers_hand(what: &ast::ObjectRef) -> bool {
+    let ast::ObjectRef::All(all) = what else {
+        return false;
+    };
+    let filter = &all.filter;
+    crate::operands::present_fields(filter) == ["cls", "zone"]
+        && filter.cls == Some(ast::ObjectFilterCls::Card)
+        && filter.zone.as_ref().is_some_and(|zone| {
+            matches!(
+                &**zone,
+                ast::ZoneRef {
+                    zone: ast::Zone::Hand,
+                    position: None,
+                    depth: None,
+                    owner: Some(owner),
+                } if **owner == Owner::Their
+            )
+        })
 }

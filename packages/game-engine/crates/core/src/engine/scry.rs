@@ -138,13 +138,17 @@ impl RulesTxn {
         top: &[ObjectId],
         selected: &[ObjectId],
         destination: LibraryPartitionDestination,
-        before: Option<&PreEventFacts>,
+        movement: events::MoveContext<'_>,
     ) -> Result<EventFacts, String> {
-        apply_library_partition(self, player, looked, top, selected, destination, before)
+        apply_library_partition(self, player, looked, top, selected, destination, movement)
     }
 
     #[inline]
-    fn remember_library_order(&mut self, player: PlayerId, top: &[ObjectId]) -> Result<(), String> {
+    pub(in crate::engine) fn remember_library_order(
+        &mut self,
+        player: PlayerId,
+        top: &[ObjectId],
+    ) -> Result<(), String> {
         remember_library_order(self, player, top)
     }
 
@@ -272,7 +276,7 @@ fn apply_library_partition(
     top: &[ObjectId],
     selected: &[ObjectId],
     destination: LibraryPartitionDestination,
-    before: Option<&PreEventFacts>,
+    movement: events::MoveContext<'_>,
 ) -> Result<EventFacts, String> {
     let amount = Quantity::from(i64::try_from(looked.len()).map_err(|_| "library prefix limit")?);
     if !txn.is_live(player)
@@ -303,7 +307,7 @@ fn apply_library_partition(
             .chain(bottom.iter().map(|object| object.card))
             .collect();
         if to_graveyard {
-            movements = txn.move_library_cards_to_graveyard(player, departing, before)?;
+            movements = txn.move_library_cards_to_graveyard(player, departing, movement)?;
         }
         let sequence = txn.state.knowledge.visibility[player.0 as usize]
             .own_knowledge

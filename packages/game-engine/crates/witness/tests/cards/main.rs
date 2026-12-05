@@ -20,6 +20,7 @@ mod created_capture;
 mod damage_sources;
 mod damage_triggers;
 mod entry_color_mana;
+mod entry_replacements;
 mod entry_x;
 mod evaluated_moves;
 mod evasion;
@@ -36,8 +37,10 @@ mod library_exile_until;
 mod mana_production;
 mod mana_spent;
 mod modal_double_faced;
+mod move_replacements;
 mod moved_conditions;
 mod moved_reads;
+mod names;
 mod nested_results;
 mod noncreature_counters;
 mod per_player;
@@ -69,6 +72,30 @@ mod transform_adventure;
 mod triggers;
 mod verb_operands;
 mod ward;
+
+fn checked_decision_labels(
+    game: &mtg_core::testkit::Game,
+    choice: &mtg_core::testkit::Decision<mtg_core::testkit::Rules>,
+) -> mtg_core::testkit::Observation {
+    use mtg_core::testkit::*;
+
+    let observe = |game: &Game| match game.observe(choice.player, Budget::unlimited()) {
+        QueryResult::Complete(QueryValue::Observation(seen)) => seen,
+        _ => panic!("decision observation unavailable"),
+    };
+    let seen = observe(game);
+    let decision = seen.decision.as_ref().unwrap();
+    assert_eq!(decision.shape, choice.shape);
+    assert_eq!(decision.candidates.len(), choice.candidates.len());
+    assert_eq!(
+        seen.decision_context.as_ref().unwrap().candidates.len(),
+        choice.candidates.len()
+    );
+    let mut restored = restore_snapshot(game, &game.snapshot().unwrap());
+    assert_eq!(observe(&restored), seen);
+    assert_eq!(Driver::request(&mut restored, 1), *choice);
+    seen
+}
 
 /// Build a checked private two-face fixture from already lowered faces.
 /// The composite source and provenance belong only to the runtime test.

@@ -126,7 +126,9 @@ impl Walk<'_, '_> {
                 && rule.is_none()
                 && matches!(
                     production,
-                    ManaProduction::AnyColor | ManaProduction::Fixed { symbols: _ }
+                    ManaProduction::AnyColor
+                        | ManaProduction::Fixed { .. }
+                        | ManaProduction::EventProducedType {}
                 ) {
                 Ok(())
             } else {
@@ -193,6 +195,7 @@ pub fn mana_ability_tiers(a: &ManaAbility) -> Result<Tiers, KirError> {
         | ManaProduction::Choose { .. }
         | ManaProduction::Bundles { .. }
         | ManaProduction::LandsCouldProduce { .. } => false,
+        ManaProduction::EventProducedType {} => return unaudited("unbound event mana production"),
     };
     a.riders.iter().try_for_each(mana_rider)?;
     Ok(

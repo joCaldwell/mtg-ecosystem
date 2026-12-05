@@ -154,8 +154,13 @@ fn execute_kernel(
     if matches!(node, Node::Do(Verb::CopySpell { .. })) {
         return txn.begin_spell_copies(frame);
     }
-    if let Node::Delayed { capture_from, .. } = &node {
-        return txn.execute_delayed_trigger(frame, *capture_from);
+    if let Node::Delayed {
+        event,
+        capture_from,
+        ..
+    } = &node
+    {
+        return txn.execute_delayed_trigger(frame, event, *capture_from);
     }
     if node.verb().is_some_and(Verb::is_evaluated) {
         return txn.begin_kernel_control(frame);
@@ -524,13 +529,19 @@ fn kernel_amount(txn: &RulesTxn, frame: &Resolving, amount: &Amount) -> Result<Q
         }
         Amount::History { query } => {
             let entry = txn.entry(frame.stack_id)?;
-            let event = match &entry.kind {
-                StackKind::Triggered { witness, .. } => witness.history_id(),
-                _ => None,
-            };
-            let event_player = match &entry.kind {
-                StackKind::Triggered { witness, .. } => witness.event_player(),
-                _ => None,
+            let (event, event_player, cast) = match &entry.kind {
+                StackKind::Spell => (None, None, Some(entry.id)),
+                StackKind::Triggered { witness, .. } => (
+                    witness.history_id(),
+                    witness.event_player(),
+                    entry
+                        .source
+                        .filter(|_| {
+                            query.window == mtg_contracts::kir::HistoryWindow::CommittedCast
+                        })
+                        .and_then(|source| super::condition::entry_cast(txn, source, witness)),
+                ),
+                StackKind::Activated { .. } => (None, None, None),
             };
             txn.read_history(
                 query,
@@ -538,7 +549,7 @@ fn kernel_amount(txn: &RulesTxn, frame: &Resolving, amount: &Amount) -> Result<Q
                     source: entry.source,
                     event: event.as_ref(),
                     event_player,
-                    cast: Some(entry.id),
+                    cast,
                     ..HistoryContext::for_controller(entry.controller)
                 },
             )

@@ -299,12 +299,47 @@ fn perform_step(
             }
             txn.begin_existing_counters(task, objects, players, amount, block)
         }
+        // CR 701.9a-b, 609.3: the named cards still in the player's own
+        // hand are discarded in one event, without a choice.
+        (
+            Distribution::CollectThenSimultaneous,
+            Evaluated::Discard {
+                player,
+                amount,
+                random,
+                what: Some(what),
+            },
+        ) => {
+            if amount.is_some() || random {
+                return Err("named discard with a count or random selection".into());
+            }
+            let Resolved::Present(players) = txn.evaluated_players(&task, player)? else {
+                return txn.complete_evaluated(&task, None, [empty]);
+            };
+            let Resolved::Present(objects) = txn.evaluated_objects(&task, what)? else {
+                return txn.complete_evaluated(&task, None, [empty]);
+            };
+            let mut chosen = vec![];
+            for object in objects {
+                let Ok(current) = txn.current(object) else {
+                    continue;
+                };
+                if let Zone::Hand { owner } = current.zone
+                    && players.contains(&owner)
+                    && txn.is_live(owner)
+                {
+                    chosen.push((owner, object));
+                }
+            }
+            txn.commit_kernel_moves(task, chosen, block)
+        }
         (
             Distribution::CollectThenSimultaneous,
             Evaluated::Discard {
                 player,
                 amount: mode,
                 random,
+                what: None,
             },
         ) => {
             let Some(players) = RulesTxn::present_operand(
@@ -636,19 +671,23 @@ fn propose_evaluated_damage(
     let entries = recipients
         .iter()
         .enumerate()
-        .map(|(n, recipient)| effects::PreparedDamage {
-            source_appearance: None,
-            source_handles: handles.clone(),
-            id: DamageId(n as u32),
-            source: source.clone(),
-            controller,
-            recipient: match *recipient {
+        .map(|(n, recipient)| {
+            let recipient = match *recipient {
                 TargetEntity::Player { player } => DamageRecipient::Player { player },
                 TargetEntity::Object { object } => DamageRecipient::Permanent { object },
-            },
-            original_amount: amount.clone(),
-            amount: amount.clone(),
-            applied: vec![],
+            };
+            effects::PreparedDamage {
+                source_appearance: None,
+                source_handles: handles.clone(),
+                id: DamageId(n as u32),
+                source: source.clone(),
+                controller,
+                original_recipient: recipient,
+                recipient,
+                original_amount: amount.clone(),
+                amount: amount.clone(),
+                applied: vec![],
+            }
         })
         .collect();
     let cause = txn.instruction_cause(txn.kernel_root()?, block)?;
@@ -775,7 +814,7 @@ fn validate_evaluated_damage(
             || Some(entry.source.object) != source_id
             || entry.controller != controller.unwrap_or(entry.source.controller)
             || entry.original_amount != *amount
-            || entry.recipient.entity() != *recipient
+            || entry.original_recipient.entity() != *recipient
         {
             return Err("kernel damage entry differs from its step".into());
         }
@@ -1297,6 +1336,7 @@ fn validate_collect(txn: &RulesTxn, task: &Task, progress: &StepProgress) -> Res
             player,
             amount: Some(amount),
             random: false,
+            what: None,
         } if *private => {
             return txn.validate_private_choices(task, player, remaining, chosen, count, amount);
         }

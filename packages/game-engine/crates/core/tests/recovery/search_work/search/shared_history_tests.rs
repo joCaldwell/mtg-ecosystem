@@ -100,7 +100,10 @@ fn assert_old_capture(g: &Game, c: &SearchCapture) {
         own_knowledge,
         known_bottom,
         known_hands,
+        known_library_tops,
     } = c.data().clone();
+    // This history has no private look, so the old capture shape holds.
+    assert!(known_library_tops.is_empty());
     let CapturedSearchContext {
         observation,
         permitted_history,

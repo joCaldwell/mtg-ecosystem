@@ -20,7 +20,7 @@ impl RulesTxn {
     }
 
     #[inline]
-    fn viewer_candidate(
+    pub(in crate::engine) fn viewer_candidate(
         &self,
         viewer: PlayerId,
         candidate: Candidate<Rules>,
@@ -179,6 +179,13 @@ fn viewer_candidate(
                         damage: pair.damage,
                     }
                 }
+                ReplacementOption::Move {
+                    destination,
+                    grants_play,
+                } => ReplacementOption::Move {
+                    destination,
+                    grants_play,
+                },
             },
         },
         Candidate::CreatureType { kind } => Candidate::CreatureType { kind },

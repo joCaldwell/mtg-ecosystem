@@ -9,6 +9,7 @@ const THOR_ODINSON: &str = record!("ec9b74d0-e4fe-4764-b628-992a62f2a1cf");
 const JADE_AVENGER: &str = record!("177248b7-f3fd-42f8-b325-2625a2bb28ff");
 const DEVOTED_RETAINER: &str = record!("54970935-b3d3-4f65-a262-c4975f2787e5");
 const MINISTRANT_OF_OBLIGATION: &str = record!("0cee5539-d10b-4de2-aee8-e02f0e24ac26");
+const NEVINYRRALS_DISK: &str = record!("96230edf-568a-47dd-b877-9d92aa58fac8");
 const HUNDRED_TALON_KAMI: &str = record!("100b4440-c588-423e-93d2-23c9b595614d");
 const NIBLIS_OF_DUSK: &str = record!("d14d41a5-6f38-43c7-b95c-b4a723002c20");
 const SCUTTLING_DEATH: &str = record!("f9927216-edf2-4ef7-90eb-447b9e08f7b3");
@@ -213,6 +214,64 @@ fn afterlife_creates_flying_spirits_when_the_permanent_dies() {
         let keywords = &g.copiable_definition(spirit.id).unwrap().keywords;
         assert_eq!(keywords, &vec![KeywordAbility::Flying]);
     }
+    assert_recoverable((&g).into());
+}
+
+#[test]
+fn decision_labels_distinguish_departed_copies_with_the_same_trigger_text() {
+    let mut g = Game::new(prepare(
+        board(
+            &[MINISTRANT_OF_OBLIGATION, NEVINYRRALS_DISK],
+            TurnStep::PrecombatMain,
+        )
+        .permanent_or_hand("Ministrant of Obligation", 0, 0, false)
+        .permanent_or_hand("Ministrant of Obligation", 0, 0, false)
+        .permanent_or_hand("Nevinyrral's Disk", 0, 0, false)
+        .permanent_or_hand("Forest", 0, 0, false),
+    ));
+    let viewer = PlayerId(0);
+    Driver::request(&mut g, 1);
+    let dead = [0, 1].map(|id| Driver::object(&g, id));
+    let announced = dead.map(|id| g.handle_for(viewer, id).unwrap());
+    let disk = Driver::object(&g, 2);
+    Driver::action(
+        &mut g,
+        Action::ActivateAbility {
+            object: disk,
+            ability: ActivatedAbilityIdentity::Printed { index: 0 },
+        },
+    );
+    Driver::pay(&mut g, &[3]);
+    for _ in 0..g.live_players().len() {
+        Driver::pass(&mut g);
+    }
+    let order = Driver::request(&mut g, 1);
+    assert_eq!(order.reason, Reason::OrderTriggers);
+    assert_eq!(order.candidates.len(), 2);
+    assert_eq!(order.player, viewer);
+    assert!(dead.iter().all(|id| g.current(*id).is_err()));
+    let visible = crate::checked_decision_labels(&g, &order);
+    let mut sources = Vec::new();
+    for (candidate, label) in order
+        .candidates
+        .iter()
+        .zip(visible.decision_context.unwrap().candidates)
+    {
+        let Candidate::Trigger { trigger } = candidate else {
+            panic!("{candidate:?}");
+        };
+        let pending = g.visible_pending_trigger(viewer, *trigger).unwrap();
+        let published = pending.source.unwrap();
+        assert!(announced.contains(&published.announced));
+        assert_eq!(published.current, None);
+        assert_eq!(label.text, pending.label.unwrap());
+        assert!(label.text.starts_with("Afterlife 2"));
+        let source = label.source.unwrap();
+        assert_eq!(source.object.as_ref(), Some(&published.announced));
+        assert_eq!(Some(source.oracle_id), pending.oracle_id);
+        sources.push(published.announced);
+    }
+    assert_ne!(sources[0], sources[1]);
     assert_recoverable((&g).into());
 }
 

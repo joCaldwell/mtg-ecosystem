@@ -11,7 +11,8 @@
 //! 1. **Scope.** Mentions the anaphor cannot see: its own description,
 //!    another mode (CR 700.2), what a condition checks (CR 603.4), the
 //!    chooser's own selection (CR 701.21a), an object a move hid
-//!    (CR 400.2), an instruction's objects before it acts.
+//!    (CR 400.2), an instruction's objects before it acts, cards a later
+//!    choice chose among in place (CR 608.2d).
 //! 2. **Agreement.** Sort, number and noun (CR 608.2c): "that card" is not
 //!    a permanent (CR 109.2), "it" is one object, "that creature" agrees
 //!    with a described type.
@@ -379,30 +380,47 @@ impl Walker<'_> {
     /// CR 608.2c: what an object anaphor names (module docs).
     pub(super) fn antecedent(&self, anaphor: &Anaphor<'_>) -> Proof<ResolvedRef> {
         let path = anaphor.path;
-        // CR 603.7c: a delayed trigger's instructions may name its own
-        // event's object, which the account does not model.
-        if self
-            .delayed_events
-            .iter()
-            .any(|d| path.starts_with(d.as_str()))
-        {
-            return Err(no("ref:unrepresented"));
-        }
+        // CR 603.7c–e: a delayed body's event is independent of the
+        // registering ability. Run the same antecedent proof with its own
+        // printed event roles. Its registration header was read separately.
+        let local = self.delayed_body(path).and_then(|(at, delayed)| {
+            let header = format!("{at}/trigger");
+            let roles = trigger_object_mentions(&delayed.trigger, &header);
+            (!roles.is_empty() || self.tree.filled(&format!("{header}/what"))).then(|| {
+                let named = roles
+                    .into_iter()
+                    .map(|(at, role)| (Named::TriggerRole { role, alias: false }, at))
+                    .collect::<Vec<_>>();
+                (&*delayed.trigger, named)
+            })
+        });
+        let (trigger, named) = match &local {
+            Some((trigger, named)) if anaphor.one => (Some(*trigger), named.as_slice()),
+            Some(_) => return Err(no("ref:unrepresented")),
+            None => (self.trigger, self.named.as_slice()),
+        };
+        let grouped = trigger.is_some_and(ast::Trigger::grouped);
         let mut agreement = Agreement::default();
         let mut candidates: Vec<Referent> = vec![];
-        for (named, at) in &self.named {
-            if !self.visible(anaphor, named, at)? || !self.agrees(anaphor, named, at) {
+        for (named, at) in named {
+            if !self.visible(anaphor, named, at)? || !self.agrees(anaphor, named, at, trigger) {
                 continue;
             }
-            let Some(candidate) = self.referent(anaphor, named, at)? else {
+            let Some(candidate) = self.referent(anaphor, named, at, grouped)? else {
                 continue;
             };
             agreement.observe(self, anaphor, named, at, &candidate);
             push(&mut candidates, candidate);
         }
         agreement.filter(&mut candidates);
+        if local.is_some() && candidates.is_empty() {
+            return Err(no("ref:unrepresented"));
+        }
         let pick = self.salient(anaphor, candidates, &agreement)?;
         let mut entry = pick.named.map_err(no)?;
+        if local.is_some() && !matches!(entry, ResolvedRef::EventObject(_)) {
+            return Err(no("ref:unrepresented"));
+        }
         // CR 400.7, 603.7e: when the enclosing event explicitly names
         // the source, its object is the creating ability's source
         // incarnation. A delayed ability has no enclosing event binding.
@@ -508,6 +526,17 @@ impl Walker<'_> {
                 return Ok(false);
             }
         }
+        // CR 608.2c, 608.2d: after "you choose a card from it", the chosen
+        // cards are what a later anaphor names; the cards chosen among
+        // stay where they were and are no antecedent.
+        if matches!(named, Named::Produced { .. })
+            && self
+                .chosen
+                .iter()
+                .any(|(pool, choice)| pool == at && after(choice, path))
+        {
+            return Ok(false);
+        }
         // CR 608.2c: once one object is selected from among an
         // instruction's objects, "it" names the selected object; any other
         // pronoun could mean either.
@@ -539,7 +568,13 @@ impl Walker<'_> {
     }
 
     /// Stage 2: whether the mention agrees with the anaphor's noun.
-    fn agrees(&self, anaphor: &Anaphor<'_>, named: &Named, at: &str) -> bool {
+    fn agrees(
+        &self,
+        anaphor: &Anaphor<'_>,
+        named: &Named,
+        at: &str,
+        trigger: Option<&ast::Trigger>,
+    ) -> bool {
         // A cast's bare spell filter is available to a noun restating
         // its class. It has no standalone object pronoun in the trigger.
         if matches!(
@@ -569,7 +604,7 @@ impl Walker<'_> {
             }
             if matches!(named, Named::TriggerRole { .. })
                 && matches!(
-                    self.trigger,
+                    trigger,
                     Some(
                         ast::Trigger::Enters(_)
                             | ast::Trigger::Attacks(_)
@@ -743,9 +778,47 @@ impl Walker<'_> {
                 .any(|end| self.paths.ability(&path[..end]).is_some())
     }
 
+    /// CR 510.1a, 608.2c: the definite plural restates the creature group
+    /// a direct action names. Combat proves the source's creature type,
+    /// also when the trigger only describes the source by subtype.
+    fn proves_event_member_noun(&self, anaphor: &Anaphor<'_>, at: &str) -> bool {
+        let Some(ast::ObjectRef::That(that)) = self.paths.object(anaphor.path) else {
+            return false;
+        };
+        let Some((step, "on")) = anaphor.path.rsplit_once('/') else {
+            return false;
+        };
+        // Only the direct counter action consumes this set. Amounts and
+        // other actions need their own checked group read.
+        if that.plural.is_none()
+            || anaphor.types != ["creature"]
+            || crate::operands::present_fields(&that.filter) != ["types"]
+            || !matches!(self.paths.effect(step), Some(ast::Effect::PutCounters(_)))
+        {
+            return false;
+        }
+        at.strip_suffix("/what")
+            .and_then(|path| self.paths.trigger(path))
+            .is_some_and(|trigger| {
+                matches!(trigger, ast::Trigger::DealsDamage(event)
+                if event.combat == Some(true))
+            })
+            || self
+                .paths
+                .filter(&format!("{at}/filter"))
+                .and_then(|filter| crate::operands::lower_event_filter(filter).ok())
+                .is_some_and(|pred| pred.only_creatures())
+    }
+
     /// Stage 3: the mention's referent and tier. `None` is a mention that
     /// names no object (a player).
-    fn referent(&self, anaphor: &Anaphor<'_>, named: &Named, at: &str) -> Proof<Option<Referent>> {
+    fn referent(
+        &self,
+        anaphor: &Anaphor<'_>,
+        named: &Named,
+        at: &str,
+        grouped: bool,
+    ) -> Proof<Option<Referent>> {
         let path = anaphor.path;
         let (_, at_local) = mode_split(at);
         let (_, path_local) = mode_split(path);
@@ -811,8 +884,13 @@ impl Walker<'_> {
                     Tier::Subject
                 };
                 // CR 603.2c: a grouped mention names multiple objects.
-                if self.grouped {
-                    referent(Err("ref:unrepresented"), tier)
+                if grouped {
+                    let entry = if self.proves_event_member_noun(anaphor, at) {
+                        Ok(event_members(*role, at))
+                    } else {
+                        Err("ref:unrepresented")
+                    };
+                    referent(entry, tier)
                 } else {
                     referent(Ok(event_object(*role)), tier)
                 }

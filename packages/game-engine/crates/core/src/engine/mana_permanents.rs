@@ -255,6 +255,49 @@ pub struct ManaCredit {
 }
 
 impl ManaActivationReceipt {
+    // CR 701.21a, 733.1: the cost was a sacrifice even if a replacement
+    // diverted its move. The published departure records the actual zone.
+    fn sacrifice_destination(&self) -> Result<Option<Zone>, String> {
+        // A non-reversible chosen-permanent cost can happen to choose the
+        // source. It does not carry the automatic source-sacrifice flag.
+        if self.kept && !self.sacrificed {
+            return Ok(None);
+        }
+        let mut departures = self.ledger.records.iter().filter_map(|record| {
+            if let (
+                history_query::HistoryId::Actual(event),
+                history_query::HistoryFact::Moved {
+                    from: Some(Zone::Battlefield),
+                    to: Some(destination),
+                    appearance,
+                    ..
+                },
+            ) = (&record.id, &record.fact)
+                && self.cost_events.contains(event)
+                && record.player == self.player
+                && appearance.controller == self.player
+                && appearance.object == Some(self.source.object)
+            {
+                return Some(*destination);
+            }
+            None
+        });
+        let destination = departures.next();
+        if departures.next().is_some() || self.sacrificed != destination.is_some() {
+            return Err("mana receipt source sacrifice evidence".into());
+        }
+        if destination.is_some_and(|zone| {
+            zone != Zone::Exile
+                && zone
+                    != Zone::Graveyard {
+                        owner: self.source.owner,
+                    }
+        }) {
+            return Err("mana receipt source sacrifice destination".into());
+        }
+        Ok(destination)
+    }
+
     fn printed_index(&self) -> Option<u32> {
         match self.ability {
             ManaAbilityIdentity::Printed { index } => Some(index),

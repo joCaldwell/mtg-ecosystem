@@ -92,6 +92,11 @@ struct Table {
     /// Each step joined into a result-sharing sequence: the instruction
     /// holding that sequence and the step's member index in it.
     joined: HashMap<String, (usize, usize)>,
+    /// The bound variable of each step lowered to an inspection
+    /// (CR 701.20a, 701.20e) or to a choice among inspected cards, the
+    /// player whose cards they are, and whether they are a whole hand: a
+    /// later "it" or "that card" reads them.
+    inspected: HashMap<String, (u32, mtg_contracts::kir::PlayerExpr, bool)>,
 }
 
 impl Table {
@@ -288,6 +293,18 @@ pub(crate) fn names_source(node: &ast::ObjectRef) -> bool {
             if entry.scope.is_some() == quoted
                 && matches!(*entry.r#ref, ResolvedRef::Source(_)))
     })
+}
+
+/// CR 301.5, 303.4: the account names this object node the permanent the
+/// source is attached to ("enchanted creature", or "it" after it), outside
+/// any quoted ability. A node the table does not hold is not.
+pub(crate) fn names_attached_host(node: &ast::ObjectRef) -> bool {
+    !in_quoted()
+        && object(node).is_some_and(|resolved| {
+            matches!(&resolved.entry, RefEntry::Ref(entry)
+                if entry.scope.is_none()
+                    && matches!(*entry.r#ref, ResolvedRef::AttachedTo(_)))
+        })
 }
 
 /// A lowering test's fragment (archive JSON for one ability) has no printed
@@ -709,6 +726,82 @@ pub(crate) fn objects_result_instruction(what: &ast::ObjectRef) -> Option<usize>
         return None;
     }
     instruction_of(&result.step)
+}
+
+/// CR 701.20a, 701.20e: `step`, lowered now, binds the cards of `owner` it
+/// inspects to `var`. A step with no placed operand is not recorded.
+pub(crate) fn inspected(
+    step: &ast::Effect,
+    var: u32,
+    owner: mtg_contracts::kir::PlayerExpr,
+    hand: bool,
+) {
+    BLOCK.with(|block| {
+        let mut block = block.borrow_mut();
+        let Some(table) = block.as_mut() else {
+            return;
+        };
+        if let Some(path) = placed(table, step) {
+            table.inspected.insert(path, (var, owner, hand));
+        }
+    });
+}
+
+/// CR 608.2d: whether a later step of the block selects "from among" the
+/// objects `step` results in ("a land card from among them"): a choice of
+/// some of those cards, not a read of all of them.
+pub(crate) fn selected_from(step: &ast::Effect) -> bool {
+    BLOCK.with(|block| {
+        let block = block.borrow();
+        let Some(table) = block.as_ref() else {
+            return false;
+        };
+        let Some(path) = placed(table, step) else {
+            return false;
+        };
+        table.nodes.values().any(|held| {
+            matches!(held.node, Owned::Object(_))
+                && held.path.ends_with("/fromAmong")
+                && held.answer.as_ref().is_some_and(|answer| {
+                    matches!(&answer.entry, RefEntry::Ref(entry)
+                        if matches!(entry.r#ref.as_ref(), ResolvedRef::StepResult(result)
+                            if result.step == path))
+                })
+        })
+    })
+}
+
+/// CR 608.2c, 701.20a: the inspection variable of the step the account
+/// resolved `what` to, when that step's objects are the cards it inspected,
+/// and those cards' owner.
+pub(crate) fn inspection(what: &ast::ObjectRef) -> Option<(u32, mtg_contracts::kir::PlayerExpr)> {
+    inspected_entry(what).map(|(var, owner, _)| (var, owner))
+}
+
+/// [`inspection`], when the step inspected a whole hand (CR 402.3).
+pub(crate) fn hand_inspection(
+    what: &ast::ObjectRef,
+) -> Option<(u32, mtg_contracts::kir::PlayerExpr)> {
+    inspected_entry(what).and_then(|(var, owner, hand)| hand.then_some((var, owner)))
+}
+
+fn inspected_entry(what: &ast::ObjectRef) -> Option<(u32, mtg_contracts::kir::PlayerExpr, bool)> {
+    use crate::resolution::vocabulary::StepResultRole;
+    let RefEntry::Ref(entry) = object(what)?.entry else {
+        return None;
+    };
+    let ResolvedRef::StepResult(result) = *entry.r#ref else {
+        return None;
+    };
+    if result.role != StepResultRole::Objects {
+        return None;
+    }
+    BLOCK.with(|block| {
+        block
+            .borrow()
+            .as_ref()
+            .and_then(|table| table.inspected.get(&result.step).cloned())
+    })
 }
 
 /// CR 110.2a: the account ties the printed controller to this result's owner.

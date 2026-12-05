@@ -105,6 +105,7 @@ impl Game {
             published: None,
             actual_journal: None,
             prospective_entry: None,
+            step_first_batch: None,
             replacement_answers: Arc::new([]),
             replacement_request: None,
             quantity_log: vec![],

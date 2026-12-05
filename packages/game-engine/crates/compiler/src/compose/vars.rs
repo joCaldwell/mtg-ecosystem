@@ -1,7 +1,7 @@
 //! One ability's bound-variable ids.
 //!
 //! Every KIR construct that binds a variable over a body (`ForEach`,
-//! `Choose` (of objects or of a value), `RevealTop` and its found subset,
+//! `Choose` (of objects or of a value), `Inspect` and its found subset,
 //! `Cond::AnyPlayer`) takes its id from the one allocator of the ability it
 //! lowers. Ids are lexical: an id is held while its binder's body is lowered,
 //! so nested binders get distinct ids and siblings reuse them. The kernel
@@ -34,6 +34,16 @@ impl VarIds {
         guard
     }
 
+    /// A scope over the rest of one printed block: dropping it frees every
+    /// id bound since, including ids [`BoundId::hold`] kept past their
+    /// binder's own lowering.
+    pub(crate) fn scope(&self) -> BoundId<'_> {
+        BoundId {
+            ids: self,
+            id: self.depth.get(),
+        }
+    }
+
     pub(crate) fn named(&self, path: &str) -> Option<u32> {
         self.named
             .borrow()
@@ -53,6 +63,16 @@ pub(crate) struct BoundId<'a> {
 impl BoundId<'_> {
     pub(crate) fn id(&self) -> u32 {
         self.id
+    }
+
+    /// Keep the id held until the enclosing [`VarIds::scope`] drops: a
+    /// binder whose body is the rest of its block (CR 701.20a, 701.20e: an
+    /// inspection read by later instructions) is folded around them after
+    /// they lower, so their ids must nest inside it.
+    pub(crate) fn hold(self) -> u32 {
+        let id = self.id;
+        std::mem::forget(self);
+        id
     }
 
     /// A repeated printed group can name the same proved sequence member.

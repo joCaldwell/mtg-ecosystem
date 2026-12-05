@@ -331,7 +331,7 @@ impl<'a> From<&'a ObjectBefore> for EventObjectEvidence<'a> {
 }
 
 impl EventBinding {
-    fn from_witness(
+    pub(super) fn from_witness(
         witness: &TriggerEventWitness,
         observers: &RulesTxn,
         after: &RulesTxn,
@@ -1029,6 +1029,32 @@ impl TriggerEventWitness {
         Some(facts.into())
     }
 
+    /// CR 400.7, 702.26b: act on the exact matched incarnations that
+    /// still exist on the battlefield. The hit receipts stay distinct
+    /// when several of them name one object.
+    pub(in crate::engine) fn live_event_members(
+        &self,
+        txn: &RulesTxn,
+        role: EventObjectRole,
+    ) -> Result<Vec<ObjectId>, String> {
+        let Self::Grouped { members, .. } = self else {
+            return Err("missing grouped event witness".into());
+        };
+        let mut seen = BTreeSet::new();
+        let mut objects = Vec::new();
+        for member in members {
+            let evidence = member
+                .witness
+                .object_evidence(role)
+                .filter(|evidence| evidence.zone == Zone::Battlefield)
+                .ok_or("missing battlefield event member")?;
+            if txn.is_battlefield_object(evidence.id) && seen.insert(evidence.id) {
+                objects.push(evidence.id);
+            }
+        }
+        Ok(objects)
+    }
+
     fn bound_facts(&self) -> Option<&ObjectBefore> {
         match self {
             Self::CounterChanged { holder, .. } => Some(holder),
@@ -1167,7 +1193,7 @@ impl TriggerEventWitness {
         matches!(self, Self::PermanentLeftGame { .. })
             || matches!(self, Self::ZoneChange { change: m, .. } if m.from == Zone::Battlefield && m.destination != Zone::Battlefield)
     }
-    fn dies(&self) -> bool {
+    pub(super) fn dies(&self) -> bool {
         matches!(self, Self::ZoneChange { change: m, .. } if m.from == Zone::Battlefield && matches!(m.destination, Zone::Graveyard { .. }))
     }
     fn enters(&self) -> bool {
@@ -1208,6 +1234,11 @@ impl ObjectFacts for Frozen<'_> {
     }
     fn is_token(&self) -> bool {
         self.token
+    }
+    // No admitted event or history pattern reads a name from last-known
+    // information (the checker rejects name atoms there).
+    fn names(&self) -> Option<Vec<&str>> {
+        None
     }
     fn copiable(&self) -> Option<Cow<'_, Characteristics>> {
         Some(Cow::Borrowed(&self.facts.characteristics))

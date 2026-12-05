@@ -15,13 +15,23 @@ use std::cmp::Reverse;
 fn harmful_filter<'a>(source: &'a Definition, choice: &Atom) -> Option<&'a [Atom]> {
     source.static_abilities.iter().find_map(|ability| {
         let StaticEffect::Continuous {
-            affects: Scope::Matching { filter, .. },
+            affects: affects @ Scope::Matching { filter, .. },
             changes,
             condition: None,
         } = &ability.effect
         else {
             return None;
         };
+        // CR 301.5, 303.4: an attachment's host is one chosen permanent,
+        // not a board the linked choice weakens.
+        if affects.attachment().is_some()
+            || filter
+                .0
+                .iter()
+                .any(|atom| matches!(atom, Atom::AttachedTo { .. }))
+        {
+            return None;
+        }
         let [Change::PowerToughness { power, toughness }] = changes.as_slice() else {
             return None;
         };

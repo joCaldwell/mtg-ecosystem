@@ -338,7 +338,7 @@ pub enum Capability {
     DamagePreventionV1,
     /// CR 615.7: resolved "prevent the next N damage" shields.
     DamageBudgetPreventionV1,
-    /// CR 614.1a: static damage-amount replacement.
+    /// CR 614.1a, 614.9: static replacement of a damage amount or recipient.
     StaticDamageReplacementV1,
     /// CR 614.1a, 614.16, 616.1: static token-creation and counter-placement
     /// quantity replacements.
@@ -1324,6 +1324,9 @@ pub enum ManaProduction {
         controller: ManaLandController,
         colors_only: bool,
     },
+    /// CR 106.1b, 106.12a, 605.4a: one mana chosen from the types
+    /// actually added by the production that triggered this ability.
+    EventProducedType {},
     /// CR 614.15, 605.3b: a self-replacement changes the production before
     /// any mana is added. For CR 106.7 the same selection ignores costs.
     Instead {
@@ -1674,8 +1677,10 @@ impl TriggeredAbility {
                         }),
                     ..
                 },
-            ] if *production == ManaProduction::AnyColor
-                || matches!(production, ManaProduction::Fixed { symbols } if !symbols.is_empty()) =>
+            ] if matches!(
+                production,
+                ManaProduction::AnyColor | ManaProduction::EventProducedType {}
+            ) || matches!(production, ManaProduction::Fixed { symbols } if !symbols.is_empty()) =>
             {
                 Some((player, production))
             }
@@ -2669,7 +2674,7 @@ fn has_controller_discard(program: &SpellProgram) -> bool {
     program
         .instructions
         .iter()
-        .any(|i| matches!(i.verb(), Some(Verb::Discard { player, amount: Some(amount), random: false }) if player.is_you() && amount.as_fixed().is_some()))
+        .any(|i| matches!(i.verb(), Some(Verb::Discard { player, amount: Some(amount), random: false, what: None }) if player.is_you() && amount.as_fixed().is_some()))
 }
 // Intrinsic keyword capability closure is shared by Rust and exported schema.
 pub(crate) fn intrinsic_keyword_capability(keyword: KeywordAbility) -> Option<Capability> {

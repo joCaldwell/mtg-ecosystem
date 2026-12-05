@@ -33,6 +33,11 @@ export interface Option {
   readonly id: string;
   readonly label: string;
   readonly detail: string;
+  /** The handle of the table object this option names, for its image. */
+  readonly object?: string;
+  /** The printed card behind a source-backed option, for its image when the
+   * viewer is permitted the card but not an object handle. */
+  readonly oracle?: string;
 }
 export interface ChoiceRow extends Option {
   readonly options: readonly Option[];
@@ -56,7 +61,12 @@ export type LocalControl = Base &
         readonly maximum: number;
         readonly ordered: boolean;
       }
-    | { readonly kind: 'quantity'; readonly maxDigits: number }
+    | {
+        readonly kind: 'quantity';
+        readonly maxDigits: number;
+        /** What the number is for: the decision's source, where the viewer is permitted it. */
+        readonly subject?: Option;
+      }
     | {
         readonly kind: 'counts';
         readonly slots: readonly {
@@ -89,6 +99,22 @@ export const emptyDraft: LocalDraft = Object.freeze({ selected: Object.freeze([]
 export interface ObjectLabel {
   readonly handle: string;
   readonly name: string | null;
+  readonly oracle_id?: never;
+}
+/** A printed card's name from producer metadata, for a decision source the
+ * viewer is permitted by `oracle_id` without an object handle. */
+export interface PrintedLabel {
+  readonly oracle_id: string;
+  readonly name: string;
+  readonly handle?: never;
+}
+export type Label = ObjectLabel | PrintedLabel;
+type DecisionSource = NonNullable<DecisionContext['source']>;
+/** The source card's permitted name: its object on the table, else its
+ * printed card. */
+export function sourceName(labels: readonly Label[], source: DecisionSource): string | null {
+  const shown = source.object ? labels.find((l) => l.handle === source.object)?.name : null;
+  return shown || (labels.find((l) => l.oracle_id === source.oracle_id)?.name ?? null);
 }
 type Candidate = Decision['candidates'][number];
 const flagLabels = {
@@ -125,9 +151,14 @@ function candidateFallback(c: Candidate): string {
       return `Order ${c.order.map((index) => index + 1).join(' → ')}`;
     case 'stack':
       return 'Stack item';
+    case 'replacement':
+      if (c.choice.kind === 'move') {
+        const destination = c.choice.destination.zone;
+        return c.choice.grants_play ? `Move to ${destination} with play permission` : `Move to ${destination}`;
+      }
+      return 'Replacement';
     case 'object':
     case 'trigger':
-    case 'replacement':
     case 'mana_ability':
     case 'additional_cost':
     case 'hybrid_payment':
@@ -139,9 +170,58 @@ function candidateFallback(c: Candidate): string {
 function unreachable(value: never): never {
   throw new Error(`Unhandled wire variant ${JSON.stringify(value)}`);
 }
+/** The table object a candidate names, if any: the object itself, a
+ * replacement's source object, or the card or permanent an action uses. */
+export function candidateObject(c: Candidate | undefined): string | null {
+  if (!c) return null;
+  if (c.candidate === 'object') return c.object;
+  if (c.candidate === 'replacement' && c.choice.kind === 'source') return c.choice.object;
+  if (c.candidate === 'action' && 'object' in c.action) return c.action.object;
+  if (c.candidate === 'action' && 'card' in c.action) return c.action.card;
+  return null;
+}
+/** One candidate's display: names come from the same permitted observation.
+ * Core's candidate text never carries a handle (SDK-1), so it is shown as
+ * given. A candidate with a permitted source (a trigger, replacement,
+ * additional cost or mana ability) shows that source card's name and image
+ * beside its text; `object` is the handle of the table object it names. */
+export function candidateOption(
+  request: Decision,
+  labels: readonly Label[],
+  context: DecisionContext | null | undefined,
+  index: number,
+): Option {
+  const c = request.candidates[index];
+  const label = context?.candidates?.[index];
+  const nameOf = (handle: string) => labels.find((l) => l.handle === handle)?.name ?? null;
+  const id = String(index);
+  if (c?.candidate === 'stack')
+    return { id, label: nameOf(c.stack) || label?.text || candidateFallback(c), detail: label?.source?.text ?? '', object: c.stack };
+  if (c?.candidate === 'object')
+    return { id, label: nameOf(c.object) || label?.text || 'Unidentified object', detail: c.object, object: c.object };
+  const identity = candidateObject(c);
+  const source = label?.source;
+  if (c && c.candidate !== 'action' && source) {
+    const object = source.object ?? identity;
+    return { id, label: label.text || candidateFallback(c), detail: sourceName(labels, source) ?? '',
+      ...(object ? { object } : {}), oracle: source.oracle_id };
+  }
+  const name = identity ? nameOf(identity) : null;
+  const isBackFaceAction =
+    c?.candidate === 'action' &&
+    (c.action.action === 'cast_back_face' || c.action.action === 'play_land_back_face');
+  return {
+    id,
+    label: [label?.text || (c ? candidateFallback(c) : 'Option'), isBackFaceAction && label?.text ? null : name]
+      .filter(Boolean)
+      .join(' · '),
+    detail: source?.text ?? identity ?? '',
+    ...(identity ? { object: identity } : {}),
+  };
+}
 export function decisionSurface(
   request: Decision,
-  labels: readonly ObjectLabel[],
+  labels: readonly Label[],
   context?: DecisionContext | null,
 ): DecisionSurface {
   const { shape } = request;
@@ -151,40 +231,7 @@ export function decisionSurface(
     description: context?.instruction?.text ?? context?.source?.text ?? '',
   };
   const supported = (control: LocalControl): DecisionSurface => ({ status: 'supported', control });
-  const option = (index: number): Option => {
-    const c = request.candidates[index];
-    const label = context?.candidates?.[index];
-    const object =
-      c?.candidate === 'object'
-        ? c.object
-        : c?.candidate === 'replacement' && c.choice.kind === 'source'
-          ? c.choice.object
-          : null;
-    const identity = object ?? (
-      c?.candidate === 'action' && 'object' in c.action
-        ? c.action.object
-        : c?.candidate === 'action' && 'card' in c.action
-          ? c.action.card
-          : null
-    );
-    const name = identity && labels.find((l) => l.handle === identity)?.name;
-    if (object !== null)
-      return {
-        id: String(index),
-        label: name || (label?.text !== identity && label?.text) || 'Unidentified object',
-        detail: object,
-      };
-    const isBackFaceAction =
-      c?.candidate === 'action' &&
-      (c.action.action === 'cast_back_face' || c.action.action === 'play_land_back_face');
-    return {
-      id: String(index),
-      label: [label?.text || (c ? candidateFallback(c) : 'Option'), isBackFaceAction && label?.text ? null : name]
-        .filter(Boolean)
-        .join(' · '),
-      detail: label?.source?.text ?? identity ?? (c?.candidate === 'stack' ? c.stack : ''),
-    };
-  };
+  const option = (index: number): Option => candidateOption(request, labels, context, index);
   switch (shape.shape) {
     case 'pick': {
       const slot = shape.slots[0];
@@ -232,8 +279,14 @@ export function decisionSurface(
         minimum: shape.min,
         maximum: shape.max,
       });
-    case 'number':
-      return supported({ ...base, kind: 'quantity', maxDigits: 65536 });
+    case 'number': {
+      const source = context?.source;
+      const name = source ? sourceName(labels, source) : null;
+      const subject: Option | null = source
+        ? { id: 'source', label: name || source.text, detail: name ? source.text : '', ...(source.object ? { object: source.object } : {}), oracle: source.oracle_id }
+        : null;
+      return supported({ ...base, kind: 'quantity', maxDigits: 65536, ...(subject ? { subject } : {}) });
+    }
     case 'distribute':
       return supported({
         ...base,
@@ -442,6 +495,47 @@ function answerFor(control: LocalControl, draft: LocalDraft): Answer | null {
     }
   }
 }
+/** Whether picks fit the supplied slots and joint rules: shape only, never
+ * legality, which core decides. */
+export function pickError(shape: Extract<Decision['shape'], { shape: 'pick' }>, picks: readonly (readonly number[])[]): string | null {
+  if (picks.length !== shape.slots.length) return 'Selection is outside the supplied slot.';
+  for (const [i, slot] of shape.slots.entries()) {
+    const picked = picks[i]!;
+    if (
+      picked.length < slot.min ||
+      picked.length > slot.max ||
+      picked.some((c) => !slot.allowed.includes(c)) ||
+      (!slot.repeat && new Set(picked).size !== picked.length)
+    )
+      return 'Selection is outside the supplied slot.';
+  }
+  for (const rule of shape.rules) {
+    if (rule.rule === 'distinct') {
+      const indices = rule.slots.flatMap((i) => picks[i] ?? []);
+      if (new Set(indices).size !== indices.length) return 'Choose distinct candidates for these slots.';
+    } else if (rule.rule === 'picked_at_least') {
+      const indices = picks.flat();
+      if (
+        rule.candidates.some((c) => {
+          const n = indices.filter((i) => i === c).length;
+          return n > 0 && n < rule.count;
+        })
+      )
+        return `Choose each marked candidate at least ${rule.count} times or leave it unused.`;
+    } else if (rule.rule === 'total') {
+      const n = picks.flat().length;
+      if (n < rule.min || n > rule.max) return 'Selection is outside the supplied total.';
+    } else if (rule.rule === 'picked_at_most') {
+      // CR 509.1b: a blocker's count of blocked attackers.
+      const indices = picks.flat();
+      if (rule.candidates.some((c) => indices.filter((i) => i === c).length > rule.count))
+        return `Choose each marked candidate at most ${rule.count} times.`;
+    } else {
+      unreachable(rule);
+    }
+  }
+  return null;
+}
 export function draftError(control: LocalControl, draft: LocalDraft): string | null {
   const issue = fieldError(control, draft);
   if (issue) return issue;
@@ -449,41 +543,8 @@ export function draftError(control: LocalControl, draft: LocalDraft): string | n
   const answer = answerFor(control, draft);
   if (!answer) return 'This table cannot confirm that decision.';
   if (shape.shape === 'pick' && answer.answer === 'pick') {
-    for (const [i, slot] of shape.slots.entries()) {
-      const picked = answer.picks[i]!;
-      if (
-        picked.length < slot.min ||
-        picked.length > slot.max ||
-        picked.some((c) => !slot.allowed.includes(c)) ||
-        (!slot.repeat && new Set(picked).size !== picked.length)
-      )
-        return 'Selection is outside the supplied slot.';
-    }
-    for (const rule of shape.rules) {
-      if (rule.rule === 'distinct') {
-        const indices = rule.slots.flatMap((i) => answer.picks[i] ?? []);
-        if (new Set(indices).size !== indices.length) return 'Choose distinct candidates for these slots.';
-      } else if (rule.rule === 'picked_at_least') {
-        const indices = answer.picks.flat();
-        if (
-          rule.candidates.some((c) => {
-            const n = indices.filter((i) => i === c).length;
-            return n > 0 && n < rule.count;
-          })
-        )
-          return `Choose each marked candidate at least ${rule.count} times or leave it unused.`;
-      } else if (rule.rule === 'total') {
-        const n = answer.picks.flat().length;
-        if (n < rule.min || n > rule.max) return 'Selection is outside the supplied total.';
-      } else if (rule.rule === 'picked_at_most') {
-        // CR 509.1b: a blocker's count of blocked attackers.
-        const indices = answer.picks.flat();
-        if (rule.candidates.some((c) => indices.filter((i) => i === c).length > rule.count))
-          return `Choose each marked candidate at most ${rule.count} times.`;
-      } else {
-        unreachable(rule);
-      }
-    }
+    const issue = pickError(shape, answer.picks);
+    if (issue) return issue;
   }
   if (
     shape.shape === 'number' &&
@@ -514,7 +575,7 @@ export function draftError(control: LocalControl, draft: LocalDraft): string | n
 }
 export function completeDecision(
   request: Decision,
-  labels: readonly ObjectLabel[],
+  labels: readonly Label[],
   draft: LocalDraft,
   context?: DecisionContext | null,
 ): Answer | null {
