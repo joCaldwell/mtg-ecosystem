@@ -464,6 +464,7 @@ fn survivors_and_public_reversal_memories_are_owner_scoped() {
                     .characteristics
                     .clone(),
             ),
+            names: Some(vec!["Soul Feast".into()]),
             marked_damage: Quantity::zero(),
             attack_ready: false,
             handle: ObjectHandle(format!("past-{owner:?}")),

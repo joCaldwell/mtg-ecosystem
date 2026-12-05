@@ -90,18 +90,13 @@ fn search_group_matches(
     found: &[ObjectId],
 ) -> Result<bool, String> {
     match group {
+        // CR 201.2: no two found cards have a name in common; a split
+        // card has both names in the library (CR 709.4a).
         SearchGroup::DifferentNames => {
-            // Frozen catalog names are the canonical English Oracle
-            // names. A split card has both names in the library (709.4a).
             let mut names = BTreeSet::new();
             for &card in found {
-                let definition = txn.definition(card.card)?;
-                let second = definition
-                    .back_face
-                    .as_deref()
-                    .filter(|_| definition.layout == FaceLayout::Split);
-                for name in std::iter::once(&definition.name).chain(second.map(|d| &d.name)) {
-                    if name.is_empty() || !names.insert(name) {
+                for name in txn.object_names(txn.current(card)?)? {
+                    if !names.insert(name) {
                         return Ok(false);
                     }
                 }

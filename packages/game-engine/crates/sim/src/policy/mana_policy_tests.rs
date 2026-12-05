@@ -52,6 +52,7 @@ fn land(c: &Catalog, name: &str, controller: u8) -> mtg_core::VisibleObject {
         plus_one_counters: 0.into(),
         counters: vec![],
         characteristics: Some(d.characteristics.clone()),
+        names: Some(vec![d.name.clone()]),
         marked_damage: 0.into(),
         attack_ready: true,
         handle: ObjectHandle(format!("{name}-{controller}")),

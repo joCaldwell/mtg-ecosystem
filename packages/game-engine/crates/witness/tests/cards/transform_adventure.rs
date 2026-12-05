@@ -586,6 +586,8 @@ fn adventure_resolves_to_exile_and_its_creature_is_cast_from_exile() {
         let c = spell.characteristics.as_ref().unwrap();
         assert_eq!(c.kind, CardKind::Instant);
         assert_eq!(c.printed_mana_value(), 2.into());
+        // CR 715.3b, 201.2: only the Adventure's name.
+        assert_eq!(spell.names, Some(vec!["Petty Theft".to_owned()]));
     }
     Driver::pick_object(&mut game, bears);
     Driver::pay(&mut game, &[1, 2]);
@@ -611,6 +613,11 @@ fn adventure_resolves_to_exile_and_its_creature_is_cast_from_exile() {
             .unwrap();
         assert!(faces.on_adventure);
         assert_eq!(faces.active_face, Some(CardFace::Front));
+        // CR 715.4: outside the stack, only the normal name.
+        assert_eq!(
+            row(&observed, &printed.oracle_id).unwrap().names,
+            Some(vec!["Brazen Borrower".to_owned()])
+        );
     }
     assert_recoverable((&game).into());
     let decision = Driver::request(&mut game, u64::MAX);

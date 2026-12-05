@@ -934,6 +934,7 @@ fn lower_filter_for(
             subtype: subtype.clone(),
         });
     }
+    atoms.extend(name_atoms(filter, "filter")?);
     for c in listed(&filter.colors, "colors")? {
         atoms.push(Atom::Color { color: color(c) });
     }
@@ -1017,6 +1018,36 @@ fn lower_filter_for(
     }
     lower_counter_constraints(filter, "filter", &mut atoms)?;
     Ok(Pred(atoms))
+}
+
+/// CR 201.2, 201.6: "named <name>" and "not named <name>" compare the
+/// printed Oracle name with each of an object's names; an object with no
+/// name (CR 708.2a) is not named anything. Printings with an alternate
+/// printed or flavour name are the same Oracle card (CR 201.3), so the
+/// Oracle name is the whole comparison. This is the only lowering of
+/// both atoms, shared by board and target filters.
+/// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+fn name_atoms(filter: &ast::ObjectFilter, kind: &str) -> Result<Vec<Atom>, Failure> {
+    let mut atoms = vec![];
+    if let Some(printed) = &filter.name {
+        let ast::ObjectFilterName { name: _, value } = &**printed;
+        if value.is_empty() {
+            return Err(operand(kind, "name:empty"));
+        }
+        atoms.push(Atom::Named {
+            name: value.clone(),
+        });
+    }
+    if let Some(printed) = &filter.not_name {
+        let ast::ObjectFilterNotName { name: _, value } = &**printed;
+        if value.is_empty() {
+            return Err(operand(kind, "not_name:empty"));
+        }
+        atoms.push(Atom::NotNamed {
+            name: value.clone(),
+        });
+    }
+    Ok(atoms)
 }
 
 /// CR 105.1–2: tests of the five current colors (CR 613.1e), represented
@@ -1559,8 +1590,10 @@ pub(crate) fn lower_event_filter(filter: &ast::ObjectFilter) -> Result<Pred, Fai
 }
 
 /// The filter terms a board set represents.
-const BOARD_FILTER_TERMS: [&str; 21] = [
+const BOARD_FILTER_TERMS: [&str; 23] = [
     "cls",
+    "name",
+    "not_name",
     "types",
     "all_of",
     "non_types",
@@ -1971,8 +2004,10 @@ pub(crate) fn bind_optional_target_group(
 pub(crate) fn lower_target_filter(
     filter: &ast::ObjectFilter,
 ) -> Result<(TargetDomain, PermanentFilter), Failure> {
-    const TERMS: [&str; 23] = [
+    const TERMS: [&str; 25] = [
         "cls",
+        "name",
+        "not_name",
         "types",
         "all_of",
         "any_of",
@@ -2077,6 +2112,7 @@ pub(crate) fn lower_target_filter(
     properties.append(&mut atoms);
     let mut atoms = properties;
     target_characteristic_atoms(filter, &mut atoms)?;
+    atoms.extend(name_atoms(filter, "target_filter")?);
     lower_color_cardinality(filter, &mut atoms)?;
     lower_counter_constraints(filter, "target_filter", &mut atoms)?;
     if let Some(history) = &filter.combat_history {

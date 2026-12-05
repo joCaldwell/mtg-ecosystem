@@ -100,6 +100,8 @@ fn pred_names(pred: &Pred, named: Ref) -> bool {
         | Atom::NotLegendary
         | Atom::Basic
         | Atom::NotBasic
+        | Atom::Named { .. }
+        | Atom::NotNamed { .. }
         | Atom::Color { .. }
         | Atom::NotColor { .. }
         | Atom::SourceChosenColor {}
