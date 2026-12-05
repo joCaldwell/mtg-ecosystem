@@ -123,11 +123,20 @@ fn pass_until_cast(g: &mut Game, card: u32) {
 fn attack(
     g: &mut Game,
     attacks: &[(u32, TargetEntity)],
+    choose_replacement: impl FnMut(&Game, &Decision<Rules>) -> usize,
+) -> (usize, usize) {
+    attack_at_quantum(g, attacks, u64::MAX, choose_replacement)
+}
+
+fn attack_at_quantum(
+    g: &mut Game,
+    attacks: &[(u32, TargetEntity)],
+    quantum: u64,
     mut choose_replacement: impl FnMut(&Game, &Decision<Rules>) -> usize,
 ) -> (usize, usize) {
     let (mut choices, mut draws) = (0, 0);
     for _ in 0..80 {
-        let decision = Driver::request(g, u64::MAX);
+        let decision = Driver::request(g, quantum);
         let answer = match &decision.reason {
             Reason::Attackers => {
                 let Shape::Pick { slots, .. } = &decision.shape else {
@@ -185,31 +194,40 @@ fn attack(
     panic!("combat did not finish");
 }
 
+fn simultaneous_redirect_board(defender: PlayerId, double: bool) -> Game {
+    let attacker = PlayerId(1 - defender.0);
+    let mut rows = vec![PARIAH, DREADMAW, NIGHTHAWK, COURSER, SHIELDMATES_BLESSING];
+    let mut cards = vec![
+        ("Pariah", defender.0, hand(defender)),
+        ("Plains", defender.0, bf()),
+        ("Plains", defender.0, bf()),
+        ("Plains", defender.0, bf()),
+        ("Colossal Dreadmaw", attacker.0, bf()),
+        ("Vampire Nighthawk", attacker.0, bf()),
+        ("Centaur Courser", attacker.0, bf()),
+        ("Shieldmate's Blessing", attacker.0, hand(attacker)),
+        ("Plains", attacker.0, bf()),
+    ];
+    if double {
+        rows.push(DICTATE);
+        cards.push(("Dictate of the Twin Gods", attacker.0, bf()));
+    }
+    let mut g = with_catalog(catalog(&rows), 2, &cards);
+    pass_to_main(&mut g, defender);
+    let host = target(&g, 4);
+    cast(&mut g, 0, vec![host]);
+    pass_to_main(&mut g, attacker);
+    cast(&mut g, 7, vec![host]);
+    g
+}
+
 #[test]
 fn redirection_groups_simultaneous_hits_before_a_budget_shield() {
     for defender in [P0, P1] {
         let attacker = PlayerId(1 - defender.0);
         for shield_on_lifelink in [false, true] {
-            let mut g = with_catalog(
-                catalog(&[PARIAH, DREADMAW, NIGHTHAWK, COURSER, SHIELDMATES_BLESSING]),
-                2,
-                &[
-                    ("Pariah", defender.0, hand(defender)),
-                    ("Plains", defender.0, bf()),
-                    ("Plains", defender.0, bf()),
-                    ("Plains", defender.0, bf()),
-                    ("Colossal Dreadmaw", attacker.0, bf()),
-                    ("Vampire Nighthawk", attacker.0, bf()),
-                    ("Centaur Courser", attacker.0, bf()),
-                    ("Shieldmate's Blessing", attacker.0, hand(attacker)),
-                    ("Plains", attacker.0, bf()),
-                ],
-            );
-            pass_to_main(&mut g, defender);
+            let mut g = simultaneous_redirect_board(defender, false);
             let host = target(&g, 4);
-            cast(&mut g, 0, vec![host]);
-            pass_to_main(&mut g, attacker);
-            cast(&mut g, 7, vec![host]);
             let (choices, _) = attack(
                 &mut g,
                 &[(5, player(defender)), (6, player(defender))],
@@ -253,6 +271,90 @@ fn redirection_groups_simultaneous_hits_before_a_budget_shield() {
                     Zone::Graveyard { owner: attacker }
                 }
             );
+        }
+    }
+}
+
+#[test]
+fn chosen_redirects_preserve_the_simultaneous_shield_choice() {
+    for defender in [P0, P1] {
+        let attacker = PlayerId(1 - defender.0);
+        for quantum in [1, u64::MAX] {
+            for lifelink_first in [true, false] {
+                let mut g = simultaneous_redirect_board(defender, true);
+                let (choices, _) = attack_at_quantum(
+                    &mut g,
+                    &[(5, player(defender)), (6, player(defender))],
+                    quantum,
+                    |g, decision| {
+                        let group = g.pending_damage().unwrap();
+                        let done = group.applications.len();
+                        let redirect = done < 2;
+                        assert_eq!(decision.player, if redirect { defender } else { attacker });
+                        if done == 2 {
+                            // Both original hits can take the same budget shield, and
+                            // doubling can still be ordered before or after it.
+                            assert_eq!(decision.candidates.len(), 4);
+                            for hit in &group.entries {
+                                assert!(decision.candidates.iter().any(|candidate| {
+                                    matches!(candidate, Candidate::Replacement {
+                                        choice: ReplacementOption::Damage {
+                                            effect: EffectKey::Resolved { .. }, damage,
+                                        },
+                                    } if *damage == hit.id)
+                                }));
+                            }
+                        }
+                        let card = CardId(match done {
+                            0 => 5,
+                            1 => 6,
+                            2 => {
+                                if lifelink_first {
+                                    5
+                                } else {
+                                    6
+                                }
+                            }
+                            3 if lifelink_first => 6,
+                            _ => panic!("unexpected extra damage choice"),
+                        });
+                        decision
+                            .candidates
+                            .iter()
+                            .position(|candidate| {
+                                let Candidate::Replacement {
+                                    choice: ReplacementOption::Damage { effect, damage },
+                                } = candidate
+                                else {
+                                    return false;
+                                };
+                                let effect_matches = if redirect {
+                                    matches!(effect, EffectKey::StaticAbility { source, .. }
+                                    if source.card == CardId(0))
+                                } else {
+                                    matches!(effect, EffectKey::Resolved { .. })
+                                };
+                                effect_matches
+                                    && group.entries[damage.0 as usize].source.object.card == card
+                            })
+                            .unwrap()
+                    },
+                );
+                assert_eq!(choices, if lifelink_first { 4 } else { 3 });
+                assert_eq!(
+                    life(&g, attacker),
+                    if lifelink_first { 40 } else { 44 }.into()
+                );
+                assert_eq!(life(&g, defender), 40.into());
+                assert_eq!(
+                    zone(&g, 4),
+                    if lifelink_first {
+                        bf()
+                    } else {
+                        Zone::Graveyard { owner: attacker }
+                    }
+                );
+            }
         }
     }
 }

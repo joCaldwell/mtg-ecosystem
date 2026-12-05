@@ -430,6 +430,22 @@ fn damage_offer(
         .position(|p| *p == txn.state.rules.turn_owner)
         .ok_or("missing APNAP anchor")?;
     order.rotate_left(anchor);
+    // CR 616.1f, 616.2: finish the choices for the affected recipient
+    // that just applied an effect before selecting another in APNAP order.
+    // A redirect can expose a new shield (CR 615.7) while other simultaneous
+    // hits still need the original recipient's choices. The application
+    // prefix identifies that recipient even after its hit has moved.
+    let continuing = tx.applications.split_last().and_then(|(last, prior)| {
+        let hit = tx.entries.get(last.damage.0 as usize)?;
+        Some(
+            prior
+                .iter()
+                .rev()
+                .filter(|application| application.damage == last.damage)
+                .find_map(|application| application.recipient_after)
+                .unwrap_or(hit.original_recipient),
+        )
+    });
     let mut recipients: Vec<_> = vec![];
     for d in &tx.entries {
         if let Some(p) = txn.recipient_chooser(&d.recipient)? {
@@ -438,6 +454,7 @@ fn damage_offer(
     }
     recipients.sort_by_key(|(p, r)| {
         (
+            continuing != Some(*r),
             order.iter().position(|q| q == p).unwrap_or(4),
             match r {
                 DamageRecipient::Player { player } => (0, u32::from(player.0), 0),
