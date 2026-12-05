@@ -305,16 +305,20 @@ fn consuming_ashes_surveils_after_exiling_a_small_creature() {
 /// Negative neighbours of the order rule, each still located:
 /// - Gomazoa reads the creature it is blocking in the same instruction that
 ///   puts it on top of its owner's library (CR 608.2h).
-/// - Xira's delayed trigger's "if it has an egg counter on it" names that
-///   trigger's own event object (CR 603.4, 603.7c), which the account does
-///   not model.
+/// - Xira's counter condition names the delayed trigger's own event object
+///   (CR 603.4, 603.7c). Its nested child still fails the printed recipient
+///   audit.
 /// - Hotshot Investigators' "If you controlled it" stops at the condition
 ///   lowering, so a zero-target "up to one" never reaches a read.
 #[test]
 fn moved_and_delayed_reads_outside_the_order_rule_stay_located() {
     for (raw, path, reason) in [
         (GOMAZOA, "account", "account:ref:moved"),
-        (XIRA, "account", "account:ref:unrepresented"),
+        (
+            XIRA,
+            "account",
+            "account:printed:recipient:/effects/1/steps/0/effects/0/steps/0",
+        ),
         (
             HOTSHOT_INVESTIGATORS,
             "compose.control",
