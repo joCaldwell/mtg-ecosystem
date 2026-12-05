@@ -86,7 +86,9 @@
   position: relative;
   display: grid;
   place-items: center;
-  height: var(--felt-h);
+  /* Grows past its usual height only when a big mixed pool and its
+     subtotals need more room; nothing is ever clipped. */
+  min-height: var(--felt-h);
   container-type: inline-size;
   padding: var(--s-6);
   border-radius: calc(var(--tray-radius) - var(--s-3));
@@ -245,7 +247,6 @@
   overflow-wrap: anywhere;
 }
 .numberIdle { color: var(--line-hover); }
-.number.numberStale { color: var(--line-hover); animation: none; }
 .numberRolling { color: var(--text-soft); }
 @media (prefers-reduced-motion: no-preference) {
   .numberRolling { animation: shake 90ms linear infinite alternate; }

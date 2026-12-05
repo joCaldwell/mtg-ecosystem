@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent } from "react";
 import { createPortal } from "react-dom";
 import {
   addDie, decodePool, DIE_SIDES, poolDice, poolNotation, poolSize, removeDie, rollPool, subtotals,
@@ -125,7 +125,7 @@ function blur(id: number, index: number, elapsed: number, min: number, max: numb
 /** Rows and the largest die size for a pool, so the dice fill the felt in
  * balanced rows; the felt's width can shrink each die further (CSS). */
 function layout(count: number): CSSProperties {
-  const [rows, size] = count <= 4 ? [1, 5.5] : count <= 6 ? [1, 4] : count <= 12 ? [2, 4] : count <= 20 ? [3, 2.6] : [3, 2.35];
+  const [rows, size] = count <= 4 ? [1, 5.5] : count <= 6 ? [1, 4] : count <= 12 ? [2, 3.5] : count <= 20 ? [3, 2.6] : [3, 2.35];
   return { "--cols": Math.max(1, Math.ceil(count / rows)), "--die-max": `${size}rem` } as CSSProperties;
 }
 
@@ -135,6 +135,7 @@ export function RollDialog({ rolls, onRoll, onClose }: {
   onClose: () => void;
 }) {
   const panel = useRef<HTMLDialogElement>(null);
+  const rangeForm = useId();
   const rollButton = useRef<HTMLButtonElement>(null);
   const addButtons = useRef(new Map<DieSides, HTMLButtonElement>());
   const pressedOutside = useRef(false);
@@ -156,19 +157,46 @@ export function RollDialog({ rolls, onRoll, onClose }: {
     return () => dialog.close();
   }, []);
 
-  // The roll on the felt: the latest of this mode's, while the pool still matches it.
+  // The roll on the felt: the latest of this mode's, while the pool or range
+  // still matches it. Anything else is only history.
   const latest = rolls.find((r) => r.kind === mode);
-  const stage = latest && (latest.kind === "number" || poolNotation(latest.pool) === notation) ? latest : null;
+  const stage = !latest ? null
+    : latest.kind === "dice" ? (poolNotation(latest.pool) === notation ? latest : null)
+    : !("error" in range) && latest.min === range.min && latest.max === range.max ? latest : null;
   const history = rolls.filter((r) => r !== stage);
   const plan = rolling && stage?.id === rolling.id ? rolling.plan : null;
   const elapsed = useRollClock(plan ? rolling!.id : null, plan?.duration ?? 0);
   const landed = !plan || elapsed === Infinity;
+  // A finished throw is over: coming back to it later shows it at rest.
+  useEffect(() => {
+    if (plan && elapsed === Infinity) setRolling(null);
+  }, [plan, elapsed]);
 
   function setMode(next: Mode) {
     if (next !== mode) setSaved({ mode: next, pool });
   }
   function setPool(next: DicePool) {
     if (next !== pool) setSaved({ mode, pool: next });
+  }
+  // The order dice went into the pool, for Backspace. A pool restored from
+  // storage or a past roll has none; its largest dice go first.
+  const added = useRef<DieSides[]>([]);
+  function add(sides: DieSides) {
+    const next = addDie(pool, sides);
+    if (next !== pool) added.current.push(sides);
+    setPool(next);
+  }
+  function forget(sides: DieSides) {
+    const at = added.current.lastIndexOf(sides);
+    if (at >= 0) added.current.splice(at, 1);
+  }
+  function clear() {
+    added.current = [];
+    setPool({});
+  }
+  function removeLast() {
+    const sides = added.current.at(-1) ?? poolDice(pool).at(-1);
+    if (sides !== undefined) remove(sides);
   }
 
   function start(roll: TableRoll, count: number) {
@@ -184,6 +212,7 @@ export function RollDialog({ rolls, onRoll, onClose }: {
 
   function rollDice(next: DicePool = pool) {
     if (poolSize(next) === 0) return;
+    if (next !== pool) added.current = [];
     if (next !== pool || mode !== "dice") setSaved({ mode: "dice", pool: next });
     const result = rollPool(next);
     start({ kind: "dice", id: ++lastRollId, ...result }, result.dice.length);
@@ -214,6 +243,7 @@ export function RollDialog({ rolls, onRoll, onClose }: {
 
   function remove(sides: DieSides) {
     const next = removeDie(pool, sides);
+    if (next !== pool) forget(sides);
     // The minus button leaves with the last die of its type; keep focus on the die.
     if (!next[sides] && panel.current?.contains(document.activeElement)
       && document.activeElement?.getAttribute("data-remove") === String(sides))
@@ -239,11 +269,10 @@ export function RollDialog({ rolls, onRoll, onClose }: {
     else if (key === "n") setMode("number");
     else if (mode === "dice" && digit) {
       const sides = DIE_SIDES[Number(digit[1]) - 1];
-      setPool(e.shiftKey ? removeDie(pool, sides) : addDie(pool, sides));
-    } else if (mode === "dice" && e.key === "Backspace") {
-      const dice = poolDice(pool);
-      if (dice.length) setPool(removeDie(pool, dice[dice.length - 1]));
-    } else if (mode === "dice" && e.key === "Delete") setPool({});
+      if (e.shiftKey) remove(sides);
+      else add(sides);
+    } else if (mode === "dice" && e.key === "Backspace") removeLast();
+    else if (mode === "dice" && e.key === "Delete") clear();
     else return;
     e.preventDefault();
   }
@@ -307,11 +336,12 @@ export function RollDialog({ rolls, onRoll, onClose }: {
         {mode === "dice" ? (
           stage?.kind === "dice" ? (
             <div className={styles.result}>
-              <ul className={styles.dice} style={layout(stage.dice.length)} aria-hidden="true">
+              <ul className={styles.dice} style={layout(stage.dice.length)} aria-label="Dice" aria-hidden={!landed || undefined}>
                 {stage.dice.map((die, i) => {
                   const tumbling = plan && elapsed < plan.lands[i];
                   return (
                     <li key={`${stage.id}-${i}`} className={`${styles.die} ${plan ? styles.thrown : ""}`} style={plan?.style[i]}>
+                      <span className="visually-hidden">d{die.sides}: {die.value}</span>
                       <span className={styles.shadow} />
                       <span className={styles.spin}>
                         <DieShape sides={die.sides} value={tumbling ? blur(stage.id, i, elapsed, 1, die.sides) : die.value} blurred={Boolean(tumbling)} />
@@ -336,7 +366,7 @@ export function RollDialog({ rolls, onRoll, onClose }: {
             )
           )
         ) : (
-          <NumberResult roll={stage?.kind === "number" ? stage : null} elapsed={plan ? elapsed : Infinity} stale={"error" in range} />
+          <NumberResult roll={stage?.kind === "number" ? stage : null} elapsed={plan ? elapsed : Infinity} />
         )}
       </div>
 
@@ -349,7 +379,7 @@ export function RollDialog({ rolls, onRoll, onClose }: {
                 <button type="button" className={styles.pick}
                   ref={(el) => { if (el) addButtons.current.set(sides, el); else addButtons.current.delete(sides); }}
                   aria-label={count ? `Add a d${sides}, ${count} in the pool` : `Add a d${sides}`} aria-keyshortcuts={String(i + 1)}
-                  onClick={() => setPool(addDie(pool, sides))}
+                  onClick={() => add(sides)}
                   onContextMenu={(e) => { e.preventDefault(); remove(sides); }}>
                   <DieShape sides={sides} value={sides} variant={count ? "solid" : "outline"} />
                 </button>
@@ -364,7 +394,7 @@ export function RollDialog({ rolls, onRoll, onClose }: {
             );
           })}
         </div>
-        <form className={styles.range} inert={mode !== "number"} onSubmit={(e) => { e.preventDefault(); roll(); }}>
+        <form id={rangeForm} className={styles.range} inert={mode !== "number"} onSubmit={(e) => { e.preventDefault(); roll(); }}>
           <input className={styles.bound} aria-label="Lowest number" inputMode="numeric" autoComplete="off" spellCheck={false}
             value={lower} aria-invalid={"error" in range} onChange={(e) => setLower(e.target.value)} />
           <span className={styles.dash} aria-hidden="true">–</span>
@@ -377,11 +407,14 @@ export function RollDialog({ rolls, onRoll, onClose }: {
       <div className={styles.actions}>
         {mode === "dice" && (
           <IconButton label="Clear the pool" className={styles.clear} disabled={!poolSize(pool)} aria-keyshortcuts="Delete"
-            onClick={() => { setPool({}); addButtons.current.get(6)?.focus(); }}>
+            onClick={() => { clear(); addButtons.current.get(6)?.focus(); }}>
             <Icon name="trash" />
           </IconButton>
         )}
-        <button ref={rollButton} type="button" className={styles.roll} aria-disabled={!ready || undefined} aria-keyshortcuts="R" onClick={roll}>
+        {/* In Number mode Roll is the range form's submit button, so Enter in
+            either field rolls. */}
+        <button ref={rollButton} className={styles.roll} aria-disabled={!ready || undefined} aria-keyshortcuts="R"
+          {...(mode === "number" ? { type: "submit" as const, form: rangeForm } : { type: "button" as const, onClick: roll })}>
           <span>Roll</span>
           <span className={styles.rollWhat}>
             {mode === "dice" ? notation : "error" in range ? "" : `${range.min}–${range.max}`}
@@ -428,12 +461,12 @@ function Total({ roll, landed }: { roll: Extract<TableRoll, { kind: "dice" }>; l
   );
 }
 
-function NumberResult({ roll, elapsed, stale }: { roll: Extract<TableRoll, { kind: "number" }> | null; elapsed: number; stale: boolean }) {
+function NumberResult({ roll, elapsed }: { roll: Extract<TableRoll, { kind: "number" }> | null; elapsed: number }) {
   if (!roll) return <span className={`${styles.number} ${styles.numberIdle}`} aria-hidden="true">?</span>;
   const landed = elapsed === Infinity;
   const width = Math.max(String(roll.min).length, String(roll.max).length);
   return (
-    <span key={roll.id} className={`${styles.number} ${landed ? styles.numberLanded : styles.numberRolling} ${stale ? styles.numberStale : ""}`}
+    <span key={roll.id} className={`${styles.number} ${landed ? styles.numberLanded : styles.numberRolling}`}
       style={{ "--digits": width } as CSSProperties} aria-hidden="true">
       {landed ? roll.value : blur(roll.id, 0, elapsed, roll.min, roll.max)}
     </span>
