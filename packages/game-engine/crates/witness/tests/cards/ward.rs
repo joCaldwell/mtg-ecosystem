@@ -677,7 +677,7 @@ fn cor14_unpublished_stack_ids_leave_no_handle_gap() {
                 .map(
                     |viewer| match game.observe(PlayerId(viewer), Budget::unlimited()) {
                         QueryResult::Complete(QueryValue::Observation(observation)) => observation,
-                        other => panic!("expected observation, got {other:?}"),
+                        _ => panic!("expected observation"),
                     },
                 )
                 .collect::<Vec<_>>()
