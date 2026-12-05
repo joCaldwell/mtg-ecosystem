@@ -185,9 +185,10 @@
    10% of a card and 11px: the felt's 13px under the front lane (FIT.rowGap,
    lane padding and border) less the turned corners' 2px, so they never cover
    a battlefield card. From 8 cards the fan eases out, flat at 12 (FAN_FLAT):
-   the bare shelf. Only the card's face turns: its ::before counter-turns to
-   the slot, so the pointer finds the same box whatever the card shows (no
-   hover flicker) and the caret maths see slots. */
+   the bare shelf. The caret maths and the preview measure the slots, which
+   never turn. Each card takes the pointer only in its resting pose, in paint
+   order: its ::before holds that pose while the card stands and rises, so
+   the lift never moves the card off the pointer (no flicker). */
 .hand[data-fan] {
   --game-fan: clamp(0, (12 - var(--game-fan-n)) / 5, 1);
   --game-fan-mid: calc((var(--game-fan-n) - 1) / 2);
@@ -200,19 +201,24 @@
   inset-block-start: calc(-1 * var(--game-fan-lift));
 }
 .hand[data-fan] > [data-play-slot] > [data-play-card] {
-  --game-fan-turn: calc(var(--game-fan-u) * 6deg * var(--game-fan));
-  --game-fan-drop: calc(var(--game-fan-u) * var(--game-fan-u) * var(--game-fan-h) * .035 * var(--game-fan));
+  --game-fan-rest-turn: calc(var(--game-fan-u) * 6deg * var(--game-fan));
+  --game-fan-rest-drop: calc(var(--game-fan-u) * var(--game-fan-u) * var(--game-fan-h) * .035 * var(--game-fan));
+  --game-fan-turn: var(--game-fan-rest-turn);
+  --game-fan-drop: var(--game-fan-rest-drop);
   transform-origin: 50% 100%;
   transform: translateY(var(--game-fan-drop)) rotate(var(--game-fan-turn));
   transition: transform var(--game-fast) ease-out, box-shadow var(--game-fast), outline-color var(--game-fast);
   pointer-events: none;
 }
+/* The card's only pointer target: it undoes the card's pose back to the
+   resting one, step for step, so it holds still while the card animates. */
 .hand[data-fan] > [data-play-slot] > [data-play-card]::before {
   content: '';
   position: absolute;
   inset: 0;
   transform-origin: 50% 100%;
-  transform: rotate(calc(-1 * var(--game-fan-turn))) translateY(calc(-1 * var(--game-fan-drop)));
+  transform: rotate(calc(-1 * var(--game-fan-turn))) translateY(calc(-1 * var(--game-fan-drop)))
+    translateY(var(--game-fan-rest-drop)) rotate(var(--game-fan-rest-turn));
   transition: transform var(--game-fast) ease-out;
   pointer-events: auto;
 }

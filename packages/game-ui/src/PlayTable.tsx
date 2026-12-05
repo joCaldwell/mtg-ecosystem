@@ -271,9 +271,10 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
     const start = field?.left ?? inner.left + FIT.pad, end = field?.right ?? (rail?.left ?? inner.right) - FIT.pad;
     const top = field?.top ?? inner.top + FIT.pad, bottom = field?.bottom ?? inner.bottom - FIT.inset;
     // Where the card rests: less any slide its slot is still making (useSlide).
+    // A hand card turns and rises inside its slot, which never does: measure the slot.
     const slot = shown.element.closest<HTMLElement>('[data-play-slot]');
     const slide = slot && slot.getAnimations?.().length ? new DOMMatrixReadOnly(getComputedStyle(slot).transform).m41 : 0;
-    const rect = shown.element.getBoundingClientRect();
+    const rect = (slot?.dataset.size === 'hand' ? slot : shown.element).getBoundingClientRect();
     const card = { left: rect.left - slide, right: rect.right - slide, top: rect.top, bottom: rect.bottom, width: rect.width };
     const live = cards.get(shown.card.id) ?? shown.card;
     // Full width unless the field is too short for the image and every strip under it.
