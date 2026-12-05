@@ -119,7 +119,7 @@ export interface PlayZone {
 }
 
 export interface PlayPlayer {
-  /** The viewer's seat handle: drops on the viewer's strip arrive as
+  /** The viewer's seat handle: drops on the viewer's chip arrive as
    * `{ zone: id }`, such as another player's creature attacking. */
   readonly id?: string;
   readonly name: string;
@@ -128,7 +128,7 @@ export interface PlayPlayer {
   /** Commander damage the viewer has taken, one badge per commander. */
   readonly damage?: readonly PlayBadge[];
   readonly designations: readonly (PlayBadge & { readonly active: boolean })[];
-  /** Command zone and similar small zones beside the player panel. */
+  /** Command zone and similar small zones, in the rail above the piles. */
   readonly zones: readonly PlayZone[];
   /** How many creatures attack the viewer now, and what combat damage would
    * do, as on a seat. */
@@ -204,8 +204,13 @@ export function liveSeatChoices(choices: ReadonlyMap<string, SeatChoice>, seats:
 
 export interface PlayTableModel {
   readonly player: PlayPlayer;
-  /** Other players, in seat order, in a band above the battlefield. */
+  /** Other players, in seat order, in a band above the battlefield after the
+   * player's own chip. */
   readonly opponents?: readonly PlaySeat[];
+  /** The band's order by handle (`player.id` and each opponent's id), when it
+   * is not the player then `opponents`: such as while the player plays
+   * another seat's side, so that no chip moves. Unlisted chips go last. */
+  readonly seatOrder?: readonly string[];
   /** Battlefield rows, front (toward the middle) first; lanes in a row sit side by side. */
   readonly battlefield: readonly (readonly PlayLane[])[];
   readonly hand: PlayZone;

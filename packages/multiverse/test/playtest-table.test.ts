@@ -547,12 +547,17 @@ test("a seat attacks with every untapped creature, adds a token for itself, and 
   items[1]!.onSelect!();
   items[2]!.onSelect!();
   assert.deepEqual(sent, [{ type: "attack", ids: ["bear"], defender: 2 }, { type: "out", seat: 2 }]);
-  assert.deepEqual(play.adapter.seatMenu!("player").map((item) => item.id), ["attack-all"], "you are never marked out");
+  assert.deepEqual(play.adapter.seatMenu!("player"), [], "your own board never attacks you, and you are never marked out");
+  const theirs = recorder(view, 1).play;
+  assert.deepEqual(theirs.adapter.seatMenu!("player").map((item) => item.id), ["attack-all"], "a shown board's creatures may attack you");
   assert.deepEqual(play.adapter.seatMenu!("opponent:3"), [], "a seat already out takes nothing");
   play.adapter.addToSeat!("opponent:1");
   assert.deepEqual(opened, ["deck 2", "token 1"]);
   const out = buildModel(view, options).opponents![2]!.out;
   assert.deepEqual(out, { label: "Opponent 3, out on turn 9", short: "Opp 3 · Out T9" });
+  // Playing another seat's side keeps every chip in the band where it was.
+  assert.equal(buildModel(view, options).seatOrder, undefined);
+  assert.deepEqual(buildModel(view, { ...options, side: 2 }).seatOrder, ["player", "opponent:1", "opponent:2", "opponent:3"]);
   const line = (entry: Partial<LogEntry>) => lineText(describe(view.session, { step: 1, turn: 3, seat: 0, ...entry } as LogEntry));
   assert.equal(line({ kind: "defeat", target: 2 }), "Marked Opponent 2 out of the game");
   // An older session's detected loss reads as it was logged.

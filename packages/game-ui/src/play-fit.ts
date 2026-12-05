@@ -19,7 +19,7 @@ export interface FitLane {
   readonly stacked?: number;
 }
 
-/** Another player's seat in the band above the battlefield. */
+/** A player's chip in the band above the battlefield, the viewer's among them. */
 export interface FitSeat {
   /** Its permanents, in one lane. */
   readonly lane: FitLane;
@@ -27,6 +27,12 @@ export interface FitSeat {
   readonly open: boolean;
   /** Left the game: a FIT.seatPill pill. */
   readonly out?: boolean;
+  /** Its board is the one shown at full size: folded to its strip, it keeps
+   * the width its lane would take, so no chip moves. */
+  readonly shown?: boolean;
+  /** The viewer's own chip: never a lane, and no seat for the lone seat's
+   * larger cards. */
+  readonly self?: boolean;
 }
 
 export interface FitInput {
@@ -37,7 +43,7 @@ export interface FitInput {
   readonly hand: number;
   /** Choosing an opening hand: large cards in the middle, no battlefield. */
   readonly opening: boolean;
-  /** Other players' seats, side by side above the battlefield. */
+  /** Every player's chip, side by side above the battlefield. */
   readonly seats?: readonly FitSeat[];
 }
 
@@ -258,7 +264,7 @@ function seatLayout(seats: readonly FitSeat[], width: number, target: number, wr
     cards.push(card);
     const across = widths[i]! - FIT.seatInline - FIT.slotGap;
     gaps.push(seat.open && !seat.out ? laneGaps([[seat.lane]], across, card)[0]![0]! : FIT.slotGap);
-    return seat.open && !seat.out
+    return seat.open && !seat.out && !seat.shown
       ? FIT.seatStrip + FIT.laneBlock + slotHeight(seat.lane, card) + FIT.seatCaption + FIT.seatFoot
       : seat.out ? pill : FIT.seatStrip;
   });
@@ -275,7 +281,7 @@ export function fitCards(input: FitInput): FitResult {
   const hand = handLayout(input), seats = input.seats ?? [];
   const result = { hand: hand.hand, handStep: hand.step, handScroll: hand.scroll };
   const width = fieldWidth(input.width), base = baseCard(input.width);
-  const target = seatTarget(input.width, seats.filter((seat) => !seat.out).length, input.height);
+  const target = seatTarget(input.width, seats.filter((seat) => !seat.out && !seat.self).length, input.height);
   const top = seats.length ? FIT.seatTop : FIT.fieldTop;
   const height = input.height - FIT.pad - top - FIT.inset - FIT.rowGap - hand.hand * RATIO;
   // Seats wrap while every wrapped row holds its floors and the board still

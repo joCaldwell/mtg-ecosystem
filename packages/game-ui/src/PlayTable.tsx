@@ -4,8 +4,7 @@ import { useDrop } from './play-drop.tsx';
 import { attachmentTree, decodeHandles, groupCards, guardAdapter, liveSeatChoices, liveSelection, seatOpen, viewerModel, type SeatChoice, type PlayAdapter, type PlayCard, type PlayDrawer, type PlayFace, type PlayLane, type PlayMenuItem, type PlayMenuTarget, type PlayPile, type PlayPlayer, type PlaySeat, type PlaySettings, type PlayTableModel, type PlayZone } from './play-model.ts';
 import { PlayCounterPanel } from './PlayCounters.tsx';
 import { PlayCardView, PlayFaceView } from './PlayCard.tsx';
-import { PlayerPanel } from './PlayerPanel.tsx';
-import { PlaySeatView, ReadOnlyPlay } from './PlaySeat.tsx';
+import { PlaySeatView } from './PlaySeat.tsx';
 import { PlayIcon } from './PlayIcon.tsx';
 import { PlayMenu } from './PlayMenu.tsx';
 import { PlayPreview, PREVIEW_CHIPS, PREVIEW_MIN, PREVIEW_W, type PreviewDock } from './PlayPreview.tsx';
@@ -234,17 +233,24 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
   // permanent or loses its last, which forgets the choice.
   const [toggled, setToggled] = useState<ReadonlyMap<string, SeatChoice>>(new Map());
   useEffect(() => { setToggled((prev) => liveSeatChoices(prev, model.opponents ?? [])); }, [model]);
-  // Another seat's board shown at full size: the viewer's board folds to a
-  // strip at the head of the band, in the viewer's seat position.
+  // Every player has a chip in the band, the viewer's among them, in an order
+  // that never changes: showing another seat's board only marks its chip.
   const shownSeat = opening ? undefined : access.find(({ seat }) => seat.id === focusId && seat.battlefield && !seat.out);
   const seats = useMemo(() => {
     if (opening) return [];
     const others = access.map(({ seat, readOnly }) => {
-      const empty = seat.cards.length === 0, shown = seat.id === shownSeat?.seat.id;
-      return { seat, groups: groupCards(seat.cards), open: !shown && seatOpen(empty, toggled.get(seat.id)), shown, readOnly, self: false };
+      const empty = seat.cards.length === 0, shown = seat.id === shownSeat?.seat.id, natural = seatOpen(empty, toggled.get(seat.id));
+      // A shown seat's lane is the board: its chip folds to its strip.
+      return { seat, groups: groupCards(seat.cards), open: !shown && natural, natural, shown, readOnly, self: false };
     });
-    return shownSeat ? [{ seat: playerSeat(model.player), groups: [], open: false, shown: false, readOnly: false, self: true }, ...others] : others;
-  }, [model, access, opening, toggled, shownSeat]);
+    const id = model.player.id;
+    const self = { seat: playerSeat(model.player), groups: [], open: false, natural: false, shown: !shownSeat,
+      readOnly: id !== undefined && view.readOnly(id), self: true };
+    const all = [self, ...others], order = model.seatOrder;
+    if (!order) return all;
+    const rank = ({ seat }: { seat: PlaySeat }) => { const i = order.indexOf(seat.id); return i < 0 ? order.length : i; };
+    return all.sort((a, b) => rank(a) - rank(b));
+  }, [model, view, access, opening, toggled, shownSeat]);
   const toggleSeat = useCallback((id: string, open: boolean, empty: boolean) => {
     setToggled((prev) => new Map(prev).set(id, { open: !open, empty }));
   }, []);
@@ -263,7 +269,7 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
     const rows = (shownSeat?.seat.battlefield ?? model.battlefield).map((row) => row.map(lane));
     if (model.stack?.cards.length) rows[0] = [...(rows[0] ?? []), lane(model.stack)];
     return fitCards({ ...box, rows, hand: model.hand.cards.length, opening,
-      seats: seats.map(({ seat, open }) => ({ open, out: Boolean(seat.out), lane: lane({ id: seat.id, label: seat.name, cards: seat.cards }) })) });
+      seats: seats.map(({ seat, natural, shown, self }) => ({ open: natural, shown, self, out: Boolean(seat.out), lane: lane({ id: seat.id, label: seat.name, cards: seat.cards }) })) });
   }, [box, model, opening, seats, shownSeat]);
   const sizing = (fit ? {
     '--game-card-w': `${fit.card}px`, '--game-hand-w': `${fit.hand}px`, '--game-hand-step': `${fit.handStep}px`,
@@ -362,7 +368,6 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
   useEffect(() => { if (menuGone) setMenu(null); }, [menuGone]);
   const board = shownSeat?.seat;
   const [front = [], ...rest] = board?.battlefield ?? model.battlefield;
-  const readOnly = shownSeat?.readOnly ?? false;
   const stack = model.stack;
   const counterCard = counters ? cards.get(counters.id) : undefined;
   const hand = <HandView hand={model.hand} scroll={fit?.handScroll ?? false} count={!opening} />;
@@ -378,11 +383,11 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
         else if (!e.defaultPrevented && moveFocus(e.currentTarget, e.target as HTMLElement, e.key)) e.preventDefault();
       }}>
       <div ref={layout} className={styles.layout} style={sizing} data-reveal={model.handReveal ?? 'peek'} data-seats={seats.length > 0 || undefined}>
-        {seats.length > 0 && <div className={styles.seats} role="group" aria-label="Opponents" data-scroll={fit?.seatScroll || undefined}>
+        {seats.length > 0 && <div className={styles.seats} role="group" aria-label="Players" data-scroll={fit?.seatScroll || undefined}>
           {seats.map(({ seat, groups, open, shown, readOnly, self }, i) => <PlaySeatView key={seat.id} seat={seat} groups={groups} open={open}
             onToggle={() => toggleSeat(seat.id, open, seat.cards.length === 0)} card={fit?.seatCards[i]} gap={fit?.seatGaps[i]}
             width={fit?.seatWidths[i]} lit={lit === seat.id} self={self} shown={shown} readOnly={readOnly}
-            onShow={self || shown ? () => setFocus(null) : seat.battlefield && !seat.out ? () => setFocus(seat.id) : undefined} />)}
+            onShow={shown && self ? undefined : self || shown ? () => setFocus(null) : seat.battlefield && !seat.out ? () => setFocus(seat.id) : undefined} />)}
         </div>}
         {opening ? <div className={styles.opening}>
           {hand}
@@ -397,11 +402,11 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
           {prompt && <div className={styles.prompt}>{prompt}</div>}
           <div className={styles.handRow}>{hand}</div>
         </>}
-        <aside className={styles.rail} aria-label={`${model.player.name}: life, command zone and piles`} data-play-rail="">
-          {/* The shown board's player stands where the viewer's vitals sit. */}
-          {board ? <ReadOnlyPlay on={readOnly}>
-            <PlayerPanel key={board.id} player={seatPlayer(board)} seat={board.id} tone={board.tone ?? 1} />
-          </ReadOnlyPlay> : <PlayerPanel player={model.player} />}
+        <aside className={styles.rail} aria-label={`${model.player.name}: command zone and piles`} data-play-rail="">
+          {/* The viewer's own, set back while another board is shown. */}
+          {model.player.zones.length > 0 && <div className={styles.zones} data-dim={board ? '' : undefined}>
+            {model.player.zones.map((zone) => <ZoneView key={zone.id} zone={zone} />)}
+          </div>}
           <div className={styles.piles} data-dim={board ? '' : undefined}>{model.piles.map((pile) => <PileView key={pile.id} pile={pile} />)}</div>
         </aside>
         {overlay && overlayPlacement === 'pile' && <div className={styles.scrim} aria-hidden="true" />}
@@ -474,7 +479,7 @@ function menuTitle(target: PlayMenuTarget, cards: ReadonlyMap<string, PlayCard>)
   return target.group.length > 1 ? `${target.group.length} × ${name}` : name;
 }
 
-/** The viewer as a strip in the band, while another board is shown. */
+/** The viewer's chip in the band: their totals, with no lane (their board is the field's). */
 function playerSeat(player: PlayPlayer): PlaySeat {
   return {
     id: player.id ?? 'player', name: player.name, life: player.life, counters: player.counters, damage: player.damage ?? [],
@@ -483,14 +488,6 @@ function playerSeat(player: PlayPlayer): PlaySeat {
     ...(player.active ? { active: true } : {}),
   };
 }
-/** A shown seat's totals in the player panel: no zones of its own. */
-function seatPlayer(seat: PlaySeat): PlayPlayer {
-  return {
-    name: seat.name, life: seat.life, counters: [...seat.counters, ...seat.damage], designations: seat.designations, zones: [],
-    attackers: seat.attackers ?? 0, incoming: seat.incoming ?? null, ...(seat.active ? { active: true } : {}),
-  };
-}
-
 function indexCards(model: PlayTableModel, seats: readonly PlaySeat[]): Map<string, PlayCard> {
   const map = new Map<string, PlayCard>();
   const add = (card: PlayCard) => { map.set(card.id, card); card.attachments?.forEach(add); };
@@ -576,6 +573,19 @@ function LaneView({ lane, zone = 'battlefield', stack = false, gap = FIT.slotGap
     </Fragment>)}
     {/* An empty lane needs no caret: the whole lane lights as the target. */}
     {drop.before === null && groups.length > 0 && drop.gap}
+  </div>;
+}
+
+/** A small zone of the viewer's, such as the command zone, in the rail. */
+function ZoneView({ zone }: { zone: PlayZone }) {
+  const drop = useDrop({ zone: zone.id }, false);
+  const empty = zone.cards.length === 0;
+  return <div ref={drop.ref} className={styles.zone} role="group" aria-label={zone.label} data-empty={empty || undefined}
+    {...drop.state} {...drop.handlers}>
+    {!empty && <div className={styles.zoneCards}>
+      {zone.cards.map((card) => <PlayCardView key={card.id} card={card} zone={zone.id} size="mini" />)}
+    </div>}
+    <span className={styles.zoneLabel} aria-hidden="true">{zone.label}</span>
   </div>;
 }
 

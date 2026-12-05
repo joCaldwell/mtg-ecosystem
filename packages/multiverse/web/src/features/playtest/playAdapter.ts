@@ -432,8 +432,8 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
       const seat = seatOf(handle);
       if (seat === null || !inGame(seat)) return [];
       const items: PlayMenuItem[] = [];
-      if (playing) {
-        // The creatures of the player whose board is shown attack.
+      // The creatures of the player whose board is shown attack; never that player.
+      if (playing && seat !== shown) {
         const ready = f.zones.battlefield.filter((id) => f.objects[id].controller === shown && canAttackSeat(id, seat)
           && looksReady(id) && f.objects[id].attacking !== seat);
         const on = f.zones.battlefield.filter((id) => f.objects[id].attacking === seat);

@@ -202,3 +202,25 @@ test("an empty lane beside a full one counts toward the row's width", () => {
   assert.equal(fitCards({ ...at1280, rows: [[lane(9)], [lane(0)], [lane(0)]] }).card, baseCard(1280));
   assert.ok(fit.card < baseCard(1280));
 });
+
+test("the viewer's chip always heads the band; showing a seat's board moves no chip", () => {
+  const self = { lane: lane(0), open: false, self: true };
+  const empty = { lane: lane(0), open: false };
+  const open = (slots) => ({ lane: lane(slots), open: true });
+  // Alone, the chip is the band: one strip over a board that still fits.
+  for (const box of [at1280, at1440, at1920]) {
+    const solo = fitCards({ ...box, rows: crowded, seats: [self] });
+    const bare = fitCards({ ...box, rows: crowded, seats: [] });
+    assert.ok(solo.card >= FIT.min && solo.card <= bare.card && solo.seatWidths[0] > box.width - FIT.rail - 4 * FIT.pad, `${box.width}: ${solo.card} ${solo.seatWidths}`);
+  }
+  // The viewer's chip is no seat for the lone seat's larger cards.
+  const lone = fitCards({ ...at1920, rows: small, seats: [self, open(3)] });
+  assert.ok(lone.seatCards[1] > seatTarget(1920, 3), `${lone.seatCards}`);
+  // A shown seat folds to its strip but keeps its width, so no chip moves;
+  // the band is no taller for it.
+  const seats = [self, open(6), open(2), empty];
+  const mine = fitCards({ ...at1440, rows: small, seats });
+  const theirs = fitCards({ ...at1440, rows: small, seats: seats.map((seat, i) => i === 1 ? { ...seat, shown: true } : seat) });
+  assert.deepEqual(theirs.seatWidths, mine.seatWidths);
+  assert.ok(theirs.card >= mine.card, `${theirs.card} ${mine.card}`);
+});
