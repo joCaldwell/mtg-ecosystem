@@ -11,6 +11,14 @@ export function CardOpenProvider({ onOpen, children }: { onOpen: OpenCardReferen
   return <OpenCtx.Provider value={onOpen}>{children}</OpenCtx.Provider>;
 }
 
+type CardArt = (name: string) => string | undefined;
+const ArtCtx = /* @__PURE__ */ createContext<CardArt | null>(null);
+
+/** A screen that has art for the cards it names (the playtest table) provides this, so a CardRef under it shows the art. */
+export function CardArtProvider({ art, children }: { art: CardArt; children: ReactNode }) {
+  return <ArtCtx.Provider value={art}>{children}</ArtCtx.Provider>;
+}
+
 /**
  * A card's name inline in text, with the hover card attached. Clicking calls
  * `onOpen` if given, else the nearest CardOpenProvider, else does nothing.
@@ -21,11 +29,12 @@ export function CardRef({ name, card, onOpen }: { name: string; card?: CardInfo;
   const hover = useCardHover();
   const fromContext = useContext(OpenCtx);
   const open = onOpen ?? fromContext;
+  const art = useContext(ArtCtx)?.(name);
   return (
     <button
       type="button"
       data-card-ref
-      className={open ? `${styles.ref} ${styles.openable}` : styles.ref}
+      className={[styles.ref, open && styles.openable, art && styles.chip].filter(Boolean).join(" ")}
       {...hover(card ?? name)}
       onKeyDown={(e) => { if (e.key === "?") { e.preventDefault(); e.stopPropagation(); inspect(card ?? name); } }}
       onClick={(e: MouseEvent<HTMLButtonElement>) => {
@@ -36,6 +45,7 @@ export function CardRef({ name, card, onOpen }: { name: string; card?: CardInfo;
         else inspect(card ?? name);
       }}
     >
+      {art && <img src={art} alt="" decoding="async" loading="lazy" />}
       {name}
     </button>
   );

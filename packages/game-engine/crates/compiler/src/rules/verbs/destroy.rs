@@ -14,7 +14,7 @@ pub(super) fn lower(
             return Err(step("destroy", "qualified set"));
         }
         return Ok(cx.act(Verb::Destroy {
-            what: destroy_set(what, cx.context)?,
+            what: destroy_set(cx, what)?,
             regeneration_forbidden: false,
         }));
     }
@@ -62,15 +62,16 @@ pub(super) fn lower(
 
 /// CR 120.2a, 400.7, 608.2h: the historical recipient is each candidate's
 /// current controller, and the damage must be from this source incarnation.
-fn destroy_set(what: &ast::ObjectRef, context: Context) -> Result<SetExpr, Failure> {
+fn destroy_set(cx: &StepCx<'_>, what: &ast::ObjectRef) -> Result<SetExpr, Failure> {
+    let context = cx.context;
     let filter = match what {
         ast::ObjectRef::All(set) => &set.filter,
         ast::ObjectRef::Each(set) => &set.filter,
-        _ => return lower_board_set(what, context),
+        _ => return referent::board_set(cx, what),
     };
     if context != Context::Activated || !source_combat_damage(filter.controller_matches.as_deref())
     {
-        return lower_board_set(what, context);
+        return referent::board_set(cx, what);
     }
     if filter.zone.is_some() {
         return Err(operand("filter", "controller_matches:zone"));

@@ -22,6 +22,15 @@ const api = async (method, path = '', body) => {
   assert.equal(response.ok, true, `${method} ${path}: ${response.status} ${await response.clone().text()}`);
   return (await response.json()).playtest;
 };
+// The standard seed has no token catalog, so token searches return only cards.
+{
+  const response = await fetch(`${base}/api/search?q=treasure&filter=off&tokens=on`, { headers: { Cookie: 'checks_user=1' } });
+  const found = response.ok ? await response.json() : [];
+  if (!found.some((c) => c.name === 'Treasure' && /\bToken\b/.test(c.type_line ?? ''))) {
+    console.error('This check needs a seed with a token catalog: serve.ts --seed ~/.cache/deck-builder-browser-checks/seed-tokens/seed.db');
+    process.exit(2);
+  }
+}
 let view;
 const act = async (action) => {
   view = await api('POST', '/actions', { session_id: view.session.id, expected_version: view.session.version, action });

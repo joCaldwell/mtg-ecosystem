@@ -13,3 +13,28 @@
 .ref:hover {
   border-bottom-color: var(--sel);
 }
+
+/* With art: a chip that sits inside the line instead of growing it. */
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-2);
+  max-inline-size: 100%;
+  block-size: 1.25rem;
+  margin-block-start: calc((1lh - 1.25rem) / 2);
+  padding: 0 var(--s-3) 0 2px;
+  border: 0;
+  border-radius: var(--r-md);
+  vertical-align: top;
+  background: var(--line);
+  line-height: 1.25rem;
+  white-space: nowrap;
+}
+.chip:hover { background: var(--line-hover); }
+.chip img {
+  flex: none;
+  inline-size: 1.5rem;
+  block-size: 1rem;
+  border-radius: 3px;
+  object-fit: cover;
+}

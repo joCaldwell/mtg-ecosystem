@@ -1,76 +1,141 @@
 //! CR 115.3, 608.2b, 608.2c: one instruction can name several different
-//! target occurrences. Homogeneous actions share one operand set and event.
+//! objects ("A and B"). Members whose action is the same and does not
+//! repeat on one object share one operand set and one event.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
 
-/// The homogeneous verb and the object operand of one group member.
-fn member(step: &ast::Effect) -> Option<(&'static str, &ast::ObjectRef)> {
-    use ast::EffectVariant105Effect as Tap;
-    match step {
-        ast::Effect::Destroy(destroy) => Some(("destroy", &destroy.what)),
-        ast::Effect::Variant105(tap) => Some((
-            match tap.effect {
-                Tap::Tap => "tap",
-                Tap::Untap => "untap",
+/// The action of a lowered member without its object operand.
+#[derive(PartialEq)]
+enum Action {
+    Destroy { regeneration_forbidden: bool },
+    Tap,
+    Untap,
+    Move { to: Destination },
+}
+
+impl Action {
+    fn split(verb: Verb) -> Option<(Self, SetExpr)> {
+        Some(match verb {
+            Verb::Destroy {
+                what,
+                regeneration_forbidden,
+            } => (
+                Self::Destroy {
+                    regeneration_forbidden,
+                },
+                what,
+            ),
+            Verb::Tap { what } => (Self::Tap, what),
+            Verb::Untap { what } => (Self::Untap, what),
+            Verb::Move { what, to } => (Self::Move { to }, what),
+            _ => return None,
+        })
+    }
+
+    fn verb(self, what: SetExpr) -> Verb {
+        match self {
+            Self::Destroy {
+                regeneration_forbidden,
+            } => Verb::Destroy {
+                what,
+                regeneration_forbidden,
             },
-            &tap.what,
-        )),
-        _ => None,
+            Self::Tap => Verb::Tap { what },
+            Self::Untap => Verb::Untap { what },
+            Self::Move { to } => Verb::Move { what, to },
+        }
+    }
+}
+
+/// One canonical set for the members' operands: announced objects are one
+/// `Targets`, filters of one zone are one `Matching` with `AnyOf`, and
+/// only parts of different shapes form a `Union`.
+fn combine(operands: Vec<SetExpr>) -> Result<SetExpr, Failure> {
+    let mixed = || step("simultaneous", "unlowered");
+    let mut slots = Vec::new();
+    let mut announced = None;
+    let mut parts: Vec<SetExpr> = Vec::new();
+    for operand in operands {
+        match operand {
+            SetExpr::One {
+                object: Ref::Target { slot },
+            } => {
+                slots.push(slot);
+                announced.get_or_insert(parts.len());
+            }
+            SetExpr::Targets { slots: each } => {
+                slots.extend(each);
+                announced.get_or_insert(parts.len());
+            }
+            SetExpr::Matching { zone, filter } => {
+                if let Some(SetExpr::Matching {
+                    filter: Pred(atoms),
+                    ..
+                }) = parts.iter_mut().find(
+                    |part| matches!(part, SetExpr::Matching { zone: other, .. } if *other == zone),
+                ) {
+                    match atoms.as_mut_slice() {
+                        [Atom::AnyOf { alternatives }] => alternatives.push(filter),
+                        _ => {
+                            let first = Pred(std::mem::take(atoms));
+                            atoms.push(Atom::AnyOf {
+                                alternatives: vec![first, filter],
+                            });
+                        }
+                    }
+                } else {
+                    parts.push(SetExpr::Matching { zone, filter });
+                }
+            }
+            SetExpr::Union { .. } => return Err(mixed()),
+            other => parts.push(other),
+        }
+    }
+    if slots.windows(2).any(|pair| pair[0] >= pair[1]) {
+        return Err(mixed());
+    }
+    if let Some(at) = announced {
+        let set = match slots.as_slice() {
+            [slot] => SetExpr::One {
+                object: Ref::Target { slot: *slot },
+            },
+            _ => SetExpr::Targets { slots },
+        };
+        parts.insert(at, set);
+    }
+    match parts.len() {
+        0 => Err(mixed()),
+        1 => Ok(parts.pop().expect("one part")),
+        _ => Ok(SetExpr::Union { parts }),
     }
 }
 
 pub(super) fn lower(cx: &mut StepCx<'_>, members: &[ast::Effect]) -> Result<Instruction, Failure> {
     uncounted(cx)?;
-    let unsupported_group = || step("simultaneous", "unlowered");
-    let verb = members.first().and_then(member).map(|(verb, _)| verb);
-    if members.len() < 2
-        || members.iter().any(|effect| {
-            !matches!(member(effect), Some((each, ast::ObjectRef::Target(target)))
-                if Some(each) == verb && target.up_to.is_none())
-        })
-    {
-        return Err(unsupported_group());
+    if members.len() < 2 {
+        return Err(step("simultaneous", "unlowered"));
     }
-    let mut slots = Vec::with_capacity(members.len());
+    let mut action = None;
+    let mut operands = Vec::with_capacity(members.len());
     for effect in members {
         let Instruction::Kernel { node, .. } = lower_step(cx, effect)?;
-        let slot = match node {
-            kir::Node::Do(
-                Verb::Destroy {
-                    what:
-                        SetExpr::One {
-                            object: Ref::Target { slot },
-                        },
-                    regeneration_forbidden: false,
-                }
-                | Verb::Tap {
-                    what:
-                        SetExpr::One {
-                            object: Ref::Target { slot },
-                        },
-                }
-                | Verb::Untap {
-                    what:
-                        SetExpr::One {
-                            object: Ref::Target { slot },
-                        },
-                },
-            ) => slot,
-            _ => return Err(unsupported_group()),
+        let kir::Node::Do(verb) = node else {
+            return Err(step("simultaneous", "unlowered"));
         };
-        if slots.last().is_some_and(|prior| *prior >= slot) {
-            return Err(unsupported_group());
+        let (each, what) = Action::split(verb).ok_or_else(|| step("simultaneous", "unlowered"))?;
+        match &action {
+            None => action = Some(each),
+            Some(first) if *first == each => {}
+            Some(_) => return Err(step("simultaneous", "mixed_verbs")),
         }
-        slots.push(slot);
+        operands.push(what);
     }
-    let what = SetExpr::Targets { slots };
-    Ok(cx.act(match verb {
-        Some("destroy") => Verb::Destroy {
-            what,
-            regeneration_forbidden: false,
-        },
-        Some("tap") => Verb::Tap { what },
-        Some("untap") => Verb::Untap { what },
-        _ => unreachable!("member verb verified"),
-    }))
+    let action = action.expect("two members");
+    let what = combine(operands)?;
+    // CR 701.26: the tap status audit reads one shape; a union of shapes is
+    // not admitted there.
+    if matches!(what, SetExpr::Union { .. }) && matches!(action, Action::Tap | Action::Untap) {
+        return Err(step("simultaneous", "status_union"));
+    }
+    Ok(cx.act(action.verb(what)))
 }

@@ -461,6 +461,15 @@
 .drawerBody { flex: 1; min-block-size: 0; overflow: auto; padding: .875rem; }
 .drawerBody[data-fill] { display: flex; flex-direction: column; overflow: hidden; padding-block-end: 0; }
 .drawerBody[data-fill] > * { flex: 1; min-block-size: 0; }
+/* Bare: no outline; the surface parts it from the shelf. Its top meets the
+   seat row's and it keeps the same .5rem from the felt as from the window. */
+.drawer[data-bare] {
+  --game-drawer-w: min(18.25rem, calc(100% - 2rem));
+  inset-block: .75rem .5rem;
+  border: 0;
+  background: var(--game-surface);
+}
+.drawer[data-bare] > .drawerBody { padding: .5rem; }
 
 /* From 1280px the table reflows beside the drawer (cards fit the narrower
    board); narrower tables let it overlay. */
