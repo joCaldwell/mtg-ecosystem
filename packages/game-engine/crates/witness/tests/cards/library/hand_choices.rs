@@ -24,6 +24,10 @@ const DISTRESS: &str = record!("7bb1b48b-aa6b-4064-9355-c43b0f509388");
 /// "Look at target player's hand and choose up to two cards from it. That
 /// player discards those cards." (a sorcery, {3}{B}{B})
 const EXTORTION: &str = record!("8841fdb9-0565-4ef5-814c-293c14242741");
+/// "{1}{B}, Sacrifice this creature: Look at target player's hand and
+/// choose a card from it. That player discards that card. Activate only as
+/// a sorcery." (a 1/1 creature, {1}{B})
+const THRULL_SURGEON: &str = record!("ead5a2bf-f48a-43a2-89bb-df3cc587c843");
 /// "Target opponent reveals their hand. You choose a nonland card from it
 /// and exile that card." (a sorcery, {W}{B})
 const CASTIGATE: &str = record!("28a972a6-cf67-4ee3-aa91-f7b2549f6c48");
@@ -351,4 +355,53 @@ fn extortion_offers_no_card_that_left_the_game() {
             .all(|object| object.zone != HAND && object.zone != GRAVEYARD),
         "a departed card stayed or was discarded"
     );
+}
+
+/// CR 402.3, 701.20e, 608.2d: Thrull Surgeon's look is the activator's
+/// alone. It asks once for exactly one of the hand's cards, the seats that
+/// are not looking see neither the question nor its candidates, and that
+/// player discards the chosen card.
+#[test]
+fn thrull_surgeon_discards_one_privately_chosen_card() {
+    let mut board = four(&[THRULL_SURGEON]).permanent_or_hand("Thrull Surgeon", 0, 0, false);
+    for _ in 0..2 {
+        board = board.permanent_or_hand("Swamp", 0, 0, false);
+    }
+    for card in ["Forest", "Island", "Plains"] {
+        board = board.card(card, 1, 1, HAND);
+    }
+    let mut g = Game::with_trace(board.prepare(), TraceMode::Detailed);
+    let object = Driver::object(&g, 0);
+    Driver::action(
+        &mut g,
+        Action::ActivateAbility {
+            object,
+            ability: ActivatedAbilityIdentity::Printed { index: 0 },
+        },
+    );
+    target_player(&mut g, 1);
+    Driver::pay(&mut g, &[1, 2]);
+    let d = next_choice(&mut g);
+    assert_eq!(
+        (d.player, &d.reason),
+        (PlayerId(0), &Reason::ChooseInspected)
+    );
+    let hand: Vec<_> = (3..6).map(|card| Driver::object(&g, card)).collect();
+    assert_eq!(offered(&d), hand, "every card of the hand is offered");
+    let Shape::Pick { slots, .. } = &d.shape else {
+        panic!("expected one pick: {d:?}");
+    };
+    assert_eq!((slots[0].min, slots[0].max), (1, 1));
+    assert_eq!(shown(&g, 0), 3, "the looker sees the hand");
+    for seat in 2..4 {
+        let o = observation(&g, seat);
+        assert!(o.decision.is_none(), "seat {seat} saw the question");
+        assert_eq!(shown(&g, seat), 0, "seat {seat} saw a candidate");
+    }
+    pick(&mut g, &d, &hand[1..2]);
+    settle(&mut g);
+    let zones: Vec<_> = (3..6)
+        .map(|card| g.zone(Driver::object(&g, card)))
+        .collect();
+    assert_eq!(zones, [Some(HAND), Some(GRAVEYARD), Some(HAND)]);
 }
