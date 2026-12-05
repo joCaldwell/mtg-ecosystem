@@ -380,6 +380,7 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
         else if (!e.defaultPrevented && moveFocus(e.currentTarget, e.target as HTMLElement, e.key)) e.preventDefault();
       }}>
       <div ref={layout} className={styles.layout} style={sizing} data-reveal={model.handReveal ?? 'peek'} data-seats={seats.length > 0 || undefined}>
+        <div className={styles.felt} aria-hidden="true" />
         {seats.length > 0 && <div className={styles.seats} role="group" aria-label="Players" data-scroll={fit?.seatScroll || undefined}>
           {seats.map(({ seat, groups, open, shown, readOnly, self, player, handle }, i) => <PlaySeatView key={seat.id} seat={seat} groups={groups} open={open}
             onToggle={() => toggleSeat(seat.id, open, seat.cards.length === 0)} card={fit?.seatCards[i]} gap={fit?.seatGaps[i]}

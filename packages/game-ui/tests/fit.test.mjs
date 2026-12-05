@@ -179,7 +179,7 @@ test("with the drawer open, the band wraps or scrolls by its seats alone, and an
       const seatBand = rows.reduce((sum, row) => sum + Math.max(...row.map(height)), 0) + FIT.seatGap * (rows.length - 1) + FIT.rowGap;
       const used = board.reduce((sum, row, i) => sum + (i ? FIT.rowGap : 0) + (row.length ? FIT.laneBlock + fit.card * RATIO
         + Math.max(...row.map((l) => l.tucked)) * peek(fit.card) : FIT.emptyRow), 0);
-      const room = box.height - FIT.pad - FIT.seatTop - FIT.inset - FIT.rowGap - fit.hand * RATIO - seatBand;
+      const room = box.height - FIT.pad - FIT.seatTop - FIT.inset - FIT.shelf - FIT.rowGap - fit.hand * RATIO - seatBand;
       assert.ok(used <= room, `${seats.length} seats, ${rows.length} rows: ${used} > ${room}`);
     });
   }
@@ -189,7 +189,7 @@ test("an empty lane keeps its drop height, and a full board still fits around it
   // Tall lanes, so the board's height binds: attachments and tapped cards in two rows, the middle row empty.
   const rows = [[lane(5, 1, 4)], [lane(0)], [lane(5, 1, 4)]];
   const fit = fitCards({ ...at1280, rows });
-  const field = at1280.height - FIT.pad - FIT.fieldTop - FIT.inset - FIT.rowGap - fit.hand * RATIO;
+  const field = at1280.height - FIT.pad - FIT.fieldTop - FIT.inset - FIT.shelf - FIT.rowGap - fit.hand * RATIO;
   const tall = FIT.laneBlock + fit.card * RATIO + 4 * peek(fit.card);
   assert.ok(2 * tall + FIT.emptyRow + 2 * FIT.rowGap <= field, `card ${fit.card}`);
   // Without the empty row the same lanes would take a larger card: the row's room is reserved.
@@ -256,5 +256,19 @@ test("the opening hand keeps the viewer's chip above it and still fits with its 
     assert.equal(opening.seatWidths.length, 1);
     assert.ok(opening.hand <= bare.hand, `${box.width}: ${opening.hand} ${bare.hand}`);
     assert.ok(FIT.seatStrip + FIT.rowGap + opening.hand * RATIO + FIT.promptRoom + FIT.pad * 2 <= box.height, `${box.width}: ${opening.hand}`);
+  }
+});
+
+test("the shelf under the rim comes out of the felt, never the hand, and fits at the smallest table", () => {
+  // The hand keeps its size; the board gives up the shelf.
+  assert.equal(fitCards({ ...at1440, rows: [] }).hand, handCard(1440, 846));
+  const self = { lane: lane(0), open: false, self: true };
+  // 28rem, the table's minimum: an empty board's rows, the band, the shelf and the hand all fit.
+  for (const width of [1024, 1280, 1440]) {
+    const box = { width, height: 448, hand: 7, opening: false };
+    const fit = fitCards({ ...box, rows: [[lane(0)], [lane(0)], [lane(0)]], seats: [self] });
+    const used = FIT.pad + FIT.seatStrip + FIT.rowGap + FIT.seatTop + 3 * FIT.emptyRow + 2 * FIT.rowGap
+      + FIT.rowGap + FIT.shelf + fit.hand * RATIO + FIT.inset;
+    assert.ok(used <= box.height, `${width}: ${used}`);
   }
 });
