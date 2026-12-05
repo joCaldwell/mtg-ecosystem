@@ -100,6 +100,7 @@ fn execute_fight(
             id: DamageId(entries.len() as u32),
             source: source.clone(),
             controller: source.controller,
+            original_recipient: DamageRecipient::Permanent { object: target },
             recipient: DamageRecipient::Permanent { object: target },
             original_amount: amount.clone(),
             amount,
@@ -170,7 +171,7 @@ fn validate_fight_damage(
             .zip(expected)
             .any(|(d, (source, target, amount))| {
                 &d.source != source
-                    || d.recipient != (DamageRecipient::Permanent { object: target })
+                    || d.original_recipient != (DamageRecipient::Permanent { object: target })
                     || d.original_amount != amount
                     || d.controller != source.controller
                     || d.source_handles.iter().enumerate().any(|(viewer, handle)| {

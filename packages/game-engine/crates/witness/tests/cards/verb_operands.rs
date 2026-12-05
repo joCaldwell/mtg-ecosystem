@@ -246,9 +246,12 @@ fn verb_operands_guttersnipe_damages_every_opponent_and_concentrate_draws_three(
     let BatchCompletion::Evaluated { resume } = *batch.completion() else {
         panic!("kernel damage continuation");
     };
-    batch.damage_mut().unwrap().entries[0].recipient = DamageRecipient::Player {
+    // Keep the forged damage ledger consistent so the declared scope rejects it.
+    let entry = &mut batch.damage_mut().unwrap().entries[0];
+    entry.original_recipient = DamageRecipient::Player {
         player: PlayerId(0),
     };
+    entry.recipient = entry.original_recipient;
     let Frame::Kernel { task } = &mut wrong_scope.state.rules.frames[resume.0] else {
         panic!("saved damage task");
     };
@@ -262,7 +265,7 @@ fn verb_operands_guttersnipe_damages_every_opponent_and_concentrate_draws_three(
         wrong_scope
             .validate_state()
             .unwrap_err()
-            .contains("kernel damage")
+            .contains("kernel damage recipient differs from its step")
     );
 
     // A previously captured opponent may leave before damage is committed.

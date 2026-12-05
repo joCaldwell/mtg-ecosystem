@@ -636,19 +636,23 @@ fn propose_evaluated_damage(
     let entries = recipients
         .iter()
         .enumerate()
-        .map(|(n, recipient)| effects::PreparedDamage {
-            source_appearance: None,
-            source_handles: handles.clone(),
-            id: DamageId(n as u32),
-            source: source.clone(),
-            controller,
-            recipient: match *recipient {
+        .map(|(n, recipient)| {
+            let recipient = match *recipient {
                 TargetEntity::Player { player } => DamageRecipient::Player { player },
                 TargetEntity::Object { object } => DamageRecipient::Permanent { object },
-            },
-            original_amount: amount.clone(),
-            amount: amount.clone(),
-            applied: vec![],
+            };
+            effects::PreparedDamage {
+                source_appearance: None,
+                source_handles: handles.clone(),
+                id: DamageId(n as u32),
+                source: source.clone(),
+                controller,
+                original_recipient: recipient,
+                recipient,
+                original_amount: amount.clone(),
+                amount: amount.clone(),
+                applied: vec![],
+            }
         })
         .collect();
     let cause = txn.instruction_cause(txn.kernel_root()?, block)?;
@@ -775,7 +779,7 @@ fn validate_evaluated_damage(
             || Some(entry.source.object) != source_id
             || entry.controller != controller.unwrap_or(entry.source.controller)
             || entry.original_amount != *amount
-            || entry.recipient.entity() != *recipient
+            || entry.original_recipient.entity() != *recipient
         {
             return Err("kernel damage entry differs from its step".into());
         }
