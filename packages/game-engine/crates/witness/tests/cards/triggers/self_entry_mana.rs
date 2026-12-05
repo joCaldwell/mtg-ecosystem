@@ -33,6 +33,70 @@ fn target_with(game: &mut Game, card: u32, object: ObjectId, land: u32) {
 }
 
 #[test]
+fn decision_labels_do_not_follow_a_trigger_source_to_hand() {
+    let setup = board_with(
+        compiled(&[PLAXMANTA, STIFLE], false),
+        TurnStep::PrecombatMain,
+    )
+    .permanent_or_hand("Plaxmanta", 0, 0, true)
+    .permanent_or_hand("Unsummon", 0, 0, true)
+    .permanent_or_hand("Stifle", 1, 1, true)
+    .permanent_or_hand("Island", 0, 0, false)
+    .permanent_or_hand("Forest", 0, 0, false)
+    .permanent_or_hand("Island", 0, 0, false)
+    .permanent_or_hand("Island", 1, 1, false);
+    let mut game = Game::new(prepare(setup));
+    Driver::cast(&mut game, CardId(0));
+    Driver::pay(&mut game, &[3, 4]);
+    let order = resolve_top(&mut game);
+    let source = Driver::object(&game, 0);
+    put_sacrifice_above_shroud(&mut game, order, source);
+    assert_eq!(game.state.rules.stack.last().unwrap().source, Some(source));
+    target_with(&mut game, 1, source, 5);
+    assert_eq!(resolve_top(&mut game).reason, Reason::Priority);
+    assert_eq!(resolve_top(&mut game).reason, Reason::Priority);
+    let successor = Driver::object(&game, 0);
+    assert_ne!(source, successor);
+    assert_eq!(game.zone(successor), Some(Zone::Hand { owner: YOU }));
+    assert!(game.handle_for(OPPONENT, successor).is_err());
+    Driver::pass(&mut game);
+    Driver::cast(&mut game, CardId(2));
+    let choice = Driver::request(&mut game, 1);
+    let [candidate @ Candidate::Stack { .. }] = choice.candidates.as_slice() else {
+        panic!("{choice:?}");
+    };
+    let observation = |game: &Game| match game.observe(OPPONENT, Budget::unlimited()) {
+        QueryResult::Complete(QueryValue::Observation(seen)) => seen,
+        _ => panic!("opponent observation unavailable"),
+    };
+    let seen = observation(&game);
+    let [label] = seen
+        .decision_context
+        .as_ref()
+        .unwrap()
+        .candidates
+        .as_slice()
+    else {
+        panic!("expected a label for the sole ability target");
+    };
+    assert_eq!(label.text, "Ability on the stack");
+    assert_eq!(label.source, None);
+    assert_recoverable((&game).into());
+    game = restore_snapshot(&game, &game.snapshot().unwrap());
+    assert_eq!(observation(&game), seen);
+    assert_eq!(Driver::request(&mut game, 1), choice);
+    game.respond(
+        choice.player,
+        choice.id,
+        choice.pick_one(candidate).unwrap(),
+    )
+    .unwrap();
+    Driver::pay(&mut game, &[6]);
+    settle(&mut game);
+    assert_eq!(game.zone(successor), Some(Zone::Hand { owner: YOU }));
+}
+
+#[test]
 fn grotesque_checks_its_black_payment_at_both_checkpoints() {
     for (cast, black, blink) in [
         (true, true, false),
