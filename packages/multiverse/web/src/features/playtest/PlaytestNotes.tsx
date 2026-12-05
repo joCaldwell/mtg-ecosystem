@@ -2,6 +2,7 @@ import { useEffect, useId, useMemo, useState } from "react";
 import { api } from "../../api/client.ts";
 import type { DeckState, Memory } from "../../api/client.ts";
 import { useQuery } from "../../api/useQuery.ts";
+import { faceOf } from "../../domain/table.ts";
 import { CardArtProvider, CardRef, RichText } from "../../mtg/index.ts";
 import { Button, Dot, Icon, MultiSelect, TextArea, TextField } from "../../ui/index.ts";
 import type { PlaytestController } from "./usePlaytest.ts";
@@ -39,7 +40,7 @@ export function PlaytestNotes({
   const [tagName, setTagName] = useState(""),
     [tagError, setTagError] = useState<string | null>(null);
   const [tagBusy, setTagBusy] = useState(false),
-    [memoryStatus, setMemoryStatus] = useState<string | null>(null),
+    [memoryStatus, setMemoryStatus] = useState<{ text: string; failed: boolean } | null>(null),
     [savingMemory, setSavingMemory] = useState(false);
   const target = card ? card.oracle_id : null;
   useEffect(() => {
@@ -90,8 +91,8 @@ export function PlaytestNotes({
     const success = await c.saveObservation();
     setMemoryStatus(
       success
-        ? "Observation saved to the deck."
-        : "Save failed. Your text remains here; retry when ready.",
+        ? { text: "Observation saved to the deck.", failed: false }
+        : { text: "Save failed. Your text remains here; retry when ready.", failed: true },
     );
     setSavingMemory(false);
     if (success) {
@@ -116,6 +117,7 @@ export function PlaytestNotes({
       <div className={styles.panel}>
         {card && object ? (
           <div className={styles.tags}>
+            <span className={styles.subject}><CardRef name={faceOf(card, object.face).name} /></span>
             {entry && !object.token ? (
               <MultiSelect
                 label="Assign deck-card tags"
@@ -177,7 +179,7 @@ export function PlaytestNotes({
             }}
           />
           <div className={styles.save}>
-            {memoryStatus && <p role="status" className={styles.muted}>{memoryStatus}</p>}
+            {memoryStatus && <p role="status" className={memoryStatus.failed ? styles.error : styles.muted}>{memoryStatus.text}</p>}
             <button type="button" className={styles.go} disabled={!c.ui.draft.text.trim() || savingMemory} onClick={() => void saveMemory()}>
               {savingMemory ? "Saving…" : "Save"}
             </button>
