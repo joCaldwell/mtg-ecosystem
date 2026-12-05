@@ -324,7 +324,7 @@ impl RulesTxn {
         spec: TokenCreationSpec,
         tapped: bool,
         cause: (BatchCause, &[u32]),
-    ) -> Result<Vec<EventFacts>, String> {
+    ) -> Result<Vec<(OccurrenceId, EventFacts)>, String> {
         create_evaluated_tokens(self, quantities, spec, tapped, cause)
     }
 
@@ -539,7 +539,7 @@ fn create_evaluated_tokens(
     spec: TokenCreationSpec,
     tapped: bool,
     (cause, path): (BatchCause, &[u32]),
-) -> Result<Vec<EventFacts>, String> {
+) -> Result<Vec<(OccurrenceId, EventFacts)>, String> {
     let creators: Vec<_> = quantities
         .into_iter()
         .filter(|(_, count)| *count > Quantity::zero())
@@ -603,7 +603,7 @@ fn create_evaluated_tokens(
     Ok(batch
         .occurrences
         .into_iter()
-        .map(|row| row.actual)
+        .map(|row| (row.id, row.actual))
         .collect())
 }
 fn apply_token_creation(
@@ -706,10 +706,14 @@ fn apply_token_cessation(
     object: ObjectId,
     event: &ProposedEvent,
 ) -> Result<EventFacts, String> {
-    if txn.cessation(txn.current(object)?).as_ref() != Some(event) {
+    let current = txn.current(object)?;
+    if txn.cessation(current).as_ref() != Some(event) {
         return Err("invalid token cessation".into());
     }
+    let from = current.zone;
     txn.retain_source_lki(object)?;
+    // CR 704.5d–e: tokens and spell copies can cease in the graveyard.
+    txn.remove_graveyard_member(object, from)?;
     txn.rules_mut().objects.remove(&object.card);
     for library in txn.rules_mut().libraries.values_mut() {
         library.retain(|c| *c != object.card);

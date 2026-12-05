@@ -426,10 +426,23 @@ fn reversed_treasure(mode: TraceMode, rest_in_peace: bool) -> (Game, ActualJourn
     if rest_in_peace {
         records.push(RIP);
     }
-    let p = prepared(&records, |mut b| {
+    let mut catalog = exact_catalog(&records);
+    let murder = catalog
+        .definitions
+        .iter_mut()
+        .find(|d| d.name == "Murder")
+        .unwrap();
+    murder.source_labels = None;
+    murder.flashback = Some(murder.characteristics.mana_cost.clone());
+    murder.capabilities = murder.requirements();
+    let graveyard = Zone::Graveyard { owner: P0 };
+    let p = {
+        let mut b = Board::new(catalog, "graveyard-cast-and-treasure")
+            .step(TurnStep::PrecombatMain)
+            .seats(2);
         b = b
             .permanent_or_hand("Rapacious Dragon", 0, 0, true)
-            .permanent_or_hand("Murder", 0, 0, true)
+            .card("Murder", 0, 0, graveyard)
             .permanent_or_hand("Korvold, Fae-Cursed King", 0, 0, false)
             .permanent_or_hand("Grizzly Bears", 1, 1, false);
         for _ in 0..5 {
@@ -438,8 +451,12 @@ fn reversed_treasure(mode: TraceMode, rest_in_peace: bool) -> (Game, ActualJourn
         if rest_in_peace {
             b = b.permanent_or_hand("Rest in Peace", 1, 1, false);
         }
-        b
-    });
+        b.card("Forest", 0, 0, graveyard)
+            .card("Island", 0, 0, graveyard)
+            .libraries("Island", 6)
+            .seed([11; 32])
+            .prepare()
+    };
     let mut g = Game::with_trace(p, mode);
     Driver::cast(&mut g, CardId(0));
     Driver::pay(&mut g, &[4, 5, 6, 7, 8]);
@@ -477,6 +494,9 @@ fn reversed_treasure(mode: TraceMode, rest_in_peace: bool) -> (Game, ActualJourn
     let korvold = Driver::object(&g, 2);
     let theirs = Driver::object(&g, 3);
     let murder = Driver::object(&g, 1);
+    let prior_pile = g.state.rules.graveyards[0].clone();
+    assert_eq!(prior_pile.len(), 3);
+    assert_eq!(prior_pile[0], murder);
     let treasure = g
         .state
         .rules
@@ -488,6 +508,7 @@ fn reversed_treasure(mode: TraceMode, rest_in_peace: bool) -> (Game, ActualJourn
     Driver::cast(&mut g, murder.card);
     Driver::pick_object(&mut g, theirs);
     let d = Driver::request(&mut g, u64::MAX);
+    assert_eq!(g.state.rules.graveyards[0], prior_pile[1..]);
     let slot = d
         .index(&Candidate::Action {
             action: Action::ActivateMana { object: treasure },
@@ -549,6 +570,20 @@ fn reversed_treasure(mode: TraceMode, rest_in_peace: bool) -> (Game, ActualJourn
         let moved = departure.zone_change().unwrap();
         assert_eq!(moved.destination, destination);
         assert_eq!(g.zone(moved.successor), Some(destination));
+        let pile = &g.state.rules.graveyards[0];
+        assert_eq!(pile[..2], prior_pile[1..]);
+        assert_eq!(
+            pile.get(2).copied(),
+            (!rest_in_peace).then_some(moved.successor)
+        );
+        checked(&g);
+        let mut forged = g.fork();
+        let (Frame::Mana { cast } | Frame::Payment { cast, .. }) = &mut forged.state.rules.frame
+        else {
+            unreachable!()
+        };
+        cast.graveyard_slot = Some(1);
+        assert!(Game::restore(g.prepared.as_ref().clone(), &forged.snapshot().unwrap()).is_err());
         if rest_in_peace {
             assert_eq!(
                 moved.redirect.as_ref().unwrap().applied,
@@ -611,6 +646,7 @@ fn reversed_treasure(mode: TraceMode, rest_in_peace: bool) -> (Game, ActualJourn
     );
     assert_eq!(triggers_from(&g, korvold), 0);
     assert_eq!(g.current(treasure).map(|o| o.zone), Ok(Zone::Battlefield));
+    assert_eq!(g.state.rules.graveyards[0], prior_pile);
     assert_eq!(g.current(korvold).unwrap().plus_one_counters, 0.into());
     (g, journal)
 }

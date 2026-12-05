@@ -544,33 +544,11 @@ fn skips_on_absent_target(node: &kir::Node) -> bool {
     kir::target_slots(&kir::Node::Do(verb)).is_empty()
 }
 
-/// CR 115.3, 608.2b: a batch consumes the entire occurrence once.
-fn batch_group_verb(verb: &Verb, count: usize) -> bool {
-    let whole = |what: &kir::SetExpr| matches!(what, kir::SetExpr::Targets { slots } if slots.iter().copied().eq(0..count as u32));
-    // CR 608.2b, 611.2c: one temporary modification of every legal member
-    // ("they each get +2/+2").
-    if let Some((what, _)) = verb.temporary_modification() {
-        return whole(what);
-    }
-    matches!(
-        verb,
-        Verb::Tap { what }
-        | Verb::Untap { what }
-        | Verb::Destroy { what, regeneration_forbidden: false }
-        | Verb::Move {
-            what,
-            to: kir::Destination::Exile | kir::Destination::OwnerHand
-                | kir::Destination::Battlefield { .. },
-        } if matches!(what, kir::SetExpr::Targets { slots } if
-            slots.iter().copied().eq(0..count as u32))
-    )
-}
-
 /// One verb consumes the occurrence as a set. Later steps can read its
 /// result. A resolution payment can guard the batch when it reads no targets.
 fn batch_group_node(node: &kir::Node, count: usize) -> bool {
     match node {
-        kir::Node::Do(verb) => batch_group_verb(verb, count),
+        kir::Node::Do(verb) => verb.batches_targets(count),
         kir::Node::Seq(nodes) => {
             let mut consumers = nodes
                 .iter()
@@ -632,7 +610,7 @@ fn validate_target_bindings(
                 TargetDomain::BattlefieldPermanent
                 | TargetDomain::ControlledBattlefieldPermanent
         )) || p.has_optional_targets()
-            || !matches!(targeted.next().and_then(kir::Node::verb), Some(verb) if batch_group_verb(verb, 1))
+            || !matches!(targeted.next().and_then(kir::Node::verb), Some(verb) if verb.batches_targets(1))
             || targeted.next().is_some()
         {
             return cell("target", "variable_count_requires_one_batch_occurrence");
@@ -727,7 +705,7 @@ fn validate_target_bindings(
             || p.instructions.iter().any(|Instruction::Kernel { node, .. }| {
                 let slots = kir::target_slots(node);
                 let slot = optional as u32;
-                slots.contains(&slot) && (slots.len() != 1
+                slots.contains(&slot) && !p.whole_target_set(node) && (slots.len() != 1
                     || !matches!(node, kir::Node::Do(
                         kir::Verb::Destroy { what, .. }
                         | kir::Verb::Tap { what }
@@ -796,13 +774,15 @@ fn validate_target_bindings(
     }
     // CR 115.3, 601.2c: each object occurrence chooses independently, with
     // its own domain and filter (a fight's two creatures, a bite's source
-    // and recipient, a mode's targets). The runtime keeps one announcement
-    // route per stack entry, so occurrences on other routes stay homogeneous.
+    // and recipient, a mode's targets). The selected program of a spell can
+    // also announce a fixed tuple of independently targeted players and
+    // permanents through the entity route (CR 700.2c).
     let independent_objects = p
         .targets
         .iter()
         .all(|t| domain(&t.domain).is_some_and(|(route, _)| route == Route::Object));
-    if !independent_objects
+    if !(independent_objects
+        || (modal && context == Some(Context::Spell) && p.uses_mixed_entity_targets()))
         && p.targets
             .windows(2)
             .any(|pair| pair[0].domain != pair[1].domain || pair[0].filter != pair[1].filter)
@@ -810,9 +790,15 @@ fn validate_target_bindings(
         return Err("mixed target domains or filters are unsupported".into());
     }
     for t in &p.targets {
-        if let TargetDomain::Stack { classes, predicate } = &t.domain {
+        if let TargetDomain::Stack {
+            classes,
+            predicate,
+            target_count,
+        } = &t.domain
+        {
             use crate::StackTargetClass::Spell;
             if classes.is_empty()
+                || target_count.is_some_and(|count| count != 1 || classes.as_slice() != [Spell])
                 || classes.windows(2).any(|pair| pair[0] >= pair[1])
                 || predicate.as_ref().is_some_and(|pred| {
                     !classes.contains(&Spell)
@@ -2386,7 +2372,7 @@ fn mana_spent_triggers(d: &Definition) -> Result<(), String> {
 }
 
 /// CR 700.2a–d: a selection announces the targets of its chosen modes.
-/// Multiple spell targets share the object announcement route.
+/// Fixed spell selections can also announce independent player and permanent slots.
 fn modal_shape(base: &SpellProgram, modal: &ModalSpell, ability: bool) -> Result<(), String> {
     let count = modal.labels.len();
     let choices = modal.announced_choices();
@@ -2425,6 +2411,19 @@ fn modal_shape(base: &SpellProgram, modal: &ModalSpell, ability: bool) -> Result
             }
             continue;
         }
+        let fixed_player_slots = !modal.repeat
+            && variant
+                .targets
+                .iter()
+                .all(|target| target.domain.is_player())
+            && !variant.has_optional_targets()
+            && variant.variable_target_count().is_none()
+            && variant.target_group().is_none()
+            && variant
+                .targets
+                .iter()
+                .all(|t| t.announcement.distinct_from.is_empty());
+        let fixed_mixed_slots = !modal.repeat && variant.uses_mixed_entity_targets();
         if variant.instructions.is_empty()
             || variant.timing != base.timing
             || !variant.additional_costs.is_empty()
@@ -2435,10 +2434,11 @@ fn modal_shape(base: &SpellProgram, modal: &ModalSpell, ability: bool) -> Result
                 .any(|i| i.source_block() != modal.source_block)
             || (variant.targets.len() > 1
                 && (ability
-                    || variant
-                        .targets
-                        .iter()
-                        .any(|t| domain(&t.domain).is_none_or(|(route, _)| route != Route::Object))))
+                    || !(fixed_player_slots
+                        || fixed_mixed_slots
+                        || variant.targets.iter().all(|t| {
+                            domain(&t.domain).is_some_and(|(route, _)| route == Route::Object)
+                        }))))
             || (variant.targets.len() > 1
                 && variant.target_group().is_none()
                 && variant.instructions.iter().any(|instruction| {

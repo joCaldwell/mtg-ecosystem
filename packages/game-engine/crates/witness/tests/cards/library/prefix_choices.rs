@@ -415,6 +415,64 @@ fn forbidden_alchemy_hides_the_card_put_into_hand() {
     assert_eq!(worlds[0], worlds[1], "the chosen copy leaked");
 }
 
+#[test]
+fn alchemy_preserves_the_known_prefix_without_revealing_graveyard_order() {
+    let make = |prefix: [&str; 4], swap_ids: bool| {
+        let mut board =
+            board(&[FORBIDDEN_ALCHEMY])
+                .seats(4)
+                .permanent_or_hand("Forbidden Alchemy", 0, 0, true);
+        for _ in 0..3 {
+            board = board.permanent_or_hand("Island", 0, 0, false);
+        }
+        for name in prefix {
+            board = board.library_card(name, 0);
+        }
+        let mut prepared = board.library_card("Plains", 0).prepare();
+        if swap_ids {
+            let mut config = prepared.config.clone();
+            config
+                .initial
+                .libraries
+                .get_mut(&PlayerId(0))
+                .unwrap()
+                .swap(1, 2);
+            prepared = witness_scenario((*prepared.catalog).clone(), config);
+        }
+        let mut game = Game::new(prepared);
+        cast(&mut game, 3);
+        assert_eq!(next_choice(&mut game).reason, Reason::ChooseInspected);
+        game
+    };
+    let mut left = make(
+        ["Grizzly Bears", "Lightning Bolt", "Forest", "Island"],
+        false,
+    );
+    let mut swapped_order = make(
+        ["Grizzly Bears", "Forest", "Lightning Bolt", "Island"],
+        false,
+    );
+    let mut swapped_ids = make(
+        ["Grizzly Bears", "Forest", "Lightning Bolt", "Island"],
+        true,
+    );
+    assert_eq!(observation(&left, 0), observation(&swapped_ids, 0));
+    assert_ne!(observation(&left, 0), observation(&swapped_order, 0));
+    assert_eq!(observers(&left), observers(&swapped_order));
+    for game in [&mut left, &mut swapped_ids, &mut swapped_order] {
+        take(game, Reason::ChooseInspected, &[CardId(4)]);
+        settle(game);
+        for card in [5, 6, 7] {
+            assert_eq!(
+                zone_of(game, CardId(card)),
+                Some(Zone::Graveyard { owner: PlayerId(0) })
+            );
+        }
+    }
+    assert_eq!(observation(&left, 0), observation(&swapped_ids, 0));
+    assert_eq!(observers(&left), observers(&swapped_order));
+}
+
 /// W9: Diabolic Vision asks its controller to order the four it did not
 /// take on top (CR 401.4) and honours that order; seats 1-3 cannot tell
 /// two orders apart.

@@ -19,6 +19,7 @@ mod discard;
 mod draw;
 mod exile;
 mod referent;
+mod retarget;
 pub(crate) use exile::exile_until_cast;
 mod for_each;
 mod gain_abilities;
@@ -1222,11 +1223,11 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
                 watched_target,
             )
         }
-        // CR 603.12: reached only as the body of the payment it reads
-        // (`compose::control::peel`).
+        // CR 603.12: the body of the payment it reads, or a reader of the
+        // action printed just before it (`compose::control::peel`).
         E::CreateReflexiveTrigger(e) => {
             reads_only(s, &["event", "effects"])?;
-            compose::resolution_triggers::paid_reflexive(e, cx.context, cx.source_block)
+            compose::resolution_triggers::reflexive(cx, e)
         }
         // CR 701.20a-b, 701.20e: a look or a reveal; a reorder of the
         // looked-at prefix is consumed with its put by the block loop.
@@ -1483,6 +1484,14 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
             )?;
             copy_spell::lower(cx, e)
         }
+        E::ChooseNewTargets(e) => {
+            reads_only(s, &["what", "who", "timing", "optional"])?;
+            retarget::choose_new(cx, e)
+        }
+        E::ChangeTargets(e) => {
+            reads_only(s, &["what", "who", "scope"])?;
+            retarget::change_all(cx, e)
+        }
         E::Counter(e) => {
             reads_only(s, &["what"])?;
             counter::lower(cx, &e.what)
@@ -1580,8 +1589,6 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
         | E::FightEachOther(_)
         | E::Modal(_)
         | E::CopyCard(_)
-        | E::ChooseNewTargets(_)
-        | E::ChangeTargets(_)
         | E::ChangeText(_)
         | E::RedirectDamage(_)
         | E::Prohibit(_)

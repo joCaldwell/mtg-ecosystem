@@ -810,7 +810,7 @@ fn quote_face_cast_cost(
     if !proposal.ordinary_graveyard()
         && matches!(proposal.cast_from, Zone::Graveyard { .. })
         && let Some(amount) = definition.graveyard_costs.iter().find_map(CostTerm::life)
-        && !txn.state.rules.players[viewer.0 as usize].can_pay_life(amount)
+        && !txn.can_pay_life(viewer, amount)?
     {
         return Err("insufficient life for graveyard cast".into());
     }
@@ -1137,6 +1137,15 @@ fn begin_spell_announcement(
         .ok_or("stack ID resource limit")?;
     txn.record_event(Event::SpellProposed { card, stack_id: id })?;
     let known_before = txn.known_hand_count(original_object.card);
+    let graveyard_slot = match cast_from {
+        Zone::Graveyard { owner } => Some(
+            txn.graveyard(owner)
+                .iter()
+                .position(|id| *id == original_object)
+                .ok_or("missing graveyard cast source")?,
+        ),
+        _ => None,
+    };
     let source = txn
         .move_object_for(
             original_object,
@@ -1169,6 +1178,7 @@ fn begin_spell_announcement(
     let effect_source_handles = txn.capture_trigger_source_handles(source)?;
     let source_facts = txn.object_before(source)?;
     let mut entry = StackInstance {
+        target_update: None,
         target_triggers: vec![],
         mode_mask: None,
         hybrid_colors: vec![],
@@ -1230,6 +1240,7 @@ fn begin_spell_announcement(
         spending_restricted: vec![],
         stack_id: id,
         original_object,
+        graveyard_slot,
         prior_passes: txn.state.rules.passes.clone(),
         mana_activations: vec![],
         undo_mana: false,
@@ -1272,6 +1283,9 @@ fn spell_announcement_frame(txn: &mut RulesTxn, cast: Casting) -> Result<Frame, 
         return txn.spell_announcement_frame(cast);
     }
     let program = txn.program_for(stack)?;
+    if program.uses_mixed_entity_targets() {
+        return Ok(Frame::EntityTargets { cast });
+    }
     Ok(match program.targets.first().map(|target| &target.domain) {
         None => txn.announcement_mana_frame(cast)?,
         Some(TargetDomain::Stack { .. }) => Frame::StackTargets { cast },
@@ -1846,6 +1860,13 @@ fn reverse_cast(
         o.controller = owner;
         o.default_controller = owner;
         o.tapped = false;
+        if let Some(slot) = cast.graveyard_slot {
+            let pile = &mut txn.rules_mut().graveyards[usize::from(owner.0)];
+            if stack.cast_from != (Zone::Graveyard { owner }) || slot > pile.len() {
+                return Err("invalid cast reversal graveyard slot".into());
+            }
+            pile.insert(slot, cast.original_object);
+        }
         // The card returns publicly to the hand it was announced from.
         if cast.revealed_hand_consumed {
             if !matches!(stack.cast_from, Zone::Hand { owner: p } if p == owner) {

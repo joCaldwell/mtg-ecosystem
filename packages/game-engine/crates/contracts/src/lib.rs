@@ -348,6 +348,9 @@ pub enum Capability {
     /// CR 602.5: a static rule that activated abilities of the affected
     /// permanents can't be activated.
     ActivationProhibitionV1,
+    /// CR 101.2: a static rule that the affected players can't take an
+    /// action (gain or lose life, lose or win the game).
+    PlayerRestrictionV1,
     /// CR 604.3, 613.4a: a characteristic-defining ability that defines the
     /// source's power and/or toughness in every zone.
     CharacteristicPowerToughnessV1,
@@ -400,6 +403,7 @@ pub enum Capability {
     StackSpellTargetV1,
     StackAbilityTargetV1,
     CounterStackObjectV1,
+    RetargetSpellV1,
     RegenerationShieldV1,
 
     ControlledCreatureSpellCopyV1,
@@ -588,6 +592,9 @@ pub enum TargetDomain {
         /// Ability alternatives have no spell characteristics.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         predicate: Option<kir::Pred>,
+        /// CR 115.7a: exact number of targets announced by the spell.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        target_count: Option<u32>,
     },
     /// CR 109.2–b, 115.2b: one spell on the stack or one permanent
     /// on the battlefield. A TargetSpec filter describes the permanent arm.
@@ -600,10 +607,22 @@ pub enum TargetDomain {
 }
 
 impl TargetDomain {
+    pub fn is_player(&self) -> bool {
+        matches!(self, Self::AnyPlayer | Self::OpponentPlayer)
+    }
+
+    pub fn is_battlefield_permanent(&self) -> bool {
+        matches!(
+            self,
+            Self::BattlefieldPermanent | Self::ControlledBattlefieldPermanent
+        )
+    }
+
     pub fn stack_spells() -> Self {
         Self::Stack {
             classes: vec![StackTargetClass::Spell],
             predicate: None,
+            target_count: None,
         }
     }
 
@@ -614,6 +633,7 @@ impl TargetDomain {
                 StackTargetClass::TriggeredAbility,
             ],
             predicate: None,
+            target_count: None,
         }
     }
 
@@ -2781,7 +2801,10 @@ fn add_program_requirements(set: &mut BTreeSet<Capability>, program: &SpellProgr
         if target.filter.as_ref().is_some_and(|filter| filter.tapped) {
             set.insert(Capability::TappedPermanentTargetV1);
         }
-        if let TargetDomain::Stack { classes, predicate } = &target.domain {
+        if let TargetDomain::Stack {
+            classes, predicate, ..
+        } = &target.domain
+        {
             for class in classes {
                 set.insert(match class {
                     StackTargetClass::Spell => Capability::StackSpellTargetV1,

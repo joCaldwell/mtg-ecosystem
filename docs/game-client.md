@@ -162,8 +162,8 @@ advised answers until the spell is cast. A mismatch, refused or ineffective
 answer, failed read, other player's decision or Stop returns payment with a
 note; while running, only Stop is offered. Other shapes use the compact form in the prompt bar, labelled with names
 and permitted images rather than handles; a number names its source. Display keeps core's exact quantities and
-states only supplied characteristics, targets, X and modes; the view gives no
-graveyard order, so a pile shows a top card only when it holds one.
+states only supplied characteristics, targets, X and modes. Each player's
+graveyard lists public handles bottom to top. The last handle names the top card.
 
 ## Native delivery and operator procedure
 

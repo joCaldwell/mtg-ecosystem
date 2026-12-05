@@ -4190,7 +4190,7 @@ fn typed_reflexive_bodies_bind_payment_source_and_child_target() {
             panic!("the printed reflexive step");
         };
         assert!(matches!(
-            resolution_triggers::paid_reflexive(&trigger, Context::Spell, 0),
+            resolution_triggers::reflexive_actor(&trigger, Context::Spell),
             Err(failure) if failure.unsupported
                 && failure.reason == "verb:create-reflexive-trigger:spell_source"
         ));
@@ -5826,4 +5826,27 @@ fn inspection_fold_rejects_a_moved_step_read() {
     };
     assert!(matches!(&members[..], [_, kir::Node::Inspect { body, .. }]
         if matches!(body.as_ref(), kir::Node::Seq(inner) if inner.len() == 2)));
+}
+
+#[test]
+fn retarget_rejects_a_spell_or_ability_without_needing_an_earlier_fence() {
+    let fixture =
+        include_str!("../../../../tests/fixtures/cards/74a7d880-5a49-412b-af4d-0b4cdb8453ee.json");
+    let edited = edit_source(fixture, |row| {
+        let text = "You may choose new targets for target spell or ability.";
+        row["source"]["oracle_text"] = text.into();
+        let result = &mut row["faces"][0]["result"];
+        let mut ability = result["abilities"][0].clone();
+        ability["effects"][0]["steps"][0]["what"]["filter"] =
+            json!({"allOf": [{"anyOf": [{"cls": "spell"}, {"cls": "ability"}]}]});
+        result["abilities"][0] = ability.clone();
+        result["lines"][0]["ability"] = ability;
+        result["lines"][0]["text"] = text.into();
+    });
+    let result = compile(CURRENT, &edited);
+    assert!(
+        matches!(result, CompileResult::Unsupported { ref reason, .. }
+            if reason == "verb:retarget:operand:spell_only"),
+        "{result:?}"
+    );
 }

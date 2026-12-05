@@ -297,9 +297,12 @@ export interface PlayAdapter {
   openPile?(id: string): void;
   /** A seat's menu, such as attacking it with every untapped creature. */
   seatMenu?(seat: string): readonly PlayMenuItem[];
-  /** Puts a card or token under a seat's control, such as by opening the
-   * host's token chooser for it. */
+  /** Puts a token under a seat's control, such as by opening the host's
+   * token chooser under the seat's `[data-play-add]` button; every seat,
+   * the viewer's too, offers it. */
   addToSeat?(seat: string): void;
+  /** The seat whose token chooser is open: its button stays shown, expanded. */
+  addingTo?: string | null;
   /** A pile's menu, such as library actions, opened by right-click or the menu key. */
   pileMenu?(id: string): readonly PlayMenuItem[];
   /** Whether a card, seat or the viewer's own handle is offered for the
@@ -324,6 +327,9 @@ export interface PlayDrawer {
   /** The content fills the drawer and scrolls itself, so its sticky headings
    * belong to its own scroll container. */
   readonly fill?: boolean;
+  /** The host's own controls name, switch and close the drawer: no head or
+   * close button and no outline; its surface lifts it off the table. */
+  readonly bare?: boolean;
 }
 
 /** What a read-only seat offers: previews only. Clicks are handled as

@@ -182,19 +182,30 @@ impl PendingBatch {
                 else {
                     return Err("destruction batch requires a destruction instruction".into());
                 };
-                let targets = match what {
-                    SetExpr::One {
-                        object: Ref::Source,
-                    } => Some(vec![game.entry(frame.stack_id)?.source_id()?]),
-                    SetExpr::One {
-                        object: Ref::Target { slot },
-                    } => Some(game.legal_kernel_object_targets(frame, std::slice::from_ref(slot))?),
-                    SetExpr::Targets { slots } => {
-                        Some(game.legal_kernel_object_targets(frame, slots)?)
-                    }
-                    SetExpr::Matching { .. } => None,
-                    _ => return Err("unsupported destruction batch operands".into()),
-                };
+                // A union admits the members its parts name (CR 608.2c);
+                // any filter part leaves membership to the filter.
+                let mut targets = Some(Vec::new());
+                for part in what.parts() {
+                    let named = match part {
+                        SetExpr::One {
+                            object: Ref::Source,
+                        } => Some(vec![game.entry(frame.stack_id)?.source_id()?]),
+                        SetExpr::One {
+                            object: Ref::Target { slot },
+                        } => Some(
+                            game.legal_kernel_object_targets(frame, std::slice::from_ref(slot))?,
+                        ),
+                        SetExpr::Targets { slots } => {
+                            Some(game.legal_kernel_object_targets(frame, slots)?)
+                        }
+                        SetExpr::Matching { .. } => None,
+                        _ => return Err("unsupported destruction batch operands".into()),
+                    };
+                    targets = targets.zip(named).map(|(mut ids, named)| {
+                        ids.extend(named);
+                        ids
+                    });
+                }
                 if self.cause != game.instruction_cause(frame, block)?
                     || !self.occurrences.iter().all(|event| {
                         matches!(event, ProposedEvent::DestroyPermanent { object }

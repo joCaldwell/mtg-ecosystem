@@ -287,10 +287,8 @@ fn tower_orders_its_costs_inside_the_poachers_mana_window() {
 }
 
 #[test]
-fn exact_blood_terms_coalesce_equivalent_orders() {
-    // Synthetic artifact with the exact cost and draw of the excluded Blood
-    // record at current-cut archive line 619. The cut has no admitted card
-    // combining tap, discard a card, and sacrifice this permanent.
+fn discard_and_sacrifice_costs_keep_distinct_graveyard_orders() {
+    // Put Blood's costs on a nontoken so both cards stay in the graveyard.
     let mut catalog = FixtureCatalog::Witness.get().clone();
     let artifact = catalog
         .definitions
@@ -348,7 +346,7 @@ fn exact_blood_terms_coalesce_equivalent_orders() {
     }];
     artifact.capabilities = artifact.requirements();
     artifact.validate().unwrap();
-    let mut g = Game::new(
+    let g = Game::new(
         board_with_catalog(&[], catalog)
             .permanent_or_hand("Sol Ring", 0, 0, false)
             .permanent_or_hand("Forest", 0, 0, false)
@@ -356,21 +354,33 @@ fn exact_blood_terms_coalesce_equivalent_orders() {
             .libraries("Island", 2)
             .prepare(),
     );
-    begin(&mut g);
-    Driver::pay(&mut g, &[1]);
-    let discard = Driver::object(&g, 2);
-    pick(
-        &mut g,
-        0,
-        Reason::ChosenObjectCost {
-            action: ChosenCostAction::Discard,
-        },
-        &[Candidate::Object { object: discard }],
-    );
-    settle(&mut g);
-    assert_eq!(zone(&g, 0), Some(Zone::Graveyard { owner: PlayerId(0) }));
-    assert_eq!(zone(&g, 2), Some(Zone::Graveyard { owner: PlayerId(0) }));
-    assert_eq!(hand_size(&g, 0), 1);
+    for (order, pile) in [(vec![0, 1, 2], [2, 0]), (vec![0, 2, 1], [0, 2])] {
+        let mut g = g.fork();
+        begin(&mut g);
+        Driver::pay(&mut g, &[1]);
+        let discard = Driver::object(&g, 2);
+        pick(
+            &mut g,
+            0,
+            Reason::ChosenObjectCost {
+                action: ChosenCostAction::Discard,
+            },
+            &[Candidate::Object { object: discard }],
+        );
+        // CR 601.2h, 404.2: the player can order the two separate costs,
+        // and the last card to move ends up on top.
+        let choice = Driver::request(&mut g, 1);
+        assert_eq!(choice.reason, Reason::OrderCosts);
+        let answer = choice.pick_one(&Candidate::CostTerm { order }).unwrap();
+        g.respond(choice.player, choice.id, answer).unwrap();
+        settle(&mut g);
+        assert_eq!(
+            g.state.rules.graveyards[0],
+            pile.map(|card| Driver::object(&g, card))
+        );
+        assert_eq!(hand_size(&g, 0), 1);
+        assert_recoverable((&g).into());
+    }
 }
 
 #[test]

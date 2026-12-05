@@ -600,6 +600,10 @@ export type SetExpr =
       filter: Pred;
       set: "result";
       step: number;
+    }
+  | {
+      parts: SetExpr[];
+      set: "union";
     };
 export type ZoneExpr =
   | {

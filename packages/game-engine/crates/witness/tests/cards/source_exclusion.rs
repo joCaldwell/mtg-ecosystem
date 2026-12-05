@@ -397,8 +397,22 @@ fn toils_copy_rejects_duplicate_targets_and_keeps_an_illegal_original_slot() {
     let duplicate = retarget(ring, ring);
     assert!(g.respond(decision.player, decision.id, duplicate).is_err());
     checked(&g);
-    g.respond(decision.player, decision.id, retarget(bears, forest))
-        .unwrap();
+    // The old Bears incarnation is no longer projectable. An empty pick
+    // keeps it without making it a candidate for a new target.
+    assert!(
+        !decision
+            .candidates
+            .contains(&Candidate::Object { object: bears })
+    );
+    let forest_pick = decision.test_index(Candidate::Object { object: forest });
+    g.respond(
+        decision.player,
+        decision.id,
+        Answer::Pick {
+            picks: vec![vec![], vec![forest_pick]],
+        },
+    )
+    .unwrap();
     assert_eq!(Driver::request(&mut g, 1).reason, Reason::Priority);
     let copy = g.state.rules.stack.last().unwrap();
     assert_ne!(copy.id, original);

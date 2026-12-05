@@ -150,6 +150,47 @@ fn discard_two_keeps_the_prefix_private_and_pays_only_on_completion() {
 }
 
 #[test]
+fn paid_discard_two_publishes_the_same_cards_and_handles() {
+    let [mut left, mut right] = [
+        (["Forest", "Grizzly Bears", "Island"], [1, 2]),
+        (["Grizzly Bears", "Island", "Forest"], [1, 3]),
+    ]
+    .map(|(hand, picks)| {
+        let mut fixture = board(&[(INFESTATION, Some(Tiers::EXECUTES))]).permanent_or_hand(
+            "Zombie Infestation",
+            0,
+            0,
+            false,
+        );
+        for name in hand {
+            fixture = fixture.permanent_or_hand(name, 0, 0, true);
+        }
+        let mut game = Game::new(fixture.prepare());
+        let source = Driver::object(&game, 0);
+        Driver::action(&mut game, activate(source, 0));
+        (game, picks)
+    });
+    for step in 0..2 {
+        for (game, picks) in [&mut left, &mut right] {
+            let decision = expect(game, 0, reason(ChosenCostAction::Discard));
+            let chosen = Driver::object(game, picks[step]);
+            assert!(offered_objects(&decision).contains(&chosen));
+        }
+        assert_eq!(observation(&left.0, 1), observation(&right.0, 1));
+        for (game, picks) in [&mut left, &mut right] {
+            Driver::pick_object(game, Driver::object(game, picks[step]));
+        }
+    }
+    for (game, _) in [&mut left, &mut right] {
+        expect(game, 0, Reason::Priority);
+        assert_recoverable((&*game).into());
+        settle(game);
+        assert_eq!(hand_size(game, 0), 1);
+    }
+    assert_eq!(observation(&left.0, 1), observation(&right.0, 1));
+}
+
+#[test]
 fn tap_two_targets_first_and_another_activation_can_untap_a_paid_object() {
     let prepared = board(&[(CLOCK, Some(Tiers::EXECUTES))])
         .permanent_or_hand("Clock of Omens", 0, 0, false)
@@ -497,6 +538,7 @@ fn graveyard_exile_follows_mana_and_moves_only_own_cards() {
         .get_mut(&moved.card)
         .unwrap()
         .zone = yard(0);
+    forged.state.rules.graveyards[0].push(moved);
     assert!(
         forged
             .validate_state()

@@ -520,6 +520,10 @@ fn static_interference(
                         }
                     }
             }
+            // CR 101.2, 119.8: a player rule reads no object state a tap
+            // changes, so only a condition can switch it on mid-sequence.
+            // Each life payment it forbids is already unoffered.
+            StaticRule::PlayerRestriction(_) => condition.is_some(),
             StaticRule::Combat { .. }
             | StaticRule::CantBeCountered { .. }
             | StaticRule::RestrictStackActions

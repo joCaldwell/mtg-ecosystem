@@ -44,11 +44,6 @@ fn move_library_cards_to_graveyard(
             Default::default(),
         )?);
     }
-    // These exact successors are now public. Allocation follows the public move
-    // order, never hidden physical IDs; the enclosing staged batch owns rollback.
-    for movement in &movements {
-        txn.capture_trigger_source_handles(movement.successor)?;
-    }
     Ok(movements)
 }
 fn apply_mill(

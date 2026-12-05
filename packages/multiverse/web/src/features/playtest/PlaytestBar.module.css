@@ -83,7 +83,7 @@
 }
 .turn b { color: var(--text); font-weight: 650; }
 .rule { flex: none; width: 1px; height: 20px; margin-inline: 4px; background: var(--line); }
-.track { display: flex; align-items: center; gap: 2px; }
+.track { display: flex; align-items: center; gap: 4px; }
 .step {
   position: relative;
   display: inline-flex;
@@ -99,15 +99,6 @@
   white-space: nowrap;
   cursor: pointer;
   transition: background var(--fast), color var(--fast);
-}
-.step + .step::before {
-  content: "";
-  position: absolute;
-  inset-inline-start: -2px;
-  width: 2px;
-  height: 2px;
-  border-radius: 50%;
-  background: rgb(255 255 255 / .22);
 }
 .step[data-passed] { color: var(--muted); }
 .step[data-skipped]:not([aria-current]) { text-decoration: line-through rgb(255 255 255 / .3); }
@@ -254,6 +245,8 @@
   background: var(--surface);
   box-shadow: 0 16px 40px rgb(0 0 0 / .65);
 }
+/* A two-choice menu needs no room for a label beside its choices. */
+.menuNarrow { min-width: 10rem; }
 .menuNote { max-width: 20rem; margin: 0; padding: 6px 8px 8px; color: var(--muted); font-size: 12.5px; }
 .menu { display: grid; }
 .menuRule { height: 1px; margin: 4px 6px; border: 0; background: var(--line); }
@@ -276,9 +269,10 @@
 .menuItem:focus-visible, .menuItem:hover:not(:disabled) { background: rgb(255 255 255 / .07); color: var(--text); }
 .menuItem:disabled { color: var(--disabled-ink); cursor: default; }
 .menuItem .keys { padding-inline-start: 16px; }
-/* A toggle's check, drawn while it is on. */
+/* A toggle's or choice's check, drawn while it is on. */
 .slot { flex: none; width: 15px; height: 15px; margin-inline-end: 8px; }
-[role="menuitemcheckbox"][aria-checked="true"] > .slot {
+[role="menuitemcheckbox"][aria-checked="true"] > .slot,
+[role="menuitemradio"][aria-checked="true"] > .slot {
   background: currentColor;
   mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3.5 8.5 6.5 11.5 12.5 5'/%3E%3C/svg%3E") center / contain no-repeat;
 }
@@ -323,7 +317,6 @@
    key away (Space, Shift+Space). */
 @media (max-width: 75rem) {
   .step:not([aria-current]) { display: none; }
-  .step::before { display: none; }
 }
 @media (max-width: 52rem) {
   .title, .turn, .dayNight, .center > .rule, .turnRow > .rule { display: none; }

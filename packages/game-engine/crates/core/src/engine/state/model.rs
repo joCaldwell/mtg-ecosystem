@@ -53,9 +53,6 @@ pub struct Player {
     pub last_known: Option<PlayerLastKnown>,
 }
 impl Player {
-    pub fn can_pay_life(&self, amount: &Quantity) -> bool {
-        *amount == Quantity::zero() || (*amount > Quantity::zero() && self.life >= *amount)
-    }
     pub(in crate::engine) fn lose_life(&mut self, amount: &Quantity) -> (Quantity, Quantity) {
         let previous = self.life.clone();
         self.life.subtract(amount);
@@ -330,6 +327,9 @@ impl StackDeparture {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct StackInstance {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(in crate::engine) target_update: Option<spell_copy::TargetUpdateId>,
+
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(in crate::engine) target_triggers: Vec<triggers::TargetTriggerDraft>,
     /// Private program key. Repeat declarations use an ordinal.

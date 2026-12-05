@@ -121,7 +121,14 @@ impl OperandClass {
                 Some(Self::StepResult)
             }
             SetExpr::Revealed { .. } => Some(Self::Bound),
+            // Each part is classified on its own (`sets`).
+            SetExpr::Union { .. } => None,
         }
+    }
+
+    /// Every part of a set operand (CR 608.2c, 700.1).
+    pub fn sets(set: &SetExpr) -> Vec<Option<Self>> {
+        set.parts().iter().map(Self::set).collect()
     }
 
     /// Every recipient part of a damage step (CR 120.2).
@@ -766,10 +773,13 @@ impl<'a> Evaluated<'a> {
                 (slot(1), OperandClass::amount(amount)),
             ],
             Self::Shuffle { player } => vec![(slot(0), OperandClass::player(player))],
-            Self::TapStatus { what, .. }
-            | Self::Destroy { what, .. }
-            | Self::GrantPlay { what, .. }
-            | Self::Play { what, .. } => vec![(slot(0), OperandClass::set(what))],
+            Self::TapStatus { what, .. } | Self::Destroy { what, .. } => OperandClass::sets(what)
+                .into_iter()
+                .map(|class| (slot(0), class))
+                .collect(),
+            Self::GrantPlay { what, .. } | Self::Play { what, .. } => {
+                vec![(slot(0), OperandClass::set(what))]
+            }
             Self::ChangeFace { what, .. } | Self::Counter { what } => {
                 vec![(slot(0), OperandClass::reference(what))]
             }
@@ -810,7 +820,10 @@ impl<'a> Evaluated<'a> {
                 (slot(1), OperandClass::amount(count)),
             ],
             Self::Move { what, to } => {
-                let mut out = vec![(slot(0), OperandClass::set(what))];
+                let mut out: Vec<_> = OperandClass::sets(what)
+                    .into_iter()
+                    .map(|class| (slot(0), class))
+                    .collect();
                 if let Destination::Battlefield { controller, .. } = to {
                     out.push((slot(1), OperandClass::player(controller)));
                 }
@@ -1130,6 +1143,74 @@ pub fn step_producer_verb(node: &Node) -> Option<(&Verb, Option<u32>)> {
             ..
         } => Some((node.verb()?, Some(0))),
         _ => None,
+    }
+}
+
+/// Why an instruction cannot be the event of a "When you do" trigger
+/// ([`performed_producer`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PerformedRejection {
+    /// Not a direct or optional action: a payment's decision is
+    /// [`super::ReflexiveWhen::Paid`]'s event (CR 118.12, 603.12a).
+    Producer,
+    /// The verb's result amount has not been checked to count its action.
+    Verb,
+    /// Not the ability controller's own action.
+    Actor,
+}
+
+impl PerformedRejection {
+    /// The checker's and the compiler's shared name.
+    pub fn detail(self) -> &'static str {
+        match self {
+            Self::Producer => "reflexive trigger producer",
+            Self::Verb => "reflexive trigger performed verb",
+            Self::Actor => "reflexive trigger actor",
+        }
+    }
+}
+
+/// CR 603.12, 603.12a: the action `node` performs, when "When you do"
+/// may read it as the trigger event: the ability controller's own direct
+/// or optional action whose result amount counts how much of it happened.
+/// The one rule for the compiler, the checker and core.
+///
+/// * Created tokens, however many a replacement made (CR 111.1, 614.1).
+/// * Cards milled: as many as possible (CR 701.17b-c).
+/// * Permanents sacrificed, a redirected one included (CR 701.21a, 614.6).
+/// * Objects moved to exile or the battlefield: only those that reached
+///   the verb's destination (CR 608.2c, 614.6).
+///
+/// Any other verb or destination rejects by name until its amount is
+/// checked.
+pub fn performed_producer(node: &Node) -> Result<&Verb, PerformedRejection> {
+    let verb = match node {
+        Node::Do(verb) => verb,
+        Node::Optional { chooser, node } => {
+            let Node::Do(verb) = node.as_ref() else {
+                return Err(PerformedRejection::Producer);
+            };
+            if !chooser.is_you() {
+                return Err(PerformedRejection::Actor);
+            }
+            verb
+        }
+        _ => return Err(PerformedRejection::Producer),
+    };
+    let own = match verb {
+        Verb::CreateTokens { controller, .. } => controller.is_you(),
+        Verb::Mill { player, .. } | Verb::Sacrifice { player, .. } => player.is_you(),
+        // CR 608.2c: the resolving ability's controller moves it.
+        Verb::Move {
+            to: Destination::Exile | Destination::Battlefield { .. },
+            ..
+        } => true,
+        _ => return Err(PerformedRejection::Verb),
+    };
+    if own {
+        Ok(verb)
+    } else {
+        Err(PerformedRejection::Actor)
     }
 }
 

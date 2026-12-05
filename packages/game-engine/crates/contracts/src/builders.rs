@@ -94,6 +94,23 @@ impl TargetSpec {
 }
 
 impl SpellProgram {
+    /// CR 601.2c, 700.2c: independent required occurrences in a selected
+    /// modal program can bind players and permanents in one ordered tuple.
+    pub fn uses_mixed_entity_targets(&self) -> bool {
+        self.variable_target_count.is_none()
+            && self.targets.iter().any(|t| t.domain.is_player())
+            && self
+                .targets
+                .iter()
+                .any(|t| t.domain.is_battlefield_permanent())
+            && self.targets.iter().all(|t| {
+                (t.domain.is_player() || t.domain.is_battlefield_permanent())
+                    && !t.announcement.optional
+                    && t.announcement.distinct_from.is_empty()
+                    && !t.selection_id.contains('/')
+            })
+    }
+
     pub fn has_optional_targets(&self) -> bool {
         self.targets
             .iter()
@@ -106,6 +123,19 @@ impl SpellProgram {
             .iter()
             .take_while(|target| !target.announcement.optional)
             .count()
+    }
+
+    /// CR 115.3, 608.2b: one instruction acts on every announced battlefield
+    /// target as one set ("destroy target A and up to one other target B").
+    /// An unchosen or illegal optional slot leaves the set smaller; it does
+    /// not skip the instruction.
+    pub fn whole_target_set(&self, node: &kir::Node) -> bool {
+        self.targets
+            .iter()
+            .all(|target| target.domain.is_battlefield_permanent())
+            && node
+                .verb()
+                .is_some_and(|verb| verb.batches_targets(self.targets.len()))
     }
 
     /// The variable bound for a single simultaneous target occurrence.

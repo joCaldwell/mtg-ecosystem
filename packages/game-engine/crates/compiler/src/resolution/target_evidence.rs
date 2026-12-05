@@ -284,24 +284,27 @@ impl<'a> Paths<'a> {
         }
     }
 
+    fn target_anaphor(&self, path: &str) -> bool {
+        // The account ties a zone owner's "their" to its printed subject.
+        matches!(
+            self.object(path),
+            Some(ast::ObjectRef::It(_) | ast::ObjectRef::That(_) | ast::ObjectRef::ChoiceResult(_))
+        ) || matches!(
+            self.player(path),
+            Some(ast::PlayerRef::ThatPlayer(_) | ast::PlayerRef::They(_))
+        ) || self.their_zone(path)
+    }
+
     fn announced<'b>(&self, path: &str, targets: &'b [TargetSpec]) -> Option<&'b TargetSpec> {
         if let Some(selection) = self.selection_id(path) {
             return targets
                 .iter()
                 .find(|target| target.selection_id == selection);
         }
-        let object = self.object(path);
-        // The account ties a zone owner's "their" to its printed subject.
-        let antecedent = matches!(
-            object,
-            Some(ast::ObjectRef::It(_) | ast::ObjectRef::That(_) | ast::ObjectRef::ChoiceResult(_))
-        ) || matches!(
-            self.player(path),
-            Some(ast::PlayerRef::ThatPlayer(_) | ast::PlayerRef::They(_))
-        ) || self.their_zone(path);
-        if !antecedent {
+        if !self.target_anaphor(path) {
             return None;
         }
+        let object = self.object(path);
         match targets {
             [sole] => Some(sole),
             // A declared group supplies one printed occurrence, even when
@@ -490,28 +493,26 @@ pub(super) fn verify(
         // the occurrence the account announced as `k` in the same scope;
         // that occurrence's selection must be announced at `k`.
         let count_owner = paths.count_owner(path);
+        let (mode, _) = mode_split(path);
+        let modal_anaphor = !mode.is_empty() && paths.target_anaphor(path);
+        let player_owner = count_owner || (modal_anaphor && paths.their_zone(path));
         let occurrence = || {
-            (paths.indirect_object(path) || count_owner).then_some(())?;
+            (paths.indirect_object(path) || count_owner || modal_anaphor).then_some(())?;
             block.refs.iter().find_map(|entry| match entry {
                 RefEntry::Ref(occurrence)
                     if occurrence.scope == reference.scope
+                        && mode_split(&occurrence.path).0 == mode
                         && *occurrence.r#ref == *reference.r#ref =>
                 {
                     let selection = paths.selection_id(&occurrence.path)?;
                     targets.iter().find(|t| {
-                        t.selection_id == selection
-                            && (!count_owner
-                                || matches!(
-                                    t.domain,
-                                    mtg_contracts::TargetDomain::AnyPlayer
-                                        | mtg_contracts::TargetDomain::OpponentPlayer
-                                ))
+                        t.selection_id == selection && (!player_owner || t.domain.is_player())
                     })
                 }
                 _ => None,
             })
         };
-        let announced = if count_owner {
+        let announced = if count_owner || modal_anaphor {
             occurrence()
         } else {
             paths.announced(path, targets).or_else(occurrence)
@@ -671,6 +672,45 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn a_modal_zone_owner_needs_the_printed_player_of_its_own_mode() {
+        let spell = ability(
+            include_str!(
+                "../../../../tests/fixtures/cards/350f5c0a-563f-41c5-8f7b-10f409bb4d3b.json"
+            ),
+            "spell",
+        );
+        let slots = [
+            TargetSpec::new(0, "line:1:1", mtg_contracts::TargetDomain::AnyPlayer),
+            TargetSpec::new(
+                1,
+                "line:2:2",
+                mtg_contracts::TargetDomain::BattlefieldPermanent,
+            ),
+            TargetSpec::new(2, "line:3:1", mtg_contracts::TargetDomain::AnyPlayer),
+        ];
+        let life = "/effects/0/steps/0/options/0/effects/0/steps/0/who";
+        let shuffler = "/effects/0/steps/0/options/2/effects/0/steps/0/who";
+        let owner = "/effects/0/steps/0/options/2/effects/0/steps/0/library/owner";
+        let account = |owner_slot, include_shuffler| {
+            let mut refs = vec![
+                json!({"path": life, "ref": {"ref":"target", "slot": 0}}),
+                json!({"path": owner, "ref": {"ref":"target", "slot": owner_slot}}),
+            ];
+            if include_shuffler {
+                refs.push(json!({"path": shuffler, "ref": {"ref":"target", "slot": 2}}));
+            }
+            serde_json::from_value(json!({
+                "refs":refs,"steps":[],"spans":{"certificate":{"bytes":0,"segments":[]}}
+            }))
+            .unwrap()
+        };
+        assert!(verify(&account(2, true), &spell, &slots, None).is_ok());
+        assert!(verify(&account(0, true), &spell, &slots, None).is_err());
+        assert!(verify(&account(2, false), &spell, &slots, None).is_err());
+        assert!(verify(&account(0, false), &spell, &slots[..1], None).is_err());
     }
 
     #[test]

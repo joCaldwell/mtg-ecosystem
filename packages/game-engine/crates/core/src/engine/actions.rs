@@ -145,6 +145,7 @@ pub struct GrantorRecord {
 #[serde(tag = "choice", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ResolutionChoice {
     CopyTargets { progress: spell_copy::CopyProgress },
+    Retarget { affected: StackId },
 }
 impl RulesTxn {
     #[inline]
@@ -602,6 +603,10 @@ fn actions_request(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
             frame,
             choice: ResolutionChoice::CopyTargets { progress },
         } => txn.copy_target_request(frame, progress),
+        Frame::ResolutionChoice {
+            frame,
+            choice: ResolutionChoice::Retarget { affected },
+        } => txn.retarget_request(frame, *affected),
         _ => Ok(None),
     }
 }
@@ -634,6 +639,10 @@ fn actions_step(txn: &mut RulesTxn, frame: Frame) -> Result<(), String> {
         } => {
             return txn.copy_target_step(frame, progress);
         }
+        Frame::ResolutionChoice {
+            frame,
+            choice: ResolutionChoice::Retarget { affected },
+        } => return txn.retarget_step(frame, affected),
         _ => return Err("action frame invariant".into()),
     }
     Ok(())
@@ -855,6 +864,13 @@ fn validate_actions_state(txn: &RulesTxn) -> Result<(), String> {
     } = &txn.state.rules.frame
     {
         txn.validate_copy_choice(frame, progress)?;
+    }
+    if let Frame::ResolutionChoice {
+        frame,
+        choice: ResolutionChoice::Retarget { affected },
+    } = &txn.state.rules.frame
+    {
+        txn.retarget_request(frame, *affected)?;
     }
     Ok(())
 }

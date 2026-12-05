@@ -499,7 +499,7 @@ fn next_entry_question(
         };
         let mut total = committed.clone();
         total.add(&amount);
-        if !txn.can_pay_entry_life(player, &total) {
+        if !txn.can_pay_entry_life(player, &total)? {
             continue;
         }
         match answered.next() {
@@ -563,7 +563,11 @@ fn valid_entry_answers(
             .is_some_and(|card| card.owner == player)
     };
     let ordered = |ids: &[ObjectId]| {
-        ids.windows(2).all(|w| w[0] < w[1]) && ids.iter().all(|o| found.contains(o))
+        let positions = ids
+            .iter()
+            .map(|id| found.iter().position(|row| row == id))
+            .collect::<Option<Vec<_>>>();
+        positions.is_some_and(|positions| positions.windows(2).all(|w| w[0] < w[1]))
     };
     let auras: Vec<_> = hosts.iter().map(|(aura, _)| *aura).collect();
     for (aura, host) in hosts {
@@ -618,9 +622,6 @@ fn valid_entry_answers(
     }
     if found.is_empty()
         || found.len() > maximum
-        || !found
-            .windows(2)
-            .all(|w| w[0].card < w[1].card && w[0] < w[1])
         || !found.iter().all(owned)
         || !ordered(&auras)
         || !ordered(&asked)
@@ -636,12 +637,6 @@ fn valid_entry_answers(
     // remaining life covered (CR 119.4), by the printed definitions.
     let mut committed = Quantity::zero();
     let mut answered = paid.iter().peekable();
-    let life = txn
-        .state
-        .rules
-        .players
-        .get(usize::from(player.0))
-        .ok_or("missing searcher")?;
     for object in found {
         let Some(next) = answered.peek() else {
             break;
@@ -661,7 +656,7 @@ fn valid_entry_answers(
         total.add(&amount);
         // Only an affordable payment is ever asked (CR 119.4), and an
         // affordable one is never skipped.
-        let affordable = life.can_pay_life(&total);
+        let affordable = txn.can_pay_life(player, &total)?;
         if next.0 == *object {
             if !affordable {
                 return Ok(false);

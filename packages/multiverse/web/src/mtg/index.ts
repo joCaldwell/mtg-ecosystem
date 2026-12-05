@@ -3,6 +3,7 @@ export { DeckArt } from "./DeckArt.tsx";
 export { COLOR_NAMES } from "./manaSymbols.ts";
 export { ManaSymbol } from "./ManaSymbol.tsx";
 export { ManaCost } from "./ManaCost.tsx";
+export { CardResult, type CardResultProps } from "./CardResult.tsx";
 export { Price } from "./Price.tsx";
 export { ColorIdentity } from "./ColorIdentity.tsx";
 export { OracleText } from "./OracleText.tsx";
@@ -11,7 +12,7 @@ export { CardImage } from "./CardImage.tsx";
 export { CardLookupProvider, useCardLookup } from "./CardLookup.tsx";
 export { CardHoverProvider, useCardHover, useCardInspect, HOVER_DELAY_MS } from "./CardHover.tsx";
 export { CardSheet } from "./CardSheet.tsx";
-export { CardOpenProvider, CardRef } from "./CardRef.tsx";
+export { CardArtProvider, CardOpenProvider, CardRef } from "./CardRef.tsx";
 export { RichText, InlineText } from "./RichText.tsx";
 
 export { DeckThumbnail } from "./DeckThumbnail.tsx";

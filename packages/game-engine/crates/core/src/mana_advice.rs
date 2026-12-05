@@ -2,7 +2,8 @@
 //! hidden hands, library order, receipts or query recovery data are consulted.
 use crate::query;
 use mtg_contracts::kir::{
-    Amount, Atom, Change, Layer, Pred, Ref, Scope, SetExpr, SubtypeFamily, SubtypeOp, ZoneExpr,
+    Amount, Atom, Change, Layer, PlayerAction, Pred, Ref, Scope, SetExpr, SubtypeFamily, SubtypeOp,
+    ZoneExpr,
 };
 use mtg_contracts::mana_spend::spend;
 use mtg_contracts::predefined_tokens::PrintedAbilities;
@@ -1198,10 +1199,13 @@ fn plan_quote(
             continue;
         };
         let land = c.has_type(CardKind::Land);
+        // CR 119.4, 119.8: the life the viewer can pay. One who can't lose
+        // life pays only 0, and the view proves that rule's absence.
         let life = view
             .players
             .iter()
             .find(|p| p.player == view.viewer)
+            .filter(|p| !p.restrictions.contains(&PlayerAction::LoseLife))
             .map(|p| p.life.clone())
             .unwrap_or_default();
         let printed = printed_mana(o, d, &loss)
@@ -1410,7 +1414,10 @@ pub fn first_announcement<T>(
             .iter()
             .filter(|c| **c == HybridPayment::PayTwoLife)
             .count();
-        let payable = life == 0 || payer.life >= Quantity::from(2 * life as i64);
+        // CR 119.8: no life payment other than 0 while the payer can't lose life.
+        let payable = life == 0
+            || (payer.life >= Quantity::from(2 * life as i64)
+                && !payer.restrictions.contains(&PlayerAction::LoseLife));
         if payable && let Some(found) = fund(&choices) {
             return Some((choices, found));
         }

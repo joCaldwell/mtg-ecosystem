@@ -138,7 +138,7 @@ pub(super) fn lower(
     if is_set(what) {
         let what = match graveyard_set(cx, what)? {
             Some(set) => set,
-            None => lower_board_set(what, cx.context)?,
+            None => referent::board_set(cx, what)?,
         };
         return Ok(cx.act(Verb::Move {
             what,

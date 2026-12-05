@@ -672,6 +672,7 @@ fn reverse_mana_activation(
             {
                 return Err("sacrificed mana source changed".into());
             }
+            txn.remove_graveyard_member(now.id, destination)?;
             // CR 733.1: the exact row the activation began with,
             // including loyalty, its use, attachment, transforms and
             // face-down status.

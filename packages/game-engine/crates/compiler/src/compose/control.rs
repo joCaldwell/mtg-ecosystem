@@ -207,7 +207,9 @@ pub(super) fn peel_at<'e>(effects: &'e [ast::Sentence], root: &str) -> Result<Pe
             wraps[may].end = steps.len();
         }
         // CR 603.12: a reflexive trigger here is the body of the payment
-        // it follows; any other preceding action is a result read.
+        // it follows. Otherwise "When you do" reads the action of the
+        // one-step sentence printed just before it, whose result says
+        // whether it was performed; any other preceding action rejects.
         let paid = matches!(payment, Some(Kind::Pays { .. }));
         if !paid
             && sentence
@@ -215,10 +217,20 @@ pub(super) fn peel_at<'e>(effects: &'e [ast::Sentence], root: &str) -> Result<Pe
                 .iter()
                 .any(|step| matches!(step, ast::Effect::CreateReflexiveTrigger(_)))
         {
-            return Err(unsupported(
-                "effects.steps",
-                "verb:create-reflexive-trigger:preceding_action",
-            ));
+            let producer = index
+                .checked_sub(1)
+                .filter(|_| reflexive_reader(sentence))
+                .filter(|before| sole_action(&effects[*before]));
+            let Some(before) = producer else {
+                return Err(unsupported(
+                    "effects.steps",
+                    "verb:create-reflexive-trigger:preceding_action",
+                ));
+            };
+            crate::references::performed_reflexive(
+                format!("{root}/effects/{index}/steps/0"),
+                format!("{root}/effects/{before}/steps/0"),
+            );
         }
         // CR 608.2c: where the condition is printed does not change it.
         if let Some(kind) = payment.take() {
@@ -437,6 +449,21 @@ fn reflexive_reader(sentence: &ast::Sentence) -> bool {
         steps,
     } if matches!(steps.as_slice(), [ast::Effect::CreateReflexiveTrigger(trigger)]
         if super::resolution_triggers::performed_by_you(trigger)))
+}
+
+/// A sentence that is one unconditioned action, which a following "When
+/// you do" can read (CR 603.12).
+fn sole_action(sentence: &ast::Sentence) -> bool {
+    matches!(sentence, ast::Sentence {
+        condition: None,
+        condition_kind: None,
+        condition_position: None,
+        otherwise: None,
+        bindings: None,
+        after_conditional: None,
+        steps,
+    } if matches!(steps.as_slice(), [step]
+        if !matches!(step, ast::Effect::CreateReflexiveTrigger(_))))
 }
 
 /// Append one typed printed step's core steps, each with the printed step
@@ -2067,7 +2094,8 @@ fn may_move(node: &Node) -> bool {
             | V::PartitionLibraryTop { .. } => true,
             // CR 704.3: damage is acted on by state-based actions, which
             // are not checked while a spell or ability resolves.
-            V::SetDesignation { .. }
+            V::RetargetSpell { .. }
+            | V::SetDesignation { .. }
             | V::GainLife { .. }
             | V::LoseLife { .. }
             | V::Fight { .. }

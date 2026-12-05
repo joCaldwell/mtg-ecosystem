@@ -454,6 +454,9 @@ struct StepProducer {
     /// Even an empty mandatory discard or sacrifice round settles its
     /// player projection. A guarded leaf can skip the round altogether.
     settled_group_movement: bool,
+    /// CR 603.12: whether "When you do" may read this step, and whether
+    /// it is then a move ([`signatures::performed_producer`]).
+    performed: Result<bool, signatures::PerformedRejection>,
 }
 
 impl StepProducer {
@@ -494,6 +497,8 @@ impl StepProducer {
                 _ => false,
             },
             settled_group_movement: node.verb().and_then(group_movement_player).is_some(),
+            performed: signatures::performed_producer(node)
+                .map(|verb| matches!(verb, Verb::Move { .. })),
         })
     }
 }
@@ -506,6 +511,50 @@ fn kind<T>(detail: impl Into<String>) -> Result<T, KirError> {
 }
 fn unaudited<T>(detail: impl Into<String>) -> Result<T, KirError> {
     Err(KirError::Unaudited(detail.into()))
+}
+
+/// CR 608.2c, 700.1: a union holds two or more distinct, non-union parts
+/// that no simpler set denotes: announced parts are one `Targets` part and
+/// filters of one zone are one `Matching` part with `AnyOf`.
+fn union_shape(parts: &[SetExpr]) -> Result<(), KirError> {
+    if parts.len() < 2
+        || parts
+            .iter()
+            .any(|part| matches!(part, SetExpr::Union { .. }))
+        || parts
+            .iter()
+            .enumerate()
+            .any(|(i, part)| parts[..i].contains(part))
+    {
+        return kind("union parts");
+    }
+    let announced = parts.iter().filter(|part| {
+        matches!(
+            part,
+            SetExpr::Targets { .. }
+                | SetExpr::One {
+                    object: Ref::Target { .. }
+                }
+        )
+    });
+    if announced.count() > 1 {
+        return kind("announced union parts are one target set");
+    }
+    let zones: Vec<_> = parts
+        .iter()
+        .filter_map(|part| match part {
+            SetExpr::Matching { zone, .. } => Some(zone),
+            _ => None,
+        })
+        .collect();
+    if zones
+        .iter()
+        .enumerate()
+        .any(|(i, zone)| zones[..i].contains(zone))
+    {
+        return kind("one zone's union filters are one matching set");
+    }
+    Ok(())
 }
 impl<'a, 'e> Walk<'a, 'e> {
     fn new(env: &'a Env<'e>) -> Self {
@@ -796,6 +845,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                     crate::StackTargetClass::TriggeredAbility,
                 ],
                 predicate: None,
+                target_count: None,
             }),
             _ => None,
         })
@@ -969,7 +1019,15 @@ impl<'a, 'e> Walk<'a, 'e> {
                 .map(drop),
             SetExpr::Matching { zone, filter } => {
                 self.zone(zone)?;
-                self.pred(filter)
+                for atom in &filter.0 {
+                    if let Atom::AttachedTo { host } = atom {
+                        if *zone != ZoneExpr::Battlefield {
+                            return unaudited("attachment host outside the battlefield");
+                        }
+                        self.expect(host, &[RefKind::Object], "attachment host")?;
+                    }
+                }
+                self.pred(&without_attachment_host(filter))
             }
             SetExpr::Pool { pool } => self.expect(pool, &[RefKind::Pool], "pool").map(drop),
             // CR 115.3: distinct announced slots. The program may bind one
@@ -982,6 +1040,12 @@ impl<'a, 'e> Walk<'a, 'e> {
                     self.expect(&Ref::Target { slot: *slot }, &[RefKind::Object], "object")
                         .map(drop)
                 })
+            }
+            // CR 608.2c, 700.1: one canonical set per printed "A and B". Only
+            // the set verbs' audits admit a union.
+            SetExpr::Union { parts } => {
+                union_shape(parts)?;
+                parts.iter().try_for_each(|part| self.set(part))
             }
             SetExpr::LiveResult { step, zone, filter } => {
                 self.pred(filter)?;
@@ -1551,6 +1615,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                 self.control_player(copier, true)?;
                 self.amount(count)
             }
+            Verb::RetargetSpell { what, .. } => self.stack_operand(what),
             Verb::SetDesignation { holder, .. } => self.player(holder),
             Verb::ReturnFromLinkedExile => Ok(()),
             Verb::Discard {
@@ -1917,7 +1982,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                         && (matches!(
                             node,
                             Node::Reflexive {
-                                when: ReflexiveWhen::Moved { .. },
+                                when: ReflexiveWhen::Performed { .. },
                                 ..
                             }
                         ) || matches!(node, Node::IfPays { .. })
@@ -2602,7 +2667,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             }
             Node::Reflexive { when, program } => {
                 if self.scan {
-                    if let ReflexiveWhen::Moved { step, .. } = when {
+                    if let ReflexiveWhen::Performed { step } = when {
                         self.step_reads.insert(*step);
                     }
                     if self.event_subject.is_some() {
@@ -2618,19 +2683,33 @@ impl<'a, 'e> Walk<'a, 'e> {
                     ReflexiveWhen::Paid => {
                         return unaudited("reflexive trigger outside its payment");
                     }
-                    ReflexiveWhen::Moved { step, to } => {
-                        self.set(&SetExpr::LiveResult {
-                            step: *step,
-                            zone: *to,
-                            filter: Pred::default(),
-                        })?;
-                        if !self
-                            .steps
-                            .get(*step as usize)
-                            .and_then(Option::as_ref)
-                            .is_some_and(|producer| producer.singleton_move)
-                        {
-                            return unaudited("reflexive movement requires one moved object");
+                    // CR 603.12: "When you do" names the action immediately
+                    // before it, the controller's own action whose result
+                    // amount counts it (`performed_producer`).
+                    ReflexiveWhen::Performed { step } => {
+                        if *step as usize + 1 != self.steps.len() {
+                            return unaudited("reflexive trigger producer adjacency");
+                        }
+                        let Some(producer) =
+                            self.steps.get(*step as usize).and_then(Option::as_ref)
+                        else {
+                            return unaudited(signatures::PerformedRejection::Producer.detail());
+                        };
+                        let (moves, singleton_move, zone) = match producer.performed {
+                            Ok(moves) => (moves, producer.singleton_move, producer.result_zone),
+                            Err(rejection) => return unaudited(rejection.detail()),
+                        };
+                        // The witness carries the one movement, which must
+                        // arrive in its verb's own zone (CR 400.7, 608.2c).
+                        if moves {
+                            let Some(zone) = zone.filter(|_| singleton_move) else {
+                                return unaudited("reflexive movement requires one moved object");
+                            };
+                            self.set(&SetExpr::LiveResult {
+                                step: *step,
+                                zone,
+                                filter: Pred::default(),
+                            })?;
                         }
                     }
                 }
@@ -2925,6 +3004,24 @@ impl<'a, 'e> Walk<'a, 'e> {
                 }
                 self.audit_copy_count(count)
             }
+            Verb::RetargetSpell { what, mode } => {
+                if self.env.context == Context::Spell
+                    && matches!(what, Ref::Target { .. })
+                    && matches!(
+                        self.stack_operand_domain(what)?,
+                        Some(TargetDomain::Stack { classes, target_count, .. })
+                            if classes.as_slice() == [crate::StackTargetClass::Spell]
+                                && target_count == match mode {
+                                    RetargetMode::ChooseNew => None,
+                                    RetargetMode::ChangeAll => Some(1),
+                                }
+                    )
+                {
+                    Ok(())
+                } else {
+                    unaudited("retarget:operand:spell_only")
+                }
+            }
             Verb::ReturnFromLinkedExile
                 if self.env.context == Context::Triggered
                     && self.env.event.is_some_and(|event| {
@@ -3088,6 +3185,14 @@ impl<'a, 'e> Walk<'a, 'e> {
     /// before reading the rest, which is audited as an ordinary set filter.
     /// A spell's source is never on the battlefield and its "other" names
     /// an antecedent, so a spell never carries the exclusion.
+    /// CR 301.5, 303.4, 608.2c: a battlefield set's "attached to it",
+    /// read against the one object the host names as the set is read
+    /// (core `evaluated_set`). Only destruction and movement admit it;
+    /// every other audit still rejects the atom.
+    pub(super) fn without_attachment_host(&self, filter: &Pred) -> Pred {
+        without_attachment_host(filter)
+    }
+
     pub(super) fn without_source_exclusion(&self, filter: &Pred) -> Result<Pred, KirError> {
         let other = Atom::IsNot {
             object: Ref::Source,
@@ -3414,6 +3519,9 @@ fn verb_capabilities(verb: &Verb, out: &mut BTreeSet<Capability>) {
         Verb::Attach { .. } => {
             out.insert(Capability::AttachmentsV1);
         }
+        Verb::RetargetSpell { .. } => {
+            out.insert(Capability::RetargetSpellV1);
+        }
         Verb::PartitionLibraryTop { .. }
         | Verb::AddMana { .. }
         | Verb::AdditionalLandPlays { .. }
@@ -3522,4 +3630,17 @@ fn partitions_control(var: u32, verb: &Verb) -> bool {
     && filter.0.contains(&Atom::OwnedBy {
         player: bound.clone(),
     }))
+}
+
+/// A predicate without its top-level attachment hosts, which
+/// [`Walk::set`] checks name one object.
+fn without_attachment_host(filter: &Pred) -> Pred {
+    Pred(
+        filter
+            .0
+            .iter()
+            .filter(|atom| !matches!(atom, Atom::AttachedTo { .. }))
+            .cloned()
+            .collect(),
+    )
 }

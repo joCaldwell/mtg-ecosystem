@@ -8,7 +8,8 @@
   background: var(--game-table);
 }
 
-.emptyMat { flex: 1; }
+.emptyMat { flex: 1; display: grid; place-items: center; }
+.emptyActions { display: flex; justify-content: center; gap: var(--s-4); margin-top: var(--s-5); }
 /* The table takes every pixel under the bar. */
 .area {
   flex: 1;
@@ -74,6 +75,7 @@
 .note b { color: var(--game-text); font-weight: 650; font-variant-numeric: tabular-nums; }
 .note[data-short] b { color: var(--cut); }
 /* A thin rule after the history and the bottom count, before the buttons. */
+.opening > .ruleSlot::after,
 .opening > .setAside::after,
 .opening > .note::after {
   content: "";
@@ -82,6 +84,15 @@
   margin-inline-start: var(--s-5);
   background: rgb(255 255 255 / .1);
 }
+/* The mulligan rule leads the row: a quiet menu button with one chevron. */
+.ruleSlot { display: inline-flex; align-items: center; }
+.opening .rule {
+  background: transparent;
+  color: var(--game-soft);
+  font-weight: 500;
+}
+.opening .rule:hover, .opening .rule[aria-expanded="true"] { background: rgb(255 255 255 / .06); }
+.opening .rule svg { inline-size: var(--chevron-size); block-size: var(--chevron-size); opacity: .7; }
 /* Each mulligan sets a face-down card aside; three show the pile. */
 .setAside { display: inline-flex; align-items: center; gap: var(--s-4); margin-inline-end: var(--s-3); }
 .backs { position: relative; inline-size: 3.25rem; block-size: 3.25rem; }
@@ -124,11 +135,3 @@
 .sheet dl > div { display: flex; align-items: baseline; gap: var(--s-4); }
 .sheet dt { flex: 0 0 5.5rem; }
 .sheet dd { margin: 0; color: var(--text-soft); font-size: var(--text-sm); }
-.drawerTabs {
-  display: flex;
-  flex-direction: column;
-  gap: var(--s-5);
-  height: 100%;
-  min-height: 0;
-}
-.drawerTabs > :last-child { flex: 1; min-height: 0; overflow: auto; }

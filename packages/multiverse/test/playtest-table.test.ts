@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import type { PlaytestAction, PlaytestView, TableCard, TableObject } from "../web/src/api/client.ts";
 import { playtestActions } from "../web/src/features/playtest/playAdapter.ts";
 import { buildModel, cardMaker, liveStats, publicNames, type ModelOptions } from "../web/src/features/playtest/playModel.ts";
-import { describe, lineText, logTurns, publicEntry, type LogEntry } from "../web/src/features/playtest/playLog.ts";
+import { describe, lineText, logRuns, logTurns, openingSummary, publicEntry, type LogEntry } from "../web/src/features/playtest/playLog.ts";
 import { drawOffer } from "../web/src/features/playtest/drawOffer.ts";
 import { DEFAULT_TOGGLES, decodeToggles, nextTurn, stepBack, stepForward, stepTo } from "../web/src/features/playtest/phaseTrack.ts";
 import { bandSeats } from "../../game-ui/src/play-model.ts";
@@ -302,6 +302,55 @@ test("the log reads by turn with each turn's counts and hides undone steps", () 
   ]);
 });
 
+test("a new game's log starts at the step its frame names, and undoing it shows the game before", () => {
+  const s = table([], {}).session;
+  s.log = [
+    { step: 1, turn: 0, seat: 0, kind: "keep", value: 7 },
+    { step: 2, turn: 1, seat: 0, kind: "land", cards: ["land"], count: 1, from: "hand", to: "battlefield" },
+    // Step 3 dealt a new game: it writes no entry.
+    { step: 4, turn: 0, seat: 0, kind: "mulligan", value: 1, count: 7 },
+  ];
+  s.frame.turn = 0;
+  s.frame.step = 4;
+  s.frame.game = { step: 3, deck_revision: 2 };
+  assert.deepEqual(logTurns(s).map((t) => [t.label, t.lines.map((l) => l.text)]), [
+    ["Opening hand", ["Started a new game", "Mulliganed to 7"]],
+  ]);
+  // Undone to the first game: its frames start at step 0.
+  s.frame.step = 2;
+  s.frame.turn = 1;
+  s.frame.game = { step: 0, deck_revision: 1 };
+  assert.deepEqual(logTurns(s).map((t) => [t.label, t.lines.map((l) => l.text)]), [
+    ["Opening hand", ["Kept 7"]],
+    ["Turn 1", ["Played Test Land"]],
+  ]);
+});
+
+test("log runs merge single draws and name each other player once, for display only", () => {
+  const s = table([], {}, [opponent(1, { name: "Bob" }), opponent(2, { name: "Bob Smith" })]).session;
+  s.frame.turn = 1;
+  s.frame.step = 9;
+  s.log = [
+    { step: 1, turn: 0, seat: 0, kind: "mulligan", value: 1, count: 7 },
+    { step: 2, turn: 0, seat: 0, kind: "keep", value: 6, count: 1, private: true },
+    { step: 3, turn: 1, seat: 0, kind: "draw", count: 1, from: "library", to: "hand", private: true },
+    { step: 4, turn: 1, seat: 0, kind: "draw", count: 1, from: "library", to: "hand", private: true },
+    { step: 5, turn: 1, seat: 0, kind: "draw", count: 2, from: "library", to: "hand", private: true },
+    { step: 6, turn: 1, seat: 1, kind: "draw", count: 1, from: "library", to: "hand", private: true },
+    { step: 7, turn: 1, seat: 1, kind: "life", value: 37, delta: -3, target: 2 },
+    { step: 8, turn: 1, seat: 1, kind: "land", cards: ["land"], count: 1, from: "hand", to: "battlefield" },
+  ];
+  const stored = structuredClone(s.log);
+  const [opening, turn] = logTurns(s);
+  assert.equal(openingSummary(opening!), "Kept 6 · 1 mulligan");
+  assert.deepEqual(logRuns(s, turn!.lines).map((run) => [run.seat, run.lines.map((l) => l.text)]), [
+    [0, ["Drew 4 cards"]],
+    // Bob's run drops his name, but not the start of Bob Smith's.
+    [1, ["Drew a card", "Bob Smith lost 3 life (37)", "Played Test Land"]],
+  ]);
+  assert.deepEqual(s.log, stored);
+});
+
 test("log lines lead with a verb and state what actually happened", () => {
   const s = table([], {}).session;
   const line = (entry: Omit<LogEntry, "step" | "turn" | "seat">) => lineText(describe(s, { step: 1, turn: 1, seat: 0, ...entry } as LogEntry));
@@ -560,7 +609,9 @@ test("a seat attacks with every untapped creature, adds a token for itself, and 
   assert.deepEqual(recorder(attacked).play.adapter.seatMenu!("player").map((item) => item.id), ["attack-clear"]);
   assert.deepEqual(play.adapter.seatMenu!("opponent:3"), [], "a seat already out takes nothing");
   play.adapter.addToSeat!("opponent:1");
-  assert.deepEqual(opened, ["deck 2", "token 1"]);
+  play.adapter.addToSeat!("player");
+  play.adapter.addToSeat!("opponent:3");
+  assert.deepEqual(opened, ["deck 2", "token 1", "token 0"], "every seat in the game, yours too, makes its own tokens");
   const out = buildModel(view, options).opponents![2]!.out;
   assert.deepEqual(out, { label: "Opponent 3, out on turn 9", short: "Opp 3 · Out T9" });
   // Playing another seat's side keeps every chip in the band where it was.

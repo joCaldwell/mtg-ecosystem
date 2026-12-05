@@ -278,6 +278,28 @@ fn queued_departures_finish_before_resolution_target_legality_is_captured() {
 }
 
 #[test]
+fn sdk_3_owner_departure_empties_only_the_departing_owners_pile() {
+    let mut game = Game::new(
+        Board::new(
+            FixtureCatalog::Base.get().clone(),
+            "graveyards-after-concession",
+        )
+        .card("Forest", 0, 0, Zone::Graveyard { owner: PlayerId(0) })
+        .card("Island", 1, 1, Zone::Graveyard { owner: PlayerId(1) })
+        .prepare(),
+    );
+    let retained = game.object_id(CardId(0)).unwrap();
+    let departed = game.object_id(CardId(1)).unwrap();
+    assert_eq!(game.state.rules.graveyards[1], [departed]);
+    depart(&mut game, 1);
+    assert_eq!(game.state.rules.graveyards[0], [retained]);
+    assert!(game.state.rules.graveyards[1].is_empty());
+    let view = observation(&game, 0);
+    assert_eq!(view.view.players[0].graveyard.len(), 1);
+    assert!(view.view.players[1].graveyard.is_empty());
+}
+
+#[test]
 fn owner_departure_removes_owned_objects_but_retains_physical_and_player_history() {
     let mut game = Game::new(prepared(false));
     let original = game.object_id(CardId(2)).unwrap();
@@ -307,6 +329,44 @@ fn owner_departure_removes_owned_objects_but_retains_physical_and_player_history
         game.live_players(),
         vec![PlayerId(0), PlayerId(2), PlayerId(3)]
     );
+}
+
+#[test]
+fn departure_does_not_publish_the_departed_owners_hidden_positions() {
+    let catalog = FixtureCatalog::Match.get();
+    let build = |library: [&str; 2]| {
+        Game::new(
+            Board::new(catalog.clone(), "hidden-departure-order")
+                .library_card(library[0], 1)
+                .library_card(library[1], 1)
+                .permanent_or_hand("Island", 1, 1, false)
+                .prepare(),
+        )
+    };
+    let mut left = build(["Forest", "Grizzly Bears"]);
+    let mut right = build(["Grizzly Bears", "Forest"]);
+    for game in [&mut left, &mut right] {
+        game.concede(PlayerId(1)).unwrap();
+    }
+    for _ in 0..64 {
+        let a = left.advance(Budget::new(1));
+        let b = right.advance(Budget::new(1));
+        for seat in [PlayerId(0), PlayerId(2), PlayerId(3)] {
+            assert_eq!(observation(&left, seat.0), observation(&right, seat.0));
+        }
+        match (a, b) {
+            (Advance::Suspended { .. }, Advance::Suspended { .. }) => {}
+            (Advance::AwaitingDecision(_), Advance::AwaitingDecision(_)) => {
+                assert!(!left.live_players().contains(&PlayerId(1)));
+                assert!(left.object_id(CardId(2)).is_none());
+                assert_recoverable((&left).into());
+                assert_recoverable((&right).into());
+                return;
+            }
+            outcomes => panic!("departure diverged: {outcomes:?}"),
+        }
+    }
+    panic!("departure did not stabilize");
 }
 #[test]
 fn departing_default_controller_exiles_instead_of_restoring_owner() {

@@ -272,6 +272,7 @@ fn step_frame(txn: &mut RulesTxn, frame: Frame) -> Result<(), RuleError> {
                     }
                 }
                 let skipped_optional = program.target_group().is_none()
+                    && !program.whole_target_set(node)
                     && mtg_contracts::kir::target_slots(node).iter().any(|&slot| {
                         program
                             .targets

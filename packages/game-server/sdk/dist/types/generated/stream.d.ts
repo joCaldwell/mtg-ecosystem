@@ -490,6 +490,10 @@ export type TargetDomain =
          * Ability alternatives have no spell characteristics.
          */
         predicate?: Pred | null;
+        /**
+         * CR 115.7a: exact number of targets announced by the spell.
+         */
+        target_count?: number | null;
       };
     }
   | "stack_or_battlefield"
@@ -1114,6 +1118,10 @@ export type SetExpr =
       filter: Pred;
       set: "result";
       step: number;
+    }
+  | {
+      parts: SetExpr[];
+      set: "union";
     };
 /**
  * This interface was referenced by `StreamPage`'s JSON-Schema
@@ -1968,6 +1976,11 @@ export type Verb =
       what: Ref;
     }
   | {
+      mode: RetargetMode;
+      verb: "retarget_spell";
+      what: Ref;
+    }
+  | {
       verb: "return_from_linked_exile";
     }
   | {
@@ -2168,6 +2181,11 @@ export type Verb =
       player: PlayerExpr;
       verb: "shuffle";
     };
+/**
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "RetargetMode".
+ */
+export type RetargetMode = "choose_new" | "change_all";
 /**
  * Who or what damage is dealt to (CR 120.1-120.3).
  *
@@ -2818,9 +2836,8 @@ export type ReflexiveWhen =
       performed: "paid";
     }
   | {
-      performed: "moved";
+      performed: "performed";
       step: number;
-      to: ResultZone;
     };
 /**
  * This interface was referenced by `StreamPage`'s JSON-Schema
@@ -2896,6 +2913,14 @@ export type TriggerCondition = {
  */
 export type CreatureRestriction =
   "cant_attack" | "cant_block" | "cant_be_blocked" | "cant_attack_or_block" | "can_block_only_flying";
+/**
+ * CR 101.2: an action a player rule says a player can't take. Each is
+ * enforced where the action would happen.
+ *
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "PlayerAction".
+ */
+export type PlayerAction = "gain_life" | "lose_life" | "lose_game" | "win_game";
 /**
  * This interface was referenced by `StreamPage`'s JSON-Schema
  * via the `definition` "PlayerStatus".
@@ -3886,6 +3911,10 @@ export interface VisiblePlayer {
    * Public viewer handles, grouped by physical owner (CR406.1–3).
    */
   exile?: string[];
+  /**
+   * CR 404.1–2: current public handles in this owner's pile, bottom to top.
+   */
+  graveyard: string[];
   hand_count: number;
   library_count: number;
   library_shuffles?: number;
@@ -3910,6 +3939,11 @@ export interface VisiblePlayer {
    * (restriction, color) buckets; the visible total is `mana` plus these.
    */
   restricted_mana?: RestrictedMana[];
+  /**
+   * CR 101.2: actions a static rule now forbids this player, sorted.
+   * Absent means the server proved no such rule applies.
+   */
+  restrictions?: PlayerAction[];
   status: PlayerStatus;
 }
 /**

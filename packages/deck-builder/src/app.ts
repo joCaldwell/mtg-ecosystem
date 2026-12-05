@@ -14,6 +14,7 @@ import { uiPreferences, setSidebarCollapsed } from "./preferences.ts";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { extname, join, resolve, sep } from "node:path";
+import { brotliCompressSync, constants as zlib, gzipSync } from "node:zlib";
 import type { Database } from "./sqlite.ts";
 import { type Actor, requireAdmin, requireDeckOwner } from "./actor.ts";
 import { readRequestBody } from "./http-body.ts";
@@ -81,7 +82,7 @@ import { SearchError, search } from "./search/index.ts";
 import { deckState, publicDeckState } from "./state.ts";
 import { publicProfile, setPublishDecisions, setVisibility } from "./sharing.ts";
 import { linkPreview, withPreview } from "./preview.ts";
-import { getPlaytest, startPlaytest, changePlaytest, savePlaytestUi, saveObservation, tableCard } from "./playtest/service.ts";
+import { readPlaytest, startPlaytest, changePlaytest, savePlaytestUi, saveObservation, tableCard } from "./playtest/service.ts";
 import { playerStats } from "./stats.ts";
 import { logging } from "./logging.ts";
 import { CARD_IMAGE_ROUTE, createCardImages, type CardImageOptions } from "./card-images.ts";
@@ -141,6 +142,25 @@ function validateNumbers(body: Record<string, any>) {
       if (!Array.isArray(body[key])) throw new ServiceError(`${key} must be an array of integers`);
       body[key] = body[key].map((v: unknown) => num(v, key, 1));
     }
+}
+
+// A whole playtest table is mostly undo frames that differ by a card or two.
+// Brotli (RFC 7932) with a window spanning several frames shrinks one about
+// 200-fold in milliseconds; gzip's 32 KiB window (RFC 1951) sees too little
+// of it. Only playtest answers are compressed, and only for a client that
+// accepts the coding (RFC 9110 §12.5.3).
+const PLAYTEST_PATH = /^\/api\/decks\/\d+\/playtest(?:\/|$)/;
+function compressed(req: IncomingMessage, body: string): { encoding: "br" | "gzip"; data: Buffer } | null {
+  if (body.length < 1024) return null;
+  const accepted = new Set(String(req.headers["accept-encoding"] ?? "").split(",").flatMap((part) => {
+    const [coding, ...params] = part.trim().toLowerCase().split(";");
+    const q = params.map((p) => p.trim().match(/^q=([\d.]+)$/)?.[1]).find((v) => v !== undefined);
+    return coding && (q === undefined || Number(q) > 0) ? [coding] : [];
+  }));
+  if (accepted.has("br")) return { encoding: "br", data: brotliCompressSync(body, { params: {
+    [zlib.BROTLI_PARAM_QUALITY]: 5, [zlib.BROTLI_PARAM_LGWIN]: 22, [zlib.BROTLI_PARAM_SIZE_HINT]: Buffer.byteLength(body) } }) };
+  if (accepted.has("gzip")) return { encoding: "gzip", data: gzipSync(body, { level: 3 }) };
+  return null;
 }
 
 export function createApp(db: Database, opts: AppOptions = {}) {
@@ -248,10 +268,14 @@ export function createApp(db: Database, opts: AppOptions = {}) {
 
   publicRoute(/^\/api\/cards\/([0-9a-z-]+)\/table$/, (viewer, [id]) => ({ card: tableCard(db, viewer, id) }));
   // Owner's private solo table: capability-layer permissions and validation.
-  route("GET", /^\/api\/decks\/(\d+)\/playtest$/, (actor, [id]) => ({ playtest: getPlaytest(db, actor, num(id)) }));
+  // Lean replies and held rereads are opt-in, so a tab from before them keeps whole tables.
+  const leanReply = (url: URL) => url.searchParams.get("reply") === "lean";
+  route("GET", /^\/api\/decks\/(\d+)\/playtest$/, (actor, [id], _body, url) => readPlaytest(db, actor, num(id), url.searchParams.get("held")));
   route("POST", /^\/api\/decks\/(\d+)\/playtest$/, (actor, [id], body) => ({ playtest: startPlaytest(db, actor, num(id), body) }));
-  route("POST", /^\/api\/decks\/(\d+)\/playtest\/actions$/, (actor, [id], body) => ({ playtest: changePlaytest(db, actor, num(id), body) }));
-  route("PATCH", /^\/api\/decks\/(\d+)\/playtest\/ui$/, (actor, [id], body) => ({ playtest: savePlaytestUi(db, actor, num(id), body) }));
+  route("POST", /^\/api\/decks\/(\d+)\/playtest\/actions$/, (actor, [id], body, url) =>
+    leanReply(url) ? changePlaytest(db, actor, num(id), body, "lean") : { playtest: changePlaytest(db, actor, num(id), body) });
+  route("PATCH", /^\/api\/decks\/(\d+)\/playtest\/ui$/, (actor, [id], body, url) =>
+    leanReply(url) ? savePlaytestUi(db, actor, num(id), body, "lean") : { playtest: savePlaytestUi(db, actor, num(id), body) });
   route("POST", /^\/api\/decks\/(\d+)\/playtest\/observations$/, (actor, [id], body) => ({ memory: saveObservation(db, actor, num(id), body) }));
 
   // ---------- cards in a deck ----------
@@ -569,6 +593,7 @@ export function createApp(db: Database, opts: AppOptions = {}) {
         limit: Math.min(num(url.searchParams.get("limit") ?? 30), 100),
         deckId: deckParam ? num(deckParam) : undefined,
         filterByDeckIdentity: url.searchParams.get("filter") !== "off",
+        tokens: url.searchParams.get("tokens") === "on",
       });
     } catch (e) {
       if (e instanceof SearchError) throw new ServiceError(e.message);
@@ -646,8 +671,14 @@ export function createApp(db: Database, opts: AppOptions = {}) {
     if(mode === "hosted")res.setHeader("Cache-Control","no-store");
     const url = new URL(req.url ?? "/", "http://127.0.0.1");
     const json = (status: number, data: unknown) => {
-      res.writeHead(status, { "Content-Type": "application/json" });
-      res.end(JSON.stringify(data));
+      const body = JSON.stringify(data);
+      const playtest = PLAYTEST_PATH.test(url.pathname), packed = playtest ? compressed(req, body) : null;
+      if (!packed) {
+        res.writeHead(status, { "Content-Type": "application/json", ...(playtest ? { Vary: "Accept-Encoding" } : {}) });
+        return void res.end(body);
+      }
+      res.writeHead(status, { "Content-Type": "application/json", "Content-Encoding": packed.encoding, Vary: "Accept-Encoding", "Content-Length": packed.data.length });
+      res.end(packed.data);
     };
 
     try {

@@ -216,6 +216,37 @@ pub enum StaticRule {
     /// CR 602.5, 101.2: activated abilities of the affected permanents
     /// can't be activated.
     ActivationProhibition(ActivationProhibition<Scope>),
+    /// CR 101.2: the affected players can't take an action.
+    PlayerRestriction(PlayerRestriction),
+}
+
+/// CR 101.2: an action a player rule says a player can't take. Each is
+/// enforced where the action would happen.
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum PlayerAction {
+    /// CR 119.7: the life gain doesn't happen and isn't an event.
+    GainLife,
+    /// CR 119.8: no life loss, and no life payment other than 0.
+    LoseLife,
+    /// CR 104.3: the player doesn't lose the game, except by conceding.
+    LoseGame,
+    /// CR 104.2b: the player doesn't win the game by an effect. No verb
+    /// makes a player win (guarded by `no_verb_makes_a_player_win_the_game`),
+    /// and CR 104.2a's last-player win overrides this rule.
+    WinGame,
+}
+
+/// CR 101.2: "[players] can't [action]." "Life total can't change" is two
+/// rules, `GainLife` and `LoseLife` (CR 119.7, 119.8). One payload serves
+/// every form of the rule.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PlayerRestriction {
+    pub player: PlayerExpr,
+    pub action: PlayerAction,
 }
 
 /// CR 602.5, 605.1a: the activated abilities a prohibition forbids. The
@@ -635,7 +666,8 @@ impl StaticRule {
             Self::RestrictStackActions
             | Self::MaximumHandSize { .. }
             | Self::AdditionalLandPlays { .. }
-            | Self::ModifyQuantity { .. } => vec![],
+            | Self::ModifyQuantity { .. }
+            | Self::PlayerRestriction(_) => vec![],
         }
     }
 }
@@ -747,6 +779,10 @@ impl StaticEffect {
                 rule: StaticRule::ActivationProhibition(_),
                 ..
             } => Capability::ActivationProhibitionV1,
+            Self::Rule {
+                rule: StaticRule::PlayerRestriction(_),
+                ..
+            } => Capability::PlayerRestrictionV1,
             Self::Rule {
                 rule: StaticRule::ModifyQuantity { .. },
                 ..
@@ -868,7 +904,8 @@ pub(super) fn condition_set(set: &SetExpr) -> bool {
         | SetExpr::LiveResult { .. }
         | SetExpr::Captured {}
         | SetExpr::EventMembers { .. }
-        | SetExpr::Revealed { .. } => false,
+        | SetExpr::Revealed { .. }
+        | SetExpr::Union { .. } => false,
     }
 }
 
@@ -2230,6 +2267,9 @@ impl crate::StaticAbility {
                     StaticRule::ActivationProhibition(ActivationProhibition {
                         affects, ..
                     }) => on_battlefield && scope_valid(affects, definition, Layer::Ability),
+                    StaticRule::PlayerRestriction(PlayerRestriction { player, .. }) => {
+                        on_battlefield && player_is_bound(player)
+                    }
                     // CR 614.1a: tokens only multiply in the first tranche;
                     // counter kinds are object counters (CR 122.1).
                     StaticRule::ModifyQuantity { event, change } => {

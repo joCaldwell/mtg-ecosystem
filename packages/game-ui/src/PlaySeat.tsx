@@ -75,7 +75,7 @@ export function PlaySeatView({ seat, width, lit = false, self = false, shown: sh
   // A narrow seat holding a choice gives its life steps' room to the name,
   // the choice and its count; the total still edits on click.
   const tight = width !== undefined && width < FIT.seatSteps && (candidate !== null || choices > 0);
-  const add = !self && adapter.addToSeat && (() => adapter.addToSeat!(seat.id));
+  const add = adapter.addToSeat && (() => adapter.addToSeat!(seat.id));
   // The seat menu (such as attacking this player) is the host's, read-only or not.
   const seatItems = host.seatMenu?.(seat.id) ?? [];
   const menuItems: PlayMenuItem[] = [
@@ -109,7 +109,7 @@ export function PlaySeatView({ seat, width, lit = false, self = false, shown: sh
     }}>
     {step(-1)}
     <LifeRing life={seat.life}>
-      {editing && setLife ? <input className={styles.lifeInput} aria-label={`${seat.name} life total`} type="number" defaultValue={seat.life}
+      {editing && setLife ? <input className={styles.lifeInput} aria-label={`${seat.name} life total`} type="number" inputMode="numeric" defaultValue={seat.life}
         ref={(el) => { el?.focus(); el?.select(); }}
         onBlur={(e) => { const n = Number(e.currentTarget.value); if (Number.isInteger(n) && n !== seat.life) setLife(n, handle); setEditing(false); }}
         onKeyDown={(e) => {
@@ -135,8 +135,8 @@ export function PlaySeatView({ seat, width, lit = false, self = false, shown: sh
           aria-label={`${choices} to choose on ${self ? 'your' : `${seat.name}'s`} board. Show it`} onClick={showChoices}>
           <PlayIcon name="target" />{choices}
         </button>}
-        {add && <button type="button" className={styles.add} aria-label={`Add a card or token for ${seat.name}`}
-          title="Add a card or token" onClick={add}><PlayIcon name="token" /></button>}
+        {add && <button type="button" className={styles.add} aria-label={`Create a token for ${seat.name}`}
+          title="Create a token" aria-haspopup="dialog" aria-expanded={adapter.addingTo === seat.id} data-play-add="" onClick={add}><PlayIcon name="token" /></button>}
       </div>
       {marks && <div className={styles.chips} role="group" aria-label={`${seat.name}: counters`}>
         {/* What combat damage would do: the damage, the life it leaves and

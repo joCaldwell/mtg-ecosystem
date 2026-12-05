@@ -14,6 +14,40 @@ impl Walk<'_, '_> {
         Ok(())
     }
 
+    /// CR 608.2c, 700.1: a union of battlefield parts, each admitted by
+    /// `audit` alone. The core reads each part as that verb would and
+    /// combines the members once, so every part must name permanents: a
+    /// part in another zone would need its own zone-change rules.
+    pub(super) fn union_audit(
+        &self,
+        parts: &[SetExpr],
+        audit: impl Fn(&SetExpr) -> Result<Tiers, KirError>,
+    ) -> Result<Tiers, KirError> {
+        union_shape(parts)?;
+        parts.iter().try_fold(Tiers::ALL, |tiers, part| {
+            let battlefield = match part {
+                SetExpr::One {
+                    object: Ref::Source,
+                } => self.env.source_zone == FunctioningZone::Battlefield,
+                SetExpr::One {
+                    object: Ref::AttachedTo,
+                } => true,
+                SetExpr::One {
+                    object: Ref::Target { slot },
+                } => self
+                    .battlefield_target_set(std::slice::from_ref(slot))
+                    .is_ok(),
+                SetExpr::Targets { slots } => self.battlefield_target_set(slots).is_ok(),
+                SetExpr::Matching { zone, .. } => *zone == ZoneExpr::Battlefield,
+                _ => false,
+            };
+            if !battlefield {
+                return unaudited("union part outside the battlefield");
+            }
+            Ok(tiers.meet(audit(part)?))
+        })
+    }
+
     /// CR 701.26, 608.2b, 608.2h: read the same permanent operand for
     /// either status change. A targeted-player filter uses the shared
     /// status executor’s live query for that player’s creatures.
@@ -101,6 +135,7 @@ pub(super) fn untap_capabilities(what: &SetExpr, out: &mut BTreeSet<Capability>)
         | SetExpr::LiveResult { .. }
         | SetExpr::Captured {}
         | SetExpr::EventMembers { .. }
-        | SetExpr::Revealed { .. } => {}
+        | SetExpr::Revealed { .. }
+        | SetExpr::Union { .. } => {}
     }
 }

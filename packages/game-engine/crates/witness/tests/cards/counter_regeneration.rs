@@ -328,11 +328,13 @@ fn counter_regeneration_single_ability_class_targets_exactly_one_of_two() {
                 TargetDomain::Stack {
                     classes: vec![StackTargetClass::ActivatedAbility],
                     predicate: None,
+                    target_count: None,
                 }
             );
             target.domain = TargetDomain::Stack {
                 classes: vec![class],
                 predicate: None,
+                target_count: None,
             };
             definition.validate().unwrap();
         }

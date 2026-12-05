@@ -72,6 +72,7 @@ fn set_names(set: &SetExpr, named: Ref) -> bool {
                     .as_ref()
                     .is_some_and(|zone| zone_names(zone, named))
         }
+        SetExpr::Union { parts } => parts.iter().any(|part| set_names(part, named)),
         // The compact indices carry no explicit Ref operand.
         SetExpr::Targets { .. }
         | SetExpr::LiveResult { .. }
@@ -89,7 +90,9 @@ fn pred_names(pred: &Pred, named: Ref) -> bool {
         Atom::Power { value, .. }
         | Atom::Toughness { value, .. }
         | Atom::ManaValue { value, .. } => amount_names(value, named),
-        Atom::Is { object } | Atom::IsNot { object } => *object == named,
+        Atom::Is { object } | Atom::IsNot { object } | Atom::AttachedTo { host: object } => {
+            *object == named
+        }
         Atom::AnyOf { alternatives } => alternatives.iter().any(|pred| pred_names(pred, named)),
         Atom::Type { .. }
         | Atom::NotType { .. }
@@ -107,7 +110,6 @@ fn pred_names(pred: &Pred, named: Ref) -> bool {
         | Atom::SourceChosenColor {}
         | Atom::SourceChosenCreatureType {}
         | Atom::ChosenValue { .. }
-        | Atom::AttachedTo { .. }
         | Atom::History { .. }
         | Atom::Tapped
         | Atom::Untapped

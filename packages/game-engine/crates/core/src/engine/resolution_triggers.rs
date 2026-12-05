@@ -365,14 +365,15 @@ impl RulesTxn {
         collect_reflexive_payment(self, payment, batch)
     }
 
-    /// CR 603.12: an actual move allows its independent trigger to fire.
+    /// CR 603.12: a performed action allows its independent trigger to
+    /// fire.
     #[inline]
-    pub(in crate::engine) fn collect_reflexive_move(
+    pub(in crate::engine) fn collect_reflexive_performed(
         &mut self,
         event: OccurrenceId,
-        movement: MoveOutcome,
+        movement: Option<MoveOutcome>,
     ) -> Result<(), String> {
-        collect_reflexive_move(self, event, movement)
+        collect_reflexive_performed(self, event, movement)
     }
 
     #[inline]
@@ -950,17 +951,19 @@ fn collect_reflexive_payment(
         binding,
     )
 }
-fn collect_reflexive_move(
+/// CR 603.12, 603.12a: the controller's action, whose first occurrence is
+/// `event`, was performed; the trigger fires once for it.
+fn collect_reflexive_performed(
     txn: &mut RulesTxn,
     event: OccurrenceId,
-    movement: MoveOutcome,
+    movement: Option<MoveOutcome>,
 ) -> Result<(), String> {
     let frame = txn.kernel_root()?.clone();
     if !txn.is_live(txn.entry(frame.stack_id)?.controller) {
         return Ok(());
     }
     txn.register_resolution_trigger(&frame, None)?;
-    let witness = TriggerEventWitness::ResolutionMoved { movement };
+    let witness = TriggerEventWitness::ResolutionPerformed { movement };
     let binding = txn.followup_event_binding(&witness)?;
     txn.fire_resolution_trigger(
         frame.stack_id,
@@ -1533,31 +1536,66 @@ fn validate_resolution_triggers(txn: &RulesTxn) -> Result<(), String> {
                 }
             }
             Node::Reflexive {
-                when: mtg_contracts::kir::ReflexiveWhen::Moved { step, to },
+                when: mtg_contracts::kir::ReflexiveWhen::Performed { step },
                 ..
             } => {
                 let Some(Firing {
                     occurrence: TriggerOccurrenceId::Batch(event),
-                    witness: TriggerEventWitness::ResolutionMoved { movement },
+                    witness: TriggerEventWitness::ResolutionPerformed { movement },
                     ..
                 }) = &row.firing
                 else {
-                    return Err("reflexive trigger is missing movement evidence".into());
+                    return Err("reflexive trigger is missing performed evidence".into());
                 };
-                let expected = RulesTxn::result_zone(*to);
-                use mtg_contracts::kir::{Atom, EventObjectRole, EventPattern, Ref, SetExpr, Verb};
+                use mtg_contracts::kir::{
+                    Atom, Destination, EventObjectRole, EventPattern, Ref, SetExpr, Verb,
+                };
                 let Node::Seq(nodes) = txn.resolution_trigger_root(row)? else {
-                    return Err("reflexive movement without its sequence".into());
+                    return Err("reflexive trigger without its sequence".into());
                 };
-                let Some((
-                    Verb::Move {
-                        what: SetExpr::One { object },
+                // CR 603.12: the producer is the step just before the
+                // trigger, so its last batch is the one just before the
+                // trigger's registration.
+                let adjacent = nodes.get(*step as usize + 1).is_some_and(|node| {
+                    matches!(node, Node::Reflexive {
+                        when: mtg_contracts::kir::ReflexiveWhen::Performed { step: read },
                         ..
-                    },
-                    _,
-                )) = nodes
+                    } if read == step)
+                });
+                let verb = nodes
                     .get(*step as usize)
-                    .and_then(mtg_contracts::kir::step_producer_verb)
+                    .filter(|_| adjacent)
+                    .ok_or("reflexive trigger without its producer")
+                    .and_then(|node| {
+                        mtg_contracts::kir::performed_producer(node)
+                            .map_err(|rejection| rejection.detail())
+                    })?;
+                if row.capture.is_some()
+                    || event.batch.checked_add(1) != Some(row.first_batch)
+                    || movement.is_some() != matches!(verb, Verb::Move { .. })
+                {
+                    return Err("reflexive trigger performed evidence invariant".into());
+                }
+                // CR 608.2c, 614.6: only a move reads where its object went;
+                // its result already holds only objects that arrived there.
+                let Some(movement) = movement else {
+                    continue;
+                };
+                let expected = match verb {
+                    Verb::Move {
+                        to: Destination::Exile,
+                        ..
+                    } => Zone::Exile,
+                    Verb::Move {
+                        to: Destination::Battlefield { .. },
+                        ..
+                    } => Zone::Battlefield,
+                    _ => return Err("reflexive movement without a result zone".into()),
+                };
+                let Verb::Move {
+                    what: SetExpr::One { object },
+                    ..
+                } = verb
                 else {
                     return Err("reflexive movement without its producer".into());
                 };
@@ -1595,9 +1633,7 @@ fn validate_resolution_triggers(txn: &RulesTxn) -> Result<(), String> {
                     }
                     _ => true,
                 };
-                if row.capture.is_some()
-                    || !matching_subject
-                    || event.batch >= row.first_batch
+                if !matching_subject
                     || movement.destination != expected
                     || movement.redirect.as_ref().is_some_and(|redirect| {
                         redirect.proposed_destination != expected

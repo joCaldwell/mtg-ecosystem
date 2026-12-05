@@ -567,6 +567,17 @@ fn sampled_block_history_retains_anonymous_departed_counterparts() {
         };
         for world in [&sample, &restored] {
             let installed = world.test_game();
+            let pile = &capture.data().context.observation.view.players[0].graveyard;
+            assert_eq!(pile.len(), 2);
+            let mapped_pile = pile
+                .iter()
+                .map(|handle| {
+                    installed
+                        .resolve_handle(viewer, &map.object(handle).unwrap())
+                        .unwrap()
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(installed.state.rules.graveyards[0], mapped_pile);
             let blocker = installed
                 .resolve_handle(viewer, &map.object(&blocker_handle).unwrap())
                 .unwrap();

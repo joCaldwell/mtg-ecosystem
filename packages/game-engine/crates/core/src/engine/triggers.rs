@@ -13,7 +13,7 @@ use mtg_contracts::kir::{
 use std::borrow::Cow;
 
 mod grouping;
-mod targeting;
+pub(super) mod targeting;
 pub(super) use targeting::TargetTriggerDraft;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -113,6 +113,8 @@ pub struct CastOccurrenceId {
 #[serde(deny_unknown_fields)]
 pub struct TargetOccurrenceId {
     pub targeting: StackId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) update: Option<spell_copy::TargetUpdateId>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -122,12 +124,20 @@ enum TriggerMovement {
 }
 
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
+enum TriggerSubject {
+    Object(ObjectId),
+    Counter(ObjectId, kir::CounterKind),
+    BlockPair(BlockPair),
+}
+
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
 struct TriggerMember<'a> {
     source: Option<ObjectId>,
     face: CardFace,
     ability: EffectiveTriggerAbility,
     event: &'a TriggerOccurrenceId,
-    subject: Option<ObjectId>,
+    history_member: Option<u32>,
+    subject: Option<TriggerSubject>,
     damage: Option<DamageId>,
     group_player: Option<PlayerId>,
     group_source: Option<ObjectId>,
@@ -137,6 +147,12 @@ struct TriggerMember<'a> {
 #[derive(Default)]
 struct TriggerOccurrences<'a> {
     members: BTreeSet<TriggerMember<'a>>,
+    committed: BTreeSet<(
+        Option<&'a TriggerOccurrenceId>,
+        Option<ObjectId>,
+        EffectiveTriggerAbility,
+        WitnessMember,
+    )>,
     movements: BTreeSet<(
         ObjectId,
         CardFace,
@@ -144,6 +160,21 @@ struct TriggerOccurrences<'a> {
         ObjectId,
         TriggerMovement,
     )>,
+}
+
+impl<'a> TriggerOccurrences<'a> {
+    fn insert_committed(
+        &mut self,
+        event: &'a TriggerOccurrenceId,
+        source: Option<ObjectId>,
+        ability: EffectiveTriggerAbility,
+        member: WitnessMember,
+    ) -> bool {
+        // Actual members already name their exact occurrence, even when
+        // their group starts at a different member of the same publication.
+        let occurrence = matches!(member, WitnessMember::BlockPair(_)).then_some(event);
+        self.committed.insert((occurrence, source, ability, member))
+    }
 }
 
 /// Semantic per-turn player ledger, independent of observers and tracing:
@@ -777,8 +808,11 @@ pub enum TriggerEventWitness {
         player: PlayerId,
         payment: PaidResolutionCost,
     },
-    ResolutionMoved {
-        movement: MoveOutcome,
+    /// CR 603.12: the action a "When you do" reads was performed. A move
+    /// (`Verb::Move`) carries its one movement; a keyword action is that
+    /// action wherever a replacement sent it (CR 614.6), so it carries none.
+    ResolutionPerformed {
+        movement: Option<MoveOutcome>,
     },
     StepBegan {
         turn: TurnState,
@@ -844,16 +878,20 @@ pub struct DeclaredAttacker {
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 enum WitnessMember {
     Actual(EventId),
-    BlockPair {
-        blocker: ObjectId,
-        attacker: ObjectId,
-    },
+    BlockPair(BlockPair),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct BlockPair {
+    blocker: ObjectId,
+    attacker: ObjectId,
 }
 
 struct ActualTriggerContext<'a> {
     prior: &'a RulesTxn,
     members: &'a [Actual],
     all: &'a [Vec<Actual>],
+    public_order: &'a [ObjectId],
     member: Option<WitnessMember>,
     seen: &'a mut BTreeSet<(WitnessMember, ObjectId, EffectiveTriggerAbility)>,
 }
@@ -880,45 +918,55 @@ impl TriggerEventWitness {
         }
     }
 
-    fn committed_member(&self, members: &[Actual]) -> Option<WitnessMember> {
+    fn committed_member(
+        &self,
+        find_actual: impl FnOnce() -> Option<EventId>,
+    ) -> Option<WitnessMember> {
         match self {
-            Self::CounterChanged { member, change, .. } => {
-                Some(WitnessMember::Actual(
-                    change.with_entry.as_ref().unwrap_or(member).clone(),
-                ))
-            }
-            Self::ZoneChange { member, .. } | Self::ManaProduced { member, .. } => {
-                Some(WitnessMember::Actual(member.clone()))
-            }
-            Self::Sacrificed { object, .. } => members
-                .iter()
-                .find(|member| {
-                    matches!(
-                        member.facet(FacetKind::ZoneAction),
-                        Some(Facet::ZoneAction(ZoneAction::Sacrifice { .. }))
-                    ) && member
-                        .departure()
-                        .is_some_and(|(prior, _)| prior.object == object.object)
-                })
-                .map(|member| WitnessMember::Actual(member.id.clone())),
-            Self::Discarded { movement, .. } => members
-                .iter()
-                .find(|member| member.zone_change() == Some(movement))
-                .map(|member| WitnessMember::Actual(member.id.clone())),
-            Self::DamageDealt { damage, .. } => members
-                .iter()
-                .find(|member| matches!(member.facet(FacetKind::Damage), Some(Facet::Damage { hit, .. }) if hit.id == damage.id))
-                .map(|member| WitnessMember::Actual(member.id.clone())),
+            Self::CounterChanged { member, change, .. } => Some(WitnessMember::Actual(
+                change.with_entry.as_ref().unwrap_or(member).clone(),
+            )),
+            Self::ZoneChange { member, .. }
+            | Self::ManaProduced { member, .. }
+            | Self::Discarded { member, .. } => Some(WitnessMember::Actual(member.clone())),
+            Self::Entered { .. }
+            | Self::TokenEntered { .. }
+            | Self::Sacrificed { .. }
+            | Self::DamageDealt { .. } => find_actual().map(WitnessMember::Actual),
+            _ => self.block_pair().map(WitnessMember::BlockPair),
+        }
+    }
+
+    fn actual_member(&self, members: &[Actual]) -> Option<EventId> {
+        let member = match self {
+            Self::Sacrificed { object, .. } => members.iter().find(|member| {
+                matches!(
+                    member.facet(FacetKind::ZoneAction),
+                    Some(Facet::ZoneAction(ZoneAction::Sacrifice { .. }))
+                ) && member
+                    .departure()
+                    .is_some_and(|(prior, _)| prior.object == object.object)
+            }),
             Self::TokenEntered { object } => members
                 .iter()
-                .find(|member| member.entrant() == Some(*object))
-                .map(|member| WitnessMember::Actual(member.id.clone())),
+                .find(|member| member.entrant() == Some(*object)),
+            Self::DamageDealt { damage, .. } => members
+                .iter()
+                .find(|member| matches!(member.facet(FacetKind::Damage), Some(Facet::Damage { hit, .. }) if hit.id == damage.id)),
+            _ => None,
+        }?;
+        Some(member.id.clone())
+    }
+
+    /// CR 509.3b, 509.3d: both views of a declaration name the same pair.
+    fn block_pair(&self) -> Option<BlockPair> {
+        match self {
             Self::BlockedCreature {
                 blocker, attacker, ..
             }
             | Self::BlockedByCreature {
                 blocker, attacker, ..
-            } => Some(WitnessMember::BlockPair {
+            } => Some(BlockPair {
                 blocker: blocker.object,
                 attacker: attacker.object,
             }),
@@ -946,8 +994,6 @@ impl TriggerEventWitness {
             }
             Self::DamageDealt { damage, .. } => Some(damage.source.object),
             Self::Sacrificed { object, .. } => Some(object.object),
-            // CR 509.3b, 509.3d: a pair's subject is the other creature,
-            // so each pair is a distinct occurrence member for the source.
             Self::Blocked { blocker: o, .. }
             | Self::BecameBlocked { attacker: o, .. }
             | Self::BlockedCreature { attacker: o, .. }
@@ -961,7 +1007,7 @@ impl TriggerEventWitness {
             | Self::SpellCast { .. }
             | Self::CardDrawn { .. }
             | Self::ResolutionPaid { .. }
-            | Self::ResolutionMoved { .. } => None,
+            | Self::ResolutionPerformed { .. } => None,
         }
     }
     fn object_evidence(&self, role: EventObjectRole) -> Option<EventObjectEvidence<'_>> {
