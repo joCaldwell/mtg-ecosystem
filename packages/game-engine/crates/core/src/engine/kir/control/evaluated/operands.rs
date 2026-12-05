@@ -1516,8 +1516,7 @@ fn evaluated_performable(txn: &RulesTxn, task: &Task, verb: &Verb) -> Result<boo
         Evaluated::Counter { .. }
         | Evaluated::Search { .. }
         | Evaluated::Shuffle { .. }
-        | Evaluated::PartitionLibrary { .. }
-        | Evaluated::CapturedPrefix { .. } => true,
+        | Evaluated::PartitionLibrary { .. } => true,
         Evaluated::Sacrifice { player, .. } => {
             let Resolved::Present(players) = txn.evaluated_players(task, player)? else {
                 return Ok(false);
@@ -1562,14 +1561,6 @@ fn evaluate_step(txn: &mut RulesTxn, task: Task, verb: &Verb, block: u32) -> Res
             quantities.extend(creators.into_iter().map(|creator| (creator, count.clone())));
         }
         return super::perform::perform_tokens(txn, &task, quantities, token, tapped, block);
-    }
-    if let Evaluated::CapturedPrefix {
-        player,
-        amount,
-        selection,
-    } = operands
-    {
-        return txn.begin_captured_selection(task, player, amount, selection);
     }
     if let Evaluated::PartitionLibrary {
         player,

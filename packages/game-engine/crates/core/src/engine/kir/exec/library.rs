@@ -837,9 +837,6 @@ fn rest(looked: &[ObjectId], chosen: &[ObjectId]) -> Vec<ObjectId> {
         .collect()
 }
 fn revealed_library_cards(txn: &RulesTxn) -> Result<Vec<(PlayerId, String)>, String> {
-    if let Some((player, found)) = txn.captured_reveals()? {
-        return txn.revealed_library_identities(player, found);
-    }
     match txn.revealed_search_cards()? {
         Some((player, found)) => txn.revealed_library_identities(player, found),
         None => Ok(vec![]),

@@ -655,9 +655,6 @@ fn kernel_request(txn: &RulesTxn, task: &Task) -> Result<Option<Decision<Rules>>
     if let Stage::Step(StepProgress::PartitionCaptured { captured }) = &task.stage {
         return txn.partition_request(task, captured).map(Some);
     }
-    if let Some(captured) = task.captured_selection() {
-        return txn.captured_request(task, captured);
-    }
     if matches!(task.stage, Stage::Step(StepProgress::Moves { .. })) {
         return txn.move_request(task);
     }

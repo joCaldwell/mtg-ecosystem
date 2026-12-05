@@ -34,11 +34,11 @@ use std::collections::BTreeSet;
 
 const OBSERVATION_PIN: (u32, &str) = (
     119,
-    "d12210741dcaf38d8bce0f4c434f2e9ecd876b0498ec411dc54fd76e67ea5fc4",
+    "759a1d713ace5f0eb34904c8042728e39814c874ff57ab0846a12e87cca0d40b",
 );
 const SNAPSHOT_PIN: (u32, &str) = (
     151,
-    "9293d1828390f41a2b927f6e7ab1f058763483d7c6200904cfdf3fcb580fdc9c",
+    "5a7e616dc7a5321f9dd559657d72f8eb3b75955c3d6a05047f27a8835bb2ad7b",
 );
 const WORK_PIN: (u32, &str) = (
     71,
@@ -559,10 +559,6 @@ fn library_entry_shapes() -> Vec<String> {
             "revealed": [[object, object], [object, null]],
         },
     }));
-    let reorder = capture(
-        "select_captured",
-        serde_json::json!({"phase": "order", "selected": []}),
-    );
     let mut frame = frame.clone();
     frame.cursor = 1;
     frame.outcomes = vec![InstructionOutcome::Effect {
@@ -583,19 +579,6 @@ fn library_entry_shapes() -> Vec<String> {
     completed["state"]["frame"] = serde_json::to_value(Frame::Resolve { frame }).unwrap();
     let split = search(serde_json::json!({"phase": "split", "found": [object, object]}));
     let grouped = search(serde_json::json!({"phase": "pick", "found": [object]}));
-    let look = capture("select_captured", serde_json::json!({"phase": "pick"}));
-    let order = capture(
-        "select_captured",
-        serde_json::json!({"phase": "order", "selected": [object]}),
-    );
-    let selected_move = capture(
-        "select_captured",
-        serde_json::json!({
-            "phase": "settle",
-            "selected": [object],
-            "ordered": [],
-        }),
-    );
     let found_move = search(serde_json::json!({
         "phase": "settle", "found": [object],
     }));
@@ -637,13 +620,9 @@ fn library_entry_shapes() -> Vec<String> {
     [
         search_entry,
         entry,
-        reorder,
         completed,
         split,
         grouped,
-        look,
-        order,
-        selected_move,
         found_move,
         bottomed,
         partition_select,

@@ -1083,3 +1083,30 @@ fn mana_events_follow_the_land_controller_across_an_aura() {
         assert_recoverable((&game).into());
     }
 }
+
+/// CR 106.1b, 605.1b, 605.4a: Kinnan, Bonder Prodigy: "Whenever you tap a
+/// nonland permanent for mana, add one mana of any type that permanent
+/// produced." Sol Ring and Llanowar Elves each make one more of their own
+/// type; a Forest makes nothing more.
+#[test]
+fn kinnan_adds_a_type_only_nonland_permanents_produced() {
+    const KINNAN: &str = record!("8d11aa49-d4cd-48b1-aa0f-8548fa733416");
+    for q in [1, Q] {
+        let mut game = Game::new(
+            board_with(&[KINNAN])
+                .permanent_or_hand("Kinnan, Bonder Prodigy", 0, 0, false)
+                .permanent_or_hand("Sol Ring", 0, 0, false)
+                .permanent_or_hand("Llanowar Elves", 0, 0, false)
+                .permanent_or_hand("Forest", 0, 0, false)
+                .libraries("Forest", 4)
+                .prepare(),
+        );
+        for (card, color, total) in [(1, Color::C, 3), (2, Color::G, 2), (3, Color::G, 3)] {
+            activate_mana(&mut game, q, card);
+            assert_eq!(Driver::request(&mut game, q).reason, Reason::Priority);
+            assert_eq!(mana(&game, color), total.into(), "card {card}");
+        }
+        assert!(game.state.rules.stack.is_empty());
+        assert_recoverable((&game).into());
+    }
+}
