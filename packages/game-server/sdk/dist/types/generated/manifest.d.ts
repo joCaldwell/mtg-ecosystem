@@ -2520,6 +2520,11 @@ export type StaticRule =
       rule: "prevent_damage";
     }
   | {
+      event: DamageEvent;
+      rule: "redirect_damage";
+      to: Ref;
+    }
+  | {
       change: DamageModification;
       event: DamageEvent;
       rule: "modify_damage";
@@ -3079,7 +3084,8 @@ export interface AttackDefenderTest {
 }
 /**
  * CR 615.1, 615.7, 611.2a: a prevention effect a resolving spell or
- * ability creates. `to` names an announced recipient and `by` the damage
+ * ability creates. `to` names an announced recipient or a player set.
+ * `by` names the damage
  * source; absent parts match every recipient or source. `Next` is the
  * CR 615.7 shield for exactly one recipient.
  *
@@ -3090,7 +3096,7 @@ export interface ResolvedPrevention {
   by?: PreventionSources | null;
   kind: DamageKindFilter;
   shield: PreventionShield;
-  to?: Ref | null;
+  to?: DamageTo | null;
 }
 /**
  * A bounded selection from a privately inspected library prefix (CR 608.2d,
@@ -3382,8 +3388,8 @@ export interface DamageEvent {
 }
 /**
  * CR 120.1: the recipients a damage rule names. A player matches
- * `players`; a permanent (only creatures are dealt damage here) matches
- * `permanents`. At least one is present.
+ * `players`; a creature or planeswalker matches `permanents`.
+ * At least one is present.
  *
  * This interface was referenced by `PublicManifest`'s JSON-Schema
  * via the `definition` "DamageRecipients".

@@ -346,6 +346,13 @@ impl Walk<'_, '_> {
         );
         match (&prevention.shield, &prevention.to, &prevention.by) {
             (PreventionShield::All, None, None) if any_kind => Ok(()),
+            (PreventionShield::All, Some(DamageTo::Players { players }), None)
+                if any_kind
+                    && (*players == PlayerExpr::EachPlayer
+                        || *players == PlayerExpr::you(self.env.context)) =>
+            {
+                Ok(())
+            }
             (PreventionShield::All, None, Some(PreventionSources::Matching { filter }))
                 if any_kind
                     && !filter.0.is_empty()
@@ -363,15 +370,20 @@ impl Walk<'_, '_> {
             ) if any_kind && self.creature_target(*slot)? => Ok(()),
             // CR 615.7: the shield belongs to the chosen permanent or player.
             // CR 120.1 governs whether the recipient can be dealt damage.
-            (PreventionShield::Next { amount }, Some(Ref::Target { slot }), None)
-                if prevention.kind == DamageKindFilter::All
-                    && *amount > Quantity::zero()
-                    && matches!(
-                        self.domain(*slot)?,
-                        TargetDomain::AnyDamageTarget
-                            | TargetDomain::BattlefieldPermanent
-                            | TargetDomain::ControlledBattlefieldPermanent
-                    ) =>
+            (
+                PreventionShield::Next { amount },
+                Some(DamageTo::Ref {
+                    who: Ref::Target { slot },
+                }),
+                None,
+            ) if prevention.kind == DamageKindFilter::All
+                && *amount > Quantity::zero()
+                && matches!(
+                    self.domain(*slot)?,
+                    TargetDomain::AnyDamageTarget
+                        | TargetDomain::BattlefieldPermanent
+                        | TargetDomain::ControlledBattlefieldPermanent
+                ) =>
             {
                 Ok(())
             }

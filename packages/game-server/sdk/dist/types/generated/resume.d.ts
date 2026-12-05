@@ -1533,6 +1533,7 @@ export type VisibleEffect =
       remaining?: ExactQuantity | null;
       to_object?: VisibleTarget | null;
       to_player?: number | null;
+      to_players?: number[] | null;
     }
   | {
       count: ExactQuantity;
@@ -3611,7 +3612,8 @@ export interface SearchSpec {
 }
 /**
  * CR 615.1, 615.7, 611.2a: a prevention effect a resolving spell or
- * ability creates. `to` names an announced recipient and `by` the damage
+ * ability creates. `to` names an announced recipient or a player set.
+ * `by` names the damage
  * source; absent parts match every recipient or source. `Next` is the
  * CR 615.7 shield for exactly one recipient.
  *
@@ -3622,7 +3624,7 @@ export interface ResolvedPrevention {
   by?: PreventionSources | null;
   kind: DamageKindFilter;
   shield: PreventionShield;
-  to?: Ref | null;
+  to?: DamageTo | null;
 }
 /**
  * A bounded selection from a privately inspected library prefix (CR 608.2d,
