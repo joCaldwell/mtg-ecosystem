@@ -198,7 +198,10 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       const verbs = [...new Set(here.map((option) => option.verb))];
       // An ordered card shows its place in the order.
       const places = pick.ordered ? here.flatMap((option) => { const at = state.picks[0]?.indexOf(option.index) ?? -1; return at < 0 ? [] : [at + 1]; }) : [];
-      return { label: places.length ? `Order ${places.join(', ')}` : verbs.length === 1 ? verbs[0]! : `${here.length} choices`, picked };
+      // Each distinct candidate on this handle is one choice; a slot repeat is not.
+      const count = new Set(here.map((option) => option.index)).size;
+      return { label: places.length ? `Order ${places.join(', ')}` : verbs.length === 1 ? verbs[0]! : `${here.length} choices`, picked,
+        ...(count > 1 ? { count } : {}) };
     },
     choose: (id) => {
       if (run) return;

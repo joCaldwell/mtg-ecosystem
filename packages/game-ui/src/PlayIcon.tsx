@@ -20,7 +20,8 @@ const PATHS: Record<Name, string> = {
   eye: 'M12 5C6.5 5 2.7 9.2 1.5 12c1.2 2.8 5 7 10.5 7s9.3-4.2 10.5-7C21.3 9.2 17.5 5 12 5Zm0 11.5a4.5 4.5 0 1 1 0-9 4.5 4.5 0 0 1 0 9Zm0-2.5a2 2 0 1 0 0-4 2 2 0 0 0 0 4Z',
   // A sword, point up-left: attacking.
   attack: 'M3 3h6.5l9.3 9.3 1.5-1.5 1.4 1.4-2.3 2.3 2.8 2.8a1.5 1.5 0 0 1-2.1 2.1l-2.8-2.8-2.3 2.3-1.4-1.4 1.5-1.5L3 9.5zm2 2v3.7l8.6 8.6 3.7-3.7L8.7 5z',
-  chevron: 'm7.4 8.6 4.6 4.6 4.6-4.6L18 10l-6 6-6-6z',
+  // A bullseye: choices waiting on a board not shown.
+  target: 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm0 2a8 8 0 1 1 0 16 8 8 0 0 1 0-16Zm0 3a5 5 0 1 0 0 10 5 5 0 0 0 0-10Zm0 2a3 3 0 1 1 0 6 3 3 0 0 1 0-6Zm0 1.5a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3Z',
   more: 'M5 10a2 2 0 1 1 0 4 2 2 0 0 1 0-4Zm7 0a2 2 0 1 1 0 4 2 2 0 0 1 0-4Zm7 0a2 2 0 1 1 0 4 2 2 0 0 1 0-4Z',
   // A card outline with a plus: put a card or token here.
   token: 'M7 2h10a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2Zm0 2v16h10V4zm4 4h2v3h3v2h-3v3h-2v-3H8v-2h3z',

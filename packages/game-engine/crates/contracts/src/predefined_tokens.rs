@@ -2,6 +2,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
 use kir::Amount;
+use std::sync::LazyLock;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -16,50 +17,63 @@ pub enum PredefinedToken {
 struct Recipe {
     kind: PredefinedToken,
     subtype: &'static str,
-    ability: fn() -> Ability,
+    abilities: PrintedAbilities,
 }
 
-enum Ability {
-    Mana(ManaAbility),
-    Activated(ActivatedAbility),
+#[derive(Default)]
+pub struct PrintedAbilities {
+    pub mana_abilities: Vec<ManaAbility>,
+    pub activated: Vec<ActivatedAbility>,
+    pub triggered: Vec<TriggeredAbility>,
+    pub static_abilities: Vec<StaticAbility>,
+    pub keywords: Vec<KeywordAbility>,
+}
+
+impl PrintedAbilities {
+    /// Compare the full checked ability lists, including order, costs and output.
+    pub fn matches(&self, definition: &Definition) -> bool {
+        self.mana_abilities == definition.mana_abilities
+            && self.activated == definition.activated
+            && self.triggered == definition.triggered
+            && self.static_abilities == definition.static_abilities
+            && self.keywords == definition.keywords
+    }
 }
 
 // The archived spelling is the artifact subtype. CR 111.4 adds " Token"
 // to that subtype for the name because these token effects specify no name.
-const RECIPES: &[Recipe] = &[
-    Recipe {
-        kind: PredefinedToken::Treasure,
-        subtype: "Treasure",
-        ability: || mana([CostTerm::TapSource, sacrifice()]),
-    },
-    Recipe {
-        kind: PredefinedToken::Gold,
-        subtype: "Gold",
-        ability: || mana([sacrifice()]),
-    },
-    Recipe {
-        kind: PredefinedToken::Food,
-        subtype: "Food",
-        ability: || {
-            activated(
+static RECIPES: LazyLock<[Recipe; 5]> = LazyLock::new(|| {
+    [
+        Recipe {
+            kind: PredefinedToken::Treasure,
+            subtype: "Treasure",
+            abilities: mana([CostTerm::TapSource, sacrifice()]),
+        },
+        Recipe {
+            kind: PredefinedToken::Gold,
+            subtype: "Gold",
+            abilities: mana([sacrifice()]),
+        },
+        Recipe {
+            kind: PredefinedToken::Food,
+            subtype: "Food",
+            abilities: activated(
                 [generic(2), CostTerm::TapSource, sacrifice()],
                 Verb::GainLife {
                     player: PlayerExpr::you(Context::Activated),
                     amount: Amount::fixed(3),
                 },
-            )
+            ),
         },
-    },
-    Recipe {
-        kind: PredefinedToken::Clue,
-        subtype: "Clue",
-        ability: || draw([generic(2), sacrifice()]),
-    },
-    Recipe {
-        kind: PredefinedToken::Blood,
-        subtype: "Blood",
-        ability: || {
-            draw([
+        Recipe {
+            kind: PredefinedToken::Clue,
+            subtype: "Clue",
+            abilities: draw([generic(2), sacrifice()]),
+        },
+        Recipe {
+            kind: PredefinedToken::Blood,
+            subtype: "Blood",
+            abilities: draw([
                 generic(1),
                 CostTerm::TapSource,
                 CostTerm::Object {
@@ -72,10 +86,10 @@ const RECIPES: &[Recipe] = &[
                     }),
                 },
                 sacrifice(),
-            ])
+            ]),
         },
-    },
-];
+    ]
+});
 
 impl PredefinedToken {
     /// The exact spelling of a predefined token in the typed source record.
@@ -90,6 +104,10 @@ impl PredefinedToken {
         self.recipe().subtype
     }
 
+    pub fn printed_abilities(self) -> &'static PrintedAbilities {
+        &self.recipe().abilities
+    }
+
     fn recipe(self) -> &'static Recipe {
         RECIPES
             .iter()
@@ -101,10 +119,7 @@ impl PredefinedToken {
     /// Runtime origin evidence lives on the token identity, outside these values.
     pub fn definition(self, oracle_id: String) -> Definition {
         let recipe = self.recipe();
-        let (activated, mana_abilities) = match (recipe.ability)() {
-            Ability::Mana(ability) => (vec![], vec![ability]),
-            Ability::Activated(ability) => (vec![ability], vec![]),
-        };
+        let abilities = self.printed_abilities();
         Definition {
             layout: FaceLayout::Single,
             back_face: None,
@@ -142,11 +157,11 @@ impl PredefinedToken {
             intrinsic_zone: None,
             spell: None,
             modal_spell: None,
-            activated,
-            mana_abilities,
-            triggered: vec![],
-            static_abilities: vec![],
-            keywords: vec![],
+            activated: abilities.activated.clone(),
+            mana_abilities: abilities.mana_abilities.clone(),
+            triggered: abilities.triggered.clone(),
+            static_abilities: abilities.static_abilities.clone(),
+            keywords: abilities.keywords.clone(),
             capabilities: BTreeSet::new(),
             provenance: SourceProvenance {
                 printing_id: String::new(),
@@ -183,20 +198,23 @@ fn sacrifice() -> CostTerm {
     }
 }
 
-fn mana(terms: impl Into<Vec<CostTerm>>) -> Ability {
-    Ability::Mana(ManaAbility {
-        costs: ActivationCost(terms.into()),
-        hybrid_mana: vec![],
-        production: ManaProduction::AnyColor,
-        spend_restriction: None,
-        riders: vec![],
-        source_block: 0,
-        restriction: None,
-        condition: None,
-    })
+fn mana(terms: impl Into<Vec<CostTerm>>) -> PrintedAbilities {
+    PrintedAbilities {
+        mana_abilities: vec![ManaAbility {
+            costs: ActivationCost(terms.into()),
+            hybrid_mana: vec![],
+            production: ManaProduction::AnyColor,
+            spend_restriction: None,
+            riders: vec![],
+            source_block: 0,
+            restriction: None,
+            condition: None,
+        }],
+        ..PrintedAbilities::default()
+    }
 }
 
-fn draw(terms: impl Into<Vec<CostTerm>>) -> Ability {
+fn draw(terms: impl Into<Vec<CostTerm>>) -> PrintedAbilities {
     activated(
         terms,
         Verb::Draw {
@@ -206,16 +224,48 @@ fn draw(terms: impl Into<Vec<CostTerm>>) -> Ability {
     )
 }
 
-fn activated(terms: impl Into<Vec<CostTerm>>, verb: Verb) -> Ability {
-    Ability::Activated(ActivatedAbility {
-        x_mana_cost: false,
-        hybrid_mana: vec![],
-        modal: None,
-        cost_changes: vec![],
-        functioning_zone: FunctioningZone::Battlefield,
-        restriction: None,
-        cost: ActivationCost(terms.into()),
-        program: SpellProgram::instructions(SpellTiming::Instant)
-            .with_instructions([Instruction::act(verb, 0)]),
-    })
+fn activated(terms: impl Into<Vec<CostTerm>>, verb: Verb) -> PrintedAbilities {
+    PrintedAbilities {
+        activated: vec![ActivatedAbility {
+            x_mana_cost: false,
+            hybrid_mana: vec![],
+            modal: None,
+            cost_changes: vec![],
+            functioning_zone: FunctioningZone::Battlefield,
+            restriction: None,
+            cost: ActivationCost(terms.into()),
+            program: SpellProgram::instructions(SpellTiming::Instant)
+                .with_instructions([Instruction::act(verb, 0)]),
+        }],
+        ..PrintedAbilities::default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn predefined_mana_template_requires_full_ability_equality() {
+        let kind = PredefinedToken::Treasure;
+        let abilities = kind.printed_abilities();
+        let original = kind.definition("token:test".into());
+        assert!(abilities.matches(&original));
+        let mut changed = original.clone();
+        changed.mana_abilities[0].costs.0.remove(0);
+        assert!(!abilities.matches(&changed));
+        let mut changed = original.clone();
+        changed.mana_abilities[0].production = ManaProduction::Fixed {
+            symbols: vec![Color::C],
+        };
+        assert!(!abilities.matches(&changed));
+        let mut changed = original.clone();
+        changed
+            .mana_abilities
+            .push(original.mana_abilities[0].clone());
+        assert!(!abilities.matches(&changed));
+        let mut changed = original;
+        changed.activated = PredefinedToken::Clue.printed_abilities().activated.clone();
+        assert!(!abilities.matches(&changed));
+    }
 }
