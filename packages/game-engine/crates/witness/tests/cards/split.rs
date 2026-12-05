@@ -264,7 +264,7 @@ fn split_combines_types_in_each_nonstack_zone_and_checks_each_half_before_castin
     let both = Some(vec!["Warrant".to_owned(), "Warden".to_owned()]);
     assert_eq!(names(0, Zone::Stack), [Some(vec!["Warden".to_owned()])]);
     assert_eq!(names(1, Zone::Stack), [Some(vec!["Warden".to_owned()])]);
-    assert_eq!(names(1, Zone::Graveyard { owner: me }), [both.clone()]);
+    assert_eq!(names(1, Zone::Graveyard { owner: me }), std::slice::from_ref(&both));
     assert_eq!(names(1, Zone::Exile), [both]);
     // CR 400.2: library cards are hidden from everyone; nothing is published.
     assert!(names(0, Zone::Library { owner: me }).is_empty());
