@@ -1808,19 +1808,12 @@ fn publish_full(
         let disclosed =
             actuals::unordered_visibility_order(_txn, unordered.map(|object| object.id));
         let disclosed_set = disclosed.iter().copied().collect::<BTreeSet<_>>();
-        let mut disclosed = disclosed.into_iter();
-        let mut looked = looked.into_iter();
-        let ids = ids.map(|id| {
-            if disclosed_set.contains(&id) {
-                disclosed
-                    .next()
-                    .expect("one alias per unordered disclosure")
-            } else if looked_set.contains(&id) {
-                looked.next().expect("one alias per looked-at card")
-            } else {
-                id
-            }
-        });
+        // Allocate each disclosure group together. The physical slots
+        // occupied by its cards must not govern the aliases of other rows.
+        let ids = ids
+            .filter(|id| !disclosed_set.contains(id) && !looked_set.contains(id))
+            .chain(disclosed)
+            .chain(looked);
         {
             // Written in place: the table is copied only if a fork
             // still shares it.

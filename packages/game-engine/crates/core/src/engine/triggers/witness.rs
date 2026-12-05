@@ -104,23 +104,19 @@ fn collect_trigger_witness_staged(
     let public_order = before
         .as_ref()
         .map_or(&[][..], |context| context.public_order);
-    let mut ordered = public_order
+    let wave = public_order
         .iter()
         .filter_map(|&id| observers.current(id).ok());
+    // Visit the newly disclosed group as a block. Substituting its members
+    // into the object table's slots would expose their former private IDs
+    // through the positions of already public observers.
     for object in observers
         .state
         .rules
         .objects
         .values()
-        .map(|object| {
-            if public_order.contains(&object.id) {
-                ordered
-                    .next()
-                    .expect("one observer per member present in the wave")
-            } else {
-                object
-            }
-        })
+        .filter(|object| !public_order.contains(&object.id))
+        .chain(wave)
         .filter(|o| {
             o.present_on_battlefield() || Some(o.id) == discarded || Some(o.id) == cast_source
         })

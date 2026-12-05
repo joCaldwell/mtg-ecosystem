@@ -813,7 +813,6 @@ fn sdk_3_exile_keeps_hidden_prefix_order_private() {
 
 #[test]
 fn unordered_hidden_entries_keep_trigger_positions_and_labels_private() {
-    let owner = PlayerId(0);
     let catalog = FixtureCatalog::Match.get();
     let game = |names: [&str; 2]| {
         Game::new(
@@ -824,8 +823,53 @@ fn unordered_hidden_entries_keep_trigger_positions_and_labels_private() {
                 .prepare(),
         )
     };
-    let mut left = game(["Elvish Visionary", "Essence Warden"]);
-    let mut right = game(["Essence Warden", "Elvish Visionary"]);
+    assert_hidden_entry_trigger_parity(
+        game(["Elvish Visionary", "Essence Warden"]),
+        game(["Essence Warden", "Elvish Visionary"]),
+        2,
+    );
+}
+
+#[test]
+fn unordered_hidden_entries_keep_existing_observer_trigger_positions_private() {
+    let owner = PlayerId(0);
+    let catalog = FixtureCatalog::Match.get();
+    // The copies have IDs 0 and 1 in the left game and 0 and 3 in the
+    // right. The Warden is ID 2 in both games and already public.
+    let left = Game::new(
+        Board::new(catalog.clone(), "unordered-hidden-entry-existing-observer")
+            .library_card("Elvish Visionary", 0)
+            .library_card("Elvish Visionary", 0)
+            .card("Essence Warden", 0, 0, Zone::Battlefield)
+            .library_card("Forest", 0)
+            .prepare(),
+    );
+    let mut right = Game::new(
+        Board::new(catalog.clone(), "unordered-hidden-entry-existing-observer")
+            .library_card("Elvish Visionary", 0)
+            .library_card("Forest", 0)
+            .card("Essence Warden", 0, 0, Zone::Battlefield)
+            .library_card("Elvish Visionary", 0)
+            .prepare(),
+    );
+    // Keep the order of card identities the same while changing which
+    // physical copy enters. Both libraries are hidden to every seat.
+    let left_library = &left.state.rules.libraries[&owner];
+    let right_library = right.state.rules.libraries.get_mut(&owner).unwrap();
+    *right_library = left_library
+        .iter()
+        .map(|card| match card.0 {
+            1 => CardId(3),
+            3 => CardId(1),
+            _ => *card,
+        })
+        .collect();
+    right.refresh_visibility().unwrap();
+    assert_hidden_entry_trigger_parity(left, right, 4);
+}
+
+fn assert_hidden_entry_trigger_parity(mut left: Game, mut right: Game, count: usize) {
+    let owner = PlayerId(0);
     let compare = |left: &Game, right: &Game| {
         for seat in (0..4).map(PlayerId) {
             assert_eq!(
@@ -873,9 +917,15 @@ fn unordered_hidden_entries_keep_trigger_positions_and_labels_private() {
             {
                 assert!(!ordered);
                 for (game, decision) in [(&mut left, a), (&mut right, b)] {
-                    assert_eq!(decision.candidates.len(), 2);
-                    game.respond(owner, decision.id, Answer::Order { order: vec![1, 0] })
-                        .unwrap();
+                    assert_eq!(decision.candidates.len(), count);
+                    game.respond(
+                        owner,
+                        decision.id,
+                        Answer::Order {
+                            order: (0..count).rev().map(|index| index as u32).collect(),
+                        },
+                    )
+                    .unwrap();
                 }
                 ordered = true;
             }
@@ -883,7 +933,10 @@ fn unordered_hidden_entries_keep_trigger_positions_and_labels_private() {
                 if a.reason == Reason::Priority && b.reason == Reason::Priority =>
             {
                 assert!(ordered);
-                assert_eq!(crate::support::observe(&left, owner).view.stack.len(), 2);
+                assert_eq!(
+                    crate::support::observe(&left, owner).view.stack.len(),
+                    count
+                );
                 return;
             }
             (a, b) => panic!("trigger placement diverged: {a:?} / {b:?}"),

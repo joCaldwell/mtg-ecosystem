@@ -787,6 +787,8 @@ fn validate_search(txn: &RulesTxn, task: &Task, progress: &SearchProgress) -> Re
                 .and_then(Quantity::to_u32)
                 .ok_or("search maximum has no audited evaluation")?
                 as usize;
+            // Found cards stay in their origin zone until entry choices
+            // finish. Host and other entry answers are saved separately.
             RulesTxn::search_enters(&search.to)
                 && valid_found(found)?
                 && (search.to == Destination::OneTappedRestOwnerHand
