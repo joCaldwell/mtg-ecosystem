@@ -89,27 +89,35 @@ fn event_stack_operand<'a>(
     _txn: &RulesTxn,
     entry: &'a StackInstance,
 ) -> Result<StackOperand<'a>, String> {
-    match &entry.kind {
-        StackKind::Triggered {
-            event: TriggerOccurrenceId::Cast(occurrence),
-            witness: TriggerEventWitness::SpellCast { cast },
-            ..
-        } if occurrence.cast == cast.stack_id => Ok(StackOperand {
-            id: cast.stack_id,
-            domain: TargetDomain::stack_spells(),
-            legal: true,
-            appearance: Some(cast.spell.object),
-            event_cast: Some(cast),
-            actor: Some(cast.caster),
-        }),
-        StackKind::Triggered {
-            event: TriggerOccurrenceId::Target(occurrence),
-            witness:
-                TriggerEventWitness::BecameTarget {
-                    actor, is_spell, ..
-                },
-            ..
-        } => Ok(StackOperand {
+    if let StackKind::Triggered { event, witness, .. } = &entry.kind {
+        return trigger_stack_operand(event, witness);
+    }
+    Err("invocation has no event stack object".into())
+}
+
+pub(super) fn trigger_stack_operand<'a>(
+    event: &TriggerOccurrenceId,
+    witness: &'a TriggerEventWitness,
+) -> Result<StackOperand<'a>, String> {
+    match (event, witness) {
+        (TriggerOccurrenceId::Cast(occurrence), TriggerEventWitness::SpellCast { cast })
+            if occurrence.cast == cast.stack_id =>
+        {
+            Ok(StackOperand {
+                id: cast.stack_id,
+                domain: TargetDomain::stack_spells(),
+                legal: true,
+                appearance: Some(cast.spell.object),
+                event_cast: Some(cast),
+                actor: Some(cast.caster),
+            })
+        }
+        (
+            TriggerOccurrenceId::Target(occurrence),
+            TriggerEventWitness::BecameTarget {
+                actor, is_spell, ..
+            },
+        ) => Ok(StackOperand {
             id: occurrence.targeting,
             domain: if *is_spell {
                 TargetDomain::stack_spells()

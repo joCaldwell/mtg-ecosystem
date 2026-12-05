@@ -270,6 +270,50 @@ impl RulesTxn {
         resolve_trigger_handle(self, viewer, handle)
     }
 
+    pub(in crate::engine) fn trigger_handle(
+        &self,
+        viewer: PlayerId,
+        id: TriggerId,
+    ) -> Option<&TriggerHandle> {
+        self.state.knowledge.visibility[usize::from(viewer.0)]
+            .trigger_handles
+            .get(&id)
+    }
+
+    pub(in crate::engine) fn disclosed_trigger_object(
+        &self,
+        viewer: PlayerId,
+        object: ObjectId,
+    ) -> Option<&StoredObjectHandle> {
+        let knowledge = &self.state.knowledge.visibility[usize::from(viewer.0)];
+        let handle = knowledge.handles.handle_for(object)?;
+        let live = self
+            .current(object)
+            .is_ok_and(|object| self.visible_to(viewer, object));
+        let was_sent = || {
+            knowledge
+                .history
+                .last()
+                .is_some_and(|view| view.objects.iter().any(|row| row.handle == *handle))
+        };
+        // CR 400.7: an alias reserved for a never-disclosed object is
+        // not a permitted former reference.
+        (live || was_sent()).then_some(handle)
+    }
+
+    pub(in crate::engine) fn published_trigger_stack(
+        &self,
+        viewer: PlayerId,
+        id: StackId,
+    ) -> Option<&HandleId<b's'>> {
+        // The map is populated only when the publisher sends an invocation.
+        // Until the next publish it can retain a departed invocation's alias.
+        self.state.knowledge.visibility[usize::from(viewer.0)]
+            .ability_handles
+            .get(&id)
+    }
+
+    #[cfg(feature = "testkit")]
     #[inline]
     pub(crate) fn visible_pending_trigger(
         &self,
@@ -406,9 +450,17 @@ impl RulesTxn {
         cores: Option<&ObjectCores>,
     ) -> Result<VisibleObject<H>, String>
     where
-        H: for<'a> From<&'a HandleId<b'o'>> + for<'a> From<&'a ObjectHandle>,
+        H: Clone + Ord + for<'a> From<&'a HandleId<b'o'>>,
     {
-        project_visible_object::<H>(self, viewer, object, index, cores)
+        project_visible_object(
+            self,
+            viewer,
+            object,
+            index,
+            cores,
+            |id| self.object_handle_id(viewer, id).map(H::from),
+            |handle| H::from(handle),
+        )
     }
 
     #[inline]
@@ -706,6 +758,7 @@ fn resolve_trigger_handle(
         })
         .ok_or_else(|| "invalid trigger handle".into())
 }
+#[cfg(feature = "testkit")]
 fn visible_pending_trigger(
     txn: &RulesTxn,
     viewer: PlayerId,
@@ -995,17 +1048,89 @@ fn object_identity_visible(txn: &RulesTxn, viewer: PlayerId, object: &Object) ->
         || matches!(txn.state.rules.frame, Frame::Finished { .. })
 }
 
-fn project_visible_object<H>(
+#[derive(Clone, Eq, PartialEq, Ord, PartialOrd, Serialize)]
+enum ArrivalHandle {
+    Own,
+    Known(HandleId<b'o'>),
+    Peer(usize),
+}
+
+/// CR 400.2, 400.7: new public incarnations from one hidden wave.
+/// Compute each seat's order using the same object projection the seat
+/// receives. Refine peer references by their row classes before issuing
+/// any of the handles the order is meant to choose.
+pub(in crate::engine) fn reserve_battlefield_arrivals(
+    txn: &mut RulesTxn,
+    arrivals: &[ObjectId],
+) -> Result<(), String> {
+    let index = txn.projection_index();
+    let cores = ObjectCores::default();
+    for seat in 0..4 {
+        let viewer = PlayerId(seat);
+        let mut peers = arrivals
+            .iter()
+            .copied()
+            .filter(|id| txn.object_handle_id(viewer, *id).is_err())
+            .map(|id| (id, 0))
+            .collect::<BTreeMap<_, _>>();
+        while !peers.is_empty() {
+            let mut ranked = peers
+                .iter()
+                .map(|(&id, &rank)| {
+                    let handle = |linked| {
+                        if linked == id {
+                            Ok(ArrivalHandle::Own)
+                        } else if let Some(&rank) = peers.get(&linked) {
+                            Ok(ArrivalHandle::Peer(rank))
+                        } else {
+                            txn.object_handle_id(viewer, linked)
+                                .cloned()
+                                .map(ArrivalHandle::Known)
+                        }
+                    };
+                    let row = project_visible_object(
+                        txn,
+                        viewer,
+                        txn.current(id)?,
+                        Some(&index),
+                        Some(&cores),
+                        handle,
+                        |prior| ArrivalHandle::Known(prior.clone()),
+                    )?;
+                    let key = serde_json::to_vec(&row).map_err(|e| e.to_string())?;
+                    Ok(((rank, key), id))
+                })
+                .collect::<Result<Vec<_>, String>>()?;
+            ranked.sort_by(|(a, _), (b, _)| a.cmp(b));
+            let mut rank = 0;
+            for index in 0..ranked.len() {
+                if index > 0 && ranked[index - 1].0 != ranked[index].0 {
+                    rank += 1;
+                }
+                peers.insert(ranked[index].1, rank);
+            }
+            // Refinement can only split classes. Stable classes leave only
+            // equal rows and equal public peer descriptions in this wave.
+            if rank == ranked.last().expect("nonempty wave").0.0 {
+                for (_, id) in ranked {
+                    txn.reserve_object_handle(viewer, id)?;
+                }
+                break;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn project_visible_object<H: Clone + Ord>(
     txn: &RulesTxn,
     viewer: PlayerId,
     object: &Object,
     index: Option<&ProjectionIndex>,
     cores: Option<&ObjectCores>,
-) -> Result<VisibleObject<H>, String>
-where
-    H: for<'a> From<&'a HandleId<b'o'>> + for<'a> From<&'a ObjectHandle>,
-{
-    let handle = |id| txn.object_handle_id(viewer, id).map(H::from);
+    handle: impl Fn(ObjectId) -> Result<H, String>,
+    prior_handle: impl Fn(&HandleId<b'o'>) -> H,
+) -> Result<VisibleObject<H>, String> {
     let physical = txn
         .state
         .rules
@@ -1023,7 +1148,7 @@ where
                 None
             },
             face_down: true,
-            exiled_by: Some(H::from(link.source_handle(viewer))),
+            exiled_by: Some(prior_handle(link.source_handle(viewer))),
             oracle_id: if identified {
                 physical.oracle_id.clone()
             } else {
@@ -1059,9 +1184,9 @@ where
         .attached_to
         .and_then(AttachmentHost::object)
         .filter(|t| txn.current(*t).is_ok())
-        .map(handle)
+        .map(&handle)
         .transpose()?;
-    let attachments = match index {
+    let mut attachments: Vec<_> = match index {
         Some(index) => index
             .attachments
             .get(&object.id)
@@ -1081,6 +1206,7 @@ where
             .map(|o| handle(o.id))
             .collect::<Result<_, _>>()?,
     };
+    attachments.sort_unstable();
     // Same position as the unshared projection: after this viewer's
     // attachment handles and before its own handle.
     let ObjectCore {
@@ -1106,6 +1232,13 @@ where
         }
         None => txn.object_core(object, index)?,
     };
+    let mut offered = granted
+        .into_iter()
+        .map(|(grant, ability)| Ok((grant, handle(grant.grantor)?, ability)))
+        .collect::<Result<Vec<_>, String>>()?;
+    ability_layers::order_grant_offers(txn, &mut offered, |(grant, handle, _)| {
+        Some((*grant, handle.clone()))
+    });
     let identified = txn.object_identity_visible(viewer, object);
     Ok(VisibleObject {
         entry_selection: object.entry_selection,
@@ -1118,19 +1251,19 @@ where
         attached_player: object.attached_to.and_then(AttachmentHost::player),
         attachments,
         keywords,
-        granted_abilities: granted
+        granted_abilities: offered
             .into_iter()
-            .map(|(id, ability)| {
-                Ok(mtg_view::VisibleGrantedAbility {
+            .map(
+                |(grant, grantor, ability)| mtg_view::VisibleGrantedAbility {
                     id: mtg_view::GrantedAbilityId {
-                        grantor: handle(id.grantor)?,
-                        static_ability: id.static_ability,
-                        change: id.change,
+                        grantor,
+                        static_ability: grant.static_ability,
+                        change: grant.change,
                     },
                     ability,
-                })
-            })
-            .collect::<Result<_, String>>()?,
+                },
+            )
+            .collect(),
         restrictions,
         activation_ban,
         token,
@@ -1730,14 +1863,6 @@ fn publish_full(
         .iter()
         .map(|entry| entry.id)
         .collect();
-    let triggers: Vec<_> = _txn
-        .state
-        .rules
-        .pending_triggers
-        .iter()
-        .map(|t| t.id)
-        .collect();
-    let trigger_set: BTreeSet<_> = triggers.iter().copied().collect();
     let ability_set: BTreeSet<_> = abilities.iter().copied().collect();
     let revision = _txn.state.rules.revision;
     for v in 0..4 {
@@ -1822,20 +1947,6 @@ fn publish_full(
             // still shares it.
             let k = &mut *_txn.state.knowledge.visibility[v as usize];
             k.handles.retain_objects(&current_set);
-            k.trigger_handles.retain(|id, _| trigger_set.contains(id));
-            for &id in &triggers {
-                if !k.trigger_handles.contains_key(&id) {
-                    let handle = TriggerHandle(scoped(
-                        &k.namespace,
-                        format!("v{v}-t{}", k.next_trigger_handle),
-                    ));
-                    k.next_trigger_handle = k
-                        .next_trigger_handle
-                        .checked_add(1)
-                        .ok_or("trigger handle limit")?;
-                    k.trigger_handles.insert(id, handle);
-                }
-            }
             k.ability_handles.retain(|id, _| ability_set.contains(id));
             for &id in &abilities {
                 if !k.ability_handles.contains_key(&id) {
@@ -1894,12 +2005,49 @@ fn publish_full(
             history.push(view);
         }
     }
+    _txn.fill_trigger_order_reads();
+    reserve_trigger_options(_txn, decider.as_ref())?;
     Ok(ProjectionCache {
         layer_epoch,
         index: projection,
         cores: cores.into_inner(),
     })
 }
+fn reserve_trigger_options(txn: &mut RulesTxn, decider: Option<&Decider>) -> Result<(), String> {
+    let pending = txn
+        .state
+        .rules
+        .pending_triggers
+        .iter()
+        .map(|trigger| trigger.id)
+        .collect::<BTreeSet<_>>();
+    let offered = decider
+        .filter(|decider| decider.reason == Reason::OrderTriggers)
+        .map(|decider| (decider.player, txn.trigger_order_options(decider.player)));
+    for k in &mut txn.state.knowledge.visibility {
+        if k.trigger_handles.keys().any(|id| !pending.contains(id)) {
+            k.trigger_handles.retain(|id, _| pending.contains(id));
+        }
+    }
+    if let Some((viewer, options)) = offered {
+        let k = &mut txn.state.knowledge.visibility[usize::from(viewer.0)];
+        for id in options {
+            if !k.trigger_handles.contains_key(&id) {
+                let handle = TriggerHandle(scoped(
+                    &k.namespace,
+                    format!("v{}-t{}", viewer.0, k.next_trigger_handle),
+                ));
+                k.next_trigger_handle = k
+                    .next_trigger_handle
+                    .checked_add(1)
+                    .ok_or("trigger handle limit")?;
+                k.trigger_handles.insert(id, handle);
+            }
+        }
+    }
+    Ok(())
+}
+
 fn resolve_handle(
     txn: &RulesTxn,
     viewer: PlayerId,

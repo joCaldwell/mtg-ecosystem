@@ -162,7 +162,10 @@ fn viewer_candidate(
         },
         Candidate::Player { player } => Candidate::Player { player },
         Candidate::Trigger { trigger } => Candidate::Trigger {
-            trigger: txn.visible_pending_trigger(viewer, trigger)?.handle,
+            trigger: txn
+                .trigger_handle(viewer, trigger)
+                .ok_or("missing offered trigger handle")?
+                .clone(),
         },
         Candidate::Replacement { choice } => Candidate::Replacement {
             choice: match choice {

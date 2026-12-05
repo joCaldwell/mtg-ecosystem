@@ -687,3 +687,155 @@ fn simultaneous_occurrences_block_pairs_keep_both_creatures() {
         }
     }
 }
+
+#[test]
+fn cor14_private_library_amounts_order_public_trigger_options() {
+    use mtg_contracts::Instruction;
+    use mtg_contracts::kir::{
+        Amount, Context, Domain, InspectSource, InspectVisibility, Node, PlayerExpr, Pred, Ref,
+        SetExpr, Stat, Verb,
+    };
+    use mtg_core::{Budget, QueryResult, QueryValue, TriggerEventRead};
+
+    const NOURISH: &str = record!("9d5e82d3-79ac-4dbe-80e8-1db6dd6c8767");
+    const TALISMAN: &str = record!("1b3d7fce-e9fe-4176-9d9a-472415826cdd");
+    let mut definitions = compiled(&[VITO, NOURISH, TALISMAN], false);
+    let observer = &mut definitions[0];
+    observer.triggered[0].condition = TriggerCondition::on(EventPattern::GainsLife {
+        player: PlayerExpr::EachPlayer,
+    });
+    observer.source_labels = None;
+    observer.capabilities = observer.requirements();
+    assert_eq!(definition_tiers(observer).unwrap(), Tiers::EXECUTES);
+    let spell = &mut definitions[1];
+    let caster = PlayerExpr::you(Context::Spell);
+    spell.spell.as_mut().unwrap().instructions = vec![Instruction::Kernel {
+        source_block: 0,
+        node: Node::Inspect {
+            var: 0,
+            viewer: caster.clone(),
+            visibility: InspectVisibility::Private,
+            source: InspectSource::LibraryTop {
+                player: caster.clone(),
+                count: 2,
+                until: None,
+            },
+            body: Box::new(Node::ForEach {
+                var: 1,
+                over: Domain::Objects {
+                    set: SetExpr::Revealed {
+                        var: 0,
+                        filter: Pred::default(),
+                        except: None,
+                    },
+                },
+                body: Box::new(Node::Do(Verb::GainLife {
+                    player: caster,
+                    amount: Amount::StatOf {
+                        object: Ref::BoundVar { id: 1 },
+                        stat: Stat::ManaValue,
+                    },
+                })),
+            }),
+        },
+    }];
+    spell.source_labels = None;
+    spell.capabilities = spell.requirements();
+    assert_eq!(definition_tiers(spell).unwrap(), Tiers::EXECUTES);
+    let chooser = PlayerId(1);
+    let mut results = Vec::new();
+    for (top, next) in [
+        ("Grizzly Bears", "Pristine Talisman"),
+        ("Pristine Talisman", "Grizzly Bears"),
+    ] {
+        let mut g = Game::new(prepare(
+            board_with_replacements(definitions.clone(), TurnStep::PrecombatMain)
+                .seats(3)
+                .permanent_or_hand("Nourish", 0, 0, true)
+                .permanent_or_hand("Forest", 0, 0, false)
+                .permanent_or_hand("Forest", 0, 0, false)
+                .permanent_or_hand("Vito, Thorn of the Dusk Rose", 1, 1, false)
+                .library_card(top, 0)
+                .library_card(next, 0),
+        ));
+        let before = life(&g, 0);
+        let mut observations = Vec::new();
+        let mut observe = |g: &mut Game| {
+            let QueryResult::Complete(QueryValue::Observation(obs)) =
+                g.observe(chooser, Budget::unlimited())
+            else {
+                panic!()
+            };
+            observations.push(serde_json::to_vec(&obs).unwrap());
+        };
+        observe(&mut g);
+        Driver::cast(&mut g, CardId(0));
+        observe(&mut g);
+        Driver::pay(&mut g, &[1, 2]);
+        observe(&mut g);
+        let request = loop {
+            let d = Driver::request(&mut g, 1);
+            observe(&mut g);
+            if d.reason == Reason::OrderTriggers {
+                break d;
+            }
+            assert_eq!(d.reason, Reason::Priority);
+            Driver::pass(&mut g);
+        };
+        assert_eq!(request.player, chooser);
+        assert_eq!(request.candidates.len(), 2);
+        assert_eq!(life(&g, 0), plus(&before, 5));
+        let amounts = request
+            .candidates
+            .iter()
+            .map(|candidate| {
+                let Candidate::Trigger { trigger } = candidate else {
+                    panic!()
+                };
+                let row = g
+                    .state
+                    .rules
+                    .pending_triggers
+                    .iter()
+                    .find(|row| row.id == *trigger)
+                    .unwrap();
+                witnessed_gain(&row.witness).0
+            })
+            .collect::<Vec<_>>();
+        let QueryResult::Complete(QueryValue::Observation(obs)) =
+            g.observe(chooser, Budget::unlimited())
+        else {
+            panic!("missing chooser observation");
+        };
+        let labels = obs.decision_context.unwrap().candidates;
+        assert_eq!(labels.len(), 2);
+        for (label, amount) in labels.iter().zip(&amounts) {
+            assert!(label.event_reads.contains(&TriggerEventRead::Amount {
+                amount: amount.clone()
+            }));
+        }
+        assert_recoverable_pending(&g);
+        let before_losses = [life(&g, 0), life(&g, 2)];
+        g.respond(
+            request.player,
+            request.id,
+            Answer::Order { order: vec![0, 1] },
+        )
+        .unwrap();
+        for opponent in [PlayerId(0), PlayerId(2)] {
+            let d = Driver::request(&mut g, 1);
+            let answer = d.pick_one(&Candidate::Player { player: opponent }).unwrap();
+            g.respond(d.player, d.id, answer).unwrap();
+        }
+        settle(&mut g);
+        let losses = [life(&g, 0), life(&g, 2)];
+        assert_eq!(
+            losses,
+            [plus(&before_losses[0], -2), plus(&before_losses[1], -3)]
+        );
+        results.push((observations, amounts));
+    }
+    assert_eq!(results[0].0, results[1].0);
+    assert_eq!(results[0].1, [2.into(), 3.into()]);
+    assert_eq!(results[1].1, [2.into(), 3.into()]);
+}

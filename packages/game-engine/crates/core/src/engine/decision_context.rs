@@ -14,6 +14,23 @@ impl RulesTxn {
         trigger_source_label(self, source, face, ability)
     }
 
+    pub(in crate::engine) fn trigger_order_source_label(
+        &self,
+        viewer: PlayerId,
+        trigger: &PendingTrigger,
+    ) -> CandidateLabel {
+        let source = trigger_candidate_source(self, viewer, trigger);
+        let fallback = match trigger.ability {
+            EffectiveTriggerAbility::Rule { ability } => ability.label(),
+            _ => "Triggered ability",
+        };
+        CandidateLabel {
+            text: source_text(&source, fallback),
+            source,
+            ..CandidateLabel::default()
+        }
+    }
+
     #[inline]
     pub(super) fn described_source(
         &self,
@@ -438,7 +455,7 @@ fn trigger_candidate_source(
     let public_permanent = |facts: &ObjectBefore| {
         facts.zone == Zone::Battlefield && !facts.face_down && facts.hideaway.is_none()
     };
-    let visible = txn.visible_pending_trigger(viewer, trigger.id).ok()?;
+    let source = trigger.source?;
     let (oracle_id, object, ability) = match trigger.ability {
         EffectiveTriggerAbility::Rule { .. } => return None,
         EffectiveTriggerAbility::Granted { grant, face } => {
@@ -447,26 +464,25 @@ fn trigger_candidate_source(
                 identified_candidate_object(txn, viewer, grant.grantor)?;
             }
             let definition = txn.face_definition(record.facts.object.card, face).ok()?;
-            let VisibleTriggerAbility::Granted { grant } = visible.ability else {
-                return None;
-            };
-            (definition.oracle_id.clone(), grant.grantor, None)
+            let object = record.handles.get(usize::from(viewer.0))?.into();
+            (definition.oracle_id.clone(), object, None)
         }
         ability => {
-            let source = trigger.source?;
-            let label_object = visible.source?;
-            let object = if identified_candidate_object(txn, viewer, source).is_some() {
-                label_object.current?
-            } else if trigger.source_facts.as_ref().is_some_and(public_permanent) {
-                label_object.announced
-            } else {
-                return None;
-            };
+            if !trigger.source_facts.as_ref().is_some_and(public_permanent) {
+                identified_candidate_object(txn, viewer, source)?;
+            }
+            let object = trigger.source_handles.get(usize::from(viewer.0))?.into();
             let index = match ability {
                 EffectiveTriggerAbility::Intrinsic { index } => Some(index),
                 _ => None,
             };
-            (visible.oracle_id?, object, index)
+            let d = txn.face_definition(source.card, trigger.source_face).ok()?;
+            let oracle_id = if d.oracle_id.starts_with("token:") {
+                txn.visible_ability_oracle_id(source).ok()?.into()
+            } else {
+                d.oracle_id.clone()
+            };
+            (oracle_id, object, index)
         }
     };
     Some(DecisionSource {
@@ -474,7 +490,9 @@ fn trigger_candidate_source(
         oracle_id,
         object: Some(object),
         ability,
-        text: visible.label?,
+        text: txn
+            .trigger_source_label(source, trigger.source_face, trigger.ability)?
+            .into_owned(),
     })
 }
 
@@ -511,11 +529,16 @@ fn stack_candidate_label(
             return CandidateLabel {
                 text: ability.label().into(),
                 source: None,
+                ..CandidateLabel::default()
             };
         }
         _ => source_text(&source, "Ability on the stack"),
     };
-    CandidateLabel { text, source }
+    CandidateLabel {
+        text,
+        source,
+        ..CandidateLabel::default()
+    }
 }
 
 fn additional_cost_source(
@@ -698,15 +721,9 @@ fn candidate_label(
                         .find(|row| row.id == id)
                 })
             {
-                if let EffectiveTriggerAbility::Rule { ability } = row.ability {
-                    return CandidateLabel {
-                        text: ability.label().into(),
-                        source: None,
-                    };
-                }
-                source = trigger_candidate_source(txn, viewer, row);
+                return txn.trigger_option_label(viewer, row);
             }
-            source_text(&source, "Triggered ability")
+            "Triggered ability".into()
         }
         Candidate::Replacement {
             choice: ReplacementOption::Damage { effect, damage },
@@ -836,7 +853,11 @@ fn candidate_label(
         }
         .into(),
     };
-    CandidateLabel { text, source }
+    CandidateLabel {
+        text,
+        source,
+        ..CandidateLabel::default()
+    }
 }
 fn frame_context(
     txn: &RulesTxn,

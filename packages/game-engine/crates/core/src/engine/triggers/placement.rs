@@ -103,9 +103,66 @@ impl RulesTxn {
         group_ids(self, placement)
     }
 
-    #[inline]
+    #[cfg(feature = "testkit")]
     pub(crate) fn trigger_order_ids(&self) -> Vec<TriggerId> {
-        trigger_order_ids(self)
+        self.trigger_order_player()
+            .map(|player| self.trigger_order_options(player))
+            .unwrap_or_default()
+    }
+
+    /// Discover the chooser before the publication assigns the aliases
+    /// that order the request.
+    pub(in crate::engine) fn trigger_order_player(&self) -> Option<PlayerId> {
+        let Frame::TriggerOrder { placement } = &self.state.rules.frame else {
+            return None;
+        };
+        let &player = placement.remaining.first()?;
+        if !placement.order.is_empty() {
+            return None;
+        }
+        self.state
+            .rules
+            .pending_triggers
+            .iter()
+            .filter(|t| t.id.0 < placement.before && t.controller == player)
+            .nth(1)
+            .map(|_| player)
+    }
+
+    pub(in crate::engine) fn trigger_order_options(&self, player: PlayerId) -> Vec<TriggerId> {
+        let Frame::TriggerOrder { placement } = &self.state.rules.frame else {
+            return Vec::new();
+        };
+        let mut options = self
+            .state
+            .rules
+            .pending_triggers
+            .iter()
+            .filter(|t| t.id.0 < placement.before && t.controller == player)
+            .map(|trigger| {
+                let mut label = self.trigger_option_label(player, trigger);
+                // A departure changes a join, not the bound identity or the
+                // meaning of an index (CR 400.7, 603.3b).
+                for read in &mut label.event_reads {
+                    match read {
+                        TriggerEventRead::Object { gone, .. }
+                        | TriggerEventRead::Stack { gone, .. } => *gone = false,
+                        TriggerEventRead::Player { .. } | TriggerEventRead::Amount { .. } => {}
+                    }
+                }
+                if let Some(bearer) = &mut label.trigger_source {
+                    bearer.gone = false;
+                }
+                let printed_place = label
+                    .source
+                    .as_ref()
+                    .and_then(|_| trigger.ability.granted())
+                    .map(|grant| (grant.static_ability, grant.change));
+                ((label, printed_place), trigger.id)
+            })
+            .collect::<Vec<_>>();
+        options.sort_by(|(a, _), (b, _)| a.cmp(b));
+        options.into_iter().map(|(_, id)| id).collect()
     }
 
     #[inline]
@@ -238,6 +295,14 @@ fn enqueue_trigger(
     let id = TriggerId(txn.state.rules.next_trigger_id);
     txn.rules_mut().next_trigger_id += 1;
     let source = source_facts.as_ref().map(|fact| fact.object);
+    let source_face = source_facts.as_ref().map_or(CardFace::Front, |fact| {
+        face_after(fact.object.face, fact.transforms)
+    });
+    let order_reads = order_reads::OrderReads::capture(
+        txn,
+        (ability, source, source_face),
+        (&occurrence, &witness, &binding),
+    )?;
     let source_handles = source
         .map(|source| txn.capture_trigger_source_handles(source))
         .transpose()?
@@ -250,9 +315,6 @@ fn enqueue_trigger(
             }))
         })
         .transpose()?;
-    let source_face = source_facts.as_ref().map_or(CardFace::Front, |fact| {
-        face_after(fact.object.face, fact.transforms)
-    });
     if let TriggerEventWitness::SpellCast { cast } = &witness
         && let Some(announcement) = &cast.announcement
     {
@@ -285,6 +347,7 @@ fn enqueue_trigger(
         event: occurrence.clone(),
         witness: witness.clone(),
         binding,
+        order_reads,
     });
     txn.record_event(Event::TriggerCollected {
         trigger_id: id,
@@ -428,30 +491,11 @@ fn group_ids(txn: &RulesTxn, placement: &TriggerPlacement) -> Vec<TriggerId> {
         .collect()
 }
 
-fn trigger_order_ids(txn: &RulesTxn) -> Vec<TriggerId> {
-    if let Frame::TriggerOrder { placement } = &txn.state.rules.frame {
-        if placement.order.is_empty() {
-            txn.group_ids(placement)
-        } else {
-            vec![]
-        }
-    } else {
-        vec![]
-    }
-}
-
 fn trigger_request(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
-    let Frame::TriggerOrder { placement } = &txn.state.rules.frame else {
+    let Some(player) = txn.trigger_order_player() else {
         return Ok(None);
     };
-    let ids = txn.trigger_order_ids();
-    if ids.len() < 2 {
-        return Ok(None);
-    }
-    let player = *placement
-        .remaining
-        .first()
-        .ok_or("missing trigger controller")?;
+    let ids = txn.trigger_order_options(player);
     let count = ids.len() as u32;
     Ok(Some(
         txn.order(

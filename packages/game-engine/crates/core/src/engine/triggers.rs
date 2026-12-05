@@ -3,6 +3,7 @@
 use super::*;
 mod collect;
 mod invariants;
+mod order_reads;
 mod placement;
 mod witness;
 use crate::query::{self, ObjectFacts, Tri};
@@ -43,6 +44,8 @@ pub struct PendingTrigger {
     event: TriggerOccurrenceId,
     pub witness: TriggerEventWitness,
     pub(super) binding: EventBinding,
+    #[serde(default, skip_serializing_if = "order_reads::OrderReads::is_empty")]
+    order_reads: order_reads::OrderReads,
     /// CR 113.7a, 608.2h: a granted trigger's grantor as the ability
     /// triggered, last known once it leaves.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -395,6 +398,14 @@ impl EventBinding {
 
     /// CR 603.2: a relation printed in the trigger freezes its player.
     fn frozen_controller(&self, witness: &TriggerEventWitness) -> Option<PlayerId> {
+        self.controller_object(witness)
+            .map(|facts| facts.controller)
+    }
+
+    fn controller_object<'a>(
+        &'a self,
+        witness: &'a TriggerEventWitness,
+    ) -> Option<&'a ObjectBefore> {
         use EventObjectRole as Role;
         let role = match witness {
             TriggerEventWitness::ZoneChange { .. } if witness.dies() => Role::Died,
@@ -404,9 +415,9 @@ impl EventBinding {
             }
             TriggerEventWitness::PermanentLeftGame { .. } => Role::LeftBattlefield,
             TriggerEventWitness::ManaProduced { .. } => Role::ManaProducer,
-            _ => return witness.bound_facts().map(|facts| facts.controller),
+            _ => return witness.bound_facts(),
         };
-        self.objects.get(&role).map(|row| row.facts.controller)
+        self.objects.get(&role).map(|row| row.facts.as_ref())
     }
 
     pub(super) fn role_player(&self, role: kir::EventPlayerRole) -> Option<PlayerId> {

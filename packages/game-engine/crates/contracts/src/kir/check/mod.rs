@@ -340,6 +340,26 @@ pub fn reads_event_subject(program: &SpellProgram) -> bool {
     walk.program(program).is_err() || walk.event_subject == Some(true)
 }
 
+/// Event operands the resolution program reads (CR 608.2c).
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct EventReads {
+    pub objects: BTreeSet<EventObjectRole>,
+    pub members: BTreeSet<EventObjectRole>,
+    pub players: BTreeSet<EventPlayerRole>,
+    pub amount: bool,
+    pub stack: bool,
+}
+
+/// Delayed and reflexive children get their own invocation's operands. Reads
+/// in those bodies do not distinguish options for the enclosing trigger.
+pub fn event_reads(program: &SpellProgram) -> Result<EventReads, KirError> {
+    let env = scan_env();
+    let mut walk = Walk::scan(&env, None);
+    walk.event_reads = Some(EventReads::default());
+    walk.program(program)?;
+    Ok(walk.event_reads.expect("event read scan initialized"))
+}
+
 /// Whether a zone-changing verb explicitly names this reference (CR 400.7).
 /// Delayed and reflexive bodies also count for compiler antecedent admission.
 pub fn references_moved_object(instructions: &[Instruction], named: Ref) -> bool {
@@ -407,6 +427,7 @@ struct Walk<'a, 'e> {
     capture: bool,
     /// When scanning event subjects, whether any reference was found.
     event_subject: Option<bool>,
+    event_reads: Option<EventReads>,
     /// When scanning, every step index read ([`step_reads`]).
     step_reads: BTreeSet<u32>,
     /// Variables bound by enclosing `ForEach`/`Choose` nodes, with their kind.
@@ -563,6 +584,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             scan: false,
             capture: false,
             event_subject: None,
+            event_reads: None,
             bound: vec![],
             bound_reads: BTreeSet::new(),
             player_group: None,
@@ -585,6 +607,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             scan: true,
             capture: false,
             event_subject,
+            event_reads: None,
             bound: vec![],
             bound_reads: BTreeSet::new(),
             player_group: None,
@@ -653,6 +676,19 @@ impl<'a, 'e> Walk<'a, 'e> {
                     self.bound_reads.insert(*id);
                 }
                 _ => {}
+            }
+            if let Some(reads) = &mut self.event_reads {
+                match reference {
+                    Ref::EventObject { role } => {
+                        reads.objects.insert(*role);
+                    }
+                    Ref::EventPlayer { role } => {
+                        reads.players.insert(*role);
+                    }
+                    Ref::EventAmount => reads.amount = true,
+                    Ref::EventStackObject => reads.stack = true,
+                    _ => {}
+                }
             }
             return Ok(RefKind::Object);
         }
@@ -1002,9 +1038,12 @@ impl<'a, 'e> Walk<'a, 'e> {
     fn set(&mut self, set: &SetExpr) -> Result<(), KirError> {
         match set {
             SetExpr::EventMembers { role } if !self.scan => self.event_members(*role),
-            SetExpr::EventMembers { .. } => {
+            SetExpr::EventMembers { role } => {
                 if let Some(found) = &mut self.event_subject {
                     *found = true;
+                }
+                if let Some(reads) = &mut self.event_reads {
+                    reads.members.insert(*role);
                 }
                 Ok(())
             }
@@ -1201,7 +1240,15 @@ impl<'a, 'e> Walk<'a, 'e> {
             Amount::BlockersOf { object, .. } => self
                 .expect(object, &[RefKind::Object], "blocked object")
                 .map(drop),
-            Amount::History { query } => self.history_query(query, false),
+            Amount::History { query } => {
+                if let Some(reads) = &mut self.event_reads {
+                    reads.stack |= query.window == HistoryWindow::EventPrefix;
+                    if query.player == HistoryPlayer::EventPlayer {
+                        reads.players.insert(EventPlayerRole::Caster);
+                    }
+                }
+                self.history_query(query, false)
+            }
             Amount::Times { of, .. } | Amount::Half { of, .. } => self.amount(of),
             Amount::Sum { terms } => terms.iter().try_for_each(|term| self.amount(term)),
             Amount::Difference {
@@ -2869,6 +2916,14 @@ impl<'a, 'e> Walk<'a, 'e> {
                 if iterated =>
             {
                 unaudited("durable result inside an iteration or choice body")
+            }
+            // CR 115.1d: the direct executor retains announced slot order
+            // in the effect capture. The nested executor normalizes a set.
+            Verb::Continuous {
+                what: SetExpr::Targets { slots },
+                ..
+            } if slots.len() > 1 => {
+                unaudited("multiple continuous target slots need a direct instruction")
             }
             // CR 608.2h: core's nested executor reads fixed amounts only
             // (`nested_continuous_kind`); a count or X is read at top level.
