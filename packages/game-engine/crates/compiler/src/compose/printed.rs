@@ -112,7 +112,7 @@ pub(super) fn numbers_printed(
     }
 }
 
-/// CR 701.47a: bind the creature type and fixed count to the action's own
+/// CR 701.47a: bind the creature type and the fixed count or X to the action's own
 /// certified clause, rather than accepting a number from elsewhere.
 pub(super) fn amass_printed(
     line: &str,
@@ -124,11 +124,12 @@ pub(super) fn amass_printed(
         let ast::AbilityNode::Effect(ast::Effect::Amass(amass)) = node else {
             return;
         };
-        let ast::Amount::Fixed(value) = amass.amount.as_ref() else {
-            return;
+        let amount = match amass.amount.as_ref() {
+            ast::Amount::Fixed(value) => value.value.to_string(),
+            ast::Amount::X(_) => "x".to_owned(),
+            _ => return,
         };
         let subtype = format!("{}s", amass.subtype.to_lowercase());
-        let amount = value.value.to_string();
         let matching = segments
             .iter()
             .filter(|(fields, _, _)| fields.iter().any(|field| contains_path(field, path)));

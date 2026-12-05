@@ -254,6 +254,11 @@ pub(super) fn peel_at<'e>(effects: &'e [ast::Sentence], root: &str) -> Result<Pe
                     if condition.multiplier.is_some() {
                         return reject("payment_shape");
                     }
+                    if bindings.as_ref().is_some_and(|bound| !bound.is_empty())
+                        && reads_x(&condition.cost)
+                    {
+                        crate::references::payment_reads_x(format!("{root}/effects/{index}"));
+                    }
                     Kind::UnlessPays { path, condition }
                 }
                 _ => Kind::Condition {
@@ -977,7 +982,7 @@ impl Site<'_> {
                 let payment = match step {
                     PaymentStep::Pay(pay) => {
                         self.implicit_payer(&format!("{path}/costs/0/payer"), &payer)?;
-                        payment(&pay.costs)?
+                        payment(&pay.costs, None)?
                     }
                     // CR 701.21a: the one chosen-object lowerer, for any
                     // permanent type (`costs::chosen`).
@@ -1027,7 +1032,11 @@ impl Site<'_> {
             // CR 118.12a: the named player's refusal applies the body.
             Kind::UnlessPays { path, condition } => Node::UnlessPays {
                 payer: self.payer(path, &condition.who, &node)?,
-                payment: payment(&condition.cost)?,
+                payment: payment(
+                    &condition.cost,
+                    path.strip_suffix("/condition")
+                        .and_then(crate::references::payment_x),
+                )?,
                 node,
             },
             Kind::Condition {
@@ -1603,8 +1612,14 @@ fn single_card(what: &ast::ObjectRef, kind: &str, class: Option<ast::ObjectFilte
         )
 }
 
-/// CR 118.12a: the fixed cost of one resolution payment.
-fn payment(costs: &[ast::Cost]) -> Result<ResolutionCost, Failure> {
+/// CR 107.3: a mana payment whose first symbol is {X}.
+fn reads_x(costs: &[ast::Cost]) -> bool {
+    matches!(costs, [ast::Cost::Mana(mana)] if mana.symbols.first().is_some_and(|symbol| symbol == "X"))
+}
+
+/// CR 118.12a: the cost of one resolution payment. CR 107.3, 608.2h: an {X}
+/// is `x`, the sentence's bound X, read when the payment is offered.
+fn payment(costs: &[ast::Cost], x: Option<kir::Amount>) -> Result<ResolutionCost, Failure> {
     let [cost] = costs else {
         return reject("payment_shape");
     };
@@ -1615,10 +1630,31 @@ fn payment(costs: &[ast::Cost]) -> Result<ResolutionCost, Failure> {
             }
             let mana = crate::ingest::activation_mana(&mana.symbols, "compose.control")
                 .map_err(|_| unsupported("compose.control", "payment:mana_symbol"))?;
-            if mana.x || !mana.hybrid.is_empty() {
+            if !mana.hybrid.is_empty() {
                 return reject("payment:mana_symbol");
             }
-            Ok(ResolutionCost::mana(mana.base))
+            let x = match (mana.x, x) {
+                (false, None) => None,
+                (true, Some(x)) => Some(x),
+                _ => return reject("payment:mana_symbol"),
+            };
+            Ok(match x {
+                None => ResolutionCost::mana(mana.base),
+                Some(x) => {
+                    let base = mana.base.generic;
+                    ResolutionCost::mana(kir::ManaRequirement {
+                        generic: if base == Quantity::from(0) {
+                            x
+                        } else {
+                            kir::Amount::Sum {
+                                terms: vec![kir::Amount::Fixed { value: base }, x],
+                            }
+                        },
+                        colored: mana.base.colored,
+                        hybrid_mana: vec![],
+                    })
+                }
+            })
         }
         ast::Cost::PayLife(life) if life.multiplier.is_none() => Ok(ResolutionCost::PayLife {
             amount: kir::Amount::Fixed {
@@ -2587,7 +2623,7 @@ mod tests {
         assert!(matches!(peeled.wraps.as_slice(), [wrap]
             if matches!(&wrap.kind, Kind::UnlessPays { path, condition }
                 if path == "/effects/0/condition"
-                    && matches!(payment(&condition.cost), Ok(ResolutionCost::Mana { cost }) if cost.colored.is_empty() && cost.hybrid_mana.is_empty()))));
+                    && matches!(payment(&condition.cost, None), Ok(ResolutionCost::Mana { cost }) if cost.colored.is_empty() && cost.hybrid_mana.is_empty()))));
         sentence["condition"]["multiplier"] = json!({"amount": "fixed", "value": 2});
         let Err(failure) = peel_printed(&[sentence]) else {
             panic!("a repeated payment needs its own lowering");
