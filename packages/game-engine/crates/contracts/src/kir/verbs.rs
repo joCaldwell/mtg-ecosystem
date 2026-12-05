@@ -607,6 +607,34 @@ pub enum ReplacementRule {
     },
 }
 
+impl ReplacementRule {
+    /// The resolving spell's one announced permanent, marked for exile this turn.
+    /// CR 614.1a and 700.4: this replaces the move, including a death.
+    pub fn battlefield_exile_target(&self) -> Option<u32> {
+        let Self::Move {
+            affects:
+                Scope::Matching {
+                    filter,
+                    member: None,
+                },
+            from: Some(ZoneExpr::Battlefield),
+            to: ZoneExpr::Graveyards,
+            instead: Destination::Exile,
+        } = self
+        else {
+            return None;
+        };
+        match filter.0.as_slice() {
+            [
+                Atom::Is {
+                    object: Ref::Target { slot },
+                },
+            ] => Some(*slot),
+            _ => None,
+        }
+    }
+}
+
 /// CR 611.2a-c: a rule a resolving instruction installs for a duration.
 /// Each arm carries the payload of the static rule it shares readers with
 /// (`StaticRule::PlayerRestriction`, `DamageCantBePrevented`). The affected

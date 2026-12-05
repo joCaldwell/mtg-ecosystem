@@ -405,6 +405,7 @@ pub enum Capability {
     CounterStackObjectV1,
     RetargetSpellV1,
     RegenerationShieldV1,
+    ResolvedMoveReplacementV1,
 
     ControlledCreatureSpellCopyV1,
     TapSourceCostV1,

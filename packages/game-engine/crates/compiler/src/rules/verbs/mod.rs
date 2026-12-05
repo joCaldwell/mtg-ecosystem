@@ -33,7 +33,7 @@ mod move_zone;
 mod play_card;
 mod play_permission;
 pub(crate) mod prevention;
-pub(crate) use play_card::spell_graveyard_exile;
+pub(crate) use play_card::{MoveExile, move_exile};
 pub(crate) use prevention::damage_kind;
 mod pump;
 mod regenerate;
@@ -1377,7 +1377,7 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
                 holder: PlayerExpr::you(cx.context),
             }))
         }
-        E::CreateReplacement(e) => play_card::lower_graveyard_exile(cx, e),
+        E::CreateReplacement(e) => play_card::lower_move_exile(cx, e),
         E::GrantPlayPermission(e) => play_permission::lower(cx, e),
         E::PlayCard(e) => play_card::lower(cx, e),
         E::AdditionalLandPlays(e) => {

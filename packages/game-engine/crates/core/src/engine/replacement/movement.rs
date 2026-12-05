@@ -452,6 +452,23 @@ fn move_candidates(
     {
         add(MoveReplacementKey::Commander, Zone::Command { owner });
     }
+    for effect in &txn.state.rules.effects {
+        if let ResolvedEffectKind::MoveReplacement {
+            target,
+            from,
+            to,
+            instead: Destination::Exile,
+        } = &effect.kind
+            && *target == subject.id
+            && zone_matches(subject.zone, from)
+            && zone_matches(destination, to)
+        {
+            add(
+                MoveReplacementKey::Resolved { effect: effect.id },
+                Zone::Exile,
+            );
+        }
+    }
     if destination != Zone::Exile {
         printed_moves(txn, subject, destination, &mut add)?;
     }
