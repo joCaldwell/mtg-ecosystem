@@ -27,7 +27,7 @@ function useTablePreview(view: PlaytestView, oracle: string) {
   return {
     onPointerEnter: (e: PointerEvent<HTMLElement>) => {
       const card = printedCard(view, oracle);
-      if (card && e.pointerType !== "touch") play.hover(card, e.currentTarget);
+      if (card && e.pointerType !== "touch") play.hover(card, e.currentTarget, true);
     },
     onPointerLeave: () => play.hover(null, null),
   };

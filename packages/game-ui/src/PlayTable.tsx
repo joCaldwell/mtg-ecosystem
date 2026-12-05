@@ -55,7 +55,7 @@ export interface PlayTableProps {
   onFocusChange?: ((seat: string | null) => void) | undefined;
 }
 
-interface Hovered { card: PlayCard; element: HTMLElement }
+interface Hovered { card: PlayCard; element: HTMLElement; reference?: boolean | undefined }
 interface MenuState {
   target: PlayMenuTarget; x: number; y: number; element: HTMLElement; beside?: { left: number; right: number } | undefined;
   /** A pile's menu instead of a card's. */
@@ -131,7 +131,7 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
   const [lit, setLit] = useState<string | null>(null);
   const textCards = useRef(settings.textCards);
   textCards.current = settings.textCards;
-  const hover = useCallback((card: PlayCard | null, element: HTMLElement | null) => {
+  const hover = useCallback((card: PlayCard | null, element: HTMLElement | null, reference?: boolean) => {
     if (timer.current) clearTimeout(timer.current);
     setLit(card?.attack?.seat ?? null);
     target.current = card && element ? { id: card.id, element } : null;
@@ -143,8 +143,8 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
     }
     // While the delay runs, so the preview usually opens on cached art.
     if (!textCards.current) preloadFaces(card);
-    if (showing.current) setShown({ card, element });
-    else timer.current = setTimeout(() => setShown({ card, element }), HOVER_DELAY_MS);
+    if (showing.current) setShown({ card, element, reference });
+    else timer.current = setTimeout(() => setShown({ card, element, reference }), HOVER_DELAY_MS);
   }, []);
   useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
   // The pointer on the preview's attachment chips keeps it open.
@@ -283,8 +283,8 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
     // the opening hand, a large look) gets none, judged by the measured
     // sizes, unless the preview adds something: counters, marks, facts,
     // attachments, a face-down card's face the viewer may see or, with
-    // Shift, its other face.
-    const adds = Boolean(live.counters?.length || live.marks?.length || live.facts?.length || attachmentTree(live).length
+    // Shift, its other face. A reference shows no card, so always gets one.
+    const adds = Boolean(shown.reference || live.counters?.length || live.marks?.length || live.facts?.length || attachmentTree(live).length
       || (live.faceDown && live.hiddenFace) || (alternate && live.otherFace));
     if (width < card.width * PREVIEW_GAIN && !adds) { setDock(null); return; }
     // Collisions use the rendered preview's height once it has one (measured

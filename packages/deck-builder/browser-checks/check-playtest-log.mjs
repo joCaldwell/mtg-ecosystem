@@ -33,7 +33,7 @@ const act = async (action) => {
 const f = () => view.session.frame;
 const typeOf = (id) => { const c = view.session.cards[f().objects[id].oracle_id]; return c.faces?.[0]?.type_line ?? c.type_line ?? ''; };
 const mine = (zone, seat = 0) => f().zones[zone].filter((id) => f().objects[id].owner === seat);
-const LAND = /\bLand\b/, CREATURE = /\bCreature\b/, INSTANT = /\b(Instant|Sorcery)\b/;
+const LAND = /\bLand\b/, ARTIFACT = /\bArtifact\b/, CREATURE = /\bCreature\b/, INSTANT = /\b(Instant|Sorcery)\b/;
 const find = (re, seat = 0, not = false) => mine('library', seat).find((id) => re.test(typeOf(id)) !== not);
 /** A card from the library to hand, then played as a land or cast and resolved. */
 async function play(re, seat = 0, not = false) {
@@ -45,6 +45,8 @@ async function play(re, seat = 0, not = false) {
   await act({ type: 'move', ids: [id], zone: INSTANT.test(typeOf(id)) ? 'graveyard' : 'battlefield', intent: 'resolve' });
   return id;
 }
+/** An artifact, or any spell once the library has none. */
+const artifact = () => (find(ARTIFACT) ? play(ARTIFACT) : play(LAND, 0, true));
 const untilYou = async () => { while (f().active !== 0) await act({ type: 'next-turn' }); };
 async function opponentTurn(spells, attack = false) {
   await act({ type: 'phase', phase: 'draw', untap: true, draw: true });
@@ -116,7 +118,7 @@ await openLog();
 await shoot('log-normal');
 
 // The long fourth turn: more of turn 3, then yours and an opponent's turn 4.
-for (let i = 0; i < 4; i++) await play(/\bArtifact\b/);
+for (let i = 0; i < 4; i++) await artifact();
 await act({ type: 'next-turn' });
 if (f().active === 1) { await opponentTurn(1); await act({ type: 'next-turn' }); }
 await untilYou();
@@ -130,7 +132,7 @@ await act({ type: 'attack', ids: [attacker], defender: 3 });
 await act({ type: 'attack', ids: [second], defender: 2 });
 await act({ type: 'combat-damage' });
 await act({ type: 'phase', phase: 'main2' });
-await play(/\bArtifact\b/);
+await artifact();
 await act({ type: 'mill', count: 3 });
 await act({ type: 'shuffle' });
 await act({ type: 'next-turn' });
@@ -219,9 +221,14 @@ assert.equal(await turn3.getAttribute('aria-expanded'), 'false');
 await drawer.getByRole('button', { name: /^Turn 1/ }).click();
 assert.equal(await drawer.getByRole('button', { name: /^Turn 1/ }).getAttribute('aria-expanded'), 'true');
 
-// Pointing at a chip shows the card in the table's preview.
-await feed.evaluate((el) => { el.scrollTop = el.scrollHeight; });
-const chip = feed.locator('li img').last().locator('..');
+// Pointing at a chip shows the card in the table's preview, the widest
+// (a long name, wider than a card the preview would skip) included.
+const widest = await feed.evaluate((el) => {
+  const chips = [...el.querySelectorAll('li img')].map((img) => img.parentElement.offsetWidth);
+  return chips.indexOf(Math.max(...chips));
+});
+const chip = feed.locator('li img').nth(widest).locator('..');
+await chip.scrollIntoViewIfNeeded();
 await chip.hover();
 await page.locator('[data-play-popup]').first().waitFor({ timeout: 3000 });
 await page.mouse.move(10, 10);
