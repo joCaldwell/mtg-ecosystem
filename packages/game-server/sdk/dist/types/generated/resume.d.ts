@@ -517,6 +517,10 @@ export type TargetDomain =
          * Ability alternatives have no spell characteristics.
          */
         predicate?: Pred | null;
+        /**
+         * CR 115.7a: exact number of targets announced by the spell.
+         */
+        target_count?: number | null;
       };
     }
   | "stack_or_battlefield"
@@ -1995,6 +1999,11 @@ export type Verb =
       what: Ref;
     }
   | {
+      mode: RetargetMode;
+      verb: "retarget_spell";
+      what: Ref;
+    }
+  | {
       verb: "return_from_linked_exile";
     }
   | {
@@ -2195,6 +2204,11 @@ export type Verb =
       player: PlayerExpr;
       verb: "shuffle";
     };
+/**
+ * This interface was referenced by `SeatResume`'s JSON-Schema
+ * via the `definition` "RetargetMode".
+ */
+export type RetargetMode = "choose_new" | "change_all";
 /**
  * Who or what damage is dealt to (CR 120.1-120.3).
  *
