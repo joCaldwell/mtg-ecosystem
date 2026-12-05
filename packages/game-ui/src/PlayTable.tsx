@@ -370,6 +370,8 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
   const menuGone = menu !== null && menuItems.length === 0;
   useEffect(() => { if (menuGone) setMenu(null); }, [menuGone]);
   const board = shownSeat?.seat;
+  const matTone = useRef(1);
+  if (board) matTone.current = board.tone ?? 1;
   const [front = [], ...rest] = board?.battlefield ?? model.battlefield;
   const stack = model.stack;
   const counterCard = counters ? cards.get(counters.id) : undefined;
@@ -391,7 +393,9 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
         else if (!e.defaultPrevented && moveFocus(e.currentTarget, e.target as HTMLElement, e.key)) e.preventDefault();
       }}>
       <div ref={layout} className={styles.layout} style={sizing} data-reveal={model.handReveal ?? 'peek'} data-seats={seats.length > 0 || undefined}>
-        <div className={styles.felt} aria-hidden="true" />
+        {/* The last shown seat's colour stays while the felt fades back. */}
+        <div className={styles.felt} aria-hidden="true" data-seat={board ? '' : undefined}
+          style={{ '--game-seat': `var(--game-seat-${matTone.current})` } as CSSProperties} />
         {seats.length > 0 && <div className={styles.seats} role="group" aria-label="Players" data-scroll={fit?.seatScroll || undefined}>
           {seats.map(({ seat, shown, readOnly, self, player, handle }, i) => <PlaySeatView key={seat.id} seat={seat}
             width={fit?.seatWidths[i]} lit={lit === seat.id} self={self} shown={shown} readOnly={readOnly} handle={handle}
@@ -544,9 +548,8 @@ function Battlefield({ children, seat }: { children: ReactNode; seat?: PlaySeat 
     }
     select(ids, s.additive ? 'add' : 'replace');
   }
-  // Another player's board takes that seat's colour on its frame.
+  // Another player's board lies on their mat (the felt takes their colour).
   return <div ref={field} className={styles.field} data-play-field="" role="group" aria-label={seat ? `${seat.name}: battlefield` : 'Battlefield'}
-    data-seat={seat ? '' : undefined} style={seat ? { '--game-seat': `var(--game-seat-${seat.tone ?? 1})` } as CSSProperties : undefined}
     {...drop.state} {...drop.handlers}
     onPointerDown={down} onPointerMove={move} onPointerUp={up}
     onPointerCancel={() => { start.current = null; setBox(null); }}

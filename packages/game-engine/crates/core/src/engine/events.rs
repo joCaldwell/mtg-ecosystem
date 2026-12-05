@@ -855,8 +855,9 @@ fn access(
             );
             keys.extend(
                 receipt
-                    .tapped_other
-                    .map(|object| FactKey::Object(object.card)),
+                    .written_taps
+                    .iter()
+                    .map(|tap| FactKey::Object(tap.object.card)),
             );
             keys.insert(FactKey::PendingTriggers);
             (keys.clone(), keys)
