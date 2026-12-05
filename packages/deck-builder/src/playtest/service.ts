@@ -9,6 +9,7 @@ import { CARD_COLUMNS } from "../cards.ts";
 import { getSetting, setSetting, withTransaction } from "../db.ts";
 import { getDeck, requireDeck } from "../deck/service.ts";
 import { ServiceError } from "../errors.ts";
+import type { TokenFacts } from "../token-catalog.ts";
 import { getMemory, remember } from "../memory.ts";
 import {
   applyAction,
@@ -66,6 +67,19 @@ export function tableCard(db: Database, _actor: Actor | null, oracleId: string):
     toughness: c.toughness,
     loyalty: c.loyalty,
     faces: c.faces_json ? JSON.parse(c.faces_json) : [],
+  };
+}
+/** A card, or else a token or emblem from the token catalog (ingest keeps
+ * their layouts out of cards), as the table shows it. The catalog keeps one
+ * printing's front: a two-sided token shows its front and its joined text. */
+function tokenSource(db: Database, actor: Actor, oracleId: string): TableCard {
+  const row = db.prepare("SELECT facts_json FROM token_catalog WHERE oracle_id = ?").get(oracleId) as { facts_json: string } | undefined;
+  if (!row) return tableCard(db, actor, oracleId);
+  const t = JSON.parse(row.facts_json) as TokenFacts;
+  return {
+    image_small: t.image_small, image_normal: t.image_normal, image_art_crop: t.image_art_crop,
+    oracle_id: t.oracle_id, name: t.name, mana_cost: null, type_line: t.type_line, oracle_text: t.oracle_text,
+    power: t.power, toughness: t.toughness, loyalty: null, faces: [],
   };
 }
 // Two-sided layouts print a separate back image. Ingest stores only the front
@@ -326,7 +340,7 @@ export function changePlaytest(
       s,
       action,
       action.type === "token" && action.oracle_id
-        ? tableCard(db, actor, action.oracle_id)
+        ? tokenSource(db, actor, action.oracle_id)
         : undefined,
       own ? { id: deckId, name: own.deck.name, cards: deckCards(db, actor, own.cards) }
         : action.type === "seat-deck" && action.deck_id !== null ? seatDeck(db, actor, action.deck_id) : undefined,

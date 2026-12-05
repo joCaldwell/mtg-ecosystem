@@ -3,6 +3,7 @@ export { DeckArt } from "./DeckArt.tsx";
 export { COLOR_NAMES } from "./manaSymbols.ts";
 export { ManaSymbol } from "./ManaSymbol.tsx";
 export { ManaCost } from "./ManaCost.tsx";
+export { CardResult, type CardResultProps } from "./CardResult.tsx";
 export { Price } from "./Price.tsx";
 export { ColorIdentity } from "./ColorIdentity.tsx";
 export { OracleText } from "./OracleText.tsx";

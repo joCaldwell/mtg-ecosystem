@@ -24,6 +24,8 @@ export interface SearchResult extends ResolvedPrice {
   image_normal: string | null;
   image_art_crop: string | null;
   retired: number;
+  /** A token or emblem from the token catalog, not a card; only with `tokens`. */
+  token?: 1;
 }
 
 const RESULT_COLUMNS =
@@ -39,7 +41,27 @@ export interface SearchOptions {
   // the deck's own color identity as the pre-filter.
   deckId?: number;
   filterByDeckIdentity?: boolean;
+  /** Also searches the token catalog; its matches come first. */
+  tokens?: boolean;
 }
+
+const COLOR_MASK = ["W", "U", "B", "R", "G"].map((c, i) => `(instr(colors, '${c}') > 0) * ${1 << i}`).join(" + ");
+const NUMERIC = (column: string) => `CASE WHEN ${column} GLOB '[0-9]*' OR ${column} GLOB '[+-][0-9]*' THEN CAST(${column} AS REAL) END`;
+/** Tokens and emblems are not cards (ingest skips their layouts); the token
+ * catalog keeps their facts (token-catalog.ts). The same compiled query runs
+ * over those facts shaped as card columns: no mana cost or value, a token's
+ * colours as its identity, never legal or a commander. */
+const TOKEN_CARDS = `WITH facts AS (
+    SELECT oracle_id, json_extract(facts_json, '$.name') AS name, json_extract(facts_json, '$.type_line') AS type_line,
+      json_extract(facts_json, '$.oracle_text') AS oracle_text, json_extract(facts_json, '$.power') AS power,
+      json_extract(facts_json, '$.toughness') AS toughness, json_extract(facts_json, '$.colors') AS colors,
+      json_extract(facts_json, '$.image_small') AS image_small, json_extract(facts_json, '$.image_normal') AS image_normal,
+      json_extract(facts_json, '$.image_art_crop') AS image_art_crop FROM token_catalog),
+  cards AS (SELECT oracle_id, name, NULL AS mana_cost, 0 AS cmc, type_line, oracle_text, power, toughness, NULL AS loyalty,
+      ${NUMERIC("power")} AS power_num, ${NUMERIC("toughness")} AS toughness_num, NULL AS loyalty_num,
+      colors, colors AS color_identity, ${COLOR_MASK} AS colors_mask, ${COLOR_MASK} AS ci_mask,
+      length(colors) AS colors_count, length(colors) AS ci_count, 'not_legal' AS commander_legality, 0 AS is_commander,
+      image_small, image_normal, image_art_crop, 0 AS retired, oracle_text AS search_text, oracle_text AS full_search_text FROM facts)`;
 
 /** Card facts are global; a viewer without an account searches them too (§18.6),
  * priced USD/lowest. A deck context is the owner's. */
@@ -63,8 +85,16 @@ export function search(db: Database, actor: Actor | null, query: string, opts: S
   const limit = opts.limit ?? 50;
   try {
     // SQLite reports an oversized expression when preparing, so both are inside.
-    return prices.resolve(db.prepare(`SELECT ${RESULT_COLUMNS} FROM cards WHERE ${clauses.join(" AND ")} ORDER BY name LIMIT ?`)
-      .all(...params, limit) as unknown as SearchResult[]);
+    const where = `WHERE ${clauses.join(" AND ")} ORDER BY name LIMIT ?`;
+    // The token named as typed (Treasure), then names starting with it, then
+    // plain tokens before the two-sided ones that join their names.
+    const byName = "ORDER BY name = ? COLLATE NOCASE DESC, name LIKE ? || '%' DESC, instr(name, ' // ') > 0, ";
+    const typed = query.trim();
+    const tokens = opts.tokens ? (db.prepare(`${TOKEN_CARDS} SELECT ${RESULT_COLUMNS}, 1 AS token FROM cards ${where.replace("ORDER BY ", byName)}`)
+      .all(...params, typed, typed, limit) as unknown as SearchResult[]) : [];
+    const cards = tokens.length < limit ? db.prepare(`SELECT ${RESULT_COLUMNS} FROM cards ${where}`)
+      .all(...params, limit - tokens.length) as unknown as SearchResult[] : [];
+    return prices.resolve([...tokens, ...cards]);
   } catch (e) {
     // The limits above should keep SQLite inside its own; if not, it is still the query's fault.
     if (e instanceof Error && /Expression tree is too large|too many terms|LIKE or GLOB pattern too complex/i.test(e.message))

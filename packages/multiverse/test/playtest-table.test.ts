@@ -584,7 +584,9 @@ test("a seat attacks with every untapped creature, adds a token for itself, and 
   assert.deepEqual(recorder(attacked).play.adapter.seatMenu!("player").map((item) => item.id), ["attack-clear"]);
   assert.deepEqual(play.adapter.seatMenu!("opponent:3"), [], "a seat already out takes nothing");
   play.adapter.addToSeat!("opponent:1");
-  assert.deepEqual(opened, ["deck 2", "token 1"]);
+  play.adapter.addToSeat!("player");
+  play.adapter.addToSeat!("opponent:3");
+  assert.deepEqual(opened, ["deck 2", "token 1", "token 0"], "every seat in the game, yours too, makes its own tokens");
   const out = buildModel(view, options).opponents![2]!.out;
   assert.deepEqual(out, { label: "Opponent 3, out on turn 9", short: "Opp 3 · Out T9" });
   // Playing another seat's side keeps every chip in the band where it was.
