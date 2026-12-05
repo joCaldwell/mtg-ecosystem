@@ -812,9 +812,15 @@ fn validate_target_bindings(
         return Err("mixed target domains or filters are unsupported".into());
     }
     for t in &p.targets {
-        if let TargetDomain::Stack { classes, predicate } = &t.domain {
+        if let TargetDomain::Stack {
+            classes,
+            predicate,
+            target_count,
+        } = &t.domain
+        {
             use crate::StackTargetClass::Spell;
             if classes.is_empty()
+                || target_count.is_some_and(|count| count != 1 || classes.as_slice() != [Spell])
                 || classes.windows(2).any(|pair| pair[0] >= pair[1])
                 || predicate.as_ref().is_some_and(|pred| {
                     !classes.contains(&Spell)

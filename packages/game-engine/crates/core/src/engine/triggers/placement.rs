@@ -541,6 +541,7 @@ fn trigger_step(txn: &mut RulesTxn, frame: Frame) -> Result<(), String> {
                     EffectiveTriggerAbility::Rule { .. } => 0,
                 };
                 txn.rules_mut().stack.push(StackInstance {
+                    target_update: None,
                     target_triggers: vec![],
                     mode_mask: None,
                     hybrid_colors: vec![],

@@ -954,6 +954,8 @@ fn admitted_effect(effect: &ast::Effect) -> bool {
                 | E::Color(_)
                 | E::CombatRule(_)
                 | E::CopyStackObject(_)
+                | E::ChooseNewTargets(_)
+                | E::ChangeTargets(_)
                 | E::Counter(_)
                 | E::CreateDelayedTrigger(_)
                 | E::CreateReflexiveTrigger(_)
