@@ -771,11 +771,7 @@ fn ponder_rejects_invalid_completed_reorders_while_waiting_to_shuffle() {
     let original = g.state.rules.frames[0].clone();
     let other_library = Driver::object(&g, 6);
     let battlefield = Driver::object(&g, 1);
-    for forged in [
-        "duplicate",
-        "other library",
-        "battlefield",
-    ] {
+    for forged in ["duplicate", "other library", "battlefield"] {
         let Frame::Resolve { frame } = &mut g.state.rules.frames[0] else {
             panic!("expected the saved invocation");
         };

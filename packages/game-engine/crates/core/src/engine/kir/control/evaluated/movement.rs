@@ -1056,7 +1056,12 @@ fn validate_library_orders(
             .any(|((owner, ordered), (expected, cards))| {
                 owner != expected || !RulesTxn::same_cards(cards, ordered)
             })
-        || (orders.is_empty() && owed.is_empty() && !matches!(what, SetExpr::Matching { .. }))
+        // Only a Matching set or an owed order makes this progress, unless
+        // a member has since left the game with its owner (CR 800.4a).
+        || (orders.is_empty()
+            && owed.is_empty()
+            && !matches!(what, SetExpr::Matching { .. })
+            && objects.iter().all(|object| txn.current(*object).is_ok()))
     {
         return Err(invalid());
     }

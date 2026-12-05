@@ -8,6 +8,7 @@
 mod grouped_search;
 mod hand_choices;
 mod inspections;
+mod placements;
 mod player_antecedents;
 mod pronoun_antecedents;
 mod public_graveyard_shuffle;
