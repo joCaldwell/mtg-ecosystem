@@ -344,7 +344,9 @@ fn validate_kernel_task(txn: &RulesTxn, task: &Task, depth: usize) -> Result<(),
                     ChoiceDomain::Objects {
                         set:
                             from @ SetExpr::Revealed {
-                                var: pool, except, ..
+                                var: pool_var,
+                                except,
+                                ..
                             },
                         minimum: admitted_minimum,
                         maximum: admitted_maximum,
@@ -359,16 +361,19 @@ fn validate_kernel_task(txn: &RulesTxn, task: &Task, depth: usize) -> Result<(),
                 return Ok(());
             }
             let bound = |q: Quantity| (q.to_u32().unwrap_or(u32::MAX) as usize).min(eligible.len());
+            // CR 800.4a: a concession may remove inspected cards after the
+            // question was installed; the rest are still the eligible ones.
+            let pool = txn.revealed_objects(task, *pool_var, &Pred::default(), *except)?;
             if !matches!(
-                task.bindings.get(pool),
+                task.bindings.get(pool_var),
                 Some(Binding::Inspected {
                     shown_to: Shown::Only(_),
                     ..
                 })
-            ) || txn
-                .revealed_objects(task, *pool, &Pred::default(), *except)?
-                .is_empty()
-                || txn.control_objects(task, from)? != *eligible
+            ) || eligible
+                .iter()
+                .any(|object| txn.current(*object).is_ok() && !pool.contains(object))
+                || txn.control_objects(task, from)? != txn.inspected_offer(eligible)
                 || bound(txn.control_amount(task, admitted_minimum)?) != *minimum
                 || bound(txn.control_amount(task, admitted_maximum)?) != *maximum
                 || minimum > maximum
@@ -589,11 +594,19 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
         if !txn.is_live(chooser) {
             return txn.return_kernel(task.resume);
         }
-        let chosen = input.ok_or("missing inspected choice")?.objects()?;
-        if chosen.len() < minimum
+        // CR 800.4a: when every inspected card has left the game, nothing
+        // is asked and nothing is chosen.
+        let chosen = if txn.still_offered(&task)? {
+            input.ok_or("missing inspected choice")?.objects()?
+        } else {
+            vec![]
+        };
+        let offered = txn.inspected_offer(eligible);
+        let maximum = maximum.min(offered.len());
+        if chosen.len() < minimum.min(maximum)
             || chosen.len() > maximum
             || chosen.iter().collect::<BTreeSet<_>>().len() != chosen.len()
-            || chosen.iter().any(|object| !eligible.contains(object))
+            || chosen.iter().any(|object| !offered.contains(object))
         {
             return Err("invalid inspected choice".into());
         }

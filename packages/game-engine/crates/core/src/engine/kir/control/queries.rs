@@ -88,6 +88,16 @@ impl RulesTxn {
         revealed_objects(self, task, var, filter, except)
     }
 
+    /// CR 800.4a: the eligible inspected cards that are still in the game.
+    #[inline]
+    pub(super) fn inspected_offer(&self, eligible: &[ObjectId]) -> Vec<ObjectId> {
+        eligible
+            .iter()
+            .copied()
+            .filter(|object| self.current(*object).is_ok())
+            .collect()
+    }
+
     #[inline]
     pub(super) fn control_players(
         &self,
@@ -761,16 +771,19 @@ fn kernel_request(txn: &RulesTxn, task: &Task) -> Result<Option<Decision<Rules>>
     {
         // CR 701.20e: one question, even when no card qualifies, so the
         // other players learn nothing from whether it is asked.
+        // CR 800.4a: a card that left the game is not offered.
+        let offered = txn.inspected_offer(eligible);
+        let maximum = (*maximum).min(offered.len());
         let bound = |n: usize| u32::try_from(n).map_err(|_| "too many inspected candidates");
         return Ok(Some(txn.pick(
             player,
             Reason::ChooseInspected,
-            eligible
-                .iter()
-                .map(|&object| Candidate::Object { object })
+            offered
+                .into_iter()
+                .map(|object| Candidate::Object { object })
                 .collect(),
-            bound(*minimum)?,
-            bound(*maximum)?,
+            bound((*minimum).min(maximum))?,
+            bound(maximum)?,
         )));
     }
     if let Some((_, remaining)) = task.single_pick() {
@@ -797,6 +810,21 @@ fn still_offered(txn: &RulesTxn, task: &Task) -> Result<bool, String> {
         (Stage::Ask(AskKind::PickPlayers { candidates, .. }), _) => {
             Ok(candidates.iter().any(|player| txn.is_live(*player)))
         }
+        // CR 701.20e, 800.4a: asked while any inspected card remains, even
+        // when none qualifies.
+        (
+            Stage::Ask(AskKind::PickInspected { .. }),
+            Node::Choose {
+                domain:
+                    ChoiceDomain::Objects {
+                        set: SetExpr::Revealed { var, except, .. },
+                        ..
+                    },
+                ..
+            },
+        ) => Ok(!txn
+            .revealed_objects(task, *var, &Pred::default(), *except)?
+            .is_empty()),
         // CR 608.2d, 800.4a: an up-to-N choice asks about one candidate at
         // a time; one that has left the game since the choice began is
         // passed over, not offered. A single pick offers its current
