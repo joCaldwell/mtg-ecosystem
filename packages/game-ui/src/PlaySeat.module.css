@@ -1,19 +1,18 @@
-/* One seat in the band above the battlefield. Collapsed it is a 3.5rem strip
-   (FIT.seatStrip); expanded, its lane follows. Seats fill the band's width;
-   PlayTable sets each one's from play-fit.ts, which mirrors these lengths. */
+/* One seat in the band above the battlefield: a 3.5rem strip (FIT.seatStrip),
+   every live seat alike. Seats fill the band's width; PlayTable sets each
+   one's from play-fit.ts, which mirrors these lengths. */
 .seat {
-  flex: 1 1 17rem; /* FIT.seatHead; measured, the band's share */
+  flex: 1 1 17rem; /* until measured; then its share of the row */
   min-inline-size: 0;
   display: flex;
   flex-direction: column;
-  padding: 0 .3125rem; /* FIT.seatInline with the border */
+  padding: 0 .3125rem;
   border: 1px solid rgb(255 255 255 / .09);
   border-block-start: 2px solid color-mix(in srgb, var(--game-seat) 55%, transparent);
   border-radius: .75rem;
   background: rgb(8 8 8 / .72);
   transition: border-color var(--game-fast), background var(--game-fast), box-shadow var(--game-fast);
 }
-.seat[data-open] { padding-block-end: .3125rem; } /* FIT.seatFoot */
 /* A drag shows the seat as a target only when the host accepts the drop;
    the one under the pointer is plainly stronger. */
 .seat[data-eligible] { border-color: color-mix(in srgb, var(--game-seat) 60%, transparent); border-style: dashed; }
@@ -94,7 +93,7 @@ button.name:hover, button.name:focus-visible { color: var(--game-text); text-dec
   color: var(--game-soft);
   font: 600 .75rem/1.2 var(--game-sans);
 }
-.count, .pending {
+.pending {
   flex: none;
   display: inline-flex;
   align-items: center;
@@ -105,7 +104,6 @@ button.name:hover, button.name:focus-visible { color: var(--game-text); text-dec
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
-.count { background: rgb(255 255 255 / .06); color: var(--game-muted); }
 .pending { border: 1px dashed var(--game-bad); color: #ffb4b4; }
 /* What combat damage would do, after the life total: "→ 37 · 3 damage" and
    the commander damage it adds; or why it would be refused. */
@@ -121,7 +119,7 @@ button.name:hover, button.name:focus-visible { color: var(--game-text); text-dec
   white-space: nowrap;
 }
 .after[data-refused] .outcome { color: var(--game-muted); font-weight: 600; }
-.toggle, .step, .more, .add {
+.step, .more, .add {
   flex: none;
   display: inline-flex;
   align-items: center;
@@ -136,10 +134,8 @@ button.name:hover, button.name:focus-visible { color: var(--game-text); text-dec
   cursor: pointer;
 }
 .add { border-radius: .3125rem; }
-.toggle svg { transition: rotate var(--game-fast); rotate: -90deg; }
-.seat[data-open] .toggle svg { rotate: 0deg; }
 .step, .more { border-color: rgb(255 255 255 / .16); }
-.toggle:hover, .step:hover:not(:disabled), .more:hover, .add:hover { color: var(--game-text); background: rgb(255 255 255 / .08); }
+.step:hover:not(:disabled), .more:hover, .add:hover { color: var(--game-text); background: rgb(255 255 255 / .08); }
 .more[aria-expanded='true'] { color: var(--game-text); background: rgb(255 255 255 / .12); }
 .step:disabled { opacity: .4; cursor: default; }
 .life { display: flex; align-items: center; gap: .125rem; flex: none; }
@@ -199,22 +195,8 @@ button.designation:disabled { cursor: default; }
   clip-path: inset(50%);
   white-space: nowrap;
 }
-/* The lane: cards sized to the seat's width, each named underneath,
-   overlapping only when the seat overflows, with room above for attachments. */
-.lane {
-  display: flex;
-  align-items: flex-start;
-  gap: .5rem;
-  min-inline-size: 0;
-  min-block-size: calc(var(--game-card-w, 3rem) * 1.396 + 1rem);
-  padding: .3125rem;
-  border-radius: .5rem;
-  background: rgb(255 255 255 / .018);
-}
-.lane > [data-play-slot] { align-self: flex-end; }
-.lane[data-overlap] > [data-play-slot] ~ [data-play-slot] { margin-inline-start: var(--game-lane-shift); }
 @media (prefers-reduced-motion: reduce) {
-  .seat, .toggle svg { transition: none; }
+  .seat { transition: none; }
 }
 /* The player taking the turn: a dot before the name. */
 .name[data-active]::before {
@@ -241,3 +223,21 @@ button.designation:disabled { cursor: default; }
   cursor: pointer;
 }
 .choose[aria-pressed='true'] { background: var(--game-good); color: var(--game-ink); }
+/* The host's candidates wait on this seat's board, which the field does not
+   show: the chip lights and counts them, and the count shows the board. */
+.seat[data-choices] { border-color: var(--game-good); box-shadow: 0 0 0 1px rgb(74 222 128 / .35); }
+.choices {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: .1875rem;
+  padding: .125rem .4375rem;
+  border: 1px solid var(--game-good);
+  border-radius: 999px;
+  background: rgb(74 222 128 / .12);
+  color: var(--game-text);
+  font: 700 .6875rem/1 var(--game-sans);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+.choices:hover, .choices:focus-visible { background: rgb(74 222 128 / .24); }

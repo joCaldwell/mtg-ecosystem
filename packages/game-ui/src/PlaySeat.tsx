@@ -1,25 +1,23 @@
-import { Fragment, useRef, useState, type CSSProperties } from 'react';
+import { useRef, useState, type CSSProperties } from 'react';
 import { usePlay } from './play-context.ts';
 import { useDrop } from './play-drop.tsx';
-import { amountIsZero, readOnlyAdapter, type PlayCard, type PlayMenuItem, type PlaySeat } from './play-model.ts';
-import { PlayBadgeView, PlayCardView } from './PlayCard.tsx';
+import { amountIsZero, candidateCount, readOnlyAdapter, type PlayMenuItem, type PlaySeat } from './play-model.ts';
+import { PlayBadgeView } from './PlayCard.tsx';
 import { PlayCounterPanel } from './PlayCounters.tsx';
 import { PlayIcon } from './PlayIcon.tsx';
 import { PlayMenu } from './PlayMenu.tsx';
 import styles from './PlaySeat.module.css';
 
-/** A player's chip in the band: a strip with name, life, counters, commander
- * damage and designations, and, expanded, one lane of the permanents they
- * control. The whole seat is a drop target, `{ zone: seat.id }`, taking a
- * dragged stack whole; what a drop means (an attack) is the host's. A seat
- * that left the game is a small pill that opens its final totals.
- * With `onShow`, the name (or the header) shows the seat's board at full
- * size. `self` is the viewer's own chip: never a lane, a larger life total,
- * and counters and designations stepped and toggled in place. */
-export function PlaySeatView({ seat, open, onToggle, groups, card, gap, width, lit = false, self = false, shown: showing = false, onShow, readOnly = false, handle = self ? undefined : seat.id }: {
+/** A player's chip in the band: one strip with name, life, counters,
+ * commander damage and designations. The whole seat is a drop target,
+ * `{ zone: seat.id }`, taking a dragged stack whole; what a drop means (an
+ * attack) is the host's. A seat that left the game is a small pill that
+ * opens its final totals. With `onShow`, the name (or the header) shows the
+ * seat's board at full size; while it is not shown, the host's candidates on
+ * it are counted on the chip. `self` is the viewer's own chip: a larger life
+ * total, and counters and designations stepped and toggled in place. */
+export function PlaySeatView({ seat, width, lit = false, self = false, shown: showing = false, onShow, readOnly = false, handle = self ? undefined : seat.id }: {
   seat: PlaySeat;
-  open: boolean;
-  onToggle: () => void;
   /** The viewer's own chip. */
   self?: boolean;
   /** The seat handle its edits name; undefined edits the viewer's own side.
@@ -30,12 +28,7 @@ export function PlaySeatView({ seat, open, onToggle, groups, card, gap, width, l
   onShow?: (() => void) | undefined;
   /** The viewer may not act for this seat: its cards and totals only show. */
   readOnly?: boolean;
-  /** The seat's cards grouped into slots, as the table groups lanes. */
-  groups: readonly { card: PlayCard; ids: string[] }[];
-  /** The fitted card width and slot gap of the seat's lane. */
-  card?: number | undefined;
-  gap?: number | undefined;
-  /** The seat's fitted width; the band shares out an overflowing row. */
+  /** The seat's fitted width, its share of its row. */
   width?: number | undefined;
   /** A card attacking this seat is pointed at or focused. */
   lit?: boolean;
@@ -60,15 +53,12 @@ export function PlaySeatView({ seat, open, onToggle, groups, card, gap, width, l
   const setLife = typeof seat.life === 'number' ? adapter.setLife : undefined;
   const shown = [...seat.counters, ...seat.damage].filter((badge) => !amountIsZero(badge.value));
   const active = seat.designations.filter((d) => d.active);
-  const shift = gap === undefined ? 0 : Math.min(0, gap - 8);
-  const lane = {
-    ...(card ? { '--game-card-w': `${card}px`, '--game-peek': `max(1.5rem, ${card * 1.396 * .13}px)` } : {}),
-    ...(shift < 0 ? { '--game-lane-shift': `${shift}px` } : {}),
-  } as CSSProperties;
   const attackers = seat.attackers ?? 0, incoming = seat.incoming;
   const outcome = incoming && 'life' in incoming ? incoming : null, refused = incoming && 'refused' in incoming ? incoming.refused : null;
   // The host's offer, such as this player as a target; the viewer's own act.
   const candidate = host.candidate?.(seat.id) ?? null;
+  // Candidates on a board the field does not show: the chip shows it.
+  const choices = onShow && !showing ? candidateCount(seat.cards, host) : 0;
   const add = !self && adapter.addToSeat && (() => adapter.addToSeat!(seat.id));
   // The seat menu (such as attacking this player) is the host's, read-only or not.
   const seatItems = host.seatMenu?.(seat.id) ?? [];
@@ -79,18 +69,15 @@ export function PlaySeatView({ seat, open, onToggle, groups, card, gap, width, l
   ];
   function openMenu(element: HTMLElement, x: number, y: number) { setPanel(null); setMenu({ x, y, element }); }
   return <section ref={drop.ref} className={styles.seat} style={tone} aria-label={seat.name} data-play-seat={seat.id} data-play-keep=""
-    data-open={open || undefined} data-lit={lit || undefined} data-attacked={attackers > 0 || undefined}
-    data-shown={showing || undefined} data-self={self || undefined} data-candidate={candidate ? '' : undefined} aria-current={seat.active || undefined} {...drop.state} {...drop.handlers}
+    data-lit={lit || undefined} data-attacked={attackers > 0 || undefined}
+    data-shown={showing || undefined} data-self={self || undefined} data-candidate={candidate ? '' : undefined} data-choices={choices > 0 || undefined} aria-current={seat.active || undefined} {...drop.state} {...drop.handlers}
     onContextMenu={(e) => {
-      if ((e.target as HTMLElement).closest('[data-play-card]')) return;
       e.preventDefault();
       openMenu(e.currentTarget, e.clientX, e.clientY);
     }}>
     <header className={styles.head} data-show={onShow ? '' : undefined}
       onClick={(e) => { if (onShow && !(e.target as HTMLElement).closest('button, input')) onShow(); }}>
       <div className={styles.top}>
-        {!self && !showing && <button type="button" className={styles.toggle} aria-expanded={open} aria-label={`${open ? 'Collapse' : 'Expand'} ${seat.name}`}
-          title={open ? 'Collapse' : 'Expand'} onClick={onToggle}><PlayIcon name="chevron" /></button>}
         {onShow ? <button type="button" className={styles.name} aria-pressed={showing}
           aria-label={self ? `Show your board` : `Show ${seat.name}'s board`}
           title={seat.hint ? `Show board (${seat.hint})` : 'Show board'} onClick={onShow} data-active={seat.active || undefined}>{seat.name}</button>
@@ -98,7 +85,10 @@ export function PlaySeatView({ seat, open, onToggle, groups, card, gap, width, l
         {attackers > 0 && <span className={styles.hidden}>{attackers} attacking</span>}
         {candidate && <button type="button" className={styles.choose} aria-pressed={candidate.picked ?? false}
           aria-label={`${candidate.label}: ${seat.name}`} onClick={() => host.choose?.(seat.id)}>{candidate.label}</button>}
-        {groups.length > 0 && !open && <span className={styles.count} title={`${seat.cards.length} permanents`}>{seat.cards.length}</span>}
+        {choices > 0 && <button type="button" className={styles.choices} title={`${choices} to choose on this board: show it`}
+          aria-label={`${choices} to choose on ${self ? 'your' : `${seat.name}'s`} board. Show it`} onClick={onShow}>
+          <PlayIcon name="target" />{choices}
+        </button>}
         {add && <button type="button" className={styles.add} aria-label={`Add a card or token for ${seat.name}`}
           title="Add a card or token" onClick={add}><PlayIcon name="token" /></button>}
       </div>
@@ -148,12 +138,6 @@ export function PlaySeatView({ seat, open, onToggle, groups, card, gap, width, l
         </button>
       </div>
     </header>
-    {open && <div className={styles.lane} role="group" aria-label={`${seat.name}: battlefield`} data-play-row=""
-      data-overlap={shift < 0 || undefined} style={lane}>
-      {groups.map(({ card: top, ids }) => <Fragment key={ids[0]}>
-        <PlayCardView card={top} zone="battlefield" group={ids} caption />
-      </Fragment>)}
-    </div>}
     {menu && <PlayMenu key={`${menu.x}:${menu.y}`} label={seat.name} items={menuItems} x={menu.x} y={menu.y} returnFocus={menu.element}
       onClose={() => setMenu(null)} />}
     {panel && <PlayCounterPanel title={`${seat.name}: counters`} anchor={panel} rows={[...seat.counters, ...seat.damage]}

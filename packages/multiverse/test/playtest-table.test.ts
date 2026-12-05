@@ -5,7 +5,7 @@ import { playtestActions } from "../web/src/features/playtest/playAdapter.ts";
 import { buildModel, cardMaker, liveStats, publicNames, type ModelOptions } from "../web/src/features/playtest/playModel.ts";
 import { describe, lineText, logTurns, publicEntry, type LogEntry } from "../web/src/features/playtest/playLog.ts";
 import { drawOffer } from "../web/src/features/playtest/drawOffer.ts";
-import { bandFit, bandSeats } from "../../game-ui/src/play-model.ts";
+import { bandSeats } from "../../game-ui/src/play-model.ts";
 import { fitCards } from "../../game-ui/src/play-fit.ts";
 
 // Placeholder cards: the adapter reads only type lines and face counts.
@@ -743,18 +743,17 @@ test("playing another seat's side moves no chip: yours stays yours and first, th
     object(`t${n}`, oracle, { owner: 2, controller: 2, row: n < 2 ? "creatures" : n < 6 ? "permanents" : "lands" }));
   const view = table([...mine, ...theirs], { battlefield: [...mine, ...theirs].map((o) => o.id) }, [opponent(1), opponent(2)]);
   const shown = buildModel(view, options), side = buildModel(view, { ...options, side: 2 });
-  const shownBand = bandSeats(shown, "opponent:2", new Map()), sideBand = bandSeats(side, undefined, new Map());
-  const chips = (band: typeof shownBand) => band.map(({ seat, self, shown: board, handle }) =>
-    ({ id: seat.id, self, shown: board, handle: handle ?? null, cards: seat.cards.map((card) => card.id).sort() }));
-  assert.deepEqual(chips(shownBand).map(({ id, self }) => [id, self]), [["player", true], ["opponent:1", false], ["opponent:2", false]]);
-  assert.deepEqual(chips(sideBand).map(({ id, self, cards }) => [id, self, cards.length]), chips(shownBand).map(({ id, self, cards }) => [id, self, cards.length]));
+  const shownBand = bandSeats(shown, "opponent:2"), sideBand = bandSeats(side, undefined);
+  const chips = (band: typeof shownBand) => band.map(({ seat, self }) => [seat.id, self, Boolean(seat.out)]);
+  assert.deepEqual(chips(shownBand).map(([id, self]) => [id, self]), [["player", true], ["opponent:1", false], ["opponent:2", false]]);
+  assert.deepEqual(chips(sideBand), chips(shownBand));
   // Your chip's edits name your seat; the side's chip names its own.
   assert.deepEqual(sideBand.map(({ handle }) => handle), ["player", "opponent:1", "opponent:2"]);
   assert.deepEqual(sideBand.map(({ shown: board }) => board), [false, false, true]);
   const fit = (model: typeof shown, band: typeof shownBand, rows: typeof shown.battlefield) =>
-    fitCards({ width: 1440, height: 846, hand: 7, opening: false, seats: bandFit(band), rows: rows.map((row) => row.map((lane) => ({ slots: lane.cards.length, tapped: 0, tucked: 0, attached: 0 }))) });
+    fitCards({ width: 1440, height: 846, hand: 7, opening: false, seats: band.map(({ seat }) => ({ out: Boolean(seat.out) })), rows: rows.map((row) => row.map((lane) => ({ slots: lane.cards.length, tapped: 0, tucked: 0, attached: 0 }))) });
   const before = fit(shown, shownBand, shown.opponents!.find((seat) => seat.id === "opponent:2")!.battlefield!);
   const after = fit(side, sideBand, side.battlefield);
   assert.deepEqual(after.seatWidths, before.seatWidths);
-  assert.equal(new Set(before.seatWidths).size > 1, true, `${before.seatWidths}`);
+  assert.equal(new Set(before.seatWidths).size, 1, `${before.seatWidths}`);
 });

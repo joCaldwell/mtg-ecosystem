@@ -1,11 +1,11 @@
 import type { ReactNode } from 'react';
-import type { FitLane, FitSeat } from './play-fit.ts';
+import type { FitLane } from './play-fit.ts';
 
 /** Display models for the interactive play table. The host fills them from
  * whatever it is allowed to show; the table reads no card text for meaning and
  * decides nothing about legality. Ids are opaque handles. */
 
-export type PlayIconName = 'poison' | 'energy' | 'experience' | 'rad' | 'monarch' | 'initiative' | 'tax' | 'plus' | 'minus' | 'close' | 'loyalty' | 'shield' | 'link' | 'day' | 'night' | 'eye' | 'attack' | 'chevron' | 'more' | 'token';
+export type PlayIconName = 'poison' | 'energy' | 'experience' | 'rad' | 'monarch' | 'initiative' | 'tax' | 'plus' | 'minus' | 'close' | 'loyalty' | 'shield' | 'link' | 'day' | 'night' | 'eye' | 'attack' | 'target' | 'more' | 'token';
 
 /** A count or total. A string is an exact value the host supplies, such as
  * an engine's arbitrary-precision decimal: shown as given, never stepped. */
@@ -144,8 +144,8 @@ export interface PlayPlayer {
 }
 
 /** Another player at the table, shown in the band above the battlefield:
- * life, counters, designations, damage taken from each of the viewer's
- * commanders and the permanents they control. */
+ * life, counters, designations and damage taken from each of the viewer's
+ * commanders. Its board shows at full size in place of the viewer's. */
 export interface PlaySeat {
   /** The seat's handle: drops on the seat arrive as `{ zone: id }`. */
   readonly id: string;
@@ -155,7 +155,9 @@ export interface PlaySeat {
   /** Commander damage taken, one badge per commander. */
   readonly damage: readonly PlayBadge[];
   readonly designations: readonly (PlayBadge & { readonly active: boolean })[];
-  /** Battlefield permanents this player controls; their zone is `battlefield`. */
+  /** Battlefield permanents this player controls; their zone is `battlefield`.
+   * While its board is not shown, the host's candidates among them are
+   * counted on its chip. */
   readonly cards: readonly PlayCard[];
   /** The same permanents in battlefield rows, as `PlayTableModel.battlefield`.
    * Present, the seat's board can be shown at full size in place of the
@@ -182,26 +184,6 @@ export interface PlaySeat {
 export type PlayIncoming =
   | { readonly life: number; readonly damage: number; readonly commander: readonly PlayBadge[] }
   | { readonly refused: string };
-
-/** A seat the player opened or closed, and whether it was empty then. */
-export interface SeatChoice { readonly open: boolean; readonly empty: boolean }
-/** Whether a seat shows its lane: an empty seat starts collapsed and a seat
- * with permanents open; the player's choice holds until the seat gains its
- * first permanent or loses its last. */
-export function seatOpen(empty: boolean, choice: SeatChoice | undefined): boolean {
-  return choice && choice.empty === empty ? choice.open : !empty;
-}
-/** The choices still in force: a seat that gained its first permanent or
- * lost its last forgets the choice, so an old one never comes back. Returns
- * `choices` itself when nothing changed. */
-export function liveSeatChoices(choices: ReadonlyMap<string, SeatChoice>, seats: readonly { readonly id: string; readonly cards: readonly unknown[] }[]): ReadonlyMap<string, SeatChoice> {
-  const empty = new Map(seats.map((seat) => [seat.id, seat.cards.length === 0]));
-  const stale = [...choices].filter(([id, choice]) => empty.get(id) !== choice.empty).map(([id]) => id);
-  if (!stale.length) return choices;
-  const next = new Map(choices);
-  for (const id of stale) next.delete(id);
-  return next;
-}
 
 export interface PlayTableModel {
   readonly player: PlayPlayer;
@@ -483,45 +465,45 @@ export function groupCards(cards: readonly PlayCard[]): { card: PlayCard; ids: s
 
 /** A chip in the band above the battlefield. */
 export interface BandSeat {
+  /** Its totals, and the permanents on its board. */
   readonly seat: PlaySeat;
-  /** The viewer's own chip: never a lane; counters step in place. */
+  /** The viewer's own chip: counters step in place. */
   readonly self: boolean;
   /** The chip of `model.player`, the side whose board the field shows by default. */
   readonly player: boolean;
   /** Its board is the one the field shows. */
   readonly shown: boolean;
-  /** Whether its lane shows when its board is not the field's. */
-  readonly natural: boolean;
   /** The seat handle its edits name; undefined edits the viewer's own side. */
   readonly handle: string | undefined;
 }
 
 /** Every player's chip, in an order that never changes: the viewer's first
  * (or where `seatOrder` puts it). `shown` is the seat whose board the field
- * shows in place of the player's; `choices` the lanes the player opened or
- * closed. While the opening hand is chosen only the player's chip shows. */
-export function bandSeats(model: PlayTableModel, shown: string | undefined, choices: ReadonlyMap<string, SeatChoice>, opening = false): BandSeat[] {
+ * shows in place of the player's. While the opening hand is chosen only the
+ * player's chip shows. */
+export function bandSeats(model: PlayTableModel, shown: string | undefined, opening = false): BandSeat[] {
   const opponents = model.opponents ?? [];
   const viewer = model.viewer !== undefined && opponents.some((seat) => seat.id === model.viewer) ? model.viewer : undefined;
   const own = viewer === undefined;
-  const cards = own ? [] : model.battlefield.flatMap((row) => row.flatMap((lane) => lane.cards));
-  const id = model.player.id ?? 'player';
+  const cards = model.battlefield.flatMap((row) => row.flatMap((lane) => lane.cards));
   const player: BandSeat = { seat: playerSeat(model.player, cards), self: own, player: true, shown: shown === undefined,
-    natural: !own && seatOpen(cards.length === 0, choices.get(id)), handle: own ? undefined : model.player.id };
+    handle: own ? undefined : model.player.id };
   if (opening) return [player];
   const others = opponents.map((seat): BandSeat => seat.id === viewer
-    // The viewer's chip is never a lane, whichever side the field shows.
-    ? { seat: { ...withoutBoard(seat), cards: [] }, self: true, player: false, shown: seat.id === shown, natural: false, handle: seat.id }
-    : { seat, self: false, player: false, shown: seat.id === shown, natural: seatOpen(seat.cards.length === 0, choices.get(seat.id)), handle: seat.id });
+    // The viewer's chip returns to the side's board, so it counts none of its own.
+    ? { seat: { ...withoutBoard(seat), cards: [] }, self: true, player: false, shown: seat.id === shown, handle: seat.id }
+    : { seat, self: false, player: false, shown: seat.id === shown, handle: seat.id });
   const all = own ? [player, ...others] : [...others, player], order = model.seatOrder;
   if (!order) return all;
   const rank = ({ seat }: BandSeat) => { const i = order.indexOf(seat.id); return i < 0 ? order.length : i; };
   return all.sort((a, b) => rank(a) - rank(b));
 }
 
-/** The band as the fit sizes it: each chip's lane, open or not. */
-export function bandFit(band: readonly BandSeat[]): FitSeat[] {
-  return band.map(({ seat, natural, shown, self }) => ({ open: natural, shown, self, out: Boolean(seat.out), lane: fitLane(seat.cards) }));
+/** How many of these cards, attachments included, the host offers for its
+ * current choice: a chip whose board is not shown counts its own. */
+export function candidateCount(cards: readonly PlayCard[], adapter: Pick<PlayAdapter, 'candidate'>): number {
+  if (!adapter.candidate) return 0;
+  return cards.reduce((sum, card) => sum + [card, ...attachmentTree(card)].filter(({ id }) => adapter.candidate!(id)).length, 0);
 }
 
 /** A lane's cards as the fit counts them. */
@@ -538,7 +520,7 @@ export function fitLane(cards: readonly PlayCard[]): FitLane {
 
 function withoutBoard({ battlefield: _, ...seat }: PlaySeat): PlaySeat { return seat; }
 
-/** A player as a band chip: their totals and, given, their permanents. */
+/** A player as a band chip: their totals and their permanents. */
 function playerSeat(player: PlayPlayer, cards: readonly PlayCard[]): PlaySeat {
   return {
     id: player.id ?? 'player', name: player.name, life: player.life, counters: player.counters, damage: player.damage ?? [],
