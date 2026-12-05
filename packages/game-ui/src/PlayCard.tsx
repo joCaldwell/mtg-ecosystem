@@ -33,16 +33,19 @@ function FaceImage({ src }: { src: string }) {
 }
 
 /** A counter or mark. `focusable` keeps its +/- steps visible and in the tab
- * order, for badges outside a card such as player counters. */
-export function PlayBadgeView({ badge, onAdjust, focusable = false, className }: {
+ * order, for badges outside a card such as player counters; `hover` shows
+ * them only under the pointer, out of the tab order (a panel steps them by
+ * keyboard). */
+export function PlayBadgeView({ badge, onAdjust, focusable = false, hover = false, className }: {
   badge: PlayBadge;
   onAdjust?: ((delta: number) => void) | undefined;
   focusable?: boolean;
+  hover?: boolean;
   className?: string | undefined;
 }) {
   const adjust = badge.adjustable && onAdjust;
   return <span className={`${styles.badge} ${className ?? ''}`} data-tone={badge.tone ?? 'neutral'} data-adjustable={adjust ? '' : undefined}
-    data-persistent={focusable || undefined} data-zero={(badge.value !== undefined && amountIsZero(badge.value)) || undefined}>
+    data-persistent={focusable || undefined} data-hover={(hover && !focusable) || undefined} data-zero={(badge.value !== undefined && amountIsZero(badge.value)) || undefined}>
     {adjust && <button type="button" className={styles.step} aria-label={`Remove one: ${badge.label}`} tabIndex={focusable ? 0 : -1}
       onClick={(e) => { e.stopPropagation(); onAdjust(-1); }}><PlayIcon name="minus" /></button>}
     <span className={styles.badgeBody} title={badge.label}>

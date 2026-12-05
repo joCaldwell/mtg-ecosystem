@@ -68,7 +68,7 @@ button.name:hover, button.name:focus-visible { color: var(--game-text); text-dec
   border-color: color-mix(in srgb, var(--game-seat) 70%, transparent);
   background: color-mix(in srgb, var(--game-seat) 16%, rgb(8 8 8 / .72));
 }
-.seat[data-shown] button.name, .seat[data-self] button.name { color: var(--game-seat); }
+.seat[data-shown] .name, .seat[data-self] .name { color: var(--game-seat); }
 .top { display: flex; align-items: center; gap: .25rem; min-inline-size: 0; block-size: 1.5rem; }
 /* Life, what combat would leave, counters, and the seat's actions in a
    column of their own, so the counters never run under them. */
@@ -158,6 +158,9 @@ button.name:hover, button.name:focus-visible { color: var(--game-text); text-dec
 .lifeValue:not(:disabled):hover { background: rgb(255 255 255 / .06); }
 .lifeValue:disabled { color: var(--game-text); opacity: 1; cursor: default; }
 .lifeInput { background: #050505; outline: 1px solid var(--game-accent); font-size: 1rem; }
+/* The viewer's own life reads first: larger, within the same strip. */
+.seat[data-self] .lifeValue, .seat[data-self] .lifeInput { inline-size: 3.25rem; font-size: 1.5rem; line-height: 1; }
+.seat[data-self] .lifeInput { font-size: 1.25rem; }
 /* A chip that does not fit wraps whole onto a hidden second line rather
    than showing a sliver; the empty first item holds the line's height. */
 .chips {
@@ -174,6 +177,7 @@ button.name:hover, button.name:focus-visible { color: var(--game-text); text-dec
 .chip { flex: none; box-shadow: none; background: rgb(255 255 255 / .04); border-color: rgb(255 255 255 / .14); }
 .designation {
   flex: none;
+  padding: 0;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -184,6 +188,9 @@ button.name:hover, button.name:focus-visible { color: var(--game-text); text-dec
   background: rgb(184 149 58 / .16);
   color: #f5d77a;
 }
+button.designation { cursor: pointer; }
+button.designation:hover:not(:disabled) { background: rgb(184 149 58 / .3); }
+button.designation:disabled { cursor: default; }
 .hidden {
   position: absolute;
   inline-size: 1px;

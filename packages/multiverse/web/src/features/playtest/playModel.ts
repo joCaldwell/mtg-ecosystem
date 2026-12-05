@@ -422,6 +422,9 @@ export function buildModel(view: PlaytestView, options: ModelOptions): PlayTable
       ...(f.active === side ? { active: true } : {}),
     },
     opponents,
+    // Playing another seat's side, the band keeps every chip where it was:
+    // yours first, still yours, and the side's in its seat.
+    ...(side ? { viewer: PLAYER_SEAT, seatOrder: [0, ...opponentsOf(view).map((_, i) => i + 1)].map(seatId) } : {}),
     battlefield,
     // Another seat's hand names its seat: a viewer who may not act for it sees backs.
     hand: { id: "hand", label: "Hand", cards: mine("hand").map(card), ...(side ? { seat: seatId(side) } : {}) },
