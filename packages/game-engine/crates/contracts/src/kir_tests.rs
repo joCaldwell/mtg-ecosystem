@@ -3630,8 +3630,9 @@ fn durable_results_nest_only_under_non_iterating_control() {
 }
 
 /// CR 402.3, 608.2d, 701.9b: "reveal your hand. Choose a card from it. Discard
-/// that card." A choice among inspected cards is exactly one or up to a fixed
-/// number, so it stays satisfiable when cards leave the game (CR 800.4a); the
+/// that card." A choice among inspected cards is exactly or up to a fixed
+/// number. Core caps both bounds at the cards still present and passes over
+/// one that has left the game, so it stays satisfiable (CR 800.4a); the
 /// discard names those cards, with no count and no random selection.
 #[test]
 fn a_choice_among_a_revealed_hand_names_the_discarded_cards() {
@@ -3666,9 +3667,10 @@ fn a_choice_among_a_revealed_hand_names_the_discarded_cards() {
     };
     assert!(check(&program(1, 1, None, false), &spell(&[])).is_ok());
     assert!(check(&program(0, 2, None, false), &spell(&[])).is_ok());
-    // A required choice of two could be left unsatisfiable by a departure.
+    assert!(check(&program(2, 2, None, false), &spell(&[])).is_ok());
+    // "At least one and up to two" is neither exactly nor up to a number.
     assert!(matches!(
-        check(&program(2, 2, None, false), &spell(&[])),
+        check(&program(1, 2, None, false), &spell(&[])),
         Err(KirError::Unaudited(message)) if message == "choice needs a current public object set"
     ));
     assert!(matches!(

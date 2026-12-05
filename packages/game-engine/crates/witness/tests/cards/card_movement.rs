@@ -620,11 +620,13 @@ fn index_looks_privately_orders_a_short_prefix_and_rejects_forged_state() {
     assert_recoverable((&g).into());
     let old = g.state.rules.frame.clone();
     let mut forged = serde_json::to_value(&old).unwrap();
+    // CR 401.4: only the cards looked at are placed; a member from outside
+    // the inspection is forged state.
     let stage = &mut forged["task"]["stage"];
-    assert_eq!(stage["progress"], "select_captured");
-    stage["captured"]["pool"].as_array_mut().unwrap().swap(0, 1);
+    assert_eq!(stage["progress"], "moves");
+    stage["objects"][0] = serde_json::to_value(Driver::object(&g, 1)).unwrap();
     g.state.rules.frame = serde_json::from_value(forged).unwrap();
-    assert!(g.validate_state().is_err(), "forged prefix order");
+    assert!(g.validate_state().is_err(), "forged placement member");
     g.state.rules.frame = old;
     let before = g.state_digest().unwrap();
     assert!(
@@ -745,8 +747,11 @@ fn probe_rejects_a_target_whose_announcement_requires_kicker() {
     assert_eq!(reason, "cell:target:cost_conditional_announcement");
 }
 
+/// CR 401.4, 701.20e: Ponder's owner orders the three cards it looked at
+/// back on top, unseen by the other seat; declining the shuffle draws the
+/// card put first.
 #[test]
-fn ponder_rejects_invalid_completed_reorders_while_waiting_to_shuffle() {
+fn ponder_orders_its_top_cards_before_the_optional_shuffle() {
     let ponder = record!("02090581-61aa-4348-ad57-451be8ee91c2");
     let mut g = Game::new(
         board(&[ponder])
@@ -768,47 +773,6 @@ fn ponder_rejects_invalid_completed_reorders_while_waiting_to_shuffle() {
     order(&mut g, &decision, vec![2, 0, 1]);
     let shuffle = next_choice(&mut g);
     assert_eq!(shuffle.reason, Reason::OptionalEffect);
-    let original = g.state.rules.frames[0].clone();
-    let other_library = Driver::object(&g, 6);
-    let battlefield = Driver::object(&g, 1);
-    for forged in ["duplicate", "other library", "battlefield"] {
-        let Frame::Resolve { frame } = &mut g.state.rules.frames[0] else {
-            panic!("expected the saved invocation");
-        };
-        let [
-            InstructionOutcome::Effect {
-                actual:
-                    Some(EventFacts {
-                        library:
-                            Some(LibraryChange {
-                                placed:
-                                    Some(LibraryPlacement {
-                                        end: LibraryEnd::Top,
-                                        cards: top,
-                                        ..
-                                    }),
-                                ..
-                            }),
-                        ..
-                    }),
-            },
-        ] = frame.outcomes.as_mut_slice()
-        else {
-            panic!("expected the completed reorder");
-        };
-        match forged {
-            "duplicate" => top[1] = top[0],
-            "other library" => top[1] = other_library,
-            "battlefield" => top[1] = battlefield,
-            _ => unreachable!(),
-        }
-        let error = g.validate_state().expect_err(forged);
-        assert!(
-            error.contains("completed library reorder"),
-            "{forged}: {error}"
-        );
-        g.state.rules.frames[0] = original.clone();
-    }
     let decline = shuffle
         .pick_one(&Candidate::Flag {
             flag: Flag::Decline,

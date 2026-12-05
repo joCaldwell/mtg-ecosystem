@@ -1599,8 +1599,6 @@ impl<'a, 'e> Walk<'a, 'e> {
                 amount,
                 until: None,
             }
-            | Verb::ReorderLibraryTop { player, amount }
-            | Verb::LookChooseHand { player, amount, .. }
             | Verb::PartitionLibraryTop { player, amount, .. } => {
                 self.player(player)?;
                 self.amount(amount)
@@ -2696,13 +2694,13 @@ impl<'a, 'e> Walk<'a, 'e> {
         {
             return kind("reversed choice bounds");
         }
-        // CR 608.2d, 800.4a: a choice among inspected cards is exactly one
-        // or up to a fixed number. Core offers only candidates still present
-        // and asks nothing of a chooser who has left, so these bounds stay
-        // satisfiable after a concession.
+        // CR 608.2d, 800.4a: a choice among inspected cards is exactly or up
+        // to a fixed number. Core caps both bounds at the candidates still
+        // present and asks nothing of a chooser who has left, so these
+        // bounds stay satisfiable after a move or a concession.
         if matches!(from, SetExpr::Revealed { .. })
             && let (Some(min), Some(_)) = (minimum.as_fixed(), maximum.as_fixed())
-            && (*min == Quantity::zero() || minimum == maximum && *min == Quantity::from(1))
+            && (*min == Quantity::zero() || minimum == maximum)
         {
             return Ok(());
         }
@@ -2807,11 +2805,6 @@ impl<'a, 'e> Walk<'a, 'e> {
                 unaudited("keyword action needs a top-level instruction")
             }
             Verb::RemoveCounters { .. } => unaudited("counter removal needs a direct instruction"),
-            // The completed reorder is validated against its own fixed
-            // amount at the resolving instruction's cursor.
-            Verb::ReorderLibraryTop { .. } | Verb::LookChooseHand { .. } => {
-                unaudited("library reorder needs a top-level instruction")
-            }
             // The seeded sampler suspends the owning resolution instruction.
             Verb::Search { search, .. } if search.random => {
                 unaudited("random card selection needs a top-level instruction")
@@ -2966,8 +2959,6 @@ impl<'a, 'e> Walk<'a, 'e> {
             | Verb::Search { .. }
             | Verb::Shuffle { .. }
             | Verb::PartitionLibraryTop { .. }
-            | Verb::ReorderLibraryTop { .. }
-            | Verb::LookChooseHand { .. }
             | Verb::ChangeFace { .. } => unreachable!("evaluated verbs have signatures"),
             Verb::GiveCounters { player, amount, .. } => self.audit_player_counters(player, amount),
             Verb::Fight { first, second } => self.audit_fight(first, second),
@@ -3418,12 +3409,6 @@ fn verb_capabilities(verb: &Verb, out: &mut BTreeSet<Capability>) {
         }
         Verb::Search { search, .. } if search.to == Destination::OneTappedRestOwnerHand => {
             out.insert(Capability::SearchSplitBasicLandsV1);
-        }
-        Verb::ReorderLibraryTop { .. } => {
-            out.insert(Capability::PrivateLibraryReorderV1);
-        }
-        Verb::LookChooseHand { .. } => {
-            out.insert(Capability::PrivateLibrarySelectionV1);
         }
         // CR 701.3a: attaching can use a target or a host chosen during resolution.
         Verb::Attach { .. } => {

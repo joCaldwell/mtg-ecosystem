@@ -38,6 +38,7 @@ mod regenerate;
 mod return_to_hand;
 pub(crate) mod reveal;
 mod sacrifice;
+mod selection;
 mod simultaneous;
 mod tap;
 mod target_group;
@@ -755,32 +756,7 @@ pub(crate) fn append_spell_effects(
         }
         sentences.next();
     }
-    // CR 608.2d, 701.20e: an optional revealed selection from a private
-    // look is the whole block.
-    if declared.is_none()
-        && let Some(instruction) = look::optional(effects, context, source_block)
-    {
-        program.instructions.push(instruction?);
-        return Ok(());
-    }
-    // CR 701.20a-b: a public reveal of the controller's library prefix and
-    // the instructions that read it are the whole block.
-    if declared.is_none()
-        && let Some(instruction) = reveal::block(effects, context, source_block, vars)
-    {
-        program.instructions.push(instruction?);
-        return Ok(());
-    }
     while let Some(sentence) = sentences.next() {
-        if let Some(next) = sentences.peek()
-            && let Some(verb) = look::mandatory_pair(sentence, next, context)?
-        {
-            program
-                .instructions
-                .push(Instruction::act(verb, source_block));
-            sentences.next();
-            continue;
-        }
         if sentence.condition.is_some() || sentence.condition_kind.is_some() {
             return Err(unsupported(
                 "effects.condition",
@@ -993,13 +969,13 @@ pub(crate) fn append_spell_effects(
                 at += 1;
                 continue;
             }
-            if matches!(s, ast::Effect::LookAt(_)) && look::reorders(&sentence.steps[at..]) {
-                let instruction = look::reorder_top(&mut cx, &sentence.steps[at..])?;
-                if reads(at..at + 2) {
-                    return Err(unsupported("bindings", "unconsumed count binding"));
-                }
-                program.instructions.push(instruction);
-                at += 2;
+            // CR 608.2c-d: a choice among a library prefix's inspected cards,
+            // which the block's inspection fold gives its readers.
+            if !reads(at..at + 1)
+                && let Some(instructions) = selection::lower(&mut cx, s)?
+            {
+                program.instructions.extend(instructions);
+                at += 1;
                 continue;
             }
             // A group step that reads a bound X stays on the single-target

@@ -28,6 +28,25 @@ enum PartitionPhase {
 
 impl RulesTxn {
     #[inline]
+    pub(super) fn captured_chooser(
+        &self,
+        task: &Task,
+        player: &PlayerExpr,
+    ) -> Result<Option<PlayerId>, String> {
+        captured_chooser(self, task, player)
+    }
+
+    #[inline]
+    fn read_captured_prefix(
+        &self,
+        task: &Task,
+        chooser: PlayerId,
+        amount: &Amount,
+    ) -> Result<Vec<ObjectId>, String> {
+        read_captured_prefix(self, task, chooser, amount)
+    }
+
+    #[inline]
     pub(super) fn begin_partition(
         &mut self,
         task: Task,
@@ -98,6 +117,33 @@ impl RulesTxn {
     }
 }
 
+/// The one player a library action denotes, or `None` when none remains
+/// (CR 800.4a).
+fn captured_chooser(
+    txn: &RulesTxn,
+    task: &Task,
+    player: &PlayerExpr,
+) -> Result<Option<PlayerId>, String> {
+    match txn.denoted_players(task, player)? {
+        Resolved::Present(players) if players.len() == 1 => Ok(players.first().copied()),
+        Resolved::Present(_) => Err("captured library action requires one chooser".into()),
+        Resolved::Absent(_) => Ok(None),
+    }
+}
+
+/// CR 401.2: the top `amount` cards of `chooser`'s library.
+fn read_captured_prefix(
+    txn: &RulesTxn,
+    task: &Task,
+    chooser: PlayerId,
+    amount: &Amount,
+) -> Result<Vec<ObjectId>, String> {
+    let Resolved::Present(amount) = txn.evaluated_amount(task, amount)? else {
+        return Err("captured library action requires a count".into());
+    };
+    txn.library_prefix(chooser, &amount)
+}
+
 fn begin_partition(
     txn: &mut RulesTxn,
     task: Task,
@@ -107,7 +153,7 @@ fn begin_partition(
 ) -> Result<(), String> {
     let outcome = match txn.captured_chooser(&task, player)? {
         Some(chooser) if txn.is_live(chooser) => {
-            let pool = txn.read_captured_prefix(&task, chooser, amount, None)?;
+            let pool = txn.read_captured_prefix(&task, chooser, amount)?;
             // CR 701.22b,d, 701.25c,d: looking at an empty library
             // completes the action and still emits its event.
             if pool.is_empty() {
@@ -298,7 +344,7 @@ fn validate_partition(
     let invalid = || "snapshot library partition invariant".to_owned();
     if txn.captured_chooser(task, player)? != Some(chooser)
         || !txn.valid_looked(txn.kernel_root()?, chooser, pool, amount)?
-        || (txn.is_live(chooser) && txn.read_captured_prefix(task, chooser, amount, None)? != *pool)
+        || (txn.is_live(chooser) && txn.read_captured_prefix(task, chooser, amount)? != *pool)
     {
         return Err(invalid());
     }

@@ -2152,17 +2152,6 @@ export type Verb =
     }
   | {
       amount: Amount;
-      player: PlayerExpr;
-      verb: "reorder_library_top";
-    }
-  | {
-      amount: Amount;
-      player: PlayerExpr;
-      selection?: LookSelection;
-      verb: "look_choose_hand";
-    }
-  | {
-      amount: Amount;
       destination: LibraryPartitionDestination;
       player: PlayerExpr;
       verb: "partition_library_top";
@@ -3638,20 +3627,6 @@ export interface ResolvedPrevention {
   kind: DamageKindFilter;
   shield: PreventionShield;
   to?: DamageTo | null;
-}
-/**
- * A bounded selection from a privately inspected library prefix (CR 608.2d,
- * 701.20e). The complement goes to the bottom of that library (CR 401.4).
- *
- * This interface was referenced by `StreamPage`'s JSON-Schema
- * via the `definition` "LookSelection".
- */
-export interface LookSelection {
-  filter: Pred;
-  maximum: number;
-  optional: boolean;
-  random_bottom: boolean;
-  reveal: boolean;
 }
 /**
  * CR 701.20a, 608.2c: reveal "until" cards matching `filter` are found;
