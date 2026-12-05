@@ -18,9 +18,10 @@ prompts, yields and dev mode, MTGO multiplayer layout.
 ## Table design
 
 - **One table, two adapters.** game-ui owns seats, zone piles, lanes, hand,
-  cards, counters, hover preview and prompt bar. The host supplies a table model and an affordance adapter naming each object's actions. With the
-  engine off, the table records the player's actions and doesn't enforce rules;
-  win, loss and other rules come from the engine, whose adapter offers only legal
+  cards, counters, hover preview and prompt bar. The host supplies a table model
+  and an affordance adapter naming each object's actions. With the engine off,
+  the table records the player's actions and doesn't enforce rules; win, loss
+  and other rules come from the engine, whose adapter offers only legal
   candidates and turns gestures into answers.
 - **Cards.** Image-first; the text card is the fallback and a setting. Tapped
   rotates 90°. Hover or focus shows a large preview with current state; Shift
