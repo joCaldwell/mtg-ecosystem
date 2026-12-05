@@ -18,12 +18,18 @@ export function useDrop(place: Omit<PlayPlace, 'before'>, ordered: boolean, whol
   useEffect(() => { if (!dragging) setCaret(null); }, [dragging]);
   const allowed = (ids: readonly string[]) => adapter.canDrop?.(ids, { ...place, before: null }) ?? true;
   const eligible = dragging !== null && allowed(dragging);
+  // A lane may wrap: the visual line nearest the pointer's height first
+  // (the slots level with the nearest one), then the place along it by the
+  // middle of each card's visible part.
   function locate(e: DragEvent<HTMLElement>) {
-    for (const slot of ref.current!.querySelectorAll<HTMLElement>(':scope > [data-play-slot]')) {
-      const box = slot.getBoundingClientRect();
-      if (e.clientX < box.left + box.width / 2) return { before: slot.dataset.playFirst ?? null };
-    }
-    return { before: null };
+    const slots = Array.from(ref.current!.querySelectorAll<HTMLElement>(':scope > [data-play-slot]'),
+      (slot) => ({ slot, box: slot.getBoundingClientRect() }));
+    const off = (box: DOMRect) => Math.max(0, box.top - e.clientY, e.clientY - box.bottom);
+    const line = slots.reduce<DOMRect | null>((best, { box }) => !best || off(box) < off(best) ? box : best, null);
+    const on = slots.filter(({ box }) => line && box.top < line.bottom && box.bottom > line.top);
+    const at = on.find(({ box }, i) => e.clientX < (box.left + Math.min(box.right, on[i + 1]?.box.left ?? Infinity)) / 2)
+      ?? slots[slots.indexOf(on.at(-1)!) + 1];
+    return { before: at?.slot.dataset.playFirst ?? null };
   }
   const handlers = {
     onDragOver(e: DragEvent<HTMLElement>) {
@@ -57,7 +63,7 @@ export function useDrop(place: Omit<PlayPlace, 'before'>, ordered: boolean, whol
   const before = target && caret && ordered ? caret.before : undefined;
   return {
     ref, handlers, before,
-    gap: <span className={styles.gap} aria-hidden="true" />,
+    gap: <span className={styles.gap} aria-hidden="true" data-play-gap="" />,
     /** Spread on the target element. */
     state: { 'data-eligible': eligible || undefined, 'data-target': target || undefined },
   };
