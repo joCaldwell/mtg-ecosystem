@@ -214,6 +214,37 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, style
     play.hover(card, element);
   }
   const attack = card.attack;
+  // A hand card carries its badges inside it, so they turn and rise with
+  // the card in a fanned hand.
+  const overlays = <>
+    {/* Badges have one place each. Top-left: the seat this card attacks.
+        Bottom-right: power/toughness. Lower-left, in one column that starts
+        above the power/toughness line: the stack count, marks, then
+        counters (the counter pills open the counter panel). A token is a
+        small mark in the top-left corner's notch. */}
+    {attacks && attacks.length > 1
+      ? <span className={styles.attack} data-split="" title={attacks.map(({ attack: a, count }) => `${count} ${a.label.toLowerCase()}`).join(', ')}>
+        {attacks.map(({ attack: a, count }, i) => <span key={a.seat} data-tone={a.tone} aria-hidden="true">
+          {i > 0 && <span className={styles.split}>·</span>}{a.short.replace(/\s+/g, '')} ×{count}
+        </span>)}
+      </span>
+      : attack && <span className={styles.attack} title={attack.label}><span aria-hidden="true">{attack.short}</span></span>}
+    {card.token && <span className={styles.token} title="Token" aria-hidden="true" />}
+    {(ids.length > 1 || marks.length > 0 || counters.length > 0) && <div className={styles.badges} data-above={stats ? '' : undefined}>
+      {ids.length > 1 && <span className={styles.mark} data-identity="">
+        <span className={styles.count} aria-hidden="true">×{ids.length}</span>
+      </span>}
+      {marks.map((badge) => <PlayBadgeView key={badge.key} badge={badge} className={styles.mark} />)}
+      {counters.length > 0 && (counterButton
+        ? <button type="button" className={styles.counters} aria-haspopup="dialog" aria-expanded={counting} tabIndex={-1}
+          aria-label={`Counters on ${card.face.name}: ${counters.map((c) => `${c.value ?? ''} ${c.label}`.trim()).join(', ')}`}
+          onClick={(e) => { e.stopPropagation(); editCounters(); }}>
+          {counters.map((badge) => <PlayBadgeView key={badge.key} badge={badge} />)}
+        </button>
+        : <span className={styles.counters}>{counters.map((badge) => <PlayBadgeView key={badge.key} badge={badge} />)}</span>)}
+    </div>}
+    {stats && <span className={styles.stats} title={card.manualStats ? 'Power/toughness set on the table' : 'Current power/toughness'}>{stats}</span>}
+  </>;
   return <div className={styles.slot} data-size={size} data-tapped={card.tapped || undefined} data-stacked={ids.length > 1 || undefined}
     data-face-down={card.faceDown || undefined} data-set-aside={card.setAside || undefined} data-attacking={attack ? '' : undefined}
     data-tone={attack?.tone}
@@ -246,6 +277,7 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, style
       onDragEnd={() => play.setDragging(null)}>
       <PlayFaceView face={card.face} textOnly={showText} />
       {card.faceDown && <span className={styles.back} aria-hidden="true" />}
+      {size === 'hand' && overlays}
     </div>
     {counterButton && <button type="button" className={styles.corner} aria-label={`Counters on ${card.face.name}`} aria-haspopup="dialog"
       aria-expanded={counting} onClick={(e) => { e.stopPropagation(); editCounters(); }}>
@@ -255,32 +287,6 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, style
     {tucked.length > 0 && <span className={styles.chain} title={`${tucked.length} attached`} aria-hidden="true">
       <PlayIcon name="link" />{tucked.length}
     </span>}
-    {/* Badges have one place each. Top-left: the seat this card attacks.
-        Bottom-right: power/toughness. Lower-left, in one column that starts
-        above the power/toughness line: the stack count, marks, then
-        counters (the counter pills open the counter panel). A token is a
-        small mark in the top-left corner's notch. */}
-    {attacks && attacks.length > 1
-      ? <span className={styles.attack} data-split="" title={attacks.map(({ attack: a, count }) => `${count} ${a.label.toLowerCase()}`).join(', ')}>
-        {attacks.map(({ attack: a, count }, i) => <span key={a.seat} data-tone={a.tone} aria-hidden="true">
-          {i > 0 && <span className={styles.split}>·</span>}{a.short.replace(/\s+/g, '')} ×{count}
-        </span>)}
-      </span>
-      : attack && <span className={styles.attack} title={attack.label}><span aria-hidden="true">{attack.short}</span></span>}
-    {card.token && <span className={styles.token} title="Token" aria-hidden="true" />}
-    {(ids.length > 1 || marks.length > 0 || counters.length > 0) && <div className={styles.badges} data-above={stats ? '' : undefined}>
-      {ids.length > 1 && <span className={styles.mark} data-identity="">
-        <span className={styles.count} aria-hidden="true">×{ids.length}</span>
-      </span>}
-      {marks.map((badge) => <PlayBadgeView key={badge.key} badge={badge} className={styles.mark} />)}
-      {counters.length > 0 && (counterButton
-        ? <button type="button" className={styles.counters} aria-haspopup="dialog" aria-expanded={counting} tabIndex={-1}
-          aria-label={`Counters on ${card.face.name}: ${counters.map((c) => `${c.value ?? ''} ${c.label}`.trim()).join(', ')}`}
-          onClick={(e) => { e.stopPropagation(); editCounters(); }}>
-          {counters.map((badge) => <PlayBadgeView key={badge.key} badge={badge} />)}
-        </button>
-        : <span className={styles.counters}>{counters.map((badge) => <PlayBadgeView key={badge.key} badge={badge} />)}</span>)}
-    </div>}
-    {stats && <span className={styles.stats} title={card.manualStats ? 'Power/toughness set on the table' : 'Current power/toughness'}>{stats}</span>}
+    {size !== 'hand' && overlays}
   </div>;
 }
