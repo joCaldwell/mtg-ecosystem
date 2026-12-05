@@ -11,7 +11,8 @@
 //! 1. **Scope.** Mentions the anaphor cannot see: its own description,
 //!    another mode (CR 700.2), what a condition checks (CR 603.4), the
 //!    chooser's own selection (CR 701.21a), an object a move hid
-//!    (CR 400.2), an instruction's objects before it acts.
+//!    (CR 400.2), an instruction's objects before it acts, cards a later
+//!    choice chose among in place (CR 608.2d).
 //! 2. **Agreement.** Sort, number and noun (CR 608.2c): "that card" is not
 //!    a permanent (CR 109.2), "it" is one object, "that creature" agrees
 //!    with a described type.
@@ -524,6 +525,17 @@ impl Walker<'_> {
             if !later {
                 return Ok(false);
             }
+        }
+        // CR 608.2c, 608.2d: after "you choose a card from it", the chosen
+        // cards are what a later anaphor names; the cards chosen among
+        // stay where they were and are no antecedent.
+        if matches!(named, Named::Produced { .. })
+            && self
+                .chosen
+                .iter()
+                .any(|(pool, choice)| pool == at && after(choice, path))
+        {
+            return Ok(false);
         }
         // CR 608.2c: once one object is selected from among an
         // instruction's objects, "it" names the selected object; any other

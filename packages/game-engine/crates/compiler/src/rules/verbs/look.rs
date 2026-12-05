@@ -423,13 +423,16 @@ pub(super) fn inspect(cx: &mut StepCx<'_>, step: &ast::Effect) -> Result<Instruc
         }
         kir::InspectSource::Objects { .. } => return Err(reject("object")),
     };
-    // CR 608.2d: choosing some of the looked-at cards is a selection over
-    // the inspected pool, which this lowering does not own.
-    if crate::references::selected_from(step) {
+    // CR 608.2d: choosing some of the looked-at library cards is a
+    // selection over the inspected prefix, which this lowering does not
+    // own. A choice from a looked-at hand is its own step
+    // (`choose_object`), inside this inspection.
+    let hand = matches!(source, kir::InspectSource::Hand { .. });
+    if !hand && crate::references::selected_from(step) {
         return Err(reject("selection_sequence"));
     }
     let var = cx.vars.bind().hold();
-    crate::references::inspected(step, var, owner);
+    crate::references::inspected(step, var, owner, hand);
     Ok(Instruction::Kernel {
         node: kir::Node::Inspect {
             var,

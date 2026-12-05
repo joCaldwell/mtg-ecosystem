@@ -844,7 +844,7 @@ fn admitted_node(tree: &Tree<'_>, path: &str, node: &ast::AbilityNode<'_>) -> Pr
         N::Ability(ability) if !admitted_ability(ability) => return Err(tag("kind")),
         N::Effect(effect) => {
             instruction_position(tree, path)?;
-            if !admitted_effect(effect) {
+            if !admitted_effect(effect) && !hand_choice(tree, path, effect) {
                 return Err(tag("effect"));
             }
         }
@@ -1005,6 +1005,45 @@ fn admitted_effect(effect: &ast::Effect) -> bool {
     }
 }
 
+/// CR 402.3, 608.2d: "choose ... from it" among the cards of a whole hand
+/// an earlier step of the same instruction list revealed or looked at
+/// (`rules::verbs::choose_object`). Every other choice of objects stays
+/// unadmitted.
+fn hand_choice(tree: &Tree<'_>, path: &str, effect: &ast::Effect) -> bool {
+    let ast::Effect::ChooseObject(choice) = effect else {
+        return false;
+    };
+    let ast::AmountCounterCountOn::ObjectRef(what) = choice.what.as_ref() else {
+        return false;
+    };
+    let ast::ObjectRef::Filter(selection) = what.as_ref() else {
+        return false;
+    };
+    if !matches!(
+        selection.filter.from_among.as_deref(),
+        Some(ast::ObjectRef::It(_) | ast::ObjectRef::Them(_))
+    ) {
+        return false;
+    }
+    let Some((list, at)) = step_position(path) else {
+        return false;
+    };
+    tree.nodes.iter().any(|(other, nodes)| {
+        step_position(other).is_some_and(|(other, before)| other == list && before < at)
+            && nodes
+                .iter()
+                .any(|node| matches!(node, ast::AbilityNode::Effect(effect) if object_evidence::inspects_hand(effect)))
+    })
+}
+
+/// The instruction list and (sentence, step) position of a step path.
+fn step_position(path: &str) -> Option<(&str, (u32, u32))> {
+    let (list, rest) = path.rsplit_once("/effects/")?;
+    let (sentence, step) = rest.split_once("/steps/")?;
+    Some((list, (sentence.parse().ok()?, step.parse().ok()?)))
+}
+
+/// A reveal or look whose cards are one whole hand.
 fn admitted_static(effect: &ast::StaticEffect) -> bool {
     use ast::StaticEffect as S;
     matches!(
@@ -1496,6 +1535,10 @@ struct Walker<'a> {
     source_event: bool,
     /// Instructions whose objects a later selection was drawn from.
     refined: Vec<String>,
+    /// CR 608.2c, 608.2d: (pool, choice) where "you choose ... from it"
+    /// chose among an instruction's objects in place; after the choice,
+    /// "that card" names the chosen cards, not the pool.
+    chosen: Vec<(String, String)>,
     /// Members walked ahead of a later-ranked sibling that holds an object
     /// ([`Walker::ordered`]): the printed order between them is unproved.
     unordered: usize,
@@ -1929,6 +1972,7 @@ fn refs(
         mentioned: false,
         source_event: false,
         refined: vec![],
+        chosen: vec![],
         unordered: 0,
         subjects: vec![],
         permanent_targets: vec![],
@@ -3152,6 +3196,14 @@ impl<'a> Walker<'a> {
                                 && result.step.ends_with("/for")))
                     {
                         self.refined.push(result.step.clone());
+                        if let Some(choice) = step_of(path)
+                            && matches!(
+                                self.paths.effect(choice),
+                                Some(ast::Effect::ChooseObject(_))
+                            )
+                        {
+                            self.chosen.push((result.step.clone(), choice.to_owned()));
+                        }
                     }
                     names_source = matches!(named, ResolvedRef::Source(_))
                         || matches!(&named, ResolvedRef::EventObject(event) if self.is_event_source(event));
@@ -3644,9 +3696,9 @@ impl<'a> Walker<'a> {
                 .into_iter()
                 .partition(|(_, at)| at.starts_with(&inside));
             self.named = kept;
-            // CR 701.20a: the revealed prefix is the instruction's objects,
-            // not an earlier object it moved.
-            let moved = if produced == evidence::Produced::RevealedPrefix {
+            // CR 701.20a, 608.2d: cards revealed or chosen in place are the
+            // instruction's objects, not an earlier object it moved.
+            let moved = if produced == evidence::Produced::InPlace {
                 vec![]
             } else {
                 moved
