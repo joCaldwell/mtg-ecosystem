@@ -1328,10 +1328,10 @@ fn triggered(d: &Definition, a: &TriggeredAbility) -> Result<(), String> {
     Ok(())
 }
 
-/// The mana row: a tap ability of a creature, artifact or land that adds
-/// fixed, chosen, any-color, commander-color or "could produce" mana, may
-/// also cost mana (CR 605.3a, 601.2g-h) or life (CR 119.4), and may perform
-/// admitted riders after adding mana ([`kir::mana_rider`]).
+/// The mana row: a battlefield ability of a creature, artifact or land
+/// that adds mana, may also cost mana (CR 605.3a, 601.2g-h) or life
+/// (CR 119.4), and may perform admitted riders after adding mana
+/// ([`kir::mana_rider`]).
 /// CR 605.1a, 605.3: mana abilities do not use the stack.
 /// CR 106.1, 106.4, 106.7: the admitted productions.
 pub(crate) fn mana_production_supported(production: &ManaProduction) -> bool {
@@ -1379,6 +1379,7 @@ pub(crate) fn mana_production_supported(production: &ManaProduction) -> bool {
 }
 
 fn mana_ability(d: &Definition, a: &ManaAbility) -> Result<(), String> {
+    let sacrifices_source = a.costs.has_source_object_cost(ChosenCostAction::Sacrifice);
     if let Some(cost) = a.costs.chosen()
         && (!match cost.action {
             ChosenCostAction::Tap => {
@@ -1406,8 +1407,7 @@ fn mana_ability(d: &Definition, a: &ManaAbility) -> Result<(), String> {
         d.characteristics.kind,
         CardKind::Creature | CardKind::Artifact | CardKind::Land
     ) || !a.costs.validate_terms(FunctioningZone::Battlefield, true)
-        || (!a.taps_source() && a.costs.chosen().is_none())
-        || a.costs.has_source_object_cost(ChosenCostAction::Sacrifice)
+        || !a.costs.has_mana_object_payment()
         || a.spend_restriction.as_ref().is_some_and(|r| {
             !r.valid_production()
                 || r.reads_creature_type_choice()
@@ -1425,6 +1425,16 @@ fn mana_ability(d: &Definition, a: &ManaAbility) -> Result<(), String> {
             && !d.static_abilities.iter().any(|a| {
                 matches!(&a.effect, StaticEffect::ChooseOnEntry { choice } if choice.is_color())
             })
+    {
+        return cell("mana", name(&a.production));
+    }
+    // CR 608.2h: a departed source needs last-known information for
+    // riders and counter reads. A chosen color also needs the source at
+    // restore. Reuse the production checker at admission.
+    if sacrifices_source
+        && (!a.riders.is_empty()
+            || a.production.reads_source_chosen()
+            || kir::mana_ability_tiers(a).is_err())
     {
         return cell("mana", name(&a.production));
     }
@@ -2298,8 +2308,7 @@ fn mana_spent_triggers(d: &Definition) -> Result<(), String> {
         _ => None,
     };
     // CR 603.7e: the source is the activated permanent; a sacrificed one
-    // would name a later incarnation. (No mana ability with a sacrifice
-    // cost executes today; this keeps the trigger closed if one does.)
+    // would name a later incarnation.
     if d.mana_abilities.iter().any(|m| {
         creates(m).is_some() && m.costs.has_source_object_cost(ChosenCostAction::Sacrifice)
     }) {
