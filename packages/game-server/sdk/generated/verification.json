@@ -12,7 +12,7 @@
     "esbuild": "0.28.2",
     "playwright": "1.65.0"
   },
-  "generation_manifest_sha256": "fc5aa47ba3f05a15f7a595b7b6bcfa27548f67d506d7a2e698c1b9d2625fe9d1",
+  "generation_manifest_sha256": "0fe18968ac8bf59492c6bc3b637ba66e37b97ba8c820637038bfef2fef9d5223",
   "generation": {
     "protocol_version": 2,
     "routes": [
@@ -79,7 +79,7 @@
       "unreachableDefinitions": true
     },
     "schema_dialect": "Draft7",
-    "schema_sha256": "5d85ee2066641ad1d8980569a861f22e693f2f2c6ca727dff5ab0aa8e238a8ea",
+    "schema_sha256": "94b1047bc4e892ef778ba3350fca895c3bc2526879d437c92e053423c707888d",
     "files": [
       {
         "path": "command.d.ts",
@@ -87,7 +87,7 @@
       },
       {
         "path": "stream.d.ts",
-        "sha256": "d449b0925b745ffd997d71a709ec3b0968b018292a319ca1809f44ae1eeb8118"
+        "sha256": "e9dd21b64f34ca84f7c9bd70195e2635985f4c8361fd3f4a272471848568dd98"
       },
       {
         "path": "submission.d.ts",
@@ -99,11 +99,11 @@
       },
       {
         "path": "manifest.d.ts",
-        "sha256": "26c490551ba9c7298f085358171064cb2f5eb004a15feda0c902d031e7f400eb"
+        "sha256": "979e038d34c6c5173f39b7e3b7fc11130af8374cc1fe2857d1b36d892aac220c"
       },
       {
         "path": "resume.d.ts",
-        "sha256": "9606b8776c04b8bbbf32df1dc1621916586b66a079ae0f6bbc1e047da26720a2"
+        "sha256": "aed31a80456154a17987d3d96e5ef9864e6bb733ba5ab6084e117a7215d9c8b7"
       },
       {
         "path": "payment_advice_request.d.ts",
@@ -135,7 +135,7 @@
       },
       {
         "path": "validators.js",
-        "sha256": "978c11b19a76d365df674e174e38d3f960ed6e8dbb959fce1cd440ecde7daad2"
+        "sha256": "1741514b0ee02818bdb357119208c7510efe80b2f7e58092f46466bf3618e586"
       },
       {
         "path": "validators.d.ts",
@@ -274,7 +274,7 @@
     "numeric_lexemes": "canonical safe integers only",
     "maximum_nesting": 128
   },
-  "node_tests": 64,
+  "node_tests": 65,
   "steps": [
     {
       "name": "generate",
@@ -326,7 +326,7 @@
       "signal": null
     }
   ],
-  "log_sha256": "35ae5aef4b0014504eafcb6daf5652cdaa8b873956a2e1ef8f0bc2e16c25748c",
+  "log_sha256": "05696e97bda27d4e41199f4b986916090c5ec1ceaa7d9d0e2ca2b51594a0683e",
   "source_files": [
     {
       "path": ".gitignore",
@@ -535,8 +535,8 @@
     },
     {
       "path": "tests/resume.test.ts",
-      "bytes": 5482,
-      "sha256": "6b4c9ddb8d7e6694a03e478aafb4ad31d3ad95654c7f2c4e712b33ac06971d19"
+      "bytes": 7450,
+      "sha256": "4ec180d19b8e24324e5f59d17dcda015421fcd4bdc4661c2d2d7c022965764b5"
     },
     {
       "path": "tests/strict-json.test.ts",
