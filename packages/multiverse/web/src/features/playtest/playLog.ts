@@ -105,7 +105,7 @@ function into(entry: LogEntry, their: boolean): string {
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 /** A seat's name; a seat removed since keeps its number. */
-const seatName = (session: Session, seat: number) => session.frame.opponents?.[seat - 1]?.name ?? `Opponent ${seat}`;
+const seatName = (session: Session, seat: number) => session.frame.opponents?.[seat - 1]?.name || `Opponent ${seat}`;
 const LOSSES: Record<string, string> = { life: "at 0 life or less", poison: "to 10 poison counters", commander: "to 21 commander damage" };
 
 /** Entries that name their player themselves, or belong to the table. */
@@ -241,6 +241,10 @@ export function logRuns(session: Session, lines: readonly LogLine[]): LogRun[] {
     const lead = `${seatName(session, run.seat)} `;
     run.lines = run.lines.map((line) => {
       const [first, ...rest] = line.parts;
+      // The actor's name only: a line led by another player's longer name
+      // that starts the same ("Bob Smith lost 3 life" in Bob's run) keeps it.
+      const target = line.entry?.target;
+      if (target && target !== run.seat && typeof first === "string" && first.startsWith(`${seatName(session, target)} `)) return line;
       if (typeof first !== "string" || !first.startsWith(lead) || first.length === lead.length) return line;
       const head = first.slice(lead.length), parts = [head[0]!.toUpperCase() + head.slice(1), ...rest];
       return { ...line, parts, text: lineText(parts) };

@@ -13,10 +13,10 @@ const tone = (seat: number) => ({ "--seat": `var(--game-seat-${seat})` }) as CSS
 const COUNTS = [["drawn", "drawn"], ["lands", "land", "lands"], ["spells", "spell", "spells"]] as const;
 const countWords = (counts: TurnCounts, all = false) => COUNTS.filter(([key]) => all || counts[key] > 0)
   .map(([key, one, many = one]) => [key, counts[key], counts[key] === 1 ? one : many] as const);
-function Counts({ counts, label, all }: { counts: TurnCounts; label: string; all?: boolean }) {
+function Counts({ counts, label, all }: { counts: TurnCounts; label?: string; all?: boolean }) {
   const parts = countWords(counts, all);
   if (!parts.length) return <span />;
-  return <span className={styles.counts} aria-label={`${label}: ${parts.map(([, n, word]) => `${n} ${word}`).join(", ")}`}>
+  return <span className={styles.counts} aria-label={`${label ? `${label}: ` : ""}${parts.map(([, n, word]) => `${n} ${word}`).join(", ")}`}>
     {parts.map(([key, n, word]) => <span key={key}><b>{n}</b> {word}</span>)}
   </span>;
 }
@@ -81,7 +81,7 @@ function Turn({ turn, open, onToggle, view, seats }: { turn: LogTurn; open: bool
         <button type="button" className={styles.row} aria-expanded={open} aria-controls={id} onClick={onToggle}>
           <span className={styles.label}>{label}</span>
           {!turn.turn ? <span className={styles.summary}>{openingSummary(turn)}</span>
-            : open || !played.length ? <Counts counts={turn.counts} label={label} />
+            : open || !played.length ? <Counts counts={turn.counts} />
             : <span className={styles.strip}>
               {played.map((p, i) => <Thumb key={i} view={view} oracle={p.oracle} seat={p.seat} />)}
               {more > 0 && <span className={styles.more}>+{more}</span>}
@@ -94,7 +94,7 @@ function Turn({ turn, open, onToggle, view, seats }: { turn: LogTurn; open: bool
         {runs.map((run) => {
           const items = run.lines.map((line, i) => <Line key={line.key} line={line} before={run.lines[i - 1]} view={view} seats={seats} />);
           if (!run.seat) return <ol key={run.lines[0]!.key}>{items}</ol>;
-          const name = opponentsOf(view)[run.seat - 1]?.name ?? `Opponent ${run.seat}`;
+          const name = opponentsOf(view)[run.seat - 1]?.name || `Opponent ${run.seat}`;
           return <div key={run.lines[0]!.key} className={styles.run} style={tone(run.seat)} role="group" aria-label={name}>
             <p className={styles.by} aria-hidden="true">{name}</p>
             <ol>{items}</ol>
