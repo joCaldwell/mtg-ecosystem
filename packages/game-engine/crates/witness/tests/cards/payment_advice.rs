@@ -815,7 +815,7 @@ fn other_seats_battlefield_rules_are_screened_but_off_board_rules_do_not_functio
                     .permanent_or_hand("Biomass Mutation", 0, 0, true)
                     .permanent_or_hand("Forest", 0, 0, false)
                     .permanent_or_hand("Island", 0, 0, false)
-                    .card(name, 1, 1, zone.clone())
+                    .card(name, 1, 1, zone)
                     .prepare(),
             );
             mutation(&mut game, 0, 0, [Color::G, Color::U]);
