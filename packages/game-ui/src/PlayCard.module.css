@@ -108,9 +108,13 @@
   block-size: 100%;
   object-fit: cover;
   opacity: 0;
-  transition: opacity 200ms ease-out;
 }
-.image[data-ready] { opacity: 1; }
+/* Within the grace period the face is blank; art in time shows at once, art
+   after the text fades in over it, then the text hides. */
+.face[data-art='wait'] > .text, .face[data-art='art'] > .text { visibility: hidden; }
+.face[data-art='art'] > .image, .face[data-art='fade'] > .image { opacity: 1; }
+.face[data-art='fade'] > .image { transition: opacity 200ms ease-out; }
+.face[data-art='fade'] > .text { visibility: hidden; transition: visibility 0s 200ms; }
 .text {
   position: absolute;
   inset: 0;
@@ -368,7 +372,7 @@ button.counters:hover .badge { border-color: rgb(255 255 255 / .6); }
 .hidden { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 @media (prefers-reduced-motion: reduce) {
-  .card, .slot, .image { transition: none; }
+  .card, .slot, .face[data-art] > .image, .face[data-art] > .text { transition: none; }
 }
 @media (forced-colors: active) {
   .card[data-selected] { outline-color: Highlight; }
