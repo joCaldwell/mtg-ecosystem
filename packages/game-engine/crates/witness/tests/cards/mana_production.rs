@@ -590,6 +590,36 @@ fn mana_events_match_activations_and_printed_land_filters() {
         let order = Driver::request(&mut game, q);
         assert_eq!(order.reason, Reason::OrderTriggers);
         assert_eq!(order.candidates.len(), 2);
+        let seen = crate::checked_decision_labels(&game, &order);
+        let descriptions = seen.decision_context.unwrap().candidates;
+        assert_ne!(descriptions[0].text, descriptions[1].text);
+        for (candidate, description) in order.candidates.iter().zip(descriptions) {
+            let Candidate::Trigger { trigger } = candidate else {
+                panic!("{candidate:?}");
+            };
+            let pending = game
+                .state
+                .rules
+                .pending_triggers
+                .iter()
+                .find(|row| row.id == *trigger)
+                .unwrap();
+            let object = pending.source.unwrap();
+            let printed = match object.card {
+                CardId(5) => {
+                    "Whenever a player taps a land for mana, this enchantment deals 1 damage to that player."
+                }
+                CardId(6) => {
+                    "Whenever a player taps an Island for mana, this enchantment deals 1 damage to that player."
+                }
+                _ => panic!("{pending:?}"),
+            };
+            assert_eq!(description.text, printed);
+            assert_eq!(
+                description.source.unwrap().object,
+                Some(game.handle_for(order.player, object).unwrap())
+            );
+        }
         game.respond(order.player, order.id, Answer::Order { order: vec![0, 1] })
             .unwrap();
         assert_eq!(Driver::request(&mut game, q).reason, Reason::Priority);
@@ -597,6 +627,56 @@ fn mana_events_match_activations_and_printed_land_filters() {
         assert_eq!(game.state.rules.stack.len(), 4);
         assert_eq!(production_rows(&game).len(), start + 5);
         assert_recoverable((&game).into());
+    }
+}
+
+#[test]
+fn decision_labels_distinguish_copies_with_the_same_trigger_text() {
+    for q in [1, Q] {
+        let mut game = Game::new(
+            board_with(&[MANABARBS])
+                .permanent_or_hand("Manabarbs", 0, 0, false)
+                .permanent_or_hand("Manabarbs", 0, 0, false)
+                .permanent_or_hand("Forest", 0, 0, false)
+                .libraries("Forest", 4)
+                .prepare(),
+        );
+        activate_mana(&mut game, q, 2);
+        let order = Driver::request(&mut game, q);
+        assert_eq!(order.reason, Reason::OrderTriggers);
+        assert_eq!(order.candidates.len(), 2);
+        let seen = crate::checked_decision_labels(&game, &order);
+        let labels = seen.decision_context.unwrap().candidates;
+        assert_eq!(labels[0].text, labels[1].text);
+        assert_eq!(
+            labels[0].text,
+            "Whenever a player taps a land for mana, this enchantment deals 1 damage to that player."
+        );
+        let mut sources = vec![];
+        for (candidate, label) in order.candidates.iter().zip(labels) {
+            let Candidate::Trigger { trigger } = candidate else {
+                panic!("{candidate:?}");
+            };
+            let pending = game
+                .state
+                .rules
+                .pending_triggers
+                .iter()
+                .find(|row| row.id == *trigger)
+                .unwrap();
+            let handle = game
+                .handle_for(order.player, pending.source.unwrap())
+                .unwrap();
+            assert!(!label.text.contains(&handle.0));
+            assert_eq!(label.source.unwrap().object, Some(handle.clone()));
+            sources.push(handle);
+        }
+        assert_ne!(sources[0], sources[1]);
+        assert_recoverable((&game).into());
+        game.respond(order.player, order.id, Answer::Order { order: vec![1, 0] })
+            .unwrap();
+        assert_eq!(Driver::request(&mut game, q).reason, Reason::Priority);
+        assert_eq!(game.state.rules.stack.len(), 2);
     }
 }
 

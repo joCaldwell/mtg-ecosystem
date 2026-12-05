@@ -887,18 +887,16 @@ fn a_token_copy_grantor_publishes_and_plans_its_grant() {
             ability: ManaAbilityIdentity::Granted { grant },
         });
         // The two same-named grants are labelled apart by their grantors.
-        Driver::request(&mut g, u64::MAX);
-        let QueryResult::Complete(QueryValue::Observation(seen)) =
-            g.observe(PlayerId(0), Budget::unlimited())
-        else {
-            panic!("observation");
-        };
+        let choice = Driver::request(&mut g, u64::MAX);
+        let seen = crate::checked_decision_labels(&g, &choice);
         let labels = &seen.decision_context.unwrap().candidates;
         let grantors: Vec<_> = labels[1..]
             .iter()
             .map(|l| {
                 assert_eq!(l.text, "Mana ability granted by Chromatic Lantern");
-                l.source.as_ref().unwrap().object.clone().unwrap()
+                let source = l.source.as_ref().unwrap();
+                assert_eq!(source.text, "Granted by Chromatic Lantern: Lands you control have \"{T}: Add one mana of any color.\"");
+                source.object.clone().unwrap()
             })
             .collect();
         assert_eq!(grantors, grantor_handles);

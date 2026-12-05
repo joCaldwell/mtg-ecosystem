@@ -485,6 +485,31 @@ fn replacement_prevention_affected_player_orders_replacement_and_prevention() {
         let choices = combat(&mut g, &[0], &[], |g, d| {
             assert_eq!(d.player, P1);
             assert_eq!(d.candidates.len(), 2);
+            let seen = crate::checked_decision_labels(g, d);
+            let labels = seen.decision_context.unwrap().candidates;
+            for (candidate, label) in d.candidates.iter().zip(labels) {
+                let Candidate::Replacement {
+                    choice:
+                        ReplacementOption::Damage {
+                            effect: EffectKey::StaticAbility { source, .. },
+                            ..
+                        },
+                } = candidate
+                else {
+                    panic!("{candidate:?}");
+                };
+                let text = if *source == dictate {
+                    "If a source would deal damage to a permanent or player, it deals double that damage to that permanent or player instead."
+                } else {
+                    assert_eq!(*source, armor);
+                    "If a source would deal damage to you, prevent 1 of that damage."
+                };
+                assert_eq!(label.text, text);
+                assert_eq!(
+                    label.source.unwrap().object,
+                    Some(g.handle_for(P1, *source).unwrap())
+                );
+            }
             let dictate = object(g, 1);
             d.candidates
                 .iter()

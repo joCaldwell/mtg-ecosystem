@@ -41,6 +41,26 @@ fn select(game: &mut Game, times: usize) {
         choice.candidates.as_slice(),
         [Candidate::AdditionalCost { id, .. }] if id == KICKER_COST
     ));
+    let seen = crate::checked_decision_labels(game, &choice);
+    let spell = game.state.rules.stack.last().unwrap().source.unwrap();
+    let definition = game.copiable_definition(spell).unwrap();
+    let cost = definition
+        .spell
+        .as_ref()
+        .unwrap()
+        .optional_additional_costs
+        .first()
+        .unwrap();
+    let printed = &definition.source_labels.as_ref().unwrap().blocks[cost.source_block as usize];
+    assert!(printed.contains("kicker") || printed.contains("Kicker"));
+    let labels = seen.decision_context.unwrap().candidates;
+    assert_eq!(&labels[0].text, printed);
+    let label_source = labels[0].source.as_ref().unwrap();
+    assert_eq!(&label_source.text, printed);
+    assert_eq!(
+        label_source.object,
+        Some(game.handle_for(choice.player, spell).unwrap())
+    );
     assert_recoverable((&*game).into());
     game.respond(
         choice.player,

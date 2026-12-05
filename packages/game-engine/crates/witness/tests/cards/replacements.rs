@@ -519,6 +519,34 @@ fn scales_and_season(scales_first: bool) -> (Game, ActualJournal) {
     );
     // Nothing is written while the order is pending (CR 614.6).
     assert_eq!(plus(&g, 2), Quantity::zero());
+    let seen = crate::checked_decision_labels(&g, &d);
+    let labels = seen.decision_context.unwrap().candidates;
+    for (candidate, label) in d.candidates.iter().zip(labels) {
+        match candidate {
+            Candidate::Replacement {
+                choice: ReplacementOption::Source { object },
+            } => {
+                let quote = match object.card {
+                    CardId(3) => {
+                        "If one or more +1/+1 counters would be put on a creature you control, that many plus one +1/+1 counters are put on it instead."
+                    }
+                    CardId(4) => {
+                        "If an effect would put one or more counters on a permanent you control, it puts twice that many of those counters on that permanent instead."
+                    }
+                    _ => panic!("{candidate:?}"),
+                };
+                let handle = g.handle_for(P0, *object).unwrap();
+                assert_eq!(label.text, quote);
+                assert!(!label.text.contains(&handle.0));
+                assert_eq!(label.source.unwrap().object, Some(handle));
+            }
+            Candidate::Object { object } if *object == bears => {
+                assert_eq!(label.text, "Grizzly Bears");
+                assert_eq!(label.source, None);
+            }
+            _ => panic!("{candidate:?}"),
+        }
+    }
     assert_recoverable((&g).into());
     let first = named(
         &g,

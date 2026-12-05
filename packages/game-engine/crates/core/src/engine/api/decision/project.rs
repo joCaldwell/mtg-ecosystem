@@ -20,7 +20,7 @@ impl RulesTxn {
     }
 
     #[inline]
-    fn viewer_candidate(
+    pub(in crate::engine) fn viewer_candidate(
         &self,
         viewer: PlayerId,
         candidate: Candidate<Rules>,
