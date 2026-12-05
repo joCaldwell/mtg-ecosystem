@@ -493,10 +493,12 @@ test("the fallback cast is mandatory when legal and occurs during resolution", (
 
 test("a bare target or names the stack and battlefield separately", () => {
   const [step] = steps("Return target spell or creature to its owner's hand.", "Instant");
+  assert.equal(step.effect, "return-to-hand");
   assert.deepEqual(step.what, {
     ref: "target", count: fixed(1), filter: { anyOf: [{ cls: "spell" }, { cls: "permanent", types: ["creature"] }] },
   });
   const [shared] = steps("Return target spell or permanent with mana value 1 or greater to its owner's hand.", "Instant");
+  assert.equal(shared.effect, "return-to-hand");
   assert.deepEqual(shared.what, {
     ref: "target", count: fixed(1), filter: {
       allOf: [{ anyOf: [{ cls: "spell" }, { cls: "permanent" }] }],

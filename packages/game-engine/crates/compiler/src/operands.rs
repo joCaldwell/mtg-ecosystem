@@ -2527,12 +2527,8 @@ fn owner_hand_target(
 ) -> Result<Option<(TargetDomain, Option<PermanentFilter>)>, Failure> {
     use ast::ObjectFilterCls::Spell;
 
-    if printed.cls == Some(Spell) {
-        return if present_fields(printed) == ["cls"] {
-            Ok(Some((TargetDomain::stack_spells(), None)))
-        } else {
-            Err(cross_zone_qualifier())
-        };
+    if printed.cls == Some(Spell) && present_fields(printed) == ["cls"] {
+        return Ok(Some((TargetDomain::stack_spells(), None)));
     }
     let Some(permanent) = cross_zone_arms(printed)? else {
         return Ok(None);
