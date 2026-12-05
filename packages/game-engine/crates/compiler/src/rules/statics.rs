@@ -3,7 +3,8 @@
 use super::*;
 use kir::{
     ActivationBan, ActivationProhibition, Allowance, Change, CombatRequirement, Cond,
-    GrantedAbility, HandSizeChange, Scope, SpellCostChange, StaticRule, ZoneExpr,
+    GrantedAbility, HandSizeChange, PlayerAction, PlayerRestriction, Scope, SpellCostChange,
+    StaticRule, ZoneExpr,
 };
 
 fn gap(code: &str) -> Failure {
@@ -477,7 +478,7 @@ pub(crate) fn lower_static(
                 None,
             )
         }
-        S::PlayerRule(x) => hand_size(&x.rule)?,
+        S::PlayerRule(x) => player_rule(&x.rule)?,
         S::CostModification(x) => spell_cost(x)?,
         S::CastTiming(x) => {
             let x = &x.scope;
@@ -1576,11 +1577,46 @@ fn declaration_filter(filter: &ast::ObjectFilter) -> Result<kir::Pred, Failure> 
     lower_declaration_filter(filter).map_err(|e| gap(&format!("scope:{}", e.reason)))
 }
 
-fn hand_size(value: &ast::PlayerRule) -> Result<StaticAbility, Failure> {
-    use ast::PlayerRuleMaximumHandSizeChange as C;
-    let ast::PlayerRule::MaximumHandSize(x) = value else {
-        return Err(gap(&format!("player-rule:{}", variant(value))));
+/// CR 101.2: a rule about what players can or can't do. "Can't" rules
+/// lower to one `PlayerRestriction` per printed clause; the parser gives
+/// "Your life total can't change" as its two clauses (CR 119.7, 119.8).
+fn player_rule(value: &ast::PlayerRule) -> Result<StaticAbility, Failure> {
+    use ast::PlayerRule as R;
+    let (who, action) = match value {
+        R::MaximumHandSize(x) => return hand_size(x),
+        R::Variant1(x) => (
+            &x.who,
+            match x.rule {
+                ast::PlayerRuleVariant1Rule::CantGainLife => PlayerAction::GainLife,
+                ast::PlayerRuleVariant1Rule::CantLoseLife => PlayerAction::LoseLife,
+            },
+        ),
+        // Draw and search bans wait for two producers that lower whole;
+        // cycling is an activation ban on a keyword class, by player.
+        R::Variant2(x) => {
+            return Err(gap(&format!("player-rule:{}", x.rule.as_str())));
+        }
+        R::Variant4(x) => (
+            &x.who,
+            match x.rule {
+                ast::PlayerRuleVariant4Rule::CantWinGame => PlayerAction::WinGame,
+                ast::PlayerRuleVariant4Rule::CantLoseGame => PlayerAction::LoseGame,
+            },
+        ),
+        _ => return Err(gap(&format!("player-rule:{}", variant(value)))),
     };
+    Ok(rule(
+        FunctioningZone::Battlefield,
+        StaticRule::PlayerRestriction(PlayerRestriction {
+            player: player(who)?,
+            action,
+        }),
+        None,
+    ))
+}
+
+fn hand_size(x: &ast::PlayerRuleMaximumHandSize) -> Result<StaticAbility, Failure> {
+    use ast::PlayerRuleMaximumHandSizeChange as C;
     let change = match &*x.change {
         C::None(_) => HandSizeChange::Unlimited,
         C::Set(x) => HandSizeChange::Set {

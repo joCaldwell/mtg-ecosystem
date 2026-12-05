@@ -1,5 +1,5 @@
 use super::*;
-use mtg_contracts::kir::{ActivationBan, ActivationProhibition};
+use mtg_contracts::kir::{ActivationBan, ActivationProhibition, PlayerAction, PlayerRestriction};
 
 impl RulesTxn {
     /// CR 613.7m: the APNAP rank a static source's timestamp was given.
@@ -350,6 +350,30 @@ impl RulesTxn {
         mana_ability: bool,
     ) -> Result<bool, String> {
         activation_prohibited(self, object, mana_ability)
+    }
+
+    /// CR 101.2: the actions `player` can't take now, each once, in
+    /// `PlayerAction` order. "Can't" beats any permission or instruction
+    /// to take the action. `sources` limits the statics read as in the
+    /// other `*_with_sources` queries.
+    #[inline]
+    pub(in crate::engine) fn player_restrictions_with_sources(
+        &self,
+        player: PlayerId,
+        sources: Option<&[CardId]>,
+    ) -> Result<Vec<PlayerAction>, String> {
+        player_restrictions(self, player, sources)
+    }
+
+    /// CR 101.2: whether `player` can't take `action` now. Every place the
+    /// action would happen reads this.
+    #[inline]
+    pub(in crate::engine) fn player_restricted(
+        &self,
+        player: PlayerId,
+        action: PlayerAction,
+    ) -> Result<bool, String> {
+        player_restricted(self, player, action)
     }
 
     /// CR 702.61a–c: a completed spell restricts actions anywhere on the
@@ -1105,6 +1129,35 @@ fn activation_ban(
         })
         .map(|(_, _, ban)| ban)
         .max())
+}
+
+fn player_restrictions(
+    txn: &RulesTxn,
+    player: PlayerId,
+    sources: Option<&[CardId]>,
+) -> Result<Vec<PlayerAction>, String> {
+    let mut actions: Vec<_> = txn
+        .live_static_rules(txn.battlefield_statics(sources)?)?
+        .into_iter()
+        .filter_map(|(source, rule)| match rule {
+            StaticRule::PlayerRestriction(PlayerRestriction {
+                player: who,
+                action,
+            }) if txn.static_player(who, source.controller, player) => Some(*action),
+            _ => None,
+        })
+        .collect();
+    actions.sort_unstable();
+    actions.dedup();
+    Ok(actions)
+}
+
+fn player_restricted(
+    txn: &RulesTxn,
+    player: PlayerId,
+    action: PlayerAction,
+) -> Result<bool, String> {
+    Ok(player_restrictions(txn, player, None)?.contains(&action))
 }
 
 fn static_land_allowance(

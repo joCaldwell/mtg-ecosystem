@@ -927,6 +927,10 @@ fn project_player<O: for<'a> From<&'a HandleId<b'o'>>>(
         restricted_mana: p.restricted_mana.clone(),
         hand_count: checked_count(hand_count)?,
         library_count: checked_count(library_count)?,
+        restrictions: txn.player_restrictions_with_sources(
+            player,
+            index.map(|index| index.static_sources.as_slice()),
+        )?,
     })
 }
 fn object_handle_id(
