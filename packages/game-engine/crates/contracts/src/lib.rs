@@ -2798,7 +2798,10 @@ fn add_program_requirements(set: &mut BTreeSet<Capability>, program: &SpellProgr
         if target.filter.as_ref().is_some_and(|filter| filter.tapped) {
             set.insert(Capability::TappedPermanentTargetV1);
         }
-        if let TargetDomain::Stack { classes, predicate, .. } = &target.domain {
+        if let TargetDomain::Stack {
+            classes, predicate, ..
+        } = &target.domain
+        {
             for class in classes {
                 set.insert(match class {
                     StackTargetClass::Spell => Capability::StackSpellTargetV1,

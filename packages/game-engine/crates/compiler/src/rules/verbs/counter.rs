@@ -114,7 +114,14 @@ fn stack_domain(filter: &ast::ObjectFilter) -> Result<TargetDomain, Failure> {
             properties,
             ..
         } if filter.cls == Some(ObjectFilterCls::Spell)
-            && only(&["cls", "all_of", "types", "non_types", "properties", "single_target"]) =>
+            && only(&[
+                "cls",
+                "all_of",
+                "types",
+                "non_types",
+                "properties",
+                "single_target",
+            ]) =>
         {
             classes.insert(Spell);
             let types = match (all_of, types) {

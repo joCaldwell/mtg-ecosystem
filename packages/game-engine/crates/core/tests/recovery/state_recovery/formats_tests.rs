@@ -34,11 +34,11 @@ use std::collections::BTreeSet;
 
 const OBSERVATION_PIN: (u32, &str) = (
     119,
-    "ebfdc9b69f9659bc0975a9d47ee067d833f432da3313475920170c37eec7aa54",
+    "7f8c1185283c39a2a8a15c2d620e2b9daacae613ed748be20d092bd8068e50f9",
 );
 const SNAPSHOT_PIN: (u32, &str) = (
     151,
-    "5a7e616dc7a5321f9dd559657d72f8eb3b75955c3d6a05047f27a8835bb2ad7b",
+    "21fb354e3045a46bfedce2916dd0d310c7d387ad887ad865a17156e65d5ae1f2",
 );
 const WORK_PIN: (u32, &str) = (
     71,
@@ -2385,6 +2385,96 @@ fn suspended_triggered_mana() -> Game {
     game
 }
 
+fn retarget_shapes() -> [String; 2] {
+    use mtg_contracts::kir::{Ref, RetargetMode, Verb};
+    let mut catalog = FixtureCatalog::Witness.get().clone();
+    let mut shunt = catalog
+        .definitions
+        .iter()
+        .find(|d| d.name == "Lightning Bolt")
+        .unwrap()
+        .clone();
+    shunt.name = "Single-target change".into();
+    shunt.oracle_id = "c6f805c0-7d5a-4b31-a6e8-0a0000000001".into();
+    shunt.source_labels = None;
+    let program = shunt.spell.as_mut().unwrap();
+    program.targets[0].domain = TargetDomain::Stack {
+        classes: vec![StackTargetClass::Spell],
+        predicate: None,
+        target_count: Some(1),
+    };
+    program.instructions = vec![Instruction::act(
+        Verb::RetargetSpell {
+            what: Ref::Target { slot: 0 },
+            mode: RetargetMode::ChangeAll,
+        },
+        0,
+    )];
+    shunt.capabilities = shunt.requirements();
+    catalog.definitions.push(shunt);
+    catalog
+        .definitions
+        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
+    let mut g = Game::new(
+        Board::new(catalog, "snapshot-target-update")
+            .step(TurnStep::PrecombatMain)
+            .seats(3)
+            .permanent_or_hand("Lightning Bolt", 0, 0, true)
+            .permanent_or_hand("Single-target change", 0, 0, true)
+            .permanent_or_hand("Mountain", 0, 0, false)
+            .permanent_or_hand("Mountain", 0, 0, false)
+            .libraries("Mountain", 4)
+            .prepare(),
+    );
+    let pick = |g: &mut Game, candidate: Candidate<Rules>| {
+        let d = Driver::request(g, 1);
+        g.respond(d.player, d.id, d.pick_one(&candidate).unwrap())
+            .unwrap();
+    };
+    Driver::cast(&mut g, CardId(0));
+    pick(
+        &mut g,
+        Candidate::Player {
+            player: PlayerId(0),
+        },
+    );
+    Driver::pay(&mut g, &[2]);
+    let affected = g.state.rules.stack[0].id;
+    Driver::cast(&mut g, CardId(1));
+    pick(&mut g, Candidate::Stack { stack: affected });
+    Driver::pay(&mut g, &[3]);
+    let shunt = g.state.rules.stack.last().unwrap().id;
+    let request = loop {
+        let request = Driver::request(&mut g, 1);
+        if request.reason != Reason::Priority
+            || g.state
+                .rules
+                .stack
+                .last()
+                .is_none_or(|entry| entry.id != shunt)
+        {
+            break request;
+        }
+        Driver::pass(&mut g);
+    };
+    assert_eq!(
+        request.reason,
+        Reason::ResolveEntityChoice,
+        "{:?}",
+        g.state.rules.stack
+    );
+    let pending = g.snapshot().unwrap();
+    pick(
+        &mut g,
+        Candidate::Player {
+            player: PlayerId(1),
+        },
+    );
+    assert_eq!(Driver::request(&mut g, 1).reason, Reason::Priority);
+    assert_restorable(&g);
+    [pending, g.snapshot().unwrap()]
+}
+
 #[test]
 fn snapshot_shape_fingerprint_is_pinned_to_snapshot_version() {
     // Games are chained as heap `Vec`s, never inline arrays: an inline array
@@ -2440,6 +2530,7 @@ fn snapshot_shape_fingerprint_is_pinned_to_snapshot_version() {
             trigger_event_binding_shape(),
         ])
         .chain(new_trigger_evidence_shapes())
+        .chain(retarget_shapes())
         .chain(linked_return_shapes())
         .chain([{
             let mut sample: Value =

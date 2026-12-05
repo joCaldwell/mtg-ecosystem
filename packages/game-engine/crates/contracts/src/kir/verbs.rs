@@ -596,7 +596,10 @@ pub enum Verb {
         may_retarget: bool,
     },
     /// CR 115.7a/d: change the existing announcement of a spell.
-    RetargetSpell { what: Ref, mode: RetargetMode },
+    RetargetSpell {
+        what: Ref,
+        mode: RetargetMode,
+    },
     ReturnFromLinkedExile,
     SetDesignation {
         designation: PlayerDesignation,

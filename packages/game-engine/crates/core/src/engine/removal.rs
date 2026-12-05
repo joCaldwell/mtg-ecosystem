@@ -337,10 +337,14 @@ fn stack_target_legal(
     domain: &TargetDomain,
 ) -> bool {
     let (classes, predicate, target_count) = match domain {
-        TargetDomain::Stack { classes, predicate, target_count } => {
-            (classes.as_slice(), predicate.as_ref(), *target_count)
+        TargetDomain::Stack {
+            classes,
+            predicate,
+            target_count,
+        } => (classes.as_slice(), predicate.as_ref(), *target_count),
+        TargetDomain::StackOrBattlefield => {
+            (&[mtg_contracts::StackTargetClass::Spell][..], None, None)
         }
-        TargetDomain::StackOrBattlefield => (&[mtg_contracts::StackTargetClass::Spell][..], None, None),
         _ => return false,
     };
     txn.stack_entry_complete(entry)

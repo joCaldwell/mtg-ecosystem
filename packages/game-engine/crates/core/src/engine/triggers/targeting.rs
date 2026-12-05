@@ -100,7 +100,10 @@ fn targeted_permanents(entry: &StackInstance) -> BTreeSet<ObjectId> {
 fn stage_target_triggers(txn: &mut RulesTxn) -> Result<(), String> {
     let entry = txn.top()?;
     let drafts = collect_target_drafts(
-        txn, entry.controller, entry.kind.is_spell(), RulesTxn::targeted_permanents(entry),
+        txn,
+        entry.controller,
+        entry.kind.is_spell(),
+        RulesTxn::targeted_permanents(entry),
     )?;
     if !drafts.is_empty() {
         txn.rules_mut()
@@ -164,7 +167,9 @@ fn collect_target_drafts(
                 });
                 if matched {
                     if drafts.len() >= unreserved {
-                        return txn.preflight_trigger_emission(drafts.len() + 1).map(|()| drafts);
+                        return txn
+                            .preflight_trigger_emission(drafts.len() + 1)
+                            .map(|()| drafts);
                     }
                     drafts.push(TargetTriggerDraft {
                         source: Box::new(txn.object_before(object.id)?),
@@ -217,7 +222,14 @@ fn finish_target_triggers(txn: &mut RulesTxn, id: StackId) -> Result<(), String>
             .ok_or("missing targeting entry")?
             .target_triggers,
     );
-    publish_target_drafts(txn, TargetOccurrenceId { targeting: id, update: None }, drafts)
+    publish_target_drafts(
+        txn,
+        TargetOccurrenceId {
+            targeting: id,
+            update: None,
+        },
+        drafts,
+    )
 }
 
 fn publish_target_drafts(
