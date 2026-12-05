@@ -4006,6 +4006,105 @@ fn declared_permanent_is_metadata_and_the_shuffle_reads_its_antecedent() {
 }
 
 #[test]
+fn graveyard_shuffle_requires_the_announced_players_whole_zone() {
+    const RAW: &str =
+        include_str!("../../../../tests/fixtures/cards/296c4d2b-e41c-416b-807e-5b4db638ec57.json");
+    let (resolution, typed) = accounted(RAW, 0, None).unwrap();
+    let _references = crate::references::install(&typed, resolution.block_refs(0).unwrap());
+    let ast::Ability::Spell(spell) = &typed else {
+        panic!("spell block");
+    };
+    let raw: serde_json::Value = serde_json::from_str(RAW).unwrap();
+    let effects = raw["faces"][0]["result"]["abilities"][0]["effects"]
+        .as_array()
+        .unwrap();
+    let lower = |change: Option<(&str, serde_json::Value)>, announced: Option<&str>| {
+        let mut copy = effects.clone();
+        if let Some((path, replacement)) = change {
+            *copy[0]["steps"][0].pointer_mut(path).unwrap() = replacement;
+        }
+        let copy = copy
+            .iter()
+            .map(ast::Sentence::deserialize)
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        let copied = crate::references::copied_sentences(&spell.effects, copy);
+        let mut program = SpellProgram::instructions(SpellTiming::MainPhase);
+        let mut slots = BTreeMap::new();
+        if let Some(selection) = announced {
+            crate::operands::bind_target(
+                &mut program,
+                &mut slots,
+                selection,
+                TargetDomain::AnyPlayer,
+            )?;
+        }
+        append_effects(
+            &mut program,
+            &copied,
+            0,
+            &mut slots,
+            Context::Spell,
+            Scope::default(),
+            &crate::compose::vars::VarIds::default(),
+        )?;
+        Ok::<_, Failure>(program)
+    };
+    let program = lower(None, None).unwrap();
+    assert_eq!(program.targets.len(), 1);
+    assert_eq!(program.targets[0].domain, TargetDomain::AnyPlayer);
+    assert_eq!(
+        program.instructions,
+        [Instruction::act(
+            kir::Verb::Move {
+                what: kir::SetExpr::Matching {
+                    zone: kir::ZoneExpr::Graveyard {
+                        of: PlayerExpr::target(0),
+                    },
+                    filter: kir::Pred::default(),
+                },
+                to: kir::Destination::OwnerLibraryShuffled,
+            },
+            0,
+        )]
+    );
+    let reject = |change, announced| {
+        assert_eq!(
+            lower(Some(change), announced).unwrap_err().reason,
+            "verb:shuffle-into-library:object_or_owner"
+        );
+    };
+    // The graveyard's recorded owner is the earlier, already bound slot.
+    reject(("/who/selectionId", json!("another:0")), Some("line:0:0"));
+    reject(("/what/0/owner", json!({"player": "that-player"})), None);
+    reject(("/library/owner", json!("your")), None);
+    reject(("/who", json!({"player": "each-player"})), None);
+    reject(
+        (
+            "/what",
+            json!([
+                {"ref": "zone-cards", "zone": "graveyard", "owner": {"player": "they"}},
+                {"ref": "zone-cards", "zone": "hand", "owner": {"player": "they"}}
+            ]),
+        ),
+        None,
+    );
+    reject(
+        (
+            "/what/0",
+            json!({
+                "ref": "target",
+                "filter": {"cls": "card", "zone": {"zone": "graveyard", "owner": "their"}},
+                "count": {"amount": "fixed", "value": 3},
+                "upTo": true,
+                "selectionId": "line:0:6"
+            }),
+        ),
+        None,
+    );
+}
+
+#[test]
 fn typed_reflexive_bodies_bind_payment_source_and_child_target() {
     let crackshot =
         include_str!("../../../../tests/fixtures/cards/b1ce2971-fffa-40b3-9bfd-29afdb929e74.json");

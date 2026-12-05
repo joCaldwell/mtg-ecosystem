@@ -909,8 +909,38 @@ fn collect<'a>(
             if children.is_empty() || children.len() > limit {
                 return Err("empty or oversized ordered group".into());
             }
-            for child in children {
-                collect(child, game, depth + 1, limit, out, false, (cause, entries))?;
+            // CR 701.24a,c: the instruction appends cards from one graveyard
+            // and immediately randomizes that library. Append order is not
+            // a choice, and replacement effects still read the common prior.
+            // https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+            let shuffle_append = depth == 0
+                && matches!(cause, BatchCause::Instruction { .. })
+                && matches!(
+                    children.as_slice(),
+                    [
+                        EventGroup::Simultaneous { occurrences },
+                        EventGroup::Occurrence {
+                            proposed: ProposedEvent::ShuffleLibrary { player },
+                        },
+                    ] if occurrences.iter().all(|event| matches!(
+                        event,
+                        ProposedEvent::Move {
+                            object,
+                            destination: Zone::Library { owner },
+                        } if owner == player && game.current(*object).is_ok_and(|current|
+                            current.zone == Zone::Graveyard { owner: *player })
+                    ))
+                );
+            for (index, child) in children.iter().enumerate() {
+                collect(
+                    child,
+                    game,
+                    depth + 1,
+                    limit,
+                    out,
+                    shuffle_append && index == 0,
+                    (cause, entries),
+                )?;
             }
         }
         EventGroup::Simultaneous { occurrences } => {
@@ -988,12 +1018,8 @@ fn collect<'a>(
                     reads.remove(&FactKey::Life(*player));
                 }
                 if library_append {
-                    // CR 701.24a,c–d, 903.9b: the authorized paid shuffle
-                    // appends distinct cards from one graveyard before randomizing
-                    // the whole library. There is no placement-order operand.
-                    // This only combines append access. Prior facts, movement
-                    // outcomes, commander substitutions and other conflicts remain.
-                    // https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+                    // Only the shared library append can overlap. Object
+                    // writes remain distinct and commander choices still apply.
                     reads.remove(&FactKey::Libraries);
                     writes.remove(&FactKey::Libraries);
                 }
