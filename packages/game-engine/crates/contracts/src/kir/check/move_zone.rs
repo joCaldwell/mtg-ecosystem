@@ -209,6 +209,19 @@ impl Walk<'_, '_> {
             {
                 Ok(Tiers::EXECUTES)
             }
+            // CR 401.4: the owner orders cards put on top or bottom of their
+            // library. Only the controller's own inspected library cards are
+            // admitted, so the controller is the owner and the decider.
+            (
+                SetExpr::Revealed { var, .. },
+                Destination::OwnerLibraryTop | Destination::OwnerLibraryBottom,
+            ) => {
+                if self.own_library.contains(var) {
+                    Ok(Tiers::EXECUTES)
+                } else {
+                    unaudited("foreign ordered library")
+                }
+            }
             _ => unaudited("verb"),
         }
     }

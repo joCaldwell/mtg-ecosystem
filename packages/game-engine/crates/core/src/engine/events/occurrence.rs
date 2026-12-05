@@ -381,17 +381,12 @@ fn apply_occurrence_leaf(
             cards,
         } => _txn.apply_mill(*player, count, cards, movement)?,
 
-        ProposedEvent::ReorderLibraryTop {
-            player,
-            looked,
-            top,
-        } => _txn.apply_library_top_reorder(*player, looked, top)?,
-        ProposedEvent::PutLibraryPrefixOnBottom {
-            player,
-            looked,
-            bottom,
+        ProposedEvent::PlaceInLibrary {
+            owner,
+            cards,
+            end,
             random,
-        } => _txn.apply_library_prefix_to_bottom(*player, looked, bottom, *random)?,
+        } => _txn.apply_library_placement(*owner, cards, *end, *random)?,
         ProposedEvent::PartitionLibraryTop {
             player,
             looked,

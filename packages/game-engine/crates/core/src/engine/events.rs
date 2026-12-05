@@ -668,8 +668,11 @@ fn access(
             }
             (keys.clone(), keys)
         }
-        ProposedEvent::ReorderLibraryTop { player, looked, .. }
-        | ProposedEvent::PutLibraryPrefixOnBottom { player, looked, .. }
+        ProposedEvent::PlaceInLibrary {
+            owner: player,
+            cards: looked,
+            ..
+        }
         | ProposedEvent::PartitionLibraryTop { player, looked, .. } => {
             let mut read = BTreeSet::from([FactKey::Libraries, FactKey::Life(*player)]);
             read.extend(looked.iter().map(|o| FactKey::Object(o.card)));
