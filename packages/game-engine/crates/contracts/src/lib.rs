@@ -597,6 +597,17 @@ pub enum TargetDomain {
 }
 
 impl TargetDomain {
+    pub fn is_player(&self) -> bool {
+        matches!(self, Self::AnyPlayer | Self::OpponentPlayer)
+    }
+
+    pub fn is_battlefield_permanent(&self) -> bool {
+        matches!(
+            self,
+            Self::BattlefieldPermanent | Self::ControlledBattlefieldPermanent
+        )
+    }
+
     pub fn stack_spells() -> Self {
         Self::Stack {
             classes: vec![StackTargetClass::Spell],

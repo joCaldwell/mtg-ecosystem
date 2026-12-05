@@ -557,6 +557,12 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
                     | Frame::PlayerTargets { .. }
                     | Frame::StackTargets { .. }
             );
+            if target_stage
+                && txn.program()?.uses_mixed_entity_targets()
+                && !matches!(stage, Frame::EntityTargets { .. })
+            {
+                return Err("snapshot mixed entity target frame invariant".into());
+            }
             if (target_stage
                 || matches!(
                     stage,
