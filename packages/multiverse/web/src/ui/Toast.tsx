@@ -28,8 +28,10 @@ export interface ToastOptions {
 }
 
 interface ToastApi {
-  toast: (message: ReactNode, opts?: ToastOptions) => void;
-  dismiss: () => void;
+  /** Shows the toast in place of any other; returns its id for `dismiss`. */
+  toast: (message: ReactNode, opts?: ToastOptions) => number;
+  /** Removes the current toast, or with an id only that toast if it still shows. */
+  dismiss: (id?: number) => void;
 }
 
 interface Current {
@@ -49,9 +51,11 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   const region = useRef<HTMLDivElement>(null);
 
   const toast = useCallback((message: ReactNode, opts: ToastOptions = {}) => {
-    setCurrent({ id: nextId++, message, opts });
+    const id = nextId++;
+    setCurrent({ id, message, opts });
+    return id;
   }, []);
-  const dismiss = useCallback(() => setCurrent(null), []);
+  const dismiss = useCallback((id?: number) => setCurrent((c) => (id === undefined || c?.id === id ? null : c)), []);
   const api = useMemo(() => ({ toast, dismiss }), [toast, dismiss]);
 
   // One timer per toast; a replacement toast has a new id, so it restarts.
@@ -90,7 +94,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
                       kbd={action.kbd}
                       onClick={() => {
                         action.onAction();
-                        dismiss();
+                        dismiss(current.id);
                       }}
                     >
                       {action.label}

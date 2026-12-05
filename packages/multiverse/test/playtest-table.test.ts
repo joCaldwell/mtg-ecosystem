@@ -4,6 +4,7 @@ import type { PlaytestAction, PlaytestView, TableCard, TableObject } from "../we
 import { playtestActions } from "../web/src/features/playtest/playAdapter.ts";
 import { buildModel, cardMaker, liveStats, publicNames, type ModelOptions } from "../web/src/features/playtest/playModel.ts";
 import { describe, lineText, logTurns, publicEntry, type LogEntry } from "../web/src/features/playtest/playLog.ts";
+import { drawOffer } from "../web/src/features/playtest/drawOffer.ts";
 
 // Placeholder cards: the adapter reads only type lines and face counts.
 const cards: Record<string, TableCard> = {
@@ -626,4 +627,100 @@ test("a seat playing a deck shows its own side: hand, piles, panel and library a
   assert.equal(line({ kind: "deck", target: 1, on: true, name: "Other" }), "Dealt Other to Opponent 1");
   assert.equal(line({ kind: "deck", target: 1, on: false }), "Put Opponent 1 back to board only");
   assert.equal(line({ kind: "move", seat: 1, from: "graveyard", to: "hand", cards: ["instant"] }), "Opponent 1 returned Test Instant to their hand from the graveyard");
+});
+
+test("the board always has its three lanes, and a card dragged into another lane moves there", () => {
+  const empty = buildModel(table([], {}), options).battlefield;
+  assert.deepEqual(empty.map((row) => row.map((lane) => [lane.id, lane.cards.length])), [[["creatures", 0]], [["permanents", 0]], [["lands", 0]]]);
+  const view = table([object("c", "creature"), object("a", "aura", { row: "permanents" })], { battlefield: ["c", "a"] });
+  const { play, sent } = recorder(view);
+  assert.ok(play.adapter.canDrop!(["a"], { zone: "battlefield", lane: "lands", before: null }));
+  play.adapter.move(["a"], { zone: "battlefield", lane: "lands", before: null });
+  play.adapter.move(["c"], { zone: "battlefield", lane: "permanents", before: "a" });
+  assert.deepEqual(sent.map((action) => action.type === "move" ? [action.ids, action.zone, action.row] : action.type),
+    [[["a"], "battlefield", "lands"], [["c"], "battlefield", "permanents"]]);
+});
+
+// A queued table like usePlaytest's: one edit at a time, a builder resolved
+// at the front of the queue against the latest table. `hold` keeps the next
+// edit of a type in flight until released.
+function queuedTable(start: PlaytestView) {
+  let current = start, queue: Promise<unknown> = Promise.resolve();
+  const posted: PlaytestAction[] = [], held = new Map<string, () => void>(), waiting = new Set<string>();
+  const step = (view: PlaytestView, action: PlaytestAction): PlaytestView => {
+    const frame = structuredClone(view.session.frame);
+    if (action.type === "draw") frame.zones.hand.push(frame.zones.library.shift()!);
+    else frame.turn += 1; // any other edit changes the table
+    return { ...view, session: { ...view.session, version: view.session.version + 1, frame } };
+  };
+  const act = (action: PlaytestAction | ((latest: PlaytestView) => PlaytestAction | null)) => {
+    const run = queue.then(async () => {
+      const resolved = typeof action === "function" ? action(current) : action;
+      if (!resolved) return null;
+      posted.push(resolved);
+      if (waiting.delete(resolved.type)) await new Promise<void>((release) => held.set(resolved.type, release));
+      current = step(current, resolved);
+      return current;
+    });
+    queue = run;
+    return run;
+  };
+  return { act, posted, latest: () => current, hold: (type: string) => waiting.add(type), release: (type: string) => { const go = held.get(type); assert.ok(go, `${type} is not in flight`); go(); } };
+}
+
+function offerOn(start: PlaytestView) {
+  const t = queuedTable(start), toasts: { message: string; undo: () => void }[] = [], dismissed: number[] = [], drawn: string[][] = [];
+  const offer = drawOffer({
+    act: t.act, dismiss: (id) => dismissed.push(id), drawn: (ids) => drawn.push(ids), duration: 3000,
+    message: (_next, ids) => `Drew ${ids.length}.`,
+    toast: (message, options) => { toasts.push({ message, undo: options.action.onAction }); return toasts.length; },
+  });
+  return { ...t, offer, toasts, dismissed, drawn };
+}
+const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+const library = () => table([object("a", "land", { row: "lands" }), object("b", "land", { row: "lands" })], { library: ["a", "b"] });
+
+test("a draw's Undo undoes the draw, never an edit that landed after it", async () => {
+  const plain = offerOn(library());
+  await plain.offer.draw({ type: "draw", count: 1 } as PlaytestAction, plain.latest());
+  assert.deepEqual(plain.drawn, [["a"]]);
+  plain.toasts[0]!.undo();
+  await settle();
+  assert.deepEqual(plain.posted.map((a) => a.type), ["draw", "undo"]);
+
+  // Draw, then start a move; Undo is clicked while the move is still in flight.
+  const raced = offerOn(library());
+  await raced.offer.draw({ type: "draw", count: 1 } as PlaytestAction, raced.latest());
+  raced.hold("next-turn");
+  const moving = raced.act({ type: "next-turn" } as PlaytestAction);
+  await settle(); // the move is in flight
+  raced.toasts[0]!.undo();
+  assert.deepEqual(raced.dismissed, [1], "clicking Undo retires the toast");
+  raced.release("next-turn");
+  await moving;
+  await settle();
+  // The undo found the table changed since the draw and did nothing.
+  assert.deepEqual(raced.posted.map((a) => a.type), ["draw", "next-turn"]);
+});
+
+test("a draw still in flight when the table goes offers no toast afterwards", async () => {
+  const t = offerOn(library());
+  t.hold("draw");
+  const drawing = t.offer.draw({ type: "draw", count: 1 } as PlaytestAction, t.latest());
+  await settle();
+  t.offer.close(); // the playtester unmounts
+  t.release("draw");
+  await drawing;
+  assert.deepEqual(t.toasts, []);
+  assert.deepEqual(t.drawn, []);
+});
+
+test("the draw's offer goes once the table moves on from the draw", async () => {
+  const t = offerOn(library());
+  await t.offer.draw({ type: "draw", count: 1 } as PlaytestAction, t.latest());
+  t.offer.seen(t.latest());
+  assert.deepEqual(t.dismissed, []);
+  await t.act({ type: "next-turn" } as PlaytestAction);
+  t.offer.seen(t.latest());
+  assert.deepEqual(t.dismissed, [1]);
 });

@@ -7,6 +7,7 @@ import { CountPrompt } from "./CountPrompt.tsx";
 import { HotkeySheet } from "./HotkeySheet.tsx";
 import { LibraryLook, type LookPlaces } from "./LibraryLook.tsx";
 import { NewGameDialog } from "./NewGameDialog.tsx";
+import { drawOffer, type DrawOfferDeps } from "./drawOffer.ts";
 import { playtestActions, type DayNight, type Destination } from "./playAdapter.ts";
 import {
   PLAYER_SEAT, allKept, buildModel, cardMaker, openingOf, openingStateOf, opponentsOf, ownedIds, playsDeck, seatId, seatName, seatOf, type ModelOptions,
@@ -27,6 +28,8 @@ const COUNT_TITLES = { draw: "Draw cards", mill: "Mill cards", look: "Look at th
 const COUNT_VERBS = { draw: "Draw", mill: "Mill", look: "Look" } as const;
 /** How long a drawn card keeps its arrival mark. */
 const DRAWN_MARK_MS = 3000;
+/** How long a draw's toast offers Undo. */
+const DRAW_UNDO_MS = 3000;
 const DEFAULT_SETTINGS: TableSettings = { textCards: false, activation: "click" };
 type Build = (latest: PlaytestView) => PlaytestAction | null;
 type Dialogs = "restart" | "token" | "draw" | "mill" | "look" | "roll" | "proliferate" | "hotkeys" | null;
@@ -96,27 +99,41 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
   const latest = useRef(v);
   latest.current = v;
 
-  // The frame a draw produced while its toast still offers Undo.
-  const drawToast = useRef<string | null>(null);
+  // A draw's toast and its Undo offer: the table's, gone when the table goes.
+  const offerDeps = useRef<DrawOfferDeps | null>(null);
+  offerDeps.current = {
+    act: c.act, toast, dismiss, drawn: setDrawn, duration: DRAW_UNDO_MS,
+    message: (next, ids) => {
+      const only = next.session.frame.objects[ids[0]!]!;
+      return ids.length === 1 ? `Drew ${faceOf(next.session.cards[only.oracle_id], only.face).name}.` : `Drew ${ids.length} cards.`;
+    },
+  };
+  const [offer] = useState(() => drawOffer({
+    act: (a) => offerDeps.current!.act(a), toast: (m, o) => offerDeps.current!.toast(m, o), dismiss: (id) => offerDeps.current!.dismiss(id),
+    message: (n, ids) => offerDeps.current!.message(n, ids), drawn: (ids) => offerDeps.current!.drawn(ids), duration: DRAW_UNDO_MS,
+  }));
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    offer.open();
+    return () => { mounted.current = false; offer.close(); };
+  }, [offer]);
   // Edits queue behind any save in flight (such as a selection) and apply to
   // the latest table, so a control never looks enabled and drops the edit.
   const act = (action: PlaytestAction | Build) => {
     void perform(action);
   };
   async function perform(action: PlaytestAction | Build) {
-    const before = latest.current.session.frame;
     if (typeof action === "function") { await c.act(action); return; }
-    if (action.type === "undo") drawToast.current = null;
+    // Any undo retires the draw's offer.
+    if (action.type === "undo") offer.retire();
+    // Only a draw toasts, for its Undo offer: the table itself shows a
+    // reveal, an undo and every other change.
+    if (action.type === "draw") { await offer.draw(action, latest.current); return; }
     const next = await c.act(action);
-    if (!next) return;
+    // The table may have gone while the edit was in flight.
+    if (!next || !mounted.current) return;
     const after = next.session.frame;
-    // The server binds a one-off reveal to its card and retires it on the
-    // next action, so undo, redo or a later move can never show another.
-    if (action.type === "reveal" && after.revealed) {
-      const top = after.objects[after.revealed]!;
-      toast(`Revealed ${faceOf(next.session.cards[top.oracle_id], top.face).name}.`);
-      return;
-    }
     // The turn passes to the next player: their side shows.
     if (action.type === "next-turn") {
       const active = after.active ?? 0;
@@ -127,37 +144,9 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
       if (action.deck_id !== null) setFocus(seatId(action.seat));
       return;
     }
-    if (action.type === "draw") {
-      const ids = after.zones.hand.filter((id) => !before.zones.hand.includes(id));
-      if (!ids.length) return;
-      setDrawn(ids);
-      const only = after.objects[ids[0]];
-      drawToast.current = JSON.stringify(after);
-      toast(ids.length === 1
-        ? `Drew ${faceOf(next.session.cards[only.oracle_id], only.face).name}.`
-        : `Drew ${ids.length} cards.`, {
-        action: { label: "Undo", kbd: "Z", onAction: () => {
-          // Only while the table is still exactly what the draw left.
-          if (drawToast.current === JSON.stringify(latest.current.session.frame)) act({ type: "undo" });
-        } },
-      });
-    } else if (action.type === "undo") {
-      const returned = before.zones.hand.filter((id) => !after.zones.hand.includes(id));
-      const draw = returned.length > 0 &&
-        returned.every((id) => after.zones.library.includes(id)) &&
-        after.zones.library.length - before.zones.library.length === returned.length &&
-        after.zones.hand.length === before.zones.hand.length - returned.length;
-      toast(draw ? "Undid draw." : "Undone.");
-    }
   }
   // Any other change to the table retires the draw's Undo offer.
-  const frameKey = JSON.stringify(f);
-  useEffect(() => {
-    if (drawToast.current && drawToast.current !== frameKey) {
-      drawToast.current = null;
-      dismiss();
-    }
-  }, [frameKey, dismiss]);
+  useEffect(() => { offer.seen(v); }, [v, offer]);
   useEffect(() => {
     if (!drawn.length) return;
     const timer = setTimeout(() => setDrawn([]), DRAWN_MARK_MS);
@@ -347,7 +336,7 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
   // The look's strip: cards about 200px wide on a 1080px-tall window.
   const lookHeight = Math.round(Math.min(410, Math.max(300, innerHeight * .38)));
   return (
-    <GameSurface className={styles.page}>
+    <GameSurface className={styles.page} data-toast-rail="">
       <PlaytestHeader deckId={s.deck_id} title={s.deck_name}
         status={<span className={styles.status}>
           <span className={styles.turn}>{started ? `Turn ${f.turn}` : "Opening hand"}</span>
