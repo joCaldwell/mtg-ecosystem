@@ -1,8 +1,10 @@
 .viewer {
   /* PlayTable places it beside the pile and caps its size; it fits its cards. */
   --viewer-card-w: 11.25rem;
-  inline-size: calc(var(--cols, 4) * var(--viewer-card-w) + (var(--cols, 4) - 1) * var(--s-5) + 2 * var(--s-6) + 1rem);
-  min-inline-size: min(100%, 28rem);
+  --viewer-gap: var(--s-5);
+  --viewer-pad: var(--s-5);
+  inline-size: calc(var(--cols, 4) * var(--viewer-card-w) + (var(--cols, 4) - 1) * var(--viewer-gap) + 2 * var(--viewer-pad) + 1rem);
+  min-inline-size: min(100%, 30rem);
   max-block-size: inherit;
   display: flex;
   flex-direction: column;
@@ -12,26 +14,66 @@
   box-shadow: var(--shadow-pop);
   overflow: hidden;
 }
+.viewer:focus { outline: none; }
+.viewer:focus-visible { outline: 2px solid var(--sel); outline-offset: 2px; }
+.viewer[data-empty] { min-inline-size: min(100%, 18rem); inline-size: auto; }
+
+/* One line: title and count, the search, then the close button in the corner. */
 .header {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--s-4) var(--s-5);
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
-  padding: var(--s-4) var(--s-4) var(--s-4) var(--s-6);
-  border-bottom: 1px solid var(--line);
+  gap: var(--s-4);
+  padding: var(--s-3) var(--s-3) var(--s-3) var(--viewer-pad);
+  min-block-size: calc(var(--h-sm) + 2 * var(--s-3));
   flex-shrink: 0;
 }
-.header h2 {
-  margin-right: auto;
-  font-size: var(--text-lg);
+.title {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s-3);
+  margin: 0;
+  font-size: var(--text-md);
+  font-weight: 600;
+  white-space: nowrap;
 }
 .count {
-  margin-left: var(--s-3);
   color: var(--muted);
-  font-size: var(--text-sm);
+  font: var(--text-sm) var(--font-mono);
   font-variant-numeric: tabular-nums;
 }
-.search { flex: 0 1 var(--text-card-w); min-width: 0; }
+.search {
+  grid-column: 2;
+  justify-self: end;
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  inline-size: min(100%, 14rem);
+  min-inline-size: 0;
+  block-size: var(--h-sm);
+  padding-inline: var(--s-4);
+  border: 1px solid var(--control-line);
+  border-radius: var(--r-md);
+  background: var(--surface);
+  color: var(--faint);
+  transition: border-color var(--fast), box-shadow var(--fast);
+}
+.search:focus-within { border-color: var(--sel); box-shadow: 0 0 0 3px var(--sel-bg); color: var(--muted); }
+.search svg { flex: none; inline-size: .875rem; block-size: .875rem; }
+.search input {
+  flex: 1;
+  min-inline-size: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font-size: var(--text-sm);
+  outline: none;
+}
+.search input::placeholder { color: var(--faint); }
+.search input::-webkit-search-cancel-button { display: none; }
+.close { grid-column: 3; }
+
 .grid {
   flex: 0 1 auto;
   min-height: 0;
@@ -39,10 +81,11 @@
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(var(--viewer-card-w), 1fr));
   align-content: start;
-  gap: var(--s-6) var(--s-5);
+  gap: var(--viewer-gap);
   margin: 0;
-  padding: var(--s-6);
+  padding: var(--s-2) var(--viewer-pad) var(--viewer-pad);
   list-style: none;
+  scrollbar-width: thin;
 }
 .cell {
   display: grid;
@@ -71,32 +114,33 @@
 .reorder:hover:not(:disabled) { background: var(--hover); border-color: var(--line-hover); }
 .reorder:disabled { color: var(--disabled-ink); border-color: var(--disabled-line); }
 .empty {
-  grid-column: 1 / -1;
-  padding: var(--s-6) 0;
+  margin: 0;
+  padding: var(--s-6) var(--viewer-pad) var(--s-7);
   color: var(--faint);
+  font-size: var(--text-sm);
+  text-align: center;
 }
+
+/* Select all on the left; the destinations on the right, live once cards are selected. */
 .footer {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--s-4);
-  padding: var(--s-4) var(--s-6);
+  gap: var(--s-3) var(--s-4);
+  padding: var(--s-3) var(--s-4);
   border-top: 1px solid var(--line);
   flex-shrink: 0;
 }
 .selected {
   margin-right: auto;
-  color: var(--muted);
+  color: var(--text-soft);
   font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
-.moveLabel {
-  margin-left: var(--s-5);
-  color: var(--text-soft);
-  font-size: var(--text-xs);
-}
-/* Move targets stay legible while nothing is selected. */
-.footer button:disabled {
-  color: var(--text-soft);
-  border-color: var(--line-strong);
-  opacity: .7;
+.moves {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--s-2);
 }

@@ -2434,9 +2434,19 @@ fn trigger_capabilities(ability: &TriggeredAbility) -> Vec<Capability> {
     }
     // CR 700.4: a creature you control (optionally another, nontoken or
     // non-Spirit) dying, any creature dying, or the host of this Aura or
-    // Equipment dying.
+    // Equipment dying (CR 301.5, 303.4), keyed on the host identity atom
+    // whatever card types the host is printed with.
+    let host_dies = |p: &Pred| match p.0.split_first() {
+        Some((
+            Atom::Is {
+                object: kir::Ref::AttachedTo,
+            },
+            types,
+        )) => types.iter().all(|atom| matches!(atom, Atom::Type { .. })),
+        _ => false,
+    };
     let creature_dies = |p: &Pred| {
-        *p == Pred::attached_creature() || *p == Pred(vec![creature.clone()]) || {
+        host_dies(p) || *p == Pred(vec![creature.clone()]) || {
             let mut rest = p.0.as_slice();
             let mut take = |atom: &Atom, required: bool| match rest.split_first() {
                 Some((first, tail)) if first == atom => {

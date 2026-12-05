@@ -649,17 +649,6 @@ impl Pred {
             object: Ref::Source,
         }])
     }
-    /// The creature the source is attached to (CR 301.5, 303.4).
-    pub fn attached_creature() -> Self {
-        Self(vec![
-            Atom::Is {
-                object: Ref::AttachedTo,
-            },
-            Atom::Type {
-                kind: CardKind::Creature,
-            },
-        ])
-    }
     /// True when some conjunct, outside alternatives, names `object`
     /// with [`Atom::Is`].
     pub fn is_ref(&self, object: Ref) -> bool {

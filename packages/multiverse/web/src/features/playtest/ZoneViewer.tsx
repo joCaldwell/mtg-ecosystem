@@ -1,8 +1,8 @@
-import { useState, type CSSProperties } from "react";
+import { useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { PlayCardView, type PlayCard } from "@multiverse/game-ui";
 import type { Zone } from "../../api/client.ts";
 import { ZONE_LABELS } from "../../domain/table.ts";
-import { Button, Icon, IconButton, TextField } from "../../ui/index.ts";
+import { Button, Icon, IconButton, Menu } from "../../ui/index.ts";
 import type { Destination } from "./playAdapter.ts";
 import styles from "./ZoneViewer.module.css";
 
@@ -11,13 +11,15 @@ const TARGETS: { to: Destination; label: string }[] = [
   { to: "battlefield", label: "Battlefield" },
   { to: "graveyard", label: "Graveyard" },
   { to: "exile", label: "Exile" },
-  { to: "library", label: "Library top" },
-  { to: "library-bottom", label: "Library bottom" },
 ];
+/** Zones short enough to read at a glance get no search. */
+const SEARCH_FROM = 8;
 
 /** A zone's cards in a panel beside its pile, sized to them up to a cap.
  * Cards select, drag and open their menu like any table card. The library
- * opens here only to search it; looking at its top cards is LibraryLook. */
+ * opens here only to search it; looking at its top cards is LibraryLook.
+ * It takes focus when it opens and hands it back to its pile when it closes
+ * with focus inside; PlayTable closes it on an outside press or Escape. */
 export function ZoneViewer({ zone, order, card, selected, playing, onSelect, onMove, onClose }: {
   zone: Zone;
   order: readonly string[];
@@ -29,23 +31,52 @@ export function ZoneViewer({ zone, order, card, selected, playing, onSelect, onM
   onClose: () => void;
 }) {
   const [query, setQuery] = useState("");
+  const root = useRef<HTMLElement>(null);
   const library = zone === "library";
+  const label = ZONE_LABELS[zone];
+  useLayoutEffect(() => {
+    const element = root.current!;
+    element.focus({ preventScroll: true });
+    return () => {
+      const doc = element.ownerDocument;
+      if (!element.contains(doc.activeElement)) return;
+      // After the panel unmounts, focus it held goes back to its pile, unless
+      // the press that closed it put focus somewhere else.
+      requestAnimationFrame(() => {
+        if (doc.activeElement && doc.activeElement !== doc.body) return;
+        doc.querySelector<HTMLElement>(`[data-play-pile="${zone}"] button`)?.focus({ preventScroll: true });
+      });
+    };
+  }, [zone]);
+  const searchable = library || order.length >= SEARCH_FROM || query !== "";
   const needle = query.trim().toLocaleLowerCase();
   const visible = order.filter((id) => !needle || card(id).face.name.toLocaleLowerCase().includes(needle));
   // Graveyard and exile read newest first.
   const shown = library ? visible : [...visible].reverse();
   const chosen = order.filter((id) => selected.includes(id));
+  const allShown = shown.length > 0 && shown.every((id) => selected.includes(id));
+  const moving = !chosen.length || !playing;
   return (
-    <section className={styles.viewer} aria-label={`${ZONE_LABELS[zone]} viewer`}
+    <section ref={root} tabIndex={-1} className={styles.viewer} aria-label={`${label}, ${order.length} ${order.length === 1 ? "card" : "cards"}`}
+      data-empty={order.length === 0 || undefined}
       style={{ "--cols": Math.min(Math.max(shown.length, 1), 5) } as CSSProperties}
-      onKeyDown={(e) => { if (e.key === "Escape" && !e.defaultPrevented) { e.preventDefault(); onClose(); } }}>
+      onKeyDown={(e) => {
+        if (e.key !== "Escape" || e.defaultPrevented) return;
+        e.preventDefault();
+        // Escape in the search clears it first.
+        if (e.target instanceof HTMLInputElement && query) setQuery("");
+        else onClose();
+      }}>
       <header className={styles.header}>
-        <h2>{ZONE_LABELS[zone]} <span className={styles.count}>{order.length}</span></h2>
-        <TextField aria-label={`Search ${ZONE_LABELS[zone]}`} placeholder="Find by name" className={styles.search}
-          value={query} onChange={(e) => setQuery(e.target.value)} />
-        <IconButton label="Close" onClick={onClose}><Icon name="close" /></IconButton>
+        <h2 className={styles.title}>{label}<span className={styles.count}>{order.length}</span></h2>
+        {searchable && <label className={styles.search}>
+          <Icon name="search" />
+          <input type="search" aria-label={`Search ${label}`} placeholder="Find by name" value={query}
+            onChange={(e) => setQuery(e.target.value)} />
+        </label>}
+        <IconButton label={`Close ${label}`} size="sm" className={styles.close} onClick={onClose}><Icon name="close" /></IconButton>
       </header>
-      <ol className={styles.grid}>
+      {shown.length > 0 ? <ol className={styles.grid}>
         {shown.map((id) => {
           const position = order.indexOf(id);
           return <li key={id} className={styles.cell}>
@@ -61,16 +92,22 @@ export function ZoneViewer({ zone, order, card, selected, playing, onSelect, onM
             </span>}
           </li>;
         })}
-        {!shown.length && <li className={styles.empty}>{order.length ? "No cards match." : `${ZONE_LABELS[zone]} is empty.`}</li>}
-      </ol>
-      <footer className={styles.footer}>
-        <span className={styles.selected}>{chosen.length} selected</span>
-        <Button size="sm" onClick={() => onSelect(shown)} disabled={!shown.length}>Select shown</Button>
-        <span className={styles.moveLabel}>Move to</span>
-        {TARGETS.filter(({ to }) => to !== zone || library).map(({ to, label }) => (
-          <Button key={to} size="sm" disabled={!chosen.length || !playing} onClick={() => onMove(chosen, to)}>{label}</Button>
-        ))}
-      </footer>
+      </ol> : <p className={styles.empty}>{order.length ? "No cards match" : "Empty"}</p>}
+      {order.length > 0 && <footer className={styles.footer}>
+        <Button size="sm" variant="ghost" onClick={() => onSelect(allShown ? [] : shown)}
+          disabled={!shown.length}>{allShown ? "Select none" : "Select all"}</Button>
+        <span className={styles.selected} aria-live="polite">{chosen.length ? `${chosen.length} selected` : ""}</span>
+        <div className={styles.moves} role="group" aria-label={chosen.length ? `Move ${chosen.length} selected to` : "Move selected to"}>
+          {TARGETS.filter(({ to }) => to !== zone).map(({ to, label: name }) => (
+            <Button key={to} size="sm" disabled={moving} onClick={() => onMove(chosen, to)}>{name}</Button>
+          ))}
+          {moving ? <Button size="sm" disabled>Library</Button>
+            : <Menu label="Library" size="sm" align="end" items={[
+              { id: "top", label: "Top", onSelect: () => onMove(chosen, "library") },
+              { id: "bottom", label: "Bottom", onSelect: () => onMove(chosen, "library-bottom") },
+            ]} />}
+        </div>
+      </footer>}
     </section>
   );
 }

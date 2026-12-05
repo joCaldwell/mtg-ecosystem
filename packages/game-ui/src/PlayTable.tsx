@@ -7,6 +7,7 @@ import { PlayCardView, PlayFaceView } from './PlayCard.tsx';
 import { PlaySeatView } from './PlaySeat.tsx';
 import { PlayIcon } from './PlayIcon.tsx';
 import { PlayMenu } from './PlayMenu.tsx';
+import { useOverlayDismiss } from './play-dismiss.ts';
 import { PlayPreview, PREVIEW_CHIPS, PREVIEW_MIN, PREVIEW_W, type PreviewDock } from './PlayPreview.tsx';
 import { fitCards, FIT, RATIO } from './play-fit.ts';
 import surface from './surface.module.css';
@@ -41,6 +42,10 @@ export interface PlayTableProps {
    * its content and at most `dockHeight` px tall; `popover` sits beside the
    * pile like `pile`. Neither dims the board. */
   overlayPlacement?: 'pile' | 'dock' | 'popover' | undefined;
+  /** Closes the overlay on a press outside it or Escape (see
+   * `overlayDismisses`): a press on a pile is left to the pile, which
+   * toggles or swaps it. Without it, the host closes the overlay itself. */
+  onOverlayDismiss?: (() => void) | undefined;
   dockHeight?: number | undefined;
   drawer?: PlayDrawer | null | undefined;
   /** The seat whose board is shown at full size in place of the viewer's,
@@ -61,7 +66,7 @@ interface MenuState {
  * panel, hover preview, card menu and side drawer. The host supplies the
  * model and decides what every gesture means. */
 export function PlayTable({ model: given, adapter: host, settings, selected, onSelectionChange, onHoverChange, alternate = false, renderText,
-  label = 'Table', prompt, overlay, overlayAnchor, overlayPlacement = 'pile', dockHeight = 320, drawer, focus, onFocusChange }: PlayTableProps) {
+  label = 'Table', prompt, overlay, overlayAnchor, overlayPlacement = 'pile', onOverlayDismiss, dockHeight = 320, drawer, focus, onFocusChange }: PlayTableProps) {
   // The table as this viewer may see and use it: each card by its own seat.
   const view = useMemo(() => viewerModel(host, given), [host, given]);
   const model = view.model, actable = view.actable;
@@ -214,6 +219,8 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
 
   // Size cards from the measured layout box and what is on the table.
   const layout = useRef<HTMLDivElement>(null);
+  const overlayRef = useRef<HTMLDivElement>(null);
+  useOverlayDismiss(overlayRef, Boolean(overlay), onOverlayDismiss);
   const [box, setBox] = useState<{ width: number; height: number } | null>(null);
   useLayoutEffect(() => {
     const element = layout.current;
@@ -298,7 +305,8 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
     setDock((prev) => prev && prev.left === next.left && prev.top === next.top && prev.width === next.width ? prev : next);
   }, [shown, model, box, cards, alternate]);
 
-  // A viewer opens beside its pile, growing up and to the left from it.
+  // A viewer opens beside its pile, growing to the left and up from its
+  // bottom, or down from its top where that leaves more room.
   const [overlayBox, setOverlayBox] = useState<CSSProperties | null>(null);
   useLayoutEffect(() => {
     const frame = layout.current;
@@ -322,9 +330,9 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
     const right = rail ? outer.right - rail.left + gap : gap;
     // It stays on the board, above the hand.
     const hand = frame.querySelector('[data-play-hand]')?.getBoundingClientRect();
-    const bottom = Math.max(pile ? outer.bottom - pile.bottom : FIT.inset, hand ? outer.bottom - hand.top + FIT.rowGap : FIT.inset);
+    const handTop = hand ? outer.bottom - hand.top + FIT.rowGap : FIT.inset;
+    const bottom = Math.max(pile ? outer.bottom - pile.bottom : FIT.inset, handTop);
     if (overlayPlacement === 'dock') {
-      const handTop = hand ? outer.bottom - hand.top + FIT.rowGap : FIT.inset;
       const docked: CSSProperties = {
         insetInlineStart: FIT.pad, insetInlineEnd: right, insetBlockEnd: handTop,
         blockSize: Math.max(0, Math.min(dockHeight, outer.height - handTop - gap)),
@@ -332,10 +340,14 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
       setOverlayBox((prev) => prev && JSON.stringify(prev) === JSON.stringify(docked) ? prev : docked);
       return;
     }
-    const next: CSSProperties = {
-      insetInlineEnd: right, insetBlockEnd: bottom,
-      maxInlineSize: Math.max(0, outer.width - right - gap), maxBlockSize: Math.max(0, outer.height - bottom - gap),
-    };
+    const maxInlineSize = Math.max(0, outer.width - right - gap);
+    // A pile high on the rail has more room below its top than above its
+    // bottom: there the viewer hangs down from the pile's top instead.
+    const up = outer.height - bottom - gap;
+    const down = pile ? outer.bottom - handTop - pile.top : 0;
+    const next: CSSProperties = pile && down > up
+      ? { insetInlineEnd: right, insetBlockStart: pile.top - outer.top, maxInlineSize, maxBlockSize: Math.max(0, down) }
+      : { insetInlineEnd: right, insetBlockEnd: bottom, maxInlineSize, maxBlockSize: Math.max(0, up) };
     setOverlayBox((prev) => prev && JSON.stringify(prev) === JSON.stringify(next) ? prev : next);
   }, [overlay, overlayAnchor, overlayPlacement, dockHeight, box, model]);
 
@@ -355,8 +367,13 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
     <div ref={root} tabIndex={-1} className={`${surface.surface} ${styles.table}`} role="region" aria-label={label} data-play-table=""
       data-dragging={dragging ? '' : undefined} data-drawer={drawer?.open || undefined} onPointerOver={pointerOver}
       onKeyDown={(e) => {
-        // Escape clears the selection first, then returns to the viewer's board.
-        if (e.key === 'Escape' && !e.defaultPrevented && (selected.size || board)) {
+        // Escape closes an open overlay first, then clears the selection,
+        // then returns to the viewer's board.
+        if (e.key === 'Escape' && !e.defaultPrevented && overlay && onOverlayDismiss) {
+          e.preventDefault();
+          onOverlayDismiss();
+        }
+        else if (e.key === 'Escape' && !e.defaultPrevented && (selected.size || board)) {
           if (selected.size) select([], 'replace');
           else setFocus(null);
         }
@@ -383,15 +400,18 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
           {prompt && <div className={styles.prompt}>{prompt}</div>}
           <div className={styles.handRow}>{hand}</div>
         </>}
-        <aside className={styles.rail} aria-label={`${model.player.name}: command zone and piles`} data-play-rail="">
+        <aside className={styles.rail} aria-label={`${model.player.name}: command zone and piles`} data-play-rail=""
+          style={{ '--game-rail-stacks': model.player.zones.length + model.piles.length,
+            '--game-rail-titles': model.player.zones.reduce((n, zone) => n + Math.max(0, zone.cards.length - 1), 0) } as CSSProperties}>
           {/* The viewer's own, set back while another board is shown. */}
           {model.player.zones.length > 0 && <div className={styles.zones} data-dim={board ? '' : undefined}>
             {model.player.zones.map((zone) => <ZoneView key={zone.id} zone={zone} />)}
           </div>}
-          <div className={styles.piles} data-dim={board ? '' : undefined}>{model.piles.map((pile) => <PileView key={pile.id} pile={pile} />)}</div>
+          <div className={styles.piles} data-dim={board ? '' : undefined}>{model.piles.map((pile) => <PileView key={pile.id} pile={pile}
+            open={Boolean(overlay) && overlayPlacement === 'pile' && overlayAnchor === pile.id} />)}</div>
         </aside>
         {overlay && overlayPlacement === 'pile' && <div className={styles.scrim} aria-hidden="true" />}
-        {overlay && <div className={styles.overlay} data-dock={overlayPlacement === 'dock' || undefined}
+        {overlay && <div ref={overlayRef} className={styles.overlay} data-dock={overlayPlacement === 'dock' || undefined}
           style={overlayBox ?? { opacity: 0 }}>{overlay}</div>}
       </div>
       {drawer?.open && <aside className={styles.drawer} aria-label={drawer.title}>
@@ -548,16 +568,25 @@ function LaneView({ lane, zone = 'battlefield', stack = false, gap = FIT.slotGap
   </div>;
 }
 
-/** A small zone of the viewer's, such as the command zone, in the rail. */
+/** A rail stack's label and count, above its cards. */
+function StackHead({ label, count }: { label: string; count: number }) {
+  return <span className={styles.stackHead} aria-hidden="true">
+    <span className={styles.stackLabel}>{label}</span><span className={styles.stackCount}>{count}</span>
+  </span>;
+}
+
+/** A small zone of the viewer's, such as the command zone, in the rail: its
+ * cards at pile size, several cascading so each title shows (pointing at one
+ * raises it whole); empty, a faint card-sized space. */
 function ZoneView({ zone }: { zone: PlayZone }) {
   const drop = useDrop({ zone: zone.id }, false);
-  const empty = zone.cards.length === 0;
-  return <div ref={drop.ref} className={styles.zone} role="group" aria-label={zone.label} data-empty={empty || undefined}
-    {...drop.state} {...drop.handlers}>
-    {!empty && <div className={styles.zoneCards}>
+  const count = zone.cards.length;
+  return <div ref={drop.ref} className={styles.stack} role="group" aria-label={`${zone.label}, ${count} ${count === 1 ? 'card' : 'cards'}`}
+    data-empty={count === 0 || undefined} {...drop.state} {...drop.handlers}>
+    <StackHead label={zone.label} count={count} />
+    {count ? <div className={styles.cascade}>
       {zone.cards.map((card) => <PlayCardView key={card.id} card={card} zone={zone.id} size="mini" />)}
-    </div>}
-    <span className={styles.zoneLabel} aria-hidden="true">{zone.label}</span>
+    </div> : <span className={styles.ghost} aria-hidden="true" />}
   </div>;
 }
 
@@ -574,16 +603,21 @@ function HandView({ hand, scroll, count }: { hand: PlayZone; scroll: boolean; co
   </div>;
 }
 
-function PileView({ pile }: { pile: PlayPile }) {
+/** A pile in the rail: its label and count above its top card (a back for a
+ * hidden library), or a faint card-sized space when empty. `open` marks the
+ * pile whose viewer is showing; its press closes it. */
+function PileView({ pile, open }: { pile: PlayPile; open: boolean }) {
   const play = usePlay();
   const drop = useDrop({ zone: pile.id }, false);
   const top = pile.top;
   const text = play.settings.textCards || !top?.face.image;
   const empty = pile.count === 0;
   const hasMenu = (play.adapter.pileMenu?.(pile.id).length ?? 0) > 0;
-  return <div ref={drop.ref} className={styles.pile} data-play-pile={pile.id} data-empty={empty || undefined} {...drop.state} {...drop.handlers}>
+  return <div ref={drop.ref} className={`${styles.stack} ${styles.pile}`} data-play-pile={pile.id} data-empty={empty || undefined}
+    data-open={open || undefined} {...drop.state} {...drop.handlers}>
+    <StackHead label={pile.label} count={pile.count} />
     <button type="button" className={styles.pileCard} data-play-id={top?.id}
-      aria-label={`${pile.label}, ${pile.count} ${pile.count === 1 ? 'card' : 'cards'}${top ? `, ${pile.revealed ? 'revealed' : ''} top card ${top.face.name}`.replace(',  ', ', ') : ''}. Open`}
+      aria-label={`${pile.label}, ${pile.count} ${pile.count === 1 ? 'card' : 'cards'}${top ? `, ${pile.revealed ? 'revealed' : ''} top card ${top.face.name}`.replace(',  ', ', ') : ''}. ${open ? 'Close' : 'Open'}`}
       disabled={!play.adapter.openPile}
       draggable={Boolean(pile.dragId)}
       onClick={() => { play.hover(null, null); play.adapter.openPile?.(pile.id); }}
@@ -609,14 +643,12 @@ function PileView({ pile }: { pile: PlayPile }) {
         play.setDragging([pile.dragId]);
       }}
       onDragEnd={() => play.setDragging(null)}>
-      {empty ? <span aria-hidden="true">{pile.label}</span>
+      {empty ? null
         : top && pile.revealed ? <>
           <PlayFaceView face={top.face} textOnly={text} />
           <span className={styles.eye} aria-hidden="true"><PlayIcon name="eye" /></span>
         </>
         : top ? <PlayFaceView face={top.face} textOnly={text} /> : <span className={styles.back} aria-hidden="true" />}
-      <span className={styles.pileBadge} aria-hidden="true">{pile.count}</span>
     </button>
-    <span className={styles.pileLabel} aria-hidden="true">{pile.label}</span>
   </div>;
 }

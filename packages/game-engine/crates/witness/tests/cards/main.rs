@@ -31,6 +31,7 @@ mod grammar_batch_two;
 mod granted_activated;
 mod granted_triggered;
 mod history_operand;
+mod host_events;
 mod impulse_draw;
 mod keywords;
 mod library;
