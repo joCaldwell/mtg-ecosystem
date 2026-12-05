@@ -16,6 +16,7 @@ export interface TableSettings {
 
 /** Save state shows only once a save has taken this long. */
 const SAVING_AFTER_MS = 600;
+const SETTLED_FOR_MS = 6000;
 const SEAT_COUNTS = ["0", "1", "2", "3", "4", "5"] as const;
 
 const ICONS = {
@@ -85,6 +86,10 @@ export interface TableBarProps {
   busy: boolean;
   status: "saved" | "saving" | "failed";
   error: string | null;
+  /** What failed (see `PlaytestSync`): only UI fields can be retried. */
+  failure: "ui" | "action" | null;
+  /** After a reload settles a failed action: whether it had landed. */
+  landed: boolean | null;
   onRetrySave: () => void;
   onReload: () => void;
   won: number | null;
@@ -121,7 +126,8 @@ export function TableBar(p: TableBarProps) {
 
   return <BarShell seat={seat} identity={<Identity deckId={s.deck_id} name={s.deck_name} commanders={p.commanders} />}
     center={center} end={<>
-      <SaveState busy={p.busy} status={p.status} error={p.error} onRetry={p.onRetrySave} onReload={p.onReload} />
+      <SaveState busy={p.busy} status={p.status} error={p.error} failure={p.failure} landed={p.landed}
+        onRetry={p.onRetrySave} onReload={p.onReload} />
       <StaleDeck stale={p.deckRevision !== s.deck_revision} revision={p.deckRevision} onNewGame={() => p.onDialog("restart")} />
       <button type="button" className={styles.icon32} aria-label="Undo" title="Undo (Z)" disabled={p.busy || !v.computed.can_undo}
         onClick={() => p.act({ type: "undo" })}><BarIcon name="undo" /></button>
@@ -230,9 +236,11 @@ function Opening({ view, side }: { view: PlaytestView; side: number }) {
 }
 
 /** Silent while saved. "Saving…" only once a save is slow; a failed save is a
- * chip whose menu retries or reloads. */
-function SaveState({ busy, status, error, onRetry, onReload }: {
-  busy: boolean; status: TableBarProps["status"]; error: string | null; onRetry: () => void; onReload: () => void;
+ * chip whose menu reloads, and retries only UI fields: a table action may
+ * have landed, so the reload says whether it did. */
+function SaveState({ busy, status, error, failure, landed, onRetry, onReload }: {
+  busy: boolean; status: TableBarProps["status"]; error: string | null; failure: TableBarProps["failure"];
+  landed: boolean | null; onRetry: () => void; onReload: () => void;
 }) {
   const saving = busy || status === "saving";
   const [slow, setSlow] = useState(false);
@@ -241,14 +249,25 @@ function SaveState({ busy, status, error, onRetry, onReload }: {
     const timer = setTimeout(() => setSlow(true), SAVING_AFTER_MS);
     return () => clearTimeout(timer);
   }, [saving]);
+  // A landed action needs no follow-up, so its line fades; a lost one stays
+  // until the next action so the player knows to repeat it.
+  const [settled, setSettled] = useState(false);
+  useEffect(() => {
+    setSettled(false);
+    if (landed !== true) return;
+    const timer = setTimeout(() => setSettled(true), SETTLED_FOR_MS);
+    return () => clearTimeout(timer);
+  }, [landed]);
   const failed = !saving && (status === "failed" || !!error);
   const m = useBarMenu();
+  const line = saving ? (slow ? "Saving…" : "")
+    : failed || landed === null || settled ? "" : landed ? "Last action saved" : "Last action not saved";
   return <>
-    <span className={styles.saving} role="status">{saving && slow ? "Saving…" : ""}</span>
+    <span className={styles.saving} role="status">{line}</span>
     {failed && <>
       <button type="button" className={styles.fail} {...m.trigger}>Not saved<Chevron /></button>
       <BarMenu label="Not saved" {...m.menu} note={error ?? undefined} items={[
-        { kind: "action", id: "retry", label: "Retry save", onSelect: onRetry },
+        ...(failure === "ui" ? [{ kind: "action" as const, id: "retry", label: "Retry save", onSelect: onRetry }] : []),
         { kind: "action", id: "reload", label: "Reload saved table", onSelect: onReload },
       ]} />
     </>}

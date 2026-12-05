@@ -249,6 +249,7 @@ export function startPlaytest(
       turn: 0,
       active: 0,
       phase: "main",
+      fired: { untap: false, draw: false },
       opening: {
         stage: "choosing",
         mode: parsed.data.mode as Mode,

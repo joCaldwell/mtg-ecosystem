@@ -357,7 +357,7 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
   return (
     <GameSurface className={styles.page} data-toast-rail="">
       <TableBar view={v} commanders={deck.cards.filter((x) => x.role === "commander" && !x.maybe)} deckRevision={deck.deck.revision}
-        side={side} live={live} busy={busy} status={c.status} error={c.error}
+        side={side} live={live} busy={busy} status={c.status} error={c.error} failure={c.failure} landed={c.landed}
         onRetrySave={() => void c.retrySave()} onReload={() => void c.reload()} won={won}
         settings={settings} onSettings={setSettings} toggles={toggles} onToggles={setToggles}
         drawer={drawer} onDrawer={setDrawer} act={act} onDialog={setDialog}

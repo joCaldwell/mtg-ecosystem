@@ -39,7 +39,7 @@ function table(objects: TableObject[], zones: Partial<Frame["zones"]>, opponents
         objects: Object.fromEntries(objects.map((o) => [o.id, o])), zones: { ...empty, ...zones }, life: 40,
         player: { counters: {}, monarch: false, initiative: false, top_revealed: false, commander_damage: {} }, turn: 1, step: 0, day_night: "neither",
         revealed: null, stats: { drawn: 0, lands: 0, spells: 0, since_turn: null },
-        opening: { stage: "playing", mode: "commander", mulligans: 0, bottom: [] }, opponents, active: 0, phase: "main",
+        opening: { stage: "playing", mode: "commander", mulligans: 0, bottom: [] }, opponents, active: 0, phase: "main", fired: { untap: false, draw: false },
       },
       past: [], future: [], log: [], ui: { selected: [], pinned: null, viewer: null, draft: { text: "", oracle_id: null, request_id: "r" } },
     },

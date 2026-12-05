@@ -193,6 +193,9 @@ export interface Frame {
   active: number;
   /** The step of the active seat's turn. */
   phase: Phase;
+  /** The step automation that has already run this turn, so stepping back
+   * and forward again never untaps or draws twice. */
+  fired: { untap: boolean; draw: boolean };
   /** Your opening hand; the mode is the table's. */
   opening: Opening & { mode: Mode };
 }
@@ -416,7 +419,8 @@ export const actionSchema = z.discriminatedUnion("type", [
   /** Untaps the new active seat's permanents unless `untap` is false. */
   z.object({ type: z.literal("next-turn"), untap: z.boolean().optional() }),
   /** Moves the turn to a step; `untap` also untaps the active seat's
-   * permanents and `draw` draws it one card, as one undo step. */
+   * permanents and `draw` draws it one card, as one undo step, each at most
+   * once a turn. */
   z.object({ type: z.literal("phase"), phase: z.enum(PHASES), untap: z.boolean().optional(), draw: z.boolean().optional() }),
   z.object({ type: z.literal("untap-all"), seat: seat.optional() }),
   z.object({ type: z.literal("undo") }),
@@ -1062,6 +1066,7 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
       if (next === 0) f.turn++;
       f.active = next;
       f.phase = "untap";
+      f.fired = { untap: action.untap !== false, draw: false };
       // Combat ends with the turn (CR 511.3); the new active player's
       // permanents untap (CR 502.3).
       for (const id of f.zones.battlefield) {
@@ -1073,8 +1078,17 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
     }
     case "phase": {
       f.phase = action.phase;
-      if (action.untap) perform(session, { type: "untap-all", seat: f.active }, undefined, log);
-      if (action.draw) perform(session, { type: "draw", count: 1, seat: f.active }, undefined, log);
+      // A seat that left during its turn keeps the turn without acting
+      // (CR 800.4j), so the step moves and nothing untaps or draws.
+      if (!takesTurns(f, f.active)) break;
+      if (action.untap && !f.fired.untap) {
+        f.fired.untap = true;
+        perform(session, { type: "untap-all", seat: f.active }, undefined, log);
+      }
+      if (action.draw && !f.fired.draw) {
+        f.fired.draw = true;
+        perform(session, { type: "draw", count: 1, seat: f.active }, undefined, log);
+      }
       break;
     }
     case "untap-all":
@@ -1542,6 +1556,8 @@ const frameObject = z.object({
   active: z.number().int().min(0).max(MAX_OPPONENTS).default(0),
   // Sessions saved before the step tracker are mid-turn.
   phase: z.enum(PHASES).default("main"),
+  // Frames saved before it have run no step automation.
+  fired: z.object({ untap: z.boolean(), draw: z.boolean() }).default(() => ({ untap: false, draw: false })),
   opening: openingObject.extend({ mode: z.enum(["commander", "practice"]) }),
 });
 // A frame saved before the game totals starts them at zero, counting from
