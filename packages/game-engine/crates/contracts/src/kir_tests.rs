@@ -3870,6 +3870,7 @@ fn no_verb_makes_a_player_win_the_game() {
         .filter(|v| v.split('_').any(|w| w == "win" || w == "wins"))
         .collect();
     assert!(wins.is_empty(), "{wins:?}");
+}
 
 /// CR 603.12: "When you do" reads the controller's own action immediately
 /// before it, whose result amount counts it (`performed_producer`). Every
