@@ -128,6 +128,7 @@ fn copiable_definition(
 /// - CR 712.8d-e, 715.3b-c: on the stack or battlefield, the face that is
 ///   up; an Adventure spell, and a copy of one, has the Adventure's name.
 /// - Meld and flip layouts are rejected at ingest.
+///
 /// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 fn object_names<'txn>(txn: &'txn RulesTxn, object: &Object) -> Result<Vec<&'txn str>, String> {
     if object.face_down || object.hideaway.is_some() {
