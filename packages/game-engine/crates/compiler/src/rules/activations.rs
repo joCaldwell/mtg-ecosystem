@@ -813,12 +813,7 @@ pub(crate) fn lower_mana_ability(
                 "unsupported counter-removal mana shape",
             ));
         }
-    } else if (!costs.taps_source()
-        && costs
-            .chosen()
-            .is_none_or(|cost| cost.action != ChosenCostAction::Tap))
-        || restriction.is_some()
-    {
+    } else if !costs.has_mana_object_payment() || restriction.is_some() {
         return Err(unsupported("mana", "unsupported mana cost/restriction"));
     }
     // A rider of a sacrificed source requires last-known information.
