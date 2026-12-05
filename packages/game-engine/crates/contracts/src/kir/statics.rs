@@ -958,7 +958,7 @@ fn cda_amount(amount: &Amount) -> bool {
     }
 }
 
-fn pt_modifier_amount(amount: &Amount) -> bool {
+pub(super) fn pt_modifier_amount(amount: &Amount) -> bool {
     match amount {
         Amount::History { query } => query.command_zone_casts(),
         Amount::Times { factor, of } => *factor > Quantity::zero() && pt_modifier_amount(of),

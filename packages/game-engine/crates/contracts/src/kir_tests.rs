@@ -2562,6 +2562,53 @@ fn attachment_host_is_the_static_source() {
     }
 }
 
+#[test]
+fn a_static_count_names_one_attachment_host_at_top_level() {
+    // CR 301.5, 303.4: "for each Aura attached to it" and "for each
+    // Equipment attached to it" on an Equipment, whose "it" is the
+    // equipped creature.
+    let attached = |host: Ref| {
+        Pred(vec![
+            Atom::Subtype {
+                subtype: "Aura".into(),
+            },
+            Atom::AttachedTo { host },
+        ])
+    };
+    let count = |set| Amount::Count { set };
+    let admitted = |amount: &Amount| super::statics::pt_modifier_amount(amount);
+    for host in [Ref::Source, Ref::AttachedTo] {
+        assert!(admitted(&count(SetExpr::battlefield(attached(host)))));
+    }
+    let nested = SetExpr::battlefield(Pred(vec![Atom::AnyOf {
+        alternatives: vec![attached(Ref::Source), Pred(vec![Atom::Tapped])],
+    }]));
+    let twice = SetExpr::battlefield(Pred(vec![
+        Atom::AttachedTo { host: Ref::Source },
+        Atom::AttachedTo {
+            host: Ref::AttachedTo,
+        },
+    ]));
+    let graveyard = SetExpr::Matching {
+        zone: ZoneExpr::Graveyards,
+        filter: attached(Ref::Source),
+    };
+    for set in [
+        SetExpr::battlefield(attached(Ref::Target { slot: 0 })),
+        nested,
+        twice,
+        graveyard,
+    ] {
+        assert!(!admitted(&count(set.clone())), "{set:?}");
+    }
+    // The host is read only by a count: the greatest mana value among the
+    // Auras attached to it stays unsupported.
+    assert!(!admitted(&Amount::Greatest {
+        set: SetExpr::battlefield(attached(Ref::Source)),
+        stat: Stat::ManaValue,
+    }));
+}
+
 /// CR 611.2b: a duration bound reads the source incarnation and the
 /// battlefield, with the effect's controller as "you"; a spell, which is
 /// never on the battlefield, has no such bound.

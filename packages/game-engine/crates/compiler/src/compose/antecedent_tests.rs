@@ -1109,6 +1109,10 @@ fn an_attachment_count_names_the_host_the_account_resolves() {
 const STRONG_BACK: &str = record!("097992a9-7b88-4c3f-8191-1ff10a4a735d");
 const EARNEST_FELLOWSHIP: &str = record!("26f87a39-29ed-4649-b5d8-204f6a40a41d");
 const ABSOLUTE_LAW: &str = record!("f4aa8391-34d5-4ad2-a981-9aa08f8229db");
+const ETCHED_CHAMPION: &str = record!("7cd7102d-6413-4f46-9434-9130aefa2f88");
+const WHITE_WARD: &str = record!("860468b3-625a-4663-a5ae-336ae10fc7d0");
+const EMPTY_SHRINE_KANNUSHI: &str = record!("39a32629-8b05-4539-9ce7-1a6e467d0064");
+const RIDERS_OF_GAVONY: &str = record!("60dabe9e-4872-4aec-9e8e-35358b3b7dd5");
 
 /// Strong Back's "+2/+2 for each Aura and Equipment attached to it": the
 /// account resolves "it" to the enchanted creature, so the count's host is
@@ -1134,10 +1138,12 @@ fn strong_back_counts_attachments_to_the_enchanted_creature() {
     );
 }
 
-/// CR 702.16a, 702.16g, 105.2: "All creatures have protection from red"
-/// (Absolute Law) and "Each creature has protection from its own colors"
-/// (Earnest Fellowship), whose "its" the account resolves to each
-/// recipient. Both lower.
+/// CR 702.16a, 702.16g, 105.2: granted protection from a named colour
+/// (Absolute Law), from each colour (Etched Champion) and from each of a
+/// recipient's own colours (Earnest Fellowship, whose "its" the account
+/// resolves to each recipient) lowers. The colours of other objects, a
+/// non-colour quality and an attachment exception ("This effect doesn't
+/// remove this Aura", CR 702.16c-d) stay located.
 #[test]
 fn granted_protection_from_colors_lowers() {
     let refs = account_refs(EARNEST_FELLOWSHIP, 0, None).unwrap();
@@ -1145,7 +1151,20 @@ fn granted_protection_from_colors_lowers() {
         refs.get("/effect/modifiers/0/abilities/0/keyword/from/0/what"),
         Some(ResolvedRef::BoundVar(_))
     ));
-    for raw in [ABSOLUTE_LAW, EARNEST_FELLOWSHIP] {
+    for raw in [ABSOLUTE_LAW, ETCHED_CHAMPION, EARNEST_FELLOWSHIP] {
         assert_eq!(compiled(raw), Ok(()));
+    }
+    for (raw, reason) in [
+        (
+            EMPTY_SHRINE_KANNUSHI,
+            "static:modifier:protection:colors-of",
+        ),
+        (RIDERS_OF_GAVONY, "static:modifier:protection:filter"),
+        (
+            WHITE_WARD,
+            "static:modifier:protection:attachment-exception",
+        ),
+    ] {
+        assert_eq!(compiled(raw), Err(reason.into()));
     }
 }

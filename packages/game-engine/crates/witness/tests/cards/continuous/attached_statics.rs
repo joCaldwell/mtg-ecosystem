@@ -26,8 +26,11 @@ const KITESAIL_APPRENTICE: &str = fixture!("c2157f2c-a3a4-47aa-b33e-b2c65e11c2e5
 const PILLAR_OF_WAR: &str = fixture!("50b931f9-f843-4129-a4c8-2bb7a051c063");
 const NOVICE_KNIGHT: &str = fixture!("916d2a0d-1c3e-4102-958d-524b6b4df509");
 const BEQUEATHAL: &str = fixture!("2a9054ce-7276-4030-901a-cf6aa18f2b62");
+const GRACEBLADE_ARTISAN: &str = fixture!("2fa4e241-6b2f-4372-8bb6-a876e5ae7c50");
+const GOLEM_SKIN_GAUNTLETS: &str = fixture!("2a956224-8bdb-40d8-8405-2aa29eb228e0");
+const MYR_ADAPTER: &str = fixture!("714f916a-10ac-4c54-b1c7-a97b7ad8b9e5");
 
-fn host(g: &Game, attachment: ObjectId) -> Option<AttachmentHost> {
+pub(super) fn host(g: &Game, attachment: ObjectId) -> Option<AttachmentHost> {
     g.current(attachment).unwrap().attached_to
 }
 
@@ -60,11 +63,16 @@ fn offered_attackers(g: &mut Game) -> Vec<ObjectId> {
 }
 
 fn equip(g: &mut Game, gear: ObjectId, creature: ObjectId) {
+    equip_with(g, gear, 0, creature);
+}
+
+/// Activate `gear`'s printed Equip ability `index` targeting `creature`.
+pub(super) fn equip_with(g: &mut Game, gear: ObjectId, index: u32, creature: ObjectId) {
     Driver::action(
         g,
         Action::ActivateAbility {
             object: gear,
-            ability: ActivatedAbilityIdentity::Printed { index: 0 },
+            ability: ActivatedAbilityIdentity::Printed { index },
         },
     );
     let r = Driver::request(g, u64::MAX);
@@ -278,4 +286,105 @@ fn pillar_of_war_attacks_only_while_enchanted() {
     assert!(!attacks(None));
     assert!(attacks(Some(true)));
     assert!(!attacks(Some(false)));
+}
+
+fn pt(g: &Game, id: ObjectId) -> (Option<Quantity>, Option<Quantity>) {
+    let c = g.characteristics(id).unwrap();
+    (c.power, c.toughness)
+}
+
+fn sized(p: i64, t: i64) -> (Option<Quantity>, Option<Quantity>) {
+    (Some(p.into()), Some(t.into()))
+}
+
+// CR 301.5, 303.4, 613.4c: Graceblade Artisan counts the Auras attached to
+// it as the layer applies: one Aura, two, then one again once Disperse
+// returns Pacifism to its owner's hand.
+#[test]
+fn graceblade_artisan_counts_the_auras_attached_to_it() {
+    let mut g = with(
+        board(&[GRACEBLADE_ARTISAN, BEQUEATHAL, PACIFISM]).seats(2),
+        &[
+            ("Graceblade Artisan", 0, false),
+            ("Bequeathal", 0, true),
+            ("Pacifism", 0, true),
+            ("Disperse", 0, true),
+            ("Forest", 0, false),
+            ("Plains", 0, false),
+            ("Plains", 0, false),
+            ("Island", 0, false),
+            ("Island", 0, false),
+        ],
+    );
+    let artisan = object(&g, 0);
+    assert_eq!(pt(&g, artisan), sized(2, 3));
+    cast_on(&mut g, 1, &[target(artisan)], &[4]);
+    assert_eq!(pt(&g, artisan), sized(4, 5));
+    cast_on(&mut g, 2, &[target(artisan)], &[5, 6]);
+    assert_eq!(pt(&g, artisan), sized(6, 7));
+    checked(&g);
+    let pacifism = object(&g, 2);
+    cast_on(&mut g, 3, &[target(pacifism)], &[7, 8]);
+    assert_eq!(g.zone(pacifism), None);
+    assert_eq!(pt(&g, artisan), sized(4, 5));
+    checked(&g);
+}
+
+// CR 301.5, 613.4c: Golem-Skin Gauntlets counts the Equipment attached to
+// the creature it equips, itself included. Moving Swiftfoot Boots to
+// another creature lowers only the Gauntlets' holder.
+#[test]
+fn golem_skin_gauntlets_count_the_equipment_on_the_equipped_creature() {
+    let mut g = with(
+        board(&[GOLEM_SKIN_GAUNTLETS, SWIFTFOOT_BOOTS]).seats(2),
+        &[
+            ("Grizzly Bears", 0, false),
+            ("Golem-Skin Gauntlets", 0, false),
+            ("Swiftfoot Boots", 0, false),
+            ("Grizzly Bears", 0, false),
+            ("Plains", 0, false),
+            ("Plains", 0, false),
+            ("Plains", 0, false),
+            ("Plains", 0, false),
+        ],
+    );
+    let [bears, gauntlets, boots, other] = [0, 1, 2, 3].map(|card| object(&g, card));
+    equip(&mut g, gauntlets, bears);
+    assert_eq!(pt(&g, bears), sized(3, 2));
+    equip(&mut g, boots, bears);
+    assert_eq!(pt(&g, bears), sized(4, 2));
+    equip(&mut g, boots, other);
+    assert_eq!(host(&g, boots), Some(AttachmentHost::Object(other)));
+    assert_eq!(pt(&g, bears), sized(3, 2));
+    assert_eq!(pt(&g, other), sized(2, 2));
+    checked(&g);
+}
+
+// CR 208.3, 301.5c, 704.5n: Myr Adapter counts its Equipment. Once
+// Enchantmentize makes it a noncreature, the Boots become unattached, the
+// count is zero and it has no power or toughness.
+#[test]
+fn myr_adapter_stops_counting_once_it_is_not_a_creature() {
+    let mut g = with(
+        board(&[MYR_ADAPTER, SWIFTFOOT_BOOTS, ENCHANTMENTIZE]).seats(2),
+        &[
+            ("Myr Adapter", 0, false),
+            ("Swiftfoot Boots", 0, false),
+            ("Enchantmentize", 0, true),
+            ("Plains", 0, false),
+            ("Island", 0, false),
+            ("Island", 0, false),
+            ("Island", 0, false),
+            ("Island", 0, false),
+        ],
+    );
+    let [myr, boots] = [0, 1].map(|card| object(&g, card));
+    assert_eq!(pt(&g, myr), sized(1, 1));
+    equip(&mut g, boots, myr);
+    assert_eq!(pt(&g, myr), sized(2, 2));
+    cast_on(&mut g, 2, &[target(myr)], &[4, 5, 6, 7]);
+    assert!(!g.characteristics(myr).unwrap().has_type(CardKind::Creature));
+    assert_eq!(host(&g, boots), None);
+    assert_eq!(pt(&g, myr), (None, None));
+    checked(&g);
 }
