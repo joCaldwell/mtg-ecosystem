@@ -2924,6 +2924,14 @@ export type TriggerCondition = {
 export type CreatureRestriction =
   "cant_attack" | "cant_block" | "cant_be_blocked" | "cant_attack_or_block" | "can_block_only_flying";
 /**
+ * CR 101.2: an action a player rule says a player can't take. Each is
+ * enforced where the action would happen.
+ *
+ * This interface was referenced by `SeatResume`'s JSON-Schema
+ * via the `definition` "PlayerAction".
+ */
+export type PlayerAction = "gain_life" | "lose_life" | "lose_game" | "win_game";
+/**
  * This interface was referenced by `SeatResume`'s JSON-Schema
  * via the `definition` "PlayerStatus".
  */
@@ -3912,6 +3920,11 @@ export interface VisiblePlayer {
    * (restriction, color) buckets; the visible total is `mana` plus these.
    */
   restricted_mana?: RestrictedMana[];
+  /**
+   * CR 101.2: actions a static rule now forbids this player, sorted.
+   * Absent means the server proved no such rule applies.
+   */
+  restrictions?: PlayerAction[];
   status: PlayerStatus;
 }
 /**

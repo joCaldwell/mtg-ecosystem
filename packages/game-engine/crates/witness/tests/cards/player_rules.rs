@@ -69,12 +69,11 @@ fn catalog() -> Catalog {
     catalog
 }
 
-/// Seat 0's main phase in a three-player game, so one loss doesn't end it.
+/// Seat 0's main phase in a four-seat witness game, so one loss doesn't
+/// end it.
 /// Each entry is (name, controller, in hand); object ids follow the order.
 fn board(cards: &[(&str, u8, bool)]) -> Board {
-    let mut board = Board::new(catalog(), "player-rules")
-        .step(TurnStep::PrecombatMain)
-        .seats(3);
+    let mut board = Board::new(catalog(), "player-rules").step(TurnStep::PrecombatMain);
     for &(name, seat, hand) in cards {
         board = board.permanent_or_hand(name, seat, seat, hand);
     }
@@ -82,7 +81,7 @@ fn board(cards: &[(&str, u8, bool)]) -> Board {
 }
 
 fn game(board: Board) -> Game {
-    let mut g = Game::with_trace(board.seats(3).prepare(), TraceMode::Detailed);
+    let mut g = Game::with_trace(board.prepare(), TraceMode::Detailed);
     Driver::request(&mut g, u64::MAX);
     checked(&g);
     g
@@ -204,6 +203,7 @@ fn platinum_emperion_keeps_its_controllers_life_total() {
                 },
                 vec![],
                 vec![],
+                vec![],
             ]
         );
         let changed = |delta: i64| if emperion { 0 } else { delta };
@@ -294,7 +294,10 @@ fn erebos_stops_only_opponents_gaining_life() {
         } else {
             vec![]
         };
-        assert_eq!(restrictions(&g), [vec![], blocked.clone(), blocked]);
+        assert_eq!(
+            restrictions(&g),
+            [vec![], blocked.clone(), blocked.clone(), blocked]
+        );
         let (mine, theirs) = (life(&g, P0), life(&g, P1));
         let target = object(&g, 4);
         resolve(&mut g, 2, vec![target]);
@@ -329,6 +332,7 @@ fn platinum_angel_holds_off_a_life_loss_until_it_leaves() {
                 restrictions(&g),
                 [
                     vec![PlayerAction::LoseGame],
+                    vec![PlayerAction::WinGame],
                     vec![PlayerAction::WinGame],
                     vec![PlayerAction::WinGame]
                 ]
@@ -396,6 +400,7 @@ fn abyssal_persecutor_keeps_opponents_in_the_game() {
                 restrictions(&g),
                 [
                     vec![PlayerAction::WinGame],
+                    vec![PlayerAction::LoseGame],
                     vec![PlayerAction::LoseGame],
                     vec![PlayerAction::LoseGame]
                 ]
