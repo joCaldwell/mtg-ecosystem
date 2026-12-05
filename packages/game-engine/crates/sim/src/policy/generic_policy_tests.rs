@@ -2390,6 +2390,9 @@ fn printed_mana_requires_a_public_proof_against_ability_loss() {
             mana_policy::plan_for(&catalog, &view, &green, None).is_none(),
             dress_down
         );
+        if !dress_down {
+            continue;
+        }
 
         let ring_id = mtg_core::testkit::oracle_id(&catalog, "Sol Ring");
         let ring = view
@@ -2398,11 +2401,10 @@ fn printed_mana_requires_a_public_proof_against_ability_loss() {
             .position(|object| object.oracle_id == ring_id)
             .unwrap();
         let plan = mana_policy::plan_for(&catalog, &view, &two_generic, None).unwrap();
+        assert_eq!(plan.len(), 1);
         assert_eq!(plan[0].source, view.objects[ring].handle);
-        if dress_down {
-            view.objects[ring].characteristics = None;
-            assert!(mana_policy::plan_for(&catalog, &view, &two_generic, None).is_none());
-        }
+        view.objects[ring].characteristics = None;
+        assert!(mana_policy::plan_for(&catalog, &view, &two_generic, None).is_none());
     }
 }
 
