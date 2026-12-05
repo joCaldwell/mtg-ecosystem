@@ -4,6 +4,7 @@ import { useDrop } from './play-drop.tsx';
 import { amountIsZero, candidateCount, readOnlyAdapter, type PlayMenuItem, type PlaySeat } from './play-model.ts';
 import { PlayBadgeView } from './PlayCard.tsx';
 import { PlayCounterPanel } from './PlayCounters.tsx';
+import { FIT } from './play-fit.ts';
 import { PlayIcon } from './PlayIcon.tsx';
 import { PlayMenu } from './PlayMenu.tsx';
 import styles from './PlaySeat.module.css';
@@ -71,6 +72,9 @@ export function PlaySeatView({ seat, width, lit = false, self = false, shown: sh
   const candidate = host.candidate?.(seat.id) ?? null;
   // Candidates on a board the field does not show: the chip shows it.
   const choices = onShow && !showing ? candidateCount(seat.cards, host) : 0;
+  // A narrow seat holding a choice gives its life steps' room to the name,
+  // the choice and its count; the total still edits on click.
+  const tight = width !== undefined && width < FIT.seatSteps && (candidate !== null || choices > 0);
   const add = !self && adapter.addToSeat && (() => adapter.addToSeat!(seat.id));
   // The seat menu (such as attacking this player) is the host's, read-only or not.
   const seatItems = host.seatMenu?.(seat.id) ?? [];
@@ -92,7 +96,7 @@ export function PlaySeatView({ seat, width, lit = false, self = false, shown: sh
   const marks = outcome || refused || shown.length > 0 || active.length > 0;
   return <section ref={drop.ref} className={styles.seat} style={tone} aria-label={seat.name} data-play-seat={seat.id} data-play-keep=""
     data-lit={lit || undefined} data-attacked={attackers > 0 || undefined} data-show={onShow ? '' : undefined}
-    data-shown={showing || undefined} data-self={self || undefined} data-candidate={candidate ? '' : undefined} data-choices={choices > 0 || undefined} aria-current={seat.active || undefined} {...drop.state} {...drop.handlers}
+    data-shown={showing || undefined} data-self={self || undefined} data-candidate={candidate ? '' : undefined} data-choices={choices > 0 || undefined} data-tight={tight || undefined} aria-current={seat.active || undefined} {...drop.state} {...drop.handlers}
     onClick={(e) => {
       // Only the chip's own surface shows the board: not its controls, nor a
       // panel or menu whose events bubble here through React.

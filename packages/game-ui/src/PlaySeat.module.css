@@ -83,6 +83,9 @@
 .more { inline-size: 1.5rem; block-size: 1.5rem; margin-inline-start: .25rem; }
 .seat:is(:hover, :focus-within) .more, .more[aria-expanded='true'] { color: var(--game-text); }
 .more:hover, .more[aria-expanded='true'] { background: rgb(255 255 255 / .1); }
+/* A narrow seat holding a choice (FIT.seatSteps) drops its steps. */
+.seat[data-tight] .step { display: none; }
+.seat[data-tight] .ring { margin-inline-end: .625rem; }
 .add { display: none; inline-size: 1.25rem; block-size: 1.25rem; border-radius: .3125rem; }
 .seat:is(:hover, :has(:focus-visible)) .add { display: grid; }
 .add:hover { color: var(--game-text); background: rgb(255 255 255 / .08); }

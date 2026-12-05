@@ -78,6 +78,7 @@ export const FIT = {
   seatPill: 168, // a seat that left the game
   seatPillMin: 112, // its narrowest, its label cut short, before a live seat wraps
   seatFloor: 208, // a live seat's narrowest: its life steps and ring, a name and its menu
+  seatSteps: 320, // below this, a seat holding a choice drops its life steps for the choice and its count
   seatGap: 6, // between seats, and the band's inset around them: one unit
   seatTop: 4, // the field's top room under the band
   overlapLimit: .3, // the least of each hand card shown before the hand scrolls
