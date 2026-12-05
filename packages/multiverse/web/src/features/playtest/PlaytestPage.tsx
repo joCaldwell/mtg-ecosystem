@@ -5,7 +5,7 @@ import { useQuery } from "../../api/useQuery.ts";
 import { navigate } from "../../app/routes.ts";
 import { Button, EmptyState, Loading, Page } from "../../ui/index.ts";
 import { NewGameDialog } from "./NewGameDialog.tsx";
-import { PlaytestHeader } from "./PlaytestHeader.tsx";
+import { BarShell, Identity } from "./PlaytestBar.tsx";
 import { PlaytestTable } from "./PlaytestTable.tsx";
 import { usePlaytest } from "./usePlaytest.ts";
 import styles from "./PlaytestTable.module.css";
@@ -33,7 +33,8 @@ export function PlaytestPage({ deckId }: { deckId: number }) {
     // leaves the way it came.
     return (
       <GameSurface className={styles.page}>
-        <PlaytestHeader deckId={deckId} title={state.deck.name} />
+        <BarShell identity={<Identity deckId={deckId} name={state.deck.name}
+          commanders={state.cards.filter((c) => c.role === "commander" && !c.maybe)} />} />
         <TableMat className={styles.emptyMat} />
         <NewGameDialog
           deckName={state.deck.name}

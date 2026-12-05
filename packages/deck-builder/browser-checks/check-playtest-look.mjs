@@ -116,8 +116,8 @@ try {
   assert.equal(await bottom.count(), 1);
   // Another count prompt takes the strip's place; cancelled, the strip
   // comes back with its placements.
-  await page.getByRole('button', { name: 'More' }).click();
-  await page.getByText('Draw several…', { exact: true }).click();
+  await page.getByRole('button', { name: 'Game', exact: true }).click();
+  await page.locator('[focusgroup~="menu"] button, [role="menuitem"]').filter({ hasText: /^Draw several…/ }).click();
   const drawPrompt = page.getByRole('dialog', { name: 'Library', exact: true });
   await drawPrompt.waitFor();
   assert.equal(await drawPrompt.getByRole('button', { name: 'Draw', exact: true }).getAttribute('aria-pressed'), 'true', 'the panel opens on Draw');

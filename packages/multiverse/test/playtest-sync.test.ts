@@ -21,25 +21,31 @@ class Server {
     this.version++;
     return this.view();
   }
+  act(version: number) {
+    if (version !== this.version) throw new Error("This table changed in another tab");
+    this.version++;
+    return this.view();
+  }
 }
 
 /** Every request waits until the test serves it (the server applies it) and
  * delivers its response, separately, so any interleaving can be replayed. */
 function harness(server: Server) {
-  interface Call { kind: string; body?: unknown; commit(): void; deliver(): void; committed: boolean }
+  interface Call { kind: string; body?: unknown; commit(): void; deliver(): void; lose(): void; committed: boolean }
   const calls: Call[] = [];
   const timers: (() => void)[] = [];
   const call = <T>(kind: string, run: () => T, body?: unknown) => new Promise<T>((resolve, reject) => {
     let outcome: { ok: T } | { err: unknown } | null = null;
     const entry: Call = { kind, body, committed: false,
       commit() { entry.committed = true; try { outcome = { ok: run() }; } catch (err) { outcome = { err }; } },
-      deliver() { calls.splice(calls.indexOf(entry), 1); if (outcome && "ok" in outcome) resolve(outcome.ok); else reject(outcome?.err); } };
+      deliver() { calls.splice(calls.indexOf(entry), 1); if (outcome && "ok" in outcome) resolve(outcome.ok); else reject(outcome?.err); },
+      lose() { calls.splice(calls.indexOf(entry), 1); reject(new Error("The connection dropped")); } };
     calls.push(entry);
   });
   const io: SyncIO = {
     get: () => call("get", () => ({ playtest: server.view() })),
     saveUi: (_id, version, patch) => call("saveUi", () => ({ playtest: server.saveUi(version, patch) }), patch),
-    act: () => { throw new Error("unused"); },
+    act: (_id, version, action) => call("act", () => ({ playtest: server.act(version) }), action),
     start: () => { throw new Error("unused"); },
     observe: () => { throw new Error("unused"); },
     scratch: { read: () => null, write: () => {}, remove: () => {} },
@@ -58,6 +64,8 @@ function harness(server: Server) {
     /** The server applies the next waiting request of this kind; its response is held. */
     commit: async (kind: string) => { await settle(); const c = find(kind); c.commit(); return c; },
     respond: async (kind: string) => { await settle(); const c = find(kind); if (!c.committed) c.commit(); c.deliver(); await settle(); return c; },
+    /** The response never arrives, whether or not the server applied it. */
+    lose: async (kind: string, applied: boolean) => { await settle(); const c = find(kind); if (applied) c.commit(); c.lose(); await settle(); },
     waiting: (kind: string) => calls.filter((c) => c.kind === kind).length,
     /** The save debounce elapses. */
     tick: async () => { const run = timers.splice(0); for (const t of run) t(); await settle(); },
@@ -162,4 +170,28 @@ test("rereads merge per field and never go back; the open viewer is never saved 
   assert.deepEqual(mergeUi(local, saved, (f) => f === "selected", { a: {}, b: {} }),
     { selected: ["a"], pinned: "b", draft: saved.draft });
   assert.equal("viewer" in tableUi({ ...local, viewer: "graveyard" }), false);
+});
+
+test("a failed table action is never retried: Reload settles whether it landed, and only UI fields retry", async () => {
+  for (const applied of [true, false]) {
+    const server = new Server();
+    const { tab, respond, lose, waiting, tick } = await opened(server);
+    const done = tab.act({ type: "draw", count: 1 });
+    await lose("act", applied);
+    assert.equal(await done, null);
+    assert.deepEqual([tab.state.status, tab.state.failure], ["failed", "action"]);
+    // Retry rereads rather than sending the action again.
+    void tab.retrySave();
+    assert.equal(waiting("act"), 0);
+    await respond("get");
+    assert.deepEqual([tab.state.error, tab.state.failure, tab.state.landed], [null, null, applied]);
+    // A failed UI save is retried as a write.
+    tab.editUi({ selected: ["c1"] });
+    await tick();
+    await lose("saveUi", false);
+    assert.equal(tab.state.failure, "ui");
+    void tab.retrySave();
+    await respond("saveUi");
+    assert.deepEqual([tab.state.status, server.ui.selected], ["saved", ["c1"]]);
+  }
 });
