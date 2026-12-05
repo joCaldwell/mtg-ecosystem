@@ -133,11 +133,8 @@ fn entry_catalog(records: &[&str]) -> Catalog {
         let mtg_compiler::CompileResult::Lowered { definition } = lowered else {
             panic!("entry choice fixture failed to lower: {lowered:?}");
         };
-        catalog.definitions.push(*definition);
+        insert_mana_fixture(&mut catalog, *definition);
     }
-    catalog
-        .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
     catalog
 }
 
@@ -325,10 +322,7 @@ fn split_development_plays_a_land_first_and_retries_only_the_other_half() {
     ) else {
         panic!("expected the frozen split spell")
     };
-    catalog.definitions.push(*definition);
-    catalog
-        .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
+    insert_mana_fixture(&mut catalog, *definition);
 
     let mut v = board::view();
     let seat = v.viewer;
@@ -1788,8 +1782,7 @@ fn life_payment_activation_respects_affordability_and_offered_candidates() {
         panic!("Greed lowers");
     };
     let mut c = mtg_compiler::catalog::embedded_catalog("witness").unwrap();
-    c.definitions.push(*greed);
-    c.definitions.sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
+    insert_mana_fixture(&mut c, *greed);
     let mut v = board::view();
     v.active = Some(v.viewer);
     v.turn.step = TurnStep::PrecombatMain;
