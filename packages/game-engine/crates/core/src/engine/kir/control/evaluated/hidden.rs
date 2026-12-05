@@ -320,6 +320,7 @@ fn validate_sample(txn: &RulesTxn, task: &Task, state: &StepProgress) -> Result<
             player,
             amount: Some(amount),
             random: true,
+            what: None,
         },
     )) = txn.node_at(task)?.0.verb().and_then(Verb::evaluated)
     else {

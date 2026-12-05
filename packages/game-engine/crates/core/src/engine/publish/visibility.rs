@@ -819,7 +819,8 @@ fn visible_to(txn: &RulesTxn, viewer: PlayerId, object: &Object) -> bool {
     {
         return true;
     }
-    // CR 701.20e: a card a player alone looks at, while they look.
+    // CR 701.20a, 701.20e: a card revealed to every player, or one a
+    // player alone looks at, while the inspection's body is performed.
     if txn.inspection_visible(viewer, object.id) {
         return true;
     }
@@ -1724,7 +1725,7 @@ fn publish_full(
                 .active_private_library_prefix()
                 .is_some_and(|(chooser, _)| chooser == viewer)
             || _txn.search_library_viewer() == Some(viewer)
-            || _txn.private_inspection_viewer(viewer)
+            || _txn.inspection_viewer(viewer)
             || matches!(
                 _txn.state.rules.frame,
                 Frame::ResolutionChoice { .. }

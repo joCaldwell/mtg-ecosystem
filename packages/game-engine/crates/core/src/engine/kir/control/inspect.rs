@@ -24,17 +24,18 @@ impl RulesTxn {
         inspected_cards_impl(self, task, viewer, source)
     }
 
-    /// CR 701.20a, 701.20e: a live `viewer` sees the cards they alone look
-    /// at for as long as the look's body is performed, wherever they are.
+    /// CR 701.20a, 701.20e: a live `viewer` sees the cards revealed to every
+    /// player or looked at by them alone for as long as the inspection's
+    /// body is performed, wherever those cards are.
     #[inline]
     pub(in crate::engine) fn inspection_visible(&self, viewer: PlayerId, object: ObjectId) -> bool {
         inspection_visible(self, viewer, object)
     }
 
-    /// Whether `viewer` is looking at cards only they see.
+    /// Whether `viewer` sees inspected cards: their own look or a reveal.
     #[inline]
-    pub(in crate::engine) fn private_inspection_viewer(&self, viewer: PlayerId) -> bool {
-        private_inspection_viewer(self, viewer)
+    pub(in crate::engine) fn inspection_viewer(&self, viewer: PlayerId) -> bool {
+        inspection_viewer(self, viewer)
     }
 
     /// Remember what each seat saw: a reveal in every seat, a look in the
@@ -59,11 +60,13 @@ fn inspected_cards_impl(
 }
 fn inspection_visible(txn: &RulesTxn, viewer: PlayerId, object: ObjectId) -> bool {
     matches!(&txn.state.rules.frame, Frame::Kernel { task }
-            if txn.is_live(viewer) && task.inspection_shows(object, Shown::Only(viewer)))
+            if txn.is_live(viewer)
+                && (task.inspection_shows(object, Shown::Only(viewer))
+                    || task.inspection_shows(object, Shown::All)))
 }
-fn private_inspection_viewer(txn: &RulesTxn, viewer: PlayerId) -> bool {
+fn inspection_viewer(txn: &RulesTxn, viewer: PlayerId) -> bool {
     matches!(&txn.state.rules.frame, Frame::Kernel { task }
-            if txn.is_live(viewer) && task.looks_privately(viewer))
+            if txn.is_live(viewer) && task.inspected_by(viewer))
 }
 fn remember_inspection_impl(
     txn: &mut RulesTxn,

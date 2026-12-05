@@ -7,6 +7,7 @@ use super::*;
 use crate::step_shape::{PlainMove, is_evaluated, plain_move, reads_x};
 
 pub(crate) mod card_result;
+mod choose_object;
 mod combat;
 mod continuous;
 mod copy_spell;
@@ -1255,6 +1256,8 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
         // looked-at prefix is consumed with its put by the block loop.
         E::LookAt(_) => look::inspect(cx, s),
         E::Reveal(_) => reveal::inspect(cx, s),
+        // CR 608.2d: a choice among the cards of an inspected hand.
+        E::ChooseObject(_) => choose_object::lower(cx, s),
         E::GainControl(e) => {
             reads_only(s, &["who", "what", "duration"])?;
             continuous::control(cx, &e.who, &e.what, e.duration.as_deref())
@@ -1520,7 +1523,6 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
         | E::LoseCounters(_)
         | E::GetEmblem(_)
         | E::DeclareTarget(_)
-        | E::ChooseObject(_)
         | E::ChooseFriendOrFoe(_)
         | E::Color(_)
         | E::CardType(_)

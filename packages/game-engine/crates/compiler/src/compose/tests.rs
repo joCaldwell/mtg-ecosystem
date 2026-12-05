@@ -914,7 +914,7 @@ fn printed_life_and_discard_lower() {
     ));
     assert!(matches!(
         only_verb(&lower(archive, HYMN).unwrap()),
-        Verb::Discard { player: PlayerExpr::Is { who: kir::Ref::Target { slot: 0 } }, amount: Some(amount), random: true }
+        Verb::Discard { player: PlayerExpr::Is { who: kir::Ref::Target { slot: 0 } }, amount: Some(amount), random: true, what: None }
             if *amount == Amount::fixed(2)
     ));
 }
@@ -999,7 +999,7 @@ fn linked_counts_read_the_cards_discarded_this_way() {
     assert!(syphon.spell.as_ref().unwrap().targets.is_empty());
     let [discard, draw] = linked_verbs(&syphon);
     assert!(matches!(discard,
-        Verb::Discard { player: PlayerExpr::Where { .. }, amount: Some(amount), random: false }
+        Verb::Discard { player: PlayerExpr::Where { .. }, amount: Some(amount), random: false, what: None }
             if *amount == Amount::fixed(1)));
     assert!(
         matches!(draw, Verb::Draw { player, amount } if player.is_you() && *amount == result(vec![]))
@@ -1008,7 +1008,7 @@ fn linked_counts_read_the_cards_discarded_this_way() {
     let verdict = lower(archive, VERDICT).unwrap();
     let [discard, gain] = linked_verbs(&verdict);
     assert!(matches!(discard,
-        Verb::Discard { player: PlayerExpr::Is { who: kir::Ref::Target { slot: 0 } }, amount: Some(amount), random: false }
+        Verb::Discard { player: PlayerExpr::Is { who: kir::Ref::Target { slot: 0 } }, amount: Some(amount), random: false, what: None }
             if *amount == Amount::fixed(2)));
     let land = vec![kir::Atom::Type {
         kind: CardKind::Land,
