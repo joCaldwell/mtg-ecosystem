@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { changePlaytest, getPlaytest, savePlaytestUi, startPlaytest } from "../src/playtest/service.ts";
 import type { PlaytestAction, PlaytestView } from "../src/playtest/service.ts";
+import { exportAccount } from "../src/accounts.ts";
 import { OWNER } from "./actors.ts";
 import { add, newDeck, testDb } from "./helpers.ts";
 
@@ -159,6 +160,23 @@ test("an unreadable session asks for a new test instead of being misread", () =>
   const t = table();
   t.db.prepare("UPDATE playtest_sessions SET payload_json = ? WHERE deck_id = ?").run(JSON.stringify({ format: 1, frame: {} }), t.deck);
   assert.throws(() => getPlaytest(t.db, OWNER, t.deck), /start a new session/);
+});
+
+test("replacing an unreadable session keeps its exact bytes, owned with the account", () => {
+  const t = table();
+  const raw = JSON.stringify({ format: 1, frame: {}, note: "unreadable" });
+  t.db.prepare("UPDATE playtest_sessions SET payload_json = ? WHERE deck_id = ?").run(raw, t.deck);
+  // Retry reads it again and changes nothing.
+  assert.throws(() => getPlaytest(t.db, OWNER, t.deck), /start a new session/);
+  const kept = () => t.db.prepare("SELECT deck_id, user_id, payload_json FROM playtest_unreadable").all().map((r) => ({ ...r }));
+  assert.deepEqual(kept(), []);
+  const fresh = startPlaytest(t.db, OWNER, t.deck, { mode: "commander", replace: true });
+  assert.equal(fresh.session.past.length, 0);
+  assert.deepEqual(kept(), [{ deck_id: t.deck, user_id: OWNER.user_id, payload_json: raw }]);
+  // A readable session replaced later is not copied there.
+  startPlaytest(t.db, OWNER, t.deck, { mode: "commander", replace: true, session_id: fresh.session.id, expected_version: fresh.session.version });
+  assert.equal(kept().length, 1);
+  assert.deepEqual(exportAccount(t.db, OWNER).tables.playtest_unreadable?.map((r) => r.payload_json), [raw]);
 });
 
 const ids = (t: ReturnType<typeof table>) => t.view.session.frame.zones;
@@ -1401,4 +1419,59 @@ test("an active seat that leaves keeps its turn without acting: the step moves, 
     t.act({ type: "next-turn" });
     assert.deepEqual([f().active, f().turn], [0, 2]);
   }
+});
+
+test("a new game is one undo step under the table's rule, dealt from the saved deck", () => {
+  const t = table([], 2);
+  t.act({ type: "draw", count: 2 });
+  const before = t.view.session;
+  // The saved deck changes after the game began.
+  add(t.db, t.deck, "id-ball");
+  t.act({ type: "new-game" });
+  let s = t.view.session;
+  assert.equal(s.id, before.id);
+  assert.equal(s.frame.opening.stage, "choosing");
+  assert.equal(s.frame.opening.mode, "practice");
+  assert.equal(s.frame.turn, 0);
+  assert.equal(s.frame.zones.hand.length, 7);
+  assert.deepEqual(s.frame.stats, { drawn: 0, lands: 0, spells: 0, since_turn: null });
+  assert.deepEqual(s.frame.opponents.map((o) => [o.life, o.deck]), [[40, null], [40, null]]);
+  assert.ok(Object.values(s.frame.objects).some((o) => o.oracle_id === "id-ball"));
+  const revision = s.deck_revision;
+  assert.ok(revision > before.deck_revision);
+  assert.deepEqual(s.frame.game, { step: before.frame.step + 1, deck_revision: revision });
+  // No log entry, so clients older than it still read the log.
+  assert.deepEqual(s.log, before.log);
+  assert.ok(t.view.computed.can_undo);
+  // Undo restores the old game whole, with the revision it was dealt from;
+  // redo deals the new one again.
+  t.act({ type: "undo" });
+  s = t.view.session;
+  assert.deepEqual(s.frame, { ...before.frame, game: { step: 0, deck_revision: before.deck_revision } });
+  assert.equal(s.deck_revision, before.deck_revision);
+  assert.ok(s.cards["id-ball"]);
+  t.act({ type: "redo" });
+  assert.equal(t.view.session.frame.opening.stage, "choosing");
+  assert.equal(t.view.session.deck_revision, revision);
+  // Allowed while a hand is still being chosen, as often as wanted.
+  t.act({ type: "new-game" });
+  assert.equal(t.view.session.frame.zones.hand.length, 7);
+  // Back in the first game, an observation drafted now names its revision.
+  t.act({ type: "undo" });
+  s = t.act({ type: "undo" }).session;
+  assert.equal(s.deck_revision, before.deck_revision);
+  const saved = savePlaytestUi(t.db, OWNER, t.deck, { session_id: s.id, expected_version: s.version, ui: { draft: { text: "Too slow", oracle_id: null, request_id: s.ui.draft.request_id } } });
+  assert.equal(saved.session.ui.draft.deck_revision, before.deck_revision);
+});
+
+test("a new game seats the opponent count last chosen on any deck, as a fresh start does", () => {
+  const a = table([], 2);
+  const db = a.db, other = newDeck(db);
+  add(db, other, "id-atraxa", { role: "commander" });
+  add(db, other, "id-forest", { quantity: 20 });
+  let b = startPlaytest(db, OWNER, other, { mode: "commander" });
+  b = changePlaytest(db, OWNER, other, { session_id: b.session.id, expected_version: b.session.version, action: { type: "opponents", count: 1 } });
+  assert.equal(b.session.frame.opponents.length, 1);
+  a.act({ type: "new-game" });
+  assert.equal(a.view.session.frame.opponents.length, 1);
 });
