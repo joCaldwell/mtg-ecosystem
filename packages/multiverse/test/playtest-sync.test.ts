@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import type { PlaytestAction, PlaytestUiPatch, PlaytestView } from "../web/src/api/client.ts";
+import type { LeanPlaytest, PlaytestAction, PlaytestReply, PlaytestUiPatch, PlaytestView } from "../web/src/api/client.ts";
 import { PlaytestSync, type SyncIO } from "../web/src/features/playtest/playtestSync.ts";
 import { isStale, mergeUi, tableUi } from "../web/src/features/playtest/uiSync.ts";
 
@@ -43,9 +43,26 @@ function predictMove(held: PlaytestView, action: PlaytestAction): PlaytestView |
 }
 const moved = (view: PlaytestView | null) => (view?.session.frame as unknown as { moved: string[] }).moved;
 
+/** How the server answers writes: lean (the change from the table the write
+ * was sent against, as the backend's `?reply=lean`) or whole, as a server
+ * from before lean replies does. Each harness test runs both ways. */
+let replies: "lean" | "full" = "lean";
+const both = (name: string, run: () => Promise<void>) => {
+  for (const mode of ["lean", "full"] as const) test(`${name} (${mode} replies)`, () => { replies = mode; return run(); });
+};
+/** A stand-in lean reply: the base it was sent against and the saved table. */
+type Lean = { base: { id: string; version: number }; whole: PlaytestView };
+const answer = (version: number, saved: PlaytestView): PlaytestReply => replies === "full" ? { playtest: saved }
+  : { playtest_lean: { base: { id: "s", version }, whole: saved } as unknown as LeanPlaytest };
+const expand: SyncIO["expand"] = (held, reply) => {
+  const lean = reply as unknown as Lean;
+  if (held.session.id !== lean.base.id || held.session.version !== lean.base.version) throw new Error("another table");
+  return lean.whole;
+};
+
 /** Every request waits until the test serves it (the server applies it) and
  * delivers its response, separately, so any interleaving can be replayed. */
-function harness(server: Server, predict: SyncIO["predict"] = () => null) {
+function harness(server: Server, predict: SyncIO["predict"] = () => null, expandReply: SyncIO["expand"] = expand) {
   interface Call { kind: string; body?: unknown; commit(): void; deliver(): void; lose(): void; committed: boolean }
   const calls: Call[] = [];
   const timers: (() => void)[] = [];
@@ -58,10 +75,12 @@ function harness(server: Server, predict: SyncIO["predict"] = () => null) {
     calls.push(entry);
   });
   const io: SyncIO = {
-    get: () => call("get", () => ({ playtest: server.view() })),
-    saveUi: (_id, version, patch) => call("saveUi", () => ({ playtest: server.saveUi(version, patch) }), patch),
-    act: (_id, version, action) => call("act", () => ({ playtest: server.act(version, action) }), action),
+    get: (held) => call("get", () => replies === "lean" && held?.id === "s" && held.version === server.version
+      ? { playtest_held: held } : { playtest: server.view() }, held),
+    saveUi: (_id, version, patch) => call("saveUi", () => answer(version, server.saveUi(version, patch)), patch),
+    act: (_id, version, action) => call("act", () => answer(version, server.act(version, action)), action),
     predict,
+    expand: expandReply,
     start: () => { throw new Error("unused"); },
     observe: () => { throw new Error("unused"); },
     scratch: { read: () => null, write: () => {}, remove: () => {} },
@@ -88,8 +107,8 @@ function harness(server: Server, predict: SyncIO["predict"] = () => null) {
   };
 }
 
-async function opened(server: Server, predict?: SyncIO["predict"]) {
-  const h = harness(server, predict);
+async function opened(server: Server, predict?: SyncIO["predict"], expandReply?: SyncIO["expand"]) {
+  const h = harness(server, predict, expandReply);
   const tab = new PlaytestSync(1, h.io);
   tab.mount();
   await h.respond("get");
@@ -97,7 +116,7 @@ async function opened(server: Server, predict?: SyncIO["predict"]) {
   return { tab, ...h };
 }
 
-test("a tab never writes back a draft it did not change over another tab's note", async () => {
+both("a tab never writes back a draft it did not change over another tab's note", async () => {
   const server = new Server();
   const { tab, respond, tick } = await opened(server);
   // Tab A selects; its save waits on the debounce.
@@ -116,7 +135,7 @@ test("a tab never writes back a draft it did not change over another tab's note"
   assert.deepEqual(server.ui.selected, ["c1"]);
 });
 
-test("a selection stays local until its own save is acknowledged, then ends where the server does", async () => {
+both("a selection stays local until its own save is acknowledged, then ends where the server does", async () => {
   const server = new Server();
   const { tab, respond, tick, commit, waiting } = await opened(server);
   // A reread starts; then A selects and its save goes out at version 10.
@@ -149,7 +168,7 @@ test("a selection stays local until its own save is acknowledged, then ends wher
   assert.deepEqual(tab.state.ui.selected, ["c2"]);
 });
 
-test("a delayed acknowledgement never moves the held version back", async () => {
+both("a delayed acknowledgement never moves the held version back", async () => {
   const server = new Server();
   const { tab, respond, tick, commit } = await opened(server);
   // A reread is under way when A's save commits as version 11, its response held.
@@ -188,7 +207,7 @@ test("rereads merge per field and never go back; the open viewer is never saved 
   assert.equal("viewer" in tableUi({ ...local, viewer: "graveyard" }), false);
 });
 
-test("a failed table action is never retried: Reload settles whether it landed, and only UI fields retry", async () => {
+both("a failed table action is never retried: Reload settles whether it landed, and only UI fields retry", async () => {
   for (const applied of [true, false]) {
     const server = new Server();
     const { tab, respond, lose, waiting, tick } = await opened(server);
@@ -212,7 +231,7 @@ test("a failed table action is never retried: Reload settles whether it landed, 
   }
 });
 
-test("a move shows at once, and its confirmation keeps the shown table; a second move queues behind it", async () => {
+both("a move shows at once, and its confirmation keeps the shown table; a second move queues behind it", async () => {
   const server = new Server();
   const { tab, respond, waiting } = await opened(server, predictMove);
   const first = tab.act({ type: "move", ids: ["c1"], zone: "graveyard" });
@@ -230,7 +249,7 @@ test("a move shows at once, and its confirmation keeps the shown table; a second
   assert.deepEqual([server.moved, server.version, tab.state.status], [["c1", "c2"], 12, "saved"]);
 });
 
-test("a refused move puts the table back to the server's and drops the moves queued after it", async () => {
+both("a refused move puts the table back to the server's and drops the moves queued after it", async () => {
   const server = new Server();
   const { tab, respond, waiting } = await opened(server, predictMove);
   const refused = tab.act({ type: "move", ids: ["gone"], zone: "graveyard" });
@@ -247,7 +266,7 @@ test("a refused move puts the table back to the server's and drops the moves que
   assert.deepEqual([server.moved, tab.state.status], [["c1"], "saved"]);
 });
 
-test("a change only the server can work out holds back the table and every change after it", async () => {
+both("a change only the server can work out holds back the table and every change after it", async () => {
   const server = new Server();
   const { tab, respond } = await opened(server, predictMove);
   void tab.act({ type: "shuffle" });
@@ -265,7 +284,7 @@ test("a change only the server can work out holds back the table and every chang
   assert.deepEqual(server.moved, ["c1", "c2"]);
 });
 
-test("a reread that overtakes an action's answer never shows the action twice", async () => {
+both("a reread that overtakes an action's answer never shows the action twice", async () => {
   const server = new Server();
   const { tab, commit, respond } = await opened(server, predictMove);
   // The reread waits for an idle queue; the move is queued just after it.
@@ -277,4 +296,53 @@ test("a reread that overtakes an action's answer never shows the action twice", 
   await respond("act");
   assert.deepEqual(moved((await done)!), ["c2"]);
   assert.deepEqual(moved(tab.state.view), ["c2"]);
+});
+
+test("a reread of the table a tab holds is answered without it; a write's lean reply shows the saved table", async () => {
+  replies = "lean";
+  const server = new Server();
+  const { tab, respond, commit } = await opened(server, predictMove);
+  const done = tab.act({ type: "move", ids: ["c1"], zone: "graveyard" });
+  const shown = tab.state.view;
+  await respond("act");
+  assert.deepEqual(moved((await done)!), ["c1"]);
+  assert.equal(tab.state.view, shown, "a confirmed prediction keeps the shown table");
+  // The change stream's reread names the held table, and keeps it.
+  void tab.reload();
+  const get = await commit("get");
+  assert.deepEqual(get.body, { id: "s", version: 11 });
+  await respond("get");
+  assert.equal(tab.state.view, shown);
+  // Another tab's save: the reread gets the whole table.
+  server.saveUi(server.version, { pinned: "c2" });
+  void tab.reload();
+  await respond("get");
+  assert.deepEqual([tab.state.view?.session.version, tab.state.ui.pinned, tab.state.status], [12, "c2", "saved"]);
+});
+
+test("a lean reply that does not fit the held table is never shown: the table is read again", async () => {
+  replies = "lean";
+  const server = new Server();
+  let misfits = 2;
+  const { tab, respond, lose, waiting } = await opened(server, predictMove, (held, reply) => {
+    if (misfits-- > 0) throw new Error("another table");
+    return expand(held, reply);
+  });
+  // The reply misfits; the reread shows the saved table, the move kept.
+  const done = tab.act({ type: "move", ids: ["c1"], zone: "graveyard" });
+  await respond("act");
+  assert.equal(waiting("get"), 1, "a whole reread follows");
+  await respond("get");
+  assert.deepEqual([moved((await done)!), moved(tab.state.view), tab.state.view?.session.version, tab.state.status],
+    [["c1"], ["c1"], 11, "saved"]);
+  assert.equal(tab.state.rollback, null, "it landed: nothing rolls back");
+  // If that reread fails too, the action is unsettled until Reload reads the table.
+  const next = tab.act({ type: "move", ids: ["c2"], zone: "graveyard" });
+  await respond("act");
+  await lose("get", false);
+  assert.equal(await next, null);
+  assert.deepEqual([tab.state.status, tab.state.failure, moved(tab.state.view)], ["failed", "action", ["c1"]]);
+  void tab.retrySave();
+  await respond("get");
+  assert.deepEqual([moved(tab.state.view), tab.state.landed, tab.state.failure], [["c1", "c2"], true, null]);
 });

@@ -63,7 +63,7 @@ try {
   // Every table action waits; `refuse` answers the next one with a 400.
   const sent = [];
   let answered = 0, refuse = false;
-  await page.route('**/playtest/actions', async (route) => {
+  await page.route(/\/playtest\/actions(?:\?|$)/, async (route) => {
     const body = route.request().postDataJSON();
     sent.push({ at: Date.now(), version: body.expected_version });
     await new Promise((resolve) => setTimeout(resolve, DELAY));
