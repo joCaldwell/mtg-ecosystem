@@ -678,7 +678,7 @@ impl GameTestkit for Game {
             .iter()
             .map(|o| self.occurrence_actuals(before, cause, None, o))
             .collect::<Result<Vec<_>, _>>()?;
-        RulesTxn::collect_triggers(self, before, occurrences, &actuals)
+        RulesTxn::collect_triggers(self, before, occurrences, &actuals, &[])
     }
     fn color_layer(
         &self,

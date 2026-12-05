@@ -981,7 +981,9 @@ fn split_basic_land_searches_put_one_found_land_onto_the_battlefield() {
         Driver::pay(&mut g, &[1, 2, 3]);
         let d = pending(&mut g, quantum);
         assert_eq!((d.player, &d.reason), (PlayerId(0), &Reason::SearchLibrary));
-        assert_eq!(offered(&d), objects(&g, &[4, 6, 7]));
+        let mut offered_lands = offered(&d);
+        offered_lands.sort();
+        assert_eq!(offered_lands, objects(&g, &[4, 6, 7]));
         let Shape::Pick { slots, .. } = &d.shape else {
             panic!("{d:?}")
         };
@@ -1544,6 +1546,112 @@ fn armillary_sphere_reveals_found_lands_before_they_move() {
         assert_eq!(observation(&g, seat).view.known_searched_hand, known);
     }
     assert_eq!(shuffles(&g, 0), 1);
+}
+
+#[test]
+fn armillary_sphere_does_not_publish_the_searched_library_order() {
+    let [mut left, mut right] = [
+        (["Forest", "Island"], [3, 4]),
+        (["Island", "Forest"], [4, 3]),
+    ]
+    .map(|(library, found)| {
+        let mut fixture = board(SPHERE)
+            .permanent_or_hand("Armillary Sphere", 0, 0, false)
+            .permanent_or_hand("Swamp", 0, 0, false)
+            .permanent_or_hand("Swamp", 0, 0, false);
+        for name in library {
+            fixture = fixture.library_card(name, 0);
+        }
+        let mut game = Game::new(fixture.library_card("Grizzly Bears", 0).prepare());
+        let source = Driver::object(&game, 0);
+        Driver::action(
+            &mut game,
+            Action::ActivateAbility {
+                object: source,
+                ability: ActivatedAbilityIdentity::Printed { index: 0 },
+            },
+        );
+        Driver::pay(&mut game, &[1, 2]);
+        assert_eq!(next_choice(&mut game).reason, Reason::SearchLibrary);
+        (game, found)
+    });
+    let compare = |left: &Game, right: &Game| {
+        for seat in 0..2 {
+            assert_eq!(observation(left, seat), observation(right, seat));
+        }
+    };
+    compare(&left.0, &right.0);
+    for (game, ids) in [&mut left, &mut right] {
+        let found = objects(game, ids);
+        answer(game, 0, Reason::SearchLibrary, &found);
+        settle(game);
+        assert_eq!(observation(game, 1).view.known_searched_hand.len(), 2);
+        assert_recoverable((&*game).into());
+    }
+    compare(&left.0, &right.0);
+}
+
+#[test]
+fn scry_preserves_the_choosers_order_without_disclosing_it() {
+    let make = |physical: [&str; 2], reverse: bool| {
+        let mut prepared = board(&[CRYSTAL_BALL])
+            .permanent_or_hand("Crystal Ball", 0, 0, false)
+            .permanent_or_hand("Swamp", 0, 0, false)
+            .library_card(physical[0], 0)
+            .library_card(physical[1], 0)
+            .prepare();
+        if reverse {
+            let mut config = prepared.config.clone();
+            config
+                .initial
+                .libraries
+                .get_mut(&PlayerId(0))
+                .unwrap()
+                .reverse();
+            prepared = witness_scenario((*prepared.catalog).clone(), config);
+        }
+        let mut game = Game::new(prepared);
+        let object = Driver::object(&game, 0);
+        Driver::action(
+            &mut game,
+            Action::ActivateAbility {
+                object,
+                ability: ActivatedAbilityIdentity::Printed { index: 0 },
+            },
+        );
+        Driver::pay(&mut game, &[1]);
+        assert_eq!(next_choice(&mut game).reason, TO_BOTTOM);
+        game
+    };
+    let mut left = make(["Forest", "Island"], false);
+    let mut swapped_ids = make(["Island", "Forest"], true);
+    let mut swapped_order = make(["Island", "Forest"], false);
+    assert_eq!(observation(&left, 0), observation(&swapped_ids, 0));
+    assert_ne!(observation(&left, 0), observation(&swapped_order, 0));
+    let labels = |game: &Game| {
+        observation(game, 0)
+            .decision_context
+            .unwrap()
+            .candidates
+            .into_iter()
+            .map(|row| row.text)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(labels(&left), ["Forest", "Island"]);
+    assert_eq!(labels(&swapped_order), ["Island", "Forest"]);
+    for seat in 1..4 {
+        assert_eq!(observation(&left, seat), observation(&swapped_order, seat));
+    }
+    for game in [&mut left, &mut swapped_ids, &mut swapped_order] {
+        let chosen = game.state.rules.libraries[&PlayerId(0)][0];
+        answer(game, 0, TO_BOTTOM, &[game.object_id(chosen).unwrap()]);
+        settle(game);
+        assert_eq!(game.state.rules.libraries[&PlayerId(0)][1], chosen);
+    }
+    assert_eq!(observation(&left, 0), observation(&swapped_ids, 0));
+    for seat in 1..4 {
+        assert_eq!(observation(&left, seat), observation(&swapped_order, seat));
+    }
 }
 
 /// CR 400.2, 701.23e: revealed hand knowledge counts identities, not
@@ -2302,7 +2410,7 @@ fn flooded_strand_finding_a_shockland_offers_its_life_payment() {
 }
 
 /// Skyshroud Claim finding Temple Garden and Breeding Pool: CR 614.12 the
-/// two enter simultaneously; each payment is asked in object order, and a
+/// two enter simultaneously; each payment is asked in disclosed identity order, and a
 /// payment the remaining life no longer covers is not offered.
 #[test]
 fn skyshroud_claim_collects_each_shockland_payment_before_one_entry() {
@@ -2337,7 +2445,7 @@ fn skyshroud_claim_collects_each_shockland_payment_before_one_entry() {
         let paid = answers.iter().filter(|p| **p).count() as i64;
         assert_eq!(life(&g, 0), minus(Quantity::from(starting), 2 * paid));
         let mut batches = vec![];
-        for (card, untapped) in [5, 6].into_iter().zip(untapped) {
+        for (card, untapped) in [6, 5].into_iter().zip(untapped) {
             let land = g.current(Driver::object(&g, card)).unwrap().clone();
             assert_eq!((land.zone, land.tapped), (Zone::Battlefield, !untapped));
             batches.push(
@@ -2358,6 +2466,60 @@ fn skyshroud_claim_collects_each_shockland_payment_before_one_entry() {
         assert_eq!(shuffles(&g, 0), 1);
         assert_recoverable((&g).into());
     }
+}
+
+#[test]
+fn searched_entry_choices_and_handles_keep_library_order_private() {
+    let [mut left, mut right] = [
+        (["Temple Garden", "Breeding Pool"], [5, 6]),
+        (["Breeding Pool", "Temple Garden"], [6, 5]),
+    ]
+    .map(|(lands, found)| {
+        let mut fixture = board(&[SKYSHROUD_CLAIM, TEMPLE_GARDEN, BREEDING_POOL])
+            .seats(4)
+            .permanent_or_hand("Skyshroud Claim", 0, 0, true);
+        for _ in 0..4 {
+            fixture = fixture.permanent_or_hand("Forest", 0, 0, false);
+        }
+        let mut game = Game::new(
+            fixture
+                .library_card(lands[0], 0)
+                .library_card(lands[1], 0)
+                .library_card("Grizzly Bears", 0)
+                .prepare(),
+        );
+        Driver::cast(&mut game, CardId(0));
+        Driver::pay(&mut game, &[1, 2, 3, 4]);
+        assert_eq!(next_choice(&mut game).reason, Reason::SearchLibrary);
+        (game, found)
+    });
+    let compare = |left: &Game, right: &Game| {
+        for seat in 0..4 {
+            assert_eq!(observation(left, seat), observation(right, seat));
+        }
+    };
+    compare(&left.0, &right.0);
+    for (game, ids) in [&mut left, &mut right] {
+        let found = objects(game, ids);
+        answer(game, 0, Reason::SearchLibrary, &found);
+    }
+    for pay in [true, false] {
+        for game in [&mut left.0, &mut right.0] {
+            assert_eq!(next_choice(game).reason, Reason::OptionalEffect);
+        }
+        compare(&left.0, &right.0);
+        for game in [&mut left.0, &mut right.0] {
+            entry_payment(game, pay);
+        }
+    }
+    for (game, ids) in [&mut left, &mut right] {
+        settle(game);
+        for (object, tapped) in objects(game, ids).into_iter().zip([true, false]) {
+            let row = game.current(object).unwrap();
+            assert_eq!((row.zone, row.tapped), (Zone::Battlefield, tapped));
+        }
+    }
+    compare(&left.0, &right.0);
 }
 
 /// Skyshroud Claim finding Temple Garden and Breeding Pool, the latter given
@@ -2445,7 +2607,7 @@ fn skyshroud_claim_asks_each_entry_reveal_after_the_payments() {
                 (vec![(pool, Some(garden))], "a found card revealed"),
                 (vec![(garden, Some(card))], "a payment land revealed"),
             ] {
-                let forged = entry_phase(vec![garden, pool], vec![], vec![(garden, pay)], revealed);
+                let forged = entry_phase(vec![pool, garden], vec![], vec![(garden, pay)], revealed);
                 forged_choice_rejected(&mut g, &forged, what);
             }
             let pick = if reveal {
@@ -2507,11 +2669,11 @@ fn search_entry_state_rejects_forged_entrants_and_answers() {
         ),
         (forged(vec![garden, garden], vec![]), "a card found twice"),
         (
-            forged(vec![garden, pool], vec![(pool, true)]),
+            forged(vec![pool, garden], vec![(garden, true)]),
             "answered out of order",
         ),
         (
-            forged(vec![garden, pool], vec![(garden, true), (pool, false)]),
+            forged(vec![pool, garden], vec![(pool, true), (garden, false)]),
             "nothing left to ask",
         ),
     ] {
@@ -2549,18 +2711,18 @@ fn offered_entrant(d: &Decision<Rules>) -> ObjectId {
     }
 }
 
-/// The found set is saved in object order whatever order the searcher
-/// picked it in, so at 3 life the lower object is the one offered.
+/// The found set is saved in disclosed identity order whatever order the
+/// searcher picked it in. Breeding Pool's Oracle ID precedes Temple Garden's.
 #[test]
-fn search_entry_found_cards_are_in_object_order() {
+fn search_entry_found_cards_are_in_disclosed_order() {
     let (mut g, [garden, pool]) = claim(3, 2);
-    answer(&mut g, 0, Reason::SearchLibrary, &[pool, garden]);
+    answer(&mut g, 0, Reason::SearchLibrary, &[garden, pool]);
     let d = next_choice(&mut g);
     assert_eq!(d.reason, Reason::OptionalEffect);
-    assert_eq!(offered_entrant(&d), garden);
+    assert_eq!(offered_entrant(&d), pool);
     assert_eq!(
         search_progress(&g.state.rules.frame)["phase"]["found"],
-        json!([garden, pool])
+        json!([pool, garden])
     );
 }
 
@@ -2571,7 +2733,7 @@ fn a_pending_entry_payment_binds_to_its_entrant() {
     let (mut g, [garden, pool]) = claim(40, 2);
     answer(&mut g, 0, Reason::SearchLibrary, &[garden, pool]);
     let d = next_choice(&mut g);
-    assert_eq!(offered_entrant(&d), garden);
+    assert_eq!(offered_entrant(&d), pool);
     g.respond(
         d.player,
         d.id,
@@ -2580,7 +2742,7 @@ fn a_pending_entry_payment_binds_to_its_entrant() {
     .unwrap();
     g.validate_state().unwrap();
     let original = g.state.rules.frame.clone();
-    forge_search(&mut g, |search| search["phase"]["found"] = json!([pool]));
+    forge_search(&mut g, |search| search["phase"]["found"] = json!([garden]));
     assert!(
         g.validate_state().is_err(),
         "payment moved to another entrant"
@@ -2601,8 +2763,8 @@ fn departed_search_entry_rejects_skipped_payments() {
         search_progress(&g.state.rules.frame)["phase"]["phase"],
         "entry"
     );
-    let forged = entry_phase(vec![garden, pool], vec![], vec![(pool, true)], vec![]);
-    let unsorted = entry_phase(vec![pool, garden], vec![], vec![], vec![]);
+    let forged = entry_phase(vec![pool, garden], vec![], vec![(garden, true)], vec![]);
+    let unsorted = entry_phase(vec![garden, pool], vec![], vec![], vec![]);
     g.concede(PlayerId(0)).unwrap();
     forged_choice_rejected(&mut g, &forged, "queued: skipped payable entrant");
     forged_choice_rejected(&mut g, &unsorted, "queued: unsorted found set");
@@ -2886,22 +3048,22 @@ fn search_entry_answers_name_only_auras_and_affordable_payments() {
         );
         let forest = Driver::object(&g, 1);
         let entry = |hosts: Vec<(ObjectId, ObjectId)>, paid: Vec<(ObjectId, bool)>| {
-            entry_phase(vec![garden, pool], hosts, paid, vec![])
+            entry_phase(vec![pool, garden], hosts, paid, vec![])
         };
         let (forged, what) = match case {
-            // Temple Garden posing as an Aura, skipping its payment.
+            // Breeding Pool posing as an Aura, skipping its payment.
             0 => (
-                entry(vec![(garden, forest)], vec![(pool, true)]),
+                entry(vec![(pool, forest)], vec![(garden, true)]),
                 "non-Aura host entry skipping a payment",
             ),
-            // Temple Garden posing as an Aura beside its own payment.
+            // Breeding Pool posing as an Aura beside its own payment.
             1 => (
-                entry(vec![(garden, forest)], vec![(garden, true)]),
+                entry(vec![(pool, forest)], vec![(pool, true)]),
                 "non-Aura host entry",
             ),
             // Two 2-life payments from 3 life.
             _ => (
-                entry(vec![], vec![(garden, true), (pool, true)]),
+                entry(vec![], vec![(pool, true), (garden, true)]),
                 "unaffordable payments",
             ),
         };
