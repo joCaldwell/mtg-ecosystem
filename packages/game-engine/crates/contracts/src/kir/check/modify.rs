@@ -402,22 +402,14 @@ impl Walk<'_, '_> {
             return unaudited("combat prohibition duration");
         }
         match (affects, restriction) {
-            // CR 608.2b, 611.2c: any announced battlefield permanent. Its
-            // printed filter is rechecked as resolution starts; whether it
-            // is a creature is read when it would attack or block (CR
-            // 508.1a, 509.1a).
+            // CR 608.2b: one announced creature with any printed
+            // qualifier; the filter is rechecked as resolution starts.
             (
                 CombatProhibitionScope::Target {
                     target: Ref::Target { slot },
                 },
                 R::CantAttack | R::CantBlock | R::CantAttackOrBlock | R::CantBeBlocked,
-            ) if matches!(
-                self.domain(*slot)?,
-                TargetDomain::BattlefieldPermanent | TargetDomain::ControlledBattlefieldPermanent
-            ) =>
-            {
-                Ok(())
-            }
+            ) if self.creature_target(*slot)? => Ok(()),
             // CR 508.1d, 609.4: "attacks this turn if able" and "can attack
             // this turn as though it didn't have defender" on one announced
             // creature or the ability's own source.

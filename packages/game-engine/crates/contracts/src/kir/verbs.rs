@@ -37,14 +37,14 @@ pub enum CombatProhibitionScope<T> {
 }
 
 impl<T> CombatProhibitionScope<T> {
-    /// CR 611.2a-b, 514.2: the durations a resolving combat restriction is
-    /// admitted with. One named object's lasts until cleanup or until its
-    /// controller's next turn begins; a class's lasts until cleanup. The
-    /// checker and the stored-effect invariant read this one predicate.
+    /// CR 611.2a, 514.2: the durations a resolving combat restriction is
+    /// admitted with; every admitted scope lasts until cleanup. The checker
+    /// and the stored-effect invariant read this one predicate.
     pub fn admits_until(&self, until: &Until) -> bool {
         match self {
-            Self::Target { .. } => matches!(until, Until::EndOfTurn | Until::ControllerNextTurn),
-            Self::Creatures {} | Self::CreaturesWithoutFlying {} => *until == Until::EndOfTurn,
+            Self::Target { .. } | Self::Creatures {} | Self::CreaturesWithoutFlying {} => {
+                *until == Until::EndOfTurn
+            }
         }
     }
 }
