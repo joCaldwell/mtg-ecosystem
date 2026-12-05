@@ -163,6 +163,21 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
   // A menu choice that moves its card: once the table updates, focus follows
   // the card, or rests on the table when the card left it.
   const root = useRef<HTMLDivElement>(null);
+  // A drop ends the drag here too: a host that applies the move at once
+  // unmounts the dragged card, and dragend on a detached card never reaches
+  // React. Capture runs before the target's onDrop, which still reads the drag.
+  const isDragging = drag !== null;
+  useEffect(() => {
+    const doc = root.current?.ownerDocument;
+    if (!isDragging || !doc) return;
+    const end = () => setDrag(null);
+    doc.addEventListener('drop', end, true);
+    doc.addEventListener('dragend', end, true);
+    return () => {
+      doc.removeEventListener('drop', end, true);
+      doc.removeEventListener('dragend', end, true);
+    };
+  }, [isDragging]);
   const refocus = useRef<string | null>(null);
   useLayoutEffect(() => {
     const id = refocus.current, table = root.current;
