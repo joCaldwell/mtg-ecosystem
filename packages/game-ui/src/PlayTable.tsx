@@ -3,7 +3,7 @@ import { PLAY_DRAG_TYPE, PlayContext, usePlay, type PlayContextValue } from './p
 import { useDrop } from './play-drop.tsx';
 import { attachmentTree, bandSeats, decodeHandles, fitLane, groupCards, guardAdapter, liveSelection, viewerModel, type PlayAdapter, type PlayCard, type PlayDrawer, type PlayFace, type PlayLane, type PlayMenuItem, type PlayMenuTarget, type PlayPile, type PlaySeat, type PlaySettings, type PlayTableModel, type PlayZone } from './play-model.ts';
 import { PlayCounterPanel } from './PlayCounters.tsx';
-import { PlayCardView, PlayFaceView } from './PlayCard.tsx';
+import { PlayCardView, PlayFaceView, preloadFaces } from './PlayCard.tsx';
 import { PlaySeatView } from './PlaySeat.tsx';
 import { PlayIcon } from './PlayIcon.tsx';
 import { PlayMenu } from './PlayMenu.tsx';
@@ -129,6 +129,8 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
   const target = useRef<{ id: string; element: HTMLElement } | null>(null);
   // The seat a pointed-at or focused attacker attacks lights at once.
   const [lit, setLit] = useState<string | null>(null);
+  const textCards = useRef(settings.textCards);
+  textCards.current = settings.textCards;
   const hover = useCallback((card: PlayCard | null, element: HTMLElement | null) => {
     if (timer.current) clearTimeout(timer.current);
     setLit(card?.attack?.seat ?? null);
@@ -139,6 +141,8 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
       timer.current = setTimeout(() => setShown(null), reach ? HOVER_REACH_MS : HOVER_LINGER_MS);
       return;
     }
+    // While the delay runs, so the preview usually opens on cached art.
+    if (!textCards.current) preloadFaces(card);
     if (showing.current) setShown({ card, element });
     else timer.current = setTimeout(() => setShown({ card, element }), HOVER_DELAY_MS);
   }, []);
