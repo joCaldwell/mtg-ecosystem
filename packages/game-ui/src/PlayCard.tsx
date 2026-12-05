@@ -215,7 +215,7 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, style
   }
   const attack = card.attack;
   return <div className={styles.slot} data-size={size} data-tapped={card.tapped || undefined} data-stacked={ids.length > 1 || undefined}
-    data-face-down={card.faceDown || undefined} data-attacking={attack ? '' : undefined}
+    data-face-down={card.faceDown || undefined} data-set-aside={card.setAside || undefined} data-attacking={attack ? '' : undefined}
     data-tone={attack?.tone}
     data-play-slot="" data-play-ids={encodeHandles(ids)} data-play-first={ids[0]}
     style={tucked.length ? { ...style, '--game-tucked': tucked.length } as CSSProperties : style}>
