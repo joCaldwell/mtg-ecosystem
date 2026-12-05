@@ -1,1 +1,1 @@
-export const protocolSchemaHash = 'cd73c46f260c152282d70069362b5b7734ad7b9d093a584af80315141b881d79' as const;
+export const protocolSchemaHash = 'ab35393a703d4461d99f401bbe5d0dad9b704df926e9fa2cbad0a56c4934d0a7' as const;
