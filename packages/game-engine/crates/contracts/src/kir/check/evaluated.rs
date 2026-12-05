@@ -377,7 +377,7 @@ impl Walk<'_, '_> {
                 // relation reads the grantor as it is now, or those facts.
                 Ref::Grantor if self.env.granted => Ok(()),
                 Ref::Target { slot }
-                    if !matches!(self.domain(*slot)?, TargetDomain::Stack { .. }) =>
+                    if !matches!(self.domain(*slot)?, TargetDomain::Stack { .. } | TargetDomain::StackOrBattlefield) =>
                 {
                     Ok(())
                 }

@@ -459,7 +459,11 @@ impl Strategy<'_> {
             Tri::No => false,
             Tri::Unknown => authoritative_candidate,
         };
-        if !settled(query::matches_target_domain(&facts, v.viewer, &t.domain)) {
+        let domain = match &t.domain {
+            TargetDomain::StackOrBattlefield => &TargetDomain::BattlefieldPermanent,
+            pure => pure,
+        };
+        if !settled(query::matches_target_domain(&facts, v.viewer, domain)) {
             return false;
         }
         if matches!(
@@ -641,15 +645,17 @@ impl Strategy<'_> {
             })
             .filter(|s| {
                 use mtg_contracts::StackTargetClass;
-                let TargetDomain::Stack { classes, predicate } = &t.domain else {
-                    return false;
+                let (classes, predicate) = match &t.domain {
+                    TargetDomain::Stack { classes, predicate } => (classes.as_slice(), predicate.as_ref()),
+                    TargetDomain::StackOrBattlefield => (&[StackTargetClass::Spell][..], None),
+                    _ => return false,
                 };
-                if s.controller == v.viewer && !predicate.as_ref().is_some_and(|p| p.names_you()) {
+                if s.controller == v.viewer && !predicate.is_some_and(|p| p.names_you()) {
                     return false;
                 }
                 if s.spell.is_some() {
                     classes.contains(&StackTargetClass::Spell)
-                        && predicate.as_ref().is_none_or(|predicate| {
+                        && predicate.is_none_or(|predicate| {
                             self.entry_program(v, s).is_some_and(|(d, _)| {
                                 let mana_value = s
                                     .mana_value
@@ -1427,6 +1433,8 @@ impl Strategy<'_> {
         p.targets.iter().all(|t| match t.domain {
             TargetDomain::PlayerGraveyardCards { .. } => true, // The owning player is mandatory, cards are optional.
             TargetDomain::Stack { .. } => self.stack_target(v, t, None).is_some(),
+            TargetDomain::StackOrBattlefield => self.stack_target(v, t, None).is_some()
+                || self.object_target(v, d, p, t, None).is_some(),
             TargetDomain::PlayerOrPlaneswalker => !v.live_turn_order.is_empty(),
             TargetDomain::AnyPlayer
             | TargetDomain::OpponentPlayer

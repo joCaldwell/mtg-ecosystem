@@ -336,13 +336,15 @@ fn stack_target_legal(
     chooser: PlayerId,
     domain: &TargetDomain,
 ) -> bool {
-    let TargetDomain::Stack { classes, predicate } = domain else {
-        return false;
+    let (classes, predicate) = match domain {
+        TargetDomain::Stack { classes, predicate } => (classes.as_slice(), predicate.as_ref()),
+        TargetDomain::StackOrBattlefield => (&[mtg_contracts::StackTargetClass::Spell][..], None),
+        _ => return false,
     };
     txn.stack_entry_complete(entry)
         && classes.contains(&entry.kind.target_class())
         && (!entry.kind.is_spell()
-            || predicate.as_ref().is_none_or(|predicate| {
+            || predicate.is_none_or(|predicate| {
                 txn.targeting_characteristics(entry).is_ok_and(|spell| {
                     txn.stack_mana_value(entry).is_ok_and(|mana_value| {
                         crate::query::spell_matches_predicate(

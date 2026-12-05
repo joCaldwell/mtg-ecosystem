@@ -287,7 +287,8 @@ fn target_plans(
         | TargetDomain::OwnGraveyardCreatureCard
         | TargetDomain::PlayerGraveyardCards { .. }
         | TargetDomain::GraveyardCard { .. }
-        | TargetDomain::OwnGraveyardCard => {
+        | TargetDomain::OwnGraveyardCard
+        | TargetDomain::StackOrBattlefield => {
             return Err("staples target outside foundations search".into());
         }
         TargetDomain::OpponentPlayer | TargetDomain::AnyPlayer => players

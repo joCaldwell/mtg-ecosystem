@@ -647,6 +647,27 @@ impl Strategy<'_> {
                         picks.push(index.copied().into_iter().collect());
                         continue;
                     }
+                    if spec.domain == mtg_contracts::TargetDomain::StackOrBattlefield {
+                        let mut spells = Vec::new();
+                        let mut permanents = Vec::new();
+                        for &index in &allowed {
+                            match d.candidate(index)? {
+                                Candidate::Stack { stack } => spells.push(stack.clone()),
+                                Candidate::Object { object } => permanents.push(object.clone()),
+                                _ => return Err("invalid cross-zone target candidate".into()),
+                            }
+                        }
+                        let spell = self.stack_target(v, spec, Some(&spells));
+                        let permanent = self.object_target(v, definition, program, spec, Some(&permanents));
+                        let chosen = spell.map(|stack| Candidate::Stack { stack })
+                            .or_else(|| permanent.map(|object| Candidate::Object { object }));
+                        let index = allowed.iter()
+                            .find(|&&index| d.candidate(index).ok() == chosen.as_ref())
+                            .or_else(|| allowed.first())
+                            .ok_or("empty cross-zone target slot")?;
+                        picks.push(vec![*index]);
+                        continue;
+                    }
                     // CR 115.3: a counted group slot names `min` distinct
                     // objects; choose them one at a time from the rest. An
                     // up-to-X group continues while a desirable object

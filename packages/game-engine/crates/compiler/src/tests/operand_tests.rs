@@ -934,3 +934,26 @@ fn printed_stars_need_their_characteristic_defining_ability() {
         assert_eq!(code(failure), expected);
     }
 }
+
+#[test]
+fn cross_zone_target_rejects_shared_qualifiers_before_binding() {
+    // Frozen Divide by Zero and Aether Gust target filters.
+    let union = json!({"anyOf":[{"cls":"spell"},{"cls":"permanent"}]});
+    for filter in [
+        json!({"allOf":[union], "properties":[{"property":"mana-value",
+            "comparison":{"op":"ge","value":{"amount":"fixed","value":1}}}]}),
+        json!({"allOf":[union, {"allOf":[{"anyOf":[{"colors":["red"]},{"colors":["green"]}]}]}]}),
+    ] {
+        let what = object(&json!({
+            "ref": "target", "selectionId": "line:0:1",
+            "count": {"amount":"fixed","value":1}, "filter": filter,
+        })).unwrap();
+        let mut program = program();
+        let mut slots = BTreeMap::new();
+        let failure = bind_printed_target(
+            &mut program, &mut slots, &what, TargetRequirement::OwnerHand,
+        ).unwrap_err();
+        assert_eq!(code(failure), "operand:target_filter:cross_zone:shared_qualifier");
+        assert!(program.targets.is_empty() && slots.is_empty());
+    }
+}

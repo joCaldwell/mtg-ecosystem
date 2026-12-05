@@ -159,7 +159,7 @@ impl RulesTxn {
     /// CR 602.2b, 601.2c: the announcement stage for an activation's first
     /// target domain.
     #[inline]
-    pub(super) fn activation_target_frame(domain: &TargetDomain, cast: Casting) -> Frame {
+    pub(super) fn activation_target_frame(domain: &TargetDomain, cast: Casting) -> Result<Frame, String> {
         activation_target_frame(domain, cast)
     }
 
@@ -478,8 +478,8 @@ fn hand_activation_source_payable(txn: &RulesTxn, player: PlayerId, source: Obje
             .get(&source.card)
             .is_some_and(|c| c.owner == player)
 }
-fn activation_target_frame(domain: &TargetDomain, cast: Casting) -> Frame {
-    match domain {
+fn activation_target_frame(domain: &TargetDomain, cast: Casting) -> Result<Frame, String> {
+    Ok(match domain {
         TargetDomain::AnyPlayer | TargetDomain::OpponentPlayer => Frame::PlayerTargets { cast },
         TargetDomain::Stack { .. } => Frame::StackTargets { cast },
         TargetDomain::ControlledBattlefieldPermanent
@@ -487,8 +487,10 @@ fn activation_target_frame(domain: &TargetDomain, cast: Casting) -> Frame {
         | TargetDomain::GraveyardCard { .. }
         | TargetDomain::OwnGraveyardCard
         | TargetDomain::OwnGraveyardCreatureCard => Frame::Targets { cast },
-        _ => Frame::EntityTargets { cast },
-    }
+        TargetDomain::AnyDamageTarget | TargetDomain::PlayerOrPlaneswalker
+        | TargetDomain::PlayerGraveyardCards { .. } => Frame::EntityTargets { cast },
+        TargetDomain::StackOrBattlefield => return Err("mixed target outside spell or trigger".into()),
+    })
 }
 fn loyalty_after_cost(
     txn: &RulesTxn,
@@ -714,7 +716,7 @@ fn activated_announcement(txn: &mut RulesTxn, cast: Casting) -> Result<(), Strin
     } else if activated.x_mana_cost && entry.x.is_none() {
         Frame::AnnounceX { cast }
     } else if let Some(target) = txn.program_for(entry)?.targets.first() {
-        RulesTxn::activation_target_frame(&target.domain, cast)
+        RulesTxn::activation_target_frame(&target.domain, cast)?
     } else {
         return txn.continue_activation_after_targets(cast);
     };
@@ -1038,8 +1040,17 @@ fn validate_stack_bindings(txn: &RulesTxn, entry: &StackInstance) -> Result<(), 
         .targets
         .first()
         .is_some_and(|target| matches!(target.domain, TargetDomain::Stack { .. }));
+    let mixed = program.targets.first().is_some_and(|target| {
+        target.domain == TargetDomain::StackOrBattlefield
+    });
+    if mixed && (!entry.player_targets.is_empty() || !entry.entity_targets.is_empty()
+        || entry.targets.len() + entry.stack_targets.len() > 1
+        || entry.paid.is_some() && entry.targets.len() + entry.stack_targets.len() != 1)
+    {
+        return Err("snapshot mixed target binding invariant".into());
+    }
     if !entry.stack_targets.is_empty() {
-        if !stack_domain
+        if !(stack_domain || mixed)
             || !entry.targets.is_empty()
             || !entry.player_targets.is_empty()
             || entry.stack_targets.len() > program.targets.len()
@@ -1054,6 +1065,29 @@ fn validate_stack_bindings(txn: &RulesTxn, entry: &StackInstance) -> Result<(), 
         }
     } else if !entry.announced_stack_targets.is_empty() {
         return Err("snapshot stack target announcement invariant".into());
+    }
+    if mixed {
+        // A departed or moved target may be stale at restore. Compare both
+        // kinds of live binding with the same viewer handles as announcement.
+        if let [target] = entry.stack_targets.as_slice()
+            && let Some(selected) = txn.state.rules.stack.iter().find(|row| row.id == *target)
+            && (!selected.kind.is_spell() || (0..4).any(|viewer| {
+                txn.stack_handle_id(PlayerId(viewer), *target).ok()
+                    != entry.announced_stack_targets[viewer as usize].first()
+            }))
+        {
+            return Err("snapshot mixed spell target handle invariant".into());
+        }
+        if let [target] = entry.targets.as_slice()
+            && let Ok(selected) = txn.current(*target)
+            && (selected.zone != Zone::Battlefield || (0..4).any(|viewer| {
+                txn.object_handle_id(PlayerId(viewer), *target).ok()
+                    .is_some_and(|handle| entry.announced_targets.get(viewer as usize)
+                        .and_then(|targets| targets.first()) != Some(handle))
+            }))
+        {
+            return Err("snapshot mixed permanent target handle invariant".into());
+        }
     }
     if stack_domain && (!entry.targets.is_empty() || !entry.player_targets.is_empty()) {
         return Err("snapshot wrong target binding domain".into());
