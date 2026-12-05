@@ -114,7 +114,14 @@ fn stack_domain(filter: &ast::ObjectFilter) -> Result<TargetDomain, Failure> {
             properties,
             ..
         } if filter.cls == Some(ObjectFilterCls::Spell)
-            && only(&["cls", "all_of", "types", "non_types", "properties"]) =>
+            && only(&[
+                "cls",
+                "all_of",
+                "types",
+                "non_types",
+                "properties",
+                "single_target",
+            ]) =>
         {
             classes.insert(Spell);
             let types = match (all_of, types) {
@@ -188,6 +195,7 @@ fn stack_domain(filter: &ast::ObjectFilter) -> Result<TargetDomain, Failure> {
     Ok(TargetDomain::Stack {
         classes: classes.into_iter().collect(),
         predicate: (!atoms.is_empty()).then_some(Pred(atoms)),
+        target_count: filter.single_target.map(|_| 1),
     })
 }
 
@@ -208,7 +216,8 @@ mod tests {
                     stack_domain(&serde_json::from_value(filter).unwrap()).unwrap(),
                     TargetDomain::Stack {
                         classes: vec![class],
-                        predicate: None
+                        predicate: None,
+                        target_count: None,
                     },
                 );
             }

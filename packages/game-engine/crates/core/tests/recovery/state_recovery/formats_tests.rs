@@ -35,11 +35,11 @@ use std::collections::BTreeSet;
 
 const OBSERVATION_PIN: (u32, &str) = (
     119,
-    "725562c2064c1e6f2f616082834a23a2262de336bbb8709a65525a6dbf455dbb",
+    "9ddd461dd416dd119d5b83b4b793da2ab795c1b8e9232b57da22e925c8a4f333",
 );
 const SNAPSHOT_PIN: (u32, &str) = (
     151,
-    "2a7f8a7006feb18f1723d6ade5a52cae6eaf7dce10fd54fb14c5874412ed8e20",
+    "8ef906d385d19ff4a7a6095ee91e004e376a8470541a2b28dab1cc5c10bff2d0",
 );
 const WORK_PIN: (u32, &str) = (
     71,
@@ -2407,6 +2407,96 @@ fn suspended_triggered_mana() -> Game {
     game
 }
 
+fn retarget_shapes() -> [String; 2] {
+    use mtg_contracts::kir::{Ref, RetargetMode, Verb};
+    let mut catalog = FixtureCatalog::Witness.get().clone();
+    let mut shunt = catalog
+        .definitions
+        .iter()
+        .find(|d| d.name == "Lightning Bolt")
+        .unwrap()
+        .clone();
+    shunt.name = "Single-target change".into();
+    shunt.oracle_id = "c6f805c0-7d5a-4b31-a6e8-0a0000000001".into();
+    shunt.source_labels = None;
+    let program = shunt.spell.as_mut().unwrap();
+    program.targets[0].domain = TargetDomain::Stack {
+        classes: vec![StackTargetClass::Spell],
+        predicate: None,
+        target_count: Some(1),
+    };
+    program.instructions = vec![Instruction::act(
+        Verb::RetargetSpell {
+            what: Ref::Target { slot: 0 },
+            mode: RetargetMode::ChangeAll,
+        },
+        0,
+    )];
+    shunt.capabilities = shunt.requirements();
+    catalog.definitions.push(shunt);
+    catalog
+        .definitions
+        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
+    let mut g = Game::new(
+        Board::new(catalog, "snapshot-target-update")
+            .step(TurnStep::PrecombatMain)
+            .seats(3)
+            .permanent_or_hand("Lightning Bolt", 0, 0, true)
+            .permanent_or_hand("Single-target change", 0, 0, true)
+            .permanent_or_hand("Mountain", 0, 0, false)
+            .permanent_or_hand("Mountain", 0, 0, false)
+            .libraries("Mountain", 4)
+            .prepare(),
+    );
+    let pick = |g: &mut Game, candidate: Candidate<Rules>| {
+        let d = Driver::request(g, 1);
+        g.respond(d.player, d.id, d.pick_one(&candidate).unwrap())
+            .unwrap();
+    };
+    Driver::cast(&mut g, CardId(0));
+    pick(
+        &mut g,
+        Candidate::Player {
+            player: PlayerId(0),
+        },
+    );
+    Driver::pay(&mut g, &[2]);
+    let affected = g.state.rules.stack[0].id;
+    Driver::cast(&mut g, CardId(1));
+    pick(&mut g, Candidate::Stack { stack: affected });
+    Driver::pay(&mut g, &[3]);
+    let shunt = g.state.rules.stack.last().unwrap().id;
+    let request = loop {
+        let request = Driver::request(&mut g, 1);
+        if request.reason != Reason::Priority
+            || g.state
+                .rules
+                .stack
+                .last()
+                .is_none_or(|entry| entry.id != shunt)
+        {
+            break request;
+        }
+        Driver::pass(&mut g);
+    };
+    assert_eq!(
+        request.reason,
+        Reason::ResolveEntityChoice,
+        "{:?}",
+        g.state.rules.stack
+    );
+    let pending = g.snapshot().unwrap();
+    pick(
+        &mut g,
+        Candidate::Player {
+            player: PlayerId(1),
+        },
+    );
+    assert_eq!(Driver::request(&mut g, 1).reason, Reason::Priority);
+    assert_restorable(&g);
+    [pending, g.snapshot().unwrap()]
+}
+
 #[test]
 fn snapshot_shape_fingerprint_is_pinned_to_snapshot_version() {
     // Games are chained as heap `Vec`s, never inline arrays: an inline array
@@ -2462,6 +2552,7 @@ fn snapshot_shape_fingerprint_is_pinned_to_snapshot_version() {
             trigger_event_binding_shape(),
         ])
         .chain(new_trigger_evidence_shapes())
+        .chain(retarget_shapes())
         .chain(linked_return_shapes())
         .chain([{
             let mut sample: Value =
@@ -3166,6 +3257,7 @@ fn settled_action_shapes() -> String {
                             mtg_contracts::StackTargetClass::Spell,
                             mtg_contracts::StackTargetClass::ActivatedAbility,
                         ],
+                        target_count: None,
                         predicate: Some(mtg_contracts::kir::Pred(vec![
                             mtg_contracts::kir::Atom::NotType {
                                 kind: mtg_contracts::CardKind::Creature,

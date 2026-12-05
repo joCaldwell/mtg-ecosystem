@@ -13,7 +13,7 @@ use mtg_contracts::kir::{
 use std::borrow::Cow;
 
 mod grouping;
-mod targeting;
+pub(super) mod targeting;
 pub(super) use targeting::TargetTriggerDraft;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -113,6 +113,8 @@ pub struct CastOccurrenceId {
 #[serde(deny_unknown_fields)]
 pub struct TargetOccurrenceId {
     pub targeting: StackId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) update: Option<spell_copy::TargetUpdateId>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]

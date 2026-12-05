@@ -78,6 +78,7 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
     }
     for entry in s.rules.detached.values() {
         txn.validate_paid_chosen_cost(entry)?;
+        spell_copy::validate_live_target_update(txn, entry)?;
     }
     let mut unowned = false;
     s.rules.frame.for_each_held(&s.rules.frames, &mut |held| {

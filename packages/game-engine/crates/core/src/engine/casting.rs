@@ -1178,6 +1178,7 @@ fn begin_spell_announcement(
     let effect_source_handles = txn.capture_trigger_source_handles(source)?;
     let source_facts = txn.object_before(source)?;
     let mut entry = StackInstance {
+        target_update: None,
         target_triggers: vec![],
         mode_mask: None,
         hybrid_colors: vec![],
