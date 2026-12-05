@@ -1849,6 +1849,10 @@ impl<'a, 'e> Walk<'a, 'e> {
                     Some(PreventionSources::Matching { .. }) | None => Ok(()),
                 }
             }
+            Verb::InstallRule { rule, .. } => match rule {
+                InstallableRule::Player(PlayerRestriction { player, .. }) => self.player(player),
+                InstallableRule::DamageCantBePrevented { .. } => Ok(()),
+            },
             Verb::RestrictCombat { affects, .. } => match affects {
                 CombatProhibitionScope::Target { target } => self
                     .expect(target, &[RefKind::Object], "restricted creature")
@@ -2865,6 +2869,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             | Verb::Continuous { .. }
             | Verb::RestrictCombat { .. }
             | Verb::InstallReplacement { .. }
+            | Verb::InstallRule { .. }
             | Verb::AdditionalLandPlays { .. }
                 if iterated =>
             {
@@ -2879,6 +2884,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             | Verb::Continuous { .. }
             | Verb::RestrictCombat { .. }
             | Verb::InstallReplacement { .. }
+            | Verb::InstallRule { .. }
             | Verb::AdditionalLandPlays { .. } => Ok(()),
             Verb::Fight { .. } | Verb::GiveCounters { .. } => {
                 unaudited("keyword action needs a top-level instruction")
@@ -3088,6 +3094,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                 restriction,
                 until,
             } => self.audit_combat_prohibition(affects, *restriction, until),
+            Verb::InstallRule { rule, until } => self.audit_installed_rule(rule, until),
             Verb::InstallReplacement { rule, until } => match rule {
                 ReplacementRule::Damage { prevention } => {
                     self.audit_resolved_prevention(prevention, until)
@@ -3442,6 +3449,14 @@ fn verb_capabilities(verb: &Verb, out: &mut BTreeSet<Capability>) {
         } => modify::capabilities(what, changes, until, out),
         Verb::RestrictCombat { .. } => {
             out.insert(Capability::TemporaryCombatProhibitionV1);
+        }
+        // Each installed rule shares its static form's readers and
+        // capability.
+        Verb::InstallRule { rule, .. } => {
+            out.insert(match rule {
+                InstallableRule::Player(_) => Capability::PlayerRestrictionV1,
+                InstallableRule::DamageCantBePrevented { .. } => Capability::UnpreventableDamageV1,
+            });
         }
         Verb::InstallReplacement {
             rule: ReplacementRule::Damage { prevention },
