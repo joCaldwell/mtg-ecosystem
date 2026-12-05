@@ -1223,11 +1223,11 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
                 watched_target,
             )
         }
-        // CR 603.12: reached only as the body of the payment it reads
-        // (`compose::control::peel`).
+        // CR 603.12: the body of the payment it reads, or a reader of the
+        // action printed just before it (`compose::control::peel`).
         E::CreateReflexiveTrigger(e) => {
             reads_only(s, &["event", "effects"])?;
-            compose::resolution_triggers::paid_reflexive(e, cx.context, cx.source_block)
+            compose::resolution_triggers::reflexive(cx, e)
         }
         // CR 701.20a-b, 701.20e: a look or a reveal; a reorder of the
         // looked-at prefix is consumed with its put by the block loop.

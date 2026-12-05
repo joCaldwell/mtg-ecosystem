@@ -104,6 +104,10 @@ struct Table {
     /// (CR 608.2d): the inspection's variable and the choice's. "The rest"
     /// reads the one such choice of the block (CR 608.2c).
     prefix_choices: Vec<(u32, u32)>,
+    /// CR 603.12: each "When you do" step (an archive path) that reads the
+    /// action of the one-step sentence before it, and that action's step
+    /// path ([`performed_reflexive`]).
+    performed: HashMap<String, String>,
 }
 
 impl Table {
@@ -687,6 +691,31 @@ pub(crate) fn joined(from: usize) {
             });
         }
     });
+}
+
+/// CR 603.12: `control::peel` read the "When you do" step at `reflexive`
+/// (an archive path) as reading the action at `producer`, the one step of
+/// the sentence before it, rather than a payment.
+pub(crate) fn performed_reflexive(reflexive: String, producer: String) {
+    BLOCK.with(|block| {
+        if let Some(table) = block.borrow_mut().as_mut() {
+            table.performed.insert(reflexive, producer);
+        }
+    });
+}
+
+/// The producing step [`performed_reflexive`] recorded for the "When you
+/// do" step whose own "you" is `who`, and the instruction that producing
+/// step lowered to while it is still an instruction of its own.
+pub(crate) fn performed_producer(who: &ast::PlayerRef) -> Option<(String, Option<usize>)> {
+    BLOCK.with(|block| {
+        let block = block.borrow();
+        let table = block.as_ref()?;
+        let path = table.held(Node::Player(who))?.path.as_str();
+        let step = path.strip_suffix("/event/who")?;
+        let producer = table.performed.get(step)?;
+        Some((producer.clone(), table.lowered.get(producer).copied()))
+    })
 }
 
 /// The instruction at `instruction` is a sequence earlier steps were joined

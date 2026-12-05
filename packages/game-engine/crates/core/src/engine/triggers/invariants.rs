@@ -516,7 +516,7 @@ fn validate_trigger_branch(
                 )
         }
         TriggerEventWitness::ResolutionPaid { .. }
-        | TriggerEventWitness::ResolutionMoved { .. } => false,
+        | TriggerEventWitness::ResolutionPerformed { .. } => false,
         TriggerEventWitness::PermanentLeftGame { object, owner } => {
             txn.state
                 .rules

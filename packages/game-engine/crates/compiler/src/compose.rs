@@ -129,11 +129,9 @@ fn check_block_fields(fields: &[(&str, bool)]) -> Result<(), Failure> {
     }
 }
 
-/// A trigger executes its printed effects, or exiles its object and creates
-/// an independent reflexive ability from that move.
+/// A trigger executes its printed effects, or returns its linked exile.
 enum TriggerBody<'a> {
     Effects(&'a [ast::Sentence]),
-    ReflexiveAfterOptionalMove(&'a ast::Sentence),
     ReturnFromLinkedExile,
 }
 
@@ -700,15 +698,6 @@ fn trigger_event(
                 node: kir::Node::Do(kir::Verb::ReturnFromLinkedExile),
                 source_block: source_block(block)?,
             });
-        }
-        TriggerBody::ReflexiveAfterOptionalMove(sentence) => {
-            program
-                .instructions
-                .push(resolution_triggers::lower_exile_reflexive(
-                    sentence,
-                    &condition,
-                    source_block(block)?,
-                )?);
         }
         TriggerBody::Effects(effects) => {
             if let [sentence] = effects
@@ -2099,12 +2088,6 @@ fn compose_face(
                             block,
                             &vars,
                         )?
-                    } else if let Some(body) = resolution_triggers::reflexive_after_exile(
-                        effects,
-                        &site,
-                        &result.lines[block].text,
-                    )? {
-                        trigger(&card, event, &modifiers, body, condition, block, &vars)?
                     } else {
                         let peeled = control::peel(effects)?;
                         let lower = |sentences: &[ast::Sentence]| {
