@@ -324,6 +324,26 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
     txn.validate_resolution_triggers()?;
     txn.validate_trigger_state()?;
     txn.validate_library_position_memory()?;
+    let mut graveyard_members = BTreeSet::new();
+    for (seat, pile) in s.rules.graveyards.iter().enumerate() {
+        let owner = PlayerId(seat as u8);
+        for &id in pile {
+            if !graveyard_members.insert(id)
+                || txn.current(id)?.zone != (Zone::Graveyard { owner })
+                || s.rules
+                    .cards
+                    .get(&id.card)
+                    .is_none_or(|card| card.owner != owner)
+            {
+                return Err("snapshot graveyard membership invariant".into());
+            }
+        }
+    }
+    if s.rules.objects.values().any(|object| {
+        matches!(object.zone, Zone::Graveyard { .. }) && !graveyard_members.contains(&object.id)
+    }) {
+        return Err("snapshot graveyard member missing from pile".into());
+    }
     txn.validate_effect_state()?;
     txn.validate_choices_state()?;
     txn.validate_commander_state()?;
@@ -485,12 +505,25 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
         | Frame::ChosenObjectCost { cast, .. }
         | Frame::Payment { cast, .. } => {
             let top = txn.top()?;
+            let valid_graveyard_slot = match (top.cast_from, cast.origin.is_spell()) {
+                (Zone::Graveyard { owner }, true) => {
+                    s.rules
+                        .cards
+                        .get(&cast.original_object.card)
+                        .is_some_and(|card| card.owner == owner)
+                        && cast
+                            .graveyard_slot
+                            .is_some_and(|slot| slot <= txn.graveyard(owner).len())
+                }
+                _ => cast.graveyard_slot.is_none(),
+            };
             if (!cast.sacrifices.is_empty()
                 && !matches!(
                     txn.underlying_mana_frame(&s.rules.frame)?,
                     Frame::SacrificeCost { .. } | Frame::Payment { order: Some(_), .. }
                 ))
                 || cast.origin.is_spell() != top.kind.is_spell()
+                || !valid_graveyard_slot
                 || cast.stack_id != top.id
                 || cast.original_object.card != top.source_id()?.card
                 || if cast.origin.is_spell() {

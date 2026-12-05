@@ -677,6 +677,7 @@ fn announce_ability(
         spending_restricted: vec![],
         stack_id: id,
         original_object: object,
+        graveyard_slot: None,
         prior_passes: txn.state.rules.passes.clone(),
         mana_activations: vec![],
         undo_mana: false,

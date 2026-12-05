@@ -52,6 +52,19 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
     .map(({ player }) => player);
   const name = (player: number) => player === view.viewer ? 'You' : `Seat ${player + 1}`;
   const byHandle = new Map(view.objects.map((object) => [object.handle, object]));
+  const unlistedGraveyard = new Set(view.objects.filter((object) => object.zone.zone === 'graveyard').map((object) => object.handle));
+  const graveyardJoinError = 'Graveyard handles do not match the visible objects in their owners’ piles';
+  const graveyards = new Map(view.players.map((player) => [
+    player.player,
+    player.graveyard.map((handle) => {
+      const object = byHandle.get(handle);
+      if (!object || object.zone.zone !== 'graveyard' || object.zone.owner !== player.player || !unlistedGraveyard.delete(handle)) {
+        throw new Error(graveyardJoinError);
+      }
+      return object;
+    }),
+  ]));
+  if (unlistedGraveyard.size > 0) throw new Error(graveyardJoinError);
   const attacks = new Map(view.combat.map((attack) => [attack.attacker, attack]));
   const card = (object: VisibleObject): PlayCard => {
     const attack = attacks.get(object.handle);
@@ -133,10 +146,9 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
     ...(entry.entity_targets ?? []).map((t) => t.entity === 'player' ? name(t.player) : t.object.current ? named(t.object.current) : 'a target that is gone'),
   ];
   const stack: PlayZone = { id: 'stack', label: 'Stack', cards: view.stack.map((entry, index) => stackCard(entry, index, read.next, byHandle, printed, images, card, targetNames(entry))) };
-  // Core's view lists objects by handle, not zone order, and states no
-  // graveyard order: a pile shows a top card only when it holds just one.
-  const pile = (id: string, label: string, objects: readonly VisibleObject[]) =>
-    ({ id, label, count: objects.length, top: objects.length === 1 ? card(objects[0]!) : null });
+  // Core supplies the graveyard bottom to top.
+  const graveyard = graveyards.get(view.viewer) ?? [];
+  const graveyardTop = graveyard.at(-1);
   const exile = view.objects.filter((object) => object.zone.zone === 'exile' && object.owner === view.viewer);
   return {
     player: {
@@ -149,8 +161,8 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
     hand: zone('hand', 'Hand', inZone('hand', view.viewer)),
     piles: [
       { id: 'library', label: 'Library', count: viewer?.library_count ?? 0 },
-      pile('graveyard', 'Graveyard', inZone('graveyard', view.viewer)),
-      pile('exile', 'Exile', exile),
+      { id: 'graveyard', label: 'Graveyard', count: graveyard.length, top: graveyardTop ? card(graveyardTop) : null },
+      { id: 'exile', label: 'Exile', count: exile.length, top: exile.length === 1 ? card(exile[0]!) : null },
     ],
     stack,
     ...(decision?.reason.reason === 'opening_hand' ? { handReveal: 'full' as const } : {}),

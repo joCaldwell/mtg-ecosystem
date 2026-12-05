@@ -1197,6 +1197,56 @@ fn a_face_down_spell_copy_retains_its_values_after_the_original_leaves() {
     let copy = cast_synthetic_permanent_copier(&mut game, original);
     assert!(!game.current(copy).unwrap().face_down);
 
+    // A normal copy enters the graveyard before CR 704.5e makes it cease.
+    let mut countered = game.fork();
+    let copy_id = countered.state.rules.stack.last().unwrap().id;
+    Driver::cast(&mut countered, CardId(2));
+    let decision = Driver::request(&mut countered, 1);
+    answer_candidate(
+        &mut countered,
+        &decision,
+        Candidate::Stack { stack: copy_id },
+    );
+    Driver::pay(&mut countered, &[11, 12]);
+    for _ in 0..countered.live_players().len() {
+        Driver::pass(&mut countered);
+    }
+    for _ in 0..50 {
+        if matches!(&countered.state.rules.frame, Frame::Resolve { frame } if frame.cursor == 1) {
+            break;
+        }
+        countered.advance(Budget::new(1));
+    }
+    let Frame::Resolve { frame } = &countered.state.rules.frame else {
+        panic!("counter outcome missing");
+    };
+    let [
+        InstructionOutcome::Countered {
+            target,
+            movement: Some(movement),
+        },
+    ] = frame.outcomes.as_slice()
+    else {
+        panic!("expected the copy's countered movement");
+    };
+    assert_eq!((*target, movement.previous), (copy_id, copy));
+    let Zone::Graveyard { owner } = movement.destination else {
+        panic!("countered copy did not enter a graveyard");
+    };
+    let copy_owner = usize::from(owner.0);
+    assert_eq!(
+        countered.state.rules.graveyards[copy_owner].last(),
+        Some(&movement.successor)
+    );
+    checked(&countered);
+    assert_recoverable((&countered).into());
+    settle(&mut countered);
+    assert!(
+        countered.state.rules.graveyards[copy_owner]
+            .iter()
+            .all(|id| id.card != copy.card)
+    );
+
     Driver::cast(&mut game, CardId(2));
     let decision = Driver::request(&mut game, 1);
     answer_candidate(&mut game, &decision, Candidate::Stack { stack: original });
@@ -1209,6 +1259,7 @@ fn a_face_down_spell_copy_retains_its_values_after_the_original_leaves() {
         game.state.rules.objects[&CardId(0)].zone,
         Zone::Graveyard { owner: PlayerId(0) }
     );
+    assert_eq!(game.state.rules.graveyards[0][1], Driver::object(&game, 0));
     assert_eq!(game.zone(copy).unwrap(), Zone::Stack);
     let values = game.characteristics(copy).unwrap();
     assert_eq!(

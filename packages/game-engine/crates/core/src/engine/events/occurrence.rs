@@ -205,6 +205,7 @@ fn apply_move(
     }
     txn.remove_from_combat(*object);
     txn.remove_regeneration_shields(*object);
+    txn.remove_graveyard_member(*object, o.zone)?;
     for library in txn.rules_mut().libraries.values_mut() {
         library.retain(|c| *c != object.card);
     }
@@ -1428,7 +1429,7 @@ fn apply_occurrence_leaf(
             object,
             departing_owner,
         } => {
-            _txn.current(*object)?;
+            let from = _txn.current(*object)?.zone;
             _txn.retain_source_lki(*object)?;
             if _txn.state.rules.cards[&object.card].owner != *departing_owner
                 || _txn.is_live(*departing_owner)
@@ -1440,6 +1441,7 @@ fn apply_occurrence_leaf(
                 .retain(|id| id.card != object.card);
             _txn.remove_from_combat(*object);
             _txn.remove_regeneration_shields(*object);
+            _txn.remove_graveyard_member(*object, from)?;
             for library in _txn.rules_mut().libraries.values_mut() {
                 library.retain(|c| *c != object.card);
             }

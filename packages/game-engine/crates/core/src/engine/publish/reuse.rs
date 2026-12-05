@@ -143,6 +143,7 @@ impl Published {
             resolution_triggers: _,
             next_trigger_id,
             libraries,
+            graveyards,
             combat,
             combat_declared,
             combat_defenders,
@@ -196,6 +197,7 @@ impl Published {
             && Shared::same(effects, &was.effects)
             && *pending_effects == was.pending_effects
             && Shared::same(libraries, &was.libraries)
+            && Shared::same(graveyards, &was.graveyards)
             && Arc::ptr_eq(cards, &was.cards)
             && Arc::ptr_eq(tokens, &was.tokens)
             // Rows show whether an object entered this turn; the step and the
