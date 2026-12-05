@@ -18,19 +18,24 @@ pub(super) fn lower(
         A::BeBlocked => CombatRequirement::CantBeBlocked,
         other => return Err(step("cant", &variant(other))),
     };
-    match duration {
-        ast::Duration::EndOfTurn(_) | ast::Duration::ThisTurn(_) => {}
-        other => return Err(operand("duration", variant(other))),
-    }
+    // CR 611.2a-b: until cleanup or until the controller's next turn,
+    // read through the continuous-effect duration table; the checker admits
+    // each scope's subset (`CombatProhibitionScope::admits_until`).
+    let until = match super::continuous::until(cx, Some(duration), None) {
+        Some(until @ (kir::Until::EndOfTurn | kir::Until::ControllerNextTurn)) => until,
+        _ => return Err(operand("duration", variant(duration))),
+    };
     let target = |slot| CombatProhibitionScope::Target {
         target: kir::Ref::Target { slot },
     };
     let affects = match what {
+        // CR 611.2c, 508.1a, 509.1a: any announced permanent; it is
+        // restricted whenever it is a creature that would attack or block.
         ast::ObjectRef::Target(_) => target(bind_printed_target(
             cx.program,
             cx.slots,
             what,
-            TargetRequirement::AdmittedCreature,
+            TargetRequirement::Permanent,
         )?),
         ast::ObjectRef::Each(_) | ast::ObjectRef::All(_) => {
             let set = lower_board_set(what, cx.context)?;
@@ -75,7 +80,7 @@ pub(super) fn lower(
     Ok(cx.act(Verb::RestrictCombat {
         affects,
         restriction,
-        until: kir::Until::EndOfTurn,
+        until,
     }))
 }
 
