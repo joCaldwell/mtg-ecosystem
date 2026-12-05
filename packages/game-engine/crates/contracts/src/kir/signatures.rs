@@ -1165,10 +1165,11 @@ impl PerformedRejection {
 /// * Created tokens, however many a replacement made (CR 111.1, 614.1).
 /// * Cards milled: as many as possible (CR 701.17b-c).
 /// * Permanents sacrificed, a redirected one included (CR 701.21a, 614.6).
-/// * Objects moved: only those that reached the verb's destination
-///   (CR 608.2c, 614.6).
+/// * Objects moved to exile or the battlefield: only those that reached
+///   the verb's destination (CR 608.2c, 614.6).
 ///
-/// Any other verb rejects by name until its amount is checked.
+/// Any other verb or destination rejects by name until its amount is
+/// checked.
 pub fn performed_producer(node: &Node) -> Result<&Verb, PerformedRejection> {
     let verb = match node {
         Node::Do(verb) => verb,
@@ -1187,7 +1188,10 @@ pub fn performed_producer(node: &Node) -> Result<&Verb, PerformedRejection> {
         Verb::CreateTokens { controller, .. } => controller.is_you(),
         Verb::Mill { player, .. } | Verb::Sacrifice { player, .. } => player.is_you(),
         // CR 608.2c: the resolving ability's controller moves it.
-        Verb::Move { .. } => true,
+        Verb::Move {
+            to: Destination::Exile | Destination::Battlefield { .. },
+            ..
+        } => true,
         _ => return Err(PerformedRejection::Verb),
     };
     if own {

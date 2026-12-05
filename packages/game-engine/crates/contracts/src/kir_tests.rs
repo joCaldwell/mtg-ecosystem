@@ -3902,7 +3902,8 @@ fn performed_reflexive_triggers_read_only_the_adjacent_own_action() {
         ],
         "reflexive trigger producer",
     );
-    // Damage's result amount is not yet checked as "you do" (CR 120.4b).
+    // Damage's result amount is not yet checked as "you do" (CR 120.4b),
+    // nor a move whose destination is not a result zone.
     for verb in [
         Verb::Draw {
             player: you(),
@@ -3912,6 +3913,12 @@ fn performed_reflexive_triggers_read_only_the_adjacent_own_action() {
             source: Ref::Source,
             to: DamageTo::Players { players: you() },
             amount: Amount::fixed(2),
+        },
+        Verb::Move {
+            what: SetExpr::One {
+                object: Ref::Source,
+            },
+            to: Destination::OwnerHand,
         },
     ] {
         rejected(
