@@ -548,3 +548,110 @@ fn cor14_ward_reads_the_activated_invocation_after_concession() {
     .unwrap();
     settle(&mut g);
 }
+
+/// Two retargeted copies of one Grapeshot each provoke the same printed
+/// Ward ability. Identify the copy from the option and answer by index.
+#[test]
+fn cor14_ward_distinguishes_genuine_storm_copies() {
+    use mtg_core::{Budget, QueryResult, QueryValue, TriggerEventRead};
+
+    let mut catalog = FixtureCatalog::Witness.get().clone();
+    for raw in [
+        TOMAKUL_HONOR_GUARD,
+        record!("4457ed35-7c10-48c8-9776-456485fdf070"),
+        record!("ebd2d760-5ad8-4027-b124-171822f3edfe"),
+    ] {
+        let definition = lowered(raw);
+        catalog
+            .definitions
+            .retain(|d| d.oracle_id != definition.oracle_id);
+        catalog.definitions.push(definition);
+    }
+    catalog
+        .definitions
+        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
+    let mut g = game(
+        Board::new(catalog, "cor14-ward-storm")
+            .seats(3)
+            .step(TurnStep::PrecombatMain)
+            .permanent_or_hand("Lightning Bolt", 0, 0, true)
+            .permanent_or_hand("Lightning Bolt", 0, 0, true)
+            .permanent_or_hand("Grapeshot", 0, 0, true)
+            .permanent_or_hand("Tomakul Honor Guard", 1, 1, false)
+            .permanent_or_hand("Mountain", 0, 0, false)
+            .permanent_or_hand("Mountain", 0, 0, false)
+            .permanent_or_hand("Mountain", 0, 0, false)
+            .permanent_or_hand("Mountain", 0, 0, false)
+            .permanent_or_hand("Mountain", 0, 0, false)
+            .permanent_or_hand("Mountain", 0, 0, false),
+    );
+    for (card, lands) in [(0, &[4][..]), (1, &[5][..]), (2, &[6, 7][..])] {
+        Driver::cast(&mut g, CardId(card));
+        pick(&mut g, Candidate::Player { player: P2 });
+        Driver::pay(&mut g, lands);
+        if card < 2 {
+            settle(&mut g);
+        }
+    }
+    let guard = Driver::object(&g, 3);
+    for _ in 0..2 {
+        let target = next_choice(&mut g).unwrap();
+        assert_eq!(target.reason, Reason::ResolveEntityChoice);
+        let answer = target
+            .pick_one(&Candidate::Object { object: guard })
+            .unwrap();
+        g.respond(target.player, target.id, answer).unwrap();
+    }
+    let d = next_choice(&mut g).unwrap();
+    assert_eq!((d.player, d.reason), (P1, Reason::OrderTriggers));
+    let QueryResult::Complete(QueryValue::Observation(obs)) = g.observe(P1, Budget::unlimited())
+    else {
+        panic!("expected ward options");
+    };
+    let handles = obs
+        .decision_context
+        .unwrap()
+        .candidates
+        .into_iter()
+        .map(|label| {
+            let [TriggerEventRead::Stack { stack, gone: false }] = label.event_reads.as_slice()
+            else {
+                panic!("expected only a live invocation: {label:?}");
+            };
+            assert_eq!(
+                obs.view
+                    .stack
+                    .iter()
+                    .filter(|row| row.handle.as_ref() == Some(stack))
+                    .count(),
+                1
+            );
+            stack.clone()
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(handles.len(), 2);
+    assert_ne!(handles[0], handles[1]);
+    assert_recoverable((&g).into());
+    g.respond(d.player, d.id, Answer::Order { order: vec![0, 1] })
+        .unwrap();
+    answer_ward(&mut g, P0, None);
+    answer_ward(&mut g, P0, Some(&[8, 9]));
+    assert_eq!(Driver::request(&mut g, 1).reason, Reason::Priority);
+    let QueryResult::Complete(QueryValue::Observation(surviving)) =
+        g.observe(P1, Budget::unlimited())
+    else {
+        panic!("expected the surviving copy");
+    };
+    let copies = surviving
+        .view
+        .stack
+        .iter()
+        .filter(|row| row.spell_copy)
+        .collect::<Vec<_>>();
+    let [copy] = copies.as_slice() else {
+        panic!("expected one copy");
+    };
+    assert_eq!(copy.handle.as_ref(), Some(&handles[0]));
+    settle(&mut g);
+    assert_eq!(g.state.rules.objects[&guard.card].marked_damage, 1.into());
+}

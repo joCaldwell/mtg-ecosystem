@@ -3558,5 +3558,9 @@ fn source_grouped_damage_shape() -> Game {
     assert!(
         matches!(&trigger.witness, TriggerEventWitness::Grouped { player: None, members } if members.len() == 2)
     );
+    let sample: Value = serde_json::from_str(&g.snapshot().unwrap()).unwrap();
+    let amount = &sample["state"]["pending_triggers"][0]["order_reads"]["amount"];
+    assert_eq!(amount["value"], "2");
+    assert_eq!(amount["objects"].as_array().unwrap().len(), 1);
     g
 }

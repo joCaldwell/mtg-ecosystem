@@ -75,8 +75,9 @@ fn publish(txn: &mut RulesTxn) -> Result<(), String> {
             .cache
             .clone()
     } else {
-        txn.publish_full(decider, false)?
+        txn.publish_full(decider.as_ref(), false)?
     };
+    txn.publish_trigger_options(decider.as_ref())?;
     txn.published = Some(Arc::new(Published::of(&txn.state, cache)));
     Ok(())
 }
@@ -103,7 +104,10 @@ fn assert_matches_complete_publication(
             .frame
             .decider(&reference)
             .map_err(String::from)
-            .and_then(|decider| reference.publish_full(decider, true).map(|_| ()))
+            .and_then(|decider| {
+                reference.publish_full(decider.as_ref(), true)?;
+                reference.publish_trigger_options(decider.as_ref())
+            })
     };
     assert_eq!(
         *published, complete,
@@ -112,6 +116,10 @@ fn assert_matches_complete_publication(
     if complete.is_err() {
         return;
     }
+    assert_eq!(
+        txn.state.rules.pending_triggers, reference.state.rules.pending_triggers,
+        "incremental publication differs from the complete trigger order reads"
+    );
     for (v, (incremental, complete)) in txn
         .state
         .knowledge

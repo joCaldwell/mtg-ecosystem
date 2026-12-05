@@ -839,3 +839,56 @@ fn cor14_private_library_amounts_order_public_trigger_options() {
     assert_eq!(results[0].1, [2.into(), 3.into()]);
     assert_eq!(results[1].1, [2.into(), 3.into()]);
 }
+
+/// Damage to a visible recipient is known even when CR 119.8 prevents
+/// the recipient's life total from changing.
+#[test]
+fn cor14_combat_amount_is_known_when_life_cannot_change() {
+    use mtg_core::{Budget, QueryResult, QueryValue, TriggerEventRead};
+
+    const EMPERION: &str = record!("bcd2f70c-36c2-44b2-9d4b-1000e9bb62b6");
+    let mut definitions = compiled(&[VITO, EMPERION], false);
+    let observer = &mut definitions[0];
+    observer.triggered[0].condition = TriggerCondition::on(EventPattern::DealsDamage {
+        source: Pred::default(),
+        combat: true,
+        recipient: Some(PlayerExpr::EachPlayer),
+        permanent_recipient: None,
+    });
+    observer.source_labels = None;
+    observer.capabilities = observer.requirements();
+    let mut game = Game::new(prepare(
+        board_with_replacements(definitions, TurnStep::BeginningCombat)
+            .seats(3)
+            .permanent_or_hand("Grizzly Bears", 0, 0, false)
+            .permanent_or_hand("Colossal Dreadmaw", 0, 0, false)
+            .permanent_or_hand("Platinum Emperion", 1, 1, false)
+            .permanent_or_hand("Vito, Thorn of the Dusk Rose", 2, 2, false),
+    ));
+    let before = life(&game, 1);
+    let attackers = [0, 1].map(|card| Driver::object(&game, card));
+    drive(&mut game, &attackers, |g| {
+        matches!(g.state.rules.frame, Frame::TriggerOrder { .. })
+    });
+    let decision = Driver::request(&mut game, 1);
+    assert_eq!(decision.player, PlayerId(2));
+    assert_eq!(life(&game, 1), before);
+    let QueryResult::Complete(QueryValue::Observation(obs)) =
+        game.observe(decision.player, Budget::unlimited())
+    else {
+        panic!("expected observation");
+    };
+    let amounts = obs
+        .decision_context
+        .unwrap()
+        .candidates
+        .into_iter()
+        .flat_map(|label| label.event_reads)
+        .filter_map(|read| match read {
+            TriggerEventRead::Amount { amount } => Some(amount),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(amounts, [2.into(), 6.into()]);
+    assert_recoverable_pending(&game);
+}

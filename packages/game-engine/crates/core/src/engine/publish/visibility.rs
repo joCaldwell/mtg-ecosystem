@@ -313,6 +313,14 @@ impl RulesTxn {
             .get(&id)
     }
 
+    pub(super) fn publish_trigger_options(
+        &mut self,
+        decider: Option<&Decider>,
+    ) -> Result<(), String> {
+        self.fill_trigger_order_reads();
+        reserve_trigger_options(self, decider)
+    }
+
     #[cfg(feature = "testkit")]
     #[inline]
     pub(crate) fn visible_pending_trigger(
@@ -557,7 +565,7 @@ impl RulesTxn {
     #[inline]
     pub(super) fn publish_full(
         &mut self,
-        decider: Option<Decider>,
+        decider: Option<&Decider>,
         reference: bool,
     ) -> Result<ProjectionCache, String> {
         publish_full(self, decider, reference)
@@ -1783,7 +1791,7 @@ fn stored_view(
 }
 fn publish_full(
     _txn: &mut RulesTxn,
-    decider: Option<Decider>,
+    decider: Option<&Decider>,
     reference: bool,
 ) -> Result<ProjectionCache, String> {
     let previous = _txn.published.clone();
@@ -2005,8 +2013,6 @@ fn publish_full(
             history.push(view);
         }
     }
-    _txn.fill_trigger_order_reads();
-    reserve_trigger_options(_txn, decider.as_ref())?;
     Ok(ProjectionCache {
         layer_epoch,
         index: projection,
