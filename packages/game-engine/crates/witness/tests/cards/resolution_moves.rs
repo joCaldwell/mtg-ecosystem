@@ -363,6 +363,67 @@ fn grapple_with_the_past_returns_a_creature_or_land_after_milling() {
     }
 }
 
+#[test]
+fn grapple_mill_pick_replays_the_same_public_choice_after_a_hidden_swap() {
+    let mut games = [
+        ["Grizzly Bears", "Forest", "Lightning Bolt"],
+        ["Lightning Bolt", "Grizzly Bears", "Forest"],
+    ]
+    .map(|library| {
+        let mut fixture = board(&[GRAPPLE_WITH_THE_PAST])
+            .permanent_or_hand("Grapple with the Past", 0, 0, true)
+            .permanent_or_hand("Forest", 0, 0, false)
+            .permanent_or_hand("Forest", 0, 0, false);
+        for name in library {
+            fixture = fixture.library_card(name, 0);
+        }
+        let mut game = Game::with_trace(fixture.prepare(), TraceMode::Detailed);
+        Driver::cast(&mut game, CardId(0));
+        Driver::pay(&mut game, &[1, 2]);
+        let decision = card_choice(
+            &mut game,
+            if library[0] == "Grizzly Bears" {
+                &[3, 4]
+            } else {
+                &[4, 5]
+            },
+            0,
+            1,
+        );
+        (game, decision)
+    });
+    for seat in [0, 1] {
+        assert_eq!(
+            observation(&games[0].0, seat),
+            observation(&games[1].0, seat)
+        );
+    }
+    let mut physical = Vec::new();
+    for (game, decision) in &mut games {
+        let Candidate::Object { object } = decision.candidates[0] else {
+            panic!("the first public choice must be a card");
+        };
+        physical.push(object.card);
+        game.respond(
+            decision.player,
+            decision.id,
+            Answer::Pick {
+                picks: vec![vec![0]],
+            },
+        )
+        .unwrap();
+        settle(game);
+        assert_eq!(zone(game, object.card.0), HAND);
+    }
+    assert_ne!(physical[0], physical[1]);
+    for seat in [0, 1] {
+        assert_eq!(
+            observation(&games[0].0, seat),
+            observation(&games[1].0, seat)
+        );
+    }
+}
+
 /// Inspiration from Beyond: "Mill three cards, then return an instant or
 /// sorcery card from your graveyard to your hand." The return is
 /// mandatory: two matches ask for exactly one, a single match moves

@@ -699,3 +699,514 @@ fn committed_player_losses_cannot_depart_a_player_twice() {
     assert!(g.finish_committed_player_losses(&batch).is_err());
     assert_eq!(g.trace().records.len(), event_count);
 }
+
+fn assert_hidden_prefix_parity(
+    destination: Zone,
+    event: impl Fn(PlayerId, Vec<ObjectId>) -> EventGroup,
+) {
+    let owner = PlayerId(0);
+    let catalog = FixtureCatalog::Match.get();
+    let board = |names: [&str; 3]| {
+        Game::new(
+            Board::new(catalog.clone(), "unordered-hidden-prefix")
+                .library_card(names[0], 0)
+                .library_card(names[1], 0)
+                .library_card(names[2], 0)
+                .prepare(),
+        )
+    };
+    for swap_ids in [false, true] {
+        let mut left = board(["Forest", "Island", "Grizzly Bears"]);
+        let mut right = if swap_ids {
+            board(["Island", "Forest", "Grizzly Bears"])
+        } else {
+            let mut game = left.fork();
+            game.state
+                .rules
+                .libraries
+                .get_mut(&owner)
+                .unwrap()
+                .swap(0, 1);
+            game.refresh_visibility().unwrap();
+            game
+        };
+        for seat in (0..4).map(PlayerId) {
+            assert_eq!(
+                crate::support::observe(&left, seat),
+                crate::support::observe(&right, seat)
+            );
+        }
+        for game in [&mut left, &mut right] {
+            let cards = game.library_prefix(owner, &2.into()).unwrap();
+            let batch = game
+                .commit_batch(BatchCause::Fixture, event(owner, cards))
+                .unwrap();
+            let count = batch
+                .occurrences
+                .iter()
+                .map(|row| usize::from(row.actual.movement.is_some()) + row.actual.movements.len())
+                .sum::<usize>();
+            assert_eq!(count, 2);
+            assert_eq!(game.state.rules.libraries[&owner].len(), 1);
+            game.refresh_visibility().unwrap();
+        }
+        for seat in (0..4).map(PlayerId) {
+            let a = crate::support::observe(&left, seat);
+            let b = crate::support::observe(&right, seat);
+            let mut names = a
+                .view
+                .objects
+                .iter()
+                .filter(|row| row.zone == destination)
+                .map(|row| row.names.as_ref().unwrap()[0].as_str())
+                .collect::<Vec<_>>();
+            names.sort_unstable();
+            assert_eq!(names, ["Forest", "Island"]);
+            assert_eq!(
+                serde_json::to_vec(&a).unwrap(),
+                serde_json::to_vec(&b).unwrap()
+            );
+        }
+    }
+}
+
+#[test]
+fn sdk_3_mill_keeps_hidden_prefix_order_private() {
+    assert_hidden_prefix_parity(Zone::Graveyard { owner: PlayerId(0) }, |player, cards| {
+        EventGroup::Occurrence {
+            proposed: ProposedEvent::Mill {
+                player,
+                count: 2.into(),
+                cards,
+            },
+        }
+    });
+}
+
+#[test]
+fn sdk_3_partition_keeps_hidden_prefix_order_private() {
+    assert_hidden_prefix_parity(Zone::Graveyard { owner: PlayerId(0) }, |player, cards| {
+        EventGroup::Occurrence {
+            proposed: ProposedEvent::PartitionLibraryTop {
+                player,
+                looked: cards.clone(),
+                top: vec![],
+                selected: cards,
+                destination: mtg_contracts::kir::LibraryPartitionDestination::Graveyard,
+            },
+        }
+    });
+}
+
+#[test]
+fn sdk_3_exile_keeps_hidden_prefix_order_private() {
+    assert_hidden_prefix_parity(Zone::Exile, |_, cards| EventGroup::Simultaneous {
+        occurrences: cards
+            .into_iter()
+            .map(|object| ProposedEvent::Move {
+                object,
+                destination: Zone::Exile,
+            })
+            .collect(),
+    });
+}
+
+#[test]
+fn unordered_hidden_entries_keep_trigger_positions_and_labels_private() {
+    let catalog = FixtureCatalog::Match.get();
+    let game = |names: [&str; 2]| {
+        Game::new(
+            Board::new(catalog.clone(), "unordered-hidden-entry")
+                .library_card(names[0], 0)
+                .library_card(names[1], 0)
+                .library_card("Forest", 0)
+                .prepare(),
+        )
+    };
+    assert_hidden_entry_trigger_parity(
+        game(["Elvish Visionary", "Essence Warden"]),
+        game(["Essence Warden", "Elvish Visionary"]),
+        2,
+    );
+}
+
+#[test]
+fn unordered_hidden_entries_keep_existing_observer_trigger_positions_private() {
+    let owner = PlayerId(0);
+    let catalog = FixtureCatalog::Match.get();
+    // The copies have IDs 0 and 1 in the left game and 0 and 3 in the
+    // right. The Warden is ID 2 in both games and already public.
+    let left = Game::new(
+        Board::new(catalog.clone(), "unordered-hidden-entry-existing-observer")
+            .library_card("Elvish Visionary", 0)
+            .library_card("Elvish Visionary", 0)
+            .card("Essence Warden", 0, 0, Zone::Battlefield)
+            .library_card("Forest", 0)
+            .prepare(),
+    );
+    let mut right = Game::new(
+        Board::new(catalog.clone(), "unordered-hidden-entry-existing-observer")
+            .library_card("Elvish Visionary", 0)
+            .library_card("Forest", 0)
+            .card("Essence Warden", 0, 0, Zone::Battlefield)
+            .library_card("Elvish Visionary", 0)
+            .prepare(),
+    );
+    // Keep the order of card identities the same while changing which
+    // physical copy enters. Both libraries are hidden to every seat.
+    let left_library = &left.state.rules.libraries[&owner];
+    let right_library = right.state.rules.libraries.get_mut(&owner).unwrap();
+    *right_library = left_library
+        .iter()
+        .map(|card| match card.0 {
+            1 => CardId(3),
+            3 => CardId(1),
+            _ => *card,
+        })
+        .collect();
+    right.refresh_visibility().unwrap();
+    assert_hidden_entry_trigger_parity(left, right, 4);
+}
+
+fn assert_hidden_entry_trigger_parity(mut left: Game, mut right: Game, count: usize) {
+    let owner = PlayerId(0);
+    let compare = |left: &Game, right: &Game| {
+        for seat in (0..4).map(PlayerId) {
+            assert_eq!(
+                crate::support::observe(left, seat),
+                crate::support::observe(right, seat)
+            );
+        }
+    };
+    compare(&left, &right);
+    for game in [&mut left, &mut right] {
+        let cards = game.library_prefix(owner, &2.into()).unwrap();
+        let batch = game
+            .commit_batch(
+                BatchCause::Fixture,
+                EventGroup::Simultaneous {
+                    occurrences: cards
+                        .into_iter()
+                        .map(|object| ProposedEvent::Move {
+                            object,
+                            destination: Zone::Battlefield,
+                        })
+                        .collect(),
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            batch
+                .occurrences
+                .iter()
+                .filter(|row| row.actual.movement.is_some())
+                .count(),
+            2
+        );
+        game.stabilize().unwrap();
+    }
+    let mut ordered = false;
+    for _ in 0..100 {
+        let a = left.advance(Budget::new(1));
+        let b = right.advance(Budget::new(1));
+        compare(&left, &right);
+        match (a, b) {
+            (Advance::Suspended { .. }, Advance::Suspended { .. }) => {}
+            (Advance::AwaitingDecision(a), Advance::AwaitingDecision(b))
+                if a.reason == Reason::OrderTriggers && b.reason == Reason::OrderTriggers =>
+            {
+                assert!(!ordered);
+                for (game, decision) in [(&mut left, a), (&mut right, b)] {
+                    assert_eq!(decision.candidates.len(), count);
+                    game.respond(
+                        owner,
+                        decision.id,
+                        Answer::Order {
+                            order: (0..count).rev().map(|index| index as u32).collect(),
+                        },
+                    )
+                    .unwrap();
+                }
+                ordered = true;
+            }
+            (Advance::AwaitingDecision(a), Advance::AwaitingDecision(b))
+                if a.reason == Reason::Priority && b.reason == Reason::Priority =>
+            {
+                assert!(ordered);
+                assert_eq!(
+                    crate::support::observe(&left, owner).view.stack.len(),
+                    count
+                );
+                return;
+            }
+            (a, b) => panic!("trigger placement diverged: {a:?} / {b:?}"),
+        }
+    }
+    panic!("no priority after ordering triggers");
+}
+
+#[test]
+fn mill_keeps_the_known_top_and_hides_the_rest_of_a_shared_wave() {
+    let owner = PlayerId(0);
+    let other_owner = PlayerId(1);
+    let informed = PlayerId(2);
+    let catalog = FixtureCatalog::Match.get();
+    let mut left = Game::new(
+        Board::new(catalog.clone(), "partly-known-mill")
+            .library_card("Forest", 0)
+            .library_card("Grizzly Bears", 0)
+            .library_card("Island", 0)
+            .library_card("Swamp", 1)
+            .prepare(),
+    );
+    let top = left.library_prefix(owner, &1.into()).unwrap()[0];
+    left.state.knowledge.visibility[informed.0 as usize]
+        .looked_library
+        .insert(top);
+    left.refresh_visibility().unwrap();
+    let mut right = left.fork();
+    right
+        .state
+        .rules
+        .libraries
+        .get_mut(&owner)
+        .unwrap()
+        .swap(1, 2);
+    right.refresh_visibility().unwrap();
+    let compare = |left: &Game, right: &Game| {
+        for seat in (0..4).map(PlayerId) {
+            assert_eq!(
+                crate::support::observe(left, seat),
+                crate::support::observe(right, seat)
+            );
+        }
+    };
+    compare(&left, &right);
+    let prior = crate::support::observe(&left, informed);
+    assert_eq!(prior.view.known_library_positions.len(), 1);
+    assert_eq!(prior.view.known_library_positions[0].position, 1);
+    assert!(
+        crate::support::observe(&left, owner)
+            .view
+            .known_library_positions
+            .is_empty()
+    );
+    for game in [&mut left, &mut right] {
+        let occurrences = [(owner, 3), (other_owner, 1)]
+            .map(|(player, count)| ProposedEvent::Mill {
+                player,
+                count: count.into(),
+                cards: game.library_prefix(player, &count.into()).unwrap(),
+            })
+            .into();
+        let batch = game
+            .commit_batch(
+                BatchCause::Fixture,
+                EventGroup::Simultaneous { occurrences },
+            )
+            .unwrap();
+        assert_eq!(batch.occurrences[0].actual.movements.len(), 3);
+        assert_eq!(batch.occurrences[1].actual.movements.len(), 1);
+        game.refresh_visibility().unwrap();
+        assert!(
+            crate::support::observe(game, informed)
+                .view
+                .known_library_positions
+                .is_empty()
+        );
+    }
+    compare(&left, &right);
+}
+
+#[test]
+fn identical_copies_stay_interchangeable_after_a_public_copy_is_concealed() {
+    let owner = PlayerId(0);
+    let viewer = PlayerId(1);
+    let library = Zone::Library { owner };
+    let graveyard = Zone::Graveyard { owner };
+    let mut left = Game::new(
+        Board::new(
+            FixtureCatalog::Match.get().clone(),
+            "milled-identical-copies",
+        )
+        .seed([21; 32])
+        .permanent_or_hand("Forest", 0, 0, false)
+        .library_card("Forest", 0)
+        .prepare(),
+    );
+    let revealed = object(&left, 0);
+    let old_handle = left.handle_for(viewer, revealed).unwrap();
+    left.commit(
+        ProposedEvent::Move {
+            object: revealed,
+            destination: library,
+        },
+        BatchCause::Fixture,
+    )
+    .unwrap();
+    left.commit(
+        ProposedEvent::ShuffleLibrary { player: owner },
+        BatchCause::Fixture,
+    )
+    .unwrap();
+    left.refresh_visibility().unwrap();
+    assert!(left.resolve_handle(viewer, &old_handle).is_err());
+    let mut right = left.fork();
+    let reverse = |game: &mut Game| {
+        game.state
+            .rules
+            .libraries
+            .get_mut(&owner)
+            .unwrap()
+            .reverse()
+    };
+    let compare = |left: &Game, right: &Game| {
+        for seat in (0..4).map(PlayerId) {
+            assert_eq!(
+                crate::support::observe(left, seat),
+                crate::support::observe(right, seat)
+            );
+        }
+    };
+    for _ in 0..2 {
+        reverse(&mut right);
+        compare(&left, &right);
+        let mut picked = Vec::new();
+        for game in [&mut left, &mut right] {
+            let cards = game.library_prefix(owner, &2.into()).unwrap();
+            game.commit(
+                ProposedEvent::Mill {
+                    player: owner,
+                    count: 2.into(),
+                    cards,
+                },
+                BatchCause::Fixture,
+            )
+            .unwrap();
+            game.refresh_visibility().unwrap();
+            let observed = crate::support::observe(game, viewer);
+            let pile = observed
+                .view
+                .objects
+                .iter()
+                .filter(|row| row.zone == graveyard)
+                .collect::<Vec<_>>();
+            assert_eq!(pile.len(), 2);
+            assert_eq!(pile[0].names, pile[1].names);
+            picked.push((
+                pile[0].handle.clone(),
+                game.resolve_handle(viewer, &pile[0].handle).unwrap(),
+            ));
+        }
+        compare(&left, &right);
+        assert_eq!(picked[0].0, picked[1].0);
+        assert_ne!(picked[0].1.card, picked[1].1.card);
+        for (game, (_, selected)) in [&mut left, &mut right].into_iter().zip(picked) {
+            game.commit(
+                ProposedEvent::Move {
+                    object: selected,
+                    destination: Zone::Exile,
+                },
+                BatchCause::Fixture,
+            )
+            .unwrap();
+            game.refresh_visibility().unwrap();
+        }
+        compare(&left, &right);
+        for game in [&mut left, &mut right] {
+            for card in [0, 1] {
+                game.commit(
+                    ProposedEvent::Move {
+                        object: object(game, card),
+                        destination: library,
+                    },
+                    BatchCause::Fixture,
+                )
+                .unwrap();
+            }
+            game.commit(
+                ProposedEvent::ShuffleLibrary { player: owner },
+                BatchCause::Fixture,
+            )
+            .unwrap();
+            game.refresh_visibility().unwrap();
+        }
+    }
+}
+
+#[test]
+fn cleanup_discards_publish_the_same_set_across_private_orders() {
+    use crate::support::{observe, submit};
+
+    let owner = PlayerId(0);
+    let seats = [PlayerId(1), PlayerId(2), PlayerId(3)];
+    let [mut left, mut right] =
+        [["Grizzly Bears", "Island"], ["Island", "Grizzly Bears"]].map(|hand| {
+            let mut board = Board::new(FixtureCatalog::Match.get().clone(), "paired-cleanup")
+                .step(TurnStep::End)
+                .library_card("Forest", 1);
+            for name in hand.into_iter().chain(["Forest"; 7]) {
+                board = board.permanent_or_hand(name, 0, 0, true);
+            }
+            let mut game = Game::new(board.prepare());
+            for _ in 0..4 {
+                Driver::pass(&mut game);
+            }
+            let discard = Driver::request(&mut game, 1);
+            assert_eq!((discard.reason, discard.player), (Reason::Discard, owner));
+            game
+        });
+    let compare = |left: &Game, right: &Game| {
+        for seat in seats {
+            assert_eq!(observe(left, seat), observe(right, seat));
+        }
+    };
+    compare(&left, &right);
+    for (game, reverse) in [(&mut left, false), (&mut right, true)] {
+        let view = observe(game, owner);
+        let mut picks = ["Grizzly Bears", "Island"].map(|name| {
+            view.view
+                .objects
+                .iter()
+                .find(|row| {
+                    row.zone == (Zone::Hand { owner })
+                        && row
+                            .names
+                            .as_ref()
+                            .is_some_and(|names| names.iter().any(|n| n == name))
+                })
+                .unwrap()
+                .handle
+                .clone()
+        });
+        if reverse {
+            picks.reverse();
+        }
+        submit(game, view.decision.unwrap().pick_objects(picks.into()));
+    }
+    let mut finished = false;
+    for _ in 0..100 {
+        let a = left.advance(Budget::new(1));
+        let b = right.advance(Budget::new(1));
+        compare(&left, &right);
+        match (a, b) {
+            (Advance::AwaitingDecision(_), Advance::AwaitingDecision(_)) => {
+                finished = true;
+                break;
+            }
+            (Advance::Suspended { .. }, Advance::Suspended { .. }) => {}
+            (a, b) => panic!("cleanup diverged: {a:?} / {b:?}"),
+        }
+    }
+    assert!(finished, "cleanup did not reach the next decision");
+    let view = observe(&left, seats[0]);
+    let graveyard = view
+        .view
+        .objects
+        .iter()
+        .filter(|row| row.zone == (Zone::Graveyard { owner }));
+    assert_eq!(graveyard.count(), 2);
+    for game in [&left, &right] {
+        mtg_core::testkit::assert_recoverable(game.into());
+    }
+}

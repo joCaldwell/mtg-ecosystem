@@ -715,6 +715,12 @@ fn multiplayer_free_paid_mulligans_and_explicit_bottom_order_survive_restore() {
     assert_eq!(&la[..la.len() - 2], &lb[..lb.len() - 2]);
     assert_eq!(la[la.len() - 2], lb[lb.len() - 1]);
     assert_eq!(la[la.len() - 1], lb[lb.len() - 2]);
+    for seat in [PlayerId(0), PlayerId(1), PlayerId(3)] {
+        assert_eq!(
+            crate::support::observe(&a, seat),
+            crate::support::observe(&b, seat)
+        );
+    }
     assert_restore(&a, &p);
     assert_restore(&b, &p);
     {

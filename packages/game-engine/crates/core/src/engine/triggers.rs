@@ -854,6 +854,7 @@ struct ActualTriggerContext<'a> {
     prior: &'a RulesTxn,
     members: &'a [Actual],
     all: &'a [Vec<Actual>],
+    public_order: &'a [ObjectId],
     member: Option<WitnessMember>,
     seen: &'a mut BTreeSet<(WitnessMember, ObjectId, EffectiveTriggerAbility)>,
 }

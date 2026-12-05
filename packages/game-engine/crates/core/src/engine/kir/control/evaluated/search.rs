@@ -429,10 +429,10 @@ fn complete_search(
     txn: &mut RulesTxn,
     task: Task,
     chooser: PlayerId,
-    mut found: Vec<ObjectId>,
+    found: Vec<ObjectId>,
 ) -> Result<(), String> {
-    found.sort();
     let search = txn.search_operands(&task)?.1.clone();
+    let found = order_found_cards(txn, &search, found);
     if search.reveal && !found.is_empty() {
         txn.commit(
             ProposedEvent::RevealFound {
@@ -479,6 +479,23 @@ fn complete_search(
         );
     }
     txn.route_found_cards(task, chooser, &search, found)
+}
+
+fn order_found_cards(
+    txn: &RulesTxn,
+    search: &SearchSpec,
+    mut found: Vec<ObjectId>,
+) -> Vec<ObjectId> {
+    if matches!(search.to, Destination::Battlefield { .. })
+        && search.from != SelectionZone::Graveyard
+    {
+        // CR 701.23, 614.12: the found set has no printed order. Use the
+        // disclosure order for individual entry offers as well as arrival.
+        actuals::unordered_visibility_order(txn, found.into_iter())
+    } else {
+        found.sort();
+        found
+    }
 }
 fn search_cause(txn: &RulesTxn, task: &Task) -> Result<BatchCause, String> {
     let (_, block) = txn.node_at(task)?;
@@ -770,8 +787,12 @@ fn validate_search(txn: &RulesTxn, task: &Task, progress: &SearchProgress) -> Re
                 .and_then(Quantity::to_u32)
                 .ok_or("search maximum has no audited evaluation")?
                 as usize;
+            // Found cards stay in their origin zone until entry choices
+            // finish. Host and other entry answers are saved separately.
             RulesTxn::search_enters(&search.to)
                 && valid_found(found)?
+                && (search.to == Destination::OneTappedRestOwnerHand
+                    || order_found_cards(txn, search, found.clone()) == *found)
                 && txn.valid_entry_answers(
                     chooser,
                     maximum,

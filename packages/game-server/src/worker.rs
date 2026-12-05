@@ -1646,6 +1646,107 @@ mod tests {
             ),
         )
     }
+
+    #[test]
+    fn hosted_cleanup_discards_a_single_card_and_recovers_the_public_result() {
+        use mtg_core::{Action, Candidate, Reason, Shape, Zone};
+
+        let (temp, mut worker) = create();
+        settle(&mut worker);
+        for id in 1..=4 {
+            let (seat, input) = keep(&worker, id);
+            worker.submit(seat, input, now(&worker)).unwrap();
+            settle(&mut worker);
+        }
+        for id in 5..=500 {
+            let (seat, offered) = decision(&worker);
+            let actor = PlayerId(seat);
+            let opponent = (seat + 1) % 4;
+            let before = worker.host.viewer_cursors[usize::from(opponent)];
+            let (answer, discarded) = match offered.reason {
+                Reason::Priority => (
+                    offered
+                        .pick_one(&Candidate::Action {
+                            action: Action::Pass,
+                        })
+                        .unwrap(),
+                    None,
+                ),
+                Reason::Attackers | Reason::Blockers => {
+                    let Shape::Pick { slots, .. } = &offered.shape else {
+                        panic!("expected a combat pick");
+                    };
+                    (
+                        Answer::Pick {
+                            picks: vec![vec![]; slots.len()],
+                        },
+                        None,
+                    )
+                }
+                Reason::Discard => {
+                    let Shape::Pick { slots, .. } = &offered.shape else {
+                        panic!("expected a discard pick");
+                    };
+                    assert_eq!(slots.len(), 1);
+                    assert_eq!((slots[0].min, slots[0].max), (1, 1));
+                    let first = offered.candidate(slots[0].allowed[0]).unwrap();
+                    let Candidate::Object { object: handle } = first else {
+                        panic!("expected a card to discard");
+                    };
+                    let view = observe(&worker.game, seat).unwrap();
+                    let oracle_id = view
+                        .view
+                        .objects
+                        .iter()
+                        .find(|object| &object.handle == handle)
+                        .unwrap()
+                        .oracle_id
+                        .clone();
+                    (offered.pick_one(first).unwrap(), Some(oracle_id))
+                }
+                ref reason => panic!("unexpected hosted decision: {reason:?}"),
+            };
+            let input = request(
+                &worker,
+                seat,
+                id,
+                CommandBody::Decision {
+                    token: offered.id,
+                    answer,
+                },
+            );
+            worker.submit(seat, input, now(&worker)).unwrap();
+            settle(&mut worker);
+            if let Some(oracle_id) = discarded {
+                let published = worker.resume(opponent).unwrap();
+                let view = observe(&worker.game, opponent).unwrap();
+                let graveyard = view
+                    .view
+                    .objects
+                    .iter()
+                    .filter(|row| row.zone == (Zone::Graveyard { owner: actor }))
+                    .collect::<Vec<_>>();
+                assert_eq!(graveyard.len(), 1);
+                assert_eq!(graveyard[0].oracle_id, oracle_id);
+                let stream = worker.stream_page(opponent, before, 32).unwrap();
+                assert!(stream.entries.iter().any(|entry| matches!(
+                    &entry.publication, Publication::ViewReplaced { observation }
+                    if observation.view.objects.iter().any(|row| row.handle == graveyard[0].handle)
+                )));
+                let time = now(&worker);
+                drop(worker);
+                let recovered = Worker::recover(&temp.pod(), catalog(), "a1", time).unwrap();
+                assert_eq!(
+                    canonical(&recovered.resume(opponent).unwrap()).unwrap(),
+                    canonical(&published).unwrap()
+                );
+                assert_eq!(recovered.stream_page(opponent, before, 32).unwrap(), stream);
+                return;
+            }
+        }
+        panic!("hosted cleanup discard was never offered");
+    }
+
     fn mutate_record(directory: &Path, mutate: impl FnOnce(&mut serde_json::Value)) {
         let db = rusqlite::Connection::open(directory.join("match.sqlite3")).unwrap();
         let body: String = db
