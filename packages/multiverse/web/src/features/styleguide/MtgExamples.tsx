@@ -10,6 +10,7 @@ import {
   CardLookupProvider,
   CardOpenProvider,
   CardRef,
+  CardResult,
   CardSheet,
   ColorIdentity,
   InlineText,
@@ -90,6 +91,14 @@ function CardExamples({ cards }: { cards: CardInfo[] }) {
 
   return (
     <>
+      <Example title="CardResult" note="One search result as a listbox option, the second highlighted: the deck's add bar shows the price and marks; the table's token search is compact, with the art in front and the text only on the highlighted row.">
+        {[false, true].map((compact) => <Labelled key={String(compact)} label={compact ? "compact" : "full"}>
+          <div role="listbox" aria-label={compact ? "Compact results" : "Results"}>
+            {[a, b].map((card, i) => <CardResult key={card.name} id={`result-${compact}-${i}`} card={card} compact={compact}
+              highlighted={i === 1} onPick={() => {}} onHighlight={() => {}} end={compact ? undefined : <Price cents={card.cents ?? null} />} />)}
+          </div>
+        </Labelled>)}
+      </Example>
       <Example
         title="OracleText"
         note="Newlines separate abilities; braced symbols render inline; parenthesised reminder text is muted italic."

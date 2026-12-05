@@ -569,6 +569,7 @@ export function createApp(db: Database, opts: AppOptions = {}) {
         limit: Math.min(num(url.searchParams.get("limit") ?? 30), 100),
         deckId: deckParam ? num(deckParam) : undefined,
         filterByDeckIdentity: url.searchParams.get("filter") !== "off",
+        tokens: url.searchParams.get("tokens") === "on",
       });
     } catch (e) {
       if (e instanceof SearchError) throw new ServiceError(e.message);

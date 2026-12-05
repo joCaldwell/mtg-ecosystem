@@ -4,7 +4,7 @@ import type { LibraryAction } from "./LibraryPanel.tsx";
 import { ROW_LABELS, TABLE_ZONES, faceOf } from "../../domain/table.ts";
 import {
   COUNTER_LABELS, DAMAGE_KEY, SHARED_ZONES, allKept, counterBadge, counterLabel, hasCompanion, isPlaneswalker, openingOf, openingStateOf, opponentsOf,
-  publicNames, seatName, seatOf,
+  publicNames, seatId, seatName, seatOf,
   type CounterKind, type PlayerCounterKey,
 } from "./playModel.ts";
 
@@ -50,6 +50,8 @@ export interface TableHost {
   openLibrary(): void;
   /** Opens the token search for a seat (0 is you). */
   openToken?(seat: number): void;
+  /** The seat whose token search is open. */
+  tokenFor?: number | null;
   /** Asks how many of a dropped stack attack a seat; the host declares that
    * many of `ids`, from the end, through `attack`. */
   askAttack?(ids: readonly string[], seat: number): void;
@@ -455,9 +457,10 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
       return items;
     } } : {}),
     ...(playing && seats.length && host.openToken ? {
+      addingTo: host.tokenFor == null ? null : seatId(host.tokenFor),
       addToSeat(handle: string) {
         const seat = seatOf(handle);
-        if (seat !== null && seat !== side && inGame(seat)) host.openToken!(seat);
+        if (seat !== null && inGame(seat)) host.openToken!(seat);
       },
     } : {}),
     move(ids, place: PlayPlace) {
