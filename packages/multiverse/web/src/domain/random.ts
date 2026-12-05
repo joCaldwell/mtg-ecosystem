@@ -15,10 +15,10 @@ export function parseRange(
     max = parseBound(upper);
   if (min === null || max === null)
     return {
-      error: `Enter whole numbers between ${(-RANDOM_BOUND_LIMIT).toLocaleString()} and ${RANDOM_BOUND_LIMIT.toLocaleString()}`,
+      error: `Whole numbers within ±${RANDOM_BOUND_LIMIT.toLocaleString()}`,
     };
   if (min > max)
-    return { error: "The lower bound must not exceed the upper bound" };
+    return { error: "The low number is above the high one" };
   return { min, max };
 }
 
@@ -43,6 +43,7 @@ export function rollInRange(
   return min + (x % span);
 }
 
-function randomUint32(): number {
+/** One uniform 32-bit draw from the platform's cryptographic generator. */
+export function randomUint32(): number {
   return crypto.getRandomValues(new Uint32Array(1))[0];
 }

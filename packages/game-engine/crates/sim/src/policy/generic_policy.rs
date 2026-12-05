@@ -1173,7 +1173,7 @@ impl Strategy<'_> {
         // CR 601.2f-h: each announcement's total is quoted in lock order
         // (announcements before reductions), then delve, convoke or
         // improvise may pay part of that total.
-        mana_policy::first_announcement(view, symbols, |choices| {
+        mana_policy::first_funded_announcement(view, symbols, |choices, allow_sacrifice| {
             let total = match quote {
                 Some((game, quoted_card, face, x)) => game
                     .quote_hybrid_face_cast_cost(view.viewer, quoted_card, face, x, choices)
@@ -1191,20 +1191,19 @@ impl Strategy<'_> {
             } else {
                 total
             };
-            if let Some(kind) = tap_kind {
-                let (due, reserved) = super::tap_payment_plan(view, &total, kind);
-                if let Some(plan) = mana_policy::plan_with_reservations(
-                    self.catalog,
-                    view,
-                    &due,
-                    None,
-                    &[],
-                    &reserved,
-                ) {
-                    return Some(plan);
-                }
+            let modified = tap_kind.map(|kind| super::tap_payment_plan(view, &total, kind));
+            let mut quotes = Vec::with_capacity(2);
+            if let Some((due, reserved)) = &modified {
+                quotes.push(mana_policy::FundingQuote {
+                    cost: due,
+                    reserved,
+                });
             }
-            mana_policy::plan_with_reservations(self.catalog, view, &total, None, &[], &[])
+            quotes.push(mana_policy::FundingQuote {
+                cost: &total,
+                reserved: &[],
+            });
+            mana_policy::plan_quotes(self.catalog, view, None, &[], &quotes, allow_sacrifice)
         })
     }
 
@@ -2083,8 +2082,18 @@ impl Strategy<'_> {
         // as the ability is activated. The total is the engine's own cost
         // construction over those announcements.
         let announce = |x: Option<&Quantity>| {
-            mana_policy::first_announcement(v, &a.hybrid_mana, |choices| {
-                mana_policy::plan_for(self.catalog, v, &a.announced_cost(choices, x), exclude)
+            mana_policy::first_funded_announcement(v, &a.hybrid_mana, |choices, allow_sacrifice| {
+                mana_policy::plan_quotes(
+                    self.catalog,
+                    v,
+                    exclude,
+                    &[],
+                    &[mana_policy::FundingQuote {
+                        cost: &a.announced_cost(choices, x),
+                        reserved: &[],
+                    }],
+                    allow_sacrifice,
+                )
             })
         };
         let (hybrid, x, plan) = if a.x_mana_cost {
