@@ -337,17 +337,7 @@ impl RulesTxn {
         player: PlayerId,
         index: &ProjectionIndex,
     ) -> Result<VisiblePlayer, String> {
-        self.project_player(viewer, player, Some(index))
-    }
-
-    #[inline]
-    fn project_player<O: for<'a> From<&'a HandleId<b'o'>>>(
-        &self,
-        viewer: PlayerId,
-        player: PlayerId,
-        index: Option<&ProjectionIndex>,
-    ) -> Result<VisiblePlayer<O>, String> {
-        project_player::<O>(self, viewer, player, index)
+        visible_player_indexed(self, viewer, player, index)
     }
 
     #[inline]
@@ -866,7 +856,15 @@ fn stack_handle_id(
 }
 #[cfg(feature = "testkit")]
 fn visible_player(txn: &RulesTxn, player: PlayerId) -> Result<VisiblePlayer, String> {
-    txn.project_player(player, player, None)
+    project_player(txn, player, player, None)
+}
+fn visible_player_indexed(
+    txn: &RulesTxn,
+    viewer: PlayerId,
+    player: PlayerId,
+    index: &ProjectionIndex,
+) -> Result<VisiblePlayer, String> {
+    project_player(txn, viewer, player, Some(index))
 }
 fn project_player<O: for<'a> From<&'a HandleId<b'o'>>>(
     txn: &RulesTxn,
@@ -1543,7 +1541,7 @@ fn permitted_view(
     view.effects = txn.visible_effects_from(viewer, effects)?;
     for player in 0..4 {
         view.players
-            .push(txn.project_player(viewer, PlayerId(player), Some(index))?);
+            .push(project_player(txn, viewer, PlayerId(player), Some(index))?);
     }
     for object in visible {
         let object: VisibleObject =
@@ -1573,7 +1571,7 @@ fn stored_view(
     let effects = txn.visible_effects_from(viewer, effects)?;
     let mut players = Vec::with_capacity(4);
     for player in 0..4 {
-        players.push(txn.project_player(viewer, PlayerId(player), Some(index))?);
+        players.push(project_player(txn, viewer, PlayerId(player), Some(index))?);
     }
     let knowledge = txn
         .state
