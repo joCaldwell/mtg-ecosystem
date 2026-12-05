@@ -6,6 +6,7 @@
 //! before it can move their cards (CR 800.4a).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
+use mtg_contracts::kir::PlayerAction;
 use crate::engine::kir::exec::library::{EntryQuestion, EntryReveals};
 use crate::engine::replacement::ReplacementChoice;
 use mtg_contracts::kir::{SearchSpec, SelectionZone};
@@ -244,7 +245,16 @@ fn begin_search(
     search: &SearchSpec,
 ) -> Result<(), String> {
     let chooser = match txn.captured_chooser(&task, player)? {
-        Some(chooser) if txn.is_live(chooser) => chooser,
+        // CR 701.23, 101.2-3: a player who can't search a library doesn't;
+        // the search is recorded as not performed, and the rest of the
+        // instruction (a sacrifice, a printed shuffle) still happens.
+        Some(chooser)
+            if txn.is_live(chooser)
+                && !(search.from.is_library()
+                    && txn.player_restricted(chooser, PlayerAction::SearchLibraries)?) =>
+        {
+            chooser
+        }
         Some(player) => {
             return txn.complete_evaluated(
                 &task,

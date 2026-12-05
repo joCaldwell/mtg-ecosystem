@@ -1,4 +1,5 @@
 use super::*;
+use mtg_contracts::kir::PlayerAction;
 
 impl RulesTxn {
     #[inline]
@@ -121,7 +122,12 @@ fn draw_player(task: &Task) -> Result<PlayerId, String> {
 
 fn step_sequence(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
     let player = RulesTxn::draw_player(&task)?;
-    if !txn.is_live(player) {
+    // CR 101.2: a player who can't draw takes no draw. The rule is read
+    // before the count settles and before each attempt, so no replacement
+    // (dredge, an extra draw) applies to a draw that can't happen (CR
+    // 614.1, by the principle CR 119.7 states for life gain), and an empty
+    // library sets no loss flag.
+    if !txn.is_live(player) || txn.player_restricted(player, PlayerAction::DrawCards)? {
         return txn.draw_result(task, None, None);
     }
     let cause = txn.draw_cause(&task, player)?;

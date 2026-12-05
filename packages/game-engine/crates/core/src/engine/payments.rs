@@ -1,5 +1,6 @@
 use super::*;
 use activation_payment::BoundPayment;
+use mtg_contracts::kir::PlayerAction;
 
 /// CR 106.6: the purchase that owns this exact payment window.
 pub(in crate::engine) enum ManaUse {
@@ -48,7 +49,10 @@ fn can_pay_life(txn: &RulesTxn, player: PlayerId, amount: &Quantity) -> Result<b
         .get(usize::from(player.0))
         .ok_or("missing life payer")?
         .life;
-    Ok(*amount == Quantity::zero() || (*amount > Quantity::zero() && *life >= *amount))
+    Ok(*amount == Quantity::zero()
+        || (*amount > Quantity::zero()
+            && *life >= *amount
+            && !txn.player_restricted(player, PlayerAction::LoseLife)?))
 }
 
 pub(super) fn phyrexian_life(choices: &[HybridPayment]) -> Quantity {
@@ -63,7 +67,8 @@ pub(super) fn phyrexian_life(choices: &[HybridPayment]) -> Quantity {
 
 impl RulesTxn {
     /// CR 119.4: whether `player` can pay `amount` life. Paying 0 is always
-    /// possible (CR 119.4b, 118.3). Every life payment and every offer of
+    /// possible (CR 119.4b, 118.3); a player who can't lose life can pay
+    /// no other amount (CR 119.8). Every life payment and every offer of
     /// one reads this.
     #[inline]
     pub(in crate::engine) fn can_pay_life(
