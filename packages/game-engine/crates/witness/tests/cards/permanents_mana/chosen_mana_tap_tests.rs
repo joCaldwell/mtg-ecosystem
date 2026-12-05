@@ -488,3 +488,528 @@ fn a_written_mana_tap_can_use_its_own_summoning_sick_source() {
     );
     assert_recoverable((&game).into());
 }
+
+macro_rules! frozen {
+    ($id:literal) => {
+        include_str!(concat!(
+            "../../../../../tests/fixtures/cards/",
+            $id,
+            ".json"
+        ))
+    };
+}
+
+const HERITAGE: &str = frozen!("0b7f9c71-6f3c-4056-9bed-04b9f2296f3b");
+const BIRCHLORE: &str = frozen!("667c5676-7a18-4fa9-b965-b26797538e23");
+const SETON: &str = frozen!("48d9747f-f9eb-4f71-93c9-e5151a7ff3ea");
+const BAYLEN: &str = frozen!("73dc28a7-37ac-4b16-aa00-967c9c44d979");
+const MERIA: &str = frozen!("24aaadda-ef1c-44eb-9b01-4847bf454cd5");
+const AINOK: &str = frozen!("7a5dae5f-29ab-4996-b236-c754de8769bc");
+const DRAGON: &str = frozen!("0944ec2e-1dd9-459f-8f1d-667242cf52fe");
+const COOKBOOK: &str = frozen!("37d5c720-d090-44bc-91df-0a7bab79a03e");
+const FOUNTAIN: &str = frozen!("abfa5753-8c02-4e2f-8f98-b0636907293a");
+
+fn cohort_board(records: &[&str]) -> Board {
+    let mut catalog = FixtureCatalog::Witness.get().clone();
+    for record in records {
+        let result = mtg_witness::compile(CURRENT, record);
+        let CompileResult::Lowered { definition } = result else {
+            panic!("frozen cohort card did not lower: {result:?}");
+        };
+        catalog
+            .definitions
+            .retain(|d| d.oracle_id != definition.oracle_id);
+        catalog.definitions.push(*definition);
+    }
+    catalog
+        .definitions
+        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
+    Board::new(catalog, "fixed-count-written-tap").step(TurnStep::PrecombatMain)
+}
+
+fn offer(game: &mut Game, action: ChosenCostAction) -> Decision<Rules> {
+    let next = Driver::request(game, u64::MAX);
+    assert_eq!(next.reason, Reason::ChosenObjectCost { action });
+    assert_restorable(game);
+    next
+}
+
+fn offer_taps(game: &mut Game, objects: &[ObjectId]) -> Decision<Rules> {
+    let next = offer(game, ChosenCostAction::Tap);
+    assert_eq!(
+        next.candidates,
+        objects
+            .iter()
+            .map(|&object| Candidate::Object { object })
+            .collect::<Vec<_>>()
+    );
+    next
+}
+
+fn select_taps(game: &mut Game, objects: &[ObjectId]) {
+    for &object in objects {
+        offer(game, ChosenCostAction::Tap);
+        Driver::pick_object(game, object);
+    }
+}
+
+fn choose_color(game: &mut Game, color: Color) {
+    let next = Driver::request(game, u64::MAX);
+    assert!(matches!(next.reason, Reason::ManaColor { .. }));
+    assert_restorable(game);
+    let answer = next.pick_one(&Candidate::Color { color }).unwrap();
+    game.respond(next.player, next.id, answer).unwrap();
+    Driver::request(game, u64::MAX);
+    assert_restorable(game);
+}
+
+fn resolve_cohort_spell(game: &mut Game) {
+    for _ in 0..24 {
+        let next = Driver::request(game, u64::MAX);
+        assert_eq!(next.reason, Reason::Priority);
+        if game.state.rules.stack.is_empty() {
+            break;
+        }
+        Driver::pass(game);
+    }
+    assert!(game.state.rules.stack.is_empty());
+    assert_restorable(game);
+}
+
+fn activate_printed(game: &mut Game, card: u32, index: u32) {
+    let object = Driver::object(game, card);
+    Driver::action(
+        game,
+        Action::ActivateAbility {
+            object,
+            ability: ActivatedAbilityIdentity::Printed { index },
+        },
+    );
+}
+
+fn forge_active_cost(game: &Game, edit: impl FnOnce(&mut serde_json::Value)) -> String {
+    let mut snapshot: serde_json::Value = serde_json::from_str(&game.snapshot().unwrap()).unwrap();
+    edit(&mut snapshot["state"]["frame"]["activation"]);
+    snapshot["state_sha256"] = mtg_contracts::digest(&snapshot["state"]).unwrap().into();
+    Game::restore(game.prepared.as_ref().clone(), &snapshot.to_string())
+        .err()
+        .expect("forged activation restores")
+}
+
+fn forge_order(game: &Game, selected: &[ObjectId]) -> String {
+    forge_active_cost(game, |activation| {
+        activation.as_object_mut().unwrap().remove("chosen_prefix");
+        activation["stage"] = serde_json::json!("order");
+        activation["order"] = serde_json::json!({
+            "spending": {}, "restricted": [], "selected": selected, "order": null,
+        });
+    })
+}
+
+#[test]
+fn written_mana_tap_cannot_count_the_reserved_tap_symbol_source() {
+    let mut game = Game::new(
+        board(SENTINEL, "Jaspera Sentinel", false)
+            .permanent_or_hand("Llanowar Elves", 0, 0, false)
+            .libraries("Forest", 4)
+            .prepare(),
+    );
+    let source = Driver::object(&game, 0);
+    let helper = Driver::object(&game, 1);
+    begin(&mut game, false);
+    offer_taps(&mut game, &[helper]);
+    assert!(forge_order(&game, &[source]).contains("unpayable chosen mana cost"));
+}
+
+#[test]
+fn heritage_druid_uses_a_fixed_cohort_and_restarts_a_departed_prefix() {
+    let mut g = Game::new(
+        cohort_board(&[HERITAGE])
+            .permanent_or_hand("Heritage Druid", 0, 0, false)
+            .permanent_or_hand("Llanowar Elves", 1, 0, false)
+            .permanent_or_hand("Llanowar Elves", 0, 0, false)
+            .permanent_or_hand("Llanowar Elves", 0, 0, true)
+            .permanent_or_hand("Forest", 0, 0, false)
+            .permanent_or_hand("Llanowar Elves", 2, 2, false)
+            .permanent_or_hand("Llanowar Elves", 0, 0, false)
+            .libraries("Forest", 4)
+            .prepare(),
+    );
+    let [source, stolen, ready, new_elf, tapped] = [0, 1, 2, 3, 6].map(|n| Driver::object(&g, n));
+    Driver::action(&mut g, Action::ActivateMana { object: tapped });
+    Driver::cast(&mut g, CardId(3));
+    Driver::pay(&mut g, &[]);
+    resolve_cohort_spell(&mut g);
+    let new_elf = g.object_id(new_elf.card).unwrap();
+    assert!(!g.current(new_elf).unwrap().attack_ready);
+
+    begin(&mut g, false);
+    offer_taps(&mut g, &[source, stolen]);
+    Driver::pick_object(&mut g, stolen);
+    offer_taps(&mut g, &[ready]);
+    forge_active_cost(&g, |activation| {
+        activation["chosen_prefix"] = serde_json::json!([stolen, ready, new_elf]);
+    });
+    forge_active_cost(&g, |activation| {
+        activation["chosen_prefix"] = serde_json::json!([Driver::object(&g, 5)]);
+    });
+    forge_active_cost(&g, |activation| {
+        activation["chosen_prefix"][0]["incarnation"] = serde_json::json!(99);
+    });
+    forge_active_cost(&g, |activation| {
+        activation["stage"] = serde_json::json!("payment");
+    });
+    forge_active_cost(&g, |activation| {
+        activation["order"] = serde_json::json!({
+            "spending": {}, "restricted": [], "selected": [stolen], "order": null,
+        });
+    });
+    assert!(forge_order(&g, &[stolen]).contains("unpayable chosen mana cost"));
+    let mut completed = g.fork();
+    Driver::pick_object(&mut completed, ready);
+    offer_taps(&mut completed, &[new_elf]);
+    Driver::pick_object(&mut completed, new_elf);
+    Driver::request(&mut completed, u64::MAX);
+    assert_eq!(completed.mana(PlayerId(0), Color::G), Some(3.into()));
+    assert!(completed.current(stolen).unwrap().tapped);
+    assert!(completed.current(new_elf).unwrap().tapped);
+    assert!(!completed.current(source).unwrap().tapped);
+    assert_restorable(&completed);
+
+    g.concede(PlayerId(1)).unwrap();
+    offer_taps(&mut g, &[source]);
+    assert_ne!(g.zone(stolen), Some(Zone::Battlefield));
+    Driver::pick_object(&mut g, source);
+    offer_taps(&mut g, &[ready]);
+    Driver::pick_object(&mut g, ready);
+    offer_taps(&mut g, &[new_elf]);
+    Driver::pick_object(&mut g, new_elf);
+    Driver::request(&mut g, u64::MAX);
+    assert_eq!(g.mana(PlayerId(0), Color::G), Some(3.into()));
+    assert!(g.current(source).unwrap().tapped);
+    assert_restorable(&g);
+}
+
+#[test]
+fn face_down_birchlore_is_neither_an_elf_nor_a_druid_for_written_tap_costs() {
+    for (source, source_name, ready_name) in [
+        (BIRCHLORE, "Birchlore Rangers", "Heritage Druid"),
+        (SETON, "Seton, Krosan Protector", "Llanowar Elves"),
+    ] {
+        let requests = ["Birchlore Rangers", "Ainok Survivalist"].map(|morph| {
+            let mut g = Game::new(
+                cohort_board(&[BIRCHLORE, AINOK, HERITAGE, SETON])
+                    .permanent_or_hand(source_name, 0, 0, false)
+                    .permanent_or_hand(morph, 0, 0, true)
+                    .permanent_or_hand(ready_name, 0, 0, false)
+                    .permanent_or_hand("Forest", 0, 0, false)
+                    .permanent_or_hand("Forest", 0, 0, false)
+                    .permanent_or_hand("Forest", 0, 0, false)
+                    .prepare(),
+            );
+            let card = Driver::object(&g, 1);
+            Driver::action(&mut g, Action::CastFaceDown { card });
+            Driver::pay(&mut g, &[3, 4, 5]);
+            resolve_cohort_spell(&mut g);
+            assert!(g.current(Driver::object(&g, 1)).unwrap().face_down);
+
+            let source_object = Driver::object(&g, 0);
+            let ready = Driver::object(&g, 2);
+            begin(&mut g, false);
+            let request = if source == BIRCHLORE {
+                offer_taps(&mut g, &[source_object])
+            } else {
+                offer_taps(&mut g, &[source_object, ready])
+            };
+            let mtg_core::QueryResult::Complete(mtg_core::QueryValue::Observation(view)) =
+                g.observe(PlayerId(0), Budget::unlimited())
+            else {
+                panic!("chosen-tap observation unavailable");
+            };
+            Driver::pick_object(&mut g, source_object);
+            if source == BIRCHLORE {
+                offer_taps(&mut g, &[ready]);
+                Driver::pick_object(&mut g, ready);
+                choose_color(&mut g, Color::R);
+                assert_eq!(g.mana(PlayerId(0), Color::R), Some(1.into()));
+            } else {
+                Driver::request(&mut g, u64::MAX);
+                assert_eq!(g.mana(PlayerId(0), Color::G), Some(1.into()));
+            }
+            assert!(!g.current(Driver::object(&g, 1)).unwrap().tapped);
+            assert_restorable(&g);
+            (request, view.decision, view.decision_context)
+        });
+        assert_eq!(requests[0], requests[1]);
+    }
+}
+
+fn baylen_board() -> (Game, [ObjectId; 4]) {
+    let mut g = Game::new(
+        cohort_board(&[BAYLEN, DRAGON, COOKBOOK, FOUNTAIN])
+            .permanent_or_hand("Baylen, the Haymaker", 0, 0, false)
+            .permanent_or_hand("Rapacious Dragon", 0, 0, true)
+            .permanent_or_hand("The Underworld Cookbook", 0, 0, false)
+            .permanent_or_hand("Grizzly Bears", 0, 0, true)
+            .permanent_or_hand("Blood Fountain", 0, 0, true)
+            .permanent_or_hand("Swamp", 0, 0, false)
+            .permanent_or_hand("Llanowar Elves", 0, 0, true)
+            .permanent_or_hand("Colossal Dreadmaw", 0, 0, true)
+            .permanent_or_hand("Mountain", 0, 0, false)
+            .permanent_or_hand("Mountain", 0, 0, false)
+            .permanent_or_hand("Mountain", 0, 0, false)
+            .permanent_or_hand("Mountain", 0, 0, false)
+            .permanent_or_hand("Mountain", 0, 0, false)
+            .libraries("Forest", 4)
+            .prepare(),
+    );
+    activate_printed(&mut g, 2, 0);
+    let discard = Driver::object(&g, 3);
+    offer(&mut g, ChosenCostAction::Discard);
+    Driver::pick_object(&mut g, discard);
+    resolve_cohort_spell(&mut g);
+    Driver::cast(&mut g, CardId(1));
+    Driver::pay(&mut g, &[8, 9, 10, 11, 12]);
+    resolve_cohort_spell(&mut g);
+    Driver::cast(&mut g, CardId(4));
+    Driver::pay(&mut g, &[5]);
+    resolve_cohort_spell(&mut g);
+    let [food, treasure, other_treasure, blood] = g
+        .state
+        .rules
+        .tokens
+        .keys()
+        .map(|&card| g.object_id(card).unwrap())
+        .collect::<Vec<_>>()
+        .try_into()
+        .expect("Food, two Treasures, and Blood");
+    (g, [food, treasure, other_treasure, blood])
+}
+
+#[test]
+fn baylen_reuses_the_tap_selector_for_mana_draw_and_counters() {
+    let (g, tokens) = baylen_board();
+    let source = Driver::object(&g, 0);
+    let mut draw = g.fork();
+    activate_printed(&mut draw, 0, 0);
+    select_taps(&mut draw, &tokens[..3]);
+    let before = draw.state.rules.libraries[&PlayerId(0)].len();
+    resolve_cohort_spell(&mut draw);
+    assert_eq!(draw.state.rules.libraries[&PlayerId(0)].len() + 1, before);
+    let only_one = Driver::request(&mut draw, u64::MAX);
+    assert!(
+        only_one
+            .index(&Candidate::Action {
+                action: Action::ActivateMana { object: source }
+            })
+            .is_none()
+    );
+
+    let mut counters = g.fork();
+    activate_printed(&mut counters, 0, 1);
+    select_taps(&mut counters, &tokens);
+    resolve_cohort_spell(&mut counters);
+    assert_eq!(
+        counters.current(source).unwrap().plus_one_counters,
+        3.into()
+    );
+    assert!(
+        counters
+            .current_keywords(source)
+            .contains(&mtg_contracts::KeywordAbility::Trample)
+    );
+
+    let mut advice = g.fork();
+    begin(&mut advice, false);
+    select_taps(&mut advice, &tokens[1..3]);
+    choose_color(&mut advice, Color::U);
+    Driver::cast(&mut advice, CardId(6));
+    Driver::request(&mut advice, u64::MAX);
+    crate::payment_advice::assert_no_advice(&advice, PlayerId(0));
+    begin(&mut advice, true);
+    select_taps(&mut advice, &[tokens[0], tokens[3]]);
+    choose_color(&mut advice, Color::G);
+    Driver::pay(&mut advice, &[]);
+    resolve_cohort_spell(&mut advice);
+    assert_eq!(
+        advice.current(Driver::object(&advice, 6)).unwrap().zone,
+        Zone::Battlefield
+    );
+}
+
+#[test]
+fn baylen_seals_the_complete_written_payment_before_reversal() {
+    let (mut g, [food, treasure, other_treasure, blood]) = baylen_board();
+    Driver::cast(&mut g, CardId(7));
+    let history = g.state.rules.history.clone();
+    let pool = g.state.rules.players[0].mana.clone();
+    begin(&mut g, true);
+    let initial = offer_taps(&mut g, &[food, treasure, other_treasure]);
+    let answer = initial
+        .pick_one(&Candidate::Object { object: food })
+        .unwrap();
+    g.respond(initial.player, initial.id, answer.clone())
+        .unwrap();
+    let second = offer_taps(&mut g, &[treasure, other_treasure, blood]);
+    assert!(!g.current(food).unwrap().tapped);
+    assert!(g.respond(initial.player, initial.id, answer).is_err());
+    assert!(
+        g.respond(
+            second.player,
+            second.id,
+            Answer::Pick {
+                picks: vec![vec![0, 0]]
+            }
+        )
+        .is_err()
+    );
+    Driver::pick_object(&mut g, treasure);
+    choose_color(&mut g, Color::G);
+
+    let next = Driver::request(&mut g, u64::MAX);
+    assert!(
+        next.index(&Candidate::Action {
+            action: Action::ActivateMana { object: treasure }
+        })
+        .is_none()
+    );
+    assert!(g.current(food).unwrap().tapped && g.current(treasure).unwrap().tapped);
+    let Frame::Mana { cast } = &g.state.rules.frame else {
+        panic!("open cast payment");
+    };
+    let [receipt] = cast.mana_activations.as_slice() else {
+        panic!("one mana receipt");
+    };
+    assert_eq!(
+        receipt
+            .written_taps
+            .iter()
+            .map(|tap| tap.object)
+            .collect::<Vec<_>>(),
+        [food, treasure]
+    );
+
+    let edits: [fn(&mut mtg_core::ManaActivationReceipt); 6] = [
+        |r: &mut mtg_core::ManaActivationReceipt| {
+            r.written_taps.pop();
+        },
+        |r: &mut mtg_core::ManaActivationReceipt| {
+            r.written_taps[1] = r.written_taps[0].clone();
+        },
+        |r: &mut mtg_core::ManaActivationReceipt| {
+            r.written_taps[1].event = r.written_taps[0].event.clone();
+        },
+        |r: &mut mtg_core::ManaActivationReceipt| {
+            r.written_taps[1].before.as_mut().unwrap().tapped = true;
+        },
+        |r: &mut mtg_core::ManaActivationReceipt| {
+            r.written_taps[1].before.as_mut().unwrap().controller = PlayerId(1);
+        },
+        |r: &mut mtg_core::ManaActivationReceipt| {
+            r.own_tap = Some(r.written_taps[0].event.clone());
+        },
+    ];
+    for edit in edits {
+        let mut forged = g.fork();
+        let Frame::Mana { cast } = &mut forged.state.rules.frame else {
+            unreachable!()
+        };
+        edit(&mut cast.mana_activations[0]);
+        let mut snapshot: serde_json::Value =
+            serde_json::from_str(&forged.snapshot().unwrap()).unwrap();
+        snapshot["state_sha256"] = mtg_contracts::digest(&snapshot["state"]).unwrap().into();
+        assert!(Game::restore(forged.prepared.as_ref().clone(), &snapshot.to_string()).is_err());
+    }
+
+    let mut changed = g.fork();
+    changed
+        .state
+        .rules
+        .objects
+        .get_mut(&treasure.card)
+        .unwrap()
+        .tapped = false;
+    let checkpoint = changed.state_digest().unwrap();
+    let result = changed.commit(
+        ProposedEvent::ReverseManaActivation {
+            receipt: Box::new(receipt.clone()),
+        },
+        BatchCause::ManaActivation {
+            decision_id: next.id,
+            player: PlayerId(0),
+            source: receipt.source.object,
+        },
+    );
+    assert!(
+        result
+            .unwrap_err()
+            .contains("mana reversal chosen permanent changed")
+    );
+    assert_eq!(changed.state_digest().unwrap(), checkpoint);
+
+    Driver::answer(
+        &mut g,
+        u64::MAX,
+        Answer::Pay {
+            pay: PayAnswer::Finish {
+                undo_on_failure: true,
+            },
+        },
+    );
+    Driver::request(&mut g, u64::MAX);
+    assert!(!g.current(food).unwrap().tapped && !g.current(treasure).unwrap().tapped);
+    assert_eq!(g.state.rules.players[0].mana, pool);
+    assert_eq!(g.state.rules.history, history);
+    assert!(g.state.rules.pending_triggers.is_empty() && g.state.rules.stack.is_empty());
+    assert_restorable(&g);
+}
+
+#[test]
+fn meria_uses_the_same_nontoken_filter_for_both_tap_costs() {
+    let mut g = Game::new(
+        cohort_board(&[MERIA, COOKBOOK, DRUM])
+            .permanent_or_hand("Meria, Scholar of Antiquity", 0, 0, false)
+            .permanent_or_hand("The Underworld Cookbook", 0, 0, false)
+            .permanent_or_hand("Grizzly Bears", 0, 0, true)
+            .permanent_or_hand("Sol Ring", 0, 0, false)
+            .permanent_or_hand("Springleaf Drum", 0, 0, false)
+            .libraries("Forest", 4)
+            .prepare(),
+    );
+    let discard = Driver::object(&g, 2);
+    activate_printed(&mut g, 1, 0);
+    Driver::pick_object(&mut g, discard);
+    resolve_cohort_spell(&mut g);
+    let food = g
+        .object_id(*g.state.rules.tokens.keys().next().unwrap())
+        .unwrap();
+    let [ring, drum] = [3, 4].map(|card| Driver::object(&g, card));
+
+    let mut mana = g.fork();
+    begin(&mut mana, false);
+    offer_taps(&mut mana, &[ring, drum]);
+    Driver::pick_object(&mut mana, ring);
+    Driver::request(&mut mana, u64::MAX);
+    assert_eq!(mana.mana(PlayerId(0), Color::G), Some(1.into()));
+    assert!(!mana.current(food).unwrap().tapped);
+    assert_restorable(&mana);
+
+    let top = g.state.rules.libraries[&PlayerId(0)][0];
+    activate_printed(&mut g, 0, 0);
+    offer_taps(&mut g, &[ring]);
+    Driver::pick_object(&mut g, ring);
+    offer_taps(&mut g, &[drum]);
+    Driver::pick_object(&mut g, drum);
+    resolve_cohort_spell(&mut g);
+    assert!(g.current(ring).unwrap().tapped && g.current(drum).unwrap().tapped);
+    assert!(!g.current(food).unwrap().tapped);
+    let exiled = g.object_id(top).unwrap();
+    assert_eq!(g.current(exiled).unwrap().zone, Zone::Exile);
+    let cast = Driver::request(&mut g, u64::MAX);
+    assert!(
+        cast.index(&Candidate::Action {
+            action: Action::PlayLand { object: exiled }
+        })
+        .is_some()
+    );
+}
