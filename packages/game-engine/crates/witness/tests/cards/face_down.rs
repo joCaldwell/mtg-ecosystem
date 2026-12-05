@@ -17,6 +17,7 @@ const NAMELESS: &str = record!("bd8d0498-53f9-484c-a59a-78daca468859");
 const BATTLEGROWTH: &str = record!("650bf82e-7f83-470c-bf4a-34281bfe9341");
 const SPHERE: &str = record!("09c96077-3804-4f12-a613-5bebc5e0413f");
 const SUBDUE: &str = record!("81bac4b8-277b-415a-9064-a80a68fd7051");
+const COUNTERSPELL: &str = record!("cc187110-1148-4090-bbb8-e205694a39f5");
 
 fn lower(raw: &str) -> Definition {
     match mtg_witness::compile_pinned(raw) {
@@ -36,6 +37,7 @@ fn board() -> Board {
         BATTLEGROWTH,
         SPHERE,
         SUBDUE,
+        COUNTERSPELL,
     ] {
         catalog.definitions.push(lower(record));
     }
@@ -263,6 +265,112 @@ fn opponents_see_the_same_view_for_two_different_face_down_cards() {
         // The controller can tell them apart.
         assert_ne!(hermit[step][1], ainok[step][1]);
     }
+}
+
+#[test]
+fn decision_labels_hide_either_face_down_counterspell_target() {
+    let views = ["Thelonite Hermit", "Ainok Survivalist"].map(|name| {
+        let mut game = Game::new(
+            lands(
+                board()
+                    .permanent_or_hand(name, 0, 0, true)
+                    .permanent_or_hand("Counterspell", 1, 1, true)
+                    .permanent_or_hand("Island", 1, 1, false)
+                    .permanent_or_hand("Island", 1, 1, false),
+                "Forest",
+                3,
+            )
+            .prepare(),
+        );
+        let card = Driver::object(&game, 0);
+        Driver::action(&mut game, Action::CastFaceDown { card });
+        Driver::pay(&mut game, &[4, 5, 6]);
+        Driver::pass(&mut game);
+        Driver::cast(&mut game, CardId(1));
+        let choice = Driver::request(&mut game, 1);
+        let [candidate @ Candidate::Stack { .. }] = choice.candidates.as_slice() else {
+            panic!("{choice:?}");
+        };
+        let seen = view(&game, 1);
+        let public = seen.decision.as_ref().unwrap();
+        assert!(matches!(
+            public.candidates.as_slice(),
+            [Candidate::Stack { .. }]
+        ));
+        let [label] = seen
+            .decision_context
+            .as_ref()
+            .unwrap()
+            .candidates
+            .as_slice()
+        else {
+            panic!("expected a label for the sole target");
+        };
+        assert_eq!(label.text, "Face-down spell");
+        assert_eq!(label.source, None);
+        assert_recoverable((&game).into());
+        game = restore(&game);
+        assert_eq!(view(&game, 1), seen);
+        assert_eq!(Driver::request(&mut game, 1), choice);
+        game.respond(
+            choice.player,
+            choice.id,
+            choice.pick_one(candidate).unwrap(),
+        )
+        .unwrap();
+        Driver::pay(&mut game, &[2, 3]);
+        settle_stack(&mut game);
+        assert_eq!(
+            game.zone(Driver::object(&game, 0)),
+            Some(Zone::Graveyard { owner: PlayerId(0) })
+        );
+        seen
+    });
+    assert_eq!(views[0], views[1]);
+}
+
+#[test]
+fn decision_labels_name_only_the_identified_object_targets() {
+    let mut game = Game::new(
+        lands(
+            board()
+                .permanent_or_hand("Thelonite Hermit", 0, 0, true)
+                .permanent_or_hand("Grizzly Bears", 1, 1, false)
+                .permanent_or_hand("Unsummon", 1, 1, true)
+                .permanent_or_hand("Island", 1, 1, false),
+            "Forest",
+            3,
+        )
+        .prepare(),
+    );
+    let card = Driver::object(&game, 0);
+    Driver::action(&mut game, Action::CastFaceDown { card });
+    Driver::pay(&mut game, &[4, 5, 6]);
+    settle_stack(&mut game);
+    Driver::pass(&mut game);
+    Driver::cast(&mut game, CardId(2));
+    let choice = Driver::request(&mut game, 1);
+    let seen = view(&game, 1);
+    let public = seen.decision.as_ref().unwrap();
+    let labels = &seen.decision_context.as_ref().unwrap().candidates;
+    assert_eq!(labels.len(), 2);
+    for (card, expected) in [(0, "Face-down permanent"), (1, "Grizzly Bears")] {
+        let object = game
+            .handle_for(PlayerId(1), Driver::object(&game, card))
+            .unwrap();
+        let index = public
+            .index(&Candidate::Object {
+                object: object.clone(),
+            })
+            .unwrap() as usize;
+        assert_eq!(labels[index].text, expected);
+        assert!(!labels[index].text.contains(&object.0));
+        assert_eq!(labels[index].source, None);
+    }
+    assert_recoverable((&game).into());
+    game = restore(&game);
+    assert_eq!(Driver::request(&mut game, 1), choice);
+    assert_eq!(view(&game, 1), seen);
 }
 
 #[test]

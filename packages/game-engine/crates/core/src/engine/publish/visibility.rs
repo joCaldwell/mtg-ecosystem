@@ -363,6 +363,15 @@ impl RulesTxn {
         visible_ability_oracle_id(self, object)
     }
 
+    #[inline]
+    pub(in crate::engine) fn object_identity_visible(
+        &self,
+        viewer: PlayerId,
+        object: &Object,
+    ) -> bool {
+        object_identity_visible(self, viewer, object)
+    }
+
     // Unindexed reference projection, kept for the frozen query oracle.
     #[cfg(feature = "testkit")]
     #[inline]
@@ -959,6 +968,17 @@ fn visible_object_indexed(
     txn.project_visible_object(viewer, object, Some(index), None)
         .map(Some)
 }
+fn object_identity_visible(txn: &RulesTxn, viewer: PlayerId, object: &Object) -> bool {
+    if let Some(link) = &object.hideaway {
+        return txn.is_live(viewer) && link.may_look(viewer);
+    }
+    // CR 708.5, 708.9: only the controller may look at a face-down spell
+    // or permanent during the game. All face-down cards are revealed at its end.
+    !object.face_down
+        || (viewer == object.controller && txn.is_live(viewer))
+        || matches!(txn.state.rules.frame, Frame::Finished { .. })
+}
+
 fn project_visible_object<H>(
     txn: &RulesTxn,
     viewer: PlayerId,
@@ -977,17 +997,18 @@ where
         .get(&object.id.card)
         .ok_or("missing object definition")?;
     if let Some(link) = &object.hideaway {
+        let identified = txn.object_identity_visible(viewer, object);
         return Ok(VisibleObject {
             entry_selection: None,
             entered_this_turn: false,
-            faces: if txn.is_live(viewer) && link.may_look(viewer) {
+            faces: if identified {
                 txn.visible_faces(object)?
             } else {
                 None
             },
             face_down: true,
             exiled_by: Some(H::from(link.source_handle(viewer))),
-            oracle_id: if txn.is_live(viewer) && link.may_look(viewer) {
+            oracle_id: if identified {
                 physical.oracle_id.clone()
             } else {
                 String::new()
@@ -1064,12 +1085,7 @@ where
         }
         None => txn.object_core(object, index)?,
     };
-    // CR 708.5: only the controller of a face-down spell or permanent may
-    // look at it; CR 708.9: every face-down card is revealed at the end
-    // of the game. Others see only its face-down characteristics.
-    let identified = !object.face_down
-        || (viewer == object.controller && txn.is_live(viewer))
-        || matches!(txn.state.rules.frame, Frame::Finished { .. });
+    let identified = txn.object_identity_visible(viewer, object);
     Ok(VisibleObject {
         entry_selection: object.entry_selection,
         faces: faces.filter(|_| identified),
