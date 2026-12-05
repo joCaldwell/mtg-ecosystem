@@ -25,8 +25,8 @@
 }
 .slot[data-tapped] { inline-size: var(--game-h); }
 /* Hand cards sit side by side up to seven, then overlap (PlayTable sets the
-   step). A pointed-at or focused card takes an inset outline and stays in
-   place; the docked preview shows it full size. */
+   step). A pointed-at or focused card takes an inset outline (in a fanned
+   hand it also stands and rises: PlayTable.module.css); the preview shows it full size. */
 .slot[data-size='hand'] { --game-w: var(--game-hand-w, var(--game-card-w, 8rem)); margin-inline-end: calc(var(--game-hand-step, calc(var(--game-w) + .375rem)) - var(--game-w)); }
 .slot[data-size='hand']:last-of-type { margin-inline-end: 0; }
 .slot[data-size='hand']:hover, .slot[data-size='hand']:focus-within { z-index: 5; }
@@ -47,7 +47,7 @@
   -webkit-user-select: none;
   touch-action: manipulation;
   transform-origin: center;
-  transition: transform 160ms cubic-bezier(.2, .7, .3, 1), box-shadow var(--game-fast), outline-color var(--game-fast);
+  transition: transform 160ms cubic-bezier(.2, .7, .3, 1), translate 160ms cubic-bezier(.2, .7, .3, 1), box-shadow var(--game-fast), outline-color var(--game-fast);
   outline: 2px solid transparent;
   outline-offset: 1px;
   z-index: 1;
@@ -57,6 +57,9 @@
   inset-inline-start: calc((var(--game-h) - var(--game-w)) / 2);
   transform: rotate(90deg);
 }
+/* A card leaving the hand sits lower and dimmer; its marks keep their colour. */
+.slot[data-set-aside] > .card { translate: 0 1.125rem; }
+.slot[data-set-aside] .face { filter: saturate(.55) brightness(.72); }
 .card:hover { box-shadow: 0 0 0 1px rgb(255 255 255 / .35), 0 .5rem 1.25rem rgb(0 0 0 / .55); }
 .card[data-selected] { outline-color: var(--game-accent); box-shadow: 0 0 0 4px rgb(106 163 255 / .28), 0 .5rem 1.25rem rgb(0 0 0 / .55); }
 .card:focus-visible { outline: 2px solid var(--game-text); outline-offset: 2px; }

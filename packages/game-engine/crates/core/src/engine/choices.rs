@@ -174,11 +174,16 @@ impl RulesTxn {
 }
 
 fn bound_player_target<'a>(
-    _txn: &RulesTxn,
+    txn: &RulesTxn,
     entry: &'a StackInstance,
     slot: usize,
 ) -> Option<&'a PlayerId> {
-    entry.player_targets.get(slot)
+    entry.player_targets.get(slot).or_else(|| {
+        let TargetEntity::Player { player } = mixed_entity_target(txn, entry, slot)? else {
+            return None;
+        };
+        Some(player)
+    })
 }
 fn bound_damage_target<'a>(
     _txn: &RulesTxn,
@@ -188,11 +193,27 @@ fn bound_damage_target<'a>(
     entry.entity_targets.get(slot)
 }
 fn bound_object_target<'a>(
-    _txn: &RulesTxn,
+    txn: &RulesTxn,
     entry: &'a StackInstance,
     slot: usize,
 ) -> Option<&'a ObjectId> {
-    entry.targets.get(slot)
+    entry.targets.get(slot).or_else(|| {
+        let TargetEntity::Object { object } = mixed_entity_target(txn, entry, slot)? else {
+            return None;
+        };
+        Some(object)
+    })
+}
+
+fn mixed_entity_target<'a>(
+    txn: &RulesTxn,
+    entry: &'a StackInstance,
+    slot: usize,
+) -> Option<&'a TargetEntity> {
+    let target = entry.entity_targets.get(slot)?;
+    txn.program_for(entry)
+        .is_ok_and(|program| program.uses_mixed_entity_targets())
+        .then_some(target)
 }
 fn bound_stack_target<'a>(
     _txn: &RulesTxn,

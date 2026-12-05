@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { GameSurface, PlayTable, TablePrompt } from "@multiverse/game-ui";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { GameSurface, PlayTable } from "@multiverse/game-ui";
 import type { DeckState, PlaytestAction, PlaytestView, Zone } from "../../api/client.ts";
 import { faceOf } from "../../domain/table.ts";
-import { Button, Segmented, Tabs, pressesFocusedControl, useHotkeys, useLocalStorage, useToast } from "../../ui/index.ts";
+import { Tabs, pressesFocusedControl, useHotkeys, useLocalStorage, useToast } from "../../ui/index.ts";
 import { CountPrompt } from "./CountPrompt.tsx";
 import { HotkeySheet } from "./HotkeySheet.tsx";
 import { LibraryLook, type LookPlaces } from "./LibraryLook.tsx";
@@ -307,35 +307,38 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
   });
 
   const required = openingState?.bottom_required ?? 0;
-  // The mulligan rule is the table's; each deck has its own opening.
+  // The mulligan rule is the table's (Settings); each deck has its own opening.
   const mode = f.opening.mode;
   // Seats still choosing an opening hand, while this side has kept.
   const waiting = playing ? [0, ...opponentsOf(v).map((_, i) => i + 1)].filter((seat) => openingOf(v, seat)?.stage === "choosing") : [];
+  const bottomNote = `${seatId(side)}-bottom`;
   const prompt = !playing ? (
-    <TablePrompt className={styles.prompt} aria-label={side ? `${seatName(v, side)}: opening hand` : "Opening hand"}>
-      {((mode === "commander" && opening.mulligans > 0) || side > 0) && <div className={styles.openingStatus}>
-        <h2>{side ? seatName(v, side) : `Mulligan ${opening.mulligans}`}</h2>
-        {mode === "commander" && opening.mulligans > 0 && <span>{required ? `Click cards to bottom: ${opening.bottom.length} of ${required}`
-          : side ? `Mulligan ${opening.mulligans}, free` : "Free mulligan"}</span>}
-      </div>}
-      <div className={styles.openingActions}>
-        {side === 0 && <Segmented label="Mulligan mode" value={mode} onChange={(next) => act({ type: "mode", mode: next })}
-          options={[{ value: "commander", label: "Commander" }, { value: "practice", label: "Practice" }]} />}
-        <Button disabled={busy || !openingState?.can_mulligan} onClick={() => act({ type: "mulligan", ...mine })}>
-          {mode === "practice" ? "Redraw seven" : opening.mulligans === 0 ? "Mulligan (free)" : "Mulligan"}
-        </Button>
-        <Button variant="primary" disabled={busy || !openingState?.can_keep}
-          title={openingState?.can_keep ? undefined : `Choose ${required - opening.bottom.length} more to bottom`}
-          onClick={() => act({ type: "keep", ...mine })}>Keep hand</Button>
-      </div>
-    </TablePrompt>
+    <section className={styles.opening} aria-label={side ? `${seatName(v, side)}: opening hand` : "Opening hand"}>
+      {opening.mulligans > 0 && <span className={styles.setAside}>
+        <span className={styles.backs} aria-hidden="true">
+          {Array.from({ length: Math.min(opening.mulligans, 3) }, (_, i) => <span key={i} style={{ "--i": i } as CSSProperties} />)}
+        </span>
+        <span className={styles.note}><b>{opening.mulligans}</b> {mode === "practice" ? "redraw" : "mulligan"}{opening.mulligans === 1 ? "" : "s"}</span>
+      </span>}
+      {required > 0 && <span id={bottomNote} className={styles.note} data-short={opening.bottom.length < required || undefined}>
+        Bottom <b>{opening.bottom.length} of {required}</b></span>}
+      <button type="button" className={styles.mulligan} disabled={busy || !openingState?.can_mulligan}
+        onClick={() => act({ type: "mulligan", ...mine })}>
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13 8a5 5 0 1 1-1.5-3.6M13 2.5v3h-3" /></svg>
+        {mode === "practice" ? "Redraw seven" : "Mulligan"}
+        {/* CR 103.5c: the first mulligan in multiplayer is free. */}
+        {mode === "commander" && opening.mulligans === 0 && <small>free</small>}
+      </button>
+      <button type="button" className={styles.keep} disabled={busy || !openingState?.can_keep}
+        aria-describedby={required > 0 ? bottomNote : undefined} onClick={() => act({ type: "keep", ...mine })}>
+        Keep <span>{ownedIds(v, "hand", side).length - required}</span>
+      </button>
+    </section>
   ) : waiting.length > 0 && (
-    <TablePrompt className={styles.prompt} aria-label="Opening hands">
-      <div className={styles.openingActions}>
-        {waiting.map((seat) => <Button key={seat} variant="primary" onClick={showSeat(seat)}>
-          {seat ? `${seatName(v, seat)}'s opening hand` : "Your opening hand"}</Button>)}
-      </div>
-    </TablePrompt>
+    <section className={styles.opening} aria-label="Opening hands">
+      {waiting.map((seat) => <button key={seat} type="button" className={styles.mulligan} onClick={showSeat(seat)}>
+        {seat ? `${seatName(v, seat)}'s opening hand` : "Your opening hand"}</button>)}
+    </section>
   );
 
   const closeViewer = useCallback(() => setViewer(null), []);

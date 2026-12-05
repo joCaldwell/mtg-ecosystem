@@ -796,13 +796,15 @@ fn validate_target_bindings(
     }
     // CR 115.3, 601.2c: each object occurrence chooses independently, with
     // its own domain and filter (a fight's two creatures, a bite's source
-    // and recipient, a mode's targets). The runtime keeps one announcement
-    // route per stack entry, so occurrences on other routes stay homogeneous.
+    // and recipient, a mode's targets). The selected program of a spell can
+    // also announce a fixed tuple of independently targeted players and
+    // permanents through the entity route (CR 700.2c).
     let independent_objects = p
         .targets
         .iter()
         .all(|t| domain(&t.domain).is_some_and(|(route, _)| route == Route::Object));
-    if !independent_objects
+    if !(independent_objects
+        || (modal && context == Some(Context::Spell) && p.uses_mixed_entity_targets()))
         && p.targets
             .windows(2)
             .any(|pair| pair[0].domain != pair[1].domain || pair[0].filter != pair[1].filter)
@@ -2386,7 +2388,7 @@ fn mana_spent_triggers(d: &Definition) -> Result<(), String> {
 }
 
 /// CR 700.2a–d: a selection announces the targets of its chosen modes.
-/// Multiple spell targets share the object announcement route.
+/// Fixed spell selections can also announce independent player and permanent slots.
 fn modal_shape(base: &SpellProgram, modal: &ModalSpell, ability: bool) -> Result<(), String> {
     let count = modal.labels.len();
     let choices = modal.announced_choices();
@@ -2425,6 +2427,19 @@ fn modal_shape(base: &SpellProgram, modal: &ModalSpell, ability: bool) -> Result
             }
             continue;
         }
+        let fixed_player_slots = !modal.repeat
+            && variant
+                .targets
+                .iter()
+                .all(|target| target.domain.is_player())
+            && !variant.has_optional_targets()
+            && variant.variable_target_count().is_none()
+            && variant.target_group().is_none()
+            && variant
+                .targets
+                .iter()
+                .all(|t| t.announcement.distinct_from.is_empty());
+        let fixed_mixed_slots = !modal.repeat && variant.uses_mixed_entity_targets();
         if variant.instructions.is_empty()
             || variant.timing != base.timing
             || !variant.additional_costs.is_empty()
@@ -2435,10 +2450,11 @@ fn modal_shape(base: &SpellProgram, modal: &ModalSpell, ability: bool) -> Result
                 .any(|i| i.source_block() != modal.source_block)
             || (variant.targets.len() > 1
                 && (ability
-                    || variant
-                        .targets
-                        .iter()
-                        .any(|t| domain(&t.domain).is_none_or(|(route, _)| route != Route::Object))))
+                    || !(fixed_player_slots
+                        || fixed_mixed_slots
+                        || variant.targets.iter().all(|t| {
+                            domain(&t.domain).is_some_and(|(route, _)| route == Route::Object)
+                        }))))
             || (variant.targets.len() > 1
                 && variant.target_group().is_none()
                 && variant.instructions.iter().any(|instruction| {
