@@ -225,8 +225,10 @@ fn validate_library_position_memory(txn: &RulesTxn) -> Result<(), String> {
         view.public_tucked_cards
             .iter()
             .chain(&view.looked_library)
-            .any(|id| !matches!(txn.state.rules.objects.get(&id.card),
-                Some(Object { id: current, zone: Zone::Library { .. }, .. }) if current == id))
+            .any(|id| {
+                !matches!(txn.state.rules.objects.get(&id.card),
+                Some(Object { id: current, zone: Zone::Library { .. }, .. }) if current == id)
+            })
     }) {
         return Err("stale library position memory".into());
     }

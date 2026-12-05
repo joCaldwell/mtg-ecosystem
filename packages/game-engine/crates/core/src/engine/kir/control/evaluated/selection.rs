@@ -566,8 +566,7 @@ fn validate_library_reorder_outcome(
                 Some(EventFacts {
                     library:
                         Some(LibraryChange {
-                            placed: Some(_),
-                            ..
+                            placed: Some(_), ..
                         }),
                     ..
                 }),
@@ -577,8 +576,7 @@ fn validate_library_reorder_outcome(
                 Some(EventFacts {
                     library:
                         Some(LibraryChange {
-                            placed: Some(_),
-                            ..
+                            placed: Some(_), ..
                         }),
                     ..
                 }),

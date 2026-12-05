@@ -795,13 +795,16 @@ fn library_members(txn: &RulesTxn, owner: PlayerId, live: &[ObjectId]) -> Vec<Ob
         .collect()
 }
 
+/// Each owner with the cards they order, in APNAP order (CR 401.4).
+type LibraryOrders = Vec<(PlayerId, Vec<ObjectId>)>;
+
 /// The owners, in APNAP order, who order two or more of their library's
 /// cards for this move (CR 401.4, 800.4a), with the cards to order.
 fn library_orders_owed(
     txn: &RulesTxn,
     task: &Task,
     objects: &[ObjectId],
-) -> Result<Option<(Reason<Rules>, Vec<(PlayerId, Vec<ObjectId>)>)>, String> {
+) -> Result<Option<(Reason<Rules>, LibraryOrders)>, String> {
     let (node, _) = txn.node_at(task)?;
     let Some(Verb::Move { what, to }) = node.verb() else {
         return Err("missing admitted move".into());
@@ -822,13 +825,16 @@ fn library_orders_owed(
     )))
 }
 
+/// An owner, the cards they order and the question's reason.
+type LibraryOrderQuestion = (PlayerId, Vec<ObjectId>, Reason<Rules>);
+
 /// The next owner's order question for this move, if any (CR 401.4).
 fn next_library_order(
     txn: &RulesTxn,
     task: &Task,
     objects: &[ObjectId],
     orders: &[(PlayerId, Vec<ObjectId>)],
-) -> Result<Option<(PlayerId, Vec<ObjectId>, Reason<Rules>)>, String> {
+) -> Result<Option<LibraryOrderQuestion>, String> {
     let Some((reason, owed)) = library_orders_owed(txn, task, objects)? else {
         return Ok(None);
     };

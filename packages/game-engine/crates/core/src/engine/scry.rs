@@ -263,7 +263,11 @@ fn apply_library_placement(
     match end {
         LibraryEnd::Top => {
             let rest = std::mem::take(library);
-            *library = placed.iter().map(|object| object.card).chain(rest).collect();
+            *library = placed
+                .iter()
+                .map(|object| object.card)
+                .chain(rest)
+                .collect();
         }
         LibraryEnd::Bottom => library.extend(placed.iter().map(|object| object.card)),
     }

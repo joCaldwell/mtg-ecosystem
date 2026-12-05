@@ -18,6 +18,7 @@ impl RulesTxn {
     pub(in crate::engine) fn active_kernel_task(&self) -> Option<&Task> {
         active_kernel_task(self)
     }
+
     #[inline]
     pub(in crate::engine) fn kernel_root(&self) -> Result<&Resolving, String> {
         kernel_root(self)
@@ -91,11 +92,7 @@ impl RulesTxn {
     /// CR 800.4a: the eligible inspected cards that are still in the game.
     #[inline]
     pub(super) fn inspected_offer(&self, eligible: &[ObjectId]) -> Vec<ObjectId> {
-        eligible
-            .iter()
-            .copied()
-            .filter(|object| self.current(*object).is_ok())
-            .collect()
+        inspected_offer(self, eligible)
     }
 
     #[inline]
@@ -216,6 +213,14 @@ impl RulesTxn {
     pub(in crate::engine) fn kernel_charge(&self) -> usize {
         kernel_charge(self)
     }
+}
+
+fn inspected_offer(txn: &RulesTxn, eligible: &[ObjectId]) -> Vec<ObjectId> {
+    eligible
+        .iter()
+        .copied()
+        .filter(|object| txn.current(*object).is_ok())
+        .collect()
 }
 
 fn begin_kernel_control(txn: &mut RulesTxn, frame: Resolving) -> Result<(), String> {
@@ -775,16 +780,18 @@ fn kernel_request(txn: &RulesTxn, task: &Task) -> Result<Option<Decision<Rules>>
         let offered = txn.inspected_offer(eligible);
         let maximum = (*maximum).min(offered.len());
         let bound = |n: usize| u32::try_from(n).map_err(|_| "too many inspected candidates");
-        return Ok(Some(txn.pick(
-            player,
-            Reason::ChooseInspected,
-            offered
-                .into_iter()
-                .map(|object| Candidate::Object { object })
-                .collect(),
-            bound((*minimum).min(maximum))?,
-            bound(maximum)?,
-        )));
+        return Ok(Some(
+            txn.pick(
+                player,
+                Reason::ChooseInspected,
+                offered
+                    .into_iter()
+                    .map(|object| Candidate::Object { object })
+                    .collect(),
+                bound((*minimum).min(maximum))?,
+                bound(maximum)?,
+            ),
+        ));
     }
     if let Some((_, remaining)) = task.single_pick() {
         let candidates: Vec<_> = remaining

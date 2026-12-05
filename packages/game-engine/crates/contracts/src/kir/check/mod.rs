@@ -2128,7 +2128,8 @@ impl<'a, 'e> Walk<'a, 'e> {
                         return Err(error);
                     }
                 }
-                let own = matches!(source, InspectSource::LibraryTop { player, .. } if player.is_you());
+                let own =
+                    matches!(source, InspectSource::LibraryTop { player, .. } if player.is_you());
                 if own {
                     self.own_library.push(*var);
                     self.own_library.extend(until.map(|until| until.found));
