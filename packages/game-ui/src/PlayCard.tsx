@@ -79,7 +79,7 @@ export function cardLabel(card: PlayCard, selected: boolean, count = 1, attacks:
 export type PlayCardSize = 'field' | 'hand' | 'mini' | 'grid' | 'tucked';
 
 /** An interactive card: gestures go to the host's adapter through PlayTable. */
-export function PlayCardView({ card, zone, size = 'field', group, attacks, style, caption = false, children }: {
+export function PlayCardView({ card, zone, size = 'field', group, attacks, style, children }: {
   card: PlayCard;
   zone: string;
   size?: PlayCardSize;
@@ -88,8 +88,6 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, style
   /** The stack's attackers by seat, when they attack more than one. */
   attacks?: readonly PlayAttackCount[];
   style?: CSSProperties;
-  /** The card's name on one line under it, for small cards. */
-  caption?: boolean;
   children?: ReactNode;
 }) {
   const play = usePlay();
@@ -173,7 +171,7 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, style
   }
   const attack = card.attack;
   return <div className={styles.slot} data-size={size} data-tapped={card.tapped || undefined} data-stacked={ids.length > 1 || undefined}
-    data-face-down={card.faceDown || undefined} data-caption={caption || undefined} data-attacking={attack ? '' : undefined}
+    data-face-down={card.faceDown || undefined} data-attacking={attack ? '' : undefined}
     data-tone={attack?.tone}
     data-play-slot="" data-play-ids={encodeHandles(ids)} data-play-first={ids[0]}
     style={tucked.length ? { ...style, '--game-tucked': tucked.length } as CSSProperties : style}>
@@ -240,6 +238,5 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, style
         : <span className={styles.counters}>{counters.map((badge) => <PlayBadgeView key={badge.key} badge={badge} />)}</span>)}
     </div>}
     {stats && <span className={styles.stats} title={card.manualStats ? 'Power/toughness set on the table' : 'Current power/toughness'}>{stats}</span>}
-    {caption && <span className={styles.caption} aria-hidden="true">{card.face.name}</span>}
   </div>;
 }

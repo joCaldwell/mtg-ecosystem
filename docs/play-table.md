@@ -35,11 +35,11 @@ prompts, yields and dev mode, MTGO multiplayer layout.
   +/- keys; proliferate. Always-visible player counters: poison, commander damage
   per commander, energy, experience, rad, monarch, initiative,
   day/night. Commander tax derives from cast count.
-- **Layout.** A seat bar heads the table: a chip per player (life, counters,
-  designations, menu), yours first, then opponents in turn order. Order and
-  widths never change; showing another board only marks its chip. The rail
-  holds your command zone (commander with tax badge) and library, graveyard
-  and exile piles. In a live game every total is the engine's, read-only.
+- **Layout.** A seat bar heads the table: one equal chip per player (life,
+  counters, designations, menu), yours first, then opponents in turn order.
+  A chip shows its board and counts choices waiting there; no chip moves.
+  The rail holds your command zone (commander with tax badge) and library,
+  graveyard and exile piles. In a live game every total is the engine's, read-only.
   Battlefield lanes (lands back, creatures front, others beside) are
   reorderable; identical permanents group until anything differs; attachments
   tuck under their host. Log, observations and tags live in a default-closed
@@ -49,8 +49,6 @@ prompts, yields and dev mode, MTGO multiplayer layout.
 
 Saved playtest sessions stay readable across every phase: new fields get
 defaults, older sessions are migrated or explicitly restarted, never misread.
-The shared table, playtester depth, dummy opponents and hot-seat
-opponents playing their own decks have landed.
 
 3. **Live client on the table.** The live game renders on the shared table:
    supplied candidates light up, a click casts or targets, and one prompt bar

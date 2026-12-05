@@ -34,7 +34,7 @@
 
 /* Every player, the viewer first, sits in a band across the whole table,
    over the battlefield and the rail, side by side, each as wide as
-   play-fit.ts gives it. The band is as tall as its tallest seat and sits one
+   play-fit.ts gives it. Each row is one strip tall and the band sits one
    row gap above the battlefield (FIT.seatTop). */
 .layout[data-seats] {
   grid-template-rows: auto minmax(0, 1fr) auto;
