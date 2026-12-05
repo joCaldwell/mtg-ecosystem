@@ -20,17 +20,6 @@ impl RulesTxn {
     ) -> Result<Vec<ObjectId>, String> {
         library_prefix(self, player, amount)
     }
-
-    /// CR 111.6, 121.1: a noncard object temporarily in the library does
-    /// not occupy a card's place in an instruction to look at N cards.
-    #[inline]
-    pub(crate) fn library_cards_prefix(
-        &self,
-        player: PlayerId,
-        amount: &Quantity,
-    ) -> Result<Vec<ObjectId>, String> {
-        library_cards_prefix(self, player, amount)
-    }
 }
 
 fn top_library_card(txn: &RulesTxn, player: PlayerId) -> Option<CardId> {
@@ -73,32 +62,6 @@ fn library_prefix(
     }
     Ok(looked)
 }
-fn library_cards_prefix(
-    txn: &RulesTxn,
-    player: PlayerId,
-    amount: &Quantity,
-) -> Result<Vec<ObjectId>, String> {
-    let maximum = amount.to_u32().ok_or("invalid inspected library count")? as usize;
-    txn.state
-        .rules
-        .libraries
-        .get(&player)
-        .into_iter()
-        .flatten()
-        .filter(|card| !txn.state.rules.tokens.contains_key(card))
-        .take(maximum)
-        .map(|card| {
-            let object = txn
-                .object_id(*card)
-                .ok_or("missing inspected library card")?;
-            if txn.zone(object) != Some(Zone::Library { owner: player }) {
-                return Err("inspected card is outside that library".into());
-            }
-            Ok(object)
-        })
-        .collect()
-}
-
 impl RulesTxn {
     #[inline]
     fn library_is_empty(&self, player: PlayerId) -> bool {

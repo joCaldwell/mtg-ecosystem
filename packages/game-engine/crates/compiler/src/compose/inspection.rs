@@ -148,13 +148,17 @@ pub(super) fn fold_node(node: &mut Node) -> Result<(), Failure> {
         Node::Inspect {
             var,
             viewer,
+            source,
             visibility: kir::InspectVisibility::Private,
             body,
-            ..
         } => {
             fold_node(body)?;
             ask_unconditionally(*var, viewer, body)?;
-            private_choices(*var, body)
+            let own_prefix = matches!(
+                source,
+                kir::InspectSource::LibraryTop { player, .. } if player == viewer
+            );
+            private_choices(*var, own_prefix, body)
         }
         Node::Choose { body, .. }
         | Node::ForEach { body, .. }
@@ -305,7 +309,16 @@ fn hidden_match_decides(var: u32, node: &Node) -> Result<(), Failure> {
 /// is public. A chosen card may then move only to a public zone: a library
 /// or a hand would need the looker's memory to follow it, so that rejects
 /// as `compose.inspection:private_hidden_destination`.
-fn private_choices(var: u32, node: &Node) -> Result<(), Failure> {
+///
+/// The viewer's own library prefix (`own_prefix`) is the exception: its
+/// choice is asked whenever the prefix is not empty, whatever its filter
+/// matches (`AskKind::PickInspected`), and the viewer owns every zone its
+/// cards can reach, so it follows them there. Only the partition of a
+/// choice whose chosen cards and rest both stay in that library
+/// ("put one on top and the rest on the bottom") would reach a seat that
+/// remembered a card's position (CR 401.4), so that rejects as
+/// `compose.inspection:private_library_split`.
+fn private_choices(var: u32, own_prefix: bool, node: &Node) -> Result<(), Failure> {
     match node {
         Node::Choose {
             var: chosen,
@@ -320,32 +333,81 @@ fn private_choices(var: u32, node: &Node) -> Result<(), Failure> {
             body,
             ..
         } if *pool == var => {
-            if !filter.is_empty() {
+            if own_prefix {
+                if splits_library(*pool, *chosen, body) {
+                    return reject("private_library_split");
+                }
+            } else if !filter.is_empty() {
                 return reject("private_match_decision");
-            }
-            if hides(*chosen, body) {
+            } else if hides(*chosen, body) {
                 return reject("private_hidden_destination");
             }
-            private_choices(var, body)
+            private_choices(var, own_prefix, body)
         }
         Node::Seq(members) => members
             .iter()
-            .try_for_each(|member| private_choices(var, member)),
+            .try_for_each(|member| private_choices(var, own_prefix, member)),
         Node::If {
             then, otherwise, ..
         } => {
-            private_choices(var, then)?;
+            private_choices(var, own_prefix, then)?;
             otherwise
                 .as_deref()
-                .map_or(Ok(()), |node| private_choices(var, node))
+                .map_or(Ok(()), |node| private_choices(var, own_prefix, node))
         }
         Node::Choose { body, .. }
         | Node::ForEach { body, .. }
         | Node::Inspect { body, .. }
         | Node::Optional { node: body, .. }
         | Node::UnlessPays { node: body, .. }
-        | Node::IfPays { node: body, .. } => private_choices(var, body),
+        | Node::IfPays { node: body, .. } => private_choices(var, own_prefix, body),
         Node::Do(_) | Node::Delayed { .. } | Node::Reflexive { .. } => Ok(()),
+    }
+}
+
+/// Whether `node` puts both the cards `chosen` binds among `pool`'s and the
+/// rest of `pool`'s cards into their owner's library (CR 401.4).
+fn splits_library(pool: u32, chosen: u32, node: &Node) -> bool {
+    let mut moved = (false, false);
+    library_moves(pool, chosen, node, &mut moved);
+    moved == (true, true)
+}
+
+fn library_moves(pool: u32, chosen: u32, node: &Node, moved: &mut (bool, bool)) {
+    use kir::Destination as D;
+    match node {
+        Node::Do(kir::Verb::Move {
+            what: kir::SetExpr::Revealed { var, except, .. },
+            to:
+                D::OwnerLibraryTop
+                | D::OwnerLibraryBottom
+                | D::OwnerLibraryBottomRandom
+                | D::OwnerLibraryShuffled,
+        }) => {
+            if *var == chosen {
+                moved.0 = true;
+            } else if *var == pool && *except == Some(chosen) {
+                moved.1 = true;
+            }
+        }
+        Node::Do(_) | Node::Delayed { .. } | Node::Reflexive { .. } => {}
+        Node::Seq(members) => members
+            .iter()
+            .for_each(|member| library_moves(pool, chosen, member, moved)),
+        Node::If {
+            then, otherwise, ..
+        } => {
+            library_moves(pool, chosen, then, moved);
+            if let Some(otherwise) = otherwise {
+                library_moves(pool, chosen, otherwise, moved);
+            }
+        }
+        Node::Choose { body, .. }
+        | Node::ForEach { body, .. }
+        | Node::Inspect { body, .. }
+        | Node::Optional { node: body, .. }
+        | Node::UnlessPays { node: body, .. }
+        | Node::IfPays { node: body, .. } => library_moves(pool, chosen, body, moved),
     }
 }
 

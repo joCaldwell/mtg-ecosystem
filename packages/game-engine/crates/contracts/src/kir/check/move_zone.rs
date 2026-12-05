@@ -117,6 +117,14 @@ impl Walk<'_, '_> {
                 SetExpr::LiveResult { .. } | SetExpr::Revealed { .. },
                 Destination::Exile | Destination::OwnerHand | Destination::OwnerGraveyard,
             ) => Ok(Tiers::EXECUTES),
+            // CR 401.4, 400.7: a move into a library never mixes cards
+            // already in that library with cards from another zone, which
+            // the runtime refuses as "library placement mixed with a zone
+            // change". A library destination admits only one object, the
+            // cards of one inspection (all in the one zone it inspected; a
+            // card that left it is a new object, no longer among them), or
+            // the cards an earlier step exiled.
+            //
             // CR 401.4, 701.20a: revealed library cards go beneath their
             // owner's library in a random order.
             // CR 401.4, 702.85a: so do the cards an earlier step exiled.

@@ -215,17 +215,8 @@ impl Task {
             _ => None,
         }
     }
-    pub(in crate::engine) fn captured_selection(&self) -> Option<&evaluated::CapturedSelection> {
-        match &self.stage {
-            Stage::Step(StepProgress::SelectCaptured { captured }) => Some(captured),
-            _ => None,
-        }
-    }
     pub(in crate::engine) fn private_library_prefix(&self) -> Option<(PlayerId, &[ObjectId])> {
         match &self.stage {
-            Stage::Step(StepProgress::SelectCaptured { captured }) => {
-                Some((captured.chooser, &captured.pool))
-            }
             Stage::Step(StepProgress::PartitionCaptured { captured }) => {
                 Some((captured.chooser, &captured.pool))
             }
@@ -319,7 +310,6 @@ impl Task {
             Stage::Step(StepProgress::Search {
                 search: ref progress,
             }) => Some(progress.chooser),
-            Stage::Step(StepProgress::SelectCaptured { ref captured }) => Some(captured.chooser),
             Stage::Step(StepProgress::PartitionCaptured { ref captured }) => Some(captured.chooser),
             Stage::Step(StepProgress::Collect { ref remaining, .. }) => remaining.first().copied(),
             Stage::Step(StepProgress::Plays { ref play }) => Some(play.chooser),

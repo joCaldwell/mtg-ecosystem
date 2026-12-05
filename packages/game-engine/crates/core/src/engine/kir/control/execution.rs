@@ -124,9 +124,6 @@ fn validate_kernel_task(txn: &RulesTxn, task: &Task, depth: usize) -> Result<(),
     let active = depth == txn.state.rules.frames.len()
         || matches!(&txn.state.rules.frame, Frame::ReplacementOrder { order } if order.resume.0 == depth);
     match (&task.stage, node) {
-        (Stage::Step(StepProgress::SelectCaptured { captured }), Node::Do(_)) if active => {
-            txn.validate_captured_selection(task, captured)
-        }
         (Stage::Step(StepProgress::Search { search: progress }), Node::Do(Verb::Search { .. }))
             if active =>
         {
@@ -178,7 +175,6 @@ fn validate_kernel_task(txn: &RulesTxn, task: &Task, depth: usize) -> Result<(),
             let instruction =
                 &txn.program_for(txn.entry(root.stack_id)?)?.instructions[root.cursor as usize];
             for outcome in outcomes {
-                txn.validate_library_reorder_outcome(root, None, outcome)?;
                 txn.validate_counter_outcome(root, instruction, outcome)?;
             }
             Ok(())
@@ -445,10 +441,6 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
         Stage::Step(StepProgress::Search { search: progress }) => {
             let progress = progress.clone();
             return txn.step_search(task, progress);
-        }
-        Stage::Step(StepProgress::SelectCaptured { captured }) => {
-            let captured = captured.clone();
-            return txn.step_captured_selection(task, captured, block);
         }
         Stage::Step(StepProgress::PartitionCaptured { captured }) => {
             let captured = captured.clone();

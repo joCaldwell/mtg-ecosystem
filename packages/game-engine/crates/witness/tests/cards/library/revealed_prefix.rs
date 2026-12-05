@@ -5,7 +5,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
 use mtg_contracts::Instruction;
-use mtg_contracts::kir::{InspectSource, InspectVisibility, Node, Verb};
+use mtg_contracts::kir::{InspectSource, InspectVisibility, Node};
 
 macro_rules! record {
     ($id:literal) => {
@@ -56,10 +56,6 @@ fn revealed_count(raw: &str) -> u32 {
             }
         }
     }
-    assert!(!crate::has_verb(&definition, |v| matches!(
-        v,
-        Verb::LookChooseHand { .. }
-    )));
     let [count] = counts.as_slice() else {
         panic!("{} reveals {} prefixes", definition.name, counts.len());
     };

@@ -757,8 +757,6 @@ fn validate_resolving_children(
         return Err("snapshot resolving invocation invariant".into());
     }
     for (instruction, outcome) in program.instructions.iter().zip(&frame.outcomes) {
-        txn.validate_library_reorder_outcome(frame, Some(instruction), outcome)?;
-        txn.validate_look_selection_outcome(frame, instruction, outcome)?;
         txn.validate_counter_outcome(frame, instruction, outcome)?;
         if matches!(
             instruction.verb(),
