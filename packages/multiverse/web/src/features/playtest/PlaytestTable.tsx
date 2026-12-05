@@ -1,25 +1,25 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { GameSurface, PlayIcon, PlayTable, TablePrompt } from "@multiverse/game-ui";
+import { GameSurface, PlayTable, TablePrompt } from "@multiverse/game-ui";
 import type { DeckState, PlaytestAction, PlaytestView, Zone } from "../../api/client.ts";
 import { faceOf } from "../../domain/table.ts";
-import { Banner, Button, Menu, Segmented, Tabs, useHotkeys, useLocalStorage, useToast } from "../../ui/index.ts";
+import { Button, Segmented, Tabs, pressesFocusedControl, useHotkeys, useLocalStorage, useToast } from "../../ui/index.ts";
 import { CountPrompt } from "./CountPrompt.tsx";
 import { HotkeySheet } from "./HotkeySheet.tsx";
 import { LibraryLook, type LookPlaces } from "./LibraryLook.tsx";
 import { LIBRARY_VERBS, LibraryPanel, type LibraryVerb } from "./LibraryPanel.tsx";
 import { NewGameDialog } from "./NewGameDialog.tsx";
 import { drawOffer, type DrawOfferDeps } from "./drawOffer.ts";
-import { playtestActions, type DayNight, type Destination } from "./playAdapter.ts";
+import { decodeToggles, nextTurn, stepBack, stepForward } from "./phaseTrack.ts";
+import { playtestActions, type Destination } from "./playAdapter.ts";
 import {
   PLAYER_SEAT, allKept, buildModel, cardMaker, openingOf, openingStateOf, opponentsOf, ownedIds, playsDeck, seatId, seatName, seatOf, type ModelOptions,
 } from "./playModel.ts";
-import { PlaytestHeader } from "./PlaytestHeader.tsx";
+import { TableBar, type TableSettings } from "./PlaytestBar.tsx";
 import { PlaytestLog } from "./PlaytestLog.tsx";
 import { PlaytestNotes } from "./PlaytestNotes.tsx";
 import { ProliferateDialog } from "./ProliferateDialog.tsx";
 import { RollDialog, type TableRoll } from "./RollDialog.tsx";
 import { SeatDeckDialog } from "./SeatDeckDialog.tsx";
-import { SessionControls, type TableSettings } from "./SessionControls.tsx";
 import { TokenDialog } from "./TokenDialog.tsx";
 import type { PlaytestController } from "./usePlaytest.ts";
 import { ZoneViewer } from "./ZoneViewer.tsx";
@@ -32,11 +32,6 @@ const DRAW_UNDO_MS = 3000;
 const DEFAULT_SETTINGS: TableSettings = { textCards: false, activation: "click" };
 type Build = (latest: PlaytestView) => PlaytestAction | null;
 type Dialogs = "restart" | "token" | "library" | "roll" | "proliferate" | "hotkeys" | null;
-const DAY_NIGHT: { value: DayNight; label: string }[] = [
-  { value: "neither", label: "Neither" },
-  { value: "day", label: "Day" },
-  { value: "night", label: "Night" },
-];
 
 function decodeSettings(raw: string | null): TableSettings {
   try {
@@ -91,6 +86,8 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
   const staged = useRef<LookPlaces | null>(null);
   const setLook = (ids: string[] | null) => { staged.current = null; setLookState(ids); };
   const [settings, setSettings] = useLocalStorage("playtest.table", decodeSettings, (x) => JSON.stringify(x));
+  // What stepping through the turn does: the track's right-click toggles.
+  const [toggles, setToggles] = useLocalStorage("playtest.track", decodeToggles, (x) => JSON.stringify(x));
   // The library panel remembers its last verb and count.
   const [verb, setVerb] = useLocalStorage<LibraryVerb>("playtest.verb",
     (raw) => LIBRARY_VERBS.includes(raw as LibraryVerb) ? raw as LibraryVerb : "look", (value) => value);
@@ -134,8 +131,8 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
     // Any undo retires the draw's offer.
     if (action.type === "undo") offer.retire();
     // Only a draw toasts, for its Undo offer: the table itself shows a
-    // reveal, an undo and every other change.
-    if (action.type === "draw") { await offer.draw(action, latest.current); return; }
+    // reveal, an undo and every other change. A step into Draw draws.
+    if (action.type === "draw" || (action.type === "phase" && action.draw)) { await offer.draw(action, latest.current); return; }
     const next = await c.act(action);
     // The table may have gone while the edit was in flight.
     if (!next || !mounted.current) return;
@@ -250,6 +247,10 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
     if (ids.length) run(ids);
   };
   const moveKey = (to: Destination) => onTargets((ids) => play.moveTo(ids, to));
+  // With every opponent out, the game is won on the turn the last one fell.
+  const seats = opponentsOf(v);
+  const won = started && seats.length && seats.every((o) => o.defeated_turn !== null)
+    ? Math.max(...seats.map((o) => o.defeated_turn!)) : null;
   const undo = () => v.computed.can_undo && act({ type: "undo" });
   const redo = () => v.computed.can_redo && act({ type: "redo" });
   useHotkeys({
@@ -273,7 +274,16 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
     m: () => live && act({ type: "mill", count: 1, ...mine }),
     "shift+m": (e) => { e.preventDefault(); if (live) askCount("mill"); },
     s: (e) => { e.preventDefault(); if (live) askCount("look"); },
-    n: () => live && act({ type: "next-turn" }),
+    n: () => live && !busy && act(nextTurn(toggles)),
+    // Space steps through the turn, Shift+Space back; a focused control keeps its Space.
+    space: (e) => {
+      if (pressesFocusedControl(e) || !live || won !== null) return;
+      e.preventDefault();
+      if (busy) return;
+      const phase = f.phase ?? "main";
+      const action = e.shiftKey ? stepBack(phase, toggles) : stepForward(phase, toggles);
+      if (action) act(action);
+    },
     u: () => live && act({ type: "untap-all", ...mine }),
     "mod+s": (e) => {
       e.preventDefault();
@@ -342,47 +352,17 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
       returnFocus();
     }
   }
-  const dayNight = (f.day_night ?? "neither") as DayNight;
-  // With every opponent out, the game is won on the turn the last one fell.
-  const seats = opponentsOf(v);
-  const won = started && seats.length && seats.every((o) => o.defeated_turn !== null)
-    ? Math.max(...seats.map((o) => o.defeated_turn!)) : null;
   // The look's strip: cards about 200px wide on a 1080px-tall window.
   const lookHeight = Math.round(Math.min(410, Math.max(300, innerHeight * .38)));
   return (
     <GameSurface className={styles.page} data-toast-rail="">
-      <PlaytestHeader deckId={s.deck_id} title={s.deck_name}
-        status={<span className={styles.status}>
-          <span className={styles.turn}>{started ? `Turn ${f.turn}` : "Opening hand"}</span>
-          {won !== null && <span className={styles.won}>Won on turn {won}</span>}
-          {/* Day and night are the game's, not a player's (CR 731.1). */}
-          {started && <Menu ariaLabel={`Day and night: ${DAY_NIGHT.find((x) => x.value === dayNight)!.label}`} size="sm" variant="ghost"
-            label={<span className={styles.dayNight} data-state={dayNight}>
-              {dayNight !== "neither" && <PlayIcon name={dayNight} />}{dayNight === "neither" ? "Day/night" : DAY_NIGHT.find((x) => x.value === dayNight)!.label}
-            </span>}
-            items={DAY_NIGHT.map(({ value, label }) => ({ id: value, label, checked: value === dayNight, onSelect: () => play.setDayNight(value) }))} />}
-        </span>}
-        actions={
-          <SessionControls view={v} busy={busy} status={c.status} settings={settings} drawer={drawer}
-            seat={side} playing={live} onAction={act} onSettings={setSettings}
-            onDrawSeveral={() => askCount("draw")} onCreateToken={() => openToken(side)}
-            onProliferate={() => setDialog("proliferate")} onRandomNumber={() => setDialog("roll")}
-            onRestart={() => setDialog("restart")} onNotes={() => setDrawer(drawer === "notes" ? null : "notes")}
-            onLog={() => setDrawer(drawer === "log" ? null : "log")} onHotkeys={() => setDialog("hotkeys")}
-            onOpponents={play.setOpponents} />
-        } />
-      {deck.deck.revision !== s.deck_revision && (
-        <Banner tone="warn">
-          Your saved deck changed after this test began. Continue this test or start a new one with the saved deck.
-        </Banner>
-      )}
-      {c.error && (
-        <Banner tone="error">
-          {c.error}
-          <Button size="sm" onClick={() => void c.retrySave()} disabled={busy}>Retry session save</Button>
-          <Button size="sm" onClick={() => void c.reload()} disabled={busy}>Reload saved table</Button>
-        </Banner>
-      )}
+      <TableBar view={v} commanders={deck.cards.filter((x) => x.role === "commander" && !x.maybe)} deckRevision={deck.deck.revision}
+        side={side} live={live} busy={busy} status={c.status} error={c.error}
+        onRetrySave={() => void c.retrySave()} onReload={() => void c.reload()} won={won}
+        settings={settings} onSettings={setSettings} toggles={toggles} onToggles={setToggles}
+        drawer={drawer} onDrawer={setDrawer} act={act} onDialog={setDialog}
+        onDrawSeveral={() => askCount("draw")} onCreateToken={() => openToken(side)}
+        onOpponents={play.setOpponents} onDayNight={play.setDayNight} />
       <div className={styles.area}>
         <PlayTable
           label="Playtest table"

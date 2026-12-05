@@ -128,6 +128,10 @@ export interface PlayerState {
 /** The game's day/night designation (CR 731.1). */
 export const DAY_NIGHT = ["neither", "day", "night"] as const;
 export type DayNight = (typeof DAY_NIGHT)[number];
+/** The steps of a turn the table tracks, as a record and a convenience: the
+ * playtester enforces none of them (CR 500.1). */
+export const PHASES = ["untap", "upkeep", "draw", "main", "combat", "main2", "end"] as const;
+export type Phase = (typeof PHASES)[number];
 export interface GameStats {
   drawn: number;
   lands: number;
@@ -187,6 +191,8 @@ export interface Frame {
   turn: number;
   /** The seat whose turn it is: you, or an opponent playing a deck. */
   active: number;
+  /** The step of the active seat's turn. */
+  phase: Phase;
   /** Your opening hand; the mode is the table's. */
   opening: Opening & { mode: Mode };
 }
@@ -407,7 +413,11 @@ export const actionSchema = z.discriminatedUnion("type", [
   faceDownAction,
   z.object({ type: z.literal("day-night"), value: z.enum(DAY_NIGHT) }),
   z.object({ type: z.literal("shuffle"), seat: seat.optional() }),
-  z.object({ type: z.literal("next-turn") }),
+  /** Untaps the new active seat's permanents unless `untap` is false. */
+  z.object({ type: z.literal("next-turn"), untap: z.boolean().optional() }),
+  /** Moves the turn to a step; `untap` also untaps the active seat's
+   * permanents and `draw` draws it one card, as one undo step. */
+  z.object({ type: z.literal("phase"), phase: z.enum(PHASES), untap: z.boolean().optional(), draw: z.boolean().optional() }),
   z.object({ type: z.literal("untap-all"), seat: seat.optional() }),
   z.object({ type: z.literal("undo") }),
   z.object({ type: z.literal("redo") }),
@@ -1051,13 +1061,20 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
       const next = nextSeat(f);
       if (next === 0) f.turn++;
       f.active = next;
+      f.phase = "untap";
       // Combat ends with the turn (CR 511.3); the new active player's
       // permanents untap (CR 502.3).
       for (const id of f.zones.battlefield) {
         const obj = f.objects[id]!;
         obj.attacking = null;
-        if (untapsFor(f, obj.controller, next)) obj.tapped = false;
+        if (action.untap !== false && untapsFor(f, obj.controller, next)) obj.tapped = false;
       }
+      break;
+    }
+    case "phase": {
+      f.phase = action.phase;
+      if (action.untap) perform(session, { type: "untap-all", seat: f.active }, undefined, log);
+      if (action.draw) perform(session, { type: "draw", count: 1, seat: f.active }, undefined, log);
       break;
     }
     case "untap-all":
@@ -1523,6 +1540,8 @@ const frameObject = z.object({
   }),
   turn: z.number().int().min(0),
   active: z.number().int().min(0).max(MAX_OPPONENTS).default(0),
+  // Sessions saved before the step tracker are mid-turn.
+  phase: z.enum(PHASES).default("main"),
   opening: openingObject.extend({ mode: z.enum(["commander", "practice"]) }),
 });
 // A frame saved before the game totals starts them at zero, counting from

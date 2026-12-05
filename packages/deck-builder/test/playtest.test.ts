@@ -1314,3 +1314,40 @@ test("a session saved before seat decks loads with board-only seats; a board-onl
   store(t, (stored) => { stored.frame.opponents[0].deck = null; });
   assert.throws(() => getPlaytest(t.db, OWNER, t.deck), /start a new session/);
 });
+
+test("the turn's step is saved with each frame: steps draw and untap on request, next turn lands on untap, older sessions sit in main", () => {
+  const t = table([], 1);
+  const f = () => t.view.session.frame;
+  assert.equal(f().phase, "main");
+  const land = f().zones.hand.find((id) => f().objects[id].oracle_id === "id-forest")!;
+  t.act({ type: "move", ids: [land], zone: "battlefield", intent: "land" });
+  t.act({ type: "tap", ids: [land], tapped: true });
+  // Next turn passes to the next seat that takes turns (only you here) and
+  // lands on untap; untap: false leaves permanents tapped.
+  t.act({ type: "next-turn", untap: false });
+  assert.deepEqual([f().turn, f().phase, f().objects[land].tapped], [2, "untap", true]);
+  // Stepping can draw for the active seat, as one undo step.
+  const hand = f().zones.hand.length;
+  t.act({ type: "next-turn" });
+  assert.deepEqual([f().turn, f().objects[land].tapped], [3, false]);
+  t.act({ type: "phase", phase: "draw", draw: true });
+  assert.deepEqual([f().phase, f().zones.hand.length], ["draw", hand + 1]);
+  assert.equal(t.view.session.log.at(-1)!.kind, "draw");
+  t.act({ type: "undo" });
+  assert.deepEqual([f().phase, f().zones.hand.length], ["untap", hand]);
+  t.act({ type: "redo" });
+  t.act({ type: "phase", phase: "main" });
+  assert.deepEqual([f().phase, f().zones.hand.length], ["main", hand + 1]);
+  t.act({ type: "tap", ids: [land], tapped: true });
+  t.act({ type: "phase", phase: "untap", untap: true });
+  assert.deepEqual([f().phase, f().objects[land].tapped], ["untap", false]);
+  t.act({ type: "next-turn" });
+  assert.equal(f().phase, "untap");
+  // A session saved before the step tracker reads every frame as main.
+  store(t, (stored) => { for (const fr of [stored.frame, ...stored.past]) delete fr.phase; });
+  const read = getPlaytest(t.db, OWNER, t.deck)!.session;
+  assert.ok([read.frame, ...read.past].every((fr) => fr.phase === "main"));
+  t.act({ type: "phase", phase: "combat" });
+  t.act({ type: "undo" });
+  assert.equal(f().phase, "main");
+});

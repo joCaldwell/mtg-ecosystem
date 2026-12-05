@@ -5,6 +5,7 @@ import { playtestActions } from "../web/src/features/playtest/playAdapter.ts";
 import { buildModel, cardMaker, liveStats, publicNames, type ModelOptions } from "../web/src/features/playtest/playModel.ts";
 import { describe, lineText, logTurns, publicEntry, type LogEntry } from "../web/src/features/playtest/playLog.ts";
 import { drawOffer } from "../web/src/features/playtest/drawOffer.ts";
+import { DEFAULT_TOGGLES, decodeToggles, nextTurn, stepBack, stepForward, stepTo } from "../web/src/features/playtest/phaseTrack.ts";
 import { bandSeats } from "../../game-ui/src/play-model.ts";
 import { fitCards } from "../../game-ui/src/play-fit.ts";
 
@@ -38,7 +39,7 @@ function table(objects: TableObject[], zones: Partial<Frame["zones"]>, opponents
         objects: Object.fromEntries(objects.map((o) => [o.id, o])), zones: { ...empty, ...zones }, life: 40,
         player: { counters: {}, monarch: false, initiative: false, top_revealed: false, commander_damage: {} }, turn: 1, step: 0, day_night: "neither",
         revealed: null, stats: { drawn: 0, lands: 0, spells: 0, since_turn: null },
-        opening: { stage: "playing", mode: "commander", mulligans: 0, bottom: [] }, opponents, active: 0,
+        opening: { stage: "playing", mode: "commander", mulligans: 0, bottom: [] }, opponents, active: 0, phase: "main",
       },
       past: [], future: [], log: [], ui: { selected: [], pinned: null, viewer: null, draft: { text: "", oracle_id: null, request_id: "r" } },
     },
@@ -758,4 +759,30 @@ test("playing another seat's side moves no chip: yours stays yours and first, th
   const after = fit(side, sideBand, side.battlefield);
   assert.deepEqual(after.seatWidths, before.seatWidths);
   assert.equal(new Set(before.seatWidths).size, 1, `${before.seatWidths}`);
+});
+
+test("the bar's phase track: Space steps, drawing into Draw and untapping on Untap while those toggles are on; Next turn follows End", () => {
+  const on = DEFAULT_TOGGLES, quiet = { untap: false, draw: false, skip: false }, skip = { ...on, skip: true };
+  assert.deepEqual(stepForward("untap", on), { type: "phase", phase: "upkeep" });
+  assert.deepEqual(stepForward("upkeep", on), { type: "phase", phase: "draw", draw: true });
+  assert.deepEqual(stepForward("upkeep", quiet), { type: "phase", phase: "draw" });
+  assert.deepEqual(stepForward("draw", on), { type: "phase", phase: "main" });
+  assert.deepEqual(stepForward("end", on), { type: "next-turn" });
+  assert.deepEqual(stepForward("end", quiet), { type: "next-turn", untap: false });
+  assert.deepEqual(nextTurn(quiet), { type: "next-turn", untap: false });
+  // Skipping passes over Upkeep and End, both ways.
+  assert.deepEqual(stepForward("untap", skip), { type: "phase", phase: "draw", draw: true });
+  assert.deepEqual(stepForward("main2", skip), { type: "next-turn" });
+  assert.deepEqual(stepBack("draw", skip), { type: "phase", phase: "untap", untap: true });
+  // Back never draws; nothing comes before Untap.
+  assert.deepEqual(stepBack("main", on), { type: "phase", phase: "draw" });
+  assert.equal(stepBack("untap", on), null);
+  // A click jumps: forward past Draw draws, the current step does nothing.
+  assert.deepEqual(stepTo("untap", "combat", on), { type: "phase", phase: "combat", draw: true });
+  assert.deepEqual(stepTo("main", "untap", quiet), { type: "phase", phase: "untap" });
+  assert.equal(stepTo("main", "main", on), null);
+  // Toggles default on, skip off, from nothing or anything unreadable.
+  assert.deepEqual(decodeToggles(null), on);
+  assert.deepEqual(decodeToggles("{"), on);
+  assert.deepEqual(decodeToggles('{"draw":false,"skip":true}'), { untap: true, draw: false, skip: true });
 });
