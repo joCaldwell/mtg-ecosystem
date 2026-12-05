@@ -92,6 +92,8 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
   const pendingCounters = useRef<PlayMenuTarget | null>(null);
   const [shown, setShown] = useState<Hovered | null>(null);
   const [dock, setDock] = useState<PreviewDock | null>(null);
+  /** The rendered preview frame's height, for the card it shows. */
+  const [frameHeight, setFrameHeight] = useState<{ id: string; height: number } | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const showing = useRef(false);
   showing.current = shown !== null;
@@ -264,7 +266,11 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
     const field = frame.querySelector('[data-play-field]')?.getBoundingClientRect();
     const start = field?.left ?? inner.left + FIT.pad, end = field?.right ?? (rail?.left ?? inner.right) - FIT.pad;
     const top = field?.top ?? inner.top + FIT.pad, bottom = field?.bottom ?? inner.bottom - FIT.inset;
-    const card = shown.element.getBoundingClientRect();
+    // Where the card rests: less any slide its slot is still making (useSlide).
+    const slot = shown.element.closest<HTMLElement>('[data-play-slot]');
+    const slide = slot && slot.getAnimations?.().length ? new DOMMatrixReadOnly(getComputedStyle(slot).transform).m41 : 0;
+    const rect = shown.element.getBoundingClientRect();
+    const card = { left: rect.left - slide, right: rect.right - slide, top: rect.top, bottom: rect.bottom, width: rect.width };
     const live = cards.get(shown.card.id) ?? shown.card;
     // Full width unless the field is too short for the image and every strip under it.
     const width = Math.max(0, Math.min(PREVIEW_W, (bottom - top - PREVIEW_STRIPS) / RATIO, end - start));
@@ -276,13 +282,15 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
     const adds = Boolean(live.counters?.length || live.marks?.length || live.facts?.length || attachmentTree(live).length
       || (live.faceDown && live.hiddenFace) || (alternate && live.otherFace));
     if (width < card.width * PREVIEW_GAIN && !adds) { setDock(null); return; }
-    const height = width * RATIO + PREVIEW_STRIPS;
+    // Collisions use the rendered preview's height once it has one (measured
+    // before paint), else the reserve.
+    const height = frameHeight?.id === live.id ? frameHeight.height : width * RATIO + PREVIEW_STRIPS;
     const overlap = (x: number) => Math.max(0, Math.min(card.right, x + width) - Math.max(card.left, x))
       * Math.max(0, Math.min(card.bottom, top + height) - Math.max(card.top, top));
     const home = end - width, x = overlap(home) > overlap(start) ? start : home;
     const next: PreviewDock = { left: x - outer.left, top: top - outer.top, width };
     setDock((prev) => prev && prev.left === next.left && prev.top === next.top && prev.width === next.width ? prev : next);
-  }, [shown, model, box, cards, alternate]);
+  }, [shown, model, box, cards, alternate, frameHeight]);
 
   // A viewer opens beside its pile, growing to the left and up from its
   // bottom, or down from its top where that leaves more room.
@@ -401,7 +409,8 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
         <div className={styles.drawerBody} data-fill={drawer.fill || undefined}>{drawer.content}</div>
       </aside>}
       {live && dock && !dragging && !menu && !counters && <PlayPreview key={live.id} card={live} dock={dock} alternate={alternate}
-        textOnly={settings.textCards} onHold={hold} />}
+        textOnly={settings.textCards} onHold={hold}
+        onMeasure={(height) => setFrameHeight((prev) => prev?.id === live.id && prev.height === height ? prev : { id: live.id, height })} />}
       {menu && menuItems.length > 0 && <PlayMenu key={`${menu.target.id}:${menu.x}:${menu.y}`} label={menuLabel}
         items={withPanels(menuItems, () => { pendingCounters.current = menu.target; })}
         x={menu.x} y={menu.y} beside={menu.beside} returnFocus={menu.element} onClose={(inside) => {
