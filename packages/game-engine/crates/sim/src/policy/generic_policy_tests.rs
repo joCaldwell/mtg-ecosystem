@@ -2251,10 +2251,7 @@ fn mana_policy_stops_when_a_triggered_addition_pays_the_cost() {
     ) else {
         panic!("Wild Growth fixture did not lower");
     };
-    catalog.definitions.push(*definition);
-    catalog
-        .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
+    insert_mana_fixture(&mut catalog, *definition);
     let mut game = Game::new(
         Board::new(catalog.clone(), "mana-policy-triggered-addition")
             .seats(2)
@@ -2290,10 +2287,7 @@ fn mana_policy_stops_when_a_replaced_production_pays_the_cost() {
     ) else {
         panic!("Mana Reflection fixture did not lower");
     };
-    catalog.definitions.push(*definition);
-    catalog
-        .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
+    insert_mana_fixture(&mut catalog, *definition);
     let mut game = Game::new(
         Board::new(catalog.clone(), "mana-policy-multiplied-production")
             .seats(2)
@@ -2325,14 +2319,8 @@ fn mana_policy_answers_a_produced_type_choice_during_payment() {
         else {
             panic!("frozen mana fixture did not lower");
         };
-        catalog
-            .definitions
-            .retain(|d| d.oracle_id != definition.oracle_id);
-        catalog.definitions.push(*definition);
+        insert_mana_fixture(&mut catalog, *definition);
     }
-    catalog
-        .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
     let mut game = Game::new(
         Board::new(catalog.clone(), "mana-policy-produced-type")
             .seats(2)
