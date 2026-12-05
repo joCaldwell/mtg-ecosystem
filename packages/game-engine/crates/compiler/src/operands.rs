@@ -4,9 +4,11 @@ use super::*;
 
 /// CR 301.5, 303.4: "equipped/enchanted [noun]", the object this Equipment
 /// or Aura is attached to, of the printed card type ("permanent" names
-/// none, CR 110.1). The printed attachment word must be the one the source
-/// attaches as: an Equipment's text never names an enchanted object, nor an
-/// Aura's an equipped one.
+/// none, CR 110.1). A card type with no "card" or zone names a permanent
+/// (CR 109.2), so the host is always on the battlefield and "is put into a
+/// graveyard" is exactly its death. The words can name whatever the source
+/// is attached to (CR 301.5f, 303.4m); this accepts only the word matching
+/// what the source attaches as, and rejects the rest.
 pub(crate) fn attached_host(
     card: &crate::compose::Card<'_>,
     host: &ast::ObjectRefVariant29,
