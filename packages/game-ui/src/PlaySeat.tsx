@@ -111,7 +111,8 @@ export function PlaySeatView({ seat, width, lit = false, self = false, shown: sh
             onBlur={(e) => { const n = Number(e.currentTarget.value); if (Number.isInteger(n) && n !== seat.life) setLife(n, handle); setEditing(false); }}
             onKeyDown={(e) => {
               e.stopPropagation();
-              if (e.key === 'Enter') { refocus.current = true; e.currentTarget.blur(); }
+              // Enter's default would press the life button that takes focus back.
+              if (e.key === 'Enter') { e.preventDefault(); refocus.current = true; e.currentTarget.blur(); }
               if (e.key === 'Escape') { e.preventDefault(); refocus.current = true; e.currentTarget.value = String(seat.life); e.currentTarget.blur(); }
             }} />
             : <button ref={lifeButton} type="button" className={styles.lifeValue} aria-label={`${seat.name} life ${seat.life}. Set life`} disabled={!setLife}
