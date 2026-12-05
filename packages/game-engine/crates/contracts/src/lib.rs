@@ -349,7 +349,7 @@ pub enum Capability {
     /// permanents can't be activated.
     ActivationProhibitionV1,
     /// CR 101.2: a static rule that the affected players can't take an
-    /// action (gain or lose life, draw, search, lose or win the game).
+    /// action (gain or lose life, lose or win the game).
     PlayerRestrictionV1,
     /// CR 604.3, 613.4a: a characteristic-defining ability that defines the
     /// source's power and/or toughness in every zone.
