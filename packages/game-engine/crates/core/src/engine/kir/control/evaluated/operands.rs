@@ -346,7 +346,11 @@ fn collect_reflexive_step(txn: &mut RulesTxn, task: &Task, step: u32) -> Result<
     let Some(result) = txn.read_step_result(task, step)? else {
         return Ok(());
     };
-    if result.amount.as_ref().is_none_or(|amount| *amount <= Quantity::zero()) {
+    if result
+        .amount
+        .as_ref()
+        .is_none_or(|amount| *amount <= Quantity::zero())
+    {
         return Ok(());
     }
     // CR 614.6: a keyword action is performed wherever a replacement sent

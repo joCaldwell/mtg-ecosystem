@@ -2630,7 +2630,8 @@ impl<'a, 'e> Walk<'a, 'e> {
                         if *step as usize + 1 != self.steps.len() {
                             return unaudited("reflexive trigger producer adjacency");
                         }
-                        let Some(producer) = self.steps.get(*step as usize).and_then(Option::as_ref)
+                        let Some(producer) =
+                            self.steps.get(*step as usize).and_then(Option::as_ref)
                         else {
                             return unaudited(signatures::PerformedRejection::Producer.detail());
                         };

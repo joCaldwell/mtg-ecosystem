@@ -1567,7 +1567,8 @@ fn validate_resolution_triggers(txn: &RulesTxn) -> Result<(), String> {
                     .filter(|_| adjacent)
                     .ok_or("reflexive trigger without its producer")
                     .and_then(|node| {
-                        mtg_contracts::kir::performed_producer(node).map_err(|rejection| rejection.detail())
+                        mtg_contracts::kir::performed_producer(node)
+                            .map_err(|rejection| rejection.detail())
                     })?;
                 if row.capture.is_some()
                     || event.batch.checked_add(1) != Some(row.first_batch)

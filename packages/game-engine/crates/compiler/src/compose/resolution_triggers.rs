@@ -270,10 +270,7 @@ pub(crate) fn reflexive_actor(
 /// where the action is step 0. A "may" the peel left for that action wraps
 /// only that member later (`control::apply`); the checker then proves the
 /// chooser.
-fn performed_step(
-    cx: &mut crate::rules::StepCx<'_>,
-    at: Option<usize>,
-) -> Result<u32, Failure> {
+fn performed_step(cx: &mut crate::rules::StepCx<'_>, at: Option<usize>) -> Result<u32, Failure> {
     let instructions = &cx.program.instructions;
     let Some(from) = at.filter(|at| at + 1 == instructions.len()) else {
         return Err(reject("producer"));

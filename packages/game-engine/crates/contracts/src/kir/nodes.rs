@@ -462,9 +462,7 @@ pub enum ReflexiveWhen {
     /// before this trigger in its sequence, was performed: its result
     /// amount is positive ([`super::performed_producer`]). A move's
     /// destination is its own verb's.
-    Performed {
-        step: u32,
-    },
+    Performed { step: u32 },
 }
 
 impl Node {
