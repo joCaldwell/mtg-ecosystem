@@ -596,9 +596,8 @@ fn directed_damage_target(
             .bound_damage_target(spell, index)
             .ok_or("missing damage binding")?,
         Some(domain @ (TargetDomain::AnyPlayer | TargetDomain::OpponentPlayer)) => {
-            let player = *spell
-                .player_targets
-                .get(index)
+            let player = *txn
+                .bound_player_target(spell, index)
                 .ok_or("missing opponent damage binding")?;
             if (domain == &TargetDomain::OpponentPlayer && player == spell.controller)
                 || player.0 >= 4
@@ -609,9 +608,8 @@ fn directed_damage_target(
         }
         Some(TargetDomain::BattlefieldPermanent | TargetDomain::ControlledBattlefieldPermanent) => {
             TargetEntity::Object {
-                object: *spell
-                    .targets
-                    .get(index)
+                object: *txn
+                    .bound_object_target(spell, index)
                     .ok_or("missing creature damage binding")?,
             }
         }

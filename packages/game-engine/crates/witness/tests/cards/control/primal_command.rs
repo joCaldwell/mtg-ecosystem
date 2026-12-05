@@ -5,6 +5,8 @@ use mtg_core::VisibleEntityTarget;
 
 const PRIMAL: &str =
     include_str!("../../../../../tests/fixtures/cards/350f5c0a-563f-41c5-8f7b-10f409bb4d3b.json");
+const KILL_MAIM_BURN: &str =
+    include_str!("../../../../../tests/fixtures/cards/05c7d88d-c081-411b-a530-969b5816d792.json");
 const TWINCAST: &str =
     include_str!("../../../../../tests/fixtures/cards/8f878efc-850f-43d2-a6fe-5ea8d1dd5afb.json");
 const CASTER: PlayerId = PlayerId(0);
@@ -307,6 +309,81 @@ fn primal_command_rechecks_each_selected_target() {
             expected.add(&Quantity::from(7));
         }
         assert_eq!(g.state.rules.players[life_target.0 as usize].life, expected);
+        assert_recoverable((&g).into());
+    }
+}
+
+#[test]
+fn kill_maim_burn_resolves_each_mixed_selection() {
+    let mtg_compiler::CompileResult::Lowered { definition } =
+        mtg_witness::compile_pinned(KILL_MAIM_BURN)
+    else {
+        panic!("Kill! Maim! Burn! did not lower");
+    };
+    let mut catalog = FixtureCatalog::Witness.get().clone();
+    catalog.definitions.push(*definition);
+    catalog
+        .definitions
+        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
+    let prepared = Board::new(catalog, "kill-maim-burn")
+        .step(TurnStep::PrecombatMain)
+        .permanent_or_hand("Kill! Maim! Burn!", 0, 0, true)
+        .permanent_or_hand("Swamp", 0, 0, false)
+        .permanent_or_hand("Mountain", 0, 0, false)
+        .permanent_or_hand("Forest", 0, 0, false)
+        .permanent_or_hand("Forest", 0, 0, false)
+        .permanent_or_hand("Forest", 0, 0, false)
+        .permanent_or_hand("Sol Ring", 1, 1, false)
+        .permanent_or_hand("Grizzly Bears", 1, 1, false)
+        .libraries("Forest", 3)
+        .prepare();
+
+    for mask in [5, 6, 7] {
+        let mut g = Game::new(prepared.clone());
+        let mut life = g.state.rules.players[1].life.clone();
+        life.subtract(&3.into());
+        Driver::cast(&mut g, CardId(0));
+        let modes = Driver::request(&mut g, 1);
+        assert_eq!(modes.reason, Reason::ChooseModes);
+        let mode = modes
+            .candidates
+            .iter()
+            .find(|candidate| matches!(candidate, Candidate::Modes { mask: m, .. } if *m == mask))
+            .unwrap();
+        pick(&mut g, &modes, mode.clone());
+        let targets = Driver::request(&mut g, 1);
+        assert!(matches!(targets.reason, Reason::Targets { .. }));
+        let picks = [
+            Candidate::Object {
+                object: Driver::object(&g, RING),
+            },
+            Candidate::Object {
+                object: Driver::object(&g, BEARS),
+            },
+            Candidate::Player { player: OPPONENT },
+        ]
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| mask & (1 << index) != 0)
+        .map(|(_, candidate)| vec![targets.index(candidate).unwrap()])
+        .collect();
+        g.respond(targets.player, targets.id, Answer::Pick { picks })
+            .unwrap();
+        Driver::pay(&mut g, &[1, 2, 3, 4, 5]);
+        assert_eq!(Driver::request(&mut g, 1).reason, Reason::Priority);
+        assert_recoverable_pending(&g);
+
+        assert_eq!(until_choice(&mut g, 1).reason, Reason::Priority);
+        assert!(g.state.rules.stack.is_empty());
+        assert_eq!(g.state.rules.players[1].life, life);
+        for (card, destroy) in [(RING, mask & 1 != 0), (BEARS, mask & 2 != 0)] {
+            let expected = if destroy {
+                Zone::Graveyard { owner: OPPONENT }
+            } else {
+                Zone::Battlefield
+            };
+            assert_eq!(g.zone(Driver::object(&g, card)), Some(expected));
+        }
         assert_recoverable((&g).into());
     }
 }

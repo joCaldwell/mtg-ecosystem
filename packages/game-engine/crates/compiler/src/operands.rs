@@ -554,9 +554,9 @@ pub(crate) fn bind_target(
             {
                 return false;
             }
-            // CR 700.2c: append_mode starts a fresh slot map. A target in
-            // a preceding mode can occupy the other route in the same
-            // selected program, without widening a single printed mode.
+            // CR 700.2c: append_mode starts a fresh slot map so a target in
+            // a preceding mode can use the other route. The tier checker
+            // restricts mixed programs to modal spells.
             slots.contains_key(&target.selection_id)
                 || !(domain.is_player() && target.domain.is_battlefield_permanent()
                     || target.domain.is_player() && domain.is_battlefield_permanent())
