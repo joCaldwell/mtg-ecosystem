@@ -1556,6 +1556,21 @@ export type VisibleEffect =
       origin: VisibleEffectSource;
     }
   | {
+      action: PlayerAction;
+      duration: VisibleDuration;
+      effect: "player_restriction";
+      handle: string;
+      origin: VisibleEffectSource;
+      players: number[];
+    }
+  | {
+      duration: VisibleDuration;
+      effect: "damage_cant_be_prevented";
+      handle: string;
+      kind: DamageKindFilter;
+      origin: VisibleEffectSource;
+    }
+  | {
       action: PlayAction;
       duration: VisibleDuration;
       effect: "play_permission";
@@ -1702,6 +1717,14 @@ export type SubtypeOp = "add" | "set";
  * via the `definition` "DamageKindFilter".
  */
 export type DamageKindFilter = "all" | "combat" | "noncombat";
+/**
+ * CR 101.2: an action a player rule says a player can't take. Each is
+ * enforced where the action would happen.
+ *
+ * This interface was referenced by `SeatResume`'s JSON-Schema
+ * via the `definition` "PlayerAction".
+ */
+export type PlayerAction = "gain_life" | "lose_life" | "lose_game" | "win_game";
 /**
  * CR 305.1, 601.2, 611.2: what a permission to play an exiled card allows.
  *
@@ -1985,6 +2008,7 @@ export type Node =
       };
     };
 /**
+ * One game action. A verb acts on every member of its operands as one
  * simultaneous event unless its rule says otherwise (CR 608.2c, 101.4).
  *
  * This interface was referenced by `SeatResume`'s JSON-Schema
@@ -2188,6 +2212,11 @@ export type Verb =
       rule: ReplacementRule;
       until: Until;
       verb: "install_replacement";
+    }
+  | {
+      rule: InstallableRule;
+      until: Until;
+      verb: "install_rule";
     }
   | {
       change: FaceChange;
@@ -2421,7 +2450,6 @@ export type CombatProhibitionScope2 =
       scope: "creatures_without_flying";
     };
 /**
- * One game action. A verb acts on every member of its operands as one
  * A replacement effect installed by a resolving instruction.
  *
  * This interface was referenced by `SeatResume`'s JSON-Schema
@@ -2491,6 +2519,25 @@ export type Scope =
        */
       member?: number | null;
       scope: "matching";
+    };
+/**
+ * CR 611.2a-c: a rule a resolving instruction installs for a duration.
+ * Each arm carries the payload of the static rule it shares readers with
+ * (`StaticRule::PlayerRestriction`, `DamageCantBePrevented`). The affected
+ * players are fixed as the rule is installed (CR 611.2c).
+ *
+ * This interface was referenced by `SeatResume`'s JSON-Schema
+ * via the `definition` "InstallableRule".
+ */
+export type InstallableRule =
+  | {
+      action: PlayerAction;
+      player: PlayerExpr;
+      rule: "player";
+    }
+  | {
+      event: DamageEvent;
+      rule: "damage_cant_be_prevented";
     };
 /**
  * This interface was referenced by `SeatResume`'s JSON-Schema
@@ -2936,14 +2983,6 @@ export type TriggerCondition = {
  */
 export type CreatureRestriction =
   "cant_attack" | "cant_block" | "cant_be_blocked" | "cant_attack_or_block" | "can_block_only_flying";
-/**
- * CR 101.2: an action a player rule says a player can't take. Each is
- * enforced where the action would happen.
- *
- * This interface was referenced by `SeatResume`'s JSON-Schema
- * via the `definition` "PlayerAction".
- */
-export type PlayerAction = "gain_life" | "lose_life" | "lose_game" | "win_game";
 /**
  * This interface was referenced by `SeatResume`'s JSON-Schema
  * via the `definition` "PlayerStatus".
@@ -3666,6 +3705,33 @@ export interface ResolvedPrevention {
   kind: DamageKindFilter;
   shield: PreventionShield;
   to?: DamageTo | null;
+}
+/**
+ * CR 609.7a, 615.1, 614.1a: the damage events a static damage rule watches,
+ * read when the damage would be dealt. `by` matches the damage source's
+ * damage-time facts, `to` the recipient and `involving` either ("dealt to
+ * and dealt by"). Absent parts match every source or recipient.
+ *
+ * This interface was referenced by `SeatResume`'s JSON-Schema
+ * via the `definition` "DamageEvent".
+ */
+export interface DamageEvent {
+  by?: Scope | null;
+  involving?: Scope | null;
+  kind: DamageKindFilter;
+  to?: DamageRecipients | null;
+}
+/**
+ * CR 120.1: the recipients a damage rule names. A player matches
+ * `players`; a creature or planeswalker matches `permanents`.
+ * At least one is present.
+ *
+ * This interface was referenced by `SeatResume`'s JSON-Schema
+ * via the `definition` "DamageRecipients".
+ */
+export interface DamageRecipients {
+  permanents?: Scope | null;
+  players?: PlayerExpr | null;
 }
 /**
  * CR 701.20a, 608.2c: reveal "until" cards matching `filter` are found;
