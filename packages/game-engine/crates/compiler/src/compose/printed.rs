@@ -328,6 +328,20 @@ impl Carriers {
         if resolution::closed_attack_cost(ability).is_some() {
             clauses.push(("/effect/rule/who".to_owned(), PrintedClause::Unless));
         }
+        // CR 602.5, 605.1a: "can't be activated unless they're mana
+        // abilities" is the prohibited abilities' `manaAbility: false`.
+        ability.visit_operands(|path, node| {
+            if let ast::AbilityNode::StaticEffect(ast::StaticEffect::Prohibit(x)) = node
+                && let ast::GameProhibition::Activate(x) = &*x.prohibition
+                && let ast::ObjectRef::Each(each) = &*x.abilities
+                && each.filter.mana_ability == Some(false)
+            {
+                clauses.push((
+                    format!("{path}/prohibition/abilities/filter/manaAbility"),
+                    PrintedClause::Unless,
+                ));
+            }
+        });
         if own_turn_cast_limit(ability) {
             clauses.push((
                 "/effect/permission/useLimit".to_owned(),
