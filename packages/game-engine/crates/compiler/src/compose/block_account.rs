@@ -1026,6 +1026,7 @@ fn admitted_static(effect: &ast::StaticEffect) -> bool {
             | S::PlayPermission(_)
             | S::PlayerRule(_)
             | S::PreventDamage(_)
+            | S::RedirectDamage(_)
             | S::Prohibit(_)
             | S::Replacement(_)
     )

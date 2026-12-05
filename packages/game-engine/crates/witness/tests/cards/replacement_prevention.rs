@@ -9,9 +9,16 @@ use mtg_core::testkit::*;
 
 macro_rules! record {
     ($id:literal) => {
-        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
+        include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../tests/fixtures/cards/",
+            $id,
+            ".json"
+        ))
     };
 }
+
+mod redirection;
 
 const FOG_BANK: &str = record!("3a2bb47d-228d-499e-a34b-9e10d99e9b2c");
 const FOG: &str = record!("27e9db49-7af7-4bef-ad4c-bf5dfb92030d");
@@ -383,7 +390,7 @@ fn replacement_prevention_qualified_shield_absorbs_two_damage() {
     assert!(matches!(
         &effect.kind,
         ResolvedEffectKind::PreventDamage { to: Some(to), remaining: Some(remaining), .. }
-            if *to == target && *remaining == 2.into()
+            if *to == [target] && *remaining == 2.into()
     ));
 
     cast(&mut g, 4, vec![target]);
@@ -443,7 +450,7 @@ fn replacement_prevention_noncreature_shield_survives_restore_and_animation() {
     assert!(matches!(
         &effect.kind,
         ResolvedEffectKind::PreventDamage { to: Some(to), remaining: Some(remaining), .. }
-            if *to == target && *remaining == 3.into()
+            if *to == [target] && *remaining == 3.into()
     ));
     Driver::cast(&mut g, CardId(2));
     Driver::pay(&mut g, &[5, 6, 7]);
@@ -795,8 +802,8 @@ fn replacement_prevention_shield_on_a_planeswalker_is_created_and_used_up() {
         panic!("the shield on Jace is created")
     };
     assert!(matches!(&effect.kind,
-        ResolvedEffectKind::PreventDamage { to: Some(TargetEntity::Object { object }), remaining: Some(r), .. }
-            if *object == jace && *r == 3.into()));
+        ResolvedEffectKind::PreventDamage { to: Some(to), remaining: Some(r), .. }
+            if *to == [TargetEntity::Object { object: jace }] && *r == 3.into()));
     let mut choices = 0;
     for _ in 0..80 {
         let r = Driver::request(&mut g, u64::MAX);

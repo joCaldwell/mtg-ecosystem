@@ -611,35 +611,53 @@ fn settle_pending_batch(txn: &mut RulesTxn, mut batch: PendingBatch) -> Result<(
     {
         let automatic = txn.automatic_damage_pair(&pairs);
         let input = txn.rules_mut().pending.take();
-        let pair = replacement::next_replacement(
-            pairs,
-            &[],
-            |pair| pair.clone(),
-            |pairs| {
-                if automatic {
-                    return Ok(0);
-                }
-                let Some(Candidate::Replacement {
-                    choice: ReplacementOption::Damage { effect, damage },
-                }) = input.as_ref().map(|input| input.one()).transpose()?
-                else {
-                    return Err("missing damage replacement choice".into());
-                };
-                pairs
-                    .iter()
-                    .position(|pair| pair.effect == *effect && pair.damage == *damage)
-                    .ok_or_else(|| "invalid damage replacement choice".into())
-            },
-        )?
-        .ok_or("empty damage replacement offer")?;
-        let application = txn.damage_application(damage, &pair)?;
-        let hit = damage
-            .entries
-            .get_mut(pair.damage.0 as usize)
-            .ok_or("missing damage occurrence")?;
-        hit.amount = application.after.clone();
-        hit.applied.push(pair.effect);
-        damage.applications.push(application);
+        let mut pairs = pairs;
+        if automatic
+            && txn
+                .damage_application(damage, &pairs[0])?
+                .recipient_after
+                .is_some()
+        {
+            // CR 615.7: settle simultaneous redirects together before an
+            // ordinary shield at the new destination can select a member.
+            pairs.sort_unstable_by_key(|pair| pair.damage);
+        } else {
+            let pair = replacement::next_replacement(
+                pairs,
+                &[],
+                |pair| pair.clone(),
+                |pairs| {
+                    if automatic {
+                        return Ok(0);
+                    }
+                    let Some(Candidate::Replacement {
+                        choice: ReplacementOption::Damage { effect, damage },
+                    }) = input.as_ref().map(|input| input.one()).transpose()?
+                    else {
+                        return Err("missing damage replacement choice".into());
+                    };
+                    pairs
+                        .iter()
+                        .position(|pair| pair.effect == *effect && pair.damage == *damage)
+                        .ok_or_else(|| "invalid damage replacement choice".into())
+                },
+            )?
+            .ok_or("empty damage replacement offer")?;
+            pairs = vec![pair];
+        }
+        for pair in pairs {
+            let application = txn.damage_application(damage, &pair)?;
+            let hit = damage
+                .entries
+                .get_mut(pair.damage.0 as usize)
+                .ok_or("missing damage occurrence")?;
+            hit.amount = application.after.clone();
+            if let Some(recipient) = application.recipient_after {
+                hit.recipient = recipient;
+            }
+            hit.applied.push(pair.effect);
+            damage.applications.push(application);
+        }
         txn.rules_mut().frame = Frame::SettleBatch {
             batch: Box::new(batch),
         };

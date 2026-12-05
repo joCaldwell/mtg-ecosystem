@@ -83,7 +83,17 @@ pub(super) fn lower(
                 }
                 _ => return Err(reject("to")),
             };
-            Some(kir::Ref::Target { slot })
+            Some(kir::DamageTo::Ref {
+                who: kir::Ref::Target { slot },
+            })
+        }
+        Some([ast::AmountCounterCountOn::PlayerRef(who)]) if shield == PreventionShield::All => {
+            let players = match who.as_ref() {
+                ast::PlayerRef::You(_) => PlayerExpr::you(cx.context),
+                ast::PlayerRef::EachPlayer(_) => PlayerExpr::EachPlayer,
+                _ => return Err(reject("to")),
+            };
+            Some(kir::DamageTo::Players { players })
         }
         Some(_) => return Err(reject("to")),
     };
