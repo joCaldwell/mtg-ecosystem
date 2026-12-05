@@ -206,6 +206,21 @@ test('live table model shows a monarch trigger without a card source and an Aura
   assert.ok(table.player.zones[0]!.cards.find(value => value.id === card.handle)?.facts?.includes('Attached to You'));
 });
 
+test('live seats follow the engine turn order from the viewer, and a departed seat keeps its pill last', async () => {
+  const { livePlayModel } = await import('../web/src/presentation/live-play.ts');
+  const changed = structuredClone(resume);
+  if (changed.state.status !== 'available') assert.fail();
+  const { view } = changed.state.observation;
+  view.viewer = 2;
+  view.live_turn_order = [0, 1, 2, 3];
+  assert.deepEqual(livePlayModel(changed, null)!.opponents!.map(seat => seat.id), ['seat:3', 'seat:0', 'seat:1']);
+  view.players.find(player => player.player === 3)!.status = 'left';
+  view.live_turn_order = [0, 1, 2];
+  const seats = livePlayModel(changed, null)!.opponents!;
+  assert.deepEqual(seats.map(seat => seat.id), ['seat:0', 'seat:1', 'seat:3']);
+  assert.ok(seats[2]!.out);
+});
+
 test('review #615 item 9: a spell object handle finds the stack card that shows it', async () => {
   const { stackAliases } = await import('../web/src/presentation/live-play.ts');
   const { decisionSurface } = await import('../web/src/decisions/controls.ts');

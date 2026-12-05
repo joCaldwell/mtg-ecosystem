@@ -43,6 +43,13 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
   const printed = new Map(metadata?.cards.map((card) => [card.oracle_id, card]));
   const others = view.players.filter((player) => player.player !== view.viewer);
   const tones = new Map(others.map((player, i) => [player.player, (i % 5) + 1]));
+  // The band after the viewer's chip: the engine's live turn order from the
+  // viewer on, then seats that have left the game, which stay as pills.
+  const live = view.live_turn_order, at = live.indexOf(view.viewer);
+  const turns = at < 0 ? live : [...live.slice(at + 1), ...live.slice(0, at)];
+  const rank = (player: number) => { const i = turns.indexOf(player); return i < 0 ? turns.length : i; };
+  const ordered = others.map((player, i) => ({ player, i })).sort((a, b) => rank(a.player.player) - rank(b.player.player) || a.i - b.i)
+    .map(({ player }) => player);
   const name = (player: number) => player === view.viewer ? 'You' : `Seat ${player + 1}`;
   const byHandle = new Map(view.objects.map((object) => [object.handle, object]));
   const attacks = new Map(view.combat.map((attack) => [attack.attacker, attack]));
@@ -102,7 +109,7 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
     ...Object.entries(player.mana).filter(([, n]) => n && n !== '0').map(([color, n]) => ({ key: `mana-${color}`, short: color, label: `${color} mana in pool`, value: n, tone: 'accent' as const })),
   ];
   const designations = (player: View['players'][number]) => player.monarch ? [{ key: 'monarch', short: 'Monarch', label: 'The monarch', icon: 'monarch' as const, active: true }] : [];
-  const seats: PlaySeat[] = others.map((player) => {
+  const seats: PlaySeat[] = ordered.map((player) => {
     const rows = lanes(player.player);
     return {
       id: seatHandle(player.player), name: name(player.player), life: player.life, counters: badges(player), damage: [],
