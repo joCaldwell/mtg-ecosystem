@@ -7,15 +7,17 @@ import type {
   PlaytestUiPatch,
   PlaytestView,
 } from "../../api/client.ts";
-type Ui = PlaytestView["session"]["ui"];
+import { keptUi, rereadUi, tableUi, type TableUi } from "./uiSync.ts";
+type Ui = TableUi;
 const EMPTY_UI: Ui = {
   selected: [],
   pinned: null,
-  viewer: null,
   draft: { text: "", oracle_id: null, request_id: "" },
 };
 /** Serialize writes against the latest server version. Drafts are independent
- * of returned game frames so a delayed response never overwrites newer typing. */
+ * of returned game frames so a delayed response never overwrites newer typing,
+ * and the change stream's echo of a save never takes back a newer local edit
+ * (see `rereadUi`). */
 export function usePlaytest(deckId: number) {
   const live = useLive({ resources: ["playtest"], deckId });
   const [view, setView] = useState<PlaytestView | null>(null),
@@ -121,8 +123,10 @@ export function usePlaytest(deckId: number) {
     },
     [setLocal, persistUi],
   );
+  /** `live`: a reread the change stream asked for, which may be this
+   * browser's own save coming back; anything else takes the saved UI. */
   const reload = useCallback(
-    async (preserveDraft = true) => {
+    async (preserveDraft = true, live = false) => {
       const generation = ++reloadGeneration.current;
       await queue.current;
       if (!mounted.current || generation !== reloadGeneration.current) return;
@@ -130,10 +134,19 @@ export function usePlaytest(deckId: number) {
       try {
         const r = await api.getPlaytest(deckId);
         if (!mounted.current || generation !== reloadGeneration.current) return;
+        const held = current.current?.session ?? null,
+          read = r.playtest?.session;
+        const verdict =
+          live && read
+            ? rereadUi(held, read, draftTimer.current !== null)
+            : "adopt";
+        if (verdict === "stale") return;
         current.current = r.playtest;
         setView(r.playtest);
-        if (r.playtest) {
-          const next = structuredClone(r.playtest.session.ui);
+        if (r.playtest && verdict === "keep")
+          setLocal(keptUi(uiRef.current, r.playtest.session.frame.objects));
+        else if (r.playtest) {
+          const next = tableUi(r.playtest.session.ui);
           if (preserveDraft && uiRef.current.draft.text)
             next.draft = uiRef.current.draft;
           else {
@@ -191,7 +204,7 @@ export function usePlaytest(deckId: number) {
       }
     };
   }, [reload, persistUi]);
-  useEffect(() => { if (live) void reload(); }, [live, reload]);
+  useEffect(() => { if (live) void reload(true, true); }, [live, reload]);
   const start = (mode: Mode, replace = false) =>
     enqueue(async () => {
       if (draftTimer.current) {
@@ -214,7 +227,7 @@ export function usePlaytest(deckId: number) {
         replace,
       );
       apply(r.playtest);
-      setLocal(r.playtest.session.ui);
+      setLocal(tableUi(r.playtest.session.ui));
       if (old && old.id !== r.playtest.session.id) {
         try {
           localStorage.removeItem(scratchKey(old.id));
@@ -282,7 +295,7 @@ export function usePlaytest(deckId: number) {
     act,
     editUi,
     start,
-    reload,
+    reload: () => reload(),
     saveObservation,
     retrySave: () => persistUi(uiRef.current),
   };

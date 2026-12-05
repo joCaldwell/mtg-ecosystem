@@ -57,7 +57,7 @@ export function PlayCounterPanel({ title, anchor, rows, suggestions, onStep, tog
     setPosition({ left: x, top: y });
     (element.querySelector<HTMLElement>('button:not(:disabled)') ?? element).focus({ preventScroll: true });
   }, [anchor]);
-  return <div ref={root} popover="auto" className={styles.panel} role="dialog" aria-label={title} tabIndex={-1}
+  return <div ref={root} popover="auto" className={styles.panel} data-play-popup="" role="dialog" aria-label={title} tabIndex={-1}
     data-read-only={readOnly || undefined}
     style={position ?? { visibility: 'hidden' }}
     onToggle={(e) => {

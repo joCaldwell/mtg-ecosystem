@@ -72,7 +72,10 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
     // The seat whose board is shown at full size; view state only, never saved.
     [focus, setFocus] = useState<string | null>(null),
     // The seat whose deck is being chosen.
-    [deckSeat, setDeckSeat] = useState<number | null>(null);
+    [deckSeat, setDeckSeat] = useState<number | null>(null),
+    // The pile whose viewer is open: view state only, never saved, so it
+    // opens and closes at once and no save's echo can reopen it.
+    [viewer, setViewer] = useState<Zone | null>(null);
   // A focused seat that plays a deck shows its own side: its hand, piles and
   // panel in place of yours (you play every seat). A focused board-only seat
   // shows its board in place of yours.
@@ -178,12 +181,14 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
   const model = useMemo(() => buildModel(v, options), [v, playing, drawn, looking, side]); // eslint-disable-line react-hooks/exhaustive-deps
   const card = useMemo(() => cardMaker(v, options), [v, playing, drawn, looking, side]); // eslint-disable-line react-hooks/exhaustive-deps
   const library = ownedIds(v, "library", side);
+  // A pile's press toggles its viewer, or swaps to it from another pile's.
   const openViewer = (zone: Zone) => {
     setLook(null);
-    c.editUi({ viewer: c.ui.viewer === zone ? null : zone });
+    setViewer((open) => (open === zone ? null : zone));
   };
   const askCount = (kind: "draw" | "mill" | "look") => {
     if (kind === "look" && !library.length) return;
+    setViewer(null);
     lookOpener.current = document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : null;
     setDialog(kind);
   };
@@ -271,7 +276,7 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
     "shift+z": redo,
     "mod+z": (e) => { e.preventDefault(); undo(); },
     "mod+shift+z": (e) => { e.preventDefault(); redo(); },
-    escape: () => (c.ui.viewer ? c.editUi({ viewer: null }) : selectedIds.length || focus === null ? setSelection([]) : setFocus(null)),
+    escape: () => (viewer ? setViewer(null) : selectedIds.length || focus === null ? setSelection([]) : setFocus(null)),
     0: showSeat(0),
     1: showSeat(1),
     2: showSeat(2),
@@ -312,8 +317,7 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
     </TablePrompt>
   );
 
-  const viewer = c.ui.viewer;
-  const closeViewer = useCallback(() => c.editUi({ viewer: null }), [c.editUi]) // eslint-disable-line react-hooks/exhaustive-deps;
+  const closeViewer = useCallback(() => setViewer(null), []);
   const counting = dialog === "draw" || dialog === "mill" || dialog === "look" ? dialog : null;
   const countValue = counting === "look" ? lookCount : drawCount;
   function submitCount(n: number) {
@@ -321,7 +325,7 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
     (counting === "look" ? setLookCount : setDrawCount)(String(n));
     setDialog(null);
     if (counting === "look") {
-      c.editUi({ viewer: null });
+      setViewer(null);
       setLook(library.slice(0, n));
     } else {
       act({ type: counting, count: n, ...mine });
@@ -384,6 +388,7 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
           onFocusChange={(id) => setFocus(id === PLAYER_SEAT ? null : id)}
           overlayAnchor={splitting ? seatId(splitting.seat) : look || counting ? "library" : viewer}
           overlayPlacement={look && !splitting ? "dock" : counting || splitting ? "popover" : "pile"}
+          onOverlayDismiss={viewer && !splitting && !counting && !look ? closeViewer : undefined}
           dockHeight={lookHeight}
           overlay={splitting ? (
             <CountPrompt key={`attack ${splitting.seat}`} title={splitting.seat ? `Attack ${seatName(v, splitting.seat)}` : "Attack you"} verb="Attack"
