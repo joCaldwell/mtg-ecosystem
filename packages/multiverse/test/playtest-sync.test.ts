@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import type { PlaytestUiPatch, PlaytestView } from "../web/src/api/client.ts";
+import type { PlaytestAction, PlaytestUiPatch, PlaytestView } from "../web/src/api/client.ts";
 import { PlaytestSync, type SyncIO } from "../web/src/features/playtest/playtestSync.ts";
 import { isStale, mergeUi, tableUi } from "../web/src/features/playtest/uiSync.ts";
 
@@ -11,9 +11,11 @@ const blank = (): Ui => ({ selected: [], pinned: null, viewer: null, draft: { te
 class Server {
   version = 10;
   ui = blank();
+  /** The cards moved, in order: the table's whole state here. */
+  moved: string[] = [];
   view(): PlaytestView {
-    return { session: { id: "s", version: this.version, ui: structuredClone(this.ui), deck_revision: 1, cards: {},
-      frame: { objects: { c1: {}, c2: {} } } } } as unknown as PlaytestView;
+    return { session: { id: "s", version: this.version, ui: structuredClone(this.ui), deck_revision: 1, cards: {}, past: [], future: [], log: [],
+      frame: { objects: { c1: {}, c2: {} }, moved: [...this.moved] } } } as unknown as PlaytestView;
   }
   saveUi(version: number, patch: PlaytestUiPatch) {
     if (version !== this.version) throw new Error("This table changed in another tab");
@@ -21,16 +23,29 @@ class Server {
     this.version++;
     return this.view();
   }
-  act(version: number) {
+  act(version: number, action: PlaytestAction) {
     if (version !== this.version) throw new Error("This table changed in another tab");
+    if (action.type === "move") {
+      if (action.ids.includes("gone")) throw new Error("This object is no longer on the table");
+      this.moved.push(...action.ids);
+    }
     this.version++;
     return this.view();
   }
 }
+/** The server's own step for a move, as the shared reducer predicts; a
+ * shuffle only the server can work out. */
+function predictMove(held: PlaytestView, action: PlaytestAction): PlaytestView | null {
+  if (action.type !== "move") return null;
+  const frame = held.session.frame as unknown as { moved: string[] };
+  return { ...held, session: { ...held.session, version: held.session.version + 1,
+    frame: { ...held.session.frame, moved: [...frame.moved, ...action.ids] } } } as unknown as PlaytestView;
+}
+const moved = (view: PlaytestView | null) => (view?.session.frame as unknown as { moved: string[] }).moved;
 
 /** Every request waits until the test serves it (the server applies it) and
  * delivers its response, separately, so any interleaving can be replayed. */
-function harness(server: Server) {
+function harness(server: Server, predict: SyncIO["predict"] = () => null) {
   interface Call { kind: string; body?: unknown; commit(): void; deliver(): void; lose(): void; committed: boolean }
   const calls: Call[] = [];
   const timers: (() => void)[] = [];
@@ -45,7 +60,8 @@ function harness(server: Server) {
   const io: SyncIO = {
     get: () => call("get", () => ({ playtest: server.view() })),
     saveUi: (_id, version, patch) => call("saveUi", () => ({ playtest: server.saveUi(version, patch) }), patch),
-    act: (_id, version, action) => call("act", () => ({ playtest: server.act(version) }), action),
+    act: (_id, version, action) => call("act", () => ({ playtest: server.act(version, action) }), action),
+    predict,
     start: () => { throw new Error("unused"); },
     observe: () => { throw new Error("unused"); },
     scratch: { read: () => null, write: () => {}, remove: () => {} },
@@ -72,8 +88,8 @@ function harness(server: Server) {
   };
 }
 
-async function opened(server: Server) {
-  const h = harness(server);
+async function opened(server: Server, predict?: SyncIO["predict"]) {
+  const h = harness(server, predict);
   const tab = new PlaytestSync(1, h.io);
   tab.mount();
   await h.respond("get");
@@ -194,4 +210,57 @@ test("a failed table action is never retried: Reload settles whether it landed, 
     await respond("saveUi");
     assert.deepEqual([tab.state.status, server.ui.selected], ["saved", ["c1"]]);
   }
+});
+
+test("a move shows at once, and its confirmation keeps the shown table; a second move queues behind it", async () => {
+  const server = new Server();
+  const { tab, respond, waiting } = await opened(server, predictMove);
+  const first = tab.act({ type: "move", ids: ["c1"], zone: "graveyard" });
+  assert.deepEqual(moved(tab.state.view), ["c1"]);
+  const second = tab.act({ type: "move", ids: ["c2"], zone: "graveyard" });
+  const shown = tab.state.view;
+  assert.deepEqual([moved(shown), tab.state.behind], [["c1", "c2"], 0]);
+  // One request at a time, in order, each against the version the last left.
+  await respond("act");
+  assert.equal(waiting("act"), 1);
+  assert.equal(tab.state.view, shown, "a confirmed prediction keeps the shown table");
+  await respond("act");
+  assert.deepEqual([moved((await first)!), moved((await second)!)], [["c1"], ["c1", "c2"]]);
+  assert.equal(tab.state.view, shown);
+  assert.deepEqual([server.moved, server.version, tab.state.status], [["c1", "c2"], 12, "saved"]);
+});
+
+test("a refused move puts the table back to the server's and drops the moves queued after it", async () => {
+  const server = new Server();
+  const { tab, respond, waiting } = await opened(server, predictMove);
+  const refused = tab.act({ type: "move", ids: ["gone"], zone: "graveyard" });
+  const after = tab.act({ type: "move", ids: ["c2"], zone: "graveyard" });
+  assert.deepEqual(moved(tab.state.view), ["gone", "c2"]);
+  await respond("act");
+  assert.deepEqual([await refused, await after, waiting("act")], [null, null, 0]);
+  assert.deepEqual([moved(tab.state.view), tab.state.view?.session.version], [[], 10]);
+  assert.equal(tab.state.rollback?.error, "This object is no longer on the table");
+  assert.deepEqual([tab.state.status, tab.state.failure], ["failed", "action"]);
+  // The next move goes out against the server's version and lands.
+  void tab.act({ type: "move", ids: ["c1"], zone: "exile" });
+  await respond("act");
+  assert.deepEqual([server.moved, tab.state.status], [["c1"], "saved"]);
+});
+
+test("a change only the server can work out holds back the table and every change after it", async () => {
+  const server = new Server();
+  const { tab, respond } = await opened(server, predictMove);
+  void tab.act({ type: "shuffle" });
+  void tab.act({ type: "move", ids: ["c1"], zone: "graveyard" });
+  // A builder waits for its turn against the server's table.
+  let built: PlaytestView | null = null;
+  void tab.act((latest) => { built = latest; return { type: "move", ids: ["c2"], zone: "graveyard" }; });
+  assert.deepEqual([moved(tab.state.view), tab.state.behind, built], [[], 3, null]);
+  await respond("act");
+  assert.deepEqual([moved(tab.state.view), tab.state.behind], [["c1"], 1]);
+  await respond("act");
+  assert.deepEqual(moved(built), ["c1"]);
+  assert.deepEqual([moved(tab.state.view), tab.state.behind], [["c1", "c2"], 0]);
+  await respond("act");
+  assert.deepEqual(server.moved, ["c1", "c2"]);
 });

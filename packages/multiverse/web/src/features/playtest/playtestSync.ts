@@ -2,6 +2,7 @@ import type { Mode, PlaytestAction, PlaytestUiPatch, PlaytestView } from "../../
 import { isStale, mergeUi, prunedUi, tableUi, UI_FIELDS, type TableUi, type UiField } from "./uiSync.ts";
 
 type Draft = TableUi["draft"];
+type Build = (latest: PlaytestView) => PlaytestAction | null;
 /** The server and browser the table syncs with, injected so tests control
  * every response and timer. */
 export interface SyncIO {
@@ -10,6 +11,9 @@ export interface SyncIO {
   act(sessionId: string, version: number, action: PlaytestAction): Promise<{ playtest: PlaytestView }>;
   start(mode: Mode, prior: PlaytestView | undefined, replace: boolean): Promise<{ playtest: PlaytestView }>;
   observe(draft: Draft & { session_id: string }): Promise<unknown>;
+  /** The table the server will save for an action, or null when only the
+   * server can work it out (the backend's shared reducer). */
+  predict(held: PlaytestView, action: PlaytestAction): PlaytestView | null;
   /** Optional draft recovery: a scratch copy of the draft per session. */
   scratch: { read(key: string): string | null; write(key: string, value: string): void; remove(key: string): void };
   uuid(): string;
@@ -23,6 +27,12 @@ export interface SyncState {
   error: string | null;
   status: "saved" | "saving" | "failed";
   pending: number;
+  /** Queued table changes the shown table does not include yet: a new game,
+   * an action only the server can work out, and every change after one. */
+  behind: number;
+  /** The last change the server refused after the table showed it, a new
+   * object each time. */
+  rollback: { error: string } | null;
   /** What failed: UI fields, which a retry can safely send again, or a table
    * action or new game, which only a reread can settle. */
   failure: "ui" | "action" | null;
@@ -30,6 +40,19 @@ export interface SyncState {
   landed: boolean | null;
 }
 const EMPTY_UI: TableUi = { selected: [], pinned: null, draft: { text: "", oracle_id: null, request_id: "" } };
+/** A table change waiting in the queue: an action (built when its turn
+ * comes, or already known), or a new game. */
+interface Change { action: PlaytestAction | null; build: Build | null; start: boolean; dropped: boolean; shown?: boolean }
+/** A job that found its change dropped: it leaves the save state alone. */
+const SKIPPED = Symbol("skipped");
+/** The same table by content, so a confirmed prediction keeps the object the
+ * page already shows and nothing re-renders or moves. */
+function sameTable(a: PlaytestView, b: PlaytestView): boolean {
+  const x = a.session, y = b.session;
+  return x.id === y.id && x.version === y.version && x.past.length === y.past.length && x.future.length === y.future.length
+    && x.log.length === y.log.length && Object.keys(x.cards).length === Object.keys(y.cards).length
+    && JSON.stringify(x.frame) === JSON.stringify(y.frame) && JSON.stringify(x.ui) === JSON.stringify(y.ui);
+}
 const SAVE_AFTER = 200;
 const zero = (): Record<UiField, number> => ({ selected: 0, pinned: 0, draft: 0 });
 
@@ -40,9 +63,19 @@ const zero = (): Record<UiField, number> => ({ selected: 0, pinned: 0, draft: 0 
  * and a reread takes the saved value of every other field. So one tab never
  * writes back a field it did not change over another tab's save, and an
  * edit stays local until its own write lands. Neither an acknowledgement nor
- * a reread ever moves the held version backwards. */
+ * a reread ever moves the held version backwards.
+ *
+ * Table changes are optimistic: the shown table is the server's last table
+ * with each queued action applied by the backend's own reducer, so a card
+ * lands at once. Changes are sent in order against the server's version; a
+ * refused one takes the table back to the server's, with every later queued
+ * action. An action only the server can work out (chance, a token's card, a
+ * new game) shows when it lands, and so do the changes queued after it. */
 export class PlaytestSync {
-  state: SyncState = { view: null, ui: EMPTY_UI, loading: true, error: null, status: "saved", pending: 0, failure: null, landed: null };
+  state: SyncState = { view: null, ui: EMPTY_UI, loading: true, error: null, status: "saved", pending: 0, behind: 0, rollback: null, failure: null, landed: null };
+  /** The last table the server saved and sent. */
+  private server: PlaytestView | null = null;
+  private changes: Change[] = [];
   private readonly listeners = new Set<() => void>();
   private queue: Promise<unknown> = Promise.resolve();
   private timer: unknown = null;
@@ -93,7 +126,9 @@ export class PlaytestSync {
   }
 
   private scratchKey = (sessionId: string) => `playtest.draft.${this.deckId}.${sessionId}`;
-  private stash(view: PlaytestView, draft: Draft) {
+  private stash(draft: Draft) {
+    const view = this.server;
+    if (!view) return;
     try {
       this.io.scratch.write(this.scratchKey(view.session.id), JSON.stringify({ draft, version: view.session.version }));
     } catch {
@@ -102,11 +137,39 @@ export class PlaytestSync {
   }
   /** Holds a table the server returned, unless it is older than the one held. */
   private apply(v: PlaytestView) {
-    const held = this.state.view?.session ?? null;
+    const held = this.server?.session ?? null;
     if (isStale(held, v.session)) return false;
-    this.set({ view: v });
-    this.stash(v, held?.id === v.session.id ? this.state.ui.draft : v.session.ui.draft);
+    this.server = v;
+    this.show();
+    this.stash(held?.id === v.session.id ? this.state.ui.draft : v.session.ui.draft);
     return true;
+  }
+  /** Shows the server's table with each queued action it can predict, in
+   * order, up to the first it cannot. */
+  private show() {
+    let view = this.server, behind = 0;
+    for (const change of this.changes) {
+      const next = !behind && view && change.action ? this.io.predict(view, change.action) : null;
+      change.shown = !!next;
+      if (next) view = next;
+      else behind++;
+    }
+    const held = this.state.view;
+    if (held && view && sameTable(held, view)) view = held;
+    this.set({ view, behind });
+    if (view) this.setUi(prunedUi(this.state.ui, view.session.frame.objects));
+  }
+  private settle(change: Change) {
+    this.changes = this.changes.filter((c) => c !== change);
+  }
+  /** A refused change goes, with every action queued after it, which was
+   * built on its result; the table shows the server's again. */
+  private refuse(change: Change, error: unknown) {
+    const at = this.changes.indexOf(change), gone = [change];
+    for (const later of this.changes.slice(at + 1)) if (!later.start) gone.push(Object.assign(later, { dropped: true }));
+    this.changes = this.changes.filter((c) => !gone.includes(c));
+    this.show();
+    if (gone.some((c) => c.shown)) this.set({ rollback: { error: error instanceof Error ? error.message : String(error) } });
   }
   private resetEdits() {
     this.edited = zero();
@@ -114,11 +177,11 @@ export class PlaytestSync {
     this.acked = zero();
   }
 
-  private enqueue(job: () => Promise<void>): Promise<boolean> {
+  private enqueue(job: () => Promise<void | typeof SKIPPED>): Promise<boolean> {
     this.set({ pending: this.state.pending + 1, status: "saving" });
     const result = this.queue.then(async () => {
       try {
-        await job();
+        if (await job() === SKIPPED) return false;
         // An unsettled action keeps the table unsaved until a reread settles it.
         this.set(this.uncertain ? { status: "failed" } : { status: "saved", error: null, failure: null });
         return true;
@@ -135,7 +198,7 @@ export class PlaytestSync {
   /** Inside a queued job: sends the fields with unacknowledged edits (or
    * those of `only`) and marks the sent edits acknowledged once saved. */
   private async sendUi(only?: readonly UiField[]) {
-    const s = this.state.view?.session;
+    const s = this.server?.session;
     if (!s) return;
     const fields = UI_FIELDS.filter((f) => this.dirty(f) && (!only || only.includes(f)));
     if (!fields.length) return;
@@ -172,7 +235,7 @@ export class PlaytestSync {
       next.draft = { ...next.draft, request_id: this.io.uuid() };
     for (const f of UI_FIELDS) if (f in patch) this.edited[f]++;
     this.setUi(next);
-    if (view) this.stash(view, next.draft);
+    this.stash(next.draft);
     if (this.timer !== null) this.io.cancel(this.timer);
     this.timer = this.io.later(() => {
       this.timer = null;
@@ -191,12 +254,12 @@ export class PlaytestSync {
       const r = await this.io.get();
       if (!this.open || generation !== this.generation) return;
       const read = r.playtest;
-      const held = this.state.view?.session ?? null;
+      const held = this.server?.session ?? null;
       if (read && isStale(held, read.session)) return;
       const sameSession = !!read && held?.id === read.session.id;
       const carried = this.dirty("draft") && preserveDraft ? this.state.ui.draft : null;
       if (!sameSession) this.resetEdits();
-      this.state = { ...this.state, view: read };
+      this.server = read;
       if (read) {
         const saved = tableUi(read.session.ui);
         let next = sameSession
@@ -210,6 +273,7 @@ export class PlaytestSync {
         }
         this.setUi(next);
       }
+      this.show();
       if (this.uncertain) {
         // The server bumps the version with every saved change, so a newer
         // table means the action landed and an unchanged one means it did not.
@@ -243,20 +307,29 @@ export class PlaytestSync {
     return draft;
   }
 
-  start = (mode: Mode, replace = false) =>
-    this.enqueue(async () => {
+  start = (mode: Mode, replace = false) => {
+    const change: Change = { action: null, build: null, start: true, dropped: false };
+    this.changes.push(change);
+    this.show();
+    return this.enqueue(async () => {
       if (this.timer !== null) {
         this.io.cancel(this.timer);
         this.timer = null;
       }
-      const old = this.state.view?.session;
-      if (old && this.state.ui.draft.text) await this.sendUi(["draft"]);
-      this.uncertain = old ? { id: old.id, version: old.version } : null;
-      this.set({ landed: null });
-      const r = await this.io.start(mode, this.state.view ?? undefined, replace);
+      const old = this.server?.session;
+      let r;
+      try {
+        if (old && this.state.ui.draft.text) await this.sendUi(["draft"]);
+        this.uncertain = old ? { id: old.id, version: old.version } : null;
+        this.set({ landed: null });
+        r = await this.io.start(mode, this.server ?? undefined, replace);
+      } finally {
+        this.settle(change);
+        this.show();
+      }
       this.uncertain = null;
       this.resetEdits();
-      this.state = { ...this.state, view: null };
+      this.server = null;
       this.apply(r.playtest);
       this.setUi(tableUi(r.playtest.session.ui));
       if (old && old.id !== r.playtest.session.id) {
@@ -267,29 +340,48 @@ export class PlaytestSync {
         }
       }
     });
+  };
 
-  /** Resolves to the table the action produced, or null if it failed or the
-   * builder found nothing to do. A builder runs when the action's turn in the
-   * queue comes, against the latest table. */
-  act = async (action: PlaytestAction | ((latest: PlaytestView) => PlaytestAction | null)) => {
+  /** Resolves to the table the server saved for the action, or null if it
+   * failed, was dropped or the builder found nothing to do. A builder runs
+   * against the latest table: the shown one when it shows every queued
+   * change, otherwise when the action's turn in the queue comes. */
+  act = async (action: PlaytestAction | Build) => {
     let applied: PlaytestView | null = null;
+    const change: Change = { action: null, build: null, start: false, dropped: false };
+    if (typeof action !== "function") change.action = action;
+    else if (this.state.view && !this.state.behind) {
+      change.action = action(this.state.view);
+      if (!change.action) return null;
+    } else change.build = action;
+    this.changes.push(change);
+    this.show();
     const ok = await this.enqueue(async () => {
-      const latest = this.state.view, s = latest?.session;
-      if (!latest || !s) return;
-      const resolved = typeof action === "function" ? action(latest) : action;
-      if (!resolved) return;
+      if (change.dropped) return SKIPPED;
+      const latest = this.server, s = latest?.session;
+      if (!latest || !s || !(change.action ??= change.build!(latest))) {
+        this.settle(change);
+        this.show();
+        return;
+      }
+      if (change.build) this.show();
       this.uncertain = { id: s.id, version: s.version };
       this.set({ landed: null });
-      applied = (await this.io.act(s.id, s.version, resolved)).playtest;
+      try {
+        applied = (await this.io.act(s.id, s.version, change.action)).playtest;
+      } catch (e) {
+        this.refuse(change, e);
+        throw e;
+      }
       this.uncertain = null;
+      this.settle(change);
       this.apply(applied);
-      this.setUi(prunedUi(this.state.ui, this.state.view!.session.frame.objects));
     });
     return ok ? (applied as PlaytestView | null) : null;
   };
 
   saveObservation = async () => {
-    const s = this.state.view?.session;
+    const s = this.server?.session;
     if (!s) return false;
     const draft = { ...this.state.ui.draft };
     return this.enqueue(async () => {
