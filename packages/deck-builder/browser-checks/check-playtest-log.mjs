@@ -7,7 +7,8 @@
 // newest entry under its stuck header; every line keeps the 24px rhythm,
 // card chips included; Enter and clicks expand a folded turn; pointing at a
 // chip shows the table's preview; the bar's Notes and Log buttons switch and
-// close the drawer. The log entries themselves are unchanged.
+// close the drawer; Notes opens its deck checks from one row. The log
+// entries themselves are unchanged.
 // CHECKS_SHOTS=<dir> saves screenshots at 1440×900 and 1280×800.
 import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
@@ -235,7 +236,24 @@ await page.mouse.move(10, 10);
 
 // The bar switches to Notes and closes the drawer.
 await page.getByRole('button', { name: 'Notes', exact: true }).click();
-await page.locator('aside[aria-label="Notes"]').waitFor();
+const notes = page.locator('aside[aria-label="Notes"]');
+await notes.waitFor();
+// Notes: the deck's checks as one row that opens, the subject, a Save that needs text.
+const checks = notes.locator('button[aria-expanded]').first();
+if (await checks.count()) {
+  await checks.click();
+  assert.equal(await checks.getAttribute('aria-expanded'), 'true');
+  assert.ok(await notes.locator(`[id="${await checks.getAttribute('aria-controls')}"]`).isVisible());
+  await checks.click();
+  assert.ok(await notes.locator(`[id="${await checks.getAttribute('aria-controls')}"]`).isHidden());
+}
+assert.ok(await notes.getByText('Whole deck', { exact: true }).isVisible());
+const save = notes.getByRole('button', { name: 'Save', exact: true });
+assert.equal(await save.isDisabled(), true);
+await notes.getByLabel('Playtest observation').fill('Draws nine on turn three.');
+assert.equal(await save.isDisabled(), false);
+await notes.getByLabel('Playtest observation').fill('');
+await notes.getByLabel('Playtest observation').blur();
 await shoot('notes');
 await page.getByRole('button', { name: 'Notes', exact: true }).click();
 await page.locator('aside[aria-label]').filter({ has: page.getByLabel('Playtest observation') }).waitFor({ state: 'detached' });
