@@ -84,7 +84,7 @@ impl RulesTxn {
         &self,
         entry: &StackInstance,
     ) -> Result<Option<TriggerId>, String> {
-        validate_trigger_entry(self, entry).map(|checked| checked.map(|(id, _)| id))
+        validate_trigger_entry(self, entry)
     }
 
     #[inline]
@@ -1230,9 +1230,7 @@ fn check_trigger_occurrence(
                 is_spell,
                 ..
             },
-        ) => {
-            spell_copy::validate_target_occurrence(txn, id, target.object, *actor, *is_spell)
-        }
+        ) => spell_copy::validate_target_occurrence(txn, id, target.object, *actor, *is_spell),
         (TriggerOccurrenceId::Batch(id), TriggerEventWitness::CardDrawn { player, member, .. }) => {
             return checked_history_occurrence(txn, id, member, *player, |fact| {
                 matches!(fact, HistoryFact::Drew {})
@@ -1367,16 +1365,15 @@ fn validate_trigger_occurrence<'a>(
     };
     let group_source = match (source, witness) {
         (Some(source), TriggerEventWitness::Grouped { members, .. })
-            if matches!(ability, EffectiveTriggerAbility::Intrinsic { .. })
-                && matches!(
-                    txn.effective_trigger(source, face, ability)?
-                        .condition
-                        .pattern(),
-                    EventPattern::Grouped {
-                        by: kir::EventGroupBy::Source,
-                        ..
-                    }
-                ) =>
+            if matches!(
+                txn.effective_trigger(source, face, ability)?
+                    .condition
+                    .pattern(),
+                EventPattern::Grouped {
+                    by: kir::EventGroupBy::Source,
+                    ..
+                }
+            ) =>
         {
             members
                 .first()
@@ -1423,6 +1420,13 @@ fn validate_trigger_occurrence<'a>(
 }
 
 fn validate_trigger_entry(
+    txn: &RulesTxn,
+    entry: &StackInstance,
+) -> Result<Option<TriggerId>, String> {
+    check_trigger_entry(txn, entry).map(|checked| checked.map(|(id, _)| id))
+}
+
+fn check_trigger_entry(
     txn: &RulesTxn,
     entry: &StackInstance,
 ) -> Result<Option<(TriggerId, CheckedOccurrence)>, String> {
@@ -1678,7 +1682,7 @@ fn validate_trigger_state(txn: &RulesTxn) -> Result<(), String> {
         .iter()
         .chain(txn.state.rules.detached.values())
     {
-        let Some((id, checked)) = validate_trigger_entry(txn, entry)? else {
+        let Some((id, checked)) = check_trigger_entry(txn, entry)? else {
             continue;
         };
         if !ids.insert(id) {
