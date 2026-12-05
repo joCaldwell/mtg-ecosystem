@@ -1,5 +1,4 @@
 use super::*;
-use mtg_contracts::kir::PlayerAction;
 
 impl RulesTxn {
     #[inline]
@@ -272,7 +271,7 @@ fn turn_draw_step(
     player: PlayerId,
     mut remaining: Quantity,
 ) -> Result<(), String> {
-    if !txn.is_live(player) || txn.player_restricted(player, PlayerAction::DrawCards)? {
+    if !txn.is_live(player) {
         return txn.grant_turn_priority();
     }
     txn.commit(
@@ -315,12 +314,7 @@ fn enter_turn_step(txn: &mut RulesTxn) -> Result<(), String> {
             return Ok(());
         }
         TurnStep::Draw => {
-            // CR 101.2, 504.1: a player who can't draw makes no turn draw.
-            // The rule is read before the draw count settles, so no
-            // replacement applies to a draw that can't happen (CR 614.1).
-            if let Some(player) = txn.state.rules.active
-                && !txn.player_restricted(player, PlayerAction::DrawCards)?
-            {
+            if let Some(player) = txn.state.rules.active {
                 let remaining = txn.settle_draw_instruction(
                     BatchCause::DrawStep { player },
                     player,

@@ -2,8 +2,9 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
 use kir::{
-    ActivationBan, ActivationProhibition, Allowance, PlayerAction, PlayerRestriction, Change, CombatRequirement, Cond,
-    GrantedAbility, HandSizeChange, Scope, SpellCostChange, StaticRule, ZoneExpr,
+    ActivationBan, ActivationProhibition, Allowance, Change, CombatRequirement, Cond,
+    GrantedAbility, HandSizeChange, PlayerAction, PlayerRestriction, Scope, SpellCostChange,
+    StaticRule, ZoneExpr,
 };
 
 fn gap(code: &str) -> Failure {
@@ -1590,17 +1591,11 @@ fn player_rule(value: &ast::PlayerRule) -> Result<StaticAbility, Failure> {
                 ast::PlayerRuleVariant1Rule::CantLoseLife => PlayerAction::LoseLife,
             },
         ),
-        R::Variant2(x) => (
-            &x.who,
-            match x.rule {
-                ast::PlayerRuleVariant2Rule::CantDrawCards => PlayerAction::DrawCards,
-                ast::PlayerRuleVariant2Rule::CantSearchLibraries => PlayerAction::SearchLibraries,
-                // An activation ban on a keyword class, scoped by player.
-                ast::PlayerRuleVariant2Rule::CantCycleCards => {
-                    return Err(gap("player-rule:cant-cycle-cards"));
-                }
-            },
-        ),
+        // Draw and search bans wait for two producers that lower whole;
+        // cycling is an activation ban on a keyword class, by player.
+        R::Variant2(x) => {
+            return Err(gap(&format!("player-rule:{}", x.rule.as_str())));
+        }
         R::Variant4(x) => (
             &x.who,
             match x.rule {

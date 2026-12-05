@@ -19,9 +19,9 @@
 //! so they apply in instance order without a question.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
-use mtg_contracts::kir::PlayerAction;
 use batch_settlement::RegenerationPermission;
 use mtg_contracts::QuantityModification;
+use mtg_contracts::kir::PlayerAction;
 use mtg_contracts::kir::{
     CounterKind, CounterRecipients, EntryChoiceSpec, QuantityEvent, ReplacementOrigin, StaticRule,
 };

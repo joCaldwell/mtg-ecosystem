@@ -231,13 +231,11 @@ pub enum PlayerAction {
     GainLife,
     /// CR 119.8: no life loss, and no life payment other than 0.
     LoseLife,
-    /// CR 121.1: a draw that can't happen isn't an event.
-    DrawCards,
-    /// CR 701.23: no search of a library.
-    SearchLibraries,
     /// CR 104.3: the player doesn't lose the game, except by conceding.
     LoseGame,
-    /// CR 104.2: the player doesn't win the game.
+    /// CR 104.2b: the player doesn't win the game by an effect. No verb
+    /// makes a player win (guarded by `no_verb_makes_a_player_win_the_game`),
+    /// and CR 104.2a's last-player win overrides this rule.
     WinGame,
 }
 

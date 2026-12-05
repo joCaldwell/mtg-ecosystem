@@ -1140,11 +1140,10 @@ fn player_restrictions(
         .live_static_rules(txn.battlefield_statics(sources)?)?
         .into_iter()
         .filter_map(|(source, rule)| match rule {
-            StaticRule::PlayerRestriction(PlayerRestriction { player: who, action })
-                if txn.static_player(who, source.controller, player) =>
-            {
-                Some(*action)
-            }
+            StaticRule::PlayerRestriction(PlayerRestriction {
+                player: who,
+                action,
+            }) if txn.static_player(who, source.controller, player) => Some(*action),
             _ => None,
         })
         .collect();
@@ -1153,7 +1152,11 @@ fn player_restrictions(
     Ok(actions)
 }
 
-fn player_restricted(txn: &RulesTxn, player: PlayerId, action: PlayerAction) -> Result<bool, String> {
+fn player_restricted(
+    txn: &RulesTxn,
+    player: PlayerId,
+    action: PlayerAction,
+) -> Result<bool, String> {
     Ok(player_restrictions(txn, player, None)?.contains(&action))
 }
 
