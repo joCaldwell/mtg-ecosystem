@@ -199,6 +199,10 @@ pub struct VisiblePlayer<O = ObjectHandle> {
     pub restricted_mana: Vec<mtg_contracts::RestrictedMana>,
     pub hand_count: u32,
     pub library_count: u32,
+    /// CR 101.2: actions a static rule now forbids this player, sorted.
+    /// Absent means the server proved no such rule applies.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub restrictions: Vec<mtg_contracts::kir::PlayerAction>,
 }
 impl<O> VisiblePlayer<O> {
     /// The whole visible pool by color, restricted units included.
@@ -223,6 +227,7 @@ impl<O> VisiblePlayer<O> {
             restricted_mana: self.restricted_mana,
             hand_count: self.hand_count,
             library_count: self.library_count,
+            restrictions: self.restrictions,
         }
     }
 }

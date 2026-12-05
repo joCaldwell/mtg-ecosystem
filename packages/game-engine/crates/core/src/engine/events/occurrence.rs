@@ -1,4 +1,5 @@
 use super::*;
+use mtg_contracts::kir::PlayerAction;
 
 impl RulesTxn {
     #[inline]
@@ -637,6 +638,18 @@ fn apply_occurrence_leaf(
                     .replace_life_gain(*player, None, amount);
                 let application = _txn.defer_replacement(application)?;
                 _txn.apply_life_gain(application)?
+            } else if entry_state
+                .unwrap_or(_txn)
+                .player_restricted(*player, PlayerAction::LoseLife)?
+            {
+                // CR 119.8: a player who can't lose life keeps their total.
+                let life = _txn.state.rules.players[player.0 as usize].life.clone();
+                LifeChange {
+                    player: *player,
+                    previous: life.clone(),
+                    current: life,
+                    source: None,
+                }
             } else {
                 let (previous, current) =
                     _txn.rules_mut().players[player.0 as usize].lose_life(amount);
@@ -888,7 +901,9 @@ fn apply_occurrence_leaf(
             }
         }
         ProposedEvent::Lose { player, reason } => {
+            // CR 104.3: the wave left out every player who can't lose.
             if !_txn.is_live(*player)
+                || _txn.player_restricted(*player, PlayerAction::LoseGame)?
                 || match reason {
                     // The singleton instruction and target were checked at the
                     // batch boundary before any occurrence could change state.

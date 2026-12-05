@@ -67,9 +67,7 @@ fn check_cost_term(
         CostTerm::TapSource if !txn.source_tap_payable(player, source)? => {
             Err(ILLEGAL_ORDER.into())
         }
-        CostTerm::PayLife { amount }
-            if !txn.state.rules.players[player.0 as usize].can_pay_life(amount) =>
-        {
+        CostTerm::PayLife { amount } if !txn.can_pay_life(player, amount)? => {
             Err(ILLEGAL_ORDER.into())
         }
         CostTerm::RemoveSourceCounters { cost } => {
@@ -603,7 +601,7 @@ fn stack_activation_payment(
     txn.validate_cost_lock(stack)?;
     let cost = txn.mana_due(stack, cast)?;
     let life = payments::phyrexian_life(&stack.hybrid_colors);
-    if !txn.state.rules.players[player.0 as usize].can_pay_life(&life)
+    if !txn.can_pay_life(player, &life)?
         || !txn.can_pay_announced(stack, &cost)?
         || txn
             .check_activation_source_terms(player, source, terms)

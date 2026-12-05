@@ -21,6 +21,7 @@
 use super::*;
 use batch_settlement::RegenerationPermission;
 use mtg_contracts::QuantityModification;
+use mtg_contracts::kir::PlayerAction;
 use mtg_contracts::kir::{
     CounterKind, CounterRecipients, EntryChoiceSpec, QuantityEvent, ReplacementOrigin, StaticRule,
 };
@@ -592,6 +593,19 @@ fn replace_life_gain(
     source: Option<ObjectId>,
     amount: &Quantity,
 ) -> Result<QuantityApplication, RuleError> {
+    // CR 119.7: a gain the player can't make doesn't happen and isn't an
+    // event, so no replacement applies to it (CR 614.1) and nothing
+    // triggers; the total stays as it was.
+    if txn.player_restricted(player, PlayerAction::GainLife)? {
+        return Ok(QuantityApplication {
+            holder: source,
+            player: Some(player),
+            counter: None,
+            original: amount.clone(),
+            amount: Quantity::zero(),
+            applied: vec![],
+        });
+    }
     txn.replace_quantity(QuantityMember::GainLife { player, source }, amount, false)
 }
 fn apply_life_gain(

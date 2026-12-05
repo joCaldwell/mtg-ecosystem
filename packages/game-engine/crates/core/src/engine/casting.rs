@@ -810,7 +810,7 @@ fn quote_face_cast_cost(
     if !proposal.ordinary_graveyard()
         && matches!(proposal.cast_from, Zone::Graveyard { .. })
         && let Some(amount) = definition.graveyard_costs.iter().find_map(CostTerm::life)
-        && !txn.state.rules.players[viewer.0 as usize].can_pay_life(amount)
+        && !txn.can_pay_life(viewer, amount)?
     {
         return Err("insufficient life for graveyard cast".into());
     }
