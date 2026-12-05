@@ -40,6 +40,7 @@ mod modal_double_faced;
 mod move_replacements;
 mod moved_conditions;
 mod moved_reads;
+mod names;
 mod nested_results;
 mod noncreature_counters;
 mod per_player;
