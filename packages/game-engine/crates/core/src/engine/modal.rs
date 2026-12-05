@@ -248,7 +248,7 @@ fn bind_modes(txn: &mut RulesTxn, cast: Casting) -> Result<(), String> {
     match domain {
         None => txn.continue_activation_after_targets(cast),
         Some(domain) => {
-            txn.rules_mut().frame = RulesTxn::activation_target_frame(domain, cast);
+            txn.rules_mut().frame = RulesTxn::activation_target_frame(domain, cast)?;
             Ok(())
         }
     }

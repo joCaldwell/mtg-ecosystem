@@ -491,9 +491,10 @@ pub fn matches_target_domain(
                 Tri::No
             }
         }
-        TargetDomain::OpponentPlayer | TargetDomain::Stack { .. } | TargetDomain::AnyPlayer => {
-            Tri::No
-        }
+        TargetDomain::OpponentPlayer
+        | TargetDomain::Stack { .. }
+        | TargetDomain::StackOrBattlefield
+        | TargetDomain::AnyPlayer => Tri::No,
     }
 }
 

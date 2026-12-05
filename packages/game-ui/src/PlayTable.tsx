@@ -8,7 +8,7 @@ import { PlaySeatView } from './PlaySeat.tsx';
 import { PlayIcon } from './PlayIcon.tsx';
 import { PlayMenu } from './PlayMenu.tsx';
 import { useOverlayDismiss } from './play-dismiss.ts';
-import { PlayPreview, PREVIEW_CHIPS, PREVIEW_MIN, PREVIEW_W, type PreviewDock } from './PlayPreview.tsx';
+import { PlayPreview, PREVIEW_STRIPS, PREVIEW_W, type PreviewDock } from './PlayPreview.tsx';
 import { fitCards, FIT, RATIO } from './play-fit.ts';
 import surface from './surface.module.css';
 import styles from './PlayTable.module.css';
@@ -92,6 +92,8 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
   const pendingCounters = useRef<PlayMenuTarget | null>(null);
   const [shown, setShown] = useState<Hovered | null>(null);
   const [dock, setDock] = useState<PreviewDock | null>(null);
+  /** The rendered preview frame's height, for the card it shows. */
+  const [frameHeight, setFrameHeight] = useState<{ id: string; height: number } | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const showing = useRef(false);
   showing.current = shown !== null;
@@ -250,9 +252,9 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
     '--game-card-w': `${fit.card}px`, '--game-hand-w': `${fit.hand}px`, '--game-hand-step': `${fit.handStep}px`,
   } : {}) as CSSProperties;
 
-  // The preview sits on the half of the board away from the card, above or
-  // below the card's row (the hand counts as a row), so it never covers the
-  // card or its neighbours. It follows the live card and goes when the card
+  // The preview has one home, the field's top right beside the rail, at one
+  // size for every card; it moves to the mirrored top left only while the
+  // card would sit under it. It follows the live card and goes when the card
   // leaves its element.
   useLayoutEffect(() => {
     const table = root.current, frame = layout.current;
@@ -260,25 +262,18 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
     if (!shown.element.isConnected) { setShown(null); return; }
     const outer = table.getBoundingClientRect(), inner = frame.getBoundingClientRect();
     const rail = frame.querySelector('[data-play-rail]')?.getBoundingClientRect();
-    const card = shown.element.getBoundingClientRect();
-    // The row's cards, not its band: lanes grow to share the board's height.
-    const band = shown.element.closest('[data-play-row], [data-play-hand]');
-    const row = Array.from(band?.querySelectorAll('[data-play-slot]') ?? [], (el) => el.getBoundingClientRect())
-      .reduce((acc, r) => ({ top: Math.min(acc.top, r.top), bottom: Math.max(acc.bottom, r.bottom) }), { top: card.top, bottom: card.bottom });
-    const start = inner.left + FIT.pad, end = (rail?.left ?? inner.right) - FIT.pad;
-    const top = inner.top + FIT.pad, bottom = inner.bottom - FIT.inset;
+    // The field, or the board beside the rail while choosing an opening hand.
+    const field = frame.querySelector('[data-play-field]')?.getBoundingClientRect();
+    const start = field?.left ?? inner.left + FIT.pad, end = field?.right ?? (rail?.left ?? inner.right) - FIT.pad;
+    const top = field?.top ?? inner.top + FIT.pad, bottom = field?.bottom ?? inner.bottom - FIT.inset;
+    // Where the card rests: less any slide its slot is still making (useSlide).
+    const slot = shown.element.closest<HTMLElement>('[data-play-slot]');
+    const slide = slot && slot.getAnimations?.().length ? new DOMMatrixReadOnly(getComputedStyle(slot).transform).m41 : 0;
+    const rect = shown.element.getBoundingClientRect();
+    const card = { left: rect.left - slide, right: rect.right - slide, top: rect.top, bottom: rect.bottom, width: rect.width };
     const live = cards.get(shown.card.id) ?? shown.card;
-    // Room for the state strip and the other-face hint under the image.
-    const below = ((live.counters?.length || live.marks?.length) ? 40 : 0) + (live.otherFace ? 24 : 0)
-      + (attachmentTree(live).length ? PREVIEW_CHIPS : 0);
-    const widthFor = (room: number) => Math.min(PREVIEW_W, (room - below) / RATIO, end - start);
-    const above = row.top - FIT.pad - top, under = bottom - row.bottom - FIT.pad;
-    const up = widthFor(above) >= widthFor(under);
-    let width = widthFor(Math.max(above, under)), y = up ? row.top - FIT.pad - width * RATIO - below : row.bottom + FIT.pad;
-    // Too little room either side of the row even at PREVIEW_MIN: as a last
-    // resort use the board's full height on the far half, still clear of the card.
-    if (width < PREVIEW_MIN) { width = widthFor(bottom - top); y = top; }
-    y = Math.max(top, y);
+    // Full width unless the field is too short for the image and every strip under it.
+    const width = Math.max(0, Math.min(PREVIEW_W, (bottom - top - PREVIEW_STRIPS) / RATIO, end - start));
     // A card already shown about as large as its preview would be (often
     // the opening hand, a large look) gets none, judged by the measured
     // sizes, unless the preview adds something: counters, marks, facts,
@@ -287,11 +282,15 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
     const adds = Boolean(live.counters?.length || live.marks?.length || live.facts?.length || attachmentTree(live).length
       || (live.faceDown && live.hiddenFace) || (alternate && live.otherFace));
     if (width < card.width * PREVIEW_GAIN && !adds) { setDock(null); return; }
-    const left = card.left + card.width / 2 < (start + end) / 2;
-    const x = left ? end - width : start;
-    const next: PreviewDock = { left: x - outer.left, top: y - outer.top, width };
+    // Collisions use the rendered preview's height once it has one (measured
+    // before paint), else the reserve.
+    const height = frameHeight?.id === live.id ? frameHeight.height : width * RATIO + PREVIEW_STRIPS;
+    const overlap = (x: number) => Math.max(0, Math.min(card.right, x + width) - Math.max(card.left, x))
+      * Math.max(0, Math.min(card.bottom, top + height) - Math.max(card.top, top));
+    const home = end - width, x = overlap(home) > overlap(start) ? start : home;
+    const next: PreviewDock = { left: x - outer.left, top: top - outer.top, width };
     setDock((prev) => prev && prev.left === next.left && prev.top === next.top && prev.width === next.width ? prev : next);
-  }, [shown, model, box, cards, alternate]);
+  }, [shown, model, box, cards, alternate, frameHeight]);
 
   // A viewer opens beside its pile, growing to the left and up from its
   // bottom, or down from its top where that leaves more room.
@@ -410,7 +409,8 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
         <div className={styles.drawerBody} data-fill={drawer.fill || undefined}>{drawer.content}</div>
       </aside>}
       {live && dock && !dragging && !menu && !counters && <PlayPreview key={live.id} card={live} dock={dock} alternate={alternate}
-        textOnly={settings.textCards} onHold={hold} />}
+        textOnly={settings.textCards} onHold={hold}
+        onMeasure={(height) => setFrameHeight((prev) => prev?.id === live.id && prev.height === height ? prev : { id: live.id, height })} />}
       {menu && menuItems.length > 0 && <PlayMenu key={`${menu.target.id}:${menu.x}:${menu.y}`} label={menuLabel}
         items={withPanels(menuItems, () => { pendingCounters.current = menu.target; })}
         x={menu.x} y={menu.y} beside={menu.beside} returnFocus={menu.element} onClose={(inside) => {
@@ -543,6 +543,7 @@ function LaneView({ lane, zone = 'battlefield', stack = false, gap = FIT.slotGap
 }) {
   const drop = useDrop(stack ? { zone } : { zone, lane: lane.id, ...(seat ? { seat } : {}) }, true);
   const groups = groupCards(lane.cards);
+  useSlide(drop.ref, groups.map(({ ids }) => ids[0]).join(' '));
   const shift = Math.min(0, gap - FIT.slotGap);
   return <div ref={drop.ref} className={styles.lane} role="group" aria-label={lane.label} data-play-lane=""
     data-stack={stack || undefined} data-overlap={shift < 0 || undefined}
@@ -554,6 +555,34 @@ function LaneView({ lane, zone = 'battlefield', stack = false, gap = FIT.slotGap
     {/* An empty lane needs no caret: the whole lane lights as the target. */}
     {drop.before === null && groups.length > 0 && drop.gap}
   </div>;
+}
+
+/** Each slot's left edge in its lane, by its first card. */
+function slotLefts(lane: HTMLElement) {
+  const origin = lane.getBoundingClientRect().left;
+  return new Map(Array.from(lane.querySelectorAll<HTMLElement>(':scope > [data-play-slot]'),
+    (slot) => [slot.dataset.playFirst ?? '', slot.getBoundingClientRect().left - origin]));
+}
+
+/** A centred lane that gains, loses or reorders cards slides the rest to their
+ * new places (FLIP) rather than jumping; the old places are read during render,
+ * before React changes the lane. */
+function useSlide(lane: { readonly current: HTMLElement | null }, order: string) {
+  const committed = useRef(order);
+  const first = useRef<Map<string, number> | null>(null);
+  if (order !== committed.current && lane.current && !first.current) first.current = slotLefts(lane.current);
+  useLayoutEffect(() => {
+    const from = first.current, element = lane.current;
+    committed.current = order;
+    first.current = null;
+    if (!from || !element || typeof matchMedia !== 'function' || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const to = slotLefts(element);
+    for (const slot of element.querySelectorAll<HTMLElement>(':scope > [data-play-slot]')) {
+      const id = slot.dataset.playFirst ?? '', was = from.get(id), now = to.get(id);
+      if (was !== undefined && now !== undefined && Math.abs(was - now) > .5)
+        slot.animate?.([{ transform: `translateX(${was - now}px)` }, { transform: 'none' }], { duration: 160, easing: 'ease-out' });
+    }
+  });
 }
 
 /** A rail stack's label and count, above its cards. */

@@ -142,6 +142,17 @@ fn step_frame(txn: &mut RulesTxn, frame: Frame) -> Result<(), RuleError> {
                 .pending
                 .take()
                 .ok_or("missing accepted target input")?;
+            if txn
+                .program()?
+                .targets
+                .first()
+                .is_some_and(|t| t.domain == TargetDomain::StackOrBattlefield)
+                && let Candidate::Stack { stack } = *input.one()?
+            {
+                txn.store_stack_targets(cast.stack_id, vec![stack])?;
+                txn.rules_mut().frame = txn.announcement_mana_frame(cast)?;
+                return Ok(());
+            }
             let objects = input.objects()?;
             let announced = (0..4)
                 .map(|v| {

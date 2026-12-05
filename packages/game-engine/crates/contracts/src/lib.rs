@@ -589,6 +589,9 @@ pub enum TargetDomain {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         predicate: Option<kir::Pred>,
     },
+    /// CR 109.2–b, 115.2b: one spell on the stack or one permanent
+    /// on the battlefield. A TargetSpec filter describes the permanent arm.
+    StackOrBattlefield,
     /// CR 115.4: creatures, players, planeswalkers and battles. The closed
     /// scenario admits creature, player and planeswalker inhabitants.
     AnyDamageTarget,
@@ -2640,11 +2643,13 @@ fn has_destroy_permanent(program: &SpellProgram) -> bool {
     })
 }
 fn permanent_owner_hand_target(target: &TargetSpec) -> bool {
-    target.domain == TargetDomain::BattlefieldPermanent
-        && !target
-            .filter
-            .as_ref()
-            .is_some_and(PermanentFilter::requires_creature)
+    matches!(
+        target.domain,
+        TargetDomain::BattlefieldPermanent | TargetDomain::StackOrBattlefield
+    ) && !target
+        .filter
+        .as_ref()
+        .is_some_and(PermanentFilter::requires_creature)
 }
 fn has_permanent_owner_hand(program: &SpellProgram) -> bool {
     program
@@ -2794,8 +2799,13 @@ fn add_program_requirements(set: &mut BTreeSet<Capability>, program: &SpellProgr
             }
             continue;
         }
+        if target.domain == TargetDomain::StackOrBattlefield {
+            set.insert(Capability::StackSpellTargetV1);
+        }
         set.insert(match target.domain {
-            TargetDomain::BattlefieldPermanent | TargetDomain::ControlledBattlefieldPermanent => {
+            TargetDomain::BattlefieldPermanent
+            | TargetDomain::ControlledBattlefieldPermanent
+            | TargetDomain::StackOrBattlefield => {
                 if target
                     .filter
                     .as_ref()

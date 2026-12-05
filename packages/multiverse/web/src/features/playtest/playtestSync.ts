@@ -23,6 +23,11 @@ export interface SyncState {
   error: string | null;
   status: "saved" | "saving" | "failed";
   pending: number;
+  /** What failed: UI fields, which a retry can safely send again, or a table
+   * action or new game, which only a reread can settle. */
+  failure: "ui" | "action" | null;
+  /** After a reread settles a failed action: whether it had landed. */
+  landed: boolean | null;
 }
 const EMPTY_UI: TableUi = { selected: [], pinned: null, draft: { text: "", oracle_id: null, request_id: "" } };
 const SAVE_AFTER = 200;
@@ -37,12 +42,15 @@ const zero = (): Record<UiField, number> => ({ selected: 0, pinned: 0, draft: 0 
  * edit stays local until its own write lands. Neither an acknowledgement nor
  * a reread ever moves the held version backwards. */
 export class PlaytestSync {
-  state: SyncState = { view: null, ui: EMPTY_UI, loading: true, error: null, status: "saved", pending: 0 };
+  state: SyncState = { view: null, ui: EMPTY_UI, loading: true, error: null, status: "saved", pending: 0, failure: null, landed: null };
   private readonly listeners = new Set<() => void>();
   private queue: Promise<unknown> = Promise.resolve();
   private timer: unknown = null;
   private generation = 0;
   private open = false;
+  /** The table a failed action or new game was sent against, until a reread
+   * shows whether it landed. */
+  private uncertain: { id: string; version: number } | null = null;
   private edited = zero();
   private sent = zero();
   private acked = zero();
@@ -111,10 +119,11 @@ export class PlaytestSync {
     const result = this.queue.then(async () => {
       try {
         await job();
-        this.set({ status: "saved", error: null });
+        // An unsettled action keeps the table unsaved until a reread settles it.
+        this.set(this.uncertain ? { status: "failed" } : { status: "saved", error: null, failure: null });
         return true;
       } catch (e) {
-        this.set({ error: e instanceof Error ? e.message : String(e), status: "failed" });
+        this.set({ error: e instanceof Error ? e.message : String(e), status: "failed", failure: this.uncertain ? "action" : "ui" });
         return false;
       } finally {
         this.set({ pending: this.state.pending - 1 });
@@ -143,6 +152,12 @@ export class PlaytestSync {
       throw e;
     }
     for (const f of fields) this.acked[f] = Math.max(this.acked[f], marks[f]);
+    // The server took a write against the table a failed action was sent
+    // against, so that action never landed.
+    if (this.uncertain?.id === s.id && this.uncertain.version === s.version) {
+      this.uncertain = null;
+      this.set({ landed: false });
+    }
     this.apply(r.playtest);
   }
   private flush = () => this.enqueue(() => this.sendUi());
@@ -195,7 +210,14 @@ export class PlaytestSync {
         }
         this.setUi(next);
       }
-      this.set({ error: null });
+      if (this.uncertain) {
+        // The server bumps the version with every saved change, so a newer
+        // table means the action landed and an unchanged one means it did not.
+        const was = this.uncertain;
+        this.uncertain = null;
+        this.set({ landed: !!read && read.session.id === was.id && read.session.version > was.version });
+      }
+      this.set({ error: null, failure: null });
       if (read && UI_FIELDS.some(this.unsent) && this.timer === null) void this.flush();
       else this.set({ status: "saved" });
     } catch (e) {
@@ -229,7 +251,10 @@ export class PlaytestSync {
       }
       const old = this.state.view?.session;
       if (old && this.state.ui.draft.text) await this.sendUi(["draft"]);
+      this.uncertain = old ? { id: old.id, version: old.version } : null;
+      this.set({ landed: null });
       const r = await this.io.start(mode, this.state.view ?? undefined, replace);
+      this.uncertain = null;
       this.resetEdits();
       this.state = { ...this.state, view: null };
       this.apply(r.playtest);
@@ -253,7 +278,10 @@ export class PlaytestSync {
       if (!latest || !s) return;
       const resolved = typeof action === "function" ? action(latest) : action;
       if (!resolved) return;
+      this.uncertain = { id: s.id, version: s.version };
+      this.set({ landed: null });
       applied = (await this.io.act(s.id, s.version, resolved)).playtest;
+      this.uncertain = null;
       this.apply(applied);
       this.setUi(prunedUi(this.state.ui, this.state.view!.session.frame.objects));
     });
@@ -273,6 +301,7 @@ export class PlaytestSync {
     });
   };
 
-  /** Sends what is still unsaved, or rereads the table when nothing is. */
-  retrySave = () => (UI_FIELDS.some(this.dirty) ? this.flush() : this.reload());
+  /** Sends the UI fields that are still unsaved, or rereads the table when
+   * nothing is. A failed action is never sent again: reload settles it. */
+  retrySave = () => (this.state.failure === "ui" && UI_FIELDS.some(this.dirty) ? this.flush() : this.reload());
 }

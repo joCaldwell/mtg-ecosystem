@@ -405,7 +405,16 @@ fn has_target_domain(
             TargetDomain::Stack { .. } => !txn
                 .eligible_stack_targets_for(spec, player, None)
                 .is_empty(),
-            _ => legal_object(spec)?,
+            TargetDomain::StackOrBattlefield => {
+                !txn.eligible_stack_targets_for(spec, player, None)
+                    .is_empty()
+                    || legal_object(spec)?
+            }
+            TargetDomain::BattlefieldPermanent
+            | TargetDomain::ControlledBattlefieldPermanent
+            | TargetDomain::GraveyardCard { .. }
+            | TargetDomain::OwnGraveyardCard
+            | TargetDomain::OwnGraveyardCreatureCard => legal_object(spec)?,
         };
         if !present {
             return Ok(false);
@@ -467,7 +476,12 @@ fn announced_target_legality(txn: &RulesTxn, entry: &StackInstance) -> Result<Ve
             .map(|(slot, target)| {
                 *target != entry.id
                     && program.targets.get(slot).is_some_and(|spec| {
-                        txn.entry(*target).is_ok_and(|target| {
+                        let live = if spec.domain == TargetDomain::StackOrBattlefield {
+                            txn.state.rules.stack.iter().find(|row| row.id == *target)
+                        } else {
+                            txn.entry(*target).ok()
+                        };
+                        live.is_some_and(|target| {
                             txn.stack_target_legal(target, entry.controller, &spec.domain)
                         })
                     })

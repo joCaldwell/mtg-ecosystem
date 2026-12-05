@@ -12,7 +12,7 @@
     "esbuild": "0.28.2",
     "playwright": "1.65.0"
   },
-  "generation_manifest_sha256": "8579b430ddeda296a01b22d9b0c63b96b8fc64d604ffd51c30b3c3e19fcfe599",
+  "generation_manifest_sha256": "0a7902366491a9c3cea245af00e35faedf083a2136c6ac2f2f5f6331b736694a",
   "generation": {
     "protocol_version": 2,
     "routes": [
@@ -79,7 +79,7 @@
       "unreachableDefinitions": true
     },
     "schema_dialect": "Draft7",
-    "schema_sha256": "8b171105e9da552a6e36da26b5a85f120b5e97e6a91e5fc858dd13eb92cca24e",
+    "schema_sha256": "148c3bd6c60d73ac6cc402a861589abcd71cdaca743b81dee0dd146ed36d2194",
     "files": [
       {
         "path": "command.d.ts",
@@ -87,7 +87,7 @@
       },
       {
         "path": "stream.d.ts",
-        "sha256": "51ec8edb1e5c616ee058fc459ebcd1f8b30a03b5856b6e9f7c65e43d3f051ce9"
+        "sha256": "260aa4aeccbe38d66c36805f00a7454fe0d3ff445f8f6d27a2b46a3f1eaa2b25"
       },
       {
         "path": "submission.d.ts",
@@ -99,11 +99,11 @@
       },
       {
         "path": "manifest.d.ts",
-        "sha256": "edf3c392a41ac4a9ab709c7bda5501b9c249e3bff520a74ffc4ef838624a81da"
+        "sha256": "1b841df3ef1d8a7478d8379af6e9bc3b0aa5c6aabf8521e6aea010248226e5f6"
       },
       {
         "path": "resume.d.ts",
-        "sha256": "45784ef954fdb916cea994e469e7ec859c2dc87c5501adbdd7d3f4b351118fa8"
+        "sha256": "8e11e06971aed230d084f57096175bd31235436688a031c22f14a7e98ee1de1a"
       },
       {
         "path": "payment_advice_request.d.ts",
@@ -135,7 +135,7 @@
       },
       {
         "path": "validators.js",
-        "sha256": "7db8cb1d23e19eb489b44c083cd37fcd3babdc3823748739466bdab44e8b8d22"
+        "sha256": "c579642e83ef57efb4c49dcbdf2f14b8146d2818ba76c44513aa7127cddddbe9"
       },
       {
         "path": "validators.d.ts",
@@ -326,7 +326,7 @@
       "signal": null
     }
   ],
-  "log_sha256": "411876045aa816b32d5f6036ffde23f4cdf061b7cfffa3dc66664f6460df3c6b",
+  "log_sha256": "812cff2af4d2de9517d230201834671774b29db0a31221245e0b598bbddd918b",
   "source_files": [
     {
       "path": ".gitignore",

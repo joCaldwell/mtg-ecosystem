@@ -40,6 +40,7 @@ export type {
   PlayerCounter,
   CounterKind,
   DayNight,
+  Phase,
   GameStats,
   MoveIntent,
   PlaytestLogEntry,
@@ -247,6 +248,8 @@ export function startPlaytest(
       stats: { drawn: 0, lands: 0, spells: 0, since_turn: null },
       turn: 0,
       active: 0,
+      phase: "main",
+      fired: { untap: false, draw: false },
       opening: {
         stage: "choosing",
         mode: parsed.data.mode as Mode,

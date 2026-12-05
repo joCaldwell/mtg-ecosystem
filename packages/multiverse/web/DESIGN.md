@@ -98,11 +98,11 @@ example; `test/web-architecture.test.ts` checks this inventory against
 `ui/index.ts`, and TypeScript owns props.
 
 <!-- inventory:start -->
-Exported from `ui/index.ts`; nothing here knows about Magic or this app.
+Exported from `ui/index.ts`; nothing here knows Magic or this app.
 
 | Exports | Use |
 | --- | --- |
-| `Button`, `ButtonLink`, `IconButton`, `Icon`, `Kbd` | Actions with semantic variants, one neutral disabled look; IconButton requires `label` |
+| `Button`, `ButtonLink`, `IconButton`, `Icon`, `Chevron`, `Kbd` | Actions with semantic variants, one neutral disabled look; IconButton requires `label` |
 | `Chip`, `Badge`, `Pill`, `Dot` | Tags/filters (`dashed` when unconfirmed), counts, `aria-pressed` toggles, status marks |
 | `Tabs`, `Segmented`, `Menu`, `ContextMenu` | Panels, few-view choice, action menus restoring focus |
 | `TextField`, `TextArea`, `Select`, `Checkbox`, `MultiSelect`, `Field`, `Stepper` | Inputs; disabled Stepper arrows stay focusable |

@@ -18,6 +18,7 @@ mod counted_results;
 mod counter_regeneration;
 mod counters;
 mod created_capture;
+mod cross_zone_targets;
 mod damage_sources;
 mod damage_triggers;
 mod entry_color_mana;
