@@ -17,7 +17,7 @@ prompts, yields and dev mode, MTGO multiplayer layout.
 
 ## Table design
 
-- **One table, two adapters.** game-ui owns seats, player panels, zone piles,
+- **One table, two adapters.** game-ui owns seats, zone piles,
   lanes, hand, cards, counters, hover preview and prompt bar. The host supplies a
   table model and an affordance adapter naming each object's actions. With the
   engine off, the table records the player's actions and doesn't enforce rules;
@@ -35,11 +35,16 @@ prompts, yields and dev mode, MTGO multiplayer layout.
   +/- keys; proliferate. Always-visible player counters: poison, commander damage
   per commander, energy, experience, rad, monarch, initiative,
   day/night. Commander tax derives from cast count.
-- **Layout.** You at the bottom, opponents on top in sections that shrink and
-  collapse. Playtest opponents are optional; solo goldfishing leaves
-  no opponent trace. The player panel holds life, counters and a compact command zone
-  (commander with tax badge). Library, graveyard and exile are piles at the edge
-  of your area. Battlefield lanes (lands back, creatures front, others beside)
+- **Layout.** A seat bar heads the table: your chip first, then opponents in
+  turn order, each with life, counters, designations and a menu (counters and
+  designations panel). Your chip has the larger life total and is never a
+  lane; solo it is the whole bar, and it stays above the opening hand. Order,
+  widths and rows never change: showing or playing another board only marks
+  its chip, which folds to its strip. The rail
+  holds your command zone (commander with tax badge) and the library,
+  graveyard and exile piles, set back while another board shows. In a live
+  game your life and counters are the engine's, read-only like opponents'.
+  Battlefield lanes (lands back, creatures front, others beside)
   are reorderable; identical permanents group until anything differs;
   attachments tuck under their host.
   Log, observations and tags live in a default-closed drawer.
