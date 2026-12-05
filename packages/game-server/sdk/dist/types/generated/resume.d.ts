@@ -470,7 +470,7 @@ export type Reason =
       reason: "search_split_battlefield";
     }
   | {
-      reason: "look_choose_hand";
+      reason: "choose_inspected";
     }
   | {
       reason: "resolve_card_choice";
@@ -2286,7 +2286,7 @@ export type TokenSpec =
  * This interface was referenced by `SeatResume`'s JSON-Schema
  * via the `definition` "PredefinedToken".
  */
-export type PredefinedToken = "treasure" | "gold" | "food" | "clue" | "blood";
+export type PredefinedToken = "treasure" | "gold" | "food" | "clue";
 /**
  * How long a continuous effect lasts (CR 611.2a-b).
  *

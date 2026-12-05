@@ -1304,7 +1304,7 @@ export type TokenSpec =
  * This interface was referenced by `PublicManifest`'s JSON-Schema
  * via the `definition` "PredefinedToken".
  */
-export type PredefinedToken = "treasure" | "gold" | "food" | "clue" | "blood";
+export type PredefinedToken = "treasure" | "gold" | "food" | "clue";
 /**
  * CR 305.1, 601.2, 611.2: what a permission to play an exiled card allows.
  *

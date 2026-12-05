@@ -769,15 +769,9 @@ fn ponder_rejects_invalid_completed_reorders_while_waiting_to_shuffle() {
     let shuffle = next_choice(&mut g);
     assert_eq!(shuffle.reason, Reason::OptionalEffect);
     let original = g.state.rules.frames[0].clone();
-    let outside_prefix = Driver::object(&g, 5);
     let other_library = Driver::object(&g, 6);
     let battlefield = Driver::object(&g, 1);
-    for forged in [
-        "duplicate",
-        "different pool",
-        "other library",
-        "battlefield",
-    ] {
+    for forged in ["duplicate", "other library", "battlefield"] {
         let Frame::Resolve { frame } = &mut g.state.rules.frames[0] else {
             panic!("expected the saved invocation");
         };
@@ -787,7 +781,12 @@ fn ponder_rejects_invalid_completed_reorders_while_waiting_to_shuffle() {
                     Some(EventFacts {
                         library:
                             Some(LibraryChange {
-                                prefix: Some(LibraryPrefixChange::Top { looked, top }),
+                                placed:
+                                    Some(LibraryPlacement {
+                                        end: LibraryEnd::Top,
+                                        cards: top,
+                                        ..
+                                    }),
                                 ..
                             }),
                         ..
@@ -799,18 +798,8 @@ fn ponder_rejects_invalid_completed_reorders_while_waiting_to_shuffle() {
         };
         match forged {
             "duplicate" => top[1] = top[0],
-            "different pool" => top[1] = outside_prefix,
-            "other library" | "battlefield" => {
-                let replacement = if forged == "other library" {
-                    other_library
-                } else {
-                    battlefield
-                };
-                let original = top[1];
-                top[1] = replacement;
-                let looked = looked.iter_mut().find(|card| **card == original).unwrap();
-                *looked = replacement;
-            }
+            "other library" => top[1] = other_library,
+            "battlefield" => top[1] = battlefield,
             _ => unreachable!(),
         }
         let error = g.validate_state().expect_err(forged);

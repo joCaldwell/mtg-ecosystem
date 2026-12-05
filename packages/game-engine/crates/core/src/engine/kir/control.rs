@@ -137,6 +137,16 @@ enum AskKind {
         minimum: usize,
         maximum: usize,
     },
+    /// CR 701.20e, 608.2d: one choice among cards only the chooser looked
+    /// at, asked whenever the inspected pool is not empty, so the number of
+    /// questions does not reveal how many cards qualify.
+    #[serde(rename = "choose_inspected")]
+    PickInspected {
+        chooser: PlayerId,
+        eligible: Vec<ObjectId>,
+        minimum: usize,
+        maximum: usize,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -318,6 +328,7 @@ impl Task {
             Stage::Ask(AskKind::Optional { chooser })
             | Stage::Ask(AskKind::Value { chooser })
             | Stage::Ask(AskKind::Pick { chooser, .. })
+            | Stage::Ask(AskKind::PickInspected { chooser, .. })
             | Stage::Ask(AskKind::PickPlayers { chooser, .. }) => Some(chooser),
             Stage::Ask(AskKind::OptionalDraws { ref remaining, .. }) => remaining.first().copied(),
             Stage::Ask(AskKind::PayLife { payer, .. })

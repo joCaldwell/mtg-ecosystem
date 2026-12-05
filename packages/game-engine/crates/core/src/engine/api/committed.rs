@@ -100,7 +100,7 @@ pub struct TokenCreation {
 #[serde(default, deny_unknown_fields)]
 pub struct LibraryChange {
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub prefix: Option<LibraryPrefixChange>,
+    pub placed: Option<LibraryPlacement>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub top: Vec<ObjectId>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -111,18 +111,22 @@ pub struct LibraryChange {
     pub shuffles: Option<u64>,
 }
 
-/// Proof for a completed private look-and-order instruction.
+/// CR 401.4, 400.7: cards already in a library put on one end of it, top
+/// first, in the order chosen or drawn at random. Not a zone change.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "placement", rename_all = "snake_case", deny_unknown_fields)]
-pub enum LibraryPrefixChange {
-    Top {
-        looked: Vec<ObjectId>,
-        top: Vec<ObjectId>,
-    },
-    Bottom {
-        looked: Vec<ObjectId>,
-        bottom: Vec<ObjectId>,
-    },
+#[serde(deny_unknown_fields)]
+pub struct LibraryPlacement {
+    pub end: LibraryEnd,
+    pub cards: Vec<ObjectId>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub random: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LibraryEnd {
+    Top,
+    Bottom,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
