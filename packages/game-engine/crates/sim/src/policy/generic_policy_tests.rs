@@ -2271,6 +2271,79 @@ fn mana_policy_stops_when_a_triggered_addition_pays_the_cost() {
 }
 
 #[test]
+fn printed_sacrifice_pays_the_spell_only_when_needed() {
+    use mtg_core::testkit::{Board, CardId, Driver, FixtureCatalog, TurnStep};
+
+    let mut catalog = FixtureCatalog::Witness.get().clone();
+    let mtg_compiler::CompileResult::Lowered { definition } = compile_fixture(
+        mtg_compiler::fixtures::CURRENT_HEADER,
+        entry_record!("32e5339e-9e4f-46f8-b305-f9d6d3ba8bb5"),
+    ) else {
+        panic!("frozen printed mana fixture must lower");
+    };
+    insert_mana_fixture(&mut catalog, *definition);
+    for forest_owner in [0, 1] {
+        let mut game = Game::new(
+            Board::new(catalog.clone(), "mana-policy-printed-sacrifice")
+                .seats(2)
+                .step(TurnStep::PrecombatMain)
+                .permanent_or_hand("Lotus Petal", 0, 0, false)
+                .permanent_or_hand("Forest", forest_owner, forest_owner, false)
+                .permanent_or_hand("Mountain", 0, 0, false)
+                .permanent_or_hand("Grizzly Bears", 0, 0, true)
+                .libraries("Forest", 4)
+                .prepare(),
+        );
+        Driver::cast(&mut game, CardId(3));
+        let mut policy = strategy(&catalog);
+        for _ in 0..6 {
+            let request = Driver::request(&mut game, 1);
+            if request.reason == Reason::Priority {
+                break;
+            }
+            let QueryResult::Complete(QueryValue::Observation(observation)) =
+                game.observe(request.player, Budget::unlimited())
+            else {
+                panic!("no permitted payment decision");
+            };
+            let answer = policy.choose_with_game(&observation, &game).unwrap();
+            game.respond(request.player, request.id, answer).unwrap();
+        }
+        assert_eq!(Driver::request(&mut game, 1).reason, Reason::Priority);
+        let QueryResult::Complete(QueryValue::Observation(before_resolution)) =
+            game.observe(PlayerId(0), Budget::unlimited())
+        else {
+            panic!("no public spell on the stack");
+        };
+        assert_eq!(before_resolution.view.stack.len(), 1);
+        assert!(before_resolution.view.stack[0].cast_complete);
+        for _ in game.live_players() {
+            Driver::pass(&mut game);
+        }
+        let _ = Driver::request(&mut game, 1);
+        let QueryResult::Complete(QueryValue::Observation(after_resolution)) =
+            game.observe(PlayerId(0), Budget::unlimited())
+        else {
+            panic!("no public result");
+        };
+        let zone = |name| {
+            after_resolution.view.objects.iter().find_map(|object| {
+                object.names.as_ref()?.iter().any(|n| n == name).then_some(object.zone)
+            })
+        };
+        assert_eq!(zone("Grizzly Bears"), Some(Zone::Battlefield));
+        assert_eq!(
+            zone("Lotus Petal"),
+            Some(if forest_owner == 0 {
+                Zone::Battlefield
+            } else {
+                Zone::Graveyard { owner: PlayerId(0) }
+            })
+        );
+    }
+}
+
+#[test]
 fn mana_policy_stops_when_a_replaced_production_pays_the_cost() {
     use mtg_core::testkit::{Board, CardId, Driver, FixtureCatalog, TurnStep};
 
