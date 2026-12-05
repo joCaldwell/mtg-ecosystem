@@ -26,6 +26,7 @@
 //! The Saga chapter retains a counter placement receipt and its keyed amount.
 //! The delayed death sample retains its watched battlefield incarnation.
 //! A graveyard cast keeps its original slot and a nonempty pile.
+//! A written mana tap saves an in-progress choice and the settled member receipts.
 use super::*;
 use mtg_contracts::kir::{Atom, Pred};
 use mtg_contracts::{canonical, sha256};
@@ -39,7 +40,7 @@ const OBSERVATION_PIN: (u32, &str) = (
 );
 const SNAPSHOT_PIN: (u32, &str) = (
     151,
-    "8ef906d385d19ff4a7a6095ee91e004e376a8470541a2b28dab1cc5c10bff2d0",
+    "4a2ac4bcde91261f1ce8cf603c2b2055e6d57276ccfa2e48f1cc2110a82cbc70",
 );
 const WORK_PIN: (u32, &str) = (
     71,
@@ -724,6 +725,60 @@ fn chosen_cost_shapes() -> Vec<Game> {
         samples.push(game);
     }
     samples
+}
+
+/// CR 601.2h, 605.3a: a partial selection holds no performed cost.
+/// A complete selection keeps a separate tap receipt per permanent.
+fn written_mana_tap_shapes() -> [Game; 3] {
+    let mut catalog = FixtureCatalog::Witness.get().clone();
+    let ring = catalog
+        .definitions
+        .iter_mut()
+        .find(|d| d.name == "Sol Ring")
+        .unwrap();
+    ring.source_labels = None;
+    ring.mana_abilities[0].costs = ActivationCost(vec![CostTerm::Object {
+        cost: ObjectCost::Chosen(ChosenObjectCost {
+            minimum_power: None,
+            action: ChosenCostAction::Tap,
+            filter: Pred(vec![Atom::Type {
+                kind: CardKind::Artifact,
+            }]),
+            count: 2,
+            another: false,
+        }),
+    }]);
+    ring.mana_abilities[0].production = ManaProduction::AnyColor;
+    ring.capabilities = ring.requirements();
+    let mut game = Game::new(
+        Board::new(catalog, "snapshot-written-mana-taps")
+            .step(TurnStep::PrecombatMain)
+            .permanent_or_hand("Sol Ring", 0, 0, false)
+            .permanent_or_hand("Sol Ring", 0, 0, false)
+            .prepare(),
+    );
+    let [source, other] = [0, 1].map(|card| Driver::object(&game, card));
+    Driver::action(&mut game, Action::ActivateMana { object: source });
+    assert!(matches!(
+        Driver::request(&mut game, u64::MAX).reason,
+        Reason::ChosenObjectCost { .. }
+    ));
+    assert_restorable(&game);
+    let empty = game.fork();
+    Driver::pick_object(&mut game, source);
+    assert!(matches!(
+        Driver::request(&mut game, u64::MAX).reason,
+        Reason::ChosenObjectCost { .. }
+    ));
+    assert_restorable(&game);
+    let partial = game.fork();
+    Driver::pick_object(&mut game, other);
+    assert!(matches!(
+        Driver::request(&mut game, u64::MAX).reason,
+        Reason::ManaColor { .. }
+    ));
+    assert_restorable(&game);
+    [empty, partial, game]
 }
 
 /// CR 602.5: a conditioned mana ability's receipt in an open mana window,
@@ -2536,6 +2591,7 @@ fn snapshot_shape_fingerprint_is_pinned_to_snapshot_version() {
         .chain(mana_riders())
         .chain(Vec::from([granted_mana(), suspended_triggered_mana()]))
         .chain(chosen_cost_shapes())
+        .chain(written_mana_tap_shapes())
         .chain(activation_condition_shapes())
         .chain(suspended_mana_replacements())
         .chain(Vec::from(repeatable_cost_shapes()))

@@ -826,7 +826,7 @@ fn stack_spell_payment(
         .cloned()
         .collect::<Vec<_>>();
     let subjects = if let Some(chosen) = txn.invocation_chosen_cost(stack)? {
-        if !txn.chosen_cost_payable(player, source, &chosen, selected)? {
+        if !txn.chosen_cost_payable(player, source, &chosen, false, selected)? {
             return Err("chosen-object cost is not payable".into());
         }
         // Retrace and escape provide the chosen term at invocation.

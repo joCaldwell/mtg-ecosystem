@@ -47,7 +47,7 @@ pub enum ManaStage {
 struct ManaOrder {
     spending: BTreeMap<Color, Quantity>,
     restricted: Vec<RestrictedMana>,
-    selected: Option<ObjectId>,
+    selected: Vec<ObjectId>,
     order: Option<Vec<u8>>,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -67,6 +67,8 @@ pub struct ManaActivation {
     pub(super) children: Vec<PendingTrigger>,
     decision_id: u64,
     pub stage: ManaStage,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    chosen_prefix: Vec<ObjectId>,
     /// The announced alternative of each printed hybrid symbol, in order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     hybrid: Vec<HybridPayment>,
@@ -217,14 +219,9 @@ testkit_fields! {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         pub spent_restricted: Vec<RestrictedMana>,
         pub sacrificed: bool,
-        /// The exact extra object the written tap cost used. It was untapped
-        /// before the activation, and a reversal never follows its successor.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        pub tapped_other: Option<ObjectId>,
-        /// CR 602.2b, 605.3a: another permanent the written tap used, as
-        /// the activation began; restore tests the cost's filter against it.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        pub tapped_other_before: Option<Box<ObjectBefore>>,
+        /// CR 602.2b, 605.3a: the exact simultaneous written tap payment.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pub written_taps: Vec<WrittenTap>,
         /// CR 605.3a: the ability this receipt's activation used.
         pub ability: ManaAbilityIdentity<ObjectId>,
         /// CR 733.1: every actual its costs published. A reversal removes
@@ -240,6 +237,18 @@ testkit_fields! {
         pub ledger: LedgerDelta,
     }
 
+}
+
+testkit_fields! {
+    #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+    #[serde(deny_unknown_fields)]
+    pub struct WrittenTap {
+        pub object: ObjectId,
+        pub event: EventId,
+        /// The source already has its own frozen row in the receipt.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub before: Option<Box<ObjectBefore>>,
+    }
 }
 
 /// The credited buckets and pool shape immediately before this occurrence.
@@ -420,14 +429,10 @@ fn validate_mana_receipt_ability(
                     .any(|kind| basic_land_color(kind) == Some(color))
                 && receipt.own_tap.is_some()
                 && !receipt.sacrificed
-                && receipt.tapped_other.is_none()
-                && receipt.tapped_other_before.is_none()
+                && receipt.written_taps.is_empty()
         }
         ManaAbilityIdentity::Granted { .. } => {
-            receipt.own_tap.is_some()
-                && !receipt.sacrificed
-                && receipt.tapped_other.is_none()
-                && receipt.tapped_other_before.is_none()
+            receipt.own_tap.is_some() && !receipt.sacrificed && receipt.written_taps.is_empty()
         }
         ManaAbilityIdentity::Printed { index } => {
             let before = &receipt.source;
