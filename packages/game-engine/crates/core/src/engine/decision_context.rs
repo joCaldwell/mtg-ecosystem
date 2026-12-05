@@ -683,33 +683,30 @@ fn candidate_label(
         Candidate::Replacement {
             choice: ReplacementOption::Damage { effect, damage },
         } => {
-            let pair = txn
+            let offered = txn
                 .resolve_damage_effect_pair(viewer, effect, damage)
                 .ok()
-                .map(|(effect, damage)| DamageEffectCandidate { effect, damage });
-            let kind = pair.and_then(|pair| {
-                let row = txn.visible_damage_effect_candidate(viewer, &pair).ok()?;
-                source = effect_candidate_source(txn, viewer, &pair.effect);
-                Some((row.kind, row.label))
-            });
-            let fallback = match kind {
-                Some((DamageEffectKind::PreventDamage, _)) => "Prevent damage",
-                Some((DamageEffectKind::ModifyDamage, _)) => "Modify damage",
-                Some((DamageEffectKind::ProtectionFromEachColor, _)) => {
-                    "Protection from each color"
-                }
-                Some((DamageEffectKind::ProtectionFromEverything, _)) => {
-                    "Protection from everything"
-                }
-                Some((DamageEffectKind::ProtectionFromColor, label)) => {
-                    return CandidateLabel {
-                        text: label.unwrap_or_else(|| "Protection from a color".into()),
-                        source,
-                    };
-                }
-                None => "Damage replacement effect",
-            };
-            source_text(&source, fallback)
+                .and_then(|(effect, damage)| {
+                    let pair = DamageEffectCandidate { effect, damage };
+                    let row = txn.visible_damage_effect_candidate(viewer, &pair).ok()?;
+                    Some((pair.effect, row))
+                });
+            if let Some((effect, row)) = offered {
+                source = effect_candidate_source(txn, viewer, &effect);
+                let fallback = match row.kind {
+                    DamageEffectKind::PreventDamage => "Prevent damage",
+                    DamageEffectKind::ModifyDamage => "Modify damage",
+                    DamageEffectKind::RedirectDamage => "Redirect damage",
+                    DamageEffectKind::ProtectionFromEachColor => "Protection from each color",
+                    DamageEffectKind::ProtectionFromEverything => "Protection from everything",
+                    DamageEffectKind::ProtectionFromColor => {
+                        row.label.as_deref().unwrap_or("Protection from a color")
+                    }
+                };
+                source_text(&source, fallback)
+            } else {
+                "Damage replacement effect".into()
+            }
         }
         Candidate::Replacement {
             choice:
