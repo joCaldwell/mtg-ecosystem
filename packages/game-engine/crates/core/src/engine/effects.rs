@@ -187,6 +187,17 @@ pub enum ResolvedEffectKind {
     AdditionalLandPlays {
         count: Quantity,
     },
+    /// CR 101.2, 611.2c: the players the rule named as it was installed
+    /// can't take `action` (`Verb::InstallRule`).
+    PlayerRestriction {
+        players: Vec<PlayerId>,
+        action: mtg_contracts::kir::PlayerAction,
+    },
+    /// CR 615.12: damage of `kind` can't be prevented
+    /// (`Verb::InstallRule`; the checker admits no source or recipient).
+    DamageCantBePrevented {
+        kind: mtg_contracts::kir::DamageKindFilter,
+    },
     /// CR 611.2c, 400.7: a named card is incarnation-bound. A
     /// characteristic-defined permission reads the current matching cards.
     PlayPermission {
@@ -315,6 +326,7 @@ fn instruction_until(instruction: &Instruction) -> Until {
                 Node::Do(
                     Verb::Continuous { until, .. }
                     | Verb::InstallReplacement { until, .. }
+                    | Verb::InstallRule { until, .. }
                     | Verb::RestrictCombat { until, .. }
                     | Verb::GrantPlay { until, .. },
                 ),

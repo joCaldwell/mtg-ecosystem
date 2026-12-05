@@ -2277,6 +2277,46 @@ fn intervening_counts_reject_nested_identity() {
     assert_eq!(check_cond(site, &count(other)), Ok(()));
 }
 
+/// CR 611.2a, 615.12: an installed rule executes for "this turn" with an
+/// unqualified damage event, under the capability its static form uses.
+/// Another duration, or a damage source or recipient, is unaudited.
+#[test]
+fn installed_rules_admit_only_this_turn_and_unqualified_damage() {
+    let install = |rule: InstallableRule, until: Until| Node::Do(Verb::InstallRule { rule, until });
+    let player = || {
+        InstallableRule::Player(PlayerRestriction {
+            player: PlayerExpr::EachPlayer,
+            action: PlayerAction::GainLife,
+        })
+    };
+    let damage = |by: Option<Scope>| InstallableRule::DamageCantBePrevented {
+        event: DamageEvent {
+            kind: DamageKindFilter::All,
+            by,
+            to: None,
+            involving: None,
+        },
+    };
+    for (rule, capability) in [
+        (player(), Capability::PlayerRestrictionV1),
+        (damage(None), Capability::UnpreventableDamageV1),
+    ] {
+        let requirements = check(&install(rule, Until::EndOfTurn), &spell(&[])).unwrap();
+        assert!(requirements.capabilities.contains(&capability));
+        assert_eq!(requirements.tiers, Tiers::EXECUTES);
+    }
+    for node in [
+        install(player(), Until::ControllerNextTurn),
+        install(damage(None), Until::EndOfCombat),
+        install(damage(Some(Scope::Source)), Until::EndOfTurn),
+    ] {
+        assert!(
+            matches!(check(&node, &spell(&[])), Err(KirError::Unaudited(_))),
+            "{node:?}"
+        );
+    }
+}
+
 /// CR 615.1, 609.7a: a resolved prevention's damage-time source filter
 /// admits characteristics, not the (departed) stack object's identity, at
 /// any nesting depth.

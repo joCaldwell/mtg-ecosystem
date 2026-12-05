@@ -646,6 +646,14 @@ fn apply_effect_event(
                             .as_ref()
                             == Some(kind)
                 }
+                (
+                    kernel!(InstallRule { rule, until: Until::EndOfTurn } @ source_block),
+                    kind @ (ResolvedEffectKind::PlayerRestriction { .. }
+                    | ResolvedEffectKind::DamageCantBePrevented { .. }),
+                ) => {
+                    *source_block == effect.origin.source_block
+                        && txn.installed_rule_kind(frame, member, rule)?.as_ref() == Some(kind)
+                }
                 _ => false,
             };
             let valid_handles = match &txn.entry(frame.stack_id)?.kind {

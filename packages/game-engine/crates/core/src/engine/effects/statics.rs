@@ -1147,6 +1147,21 @@ fn player_restrictions(
             _ => None,
         })
         .collect();
+    // CR 611.2c: an installed rule names the players fixed as it resolved.
+    actions.extend(
+        txn.state
+            .rules
+            .effects
+            .iter()
+            .filter_map(|effect| match &effect.kind {
+                ResolvedEffectKind::PlayerRestriction { players, action }
+                    if players.contains(&player) =>
+                {
+                    Some(*action)
+                }
+                _ => None,
+            }),
+    );
     actions.sort_unstable();
     actions.dedup();
     Ok(actions)

@@ -1581,9 +1581,29 @@ fn declaration_filter(filter: &ast::ObjectFilter) -> Result<kir::Pred, Failure> 
 /// lower to one `PlayerRestriction` per printed clause; the parser gives
 /// "Your life total can't change" as its two clauses (CR 119.7, 119.8).
 fn player_rule(value: &ast::PlayerRule) -> Result<StaticAbility, Failure> {
+    if let ast::PlayerRule::MaximumHandSize(x) = value {
+        return hand_size(x);
+    }
+    let (who, action) = restricted_action(value).map_err(|code| gap(&code))?;
+    Ok(rule(
+        FunctioningZone::Battlefield,
+        StaticRule::PlayerRestriction(PlayerRestriction {
+            player: player(who)?,
+            action,
+        }),
+        None,
+    ))
+}
+
+/// CR 101.2: the player and action of a "[players] can't [action]" rule,
+/// shared by the static rule and the resolving install
+/// (`Verb::InstallRule`), which each lower the player and reject with
+/// their own prefix.
+pub(super) fn restricted_action(
+    value: &ast::PlayerRule,
+) -> Result<(&ast::PlayerRef, PlayerAction), String> {
     use ast::PlayerRule as R;
-    let (who, action) = match value {
-        R::MaximumHandSize(x) => return hand_size(x),
+    Ok(match value {
         R::Variant1(x) => (
             &x.who,
             match x.rule {
@@ -1593,9 +1613,7 @@ fn player_rule(value: &ast::PlayerRule) -> Result<StaticAbility, Failure> {
         ),
         // Draw and search bans wait for two producers that lower whole;
         // cycling is an activation ban on a keyword class, by player.
-        R::Variant2(x) => {
-            return Err(gap(&format!("player-rule:{}", x.rule.as_str())));
-        }
+        R::Variant2(x) => return Err(format!("player-rule:{}", x.rule.as_str())),
         R::Variant4(x) => (
             &x.who,
             match x.rule {
@@ -1603,16 +1621,8 @@ fn player_rule(value: &ast::PlayerRule) -> Result<StaticAbility, Failure> {
                 ast::PlayerRuleVariant4Rule::CantLoseGame => PlayerAction::LoseGame,
             },
         ),
-        _ => return Err(gap(&format!("player-rule:{}", variant(value)))),
-    };
-    Ok(rule(
-        FunctioningZone::Battlefield,
-        StaticRule::PlayerRestriction(PlayerRestriction {
-            player: player(who)?,
-            action,
-        }),
-        None,
-    ))
+        _ => return Err(format!("player-rule:{}", variant(value))),
+    })
 }
 
 fn hand_size(x: &ast::PlayerRuleMaximumHandSize) -> Result<StaticAbility, Failure> {

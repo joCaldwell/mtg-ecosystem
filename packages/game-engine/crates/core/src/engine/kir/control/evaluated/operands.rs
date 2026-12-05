@@ -1062,8 +1062,8 @@ fn nested_continuous(
     )
 }
 
-/// CR 506.4, 611.2, 614.1: a combat restriction or a resolving replacement
-/// at a nested address, read as at top level from the instruction's
+/// CR 506.4, 611.2, 614.1: a combat restriction, a resolving replacement or
+/// an installed rule at a nested address, read as at top level from the instruction's
 /// resolving frame. Its origin records the task's address; the checker
 /// admits it only where each enclosing node performs it at most once.
 fn nested_effect(txn: &mut RulesTxn, task: Task, verb: &Verb, block: u32) -> Result<(), String> {
@@ -1079,6 +1079,9 @@ fn nested_effect(txn: &mut RulesTxn, task: Task, verb: &Verb, block: u32) -> Res
         ),
         Verb::InstallReplacement { rule, until } => {
             (txn.instruction_replacement(&frame, rule)?, until)
+        }
+        Verb::InstallRule { rule, until } => {
+            (txn.installed_rule_kind(&frame, Some(&task), rule)?, until)
         }
         _ => return Err("unexpected nested effect".into()),
     };
