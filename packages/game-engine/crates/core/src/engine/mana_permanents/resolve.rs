@@ -423,6 +423,7 @@ fn begin_mana_rider_damage(
         id: DamageId(0),
         source: txn.object_before(a.source)?,
         controller: a.player,
+        original_recipient: DamageRecipient::Player { player: a.player },
         recipient: DamageRecipient::Player { player: a.player },
         original_amount: amount.clone(),
         amount,
@@ -518,7 +519,7 @@ fn validate_mana_rider_damage(
         || !txn.activation_matches(a)?
         || amount.as_fixed() != Some(&damage.original_amount)
         || *cause != a.cause()
-        || damage.recipient != (DamageRecipient::Player { player: a.player })
+        || damage.original_recipient != (DamageRecipient::Player { player: a.player })
         || damage.controller != a.player
         || damage.source.object != a.source
     {

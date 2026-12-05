@@ -72,6 +72,7 @@ pub struct DamageHandle(pub String);
 pub enum DamageEffectKind {
     PreventDamage,
     ModifyDamage,
+    RedirectDamage,
     ProtectionFromEachColor,
     ProtectionFromEverything,
     ProtectionFromColor,
@@ -91,6 +92,8 @@ pub struct VisibleDamageEffectCandidate {
     pub damage_oracle_id: String,
     pub amount_before: Quantity,
     pub amount_after: Quantity,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recipient_after: Option<VisibleTarget>,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -188,6 +191,8 @@ visible_effects! {
         kind: DamageKindFilter,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         to_player: Option<PlayerId>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        to_players: Option<Vec<PlayerId>>,
         #[serde(skip_serializing_if = "Option::is_none")]
         to_object: Option<VisibleTarget<O>> => optional,
         #[serde(skip_serializing_if = "Option::is_none")]

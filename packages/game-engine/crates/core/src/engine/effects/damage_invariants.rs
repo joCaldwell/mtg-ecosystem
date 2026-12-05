@@ -462,7 +462,9 @@ fn validate_damage_group(txn: &RulesTxn, tx: &DamageGroup) -> Result<(), String>
     }
     if tx.kind == DamageKind::Combat {
         RulesTxn::validate_combat_player_members(
-            tx.entries.iter().map(|d| (d.source.object, &d.recipient)),
+            tx.entries
+                .iter()
+                .map(|d| (d.source.object, &d.original_recipient)),
         )?;
     }
     for (i, d) in tx.entries.iter().enumerate() {
@@ -551,11 +553,17 @@ fn validate_damage_group(txn: &RulesTxn, tx: &DamageGroup) -> Result<(), String>
             return Err("invalid assigned combat source".into());
         }
     }
-    let mut amounts = tx
+    let mut proposals = tx
         .entries
         .iter()
-        .map(|d| (d.id, d.original_amount.clone()))
+        .map(|d| (d.id, (d.original_amount.clone(), d.original_recipient)))
         .collect::<BTreeMap<_, _>>();
+    let everyone_live = txn
+        .state
+        .rules
+        .original_seating
+        .iter()
+        .all(|player| txn.is_live(*player));
     let mut used: BTreeMap<DamageId, Vec<EffectKey>> = BTreeMap::new();
     let mut shields: BTreeMap<EffectId, Quantity> = BTreeMap::new();
     for a in &tx.applications {
@@ -564,13 +572,17 @@ fn validate_damage_group(txn: &RulesTxn, tx: &DamageGroup) -> Result<(), String>
             .iter()
             .find(|d| d.id == a.damage)
             .ok_or("unknown application occurrence")?;
-        let before = amounts
+        let (before, recipient) = proposals
             .get_mut(&a.damage)
-            .ok_or("missing application amount")?;
+            .ok_or("missing application proposal")?;
         let uses = used.entry(a.damage).or_default();
         if *before != a.before || a.before <= Quantity::zero() || uses.contains(&a.effect) {
             return Err("repeated/out-of-order damage effect prefix".into());
         }
+        let mut d = d.clone();
+        d.recipient = *recipient;
+        d.amount = before.clone();
+        let mut redirected = None;
         let (after, prevented) = match &a.effect {
             EffectKey::IntrinsicProtectionFromEverything { source } => {
                 // The recipient may since have departed. The original
@@ -591,7 +603,7 @@ fn validate_damage_group(txn: &RulesTxn, tx: &DamageGroup) -> Result<(), String>
                     .ok_or("missing consumed fixed-color protection facts")?;
                 let protector = &qualification.effect_source;
                 txn.validate_fact_identity(protector)?;
-                txn.validate_source_appearance(d, &qualification.damage_source)?;
+                txn.validate_source_appearance(&d, &qualification.damage_source)?;
                 // Replay proves the already-consumed recipient and damage-time
                 // colors even when either object or its color provider left.
                 if d.recipient != (DamageRecipient::Permanent { object: *source })
@@ -635,10 +647,16 @@ fn validate_damage_group(txn: &RulesTxn, tx: &DamageGroup) -> Result<(), String>
                     .find(|e| e.id == *id)
                     .ok_or("missing applied resolved effect")?;
                 match &e.kind {
-                    kind if RulesTxn::grant_prevents_damage(kind, d) => {
+                    kind if RulesTxn::grant_prevents_damage(kind, &d) => {
                         (Quantity::zero(), a.before.clone())
                     }
-                    ResolvedEffectKind::PreventDamage { remaining, .. } => {
+                    ResolvedEffectKind::PreventDamage { to, remaining, .. } => {
+                        if to
+                            .as_ref()
+                            .is_some_and(|to| !to.contains(&d.recipient.entity()))
+                        {
+                            return Err("resolved damage effect names another recipient".into());
+                        }
                         // CR 615.7: the shield's value before this
                         // transaction less what earlier members used.
                         let prevented = match remaining {
@@ -670,7 +688,7 @@ fn validate_damage_group(txn: &RulesTxn, tx: &DamageGroup) -> Result<(), String>
                     .ok_or("missing consumed static damage facts")?;
                 let holder = &qualification.effect_source;
                 txn.validate_fact_identity(holder)?;
-                txn.validate_source_appearance(d, &qualification.damage_source)?;
+                txn.validate_source_appearance(&d, &qualification.damage_source)?;
                 if holder.object != *source || holder.zone != Zone::Battlefield {
                     return Err("invalid static damage prefix".into());
                 }
@@ -691,17 +709,49 @@ fn validate_damage_group(txn: &RulesTxn, tx: &DamageGroup) -> Result<(), String>
                 else {
                     return Err("static damage prefix names no rule".into());
                 };
-                RulesTxn::static_rule_amounts(rule, &a.before)?
+                if let mtg_contracts::kir::StaticRule::RedirectDamage { to, .. } = rule {
+                    let destination =
+                        damage_rules::redirect_recipient(to, holder.object, holder.attached_to)
+                            .ok_or("redirect prefix has no destination")?;
+                    if destination == d.recipient {
+                        return Err("redirect prefix leaves recipient unchanged".into());
+                    }
+                    // CR 800.4a can remove a participant or object mid-choice.
+                    // Otherwise the current rule must authenticate the receipt,
+                    // including when the claimed destination is not damageable.
+                    if everyone_live
+                        || (txn.recipient_chooser(&d.recipient)?.is_some()
+                            && txn.recipient_chooser(&destination)?.is_some()
+                            && txn.is_live(holder.controller))
+                    {
+                        let (_, _, expected) =
+                            txn.static_damage_application(tx.kind, &d, *source, *ability)?;
+                        if expected != Some(destination) {
+                            return Err(
+                                "redirect prefix destination differs from static rule".into()
+                            );
+                        }
+                    }
+                    redirected = Some(destination);
+                    (a.before.clone(), Quantity::zero())
+                } else {
+                    RulesTxn::static_rule_amounts(rule, &a.before)?
+                }
             }
         };
-        if a.after != after || a.prevented != prevented {
-            return Err("invalid transformed amount prefix".into());
+        if a.after != after || a.prevented != prevented || a.recipient_after != redirected {
+            return Err("invalid transformed damage prefix".into());
         }
         *before = after;
+        if let Some(redirected) = redirected {
+            *recipient = redirected;
+        }
         uses.push(a.effect.clone());
     }
     for d in &tx.entries {
-        if amounts.get(&d.id) != Some(&d.amount)
+        if !proposals
+            .get(&d.id)
+            .is_some_and(|(amount, recipient)| *amount == d.amount && *recipient == d.recipient)
             || used.get(&d.id).cloned().unwrap_or_default() != d.applied
         {
             return Err("damage ledger/prefix mismatch".into());

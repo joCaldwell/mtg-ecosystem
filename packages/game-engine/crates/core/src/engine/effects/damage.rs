@@ -179,6 +179,7 @@ fn prepare_combat_damage(txn: &mut RulesTxn, damage: Vec<DamageOccurrence>) -> R
                 id: DamageId(i as u32),
                 source: txn.object_before(d.source)?,
                 controller: d.controller,
+                original_recipient: d.recipient,
                 recipient: d.recipient,
                 original_amount: d.amount.clone(),
                 amount: d.amount,
@@ -339,6 +340,7 @@ fn damage_application(
         return Err("damage effect no longer applicable".into());
     }
     let mut qualification = None;
+    let mut recipient_after = None;
     let (after, prevented) = match &pair.effect {
         EffectKey::IntrinsicProtectionFromEverything { source } => {
             if d.recipient != (DamageRecipient::Permanent { object: *source })
@@ -396,7 +398,10 @@ fn damage_application(
                 effect_source: txn.object_before(*source)?,
                 damage_source: txn.damage_source_appearance(d)?,
             }));
-            txn.static_damage_application(tx.kind, d, *source, *ability)?
+            let (after, prevented, recipient) =
+                txn.static_damage_application(tx.kind, d, *source, *ability)?;
+            recipient_after = recipient;
+            (after, prevented)
         }
     };
     // CR 615.12: no prevention effect, protection included, prevents
@@ -411,6 +416,7 @@ fn damage_application(
         before: d.amount.clone(),
         after,
         prevented,
+        recipient_after,
     })
 }
 
