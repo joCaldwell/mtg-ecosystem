@@ -145,7 +145,7 @@ export function PlaySeatView({ seat, open, onToggle, groups, card, gap, width, l
         <PlayCardView card={top} zone="battlefield" group={ids} caption />
       </Fragment>)}
     </div>}
-    {menu && <PlayMenu label={seat.name} items={menuItems} x={menu.x} y={menu.y} returnFocus={menu.element}
+    {menu && <PlayMenu key={`${menu.x}:${menu.y}`} label={seat.name} items={menuItems} x={menu.x} y={menu.y} returnFocus={menu.element}
       onClose={() => setMenu(null)} />}
     {panel && <PlayCounterPanel title={`${seat.name}: counters`} anchor={panel} rows={[...seat.counters, ...seat.damage]}
       onStep={adapter.adjustPlayer && ((key, delta) => adapter.adjustPlayer!(key, delta, handle))}

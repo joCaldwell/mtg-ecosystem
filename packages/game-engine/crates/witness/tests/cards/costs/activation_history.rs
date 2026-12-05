@@ -555,6 +555,283 @@ fn held_turn_history(g: &Game) -> Vec<mtg_core::HistoryRecord> {
         .collect()
 }
 
+const WILD_CANTOR: &str = record!("24472823-d33c-4d96-add1-233116f6f4f7");
+const LOTUS_PETAL: &str = record!("32e5339e-9e4f-46f8-b305-f9d6d3ba8bb5");
+const TIMBERLAND_RUINS: &str = record!("29c7f059-2eeb-40f9-8f50-03eba2d0d5e0");
+
+/// CR 302.6, 605.3b, 700.4, 733.1: a newly entered Cantor can pay its
+/// sacrifice cost. Its death triggers once if the cast completes, and
+/// reversal of the cast removes the death and pending trigger together.
+#[test]
+fn wild_cantor_death_survives_only_a_completed_payment() {
+    const OVERSEER: &str = record!("c1f085ce-5b52-45b3-aef0-f77f36b3da36");
+    for complete in [false, true] {
+        let mut g = Game::with_trace(
+            board(&[(WILD_CANTOR, None), (OVERSEER, None)])
+                .permanent_or_hand("Wild Cantor", 0, 0, true)
+                .permanent_or_hand("Forest", 0, 0, false)
+                .permanent_or_hand("Murder", 0, 0, true)
+                .permanent_or_hand("Grizzly Bears", 1, 1, false)
+                .permanent_or_hand("Overseer of the Damned", 1, 1, false)
+                .permanent_or_hand("Swamp", 0, 0, false)
+                .permanent_or_hand("Island", 0, 0, false)
+                .libraries("Island", 4)
+                .prepare(),
+            TraceMode::Detailed,
+        );
+        Driver::cast(&mut g, CardId(0));
+        pick(
+            &mut g,
+            0,
+            Reason::ManaCostChoices,
+            &[Candidate::HybridPayment {
+                payment: HybridPayment::Mana(Color::G),
+            }],
+        );
+        Driver::pay(&mut g, &[1]);
+        settle(&mut g);
+
+        let cantor = Driver::object(&g, 0);
+        let observer = Driver::object(&g, 4);
+        let history = g.state.rules.history.clone();
+        let before = g.current(cantor).unwrap().clone();
+        let mana = g.state.rules.players[0].mana.clone();
+        let target = Driver::object(&g, 3);
+        Driver::cast(&mut g, CardId(2));
+        Driver::pick_object(&mut g, target);
+        let d = Driver::request(&mut g, u64::MAX);
+        g.respond(d.player, d.id, d.activate_mana(cantor)).unwrap();
+        let d = Driver::request(&mut g, u64::MAX);
+        assert!(matches!(d.reason, Reason::ManaColor { .. }));
+        assert_eq!(zone(&g, 0), Some(Zone::Graveyard { owner: PlayerId(0) }));
+        assert_recoverable((&g).into());
+        let black = d.pick_one(&Candidate::Color { color: Color::B }).unwrap();
+        g.respond(d.player, d.id, black).unwrap();
+        Driver::request(&mut g, u64::MAX);
+        assert_eq!(
+            g.state
+                .rules
+                .pending_triggers
+                .iter()
+                .filter(|t| t.source == Some(observer))
+                .count(),
+            1
+        );
+        assert!(matches!(
+            held_turn_history(&g).as_slice(),
+            [row] if matches!(&row.fact, HistoryFact::Moved { appearance, .. }
+                if appearance.object == Some(cantor))
+        ));
+        assert_recoverable((&g).into());
+
+        Driver::pay(&mut g, if complete { &[5, 6] } else { &[] });
+        settle(&mut g);
+        if complete {
+            assert_eq!(zone(&g, 0), Some(Zone::Graveyard { owner: PlayerId(0) }));
+            assert_eq!(g.state.rules.tokens.len(), 1);
+        } else {
+            assert_eq!(g.current(cantor).unwrap(), &before);
+            assert_eq!(g.state.rules.players[0].mana, mana);
+            assert_eq!(g.state.rules.history, history);
+            assert!(g.state.rules.pending_triggers.is_empty());
+            assert!(g.state.rules.tokens.is_empty());
+        }
+        assert_recoverable((&g).into());
+    }
+}
+
+/// CR 605.3b, 603.6c, 733.1: the Star's own departure queues its draw.
+/// Reversing the cast restores the Star and the land that paid for it.
+#[test]
+fn chromatic_star_draws_only_after_the_cast_completes() {
+    const STAR: &str = record!("fedbd40b-e3a5-449c-a8a3-b42e9da191a9");
+    for complete in [false, true] {
+        let mut g = Game::with_trace(
+            board(&[(STAR, None)])
+                .permanent_or_hand("Chromatic Star", 0, 0, false)
+                .permanent_or_hand("Island", 0, 0, false)
+                .permanent_or_hand("Murder", 0, 0, true)
+                .permanent_or_hand("Grizzly Bears", 1, 1, false)
+                .permanent_or_hand("Swamp", 0, 0, false)
+                .permanent_or_hand("Island", 0, 0, false)
+                .libraries("Island", 4)
+                .prepare(),
+            TraceMode::Detailed,
+        );
+        let star = Driver::object(&g, 0);
+        let island = Driver::object(&g, 1);
+        let target = Driver::object(&g, 3);
+        let history = g.state.rules.history.clone();
+        let star_before = g.current(star).unwrap().clone();
+        let land_before = g.current(island).unwrap().clone();
+        let mana = g.state.rules.players[0].mana.clone();
+        let top = Driver::object(&g, 6);
+        Driver::cast(&mut g, CardId(2));
+        Driver::pick_object(&mut g, target);
+        let d = Driver::request(&mut g, u64::MAX);
+        g.respond(d.player, d.id, d.activate_mana(star)).unwrap();
+        Driver::pay(&mut g, &[1]);
+        let d = Driver::request(&mut g, u64::MAX);
+        assert!(matches!(d.reason, Reason::ManaColor { .. }));
+        assert_recoverable((&g).into());
+        let black = d.pick_one(&Candidate::Color { color: Color::B }).unwrap();
+        g.respond(d.player, d.id, black).unwrap();
+        Driver::request(&mut g, u64::MAX);
+        assert_eq!(
+            g.state
+                .rules
+                .pending_triggers
+                .iter()
+                .filter(|t| t.source == Some(star))
+                .count(),
+            1
+        );
+        assert_recoverable((&g).into());
+
+        Driver::pay(&mut g, if complete { &[4, 5] } else { &[] });
+        settle(&mut g);
+        let draws = turn_history(&g, 0)
+            .filter(|fact| matches!(fact, HistoryFact::Drew { .. }))
+            .count();
+        assert_eq!(draws, usize::from(complete));
+        if complete {
+            assert_eq!(zone(&g, 0), Some(Zone::Graveyard { owner: PlayerId(0) }));
+        } else {
+            assert_eq!(g.zone(top), Some(Zone::Library { owner: PlayerId(0) }));
+            assert_eq!(g.current(star).unwrap(), &star_before);
+            assert_eq!(g.current(island).unwrap(), &land_before);
+            assert_eq!(g.state.rules.players[0].mana, mana);
+            assert_eq!(g.state.rules.history, history);
+            assert!(g.state.rules.pending_triggers.is_empty());
+        }
+    }
+}
+
+/// CR 302.6: the written tap on a creature still requires continuous control.
+#[test]
+fn basal_thrull_cannot_tap_and_sacrifice_on_its_first_turn() {
+    const THRULL: &str = record!("9da50130-3f83-4968-983c-7dcba257cf1b");
+    let mut g = Game::with_trace(
+        board(&[(THRULL, None)])
+            .permanent_or_hand("Basal Thrull", 0, 0, true)
+            .permanent_or_hand("Swamp", 0, 0, false)
+            .permanent_or_hand("Swamp", 0, 0, false)
+            .libraries("Swamp", 4)
+            .prepare(),
+        TraceMode::Detailed,
+    );
+    cast_and_resolve(&mut g, 0, None, &[1, 2]);
+    let thrull = Driver::object(&g, 0);
+    let d = Driver::request(&mut g, u64::MAX);
+    assert_eq!(d.reason, Reason::Priority);
+    assert!(
+        d.index(&Candidate::Action {
+            action: Action::ActivateMana { object: thrull },
+        })
+        .is_none()
+    );
+}
+
+/// CR 614.6, 733.1: a sacrifice redirected to exile can be reversed.
+/// A receipt claiming a library destination must fail at the same check.
+#[test]
+fn lotus_petal_reverses_its_exile_and_rejects_a_library_receipt() {
+    let rip = super::super::move_replacements::RIP;
+    let mut g = Game::with_trace(
+        board(&[(LOTUS_PETAL, None), (rip, None)])
+            .permanent_or_hand("Lotus Petal", 0, 0, true)
+            .permanent_or_hand("Rest in Peace", 1, 1, false)
+            .permanent_or_hand("Murder", 0, 0, true)
+            .permanent_or_hand("Grizzly Bears", 1, 1, false)
+            .libraries("Island", 4)
+            .prepare(),
+        TraceMode::Detailed,
+    );
+    cast_and_resolve(&mut g, 0, None, &[]);
+    let petal = Driver::object(&g, 0);
+    let murder = Driver::object(&g, 2);
+    let target = Driver::object(&g, 3);
+    let history = g.state.rules.history.clone();
+    let before = g.current(petal).unwrap().clone();
+    failed_murder(&mut g, murder, target, petal, |g| {
+        assert_eq!(zone(g, 0), Some(Zone::Exile));
+        assert_recoverable(g.into());
+        for (forge, error) in [
+            (0, "mana receipt ability evidence"),
+            (1, "mana receipt source sacrifice evidence"),
+            (2, "mana receipt source sacrifice destination"),
+        ] {
+            let mut bad = g.fork();
+            let (Frame::Mana { cast } | Frame::Payment { cast, .. }) = &mut bad.state.rules.frame
+            else {
+                panic!("expected a mana window");
+            };
+            let [receipt] = cast.mana_activations.as_mut_slice() else {
+                panic!("expected one mana receipt");
+            };
+            match forge {
+                0 => receipt.sacrificed = false,
+                1 => receipt.ledger.records.clear(),
+                _ => {
+                    let [row] = receipt.ledger.records.as_mut_slice() else {
+                        panic!("expected one moved fact");
+                    };
+                    let HistoryFact::Moved { to, .. } = &mut row.fact else {
+                        panic!("expected a moved fact");
+                    };
+                    *to = Some(Zone::Library { owner: PlayerId(0) });
+                }
+            }
+            assert_eq!(
+                bad.validate_state().map_err(|e| e.to_string()),
+                Err(error.into())
+            );
+        }
+    });
+    assert_eq!(g.current(petal).unwrap(), &before);
+    assert_eq!(g.state.rules.history, history);
+    assert_recoverable((&g).into());
+}
+
+/// Both printed abilities survive admission. Only the one that sacrifices
+/// the land asks for a color and leaves the battlefield (CR 605.3b, 701.21a).
+#[test]
+fn timberland_ruins_keeps_both_printed_mana_choices() {
+    for index in [0, 1] {
+        let mut g = Game::with_trace(
+            board(&[(TIMBERLAND_RUINS, None)])
+                .permanent_or_hand("Timberland Ruins", 0, 0, false)
+                .libraries("Island", 4)
+                .prepare(),
+            TraceMode::Detailed,
+        );
+        let source = Driver::object(&g, 0);
+        let d = Driver::request(&mut g, u64::MAX);
+        g.respond(d.player, d.id, d.activate_mana(source)).unwrap();
+        let d = Driver::request(&mut g, u64::MAX);
+        let answer = d
+            .pick_one(&Candidate::ManaAbility {
+                ability: ManaAbilityIdentity::Printed { index },
+            })
+            .unwrap();
+        g.respond(d.player, d.id, answer).unwrap();
+        let d = Driver::request(&mut g, u64::MAX);
+        if index == 0 {
+            assert_eq!(d.reason, Reason::Priority);
+            assert!(g.current(source).unwrap().tapped);
+            assert_eq!(g.mana(PlayerId(0), Color::G), Some(1.into()));
+        } else {
+            assert!(matches!(d.reason, Reason::ManaColor { .. }));
+            assert_eq!(zone(&g, 0), Some(Zone::Graveyard { owner: PlayerId(0) }));
+            let blue = d.pick_one(&Candidate::Color { color: Color::U }).unwrap();
+            g.respond(d.player, d.id, blue).unwrap();
+            assert_eq!(Driver::request(&mut g, u64::MAX).reason, Reason::Priority);
+            assert_eq!(g.mana(PlayerId(0), Color::U), Some(1.into()));
+        }
+        assert_recoverable((&g).into());
+    }
+}
+
 /// Rapacious Dragon's Treasure: "{T}, Sacrifice this artifact: Add one mana
 /// of any color." Sacrificed to pay for a Murder that then cannot be paid,
 /// the Treasure's departure is reversed with it (CR 733.1), so this turn no

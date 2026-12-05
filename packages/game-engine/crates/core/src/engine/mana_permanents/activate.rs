@@ -680,6 +680,10 @@ fn settle_mana_ability(
     receipt.cost_events = journal.events;
     receipt.cost_events.sort();
     receipt.cost_events.dedup();
+    // CR 733.1: the actual sacrifice must have a reversible destination.
+    if receipt.sacrificed {
+        receipt.sacrifice_destination()?;
+    }
     if let Some(k) = receipt.ability_use {
         rules_txn.rules_mut().mana_ability_uses.insert(k);
     }

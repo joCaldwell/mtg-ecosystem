@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { useDismiss } from './play-dismiss.ts';
 import type { PlayMenuItem } from './play-model.ts';
 import styles from './PlayMenu.module.css';
 
@@ -23,7 +24,7 @@ export function PlayMenu({ label, items, x, y, beside, returnFocus, onClose }: {
 }) {
   const root = useRef<HTMLDivElement>(null);
   const [position, setPosition] = useState({ left: x, top: y });
-  const closing = useRef<'outside' | 'inside'>('outside');
+  const closed = useRef(false);
   useLayoutEffect(() => {
     const element = root.current;
     if (!element) return;
@@ -33,19 +34,25 @@ export function PlayMenu({ label, items, x, y, beside, returnFocus, onClose }: {
     const left = beside && x + box.width > width - 8 && beside.left - box.width >= 8 ? beside.left - box.width
       : Math.max(8, Math.min(x, width - box.width - 8));
     setPosition({ left, top: Math.max(8, Math.min(y, height - box.height - 8)) });
-    focusables(element.querySelector<HTMLElement>('[role="menu"]'))[0]?.focus({ preventScroll: true });
+    // With nothing enabled, the menu itself takes focus, so its keys (Escape, Tab) still close it.
+    (focusables(element.querySelector<HTMLElement>('[role="menu"]'))[0] ?? element).focus({ preventScroll: true });
   }, [x, y, beside?.left]);
   function close(how: 'outside' | 'inside') {
-    closing.current = how;
-    root.current?.hidePopover();
+    if (closed.current) return;
+    closed.current = true;
+    const element = root.current;
+    if (element?.matches(':popover-open')) element.hidePopover();
+    if (how === 'inside' && returnFocus?.isConnected) returnFocus.focus({ preventScroll: true });
+    onClose(how === 'inside');
   }
-  return <div ref={root} popover="auto" className={styles.menu} style={{ left: position.left, top: position.top }}
-    onToggle={(e) => {
-      if (e.newState !== 'closed') return;
-      if (closing.current === 'inside' && returnFocus?.isConnected) returnFocus.focus({ preventScroll: true });
-      onClose(closing.current === 'inside');
-    }}
-    onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Tab') { e.preventDefault(); close('inside'); } }}
+  // A manual popover: native light dismiss would close a menu that a
+  // right-click opened on press as soon as the button is released. One
+  // table menu is open at a time; scrolling what holds its opener closes it.
+  useDismiss(root, () => close('outside'), {
+    toggle: returnFocus?.hasAttribute('aria-haspopup') ? returnFocus : null, anchor: returnFocus, exclusive: true,
+  });
+  return <div ref={root} popover="manual" tabIndex={-1} className={styles.menu} style={{ left: position.left, top: position.top }}
+    onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Tab' || e.key === 'Escape') { e.preventDefault(); close('inside'); } }}
     onContextMenu={(e) => e.preventDefault()}>
     <div className={styles.heading}>{label}</div>
     <MenuList label={label} items={items} onDone={() => close('inside')} onEscape={() => close('inside')} />

@@ -167,6 +167,16 @@ impl ActivationCost {
         })
     }
 
+    /// The battlefield payment required by the ordinary immediate mana path.
+    /// CR 605.1a, 701.21a: an ability can pay by sacrificing its own source.
+    pub fn has_mana_object_payment(&self) -> bool {
+        self.taps_source()
+            || self.has_source_object_cost(ChosenCostAction::Sacrifice)
+            || self
+                .chosen()
+                .is_some_and(|cost| cost.action == ChosenCostAction::Tap)
+    }
+
     pub fn chosen(&self) -> Option<&ChosenObjectCost> {
         self.0.iter().find_map(CostTerm::chosen_object)
     }
