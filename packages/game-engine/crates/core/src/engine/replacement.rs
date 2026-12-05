@@ -26,7 +26,7 @@ use mtg_contracts::kir::{
 };
 mod movement;
 pub use movement::MoveOffer;
-pub(super) use movement::{settle_move, settle_token_entry};
+pub(super) use movement::{paid_move_destination, settle_move, settle_token_entry};
 
 /// Choose one of the effects eligible for this member of the event (CR
 /// 614.5, 616.1e). The caller offers the applicable effects for the current
