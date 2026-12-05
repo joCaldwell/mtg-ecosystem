@@ -458,9 +458,12 @@ pub enum ReflexiveWhen {
     /// CR 118.12, 603.12: the enclosing `IfPays` payment was made. Its
     /// decision is the event, so this is admitted only as that body.
     Paid,
-    Moved {
+    /// CR 603.12, 603.12a: the instruction at `step`, the one immediately
+    /// before this trigger in its sequence, was performed: its result
+    /// amount is positive ([`super::performed_producer`]). A move's
+    /// destination is its own verb's.
+    Performed {
         step: u32,
-        to: ResultZone,
     },
 }
 

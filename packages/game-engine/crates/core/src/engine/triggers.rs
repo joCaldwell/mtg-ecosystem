@@ -777,8 +777,11 @@ pub enum TriggerEventWitness {
         player: PlayerId,
         payment: PaidResolutionCost,
     },
-    ResolutionMoved {
-        movement: MoveOutcome,
+    /// CR 603.12: the action a "When you do" reads was performed. A move
+    /// (`Verb::Move`) carries its one movement; a keyword action is that
+    /// action wherever a replacement sent it (CR 614.6), so it carries none.
+    ResolutionPerformed {
+        movement: Option<MoveOutcome>,
     },
     StepBegan {
         turn: TurnState,
@@ -961,7 +964,7 @@ impl TriggerEventWitness {
             | Self::SpellCast { .. }
             | Self::CardDrawn { .. }
             | Self::ResolutionPaid { .. }
-            | Self::ResolutionMoved { .. } => None,
+            | Self::ResolutionPerformed { .. } => None,
         }
     }
     fn object_evidence(&self, role: EventObjectRole) -> Option<EventObjectEvidence<'_>> {

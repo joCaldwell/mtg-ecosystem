@@ -2777,8 +2777,8 @@ fn new_trigger_evidence_shapes() -> [String; 4] {
         outpowered: true,
         attached_player: None,
     };
-    let movement = TriggerEventWitness::ResolutionMoved {
-        movement: MoveOutcome {
+    let movement = TriggerEventWitness::ResolutionPerformed {
+        movement: Some(MoveOutcome {
             previous: change.successor,
             successor: ObjectId {
                 incarnation: change.successor.incarnation + 1,
@@ -2787,7 +2787,7 @@ fn new_trigger_evidence_shapes() -> [String; 4] {
             from: change.destination,
             destination: Zone::Exile,
             redirect: None,
-        },
+        }),
     };
     let attacked = TriggerEventWitness::AttackDeclared {
         player: PlayerId(0),
