@@ -1529,7 +1529,7 @@ pub(super) fn unordered_visibility_order(
             (key, id)
         })
         .collect::<Vec<_>>();
-    rows.sort_by(|(left, _), (right, _)| left.cmp(right));
+    rows.sort_by_key(|(key, _)| *key);
     rows.into_iter().map(|(_, successor)| successor).collect()
 }
 
