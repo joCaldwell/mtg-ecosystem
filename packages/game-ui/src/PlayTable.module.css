@@ -24,7 +24,7 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr) 9.375rem;
   grid-template-rows: minmax(0, 1fr) auto;
-  grid-template-areas: 'field rail' 'hand .';
+  grid-template-areas: 'field rail' 'hand hand';
   column-gap: .75rem;
   row-gap: .5rem;
   /* The bottom matches FIT.inset: the hand sits clear of the table's edge. */
@@ -38,7 +38,7 @@
    row gap above the battlefield (FIT.seatTop). */
 .layout[data-seats] {
   grid-template-rows: auto minmax(0, 1fr) auto;
-  grid-template-areas: 'seats seats' 'field rail' 'hand .';
+  grid-template-areas: 'seats seats' 'field rail' 'hand hand';
 }
 /* The table is felt: the seats, board and rail sit on it, and it ends in a
    lit rim over a bare shelf, where the hand is held off the table. */
@@ -131,9 +131,15 @@
 }
 
 /* The hand has its height first; cards sit whole above an 8px inset. In play
-   it lies on the shelf, FIT.shelf under the rim; the whole shelf is its drop target. */
+   it lies on the shelf, FIT.shelf under the rim. The whole shelf, under the
+   rail too, is its drop target; the cards stay centred in the field's column
+   (FIT.rail and FIT.pad), as wide as play-fit.ts fits them. */
 .handRow { grid-area: hand; display: flex; min-inline-size: 0; }
-.handRow > .hand { padding-block-start: .75rem; block-size: calc(var(--game-hand-w) * 1.396 + .75rem); }
+.handRow > .hand {
+  padding-block-start: .75rem;
+  padding-inline-end: calc(9.375rem + .75rem);
+  block-size: calc(var(--game-hand-w) * 1.396 + .75rem);
+}
 .hand {
   --game-marker-w: var(--game-hand-w);
   --game-marker-bottom: 0;
