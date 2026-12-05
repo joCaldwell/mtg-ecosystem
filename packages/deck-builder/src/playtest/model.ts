@@ -1,4 +1,4 @@
-import { randomInt, randomUUID } from "node:crypto";
+import { randomInt, randomUUID } from "./chance.ts";
 import { z } from "zod";
 import { ServiceError } from "../errors.ts";
 
