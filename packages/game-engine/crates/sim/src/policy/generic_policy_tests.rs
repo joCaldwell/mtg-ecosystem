@@ -2328,7 +2328,12 @@ fn printed_sacrifice_pays_the_spell_only_when_needed() {
         };
         let zone = |name| {
             after_resolution.view.objects.iter().find_map(|object| {
-                object.names.as_ref()?.iter().any(|n| n == name).then_some(object.zone)
+                object
+                    .names
+                    .as_ref()?
+                    .iter()
+                    .any(|n| n == name)
+                    .then_some(object.zone)
             })
         };
         assert_eq!(zone("Grizzly Bears"), Some(Zone::Battlefield));
