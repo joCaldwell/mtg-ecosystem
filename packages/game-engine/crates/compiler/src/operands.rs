@@ -2,9 +2,41 @@
 //! player, filter, amount, target) to its IR operand, or an explicit rejection.
 use super::*;
 
-pub(crate) fn lower_damage_subject(what: &Subject<'_>) -> Result<Pred, Failure> {
+/// CR 301.5, 303.4: "equipped/enchanted [noun]", the object this Equipment
+/// or Aura is attached to, of the printed card type ("permanent" names
+/// none, CR 110.1). The printed attachment word must be the one the source
+/// attaches as: an Equipment's text never names an enchanted object, nor an
+/// Aura's an equipped one.
+pub(crate) fn attached_host(
+    card: &crate::compose::Card<'_>,
+    host: &ast::ObjectRefVariant29,
+) -> Result<Pred, Failure> {
+    // The executable tier admits an Equipment only as its sole subtype
+    // (contracts `tiers/executes.rs`); a multi-subtype source waits there.
+    if card.attaches_among_others(host.r#ref) {
+        return Err(unsupported("trigger.what", "host_with_other_subtypes"));
+    }
+    if !card.attaches_as(host.r#ref) {
+        return Err(unsupported("trigger.what", "host_without_attachment"));
+    }
+    let mut pred = Pred(vec![Atom::Is {
+        object: Ref::AttachedTo,
+    }]);
+    if host.noun != "permanent" {
+        pred.0.push(Atom::Type {
+            kind: card_kind(&host.noun, "trigger.what.host")?,
+        });
+    }
+    Ok(pred)
+}
+
+pub(crate) fn lower_damage_subject(
+    card: &crate::compose::Card<'_>,
+    what: &Subject<'_>,
+) -> Result<Pred, Failure> {
     match *what {
         Subject::Source => Ok(Pred::source()),
+        Subject::Host(host) => attached_host(card, host),
         Subject::Filter(filter, 1)
             if strings(&filter.types).iter().any(|t| t == "creature")
                 && filter.properties.is_none() =>
@@ -199,9 +231,13 @@ fn type_term(
 
 /// CR 508.3a: the attacking creature an attack event names: this creature
 /// or a typed creature by its controller's relation to "you".
-pub(crate) fn lower_attack_subject(what: &Subject<'_>) -> Result<Pred, Failure> {
+pub(crate) fn lower_attack_subject(
+    card: &crate::compose::Card<'_>,
+    what: &Subject<'_>,
+) -> Result<Pred, Failure> {
     match *what {
         Subject::Source => Ok(Pred::source()),
+        Subject::Host(host) => attached_host(card, host),
         Subject::Filter(filter, 1) => {
             let controller = match filter.control {
                 None => None,
@@ -416,13 +452,12 @@ pub(crate) fn type_terms_only(filter: &ast::ObjectFilter) -> bool {
         && nested_type_terms(filter)
 }
 
-/// The object one typed trigger row reads: the creature an Equipment or
+/// The object one typed trigger row reads: the object an Equipment or
 /// Aura is attached to (CR 301.5, 303.4), the source the account names
 /// (CR 201.5, 700.7), or one filter with a fixed count.
 #[derive(Clone, Copy)]
 pub(crate) enum Subject<'a> {
-    Equipped(&'a str),
-    Enchanted(&'a str),
+    Host(&'a ast::ObjectRefVariant29),
     Source,
     Filter(&'a ast::ObjectFilter, u32),
 }
@@ -431,15 +466,11 @@ impl<'a> Subject<'a> {
     /// The subject `what` names, when its filter prints only `shape`'s
     /// fields.
     pub(crate) fn of(what: &'a ast::ObjectRef, shape: Shape) -> Option<Self> {
-        use ast::ObjectRefVariant29Ref as Host;
         match what {
             ast::ObjectRef::This(_) => {
                 crate::references::names_source(what).then_some(Self::Source)
             }
-            ast::ObjectRef::Variant29(host) => Some(match host.r#ref {
-                Host::Equipped => Self::Equipped(&host.noun),
-                Host::Enchanted => Self::Enchanted(&host.noun),
-            }),
+            ast::ObjectRef::Variant29(host) => Some(Self::Host(host)),
             ast::ObjectRef::Filter(one)
                 if one.up_to.is_none()
                     && one.group_constraints.is_none()

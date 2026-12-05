@@ -27,6 +27,7 @@ mod evasion;
 mod evasion_rules;
 mod face_down;
 mod grammar_batch_two;
+mod host_events;
 mod granted_activated;
 mod granted_triggered;
 mod history_operand;

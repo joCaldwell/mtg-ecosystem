@@ -2229,7 +2229,12 @@ fn event_patterns_admit_only_what_collection_and_recovery_agree_on() {
     );
     check_event(
         &EventPattern::Dies {
-            object: Pred::attached_creature(),
+            object: Pred(vec![
+                Atom::Is {
+                    object: Ref::AttachedTo,
+                },
+                creature.clone(),
+            ]),
         },
         true,
     )
