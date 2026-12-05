@@ -40,6 +40,17 @@ pub enum AnnouncementPayment {
     Unpayable,
 }
 
+fn can_pay_life(txn: &RulesTxn, player: PlayerId, amount: &Quantity) -> Result<bool, String> {
+    let life = &txn
+        .state
+        .rules
+        .players
+        .get(usize::from(player.0))
+        .ok_or("missing life payer")?
+        .life;
+    Ok(*amount == Quantity::zero() || (*amount > Quantity::zero() && *life >= *amount))
+}
+
 pub(super) fn phyrexian_life(choices: &[HybridPayment]) -> Quantity {
     let mut total = Quantity::zero();
     for choice in choices {
@@ -51,6 +62,18 @@ pub(super) fn phyrexian_life(choices: &[HybridPayment]) -> Quantity {
 }
 
 impl RulesTxn {
+    /// CR 119.4: whether `player` can pay `amount` life. Paying 0 is always
+    /// possible (CR 119.4b, 118.3). Every life payment and every offer of
+    /// one reads this.
+    #[inline]
+    pub(in crate::engine) fn can_pay_life(
+        &self,
+        player: PlayerId,
+        amount: &Quantity,
+    ) -> Result<bool, String> {
+        can_pay_life(self, player, amount)
+    }
+
     #[inline]
     fn announcement_life_cost(&self, stack: &StackInstance) -> Result<Quantity, String> {
         announcement_life_cost(self, stack)
@@ -636,8 +659,7 @@ fn quote_finish_spell_mana(txn: &RulesTxn, viewer: PlayerId) -> Result<bool, Str
 fn finish_mana_frame(txn: &RulesTxn, cast: Casting) -> Result<Frame, String> {
     let stack = txn.top()?;
     Ok(
-        if txn.state.rules.players[stack.controller.0 as usize]
-            .can_pay_life(&phyrexian_life(&stack.hybrid_colors))
+        if txn.can_pay_life(stack.controller, &phyrexian_life(&stack.hybrid_colors))?
             && (txn.delve_decision(&cast)?.is_some()
                 || txn.tap_payment_decision(&cast)?.is_some()
                 || txn.can_pay_announced(stack, &stack.total_cost)?)
@@ -757,9 +779,10 @@ fn finish_announcement_payment(
             let undo = cast.undo_mana;
             let reason = if !cast.origin.is_spell() {
                 "activation costs no longer payable"
-            } else if txn.state.rules.players[txn.top()?.controller.0 as usize]
-                .can_pay_life(&txn.announcement_life_cost(txn.top()?)?)
-            {
+            } else if txn.can_pay_life(
+                txn.top()?.controller,
+                &txn.announcement_life_cost(txn.top()?)?,
+            )? {
                 "insufficient mana"
             } else {
                 "insufficient life or prohibited life payment"
@@ -788,9 +811,7 @@ fn stack_spell_payment(
     let source = stack.source_id()?;
     let cost = txn.mana_due(stack, cast)?;
     let life = txn.announcement_life_cost(stack)?;
-    if !txn.state.rules.players[player.0 as usize].can_pay_life(&life)
-        || !txn.can_pay_announced(stack, &cost)?
-    {
+    if !txn.can_pay_life(player, &life)? || !txn.can_pay_announced(stack, &cost)? {
         return Ok(None);
     }
     txn.check_sacrifice_payment(stack, cast)?;

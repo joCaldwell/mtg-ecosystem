@@ -270,7 +270,7 @@ fn validate_kernel_task(txn: &RulesTxn, task: &Task, depth: usize) -> Result<(),
                 return Err("kernel payer differs from its node".into());
             }
             if txn.control_amount(task, admitted)? != *amount
-                || !txn.state.rules.players[payer.0 as usize].can_pay_life(amount)
+                || !txn.can_pay_life(*payer, amount)?
             {
                 return Err("kernel life payment differs from its node".into());
             }
@@ -670,7 +670,7 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
             // CR 118.12: "unless" performs the node when the payer
             // declines; "if they do" performs it once they have paid.
             Stage::Ask(AskKind::PayLife { amount, .. }) if perform => {
-                if !txn.state.rules.players[player.0 as usize].can_pay_life(&amount) {
+                if !txn.can_pay_life(player, &amount)? {
                     return Err("unpayable kernel life payment".into());
                 }
                 let batch = if amount > Quantity::zero() {
@@ -1004,7 +1004,7 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
                         return Err("negative kernel life payment".into());
                     }
                     // CR 119.4: a player can't pay more life than they have.
-                    if txn.state.rules.players[player.0 as usize].can_pay_life(&amount) {
+                    if txn.can_pay_life(player, &amount)? {
                         task.stage = Stage::Ask(AskKind::PayLife {
                             payer: player,
                             amount,
