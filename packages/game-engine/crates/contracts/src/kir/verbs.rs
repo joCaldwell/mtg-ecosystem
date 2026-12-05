@@ -758,6 +758,11 @@ pub enum Verb {
         amount: Option<Amount>,
         #[serde(default, skip_serializing_if = "is_false")]
         random: bool,
+        /// CR 701.9a-b, 609.3: the cards to discard, with no count and no
+        /// choice: `player` discards those members still in their own hand,
+        /// in one event (another player may have chosen them).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        what: Option<SetExpr>,
     },
     /// CR 701.21: each denoted player chooses and sacrifices. Omitting the
     /// count sacrifices every qualifying permanent each denoted player

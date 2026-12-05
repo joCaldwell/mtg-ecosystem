@@ -93,9 +93,10 @@ struct Table {
     /// holding that sequence and the step's member index in it.
     joined: HashMap<String, (usize, usize)>,
     /// The bound variable of each step lowered to an inspection
-    /// (CR 701.20a, 701.20e), and the player whose cards it inspected: a
-    /// later "it" or "that card" reads that look.
-    inspected: HashMap<String, (u32, mtg_contracts::kir::PlayerExpr)>,
+    /// (CR 701.20a, 701.20e) or to a choice among inspected cards, the
+    /// player whose cards they are, and whether they are a whole hand: a
+    /// later "it" or "that card" reads them.
+    inspected: HashMap<String, (u32, mtg_contracts::kir::PlayerExpr, bool)>,
 }
 
 impl Table {
@@ -729,14 +730,19 @@ pub(crate) fn objects_result_instruction(what: &ast::ObjectRef) -> Option<usize>
 
 /// CR 701.20a, 701.20e: `step`, lowered now, binds the cards of `owner` it
 /// inspects to `var`. A step with no placed operand is not recorded.
-pub(crate) fn inspected(step: &ast::Effect, var: u32, owner: mtg_contracts::kir::PlayerExpr) {
+pub(crate) fn inspected(
+    step: &ast::Effect,
+    var: u32,
+    owner: mtg_contracts::kir::PlayerExpr,
+    hand: bool,
+) {
     BLOCK.with(|block| {
         let mut block = block.borrow_mut();
         let Some(table) = block.as_mut() else {
             return;
         };
         if let Some(path) = placed(table, step) {
-            table.inspected.insert(path, (var, owner));
+            table.inspected.insert(path, (var, owner, hand));
         }
     });
 }
@@ -769,6 +775,17 @@ pub(crate) fn selected_from(step: &ast::Effect) -> bool {
 /// resolved `what` to, when that step's objects are the cards it inspected,
 /// and those cards' owner.
 pub(crate) fn inspection(what: &ast::ObjectRef) -> Option<(u32, mtg_contracts::kir::PlayerExpr)> {
+    inspected_entry(what).map(|(var, owner, _)| (var, owner))
+}
+
+/// [`inspection`], when the step inspected a whole hand (CR 402.3).
+pub(crate) fn hand_inspection(
+    what: &ast::ObjectRef,
+) -> Option<(u32, mtg_contracts::kir::PlayerExpr)> {
+    inspected_entry(what).and_then(|(var, owner, hand)| hand.then_some((var, owner)))
+}
+
+fn inspected_entry(what: &ast::ObjectRef) -> Option<(u32, mtg_contracts::kir::PlayerExpr, bool)> {
     use crate::resolution::vocabulary::StepResultRole;
     let RefEntry::Ref(entry) = object(what)?.entry else {
         return None;
