@@ -2102,6 +2102,12 @@ export type Verb =
       player: PlayerExpr;
       random?: boolean;
       verb: "discard";
+      /**
+       * CR 701.9a-b, 609.3: the cards to discard, with no count and no
+       * choice: `player` discards those members still in their own hand,
+       * in one event (another player may have chosen them).
+       */
+      what?: SetExpr | null;
     }
   | {
       count?: Amount | null;
