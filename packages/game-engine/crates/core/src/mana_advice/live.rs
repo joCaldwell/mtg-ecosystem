@@ -497,7 +497,7 @@ fn static_interference(
             }
             false
         }
-        StaticEffect::Rule { rule, .. } => match rule {
+        StaticEffect::Rule { rule, condition } => match rule {
             StaticRule::ModifyQuantity { event, .. } => match event {
                 QuantityEvent::ProduceMana => true,
                 QuantityEvent::DrawCards { .. }
@@ -509,14 +509,16 @@ fn static_interference(
             // CR 602.5: each source's ban is published on it
             // (`VisibleObject::activation_ban`); the plan relies on that
             // proof only while the ban's reach can't change as sources tap.
+            // A conditional ban may switch on mid-sequence, so it interferes.
             StaticRule::ActivationProhibition(ActivationProhibition { affects, .. }) => {
-                match affects {
-                    Scope::Source => false,
-                    Scope::Matching { filter, .. } => {
-                        work.charge(filter.0.len())?;
-                        !tap_stable(filter)
+                condition.is_some()
+                    || match affects {
+                        Scope::Source => false,
+                        Scope::Matching { filter, .. } => {
+                            work.charge(filter.0.len())?;
+                            !tap_stable(filter)
+                        }
                     }
-                }
             }
             StaticRule::Combat { .. }
             | StaticRule::CantBeCountered { .. }
