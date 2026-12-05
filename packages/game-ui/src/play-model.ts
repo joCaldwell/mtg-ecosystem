@@ -59,6 +59,9 @@ export interface PlayCard {
   readonly stackKey?: string | null;
   /** Cards tucked under this one on the battlefield. */
   readonly attachments?: readonly PlayCard[];
+  /** On its way out of the hand, such as a chosen bottom card: shown set
+   * back, its marks still bright. */
+  readonly setAside?: boolean;
   /** Shown as a card back on the table; `face` is what every player sees. */
   readonly faceDown?: boolean;
   /** A face-down card's real face, when this viewer may see it. Only the
