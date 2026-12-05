@@ -294,9 +294,38 @@ fn replacement_prevention_shield_depletes_across_simultaneous_events() {
             ("Grizzly Bears", 0, bf()),
         ]);
         cast(&mut g, 0, vec![TargetEntity::Player { player: P1 }]);
+        assert_eq!(zone(&g, 0), Zone::Graveyard { owner: P0 });
         let choices = combat(&mut g, &[2, 3], &[], |g, d| {
             assert_eq!(d.player, P1);
             assert_eq!(d.candidates.len(), 2);
+            let seen = crate::checked_decision_labels(g, d);
+            for (candidate, label) in d
+                .candidates
+                .iter()
+                .zip(seen.decision_context.unwrap().candidates)
+            {
+                let Candidate::Replacement {
+                    choice: ReplacementOption::Damage { effect, damage },
+                } = candidate
+                else {
+                    panic!("{candidate:?}");
+                };
+                let published = g
+                    .visible_damage_effect_candidate(
+                        P1,
+                        &DamageEffectCandidate {
+                            effect: effect.clone(),
+                            damage: *damage,
+                        },
+                    )
+                    .unwrap();
+                assert_eq!(published.effect_source.current, None);
+                assert_eq!(published.label.as_deref(), Some(label.text.as_str()));
+                assert_eq!(
+                    label.text,
+                    "Prevent the next 3 damage that would be dealt to any target this turn."
+                );
+            }
             let tx = g.pending_damage().unwrap();
             d.candidates
                 .iter()

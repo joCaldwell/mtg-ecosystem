@@ -433,20 +433,48 @@ fn trigger_candidate_source(
     viewer: PlayerId,
     trigger: &PendingTrigger,
 ) -> Option<DecisionSource> {
-    let (object, ability) = match trigger.ability {
-        EffectiveTriggerAbility::Rule { .. } => return None,
-        EffectiveTriggerAbility::Granted { grant, .. } => (grant.grantor, None),
-        EffectiveTriggerAbility::Intrinsic { index } => (trigger.source?, Some(index)),
-        EffectiveTriggerAbility::Followup { .. } => (trigger.source?, None),
+    // CR 113.7a, 603.10a: a departed permanent's trigger can still name
+    // the public occurrence that produced it.
+    let public_permanent = |facts: &ObjectBefore| {
+        facts.zone == Zone::Battlefield && !facts.face_down && facts.hideaway.is_none()
     };
-    identified_candidate_object(txn, viewer, object)?;
-    let text = txn.trigger_source_label(trigger.source?, trigger.source_face, trigger.ability)?;
+    let visible = txn.visible_pending_trigger(viewer, trigger.id).ok()?;
+    let (oracle_id, object, ability) = match trigger.ability {
+        EffectiveTriggerAbility::Rule { .. } => return None,
+        EffectiveTriggerAbility::Granted { grant, face } => {
+            let record = trigger.grantor.as_deref()?;
+            if !public_permanent(&record.facts) {
+                identified_candidate_object(txn, viewer, grant.grantor)?;
+            }
+            let definition = txn.face_definition(record.facts.object.card, face).ok()?;
+            let VisibleTriggerAbility::Granted { grant } = visible.ability else {
+                return None;
+            };
+            (definition.oracle_id.clone(), grant.grantor, None)
+        }
+        ability => {
+            let source = trigger.source?;
+            let label_object = visible.source?;
+            let object = if identified_candidate_object(txn, viewer, source).is_some() {
+                label_object.current?
+            } else if trigger.source_facts.as_ref().is_some_and(public_permanent) {
+                label_object.announced
+            } else {
+                return None;
+            };
+            let index = match ability {
+                EffectiveTriggerAbility::Intrinsic { index } => Some(index),
+                _ => None,
+            };
+            (visible.oracle_id?, object, index)
+        }
+    };
     Some(DecisionSource {
         kind: DecisionSourceKind::Triggered,
-        oracle_id: txn.visible_ability_oracle_id(object).ok()?.into(),
-        object: Some(txn.handle_for(viewer, object).ok()?),
+        oracle_id,
+        object: Some(object),
         ability,
-        text: text.into_owned(),
+        text: visible.label?,
     })
 }
 
@@ -699,11 +727,9 @@ fn candidate_label(
                     DamageEffectKind::RedirectDamage => "Redirect damage",
                     DamageEffectKind::ProtectionFromEachColor => "Protection from each color",
                     DamageEffectKind::ProtectionFromEverything => "Protection from everything",
-                    DamageEffectKind::ProtectionFromColor => {
-                        row.label.as_deref().unwrap_or("Protection from a color")
-                    }
+                    DamageEffectKind::ProtectionFromColor => "Protection from a color",
                 };
-                source_text(&source, fallback)
+                source_text(&source, row.label.as_deref().unwrap_or(fallback))
             } else {
                 "Damage replacement effect".into()
             }
