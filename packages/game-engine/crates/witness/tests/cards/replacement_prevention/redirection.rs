@@ -533,6 +533,62 @@ fn redirection_checks_damageable_type_and_exact_equipped_incarnation() {
     }
 }
 
+#[test]
+fn redirection_to_an_attached_artifact_uses_its_current_damageable_type() {
+    // Give the fixture Aura a legal artifact host before and after animation.
+    // CR 614.9: the attached artifact cannot receive damage until it is a creature.
+    let mut aura = lowered(PARIAH);
+    aura.spell.as_mut().unwrap().targets[0].filter =
+        Some(PermanentFilter::any().with_types([CardKind::Artifact]));
+    aura.source_labels = None;
+    aura.capabilities = aura.requirements();
+    let mut catalog = catalog(&[BOLT, SKILLED_ANIMATOR]);
+    catalog.definitions.push(aura);
+    let mut g = with_catalog(
+        catalog,
+        2,
+        &[
+            ("Pariah", 0, hand(P0)),
+            ("Sol Ring", 0, bf()),
+            ("Lightning Bolt", 0, hand(P0)),
+            ("Lightning Bolt", 0, hand(P0)),
+            ("Skilled Animator", 0, hand(P0)),
+            ("Plains", 0, bf()),
+            ("Plains", 0, bf()),
+            ("Plains", 0, bf()),
+            ("Mountain", 0, bf()),
+            ("Mountain", 0, bf()),
+            ("Island", 0, bf()),
+            ("Island", 0, bf()),
+            ("Island", 0, bf()),
+        ],
+    );
+    let ring = object(&g, 1);
+    let host = TargetEntity::Object { object: ring };
+    cast_paid(&mut g, 0, vec![host], &[5, 6, 7]);
+    assert!(
+        !g.characteristics(ring)
+            .unwrap()
+            .has_type(CardKind::Creature)
+    );
+    cast_paid(&mut g, 2, vec![player(P0)], &[8]);
+    assert_eq!(life(&g, P0), 37.into());
+    assert_eq!(damage(&g, 1), 0.into());
+
+    Driver::cast(&mut g, CardId(4));
+    Driver::pay(&mut g, &[10, 11, 12]);
+    resolve(&mut g, Some(ring));
+    assert_eq!(object(&g, 1), ring);
+    assert!(
+        g.characteristics(ring)
+            .unwrap()
+            .has_type(CardKind::Creature)
+    );
+    cast_paid(&mut g, 3, vec![player(P0)], &[9]);
+    assert_eq!(life(&g, P0), 37.into());
+    assert_eq!(damage(&g, 1), 3.into());
+}
+
 fn pick(g: &mut Game, decision: &Decision<Rules>, candidate: &Candidate<Rules>) {
     g.respond(
         decision.player,

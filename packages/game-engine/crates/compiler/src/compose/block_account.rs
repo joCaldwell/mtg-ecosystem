@@ -1481,9 +1481,6 @@ struct Walker<'a> {
     event_objects: Vec<(String, EventObjectRole)>,
     /// The selections the block's sacrifices choose (CR 701.21a).
     sacrificed: Vec<String>,
-    /// The instructions and intervening conditions of delayed triggers
-    /// whose events have objects.
-    delayed_events: Vec<String>,
     /// The instructions that moved an object they named, in order.
     moves: Vec<String>,
     /// The objects instructions moved into a library, and those
@@ -1924,7 +1921,6 @@ fn refs(
         left: trigger.is_some_and(object_evidence::departure),
         named,
         event_objects,
-        delayed_events: vec![],
         sacrificed: vec![],
         moves: vec![],
         hidden: vec![],
@@ -2428,16 +2424,25 @@ impl<'a> Walker<'a> {
         // ability, with independent targets and bindings still unproved.
         if let Some(ast::Effect::CreateDelayedTrigger(delayed)) = effect {
             let (before, slots) = (self.out.len(), self.slots.len());
-            // CR 603.4, 603.7c: its intervening "if" as much as its
-            // instructions may name its own event's object.
-            if tree.filled(&format!("{path}/trigger/what")) {
-                self.delayed_events.push(format!("{path}/effects/"));
-                self.delayed_events.push(format!("{path}/condition/"));
-            }
             self.delayed.push(format!("{path}/"));
             self.object(index, you)?;
             let inner = format!("{path}/");
-            if self.slots.len() > slots
+            // CR 603.3d, 603.7: a target announced by the creating ability
+            // to identify what it watches is fixed at registration. It is
+            // separate from any target of the delayed ability itself.
+            let new_targets = &self.slots[slots..];
+            let child_targets = !new_targets.is_empty()
+                && (delayed.trigger_targets.is_none()
+                    || self.out[before..].iter().any(|entry| {
+                        let at = entry_path(entry);
+                        at.strip_prefix(&inner)
+                            .is_some_and(|rest| !rest.starts_with("trigger/"))
+                            && self
+                                .paths
+                                .selection_id(at)
+                                .is_some_and(|id| new_targets.iter().any(|target| target == id))
+                    }));
+            if child_targets
                 || self.out[before..].iter().any(|entry| {
                     entry_path(entry).starts_with(&inner)
                         && match entry {
@@ -2456,6 +2461,26 @@ impl<'a> Walker<'a> {
             return Ok(());
         }
         self.object(index, you)
+    }
+
+    /// CR 603.4, 603.7c: the delayed event is in scope for its own
+    /// intervening condition and body. The registration header is
+    /// evaluated in the enclosing ability.
+    fn delayed_body<'p>(
+        &self,
+        path: &'p str,
+    ) -> Option<(&'p str, &ast::EffectCreateDelayedTrigger)> {
+        path.rmatch_indices('/').find_map(|(end, _)| {
+            let rest = &path[end..];
+            if !rest.starts_with("/effects/") && !rest.starts_with("/condition/") {
+                return None;
+            }
+            let at = &path[..end];
+            match self.paths.effect(at) {
+                Some(ast::Effect::CreateDelayedTrigger(delayed)) => Some((at, delayed.as_ref())),
+                _ => None,
+            }
+        })
     }
 
     /// CR 110.2a, 400.7j, 603.7c: a return may read the owner of the

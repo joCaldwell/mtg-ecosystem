@@ -24,6 +24,7 @@
 //! A mana child awaiting a color holds the parent credit, an earlier child
 //! credit and the frozen occurrence that caused both matches.
 //! The Saga chapter retains a counter placement receipt and its keyed amount.
+//! The delayed death sample retains its watched battlefield incarnation.
 use super::*;
 use mtg_contracts::kir::{Atom, Pred};
 use mtg_contracts::{canonical, sha256};
@@ -33,11 +34,11 @@ use std::collections::BTreeSet;
 
 const OBSERVATION_PIN: (u32, &str) = (
     119,
-    "dce85dacf053fa8a8bd5cdd7b8379f6c3455ee5d58da46142ad3db772ad56aee",
+    "838641e4c855292102d8975736edcd1b42b82726b1b8479173776fc1a2c95696",
 );
 const SNAPSHOT_PIN: (u32, &str) = (
     151,
-    "4009a91aeac189f97fcb62ce39d03fa72ee76eef4c988a13f31bec85ca6a93d2",
+    "895298860fa2e920d75c6fe29c444a0e35602b4cc0a6c329b990eafffd179ed3",
 );
 const WORK_PIN: (u32, &str) = (
     71,
@@ -2056,6 +2057,69 @@ fn registered_move_capture() -> Game {
     game
 }
 
+/// CR 603.7b–c: a turn-duration watch stores the legal announced incarnation.
+fn registered_death_watch() -> Game {
+    use mtg_contracts::Instruction;
+    use mtg_contracts::kir::{Amount, Context, DelayedEvent, Node, PlayerExpr, Verb};
+
+    let mut catalog = FixtureCatalog::Witness.get().clone();
+    let spell = catalog
+        .definitions
+        .iter_mut()
+        .find(|d| d.name == "Unsummon")
+        .unwrap();
+    spell.source_labels = None;
+    let program = spell.spell.as_mut().unwrap();
+    program.targets[0].filter = Some(PermanentFilter::any());
+    program.instructions = vec![Instruction::Kernel {
+        source_block: 0,
+        node: Node::Delayed {
+            event: DelayedEvent::target_dies_this_turn(0),
+            capture_from: None,
+            program: Box::new(
+                SpellProgram::instructions(SpellTiming::Instant).with_instructions([
+                    Instruction::act(
+                        Verb::Draw {
+                            player: PlayerExpr::you(Context::Triggered),
+                            amount: Amount::fixed(1),
+                        },
+                        0,
+                    ),
+                ]),
+            ),
+        },
+    }];
+    spell.capabilities = spell.requirements();
+    let mut game = Game::new(
+        Board::new(catalog, "snapshot-delayed-death")
+            .seats(2)
+            .step(TurnStep::PrecombatMain)
+            .permanent_or_hand("Unsummon", 0, 0, true)
+            .permanent_or_hand("Sol Ring", 1, 1, false)
+            .permanent_or_hand("Island", 0, 0, false)
+            .libraries("Island", 4)
+            .prepare(),
+    );
+    Driver::cast(&mut game, CardId(0));
+    let watched = Driver::object(&game, 1);
+    Driver::pick_object(&mut game, watched);
+    Driver::pay(&mut game, &[2]);
+    for _ in 0..game.live_players().len() {
+        Driver::pass(&mut game);
+    }
+    Driver::request(&mut game, u64::MAX);
+    let value: Value = serde_json::from_str(&game.snapshot().unwrap()).unwrap();
+    let rows = value["state"]["resolution_triggers"].as_object().unwrap();
+    assert_eq!(rows.len(), 1);
+    let row = rows.values().next().unwrap();
+    assert_eq!(
+        row["capture"]["watched"],
+        serde_json::to_value(watched).unwrap()
+    );
+    assert_restorable(&game);
+    game
+}
+
 /// CR 400.7j, 603.7c: the capture and its committed instruction receipt.
 fn registered_exile_capture() -> Game {
     use mtg_contracts::Instruction;
@@ -2365,6 +2429,7 @@ fn snapshot_shape_fingerprint_is_pinned_to_snapshot_version() {
             registered_permanent_completion(),
             registered_move_capture(),
             registered_exile_capture(),
+            registered_death_watch(),
             restricted_mana_pool(),
             suspended_copy_targets(),
             suspended_repeated_mana(),

@@ -331,7 +331,7 @@ impl<'a> From<&'a ObjectBefore> for EventObjectEvidence<'a> {
 }
 
 impl EventBinding {
-    fn from_witness(
+    pub(super) fn from_witness(
         witness: &TriggerEventWitness,
         observers: &RulesTxn,
         after: &RulesTxn,
@@ -1193,7 +1193,7 @@ impl TriggerEventWitness {
         matches!(self, Self::PermanentLeftGame { .. })
             || matches!(self, Self::ZoneChange { change: m, .. } if m.from == Zone::Battlefield && m.destination != Zone::Battlefield)
     }
-    fn dies(&self) -> bool {
+    pub(super) fn dies(&self) -> bool {
         matches!(self, Self::ZoneChange { change: m, .. } if m.from == Zone::Battlefield && matches!(m.destination, Zone::Graveyard { .. }))
     }
     fn enters(&self) -> bool {

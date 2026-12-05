@@ -507,7 +507,7 @@ fn collect_triggers(
         let mut seen = BTreeSet::new();
         for witness in witnesses {
             txn.collect_designation_trigger(&occurrence.id, &witness)?;
-            txn.collect_resolution_step(&occurrence.id, &witness)?;
+            txn.collect_delayed_triggers(before, &occurrence.id, &witness)?;
             if witness.dies()
                 || witness.enters()
                 || matches!(

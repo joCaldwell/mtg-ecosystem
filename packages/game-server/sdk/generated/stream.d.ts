@@ -1506,7 +1506,6 @@ export type VisibleEffect =
       remaining?: ExactQuantity | null;
       to_object?: VisibleTarget | null;
       to_player?: number | null;
-      to_players?: number[] | null;
     }
   | {
       count: ExactQuantity;
@@ -3604,8 +3603,7 @@ export interface SearchSpec {
 }
 /**
  * CR 615.1, 615.7, 611.2a: a prevention effect a resolving spell or
- * ability creates. `to` names an announced recipient or a player set.
- * `by` names the damage
+ * ability creates. `to` names an announced recipient and `by` the damage
  * source; absent parts match every recipient or source. `Next` is the
  * CR 615.7 shield for exactly one recipient.
  *
@@ -3616,7 +3614,7 @@ export interface ResolvedPrevention {
   by?: PreventionSources | null;
   kind: DamageKindFilter;
   shield: PreventionShield;
-  to?: DamageTo | null;
+  to?: Ref | null;
 }
 /**
  * A bounded selection from a privately inspected library prefix (CR 608.2d,
@@ -3655,7 +3653,7 @@ export interface ManaRequirement {
   hybrid_mana?: ColorHybridSymbol[];
 }
 /**
- * CR 603.7b, 603.7c: a one-shot watch of an ordinary event pattern.
+ * CR 603.7b, 603.7c: a delayed watch of an ordinary event pattern.
  *
  * This interface was referenced by `StreamPage`'s JSON-Schema
  * via the `definition` "DelayedEvent".
@@ -3663,6 +3661,10 @@ export interface ManaRequirement {
 export interface DelayedEvent {
   next_turn_only?: boolean;
   pattern: EventPattern;
+  /**
+   * CR 603.7b: register through the end of the current turn.
+   */
+  this_turn?: boolean;
 }
 /**
  * CR 508.1b, 508.3a–e: the player or planeswalker that was actually
