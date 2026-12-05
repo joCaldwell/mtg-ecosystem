@@ -12,7 +12,7 @@ export { CardImage } from "./CardImage.tsx";
 export { CardLookupProvider, useCardLookup } from "./CardLookup.tsx";
 export { CardHoverProvider, useCardHover, useCardInspect, HOVER_DELAY_MS } from "./CardHover.tsx";
 export { CardSheet } from "./CardSheet.tsx";
-export { CardOpenProvider, CardRef } from "./CardRef.tsx";
+export { CardArtProvider, CardOpenProvider, CardRef } from "./CardRef.tsx";
 export { RichText, InlineText } from "./RichText.tsx";
 
 export { DeckThumbnail } from "./DeckThumbnail.tsx";

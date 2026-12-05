@@ -1,15 +1,16 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
 import { api } from "../../api/client.ts";
 import type { DeckState, Memory } from "../../api/client.ts";
 import { useQuery } from "../../api/useQuery.ts";
 import { faceOf } from "../../domain/table.ts";
-import { RichText } from "../../mtg/index.ts";
-import { Button, Dot, MultiSelect, TextArea, TextField } from "../../ui/index.ts";
+import { CardArtProvider, CardRef, RichText } from "../../mtg/index.ts";
+import { Button, Dot, Icon, MultiSelect, TextArea, TextField } from "../../ui/index.ts";
 import type { PlaytestController } from "./usePlaytest.ts";
 import styles from "./PlaytestNotes.module.css";
 
-/** The side drawer: deck-card tags, a playtest observation and the memories
- * already linked to the chosen card or the deck. Card state lives on the card. */
+/** The side drawer: the deck's checks or the chosen card's tags, a playtest
+ * observation and the memories already linked to that card or the deck. Card
+ * names in them carry the session's art. Card state lives on the card. */
 export function PlaytestNotes({
   controller: c,
   deck,
@@ -39,7 +40,7 @@ export function PlaytestNotes({
   const [tagName, setTagName] = useState(""),
     [tagError, setTagError] = useState<string | null>(null);
   const [tagBusy, setTagBusy] = useState(false),
-    [memoryStatus, setMemoryStatus] = useState<string | null>(null),
+    [memoryStatus, setMemoryStatus] = useState<{ text: string; failed: boolean } | null>(null),
     [savingMemory, setSavingMemory] = useState(false);
   const target = card ? card.oracle_id : null;
   useEffect(() => {
@@ -90,8 +91,8 @@ export function PlaytestNotes({
     const success = await c.saveObservation();
     setMemoryStatus(
       success
-        ? "Observation saved to the deck."
-        : "Save failed. Your text remains here; retry when ready.",
+        ? { text: "Observation saved to the deck.", failed: false }
+        : { text: "Save failed. Your text remains here; retry when ready.", failed: true },
     );
     setSavingMemory(false);
     if (success) {
@@ -100,107 +101,76 @@ export function PlaytestNotes({
     }
   }
   const draftCard = c.ui.draft.oracle_id ? s.cards[c.ui.draft.oracle_id] : null;
+  // Every name a session card goes by, front faces included, to its art.
+  const art = useMemo(() => {
+    const byName = new Map<string, string>();
+    for (const x of Object.values(s.cards)) {
+      if (!x.image_art_crop) continue;
+      for (const name of [x.name, ...x.name.split(" // ")]) byName.set(name.toLowerCase(), x.image_art_crop);
+    }
+    return (name: string) => byName.get(name.toLowerCase());
+  }, [s.cards]);
+  const [checksOpen, setChecksOpen] = useState(false), checksId = useId();
+  const checks = deck.checks, worst = checks.some((x) => x.severity === "error") ? "cut" : "warn";
   return (
-    <div className={styles.panel}>
-      <div className={styles.body}>
+    <CardArtProvider art={art}>
+      <div className={styles.panel}>
         {card && object ? (
-          <h3 className={styles.subject}>{faceOf(card, object.face).name}</h3>
-        ) : (
-          <details>
-            <summary>
-              Deck checks · {deck.checks.length}{" "}
-              {deck.checks.length === 1 ? "finding" : "findings"}
-            </summary>
-            <ul className={styles.findings}>
-              {deck.checks.map((finding) => (
-                <li key={finding.key}>
-                  <Dot tone={finding.severity === "error" ? "cut" : "warn"} />
-                  <span>
-                    <strong>{finding.title}</strong> {finding.detail}
-                  </span>
-                </li>
-              ))}
-              {!deck.checks.length && (
-                <li>
-                  <Dot tone="add" />
-                  <span>Deck checks are clear.</span>
-                </li>
-              )}
-            </ul>
-          </details>
-        )}
-        {card && (
-          <section className={styles.section}>
-            <h2>Deck-card tags</h2>
-            {entry && !object?.token ? (
-              <>
-                <MultiSelect
-                  label="Assign deck-card tags"
-                  placeholder={tagBusy ? "Saving tags…" : "Select tags"}
-                  options={tagDeck.tags.map((t) => ({
-                    value: String(t.id),
-                    label: t.name,
-                  }))}
-                  value={entry.tag_ids.map(String)}
-                  onChange={tag}
-                  footer={
-                    <div className={styles.row}>
-                      <TextField
-                        aria-label="New tag name"
-                        value={tagName}
-                        onChange={(e) => setTagName(e.target.value)}
-                        placeholder="New tag name"
-                      />
-                      <Button
-                        size="sm"
-                        disabled={tagBusy || !tagName.trim()}
-                        onClick={() => void createTag()}
-                      >
-                        Create tag
-                      </Button>
-                    </div>
-                  }
-                />
-              </>
+          <div className={styles.tags}>
+            <span className={styles.subject}><CardRef name={faceOf(card, object.face).name} /></span>
+            {entry && !object.token ? (
+              <MultiSelect
+                label="Assign deck-card tags"
+                placeholder={tagBusy ? "Saving tags…" : "Tags"}
+                options={tagDeck.tags.map((t) => ({ value: String(t.id), label: t.name }))}
+                value={entry.tag_ids.map(String)}
+                onChange={tag}
+                footer={
+                  <div className={styles.row}>
+                    <TextField aria-label="New tag name" value={tagName} onChange={(e) => setTagName(e.target.value)} placeholder="New tag name" />
+                    <Button size="sm" disabled={tagBusy || !tagName.trim()} onClick={() => void createTag()}>Create tag</Button>
+                  </div>
+                }
+              />
             ) : (
               <p className={styles.muted}>
-                {object?.token
+                {object.token
                   ? "Tokens have no deck-card entry. Save a card-linked observation instead."
                   : "This card is no longer in the saved deck. Card-linked observations are still available."}
               </p>
             )}
-            {tagError && (
-              <p role="alert" className={styles.error}>
-                {tagError}
-              </p>
-            )}
-          </section>
+            {tagError && <p role="alert" className={styles.error}>{tagError}</p>}
+          </div>
+        ) : checks.length ? (
+          <div className={styles.checks}>
+            <button type="button" className={styles.check} aria-expanded={checksOpen} aria-controls={checksId} onClick={() => setChecksOpen((o) => !o)}>
+              <Dot tone={worst} />
+              <span className={styles.checkTitle}>{checks[0]!.title}</span>
+              {checks.length > 1 && <span className={styles.checkCount} aria-label={`${checks.length} findings`}>{checks.length}</span>}
+              <Icon name="chevronDown" size={16} className={styles.chevron} />
+            </button>
+            <ul id={checksId} className={styles.findings} hidden={!checksOpen}>
+              {checks.map((finding) => (
+                <li key={finding.key}>
+                  <Dot tone={finding.severity === "error" ? "cut" : "warn"} />
+                  <span><strong>{finding.title}</strong> {finding.detail}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ) : (
+          <p className={styles.check}><Dot tone="add" /><span className={styles.checkTitle}>Deck checks are clear</span></p>
         )}
-        <section className={styles.section}>
-          <h2>Observation</h2>
-          <p className={styles.muted}>
-            About {draftCard ? draftCard.name : "the whole deck"}
-          </p>
+        <div className={styles.observation}>
+          {draftCard ? <CardRef name={draftCard.name} /> : <span className={styles.about}><Icon name="decks" size={14} />Whole deck</span>}
           {c.ui.draft.text && c.ui.draft.oracle_id !== target && (
-            <Button
-              size="sm"
-              onClick={() =>
-                c.editUi({
-                  draft: {
-                    ...c.ui.draft,
-                    oracle_id: target,
-                    request_id: crypto.randomUUID(),
-                  },
-                })
-              }
-            >
-              {target
-                ? "Link this draft to the selected card"
-                : "Make this a deck observation"}
+            <Button size="sm" onClick={() => c.editUi({ draft: { ...c.ui.draft, oracle_id: target, request_id: crypto.randomUUID() } })}>
+              {target ? "Link this draft to the selected card" : "Make this a deck observation"}
             </Button>
           )}
           <TextArea
             aria-label="Playtest observation"
+            placeholder="Observation"
             rows={5}
             value={c.ui.draft.text}
             onChange={(e) => {
@@ -208,32 +178,23 @@ export function PlaytestNotes({
               c.editUi({ draft: { ...c.ui.draft, text: e.target.value } });
             }}
           />
-          <Button
-            disabled={!c.ui.draft.text.trim() || savingMemory}
-            onClick={() => void saveMemory()}
-          >
-            {savingMemory ? "Saving observation…" : "Save observation"}
-          </Button>
-          {memoryStatus && <p role="status">{memoryStatus}</p>}
-        </section>
-        <section className={styles.section}>
-          <h2>Existing memories</h2>
-          {history.error && <p role="alert">{history.error}</p>}
-          {memories.map((m) => (
-            <div key={m.id} className={styles.memory}>
-              <RichText text={m.text} />
-              <small>
-                {m.author_display ?? m.author} ·{" "}
-                {m.deck_revision === null && "Global · "}
-                #{m.id}
-              </small>
-            </div>
-          ))}
-          {!memories.length && (
-            <p className={styles.muted}>No observations linked here yet.</p>
-          )}
-        </section>
+          <div className={styles.save}>
+            {memoryStatus && <p role="status" className={memoryStatus.failed ? styles.error : styles.muted}>{memoryStatus.text}</p>}
+            <button type="button" className={styles.go} disabled={!c.ui.draft.text.trim() || savingMemory} onClick={() => void saveMemory()}>
+              {savingMemory ? "Saving…" : "Save"}
+            </button>
+          </div>
+        </div>
+        {history.error && <p role="alert" className={styles.error}>{history.error}</p>}
+        {memories.map((m) => (
+          <article key={m.id} className={styles.memory}>
+            <RichText text={m.text} />
+            <small>
+              {m.author_display ?? m.author} · {m.deck_revision === null && "Global · "}#{m.id}
+            </small>
+          </article>
+        ))}
       </div>
-    </div>
+    </CardArtProvider>
   );
 }

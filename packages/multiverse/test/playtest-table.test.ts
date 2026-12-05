@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import type { PlaytestAction, PlaytestView, TableCard, TableObject } from "../web/src/api/client.ts";
 import { playtestActions } from "../web/src/features/playtest/playAdapter.ts";
 import { buildModel, cardMaker, liveStats, publicNames, type ModelOptions } from "../web/src/features/playtest/playModel.ts";
-import { describe, lineText, logTurns, publicEntry, type LogEntry } from "../web/src/features/playtest/playLog.ts";
+import { describe, lineText, logRuns, logTurns, openingSummary, publicEntry, type LogEntry } from "../web/src/features/playtest/playLog.ts";
 import { drawOffer } from "../web/src/features/playtest/drawOffer.ts";
 import { DEFAULT_TOGGLES, decodeToggles, nextTurn, stepBack, stepForward, stepTo } from "../web/src/features/playtest/phaseTrack.ts";
 import { bandSeats } from "../../game-ui/src/play-model.ts";
@@ -324,6 +324,31 @@ test("a new game's log starts at the step its frame names, and undoing it shows 
     ["Opening hand", ["Kept 7"]],
     ["Turn 1", ["Played Test Land"]],
   ]);
+});
+
+test("log runs merge single draws and name each other player once, for display only", () => {
+  const s = table([], {}, [opponent(1, { name: "Bob" }), opponent(2, { name: "Bob Smith" })]).session;
+  s.frame.turn = 1;
+  s.frame.step = 9;
+  s.log = [
+    { step: 1, turn: 0, seat: 0, kind: "mulligan", value: 1, count: 7 },
+    { step: 2, turn: 0, seat: 0, kind: "keep", value: 6, count: 1, private: true },
+    { step: 3, turn: 1, seat: 0, kind: "draw", count: 1, from: "library", to: "hand", private: true },
+    { step: 4, turn: 1, seat: 0, kind: "draw", count: 1, from: "library", to: "hand", private: true },
+    { step: 5, turn: 1, seat: 0, kind: "draw", count: 2, from: "library", to: "hand", private: true },
+    { step: 6, turn: 1, seat: 1, kind: "draw", count: 1, from: "library", to: "hand", private: true },
+    { step: 7, turn: 1, seat: 1, kind: "life", value: 37, delta: -3, target: 2 },
+    { step: 8, turn: 1, seat: 1, kind: "land", cards: ["land"], count: 1, from: "hand", to: "battlefield" },
+  ];
+  const stored = structuredClone(s.log);
+  const [opening, turn] = logTurns(s);
+  assert.equal(openingSummary(opening!), "Kept 6 · 1 mulligan");
+  assert.deepEqual(logRuns(s, turn!.lines).map((run) => [run.seat, run.lines.map((l) => l.text)]), [
+    [0, ["Drew 4 cards"]],
+    // Bob's run drops his name, but not the start of Bob Smith's.
+    [1, ["Drew a card", "Bob Smith lost 3 life (37)", "Played Test Land"]],
+  ]);
+  assert.deepEqual(s.log, stored);
 });
 
 test("log lines lead with a verb and state what actually happened", () => {

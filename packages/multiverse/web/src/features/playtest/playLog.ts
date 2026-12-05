@@ -7,8 +7,12 @@ export type LogEntry = Session["log"][number];
 export interface TurnCounts { drawn: number; lands: number; spells: number }
 /** A run of text, or a card's name the reader can point at. */
 export type LogPart = string | { readonly oracle: string; readonly name: string };
-export interface LogLine { key: string; parts: LogPart[]; text: string }
-export interface LogTurn { turn: number; label: string; counts: TurnCounts; lines: LogLine[] }
+/** `seat` is the player who acted; `entry` is the public view it was worded
+ * from (absent on the line a new game opens with). */
+export interface LogLine { key: string; parts: LogPart[]; text: string; seat: number; entry?: LogEntry }
+/** `played`: the lands and spells the turn put on the table, as everyone
+ * saw them, in order. */
+export interface LogTurn { turn: number; label: string; counts: TurnCounts; lines: LogLine[]; played: { oracle: string; seat: number }[] }
 
 /** The entries of the current game's timeline: the session keeps undone
  * entries for redo, and each entry names the step that produced it. A new
@@ -29,17 +33,18 @@ export function logTurns(session: Session): LogTurn[] {
   const turns: LogTurn[] = [];
   // A game started on this table opens its log with that line.
   const game = session.frame.game?.step;
-  if (game) turns.push({ turn: 0, label: "Opening hand", counts: { drawn: 0, lands: 0, spells: 0 }, lines: [{ key: `game.${game}`, parts: ["Started a new game"], text: "Started a new game" }] });
+  if (game) turns.push({ turn: 0, label: "Opening hand", counts: { drawn: 0, lands: 0, spells: 0 }, played: [], lines: [{ key: `game.${game}`, parts: ["Started a new game"], text: "Started a new game", seat: 0 }] });
   visibleLog(session).forEach((entry, index) => {
     let group = turns.at(-1);
     if (!group || group.turn !== entry.turn) {
-      group = { turn: entry.turn, label: entry.turn ? `Turn ${entry.turn}` : "Opening hand", counts: { drawn: 0, lands: 0, spells: 0 }, lines: [] };
+      group = { turn: entry.turn, label: entry.turn ? `Turn ${entry.turn}` : "Opening hand", counts: { drawn: 0, lands: 0, spells: 0 }, lines: [], played: [] };
       turns.push(group);
     }
     const counted = COUNTED[entry.kind as keyof typeof COUNTED];
     if (counted) group.counts[counted] += entry.count ?? entry.cards?.length ?? 1;
-    const parts = describe(session, entry);
-    group.lines.push({ key: `${entry.step}.${index}`, parts, text: lineText(parts) });
+    const parts = describe(session, entry), shown = publicEntry(entry), seat = entry.seat ?? 0;
+    if ((entry.kind === "land" || entry.kind === "cast") && shown.cards) group.played.push(...shown.cards.map((oracle) => ({ oracle, seat })));
+    group.lines.push({ key: `${entry.step}.${index}`, parts, text: lineText(parts), seat, entry: shown });
   });
   return turns;
 }
@@ -100,7 +105,7 @@ function into(entry: LogEntry, their: boolean): string {
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 /** A seat's name; a seat removed since keeps its number. */
-const seatName = (session: Session, seat: number) => session.frame.opponents?.[seat - 1]?.name ?? `Opponent ${seat}`;
+const seatName = (session: Session, seat: number) => session.frame.opponents?.[seat - 1]?.name || `Opponent ${seat}`;
 const LOSSES: Record<string, string> = { life: "at 0 life or less", poison: "to 10 poison counters", commander: "to 21 commander damage" };
 
 /** Entries that name their player themselves, or belong to the table. */
@@ -207,4 +212,53 @@ function sentence(session: Session, raw: LogEntry): LogPart[] {
     case "keep": return entry.count ? line(`Kept ${entry.value}, bottomed `) : [`Kept ${entry.value}`];
     case "deck": return [entry.on ? `Dealt ${entry.name ?? "a deck"} to ${who}` : `Put ${who} back to board only`];
   }
+}
+
+/** A run of consecutive lines by one player. */
+export interface LogRun { seat: number; lines: LogLine[] }
+const drawnCount = (line: LogLine | undefined) => {
+  const e = line?.entry;
+  return e?.kind === "draw" && !e.cards?.length && e.position !== "bottom" ? e.count ?? 1 : 0;
+};
+/** A turn's lines as the log panel shows them, without changing the log: one
+ * player's consecutive lines form a run, and a run by another player is named
+ * once, so its lines drop their leading name; consecutive unnamed draws read
+ * as one line ("Drew 9 cards"). */
+export function logRuns(session: Session, lines: readonly LogLine[]): LogRun[] {
+  const runs: LogRun[] = [];
+  for (const line of lines) {
+    let run = runs.at(-1);
+    if (!run || run.seat !== line.seat) runs.push(run = { seat: line.seat, lines: [] });
+    const prev = run.lines.at(-1), n = drawnCount(line), before = drawnCount(prev);
+    if (n && before && prev?.entry) {
+      const entry = { ...prev.entry, count: before + n };
+      const parts = describe(session, entry);
+      run.lines[run.lines.length - 1] = { ...prev, entry, parts, text: lineText(parts) };
+    } else run.lines.push(line);
+  }
+  for (const run of runs) {
+    if (!run.seat) continue;
+    const lead = `${seatName(session, run.seat)} `;
+    run.lines = run.lines.map((line) => {
+      const [first, ...rest] = line.parts;
+      // The actor's name only: a line led by another player's longer name
+      // that starts the same ("Bob Smith lost 3 life" in Bob's run) keeps it.
+      const target = line.entry?.target;
+      if (target && target !== run.seat && typeof first === "string" && first.startsWith(`${seatName(session, target)} `)) return line;
+      if (typeof first !== "string" || !first.startsWith(lead) || first.length === lead.length) return line;
+      const head = first.slice(lead.length), parts = [head[0]!.toUpperCase() + head.slice(1), ...rest];
+      return { ...line, parts, text: lineText(parts) };
+    });
+  }
+  return runs;
+}
+
+/** The opening as one phrase: your keep and mulligans, else its last line. */
+export function openingSummary(turn: LogTurn): string {
+  const yours = turn.lines.filter((line) => line.seat === 0);
+  const mulligans = yours.filter((line) => line.entry?.kind === "mulligan").length;
+  const kept = [...yours].reverse().find((line) => line.entry?.kind === "keep")?.entry?.value;
+  const m = mulligans ? plural(mulligans, "mulligan") : "";
+  if (kept != null) return m ? `Kept ${kept} · ${m}` : `Kept ${kept}`;
+  return m || (turn.lines.at(-1)?.text ?? "");
 }
