@@ -1,8 +1,10 @@
 // A lean reply: a saved table sent as its change from the table the request
 // was sent against, which the browser already holds. Undo history makes a
-// whole table mostly frames the browser has; a reply sends a frame only by
-// its index in the held table when its JSON is the same, so the expanded
-// table is the full reply's JSON exactly. Browser-safe: no server-only import.
+// whole table mostly history the browser has; a reply sends a frame or
+// history step only by its index in the held table when its JSON is the same,
+// so the expanded table is the full reply's JSON exactly. Browser-safe: no
+// server-only import.
+import type { FramedSession, FramedView, HistoryStep } from "./history.ts";
 import type { Frame, PlaytestLogEntry, PlaytestSession, PlaytestView } from "./model.ts";
 
 type Json = unknown;
@@ -11,9 +13,10 @@ type Record_ = Record<string, Json>;
  * (`patch`) or removed (`unset`). Kept keys keep their order; new keys follow
  * in the saved order, as JSON.stringify writes them. */
 export interface Patch { set?: Record_; patch?: Record<string, Patch>; unset?: string[] }
-/** A frame: the held table's frame at that index (past, current, future),
- * that frame changed, or a whole frame. */
-export type LeanFrame = { at: number } | { like: number; patch: Patch } | { frame: Frame };
+/** A frame, or a history step for a client that takes steps: the held
+ * table's at that index (past, current, future), that one changed, or whole. */
+type Entry = Frame | HistoryStep;
+export type LeanFrame = { at: number } | { like: number; patch: Patch } | { frame: Entry };
 export interface LeanPlaytest {
   /** The table the request was sent against. */
   base: { id: string; version: number };
@@ -44,12 +47,13 @@ const HISTORY = new Set(["frame", "past", "future", "log"]);
 const isRecord = (v: Json): v is Record_ => !!v && typeof v === "object" && !Array.isArray(v);
 // JSON leaves out undefined values, so a key holding one is absent.
 const keysOf = (o: Record_) => Object.keys(o).filter((k) => o[k] !== undefined);
-const restOf = (s: PlaytestSession): Record_ =>
+type Session = PlaytestSession | FramedSession;
+const restOf = (s: Session): Record_ =>
   Object.fromEntries(Object.entries(s).filter(([k]) => !HISTORY.has(k)));
-const framesOf = (s: PlaytestSession): Frame[] => [...s.past, s.frame, ...s.future];
+const framesOf = (s: Session): Entry[] => [...s.past, s.frame, ...s.future];
 
-/** Notes the table before a write. */
-export function hold(s: PlaytestSession): Held {
+/** Notes the table before a write, as the client holds it. */
+export function hold(s: Session): Held {
   const all = framesOf(s), frames = all.map((f) => JSON.stringify(f)), index = new Map<string, number>();
   frames.forEach((json, i) => { if (!index.has(json)) index.set(json, i); });
   return {
@@ -91,7 +95,7 @@ function apply(a: Json, p: Patch): Record_ {
 
 /** The saved table as a change from the held one, or null when only a full
  * reply says it exactly. */
-export function lean(held: Held, saved: PlaytestView): LeanPlaytest | null {
+export function lean(held: Held, saved: PlaytestView | FramedView): LeanPlaytest | null {
   const s = saved.session;
   if (keysOf(s as unknown as Record_).join() !== held.keys.join()) return null;
   const session = diff(held.rest, restOf(s), 2);
@@ -126,11 +130,11 @@ export function expandView(held: PlaytestView, reply: LeanPlaytest): PlaytestVie
   const s = held.session;
   if (s.id !== reply.base.id || s.version !== reply.base.version) throw new Error("A lean reply for another table");
   const all = framesOf(s);
-  const frame = (f: LeanFrame): Frame => {
+  const frame = (f: LeanFrame): Entry => {
     if ("frame" in f) return f.frame;
     const base = all["at" in f ? f.at : f.like];
     if (!base) throw new Error("A lean reply names a frame the held table lacks");
-    return "at" in f ? base : apply(base, f.patch) as unknown as Frame;
+    return "at" in f ? base : apply(base, f.patch) as unknown as Entry;
   };
   const frames = reply.frames.map(frame);
   const { from, keep, add } = reply.log;

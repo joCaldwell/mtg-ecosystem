@@ -1,6 +1,7 @@
 import { randomInt, randomUUID } from "./chance.ts";
 import { z } from "zod";
 import { ServiceError } from "../errors.ts";
+import { historyStepSchema, framesOf, restoreFrame, stepsOf, stepTo, type HistoryStep } from "./history.ts";
 
 export const ZONES = [
   "library",
@@ -276,8 +277,11 @@ export interface PlaytestSession {
   updated_at: string;
   cards: Record<string, TableCard>;
   frame: Frame;
-  past: Frame[];
-  future: Frame[];
+  /** The frames undo returns to, oldest first, and those redo returns to,
+   * the nearest last, each kept as a step from its neighbour toward `frame`
+   * (history.ts). */
+  past: HistoryStep[];
+  future: HistoryStep[];
   /** Every logged step of this timeline, including undone steps that redo can
    * restore: the current log is the entries up to `frame.step`. */
   log: PlaytestLogEntry[];
@@ -316,6 +320,7 @@ const seat = z.number().int().min(0).max(MAX_OPPONENTS);
 const opponentSeat = seat.min(1);
 const COUNTER_LIMIT = 1000000;
 const PAST_BOUND = "That would take a value past what the table can track";
+export const UNREADABLE = "The saved playtest cannot be read. It was preserved; explicitly start a new session to replace it.";
 // "__proto__" is the one name a JSON object cannot keep as a plain key.
 const counterName = z.string().trim().min(1).max(60).refine((name) => name !== "__proto__", "Choose another counter name");
 const moveObject = z.object({
@@ -811,9 +816,17 @@ export function applyAction(
   if (action.type === "undo" || action.type === "redo") {
     const from = action.type === "undo" ? session.past : session.future;
     const to = action.type === "undo" ? session.future : session.past;
-    const next = from.pop();
-    if (!next) throw new ServiceError(`Nothing to ${action.type}`);
-    to.push(session.frame);
+    const step = from.at(-1);
+    if (!step) throw new ServiceError(`Nothing to ${action.type}`);
+    let next: Frame;
+    try {
+      // Read as a current frame is, with defaults for fields added since.
+      next = frameSchema.parse(restoreFrame(session.frame, step)) as Frame;
+    } catch {
+      throw new ServiceError(UNREADABLE, 422);
+    }
+    from.pop();
+    to.push(stepTo(next, session.frame));
     session.frame = next;
     if (next.game) session.deck_revision = next.game.deck_revision;
     return;
@@ -844,16 +857,22 @@ export function applyAction(
   }
   if (action.type === "new-game") {
     // The games before it name the revision they were dealt from.
-    for (const old of [before, ...session.past]) old.game ??= { step: 0, deck_revision: session.deck_revision };
+    let past: Frame[];
+    try {
+      past = framesOf({ frame: before, past: session.past, future: [] }).past;
+    } catch {
+      throw new ServiceError(UNREADABLE, 422);
+    }
+    for (const old of [before, ...past]) old.game ??= { step: 0, deck_revision: session.deck_revision };
+    session.past = stepsOf(before, past);
     session.deck_revision = next!.deck_revision;
   }
-  session.past.push(before);
+  session.past.push(stepTo(session.frame, before));
   if (session.past.length > 100) session.past.shift();
   session.future = [];
   // The log is keyed to steps instead of stored in each frame or rebuilt from
-  // the history: frames are snapshots, not actions, and only the last 100
-  // stay, so a derived log would lose early turns, while a log inside every
-  // frame would be copied into each of those 100 snapshots. Undo and redo
+  // the history: history steps are table changes, not actions, and only the
+  // last 100 stay, so a derived log would lose early turns. Undo and redo
   // only swap frames; the current log is the entries up to the frame's step.
   // Totals live in the frame (stats), so trimming the log never changes them.
   // A new action after undo replaces the undone steps, so their
@@ -1616,7 +1635,7 @@ const frameObject = z.object({
 });
 // A frame saved before the game totals starts them at zero, counting from
 // its turn; one saved during the opening hand has missed nothing.
-const frameSchema = z.preprocess((raw) => {
+export const frameSchema = z.preprocess((raw) => {
   if (!raw || typeof raw !== "object" || "stats" in raw) return raw;
   const turn = (raw as { turn?: unknown }).turn;
   const since = typeof turn === "number" && turn > 0 ? turn : null;
@@ -1664,8 +1683,8 @@ export const sessionSchema = z.object({
     }),
   ),
   frame: frameSchema,
-  past: z.array(frameSchema).max(100),
-  future: z.array(frameSchema).max(100),
+  past: z.array(historyStepSchema).max(100),
+  future: z.array(historyStepSchema).max(100),
   // A factory: sessions saved before the log get their own empty log.
   log: z.array(logSchema).max(LOG_LIMIT).default(() => []),
   ui: uiSchema.required(),
