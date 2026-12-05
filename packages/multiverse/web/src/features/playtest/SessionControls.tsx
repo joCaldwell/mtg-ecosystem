@@ -81,7 +81,7 @@ export function SessionControls({
           { id: "shuffle", label: "Shuffle library", disabled: !playing || busy, onSelect: () => onAction({ type: "shuffle", ...mine }) },
           { id: "token", label: "Create token…", disabled: !playing || busy, onSelect: onCreateToken },
           { id: "proliferate", label: "Proliferate…", disabled: !playing || busy, onSelect: onProliferate },
-          { id: "random", label: "Random number…", onSelect: onRandomNumber },
+          { id: "random", label: "Roll dice…", onSelect: onRandomNumber },
           { id: "text", label: settings.textCards ? "Show card images" : "Show text cards", separated: true,
             onSelect: () => onSettings({ ...settings, textCards: !settings.textCards }) },
           { id: "activation", label: settings.activation === "click" ? "Tap with a double-click" : "Tap with a single click",
