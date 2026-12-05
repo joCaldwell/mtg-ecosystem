@@ -1941,12 +1941,11 @@ fn refs(
     }
     walker.walk(0, role)?;
     walker.resolve_players()?;
-    // CR 113.10: a granted ability's references belong to its own scope.
-    if walker
-        .out
-        .iter()
-        .any(|row| entry_path(row).contains("/abilities/"))
-    {
+    // CR 113.10: a quoted granted ability's references belong to its own
+    // scope (`walker.granted`). A keyword grant's operands ("protection
+    // from its own colors") and a cost change's `abilities` scope are not
+    // quoted bodies and stay in the block's.
+    if walker.out.iter().any(|row| in_quoted(entry_path(row))) {
         return Err(no("scope:granted-ability"));
     }
     walker.out.append(&mut walker.granted);
@@ -5504,5 +5503,29 @@ mod tests {
             with_duration(json!({"ref": "it"})).unwrap_err().0,
             "other:context"
         );
+    }
+
+    /// CR 113.10: the granted-ability guard in [`refs`] refuses a block
+    /// entry only inside a quoted ability a static grants. A keyword
+    /// grant's operand (Earnest Fellowship's "protection from its own
+    /// colors") and a cost change's `abilities` scope (Strong Back's equip
+    /// cost) stay in the block's own scope.
+    #[test]
+    fn the_granted_ability_guard_reads_only_quoted_bodies() {
+        for quoted in [
+            "/effect/modifiers/0/abilities/0/ability",
+            "/effect/modifiers/0/abilities/1/ability/effect/what",
+            "/effect/abilities/0/ability/trigger/what",
+        ] {
+            assert!(in_quoted(quoted), "{quoted}");
+        }
+        for outer in [
+            "/effect/modifiers/0/abilities/0/keyword/from/0/what",
+            "/effect/scope/abilities/filter/targets",
+            "/effect/modifiers/0/forEach/attachedTo",
+            "/effect/abilities/0/abilityless",
+        ] {
+            assert!(!in_quoted(outer), "{outer}");
+        }
     }
 }
