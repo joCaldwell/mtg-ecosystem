@@ -1,7 +1,7 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from 'react';
 import { PLAY_DRAG_TYPE, PlayContext, usePlay, type PlayContextValue } from './play-context.ts';
 import { useDrop } from './play-drop.tsx';
-import { attachmentTree, bandFit, bandSeats, decodeHandles, fitLane, groupCards, guardAdapter, liveSeatChoices, liveSelection, viewerModel, type SeatChoice, type PlayAdapter, type PlayCard, type PlayDrawer, type PlayFace, type PlayLane, type PlayMenuItem, type PlayMenuTarget, type PlayPile, type PlaySeat, type PlaySettings, type PlayTableModel, type PlayZone } from './play-model.ts';
+import { attachmentTree, bandSeats, decodeHandles, fitLane, groupCards, guardAdapter, liveSelection, viewerModel, type PlayAdapter, type PlayCard, type PlayDrawer, type PlayFace, type PlayLane, type PlayMenuItem, type PlayMenuTarget, type PlayPile, type PlaySeat, type PlaySettings, type PlayTableModel, type PlayZone } from './play-model.ts';
 import { PlayCounterPanel } from './PlayCounters.tsx';
 import { PlayCardView, PlayFaceView } from './PlayCard.tsx';
 import { PlaySeatView } from './PlaySeat.tsx';
@@ -235,29 +235,17 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
     return () => observer.disconnect();
   }, []);
   const opening = model.handReveal === 'full';
-  // Seats start collapsed while they control nothing and open once they
-  // do; a seat the player toggles keeps that until it gains its first
-  // permanent or loses its last, which forgets the choice.
-  const [toggled, setToggled] = useState<ReadonlyMap<string, SeatChoice>>(new Map());
   // Every player has a chip in the band, the viewer's among them, in an order
   // that never changes: showing another seat's board only marks its chip.
   const shownSeat = opening ? undefined : access.find(({ seat }) => seat.id === focusId && seat.battlefield && !seat.out);
-  const band = useMemo(() => bandSeats(model, shownSeat?.seat.id, toggled, opening), [model, shownSeat, toggled, opening]);
-  useEffect(() => { setToggled((prev) => liveSeatChoices(prev, bandSeats(model, undefined, new Map()).map(({ seat }) => seat))); }, [model]);
-  const seats = useMemo(() => band.map((entry) => {
-    const { seat, self, shown, natural } = entry;
-    // A shown seat's lane is the board: its chip folds to its strip.
-    return { ...entry, groups: self ? [] : groupCards(seat.cards), open: !self && !shown && natural, readOnly: view.readOnly(seat.id) };
-  }), [band, view]);
-  const toggleSeat = useCallback((id: string, open: boolean, empty: boolean) => {
-    setToggled((prev) => new Map(prev).set(id, { open: !open, empty }));
-  }, []);
+  const seats = useMemo(() => bandSeats(model, shownSeat?.seat.id, opening).map((entry) => ({ ...entry, readOnly: view.readOnly(entry.seat.id) })),
+    [model, shownSeat, opening, view]);
   const fit = useMemo(() => {
     if (!box) return null;
     const rows = (shownSeat?.seat.battlefield ?? model.battlefield).map((row) => row.map((lane) => fitLane(lane.cards)));
     if (model.stack?.cards.length) rows[0] = [...(rows[0] ?? []), fitLane(model.stack.cards)];
-    return fitCards({ ...box, rows, hand: model.hand.cards.length, opening, seats: bandFit(band) });
-  }, [box, model, opening, band, shownSeat]);
+    return fitCards({ ...box, rows, hand: model.hand.cards.length, opening, seats: seats.map(({ seat }) => ({ out: Boolean(seat.out) })) });
+  }, [box, model, opening, seats, shownSeat]);
   const sizing = (fit ? {
     '--game-card-w': `${fit.card}px`, '--game-hand-w': `${fit.hand}px`, '--game-hand-step': `${fit.handStep}px`,
   } : {}) as CSSProperties;
@@ -382,8 +370,7 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
       <div ref={layout} className={styles.layout} style={sizing} data-reveal={model.handReveal ?? 'peek'} data-seats={seats.length > 0 || undefined}>
         <div className={styles.felt} aria-hidden="true" />
         {seats.length > 0 && <div className={styles.seats} role="group" aria-label="Players" data-scroll={fit?.seatScroll || undefined}>
-          {seats.map(({ seat, groups, open, shown, readOnly, self, player, handle }, i) => <PlaySeatView key={seat.id} seat={seat} groups={groups} open={open}
-            onToggle={() => toggleSeat(seat.id, open, seat.cards.length === 0)} card={fit?.seatCards[i]} gap={fit?.seatGaps[i]}
+          {seats.map(({ seat, shown, readOnly, self, player, handle }, i) => <PlaySeatView key={seat.id} seat={seat}
             width={fit?.seatWidths[i]} lit={lit === seat.id} self={self} shown={shown} readOnly={readOnly} handle={handle}
             // The viewer's chip returns to their own board; another shown board's chip unshows it.
             onShow={shown && (self || player) ? undefined : self || shown ? () => setFocus(null) : seat.battlefield && !seat.out ? () => setFocus(seat.id) : undefined} />)}
@@ -409,7 +396,7 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
             {model.player.zones.map((zone) => <ZoneView key={zone.id} zone={zone} />)}
           </div>}
           <div className={styles.piles} data-dim={board ? '' : undefined}>{model.piles.map((pile) => <PileView key={pile.id} pile={pile}
-            open={Boolean(overlay) && overlayPlacement === 'pile' && overlayAnchor === pile.id} />)}</div>
+            open={Boolean(overlay) && overlayPlacement !== 'dock' && overlayAnchor === pile.id} />)}</div>
         </aside>
         {overlay && overlayPlacement === 'pile' && <div className={styles.scrim} aria-hidden="true" />}
         {overlay && <div ref={overlayRef} className={styles.overlay} data-dock={overlayPlacement === 'dock' || undefined}

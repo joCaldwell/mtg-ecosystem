@@ -5,7 +5,7 @@ import { playtestActions } from "../web/src/features/playtest/playAdapter.ts";
 import { buildModel, cardMaker, liveStats, publicNames, type ModelOptions } from "../web/src/features/playtest/playModel.ts";
 import { describe, lineText, logTurns, publicEntry, type LogEntry } from "../web/src/features/playtest/playLog.ts";
 import { drawOffer } from "../web/src/features/playtest/drawOffer.ts";
-import { bandFit, bandSeats } from "../../game-ui/src/play-model.ts";
+import { bandSeats } from "../../game-ui/src/play-model.ts";
 import { fitCards } from "../../game-ui/src/play-fit.ts";
 
 // Placeholder cards: the adapter reads only type lines and face counts.
@@ -53,7 +53,7 @@ function recorder(view: PlaytestView, shown = 0, side = 0) {
     if (resolved) sent.push(resolved);
   }, {
     openViewer: (zone, search) => opened.push(search ? `${zone} search` : zone),
-    askCount: (kind) => opened.push(`count ${kind}`),
+    openLibrary: () => opened.push("library panel"),
     openToken: (seat) => opened.push(`token ${seat}`),
     askAttack: (ids, seat) => opened.push(`attack ${seat}: ${ids.join(" ")}`),
     chooseDeck: (seat) => opened.push(`deck ${seat}`),
@@ -233,7 +233,7 @@ test("double-click and Play/Cast carry the intent: lands are played, spells go t
   ]);
 });
 
-test("the library opens on a count prompt; its top shows only when revealed, and never during a look", () => {
+test("the library opens its panel; its top shows only when revealed, and never during a look", () => {
   const view = table([object("a", "creature"), object("b", "walker")], { library: ["a", "b"] });
   const library = (o = options) => buildModel(view, o).piles.find((p) => p.id === "library")!;
   assert.equal(library().top ?? null, null);
@@ -249,17 +249,19 @@ test("the library opens on a count prompt; its top shows only when revealed, and
   assert.equal(library({ ...options, looking: true }).top ?? null, null);
   assert.equal(library({ ...options, looking: true }).revealed, false);
   const { play, sent, opened } = recorder(view);
-  const items = play.adapter.pileMenu!("library");
-  const pick = (id: string) => items.find((item) => item.id === id)!.onSelect!();
-  assert.equal(items.find((item) => item.id === "top-revealed")?.label, "Stop revealing the top card");
-  pick("mill"); pick("draw-bottom"); pick("reveal"); pick("top-revealed"); pick("look"); pick("search"); pick("mill-several");
+  // One panel replaces the pile's menu: a right-click opens it like a click.
+  assert.equal(play.adapter.pileMenu, undefined);
+  const items = play.libraryActions();
+  const pick = (id: string) => items.find((item) => item.id === id)!.onSelect();
+  assert.deepEqual(items.map((item) => item.id), ["search", "shuffle", "draw-bottom", "reveal", "top-revealed"]);
+  assert.equal(items.find((item) => item.id === "top-revealed")?.checked, true);
+  pick("shuffle"); pick("draw-bottom"); pick("reveal"); pick("top-revealed"); pick("search");
   play.adapter.openPile!("library");
   play.adapter.openPile!("graveyard");
   assert.deepEqual(sent, [
-    { type: "mill", count: 1 }, { type: "draw", count: 1, bottom: true }, { type: "reveal" }, { type: "top-revealed", value: false },
+    { type: "shuffle" }, { type: "draw", count: 1, bottom: true }, { type: "reveal" }, { type: "top-revealed", value: false },
   ]);
-  assert.deepEqual(opened, ["count look", "library search", "count mill", "count look", "graveyard"]);
-  assert.deepEqual(play.adapter.pileMenu!("graveyard"), []);
+  assert.deepEqual(opened, ["library search", "library panel", "graveyard"]);
 });
 
 test("day and night are the game's, set from the header, not player toggles", () => {
@@ -621,12 +623,12 @@ test("a seat playing a deck shows its own side: hand, piles, panel and library a
   assert.ok(!yours.opponents![0]!.damage.some((badge) => badge.key === "damage:c1"), "never its own commander under its own control");
 
   const { play, sent } = recorder(view, 1, 1);
-  play.adapter.pileMenu!("library").find((item) => item.id === "draw")!.onSelect!();
+  play.libraryActions().find((item) => item.id === "draw-bottom")!.onSelect();
   play.adapter.adjustPlayer!("poison", 1);
   play.adapter.menu({ id: "bear", ids: ["bear"], group: ["bear"], zone: "battlefield" }).find((item) => item.id === "take-control")!.onSelect!();
   play.tokenCopy(["bear"]);
   assert.deepEqual(sent, [
-    { type: "draw", count: 1, seat: 1 },
+    { type: "draw", count: 1, bottom: true, seat: 1 },
     { type: "player-counter", name: "poison", delta: 1, seat: 1 },
     { type: "control", ids: ["bear"], seat: 1 },
     { type: "token", copy_id: "bear", for: 1 },
@@ -743,18 +745,17 @@ test("playing another seat's side moves no chip: yours stays yours and first, th
     object(`t${n}`, oracle, { owner: 2, controller: 2, row: n < 2 ? "creatures" : n < 6 ? "permanents" : "lands" }));
   const view = table([...mine, ...theirs], { battlefield: [...mine, ...theirs].map((o) => o.id) }, [opponent(1), opponent(2)]);
   const shown = buildModel(view, options), side = buildModel(view, { ...options, side: 2 });
-  const shownBand = bandSeats(shown, "opponent:2", new Map()), sideBand = bandSeats(side, undefined, new Map());
-  const chips = (band: typeof shownBand) => band.map(({ seat, self, shown: board, handle }) =>
-    ({ id: seat.id, self, shown: board, handle: handle ?? null, cards: seat.cards.map((card) => card.id).sort() }));
-  assert.deepEqual(chips(shownBand).map(({ id, self }) => [id, self]), [["player", true], ["opponent:1", false], ["opponent:2", false]]);
-  assert.deepEqual(chips(sideBand).map(({ id, self, cards }) => [id, self, cards.length]), chips(shownBand).map(({ id, self, cards }) => [id, self, cards.length]));
+  const shownBand = bandSeats(shown, "opponent:2"), sideBand = bandSeats(side, undefined);
+  const chips = (band: typeof shownBand) => band.map(({ seat, self }) => [seat.id, self, Boolean(seat.out)]);
+  assert.deepEqual(chips(shownBand).map(([id, self]) => [id, self]), [["player", true], ["opponent:1", false], ["opponent:2", false]]);
+  assert.deepEqual(chips(sideBand), chips(shownBand));
   // Your chip's edits name your seat; the side's chip names its own.
   assert.deepEqual(sideBand.map(({ handle }) => handle), ["player", "opponent:1", "opponent:2"]);
   assert.deepEqual(sideBand.map(({ shown: board }) => board), [false, false, true]);
   const fit = (model: typeof shown, band: typeof shownBand, rows: typeof shown.battlefield) =>
-    fitCards({ width: 1440, height: 846, hand: 7, opening: false, seats: bandFit(band), rows: rows.map((row) => row.map((lane) => ({ slots: lane.cards.length, tapped: 0, tucked: 0, attached: 0 }))) });
+    fitCards({ width: 1440, height: 846, hand: 7, opening: false, seats: band.map(({ seat }) => ({ out: Boolean(seat.out) })), rows: rows.map((row) => row.map((lane) => ({ slots: lane.cards.length, tapped: 0, tucked: 0, attached: 0 }))) });
   const before = fit(shown, shownBand, shown.opponents!.find((seat) => seat.id === "opponent:2")!.battlefield!);
   const after = fit(side, sideBand, side.battlefield);
   assert.deepEqual(after.seatWidths, before.seatWidths);
-  assert.equal(new Set(before.seatWidths).size > 1, true, `${before.seatWidths}`);
+  assert.equal(new Set(before.seatWidths).size, 1, `${before.seatWidths}`);
 });
