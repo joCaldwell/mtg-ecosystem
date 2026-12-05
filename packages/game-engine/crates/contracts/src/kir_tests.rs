@@ -3832,3 +3832,114 @@ fn mana_quantity_rules_cannot_function_in_hidden_or_off_board_zones() {
     permanent.characteristics.kind = CardKind::Instant;
     assert!(ability.validate_static(&permanent).is_err());
 }
+
+/// CR 603.12: "When you do" reads the controller's own action immediately
+/// before it, whose result amount counts it (`performed_producer`). Every
+/// other producer, verb or actor rejects by name.
+#[test]
+fn performed_reflexive_triggers_read_only_the_adjacent_own_action() {
+    use crate::{Instruction, ManaCost, SpellProgram, SpellTiming};
+
+    let enters = TriggerCondition::on(EventPattern::self_enters());
+    let env = Env {
+        granted: false,
+        context: Context::Triggered,
+        source_zone: crate::FunctioningZone::Battlefield,
+        targets: &[],
+        event: Some(&enters),
+        announced_x: false,
+        single_cost_object: false,
+    };
+    let you = || PlayerExpr::you(Context::Triggered);
+    let reflexive = |step| {
+        let mut program = SpellProgram::instructions(SpellTiming::Instant);
+        program.instructions.push(Instruction::Kernel {
+            node: gain(you(), Amount::fixed(1)),
+            source_block: 0,
+        });
+        Node::Reflexive {
+            when: ReflexiveWhen::Performed { step },
+            program: Box::new(program),
+        }
+    };
+    let mill = |player| {
+        Node::Do(Verb::Mill {
+            player,
+            amount: Amount::fixed(4),
+        })
+    };
+    let may = |chooser, node| Node::Optional {
+        chooser,
+        node: Box::new(node),
+    };
+    let rejected = |nodes: Vec<Node>, detail: &str| match check(&Node::Seq(nodes), &env) {
+        Err(KirError::Unaudited(found)) => assert_eq!(found, detail),
+        other => panic!("{detail}: {other:?}"),
+    };
+    check(&Node::Seq(vec![mill(you()), reflexive(0)]), &env).unwrap();
+    check(
+        &Node::Seq(vec![may(you(), mill(you())), reflexive(0)]),
+        &env,
+    )
+    .unwrap();
+    rejected(
+        vec![mill(you()), gain(you(), Amount::fixed(1)), reflexive(0)],
+        "reflexive trigger producer adjacency",
+    );
+    // A payment's reflexive trigger is `Paid`, inside its `IfPays`.
+    rejected(
+        vec![
+            Node::IfPays {
+                payer: you(),
+                payment: ResolutionCost::mana(ManaCost {
+                    generic: 1.into(),
+                    colored: vec![],
+                }),
+                required: false,
+                node: Box::new(mill(you())),
+            },
+            reflexive(0),
+        ],
+        "reflexive trigger producer",
+    );
+    // Damage's result amount is not yet checked as "you do" (CR 120.4b),
+    // nor a move whose destination is not a result zone.
+    for verb in [
+        Verb::Draw {
+            player: you(),
+            amount: Amount::fixed(1),
+        },
+        Verb::Damage {
+            source: Ref::Source,
+            to: DamageTo::Players { players: you() },
+            amount: Amount::fixed(2),
+        },
+        Verb::Move {
+            what: SetExpr::One {
+                object: Ref::Source,
+            },
+            to: Destination::OwnerHand,
+        },
+    ] {
+        rejected(
+            vec![Node::Do(verb), reflexive(0)],
+            "reflexive trigger performed verb",
+        );
+    }
+    for actor in [
+        mill(PlayerExpr::EachPlayer),
+        mill(PlayerExpr::opponents(Context::Triggered)),
+        may(
+            PlayerExpr::event(EventPlayerRole::ControllerOfEventObject),
+            mill(you()),
+        ),
+    ] {
+        let label = format!("{actor:?}");
+        match check(&Node::Seq(vec![actor, reflexive(0)]), &env) {
+            Err(KirError::Unaudited(found)) => {
+                assert_eq!(found, "reflexive trigger actor", "{label}")
+            }
+            other => panic!("{label}: {other:?}"),
+        }
+    }
+}

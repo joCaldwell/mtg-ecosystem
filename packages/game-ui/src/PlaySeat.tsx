@@ -109,7 +109,7 @@ export function PlaySeatView({ seat, width, lit = false, self = false, shown: sh
     }}>
     {step(-1)}
     <LifeRing life={seat.life}>
-      {editing && setLife ? <input className={styles.lifeInput} aria-label={`${seat.name} life total`} type="number" defaultValue={seat.life}
+      {editing && setLife ? <input className={styles.lifeInput} aria-label={`${seat.name} life total`} type="number" inputMode="numeric" defaultValue={seat.life}
         ref={(el) => { el?.focus(); el?.select(); }}
         onBlur={(e) => { const n = Number(e.currentTarget.value); if (Number.isInteger(n) && n !== seat.life) setLife(n, handle); setEditing(false); }}
         onKeyDown={(e) => {

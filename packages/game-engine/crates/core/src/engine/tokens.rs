@@ -324,7 +324,7 @@ impl RulesTxn {
         spec: TokenCreationSpec,
         tapped: bool,
         cause: (BatchCause, &[u32]),
-    ) -> Result<Vec<EventFacts>, String> {
+    ) -> Result<Vec<(OccurrenceId, EventFacts)>, String> {
         create_evaluated_tokens(self, quantities, spec, tapped, cause)
     }
 
@@ -539,7 +539,7 @@ fn create_evaluated_tokens(
     spec: TokenCreationSpec,
     tapped: bool,
     (cause, path): (BatchCause, &[u32]),
-) -> Result<Vec<EventFacts>, String> {
+) -> Result<Vec<(OccurrenceId, EventFacts)>, String> {
     let creators: Vec<_> = quantities
         .into_iter()
         .filter(|(_, count)| *count > Quantity::zero())
@@ -603,7 +603,7 @@ fn create_evaluated_tokens(
     Ok(batch
         .occurrences
         .into_iter()
-        .map(|row| row.actual)
+        .map(|row| (row.id, row.actual))
         .collect())
 }
 fn apply_token_creation(

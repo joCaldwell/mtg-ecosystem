@@ -83,7 +83,7 @@
 }
 .turn b { color: var(--text); font-weight: 650; }
 .rule { flex: none; width: 1px; height: 20px; margin-inline: 4px; background: var(--line); }
-.track { display: flex; align-items: center; gap: 2px; }
+.track { display: flex; align-items: center; gap: 4px; }
 .step {
   position: relative;
   display: inline-flex;
@@ -99,15 +99,6 @@
   white-space: nowrap;
   cursor: pointer;
   transition: background var(--fast), color var(--fast);
-}
-.step + .step::before {
-  content: "";
-  position: absolute;
-  inset-inline-start: -2px;
-  width: 2px;
-  height: 2px;
-  border-radius: 50%;
-  background: rgb(255 255 255 / .22);
 }
 .step[data-passed] { color: var(--muted); }
 .step[data-skipped]:not([aria-current]) { text-decoration: line-through rgb(255 255 255 / .3); }
@@ -323,7 +314,6 @@
    key away (Space, Shift+Space). */
 @media (max-width: 75rem) {
   .step:not([aria-current]) { display: none; }
-  .step::before { display: none; }
 }
 @media (max-width: 52rem) {
   .title, .turn, .dayNight, .center > .rule, .turnRow > .rule { display: none; }
