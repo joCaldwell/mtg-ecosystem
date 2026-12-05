@@ -189,6 +189,35 @@ fn moves_graveyard_cards(txn: &RulesTxn, what: &SetExpr) -> Result<bool, String>
         _ => false,
     })
 }
+/// CR 400.7, 608.2b: the live spell named by the announced slot. Only
+/// the checked owner-hand Move reads this arm of a target as an object.
+fn stack_move_target<'a>(
+    txn: &'a RulesTxn,
+    what: &SetExpr,
+) -> Result<Option<&'a StackInstance>, String> {
+    let SetExpr::One {
+        object: Ref::Target { slot },
+    } = what
+    else {
+        return Ok(None);
+    };
+    let frame = txn.kernel_root()?;
+    let slot = *slot as usize;
+    let invocation = txn.entry(frame.stack_id)?;
+    let Some(target) = txn.bound_stack_target(invocation, slot) else {
+        return Ok(None);
+    };
+    if frame.legal_targets.get(slot) != Some(&true) {
+        return Ok(None);
+    }
+    Ok(txn.state.rules.stack.iter().find(|entry| {
+        entry.id == *target
+            && entry.kind.is_spell()
+            && entry
+                .source
+                .is_some_and(|source| txn.zone(source) == Some(Zone::Stack))
+    }))
+}
 fn move_members(
     txn: &RulesTxn,
     task: &Task,
@@ -230,6 +259,9 @@ fn move_members(
             }
             _ => Resolved::Absent(AbsentReason::NoEventMember),
         });
+    }
+    if let Some(spell) = stack_move_target(txn, what)? {
+        return Ok(Resolved::Present(vec![spell.source_id()?]));
     }
     let graveyard = txn.moves_graveyard_cards(what)?;
     let frame = txn.kernel_root()?;
@@ -519,6 +551,9 @@ fn commit_moves(
         None
     };
     let mut live = surviving_move_members(rules_txn, &what, objects)?;
+    let stack_move = stack_move_target(rules_txn, &what)?
+        .filter(|spell| spell.source.is_some_and(|source| live.contains(&source)))
+        .map(|spell| spell.id);
     let placements = library_placements(rules_txn, &to, &mut live, orders)?;
     // CR 401.4: each owner's cards go beneath their library in a random
     // order, drawn from that owner's seat-local stream.
@@ -661,6 +696,18 @@ fn commit_moves(
                 .transpose()
         }
     })?;
+    // CR 400.7, 405.1: retire the exact spell once its movement has
+    // settled. During a replacement question it still belongs on the stack.
+    if let Some(stack) = stack_move {
+        let position = rules_txn
+            .state
+            .rules
+            .stack
+            .iter()
+            .position(|entry| entry.id == stack)
+            .ok_or("settled spell missing from stack")?;
+        rules_txn.unstack(position)?;
+    }
     let mut result = StepResult {
         amount: Some(Quantity::zero()),
         ..StepResult::default()
@@ -738,6 +785,7 @@ fn surviving_move_members(
     objects: &[ObjectId],
 ) -> Result<Vec<ObjectId>, String> {
     let graveyard = txn.moves_graveyard_cards(what)?;
+    let spell = stack_move_target(txn, what)?.and_then(|spell| spell.source);
     let captured = if matches!(
         what,
         SetExpr::One {
@@ -772,6 +820,9 @@ fn surviving_move_members(
                             role: kir::EventObjectRole::ZoneChangeSuccessor,
                         },
                 } => txn.move_event_successor_present(*o),
+                SetExpr::One {
+                    object: Ref::Target { .. },
+                } if spell.is_some() => spell == Some(*o),
                 _ => txn.move_member_present(*o, graveyard),
             }) && txn.is_live(txn.state.rules.cards[&o.card].owner)
         })

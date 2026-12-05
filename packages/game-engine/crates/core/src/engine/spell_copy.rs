@@ -241,8 +241,9 @@ impl RulesTxn {
         &mut self,
         original: CopyTarget,
         candidate: Option<&Candidate<Rules>>,
+        mixed: bool,
     ) -> Result<CopyTarget, String> {
-        changed_copy_target(self, original, candidate)
+        changed_copy_target(self, original, candidate, mixed)
     }
 
     #[inline]
@@ -432,13 +433,15 @@ fn valid_copy_target(
     let known_object = |object: ObjectId| txn.state.rules.cards.contains_key(&object.card);
     match target {
         CopyTarget::Object { object, handles } => {
-            !matches!(
+            matches!(
                 spec.domain,
-                TargetDomain::AnyPlayer
-                    | TargetDomain::OpponentPlayer
-                    | TargetDomain::AnyDamageTarget
-                    | TargetDomain::PlayerOrPlaneswalker
-                    | TargetDomain::Stack { .. }
+                TargetDomain::BattlefieldPermanent
+                    | TargetDomain::ControlledBattlefieldPermanent
+                    | TargetDomain::GraveyardCard { .. }
+                    | TargetDomain::OwnGraveyardCreatureCard
+                    | TargetDomain::OwnGraveyardCard
+                    | TargetDomain::PlayerGraveyardCards { .. }
+                    | TargetDomain::StackOrBattlefield
             ) && handles.len() == 4
                 && known_object(*object)
         }
@@ -463,8 +466,10 @@ fn valid_copy_target(
                 }
         }
         CopyTarget::Stack { stack, handles } => {
-            matches!(spec.domain, TargetDomain::Stack { .. })
-                && *stack < upper_stack
+            matches!(
+                spec.domain,
+                TargetDomain::Stack { .. } | TargetDomain::StackOrBattlefield
+            ) && *stack < upper_stack
                 && handles.len() == 4
         }
     }
@@ -681,6 +686,7 @@ fn copy_slot_candidates(
     let spec = copy_spec(program, slot).ok_or("missing copy target spec")?;
     let original = copy.announcement.targets[slot].candidate();
     let mut candidates = Vec::new();
+    let mixed = spec.domain == TargetDomain::StackOrBattlefield;
     match copy.announcement.targets[slot] {
         CopyTarget::Player { .. } => {
             candidates.extend(
@@ -707,8 +713,21 @@ fn copy_slot_candidates(
                 }
             }
         }
-        CopyTarget::Object { .. } => {
-            for row in txn.state.rules.objects.values() {
+        CopyTarget::Object { .. } | CopyTarget::Stack { .. } => {
+            if matches!(original, Candidate::Stack { .. }) || mixed {
+                candidates.extend(
+                    txn.eligible_stack_targets_for(spec, copy.copier, None)
+                        .into_iter()
+                        .map(|stack| Candidate::Stack { stack }),
+                );
+            }
+            for row in txn
+                .state
+                .rules
+                .objects
+                .values()
+                .filter(|_| matches!(original, Candidate::Object { .. }) || mixed)
+            {
                 if txn.object_target_legal_by(
                     row.id,
                     copy.copier,
@@ -721,13 +740,6 @@ fn copy_slot_candidates(
                 }
             }
         }
-        CopyTarget::Stack { .. } => {
-            candidates.extend(
-                txn.eligible_stack_targets_for(spec, copy.copier, None)
-                    .into_iter()
-                    .map(|stack| Candidate::Stack { stack }),
-            );
-        }
     }
     // CR 707.10c: do not require the original target to be legal now.
     candidates.retain(|candidate| *candidate != original);
@@ -737,19 +749,20 @@ fn changed_copy_target(
     txn: &mut RulesTxn,
     original: CopyTarget,
     candidate: Option<&Candidate<Rules>>,
+    mixed: bool,
 ) -> Result<CopyTarget, String> {
     let Some(candidate) = candidate.filter(|candidate| **candidate != original.candidate()) else {
         return Ok(original);
     };
-    match (original, candidate) {
-        (CopyTarget::Player { .. }, Candidate::Player { player }) => {
+    match (mixed, original, candidate) {
+        (_, CopyTarget::Player { .. }, Candidate::Player { player }) => {
             Ok(CopyTarget::Player { player: *player })
         }
-        (CopyTarget::Entity { .. }, Candidate::Player { player }) => Ok(CopyTarget::Entity {
+        (_, CopyTarget::Entity { .. }, Candidate::Player { player }) => Ok(CopyTarget::Entity {
             entity: TargetEntity::Player { player: *player },
             handles: vec![None; 4],
         }),
-        (CopyTarget::Entity { .. }, Candidate::Object { object }) => Ok(CopyTarget::Entity {
+        (_, CopyTarget::Entity { .. }, Candidate::Object { object }) => Ok(CopyTarget::Entity {
             entity: TargetEntity::Object { object: *object },
             handles: txn
                 .capture_trigger_source_handles(*object)?
@@ -757,11 +770,15 @@ fn changed_copy_target(
                 .map(Some)
                 .collect(),
         }),
-        (CopyTarget::Object { .. }, Candidate::Object { object }) => Ok(CopyTarget::Object {
-            object: *object,
-            handles: txn.capture_trigger_source_handles(*object)?,
-        }),
-        (CopyTarget::Stack { .. }, Candidate::Stack { stack }) => Ok(CopyTarget::Stack {
+        (_, CopyTarget::Object { .. }, Candidate::Object { object })
+        | (true, CopyTarget::Stack { .. }, Candidate::Object { object }) => {
+            Ok(CopyTarget::Object {
+                object: *object,
+                handles: txn.capture_trigger_source_handles(*object)?,
+            })
+        }
+        (_, CopyTarget::Stack { .. }, Candidate::Stack { stack })
+        | (true, CopyTarget::Object { .. }, Candidate::Stack { stack }) => Ok(CopyTarget::Stack {
             stack: *stack,
             handles: (0..4)
                 .map(|p| txn.stack_handle_id(PlayerId(p), *stack).cloned())
@@ -786,6 +803,8 @@ fn copy_target_step(
         .checked_mul(copy.count as usize)
         .ok_or("copy target resource limit")?;
     let slot = progress.selected.len() % n;
+    let mixed = copy_spec(copy.program()?, slot)
+        .is_some_and(|spec| spec.domain == TargetDomain::StackOrBattlefield);
     let originals = if n > 1 && constrained(copy.program()?) {
         copy.announcement.targets
     } else {
@@ -812,7 +831,7 @@ fn copy_target_step(
             };
             progress
                 .selected
-                .push(txn.changed_copy_target(original, candidate)?);
+                .push(txn.changed_copy_target(original, candidate, mixed)?);
         }
     } else {
         progress.selected.extend(originals);

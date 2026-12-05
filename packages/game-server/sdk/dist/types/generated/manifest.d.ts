@@ -2103,6 +2103,7 @@ export type TargetDomain =
         predicate?: Pred | null;
       };
     }
+  | "stack_or_battlefield"
   | "any_damage_target";
 /**
  * CR 112.1, 113.1c, 115.1: the sorts of objects that may be targets on the

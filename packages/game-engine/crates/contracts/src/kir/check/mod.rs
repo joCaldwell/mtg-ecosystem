@@ -57,6 +57,7 @@ pub enum RefKind {
     /// CR 115.4: "any target" - a creature, player or planeswalker.
     Entity,
     StackObject,
+    StackOrBattlefield,
     Number,
     /// CR 608.2d: a value (not an object) a resolution choice named.
     ChosenValue,
@@ -637,6 +638,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                     }
                     TargetDomain::AnyPlayer | TargetDomain::OpponentPlayer => RefKind::Player,
                     TargetDomain::Stack { .. } => RefKind::StackObject,
+                    TargetDomain::StackOrBattlefield => RefKind::StackOrBattlefield,
                     TargetDomain::PlayerGraveyardCards { .. } => RefKind::Pool,
                 }
             }
@@ -1298,7 +1300,9 @@ impl<'a, 'e> Walk<'a, 'e> {
                 object: Ref::Target { slot },
             } if !matches!(
                 self.domain(*slot)?,
-                TargetDomain::AnyDamageTarget | TargetDomain::Stack { .. }
+                TargetDomain::AnyDamageTarget
+                    | TargetDomain::Stack { .. }
+                    | TargetDomain::StackOrBattlefield
             ) =>
             {
                 Ok(())
@@ -1657,6 +1661,24 @@ impl<'a, 'e> Walk<'a, 'e> {
                 }
                 self.destination(to)
             }
+            Verb::Move {
+                what:
+                    SetExpr::One {
+                        object: object @ Ref::Target { .. },
+                    },
+                to: Destination::OwnerHand,
+            } => self
+                .expect(
+                    object,
+                    &[
+                        RefKind::Object,
+                        RefKind::StackObject,
+                        RefKind::StackOrBattlefield,
+                        RefKind::Entity,
+                    ],
+                    "owner-hand move target",
+                )
+                .map(drop),
             Verb::Move { what, to } => {
                 self.set(what)?;
                 self.destination(to)
@@ -1868,6 +1890,14 @@ impl<'a, 'e> Walk<'a, 'e> {
             Node::Do(verb) => {
                 self.operands(verb)?;
                 if !self.scan {
+                    if in_control
+                        && matches!(verb, Verb::Move {
+                            what: SetExpr::One { object: Ref::Target { slot } },
+                            to: Destination::OwnerHand,
+                        } if self.domain(*slot)? == &TargetDomain::StackOrBattlefield)
+                    {
+                        return unaudited("cross-zone target in nested control");
+                    }
                     self.out.tiers = self.out.tiers.meet(self.check_verb(verb)?);
                     if in_control {
                         Self::audit_control_verb(verb, self.iterated)?;

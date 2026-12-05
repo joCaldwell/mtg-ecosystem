@@ -2250,9 +2250,37 @@ export function parseObjectRef(c: Cursor): ObjectRef | null {
   return parseObjectRefInternal(c, false);
 }
 
-function parseSelectionFilter(c: Cursor, enabled: boolean, singleTarget = false): { filter: ObjectFilter; groupConstraints?: GroupConstraint[] } | null {
+/** CR 109.2, 109.2b: a bare type beside a bare spell names a permanent
+ * on the battlefield. A subsequent head ("creature or sorcery spell")
+ * or qualifier belongs to the ordinary filter grammar.
+ * https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt */
+function parseBareSpellOrPermanent(c: Cursor): ObjectFilter | null {
+  const start = c.pos;
+  const connector = c.peek(1);
+  if (connector?.kind !== "word" || connector.value !== "or" || connector.possessive) return null;
+  // Keep speculative expectations and captures off the ordinary filter cursor.
+  const probe = new Cursor(c.tokens.slice(start));
+  const first = nominalAt(probe);
+  probe.pos = 2;
+  const second = nominalAt(probe);
+  if (first?.width !== 1 || second?.width !== 1) return null;
+  const spell = (n: typeof first) => n.cls === "class" && n.word === "spell";
+  const permanent = (n: typeof first) => n.cls === "type" && n.word !== "instant" && n.word !== "sorcery";
+  if (!(spell(first) && permanent(second) || permanent(first) && spell(second))) return null;
+  probe.pos = 3;
+  if (nominalAt(probe) || probe.isWord("or", "and") || parseFilterQualifier(probe, {})) return null;
+  const branch = (n: typeof first, at: number): ObjectFilter => c.mark(
+    spell(n) ? { cls: "spell" } : { cls: "permanent", types: [n.word] }, at, at + 1,
+  );
+  c.pos += 3;
+  const filter: ObjectFilter = { anyOf: [branch(first, start), branch(second, start + 2)] };
+  return c.mark(filter, start);
+}
+
+function parseSelectionFilter(c: Cursor, enabled: boolean, singleTarget = false, target = false): { filter: ObjectFilter; groupConstraints?: GroupConstraint[] } | null {
   return c.attempt(c => {
-    const filter = parseFilter(c) ?? (singleTarget ? parseOpponentPermanentTargetFilter(c) : null);
+    const filter = (target ? parseBareSpellOrPermanent(c) : null)
+      ?? parseFilter(c) ?? (singleTarget ? parseOpponentPermanentTargetFilter(c) : null);
     if (!filter) return null;
     if (!enabled) return { filter };
     const groupConstraints: GroupConstraint[] = [];
@@ -2540,7 +2568,7 @@ function parseObjectRefInternal(c: Cursor, groups: boolean): ObjectRef | null {
       const token = c.peek();
       if (c.word("target") === null) return null;
       const singleTarget = !another && !other && !upTo && count.amount === "fixed" && count.value === 1;
-      const selected = parseSelectionFilter(c, groups, singleTarget);
+      const selected = parseSelectionFilter(c, groups, singleTarget, true);
       if (!selected || !validSelectionCount(count)) return null;
       if (another || other) {
         selected.filter.other = true;
