@@ -536,7 +536,9 @@ fn kernel_amount(txn: &RulesTxn, frame: &Resolving, amount: &Amount) -> Result<Q
                     witness.event_player(),
                     entry
                         .source
-                        .filter(|_| query.window == mtg_contracts::kir::HistoryWindow::CommittedCast)
+                        .filter(|_| {
+                            query.window == mtg_contracts::kir::HistoryWindow::CommittedCast
+                        })
                         .and_then(|source| super::condition::entry_cast(txn, source, witness)),
                 ),
                 StackKind::Activated { .. } => (None, None, None),

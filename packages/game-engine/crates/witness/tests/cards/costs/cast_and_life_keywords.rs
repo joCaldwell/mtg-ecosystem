@@ -1137,6 +1137,50 @@ fn copy_permanent_spell_board(name: &str, raw: &str, zone: Zone) -> Board {
 }
 
 #[test]
+fn self_entry_mana_is_zero_for_a_copy_of_a_green_paid_plaxmanta() {
+    const PLAXMANTA: &str = r7!("36780340-824d-420b-b41b-182f88d944de");
+    let mut game = game(
+        copy_permanent_spell_board("Plaxmanta", PLAXMANTA, Zone::Hand { owner: PlayerId(0) })
+            .permanent_or_hand("Forest", 0, 0, false)
+            .permanent_or_hand("Island", 0, 0, false),
+    );
+    Driver::cast(&mut game, CardId(0));
+    Driver::pay(&mut game, &[13, 14]);
+    let original = game.state.rules.stack.last().unwrap().id;
+    let copy = cast_synthetic_permanent_copier(&mut game, original);
+    assert_recoverable((&game).into());
+
+    for (card, retained) in [(copy.card, false), (CardId(0), true)] {
+        for _ in 0..game.live_players().len() {
+            Driver::pass(&mut game);
+        }
+        let ordering = Driver::request(&mut game, 1);
+        assert_eq!(ordering.reason, Reason::OrderTriggers);
+        let source = game.object_id(card).unwrap();
+        assert_eq!(game.zone(source), Some(Zone::Battlefield));
+        game.respond(
+            ordering.player,
+            ordering.id,
+            Answer::Order { order: vec![0, 1] },
+        )
+        .unwrap();
+        assert_eq!(Driver::request(&mut game, 1).reason, Reason::Priority);
+        assert_recoverable((&game).into());
+        for _ in 0..2 {
+            assert_eq!(game.state.rules.stack.last().unwrap().source, Some(source));
+            for _ in 0..game.live_players().len() {
+                Driver::pass(&mut game);
+            }
+            assert_eq!(Driver::request(&mut game, 1).reason, Reason::Priority);
+        }
+        // CR 707.10: the copy enters but was never cast, so it sacrifices
+        // itself while the original paid permanent survives its own trigger.
+        assert_eq!(game.zone(source), retained.then_some(Zone::Battlefield));
+    }
+    settle(&mut game);
+}
+
+#[test]
 fn a_face_down_spell_copy_retains_its_values_after_the_original_leaves() {
     // CR 707.2, 708.2: the original is face down, while the copy is a face-up
     // unnamed 2/2. Countering the original must not change the copy's values.
