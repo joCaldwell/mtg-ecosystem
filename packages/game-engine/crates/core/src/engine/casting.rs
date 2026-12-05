@@ -1272,6 +1272,9 @@ fn spell_announcement_frame(txn: &mut RulesTxn, cast: Casting) -> Result<Frame, 
         return txn.spell_announcement_frame(cast);
     }
     let program = txn.program_for(stack)?;
+    if program.uses_mixed_entity_targets() {
+        return Ok(Frame::EntityTargets { cast });
+    }
     Ok(match program.targets.first().map(|target| &target.domain) {
         None => txn.announcement_mana_frame(cast)?,
         Some(TargetDomain::Stack { .. }) => Frame::StackTargets { cast },

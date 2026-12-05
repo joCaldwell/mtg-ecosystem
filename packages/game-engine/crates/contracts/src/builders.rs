@@ -94,6 +94,23 @@ impl TargetSpec {
 }
 
 impl SpellProgram {
+    /// CR 601.2c, 700.2c: independent required occurrences in a selected
+    /// modal program can bind players and permanents in one ordered tuple.
+    pub fn uses_mixed_entity_targets(&self) -> bool {
+        self.variable_target_count.is_none()
+            && self.targets.iter().any(|t| t.domain.is_player())
+            && self
+                .targets
+                .iter()
+                .any(|t| t.domain.is_battlefield_permanent())
+            && self.targets.iter().all(|t| {
+                (t.domain.is_player() || t.domain.is_battlefield_permanent())
+                    && !t.announcement.optional
+                    && t.announcement.distinct_from.is_empty()
+                    && !t.selection_id.contains('/')
+            })
+    }
+
     pub fn has_optional_targets(&self) -> bool {
         self.targets
             .iter()

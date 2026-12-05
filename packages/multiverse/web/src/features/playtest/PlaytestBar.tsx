@@ -6,7 +6,7 @@ import { Chevron } from "../../ui/index.ts";
 import { BarMenu, Keys, useBarMenu, type BarItem } from "./BarMenu.tsx";
 import { STEPS, nextTurn, passed, stepBack, stepForward, stepTo, type TrackToggles } from "./phaseTrack.ts";
 import type { DayNight } from "./playAdapter.ts";
-import { allKept, openingOf, openingStateOf, opponentsOf, ownedIds, seatName } from "./playModel.ts";
+import { allKept, openingOf, opponentsOf, ownedIds, seatName } from "./playModel.ts";
 import styles from "./PlaytestBar.module.css";
 
 export interface TableSettings {
@@ -213,8 +213,7 @@ function DayNightMark({ value }: { value: DayNight }) {
 /** Before the table is played: the shown side's opening hand, or how many
  * seats are still choosing. */
 function Opening({ view, side }: { view: PlaytestView; side: number }) {
-  const opening = openingOf(view, side), state = openingStateOf(view, side);
-  const mode = view.session.frame.opening.mode;
+  const opening = openingOf(view, side);
   if (opening?.stage === "playing" && !allKept(view)) {
     const seats = [0, ...opponentsOf(view).map((_, i) => i + 1)].filter((seat) => openingOf(view, seat));
     const kept = seats.filter((seat) => openingOf(view, seat)?.stage === "playing").length;
@@ -223,15 +222,10 @@ function Opening({ view, side }: { view: PlaytestView; side: number }) {
       <span className={styles.turn}><b>{kept}</b> of {seats.length} kept</span>
     </div>;
   }
-  const required = state?.bottom_required ?? 0;
+  // The mulligans and any bottom choice sit under the hand.
   return <div className={styles.opening}>
     {side > 0 && <span className={styles.who} style={{ "--seat": `var(--game-seat-${side})` } as CSSProperties}>{seatName(view, side)}</span>}
     <span className={styles.turn}><b>Opening hand</b></span>
-    {mode === "commander" && !!opening?.mulligans && <>
-      <span className={styles.rule} />
-      <span className={styles.turn}>Mulligan <b>{opening.mulligans}</b></span>
-      {required > 0 && <span className={styles.quiet}>bottom {opening.bottom.length} of {required}</span>}
-    </>}
   </div>;
 }
 
@@ -298,18 +292,31 @@ function Settings(p: TableBarProps) {
   const m = useBarMenu();
   const day = (p.view.session.frame.day_night ?? "neither") as DayNight;
   const started = p.view.session.frame.opening.stage === "playing";
+  const mode = p.view.session.frame.opening.mode;
   return <>
     <button type="button" className={styles.icon32} aria-label="Settings" title="Settings" {...m.trigger}><BarIcon name="gear" /></button>
     <BarMenu label="Settings" {...m.menu} items={[
+      // The table's mulligan rule, changeable until your hand is kept. A
+      // change redeals every hand still choosing, so the rule already in
+      // force does nothing; a pending save ignores presses rather than
+      // disabling the option, which would drop the menu's focus.
+      { kind: "radio", id: "mulligans", label: "Mulligans", value: mode, disabled: started,
+        options: [{ value: "commander", label: "Commander" }, { value: "practice", label: "Practice" }],
+        onChange: (value) => {
+          const next = value === "practice" ? "practice" : "commander";
+          if (!p.busy && next !== mode) p.act({ type: "mode", mode: next });
+        } },
+      { kind: "separator", id: "rule-mulligans" },
       { kind: "radio", id: "cards", label: "Cards", value: p.settings.textCards ? "text" : "images",
         options: [{ value: "images", label: "Images" }, { value: "text", label: "Text" }],
         onChange: (value) => p.onSettings({ ...p.settings, textCards: value === "text" }) },
       { kind: "radio", id: "tap", label: "Tap with", value: p.settings.activation,
         options: [{ value: "click", label: "Click" }, { value: "double", label: "Double-click" }],
         onChange: (value) => p.onSettings({ ...p.settings, activation: value === "double" ? "double" : "click" }) },
-      // Day and night are the game's, not a player's (CR 731.1).
-      { kind: "radio", id: "day", label: "Day / night", value: day, options: DAY_NIGHT, disabled: !started || p.busy,
-        onChange: (value) => p.onDayNight(value as DayNight) },
+      // Day and night are the game's, not a player's (CR 731.1). Like the
+      // rule above, a pending save ignores presses rather than dropping focus.
+      { kind: "radio", id: "day", label: "Day / night", value: day, options: DAY_NIGHT, disabled: !started,
+        onChange: (value) => { if (!p.busy) p.onDayNight(value as DayNight); } },
       { kind: "separator", id: "rule" },
       { kind: "action", id: "hotkeys", label: "Keyboard shortcuts", keys: ["?"], onSelect: () => p.onDialog("hotkeys") },
     ]} />
