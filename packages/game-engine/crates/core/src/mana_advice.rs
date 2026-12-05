@@ -14,6 +14,8 @@ use mtg_view::{
 use std::collections::{BTreeMap, BTreeSet};
 
 mod live;
+#[cfg(feature = "testkit")]
+pub use live::payment_advice_with_limit;
 pub use live::{ActivationAdvice, PaymentAdvice, payment_advice};
 
 #[derive(Default)]
@@ -207,7 +209,7 @@ impl Planner<'_> {
         // announcement of the same ability (CR 107.4e, 605.3a).
         let mut skipped = vec![false; self.sources.len()];
         for _ in 0..=2 * self.sources.len() {
-            work.charge(1)?;
+            work.charge(1 + cost.colored.len())?;
             if self.can_fund(cost, nested) {
                 return Some(true);
             }
@@ -224,6 +226,18 @@ impl Planner<'_> {
                 .collect::<BTreeMap<_, _>>();
             let deficit = needed.keys().next().copied();
             work.charge(self.sources.len())?;
+            if work.remaining.is_some() {
+                // The live screen admits no priced or board-dependent source.
+                // Account for each surviving source's output probes here.
+                for (index, source) in self.sources.iter().enumerate() {
+                    if !self.used[source.object_index] && !skipped[index] {
+                        work.charge(source.colors.len())?;
+                        if let ManaProduction::Fixed { symbols } = &source.production {
+                            work.charge(symbols.len())?;
+                        }
+                    }
+                }
+            }
             let chosen = self
                 .sources
                 .iter()
@@ -270,6 +284,7 @@ impl Planner<'_> {
                 })
                 .map(|(index, _)| index);
             let Some(i) = chosen else { return Some(false) };
+            work.charge(self.used.len() + self.tapped.len())?;
             let saved = (
                 self.used.clone(),
                 self.tapped.clone(),
@@ -319,6 +334,7 @@ impl Planner<'_> {
                 _ => color.as_slice(),
             };
             let amount = self.amount(source, color);
+            work.charge(symbols.len())?;
             self.tapped[source.object_index] = source.taps;
             if let Some(helper) = tap_other {
                 self.tapped[helper] = true;

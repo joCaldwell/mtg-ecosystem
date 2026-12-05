@@ -42,6 +42,15 @@ pub fn payment_advice(catalog: &Catalog, observation: &Observation) -> Option<Pa
     advice(catalog, observation, MAX_STEPS)
 }
 
+#[cfg(feature = "testkit")]
+pub fn payment_advice_with_limit(
+    catalog: &Catalog,
+    observation: &Observation,
+    limit: usize,
+) -> Option<PaymentAdvice> {
+    advice(catalog, observation, limit)
+}
+
 fn advice(catalog: &Catalog, observation: &Observation, limit: usize) -> Option<PaymentAdvice> {
     let mut work = Work {
         remaining: Some(limit),
@@ -533,8 +542,8 @@ fn static_interference(
         | StaticEffect::RevealOrEnterTapped { .. }
         | StaticEffect::EntersWithCounters { .. }
         | StaticEffect::EntersWithAnnouncedXCounters { .. }
-        | StaticEffect::EntersWithCostCounters { .. }
-        | StaticEffect::DefinePowerToughness { .. } => false,
+        | StaticEffect::EntersWithCostCounters { .. } => false,
+        StaticEffect::DefinePowerToughness { .. } => offered.contains(&object.handle.0),
     })
 }
 
@@ -547,7 +556,7 @@ fn source_change(change: &ResolvedChange) -> bool {
         | ResolvedChange::SetColors { .. }
         | ResolvedChange::Controller { .. } => true,
         ResolvedChange::PowerToughness { .. } | ResolvedChange::SetPowerToughness { .. } => true,
-        ResolvedChange::AddKeywords { keywords } => keywords.contains(&KeywordAbility::Haste),
+        ResolvedChange::AddKeywords { .. } => true,
     }
 }
 

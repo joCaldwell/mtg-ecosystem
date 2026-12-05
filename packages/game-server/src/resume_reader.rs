@@ -343,6 +343,7 @@ pub(crate) mod tests {
         pub root: PathBuf,
         pub directory: PathBuf,
         pub worker: Worker,
+        _cleanup: FixtureRoot,
     }
     impl Fixture {
         pub(crate) fn new() -> Self {
@@ -370,6 +371,7 @@ pub(crate) mod tests {
             )
             .unwrap();
             Self {
+                _cleanup: FixtureRoot(root.clone()),
                 root,
                 directory,
                 worker,
@@ -380,7 +382,7 @@ pub(crate) mod tests {
                 if !matches!(self.worker.host_state().phase, WorkerPhase::Running) {
                     return;
                 }
-                self.worker.advance(std::time::Instant::now()).unwrap();
+                self.worker.advance(self.worker.test_clock()).unwrap();
             }
             panic!("bounded worker settle");
         }
@@ -396,13 +398,68 @@ pub(crate) mod tests {
                 .unwrap(),
             )
         }
+        pub(crate) fn begin_first_cast(&mut self) {
+            use mtg_core::{Action, Candidate, Flag, Reason};
+            for id in 1..=32 {
+                self.settle();
+                let (seat, commitment, observation) = (0..4)
+                    .find_map(|seat| {
+                        let resume = self.worker.resume(seat).unwrap();
+                        let ResumeState::Available { observation } = resume.state else {
+                            return None;
+                        };
+                        observation.decision.as_ref()?;
+                        Some((seat, resume.next, observation))
+                    })
+                    .expect("acting seat");
+                let decision = observation.decision.as_ref().unwrap();
+                if matches!(decision.reason, Reason::Mana { source: None }) {
+                    assert_eq!(seat, 0);
+                    return;
+                }
+                let candidate = match decision.reason {
+                    Reason::OpeningHand { .. } => Candidate::Flag { flag: Flag::Keep },
+                    Reason::Priority => decision
+                        .candidates
+                        .iter()
+                        .find(|row| matches!(row, Candidate::Action { action: Action::PlayLand { .. } }))
+                        .or_else(|| decision.candidates.iter().find(|row|
+                            matches!(row, Candidate::Action { action: Action::Cast { card } }
+                                if observation.view.objects.iter().any(|object|
+                                    &object.handle == card && matches!(object.zone, mtg_core::Zone::Command { .. })
+                                )
+                            )
+                        ))
+                        .cloned()
+                        .unwrap_or(Candidate::Action { action: Action::Pass }),
+                    _ => panic!("unexpected opening decision"),
+                };
+                self.worker
+                    .submit(
+                        seat,
+                        crate::protocol::CommandEnvelope {
+                            protocol_version: PROTOCOL_VERSION,
+                            command_id: format!("{id:032x}"),
+                            expected_revision: commitment,
+                            command: crate::protocol::CommandBody::Decision {
+                                token: decision.id.clone(),
+                                answer: decision.pick_one(&candidate).unwrap(),
+                            },
+                        },
+                        self.worker.test_clock(),
+                    )
+                    .unwrap();
+            }
+            panic!("opening spell payment not offered");
+        }
         fn sql(&self) -> Connection {
             Connection::open(self.directory.join("match.sqlite3")).unwrap()
         }
     }
-    impl Drop for Fixture {
+    struct FixtureRoot(PathBuf);
+    impl Drop for FixtureRoot {
         fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.root);
+            let _ = fs::remove_dir_all(&self.0);
         }
     }
     fn catalog() -> mtg_contracts::Catalog {
