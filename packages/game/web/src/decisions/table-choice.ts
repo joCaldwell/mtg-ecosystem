@@ -1,5 +1,5 @@
 import type { Decision } from '@multiverse/game-server-sdk';
-import { candidateObject, candidateOption, pickError, type DecisionContext, type ObjectLabel } from './controls.ts';
+import { candidateObject, candidateOption, pickError, type DecisionContext, type Label } from './controls.ts';
 
 /** A player's handle on the table: their seat, as PlaySeat.id. Presentation
  * keeps a copy (presentation/live-play.ts); a test pins them equal. */
@@ -35,12 +35,16 @@ export interface TablePick {
 type Candidate = Decision['candidates'][number];
 type PickShape = Extract<Decision['shape'], { shape: 'pick' }>;
 
-/** The handle a candidate lights on the table, if it names one there. */
-export function candidateHandle(c: Candidate | undefined): string | null {
+/** The handle a candidate lights on the table, if it names one there: the
+ * object, seat or stack item it is, else the permitted source object core
+ * attaches (two triggers from two copies of one card light their own copy). */
+export function candidateHandle(c: Candidate | undefined, context?: DecisionContext | null, index?: number): string | null {
   if (!c) return null;
   if (c.candidate === 'player') return seatHandle(c.player);
   if (c.candidate === 'stack') return c.stack;
-  return candidateObject(c);
+  const own = candidateObject(c);
+  if (own || c.candidate === 'action' || index === undefined) return own;
+  return context?.candidates?.[index]?.source?.object ?? null;
 }
 
 /** The verb on a lit object. Exhaustive over actions so a new wire action
@@ -63,8 +67,9 @@ function verbFor(c: Candidate, target: boolean): string {
 
 /** Null when the table cannot offer the pick plainly, including when two
  * choices on one card (or two prompt buttons) would read the same even
- * with core's source text: the compact form then shows each in full. */
-export function tablePick(request: Decision, labels: readonly ObjectLabel[], context: DecisionContext | null | undefined): TablePick | null {
+ * with core's source text: the compact form then shows each in full.
+ * Identical texts on different permitted source objects stay apart. */
+export function tablePick(request: Decision, labels: readonly Label[], context: DecisionContext | null | undefined): TablePick | null {
   const { shape } = request;
   if (shape.shape !== 'pick' || shape.slots.length === 0 || shape.slots.some((slot) => slot.subject != null)) return null;
   const targets = shape.slots.filter((slot) => slot.role.role === 'target').length;
@@ -74,7 +79,7 @@ export function tablePick(request: Decision, labels: readonly ObjectLabel[], con
     // Several target slots: each names its spec's slot (CR 601.2c), "Target 2".
     const verb = slot.role.role === 'target' && targets > 1 ? targetName(slot.role.spec) : c ? verbFor(c, slot.role.role === 'target') : 'Choose';
     return { index, slot: i, verb, label: option.label,
-      handle: candidateHandle(c), source: context?.candidates?.[index]?.source?.text ?? null };
+      handle: candidateHandle(c, context, index), source: context?.candidates?.[index]?.source?.text ?? null };
   }));
   // The same candidate in two slots is one choice; only different candidates collide.
   const clash = (list: readonly { index: number; handle: string | null; label: string }[]) => {

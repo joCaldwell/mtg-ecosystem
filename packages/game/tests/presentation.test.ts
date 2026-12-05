@@ -221,3 +221,18 @@ test('review #615 item 9: a spell object handle finds the stack card that shows 
   assert.equal(surface.control.subject?.label, 'Card A');
   assert.equal(surface.control.subject?.object, 'object-1');
 });
+
+test('printed sources name single-face cards by oracle id; with no object the image follows the private-zone rule', async () => {
+  const { printedSources, ownOriginImages } = await import('../web/src/presentation/live-play.ts');
+  const plain = printedSources(metadata);
+  for (const card of metadata.cards) {
+    const entry = plain.get(card.oracle_id);
+    if (card.faces.length !== 1) { assert.equal(entry, undefined, 'a multi-face card is left out'); continue; }
+    assert.equal(entry?.name, card.faces[0]!.name);
+    assert.equal(entry?.image, null, 'no third-party image without a known public zone');
+  }
+  const own = printedSources(metadata, ownOriginImages('/api/card-images'));
+  const imaged = metadata.cards.find((card) => card.faces.length === 1 && card.faces[0]!.image_url);
+  assert.ok(imaged, 'the fixture has a single-face card with an image');
+  assert.match(own.get(imaged.oracle_id)?.image ?? '', /^\/api\/card-images\//);
+});

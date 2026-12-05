@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { PlayPrompt, PlayTable, type PlayAdapter, type PlayBadge, type PlayCard, type PlayPromptAction, type PlaySettings, type PlayTableModel } from '@multiverse/game-ui';
-import { bindingKey, type DecisionRequest, type ObjectLabel, type Option } from '../../decisions/controls.ts';
+import { bindingKey, type DecisionRequest, type Label, type Option } from '../../decisions/controls.ts';
 import { addYield, autoPass, autoPassStep, expireYields, priorityMoment, toggleStop, yieldHolds, type PriorityStops, type PriorityYield } from '../../decisions/priority-stops.ts';
 import { admitsTablePick, chooseTablePick, draftedTablePicks, emptyTableDraft, offeredPass, promptTableOptions, removeTablePick, seatHandle, tableDraftError, tablePick, targetPrompt, type TableDraft, type TableOption } from '../../decisions/table-choice.ts';
 import { draftedPairs, pairTablePick, subjectSlots, tablePairing, type PairEnd, type PairSlot, type TablePairing } from '../../decisions/table-pairing.ts';
 import type { CommandSnapshot, DecisionIntent } from '../../session/command.ts';
 import { liveDecisionBinding, originalDecisionIntent, type LiveDecisionDraft } from '../../session/live-decision.ts';
-import { stackAliases, type View } from '../../presentation/live-play.ts';
+import { stackAliases, type PrintedSource, type View } from '../../presentation/live-play.ts';
 import { LiveDecision } from './LiveDecision.tsx';
 import { LiveStops } from './LiveStops.tsx';
 import styles from './LivePlayTable.module.css';
@@ -23,7 +23,9 @@ const NONE: ReadonlySet<string> = new Set();
  * priority decision with its offered pass, and nothing else. Shapes the
  * table cannot answer by clicking use the compact form in the prompt bar.
  * Nothing here decides legality. */
-export function LivePlayTable({ model, view, draft, request, enabled, onIntent, status, command, stops, onStopsChange }: {
+const NO_PRINTED: ReadonlyMap<string, PrintedSource> = new Map();
+
+export function LivePlayTable({ model, view, draft, request, enabled, onIntent, status, command, stops, onStopsChange, printed = NO_PRINTED }: {
   readonly model: PlayTableModel;
   readonly view: View;
   /** The decision captured with its command context; see LiveDecisionDraft. */
@@ -40,6 +42,8 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   /** The viewer's phase stops, kept by the host in this browser only. */
   readonly stops: PriorityStops;
   readonly onStopsChange: (stops: PriorityStops) => void;
+  /** Printed cards by oracle id, naming a decision source without an object. */
+  readonly printed?: ReadonlyMap<string, PrintedSource>;
 }) {
   const own = seatHandle(view.viewer);
   const cards = useMemo(() => tableCards(model), [model]);
@@ -47,10 +51,11 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const aliases = useMemo(() => stackAliases(view), [view]);
   const cardAt = (id: string) => cards.get(id) ?? cards.get(aliases.get(id) ?? '');
   const reachable = useMemo(() => clickable(model), [model]);
-  const labels = useMemo<ObjectLabel[]>(() => [
+  const labels = useMemo<Label[]>(() => [
     ...[...cards.values()].map((card) => ({ handle: card.id, name: card.face.name })),
     ...[...aliases].flatMap(([object, id]) => { const card = cards.get(id); return card ? [{ handle: object, name: card.face.name }] : []; }),
-  ], [cards, aliases]);
+    ...[...printed.values()].map(({ oracle_id, name }) => ({ oracle_id, name })),
+  ], [cards, aliases, printed]);
   const binding = draft && liveDecisionBinding(draft);
   const current = !!(enabled && draft && binding && request && request.token === draft.request.token && request.player === draft.request.player);
   const asked = draft?.request ?? null;
@@ -143,7 +148,8 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   }), [own, current, pick, pairing, asked, state, draft, binding]);
 
   const media = (option: Option) => {
-    const image = option.object ? cardAt(option.object)?.face.image : null;
+    // The object's own card first; a source named only by its printed card next.
+    const image = (option.object ? cardAt(option.object)?.face.image : null) ?? (option.oracle ? printed.get(option.oracle)?.image : null);
     return image ? <img className={styles.thumb} src={image} alt="" referrerPolicy="no-referrer" decoding="async" /> : null;
   };
   const prompt = (() => {

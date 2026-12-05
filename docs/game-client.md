@@ -110,8 +110,9 @@ beginnings and payment sources arrive in the same observation as their token.
 The active engine format is defined in [formats.rs](../packages/game-engine/crates/core/src/formats.rs).
 Candidate indices are local to that decision; a seat's object handles can identify
 visible cards. An answer carries only indices or exact amounts. Candidate labels
-in the parallel decision context describe candidates, including source text the
-viewer may see.
+in the parallel decision context describe candidates and never contain a handle;
+a label's optional `source` names the permitted source card (`oracle_id`, and
+`object` where the viewer has a handle).
 
 | Shape | Control and answer |
 | --- | --- |
@@ -131,8 +132,11 @@ the supplied repeat policy and joint rules allow, and each drafted pick has its
 own remove chip. A bare Space with focus in the table passes or confirms; never
 from the page, a modified key or an open dialog. Candidates no click on the
 visible table reaches (pile cards, players' choices) become prompt-bar buttons;
-choices that would read the same even with core's source text use the compact
-form. Target slots are named per spec and labelled from permitted
+a candidate with a `source` (trigger, replacement, additional cost, mana
+ability) lights its source object and shows that card's name and image beside
+its text, so identical texts on different objects stay apart. Choices that
+would still read the same, such as identical texts without a source, use the
+compact form. Target slots are named per spec and labelled from permitted
 `decision_context.source` text. A pick whose every slot has a `subject`
 (attackers, blockers) pairs by clicking the subject, then an `allowed` partner;
 pairs show on the table as attack arrows and block badges. The client checks only

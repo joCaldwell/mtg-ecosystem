@@ -186,6 +186,25 @@ function faceOf(object: VisibleObject | undefined, printed: ReadonlyMap<string, 
   };
 }
 
+/** A printed card a decision source names by `oracle_id` alone. */
+export interface PrintedSource {
+  readonly oracle_id: string;
+  readonly name: string;
+  readonly image: string | null;
+}
+
+/** Single-face printed cards from producer metadata, for a decision source
+ * the viewer is permitted by `oracle_id` without an object handle. A
+ * multi-face card is left out: which face applies is unknown without its
+ * object. With no object the zone is unknown too, so the image follows the
+ * private-zone rule. */
+export function printedSources(metadata: PresentationArtifact | null, images: CardImages = publicZoneImages): ReadonlyMap<string, PrintedSource> {
+  return new Map((metadata?.cards ?? []).flatMap((card) => {
+    const face = card.faces.length === 1 ? card.faces[0] : undefined;
+    return face ? [[card.oracle_id, { oracle_id: card.oracle_id, name: face.name, image: face.image_url ? images(face.image_url, 'hand') : null }] as const] : [];
+  }));
+}
+
 /** The table card that stands for an object on the stack: a spell's object
  * handle maps to its stack entry's card when the entry has its own handle,
  * so a decision naming the spell's object (an X announcement's source)

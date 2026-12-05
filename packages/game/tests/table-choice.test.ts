@@ -201,6 +201,21 @@ test('review #615 item 7: the offered pass is read from the decision even when t
   assert.equal(offeredPass({ ...request, shape: { ...pick, slots: [{ ...pick.slots[0]!, max: 2 }] } }), null);
 });
 
+test('identical trigger texts light their own source objects and still submit on one click', () => {
+  const source = (object: string) => ({ kind: 'triggered' as const, oracle_id: 'synthetic', object, text: 'Synthetic trigger text' });
+  const request: Decision = {
+    reason: { reason: 'order_triggers' } as unknown as Decision['reason'], player: 0, token: 't-src',
+    candidates: [{ candidate: 'trigger', trigger: 't-1' }, { candidate: 'trigger', trigger: 't-2' }],
+    shape: { shape: 'pick', slots: [{ role: { role: 'choice' }, subject: null, allowed: [0, 1], min: 1, max: 1, repeat: false }], rules: [] },
+  };
+  const ctx = { candidates: [{ text: 'Synthetic trigger text', source: source('h-a') }, { text: 'Synthetic trigger text', source: source('h-b') }] };
+  const pick = tablePick(request, labels, ctx)!;
+  assert.equal(pick.single, true);
+  assert.deepEqual(pick.options.map(o => [o.index, o.handle, o.label]), [[0, 'h-a', 'Synthetic trigger text'], [1, 'h-b', 'Synthetic trigger text']]);
+  // Identical texts and no source: the compact form.
+  assert.equal(tablePick(request, labels, { candidates: ctx.candidates.map(({ text }) => ({ text })) }), null);
+});
+
 // A combat-shaped pick: one slot per creature, subject the creature, allowed what it may pair with.
 const combat = (role: 'attack_with' | 'block_with', slots: { subject: number; allowed: number[]; max: number }[], rules: Extract<Decision['shape'], { shape: 'pick' }>['rules'] = []): Decision => ({
   reason: { reason: role === 'attack_with' ? 'attackers' : 'blockers' } as Decision['reason'], player: 0, token: `t-${role}`,
