@@ -584,7 +584,7 @@ fn collect_triggers(
                         members,
                         all: actuals,
                         public_order,
-                        member: witness.committed_member(members),
+                        member: witness.committed_member(|| witness.actual_member(members)),
                         seen: &mut seen,
                     }),
                     TriggerOccurrenceId::Batch(occurrence.id.clone()),
