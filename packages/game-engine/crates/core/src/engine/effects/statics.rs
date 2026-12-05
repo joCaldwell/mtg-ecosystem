@@ -490,8 +490,18 @@ fn static_atom(
             object: Ref::AttachedTo,
         } => source.is_attached_to(target.id),
         // CR 301.5a, 303.4b: a permanent attached to the source; the
-        // checker admits this host only in a static's own Exists.
+        // checker admits this host in a static's own Exists and, with the
+        // next host, at the top of a battlefield count.
         Atom::AttachedTo { host: Ref::Source } => target.is_attached_to(source.id),
+        // CR 301.5, 303.4: a permanent attached to the object the source is
+        // attached to ("each Equipment attached to equipped creature"); an
+        // unattached source has no host, so nothing matches.
+        Atom::AttachedTo {
+            host: Ref::AttachedTo,
+        } => source
+            .attached_to
+            .and_then(AttachmentHost::object)
+            .is_some_and(|host| target.is_attached_to(host)),
         Atom::AnyOf { alternatives } => alternatives
             .iter()
             .any(|p| txn.static_predicate(p, source, target, characteristics, controller)),

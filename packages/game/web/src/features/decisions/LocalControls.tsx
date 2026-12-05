@@ -56,7 +56,7 @@ export function LocalControls({ control, draft, onChange, onComplete, confirmLab
     } else onComplete();
   }} aria-describedby={`${id}-help`}>
     <fieldset><legend id={`${id}-title`} className={sharedHeading ? styles.srOnly : undefined}>{control.title}</legend><p id={`${id}-help`}>{control.description}</p>
-      {control.kind === 'quantity' ? <div className={styles.quantity}><label htmlFor={`${id}-quantity`}>Exact quantity</label><input id={`${id}-quantity`} name="quantity" type="text" inputMode="numeric" enterKeyHint="done" autoComplete="off" autoCorrect="off" autoCapitalize="none" spellCheck={false} required pattern="0|[1-9][0-9]*" value={draft.quantity}
+      {control.kind === 'quantity' ? <div className={styles.quantity}>{control.subject && <span className={styles.subject}>{media?.(control.subject)}{control.subject.label}</span>}<label htmlFor={`${id}-quantity`}>Exact quantity</label><input id={`${id}-quantity`} name="quantity" type="text" inputMode="numeric" enterKeyHint="done" autoComplete="off" autoCorrect="off" autoCapitalize="none" spellCheck={false} required pattern="0|[1-9][0-9]*" value={draft.quantity}
         aria-invalid={showError || undefined} aria-describedby={`${id}-help${showError ? ` ${id}-error` : ''}`} onBlur={() => {
           if (draft.quantity.length) setValidation({ key, attempted: true });
         }} onChange={event => onChange({ ...draft, quantity: event.currentTarget.value })} /></div>
