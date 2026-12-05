@@ -380,8 +380,14 @@ fn the_checker_admits_only_canonical_unions() {
             ])),
         ),
         (
-            "a host the tap audit does not read",
+            "a union the tap audit does not read",
             Node::Do(Verb::Tap {
+                what: union(parts.clone()),
+            }),
+        ),
+        (
+            "a union the untap audit does not read",
+            Node::Do(Verb::Untap {
                 what: union(parts.clone()),
             }),
         ),

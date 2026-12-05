@@ -130,6 +130,12 @@ pub(super) fn lower(cx: &mut StepCx<'_>, members: &[ast::Effect]) -> Result<Inst
         }
         operands.push(what);
     }
+    let action = action.expect("two members");
     let what = combine(operands)?;
-    Ok(cx.act(action.expect("two members").verb(what)))
+    // CR 701.26: the tap status audit reads one shape; a union of shapes is
+    // not admitted there.
+    if matches!(what, SetExpr::Union { .. }) && matches!(action, Action::Tap | Action::Untap) {
+        return Err(step("simultaneous", "status_union"));
+    }
+    Ok(cx.act(action.verb(what)))
 }
