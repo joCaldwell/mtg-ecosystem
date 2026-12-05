@@ -1231,13 +1231,7 @@ fn check_trigger_occurrence(
                 ..
             },
         ) => {
-            id.targeting.0 < txn.state.rules.next_stack_id
-                && txn.entry(id.targeting).map_or(true, |entry| {
-                    entry.controller == *actor
-                        && entry.kind.is_spell() == *is_spell
-                        && RulesTxn::targeted_permanents(entry).contains(&target.object)
-                        && txn.stack_entry_complete(entry)
-                })
+            spell_copy::validate_target_occurrence(txn, id, target.object, *actor, *is_spell)
         }
         (TriggerOccurrenceId::Batch(id), TriggerEventWitness::CardDrawn { player, member, .. }) => {
             return checked_history_occurrence(txn, id, member, *player, |fact| {

@@ -330,6 +330,9 @@ impl StackDeparture {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct StackInstance {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(in crate::engine) target_update: Option<spell_copy::TargetUpdateId>,
+
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(in crate::engine) target_triggers: Vec<triggers::TargetTriggerDraft>,
     /// Private program key. Repeat declarations use an ordinal.

@@ -211,12 +211,12 @@ fn validate_pending(txn: &RulesTxn, pending: &PendingInput) -> Result<(), String
         && matches!(
             &txn.state.rules.frame,
             Frame::ResolutionChoice {
-                choice: ResolutionChoice::CopyTargets { .. },
+                choice: ResolutionChoice::CopyTargets { .. } | ResolutionChoice::Retarget { .. },
                 ..
             }
         )
     {
-        return Err("spell copy target offer changed".into());
+        return Err("spell target offer changed".into());
     }
     // CR 701.22a, 701.23a, 701.25a: the saved library table must agree
     // with the current offer, including its unselected rows.

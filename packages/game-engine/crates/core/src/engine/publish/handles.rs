@@ -36,6 +36,10 @@ impl<const KIND: u8> HandleId<KIND> {
         }))
     }
 
+    pub(in crate::engine) fn issued_to(&self, viewer: u8) -> bool {
+        matches!(self.0, Representation::Issued(bits) if bits & 3 == u64::from(viewer))
+    }
+
     fn parse_issued(text: &str) -> Option<Self> {
         let (text, scope) = text
             .strip_prefix("hypothesis-v1:")

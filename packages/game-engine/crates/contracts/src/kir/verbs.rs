@@ -595,6 +595,11 @@ pub enum Verb {
         count: Amount,
         may_retarget: bool,
     },
+    /// CR 115.7a/d: change the existing announcement of a spell.
+    RetargetSpell {
+        what: Ref,
+        mode: RetargetMode,
+    },
     ReturnFromLinkedExile,
     SetDesignation {
         designation: PlayerDesignation,
@@ -818,4 +823,11 @@ pub enum Verb {
 #[serde(rename_all = "snake_case")]
 pub enum PlayerDesignation {
     Monarch,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum RetargetMode {
+    ChooseNew,
+    ChangeAll,
 }

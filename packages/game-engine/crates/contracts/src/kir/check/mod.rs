@@ -801,6 +801,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                     crate::StackTargetClass::TriggeredAbility,
                 ],
                 predicate: None,
+                target_count: None,
             }),
             _ => None,
         })
@@ -1556,6 +1557,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                 self.control_player(copier, true)?;
                 self.amount(count)
             }
+            Verb::RetargetSpell { what, .. } => self.stack_operand(what),
             Verb::SetDesignation { holder, .. } => self.player(holder),
             Verb::ReturnFromLinkedExile => Ok(()),
             Verb::Discard {
@@ -2944,6 +2946,24 @@ impl<'a, 'e> Walk<'a, 'e> {
                 }
                 self.audit_copy_count(count)
             }
+            Verb::RetargetSpell { what, mode } => {
+                if self.env.context == Context::Spell
+                    && matches!(what, Ref::Target { .. })
+                    && matches!(
+                        self.stack_operand_domain(what)?,
+                        Some(TargetDomain::Stack { classes, target_count, .. })
+                            if classes.as_slice() == [crate::StackTargetClass::Spell]
+                                && target_count == match mode {
+                                    RetargetMode::ChooseNew => None,
+                                    RetargetMode::ChangeAll => Some(1),
+                                }
+                    )
+                {
+                    Ok(())
+                } else {
+                    unaudited("retarget:operand:spell_only")
+                }
+            }
             Verb::ReturnFromLinkedExile
                 if self.env.context == Context::Triggered
                     && self.env.event.is_some_and(|event| {
@@ -3432,6 +3452,9 @@ fn verb_capabilities(verb: &Verb, out: &mut BTreeSet<Capability>) {
         // CR 701.3a: attaching can use a target or a host chosen during resolution.
         Verb::Attach { .. } => {
             out.insert(Capability::AttachmentsV1);
+        }
+        Verb::RetargetSpell { .. } => {
+            out.insert(Capability::RetargetSpellV1);
         }
         Verb::PartitionLibraryTop { .. }
         | Verb::AddMana { .. }

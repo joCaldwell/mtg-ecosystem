@@ -154,6 +154,9 @@ fn execute_kernel(
     if matches!(node, Node::Do(Verb::CopySpell { .. })) {
         return txn.begin_spell_copies(frame);
     }
+    if matches!(node, Node::Do(Verb::RetargetSpell { .. })) {
+        return txn.begin_retarget(frame);
+    }
     if let Node::Delayed {
         event,
         capture_from,

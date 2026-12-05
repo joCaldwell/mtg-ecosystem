@@ -1,0 +1,44 @@
+// One table change, as the server saves it and as the browser predicts it
+// (the public `./playtest` export): one reducer, so the two never disagree.
+// Browser-safe: no server-only import.
+import { withoutChance } from "./chance.ts";
+import { actionSchema, applyAction, checkSaveRoom, view } from "./model.ts";
+import type { NextGame, PlaytestAction, PlaytestSession, PlaytestView, SeatDeck, TableCard } from "./model.ts";
+
+/** Counts a save, refused before the version would pass what a stored
+ * session reads back (a safe integer). */
+export function bump(s: PlaytestSession): void {
+  checkSaveRoom(s);
+  s.version++;
+}
+
+/** Applies one action as a save does; false when there is nothing to save.
+ * The service loads what an action names from the database: a token's card,
+ * a seat's deck, the next game's deck. */
+export function applyChange(s: PlaytestSession, action: PlaytestAction, tokenCard?: TableCard, deck?: SeatDeck,
+  next?: NextGame): boolean {
+  // The same count seats no one (the service still remembers the choice).
+  if (action.type === "opponents" && action.count === s.frame.opponents.length) return false;
+  applyAction(s, action, tokenCard, deck, next);
+  s.ui.selected = s.ui.selected.filter((id) => !!s.frame.objects[id]);
+  if (s.ui.pinned && !s.frame.objects[s.ui.pinned]) s.ui.pinned = null;
+  bump(s);
+  return true;
+}
+
+/** The table the server will save for `action`, worked out from a table the
+ * browser already holds, or null when only the server can work it out: the
+ * action draws on chance, needs data the table lacks (a token's card, a
+ * seat's deck), or would be refused. `held` is never changed. */
+export function predict(held: PlaytestView, action: PlaytestAction): PlaytestView | null {
+  const parsed = actionSchema.safeParse(action);
+  if (!parsed.success) return null;
+  const s = held.session;
+  const copy: PlaytestSession = { ...s, frame: structuredClone(s.frame), past: [...s.past], future: [...s.future],
+    log: [...s.log], ui: structuredClone(s.ui) };
+  try {
+    return withoutChance(() => (applyChange(copy, parsed.data) ? view(copy) : held));
+  } catch {
+    return null;
+  }
+}
