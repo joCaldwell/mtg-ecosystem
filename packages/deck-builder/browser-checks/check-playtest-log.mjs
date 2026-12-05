@@ -5,7 +5,7 @@
 // 40px rows with one label column, thumbnails (opponents' ringed, "+N" past
 // four) and one chevron edge; the current turn is open and follows the
 // newest entry under its stuck header; every line keeps the 24px rhythm,
-// card chips included; Enter and clicks expand a folded turn; pointing at a
+// card chips included; Enter and clicks expand a folded turn in place; pointing at a
 // chip shows the table's preview; the bar's Notes and Log buttons switch and
 // close the drawer; Notes opens its deck checks from one row. The log
 // entries themselves are unchanged.
@@ -208,10 +208,14 @@ await feed.evaluate((el) => { el.scrollTop = el.scrollHeight; });
 await page.waitForTimeout(100);
 await shoot('log-stress-newest');
 
-// Expanding: Enter on a folded row, then a click.
+// Expanding: Enter on a folded row, then a click. The heading stays put
+// under the row before it; only what follows moves.
+const gap3 = () => turn3.evaluate((b) => Math.round(b.getBoundingClientRect().top - b.closest('section').previousElementSibling.getBoundingClientRect().bottom));
+const folded3 = await gap3();
 await turn3.focus();
 await page.keyboard.press('Enter');
 assert.equal(await turn3.getAttribute('aria-expanded'), 'true');
+assert.equal(await gap3(), folded3, 'opening a turn keeps its heading in place');
 const panel3 = page.locator(`[id="${await turn3.getAttribute('aria-controls')}"]`);
 assert.ok(await panel3.isVisible());
 assert.ok((await panel3.innerText()).includes('Drew 9 cards'), 'nine single draws read as one line');
