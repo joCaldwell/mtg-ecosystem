@@ -3,7 +3,7 @@ import { Link } from 'react-router';
 import type { CardView } from '@multiverse/game-ui';
 import { CardFace, GameSurface } from '@multiverse/game-ui';
 import { CardInspector as Inspector } from '@multiverse/game-ui';
-import { emptyDraft, type DecisionBinding, type DecisionCompletion, type DecisionRequest, type LocalControl, type ObjectLabel } from '../../decisions/controls.ts';
+import { emptyDraft, type DecisionBinding, type DecisionCompletion, type DecisionRequest, type Label, type LocalControl, type ObjectLabel } from '../../decisions/controls.ts';
 import { DecisionPanel } from './DecisionPanel.tsx';
 import { LocalControls } from './LocalControls.tsx';
 import styles from './decisions.module.css';
@@ -14,7 +14,7 @@ const quantity: LocalControl = { shape:{shape:'number',min:'0',max:null}, kind: 
 /** An isolated fixture surface. App supplies only the already qualified public
  * capture; synthetic exercises are deliberately separate and contain no cards. */
 export function DecisionGallery({ request, labels, binding, source, cards }: {
-  readonly request: DecisionRequest; readonly labels: readonly ObjectLabel[];
+  readonly request: DecisionRequest; readonly labels: readonly Label[];
   readonly binding: DecisionBinding; readonly source: string;
   readonly cards: readonly CardView[];
 }) {

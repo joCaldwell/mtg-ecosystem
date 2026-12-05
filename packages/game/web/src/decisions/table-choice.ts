@@ -1,5 +1,5 @@
-import type { Decision } from '@multiverse/game-server-sdk';
-import { candidateObject, candidateOption, pickError, type DecisionContext, type ObjectLabel } from './controls.ts';
+import type { Answer, Decision } from '@multiverse/game-server-sdk';
+import { candidateObject, candidateOption, pickError, type DecisionContext, type Label } from './controls.ts';
 
 /** A player's handle on the table: their seat, as PlaySeat.id. Presentation
  * keeps a copy (presentation/live-play.ts); a test pins them equal. */
@@ -17,6 +17,11 @@ export interface TableOption {
   /** The full option text, as the decision context words it. */
   readonly label: string;
   readonly handle: string | null;
+  /** A source-backed candidate's permitted source card: its name, object
+   * handle and printed card, for the prompt button's text and thumbnail. */
+  readonly sourceName: string | null;
+  readonly object: string | null;
+  readonly oracle: string | null;
 }
 
 /** A pick the table answers by clicking: every slot is a plain choice or
@@ -28,6 +33,8 @@ export interface TablePick {
   readonly options: readonly TableOption[];
   /** One click completes the answer: one slot, exactly one pick. */
   readonly single: boolean;
+  /** An `order` decision: clicks append to the order, confirmed as a whole. */
+  readonly ordered: boolean;
   /** The candidate Space takes when nothing is drafted: passing priority. */
   readonly pass: number | null;
 }
@@ -35,12 +42,33 @@ export interface TablePick {
 type Candidate = Decision['candidates'][number];
 type PickShape = Extract<Decision['shape'], { shape: 'pick' }>;
 
-/** The handle a candidate lights on the table, if it names one there. */
-export function candidateHandle(c: Candidate | undefined): string | null {
+/** The pick the table drafts: a pick as given, or an `order` (trigger
+ * placement, cost order) as one slot of its items in click order. Core's
+ * min and max bound how many items the order holds. */
+function tableShape(request: Decision): PickShape | null {
+  const { shape } = request;
+  if (shape.shape === 'pick') return shape;
+  if (shape.shape === 'order')
+    return { shape: 'pick', slots: [{ role: { role: 'choice' }, subject: null, allowed: shape.items, min: shape.min, max: shape.max, repeat: false }], rules: [] };
+  return null;
+}
+
+/** The answer a complete table draft gives: an order's items in click order,
+ * or the picks per slot. */
+export function tableAnswer(request: Decision, draft: TableDraft): Answer {
+  return request.shape.shape === 'order' ? { answer: 'order', order: [...(draft[0] ?? [])] } : { answer: 'pick', picks: draft.map((slot) => [...slot]) };
+}
+
+/** The handle a candidate lights on the table, if it names one there: the
+ * object, seat or stack item it is, else the permitted source object core
+ * attaches (two triggers from two copies of one card light their own copy). */
+export function candidateHandle(c: Candidate | undefined, context?: DecisionContext | null, index?: number): string | null {
   if (!c) return null;
   if (c.candidate === 'player') return seatHandle(c.player);
   if (c.candidate === 'stack') return c.stack;
-  return candidateObject(c);
+  const own = candidateObject(c);
+  if (own || c.candidate === 'action' || index === undefined) return own;
+  return context?.candidates?.[index]?.source?.object ?? null;
 }
 
 /** The verb on a lit object. Exhaustive over actions so a new wire action
@@ -63,18 +91,22 @@ function verbFor(c: Candidate, target: boolean): string {
 
 /** Null when the table cannot offer the pick plainly, including when two
  * choices on one card (or two prompt buttons) would read the same even
- * with core's source text: the compact form then shows each in full. */
-export function tablePick(request: Decision, labels: readonly ObjectLabel[], context: DecisionContext | null | undefined): TablePick | null {
-  const { shape } = request;
-  if (shape.shape !== 'pick' || shape.slots.length === 0 || shape.slots.some((slot) => slot.subject != null)) return null;
+ * with core's source text: the compact form then shows each in full.
+ * Identical texts on different permitted source objects stay apart. */
+export function tablePick(request: Decision, labels: readonly Label[], context: DecisionContext | null | undefined): TablePick | null {
+  const shape = tableShape(request);
+  const ordered = request.shape.shape === 'order';
+  if (!shape || shape.slots.length === 0 || shape.slots.some((slot) => slot.subject != null)) return null;
   const targets = shape.slots.filter((slot) => slot.role.role === 'target').length;
   const drafted = shape.slots.flatMap((slot, i) => slot.allowed.map((index) => {
     const c = request.candidates[index];
     const option = candidateOption(request, labels, context, index);
     // Several target slots: each names its spec's slot (CR 601.2c), "Target 2".
-    const verb = slot.role.role === 'target' && targets > 1 ? targetName(slot.role.spec) : c ? verbFor(c, slot.role.role === 'target') : 'Choose';
+    const verb = ordered ? 'Order' : slot.role.role === 'target' && targets > 1 ? targetName(slot.role.spec) : c ? verbFor(c, slot.role.role === 'target') : 'Choose';
+    const backed = option.oracle !== undefined;
     return { index, slot: i, verb, label: option.label,
-      handle: candidateHandle(c), source: context?.candidates?.[index]?.source?.text ?? null };
+      handle: candidateHandle(c, context, index), source: context?.candidates?.[index]?.source?.text ?? null,
+      sourceName: backed && option.detail ? option.detail : null, object: option.object ?? null, oracle: option.oracle ?? null };
   }));
   // The same candidate in two slots is one choice; only different candidates collide.
   const clash = (list: readonly { index: number; handle: string | null; label: string }[]) => {
@@ -93,7 +125,7 @@ export function tablePick(request: Decision, labels: readonly ObjectLabel[], con
   const only = shape.slots.length === 1 ? shape.slots[0]! : null;
   const pass = options.find((option) => request.candidates[option.index]?.candidate === 'action'
     && (request.candidates[option.index] as Extract<Candidate, { candidate: 'action' }>).action.action === 'pass');
-  return { options, single: only !== null && only.min === 1 && only.max === 1, pass: pass?.index ?? null };
+  return { options, single: !ordered && only !== null && only.min === 1 && only.max === 1, ordered, pass: pass?.index ?? null };
 }
 
 /** The pass a priority decision offers, read from the decision itself: a
@@ -110,11 +142,17 @@ export function offeredPass(request: Decision): number | null {
   }) ?? null;
 }
 
+/** The pick with each option's handle mapped to the card the table shows
+ * for it: a spell's object handle to its stack entry's card. */
+export function onTableHandles(pick: TablePick, aliases: ReadonlyMap<string, string>): TablePick {
+  return { ...pick, options: pick.options.map((o) => o.handle && aliases.has(o.handle) ? { ...o, handle: aliases.get(o.handle)! } : o) };
+}
+
 /** Picks drafted on the table, one list per slot. */
 export type TableDraft = readonly (readonly number[])[];
 
 export function emptyTableDraft(request: Decision): TableDraft {
-  return request.shape.shape === 'pick' ? request.shape.slots.map(() => []) : [];
+  return tableShape(request)?.slots.map(() => []) ?? [];
 }
 
 /** One list per slot, whatever was passed in. */
@@ -126,8 +164,8 @@ function lists(shape: PickShape, draft: TableDraft): (readonly number[])[] {
  * and core's joint rules. A minimum (`picked_at_least`, slot or total min)
  * never blocks adding; confirming checks it. */
 export function admitsTablePick(request: Decision, draft: TableDraft, option: Pick<TableOption, 'index' | 'slot'>): boolean {
-  const { shape } = request;
-  if (shape.shape !== 'pick') return false;
+  const shape = tableShape(request);
+  if (!shape) return false;
   const slot = shape.slots[option.slot];
   const all = lists(shape, draft);
   const at = all[option.slot] ?? [];
@@ -146,8 +184,8 @@ export function admitsTablePick(request: Decision, draft: TableDraft, option: Pi
  * those with room left, each in slot order. The prompt's "next" slot and a
  * click's placement both follow it, so they never disagree. */
 export function tableSlotOrder(request: Decision, draft: TableDraft): number[] {
-  const { shape } = request;
-  if (shape.shape !== 'pick') return [];
+  const shape = tableShape(request);
+  if (!shape) return [];
   const all = lists(shape, draft);
   const count = (i: number) => all[i]?.length ?? 0;
   const slots = shape.slots.map((slot, i) => ({ slot, i }));
@@ -158,9 +196,9 @@ export function tableSlotOrder(request: Decision, draft: TableDraft): number[] {
  * in the earliest slot of `tableSlotOrder` that can take another pick does,
  * so a candidate core lets repeat fills the next open slot. Otherwise a held
  * one gives up its latest pick. Null when neither applies. */
-export function chooseTablePick(request: Decision, draft: TableDraft, options: readonly TableOption[]): TableDraft | null {
-  const { shape } = request;
-  if (shape.shape !== 'pick') return null;
+export function chooseTablePick(request: Decision, draft: TableDraft, options: readonly Pick<TableOption, 'index' | 'slot'>[]): TableDraft | null {
+  const shape = tableShape(request);
+  if (!shape) return null;
   const all = lists(shape, draft);
   const order = tableSlotOrder(request, all);
   const add = order.flatMap((slot) => options.filter((option) => option.slot === slot)).find((option) => admitsTablePick(request, all, option));
@@ -191,7 +229,8 @@ export function promptTableOptions(pick: TablePick, reachable: (handle: string) 
 }
 
 export function tableDraftError(request: Decision, draft: TableDraft): string | null {
-  return request.shape.shape === 'pick' ? pickError(request.shape, draft) : 'This choice uses the form.';
+  const shape = tableShape(request);
+  return shape ? pickError(shape, draft) : 'This choice uses the form.';
 }
 
 function targetName(spec: number): string {
@@ -202,8 +241,8 @@ function targetName(spec: number): string {
  * holds. Core's source text, where the viewer is permitted it, says what the
  * targets are for; without it the prompt is generic per slot. */
 export function targetPrompt(request: Decision, pick: TablePick, draft: TableDraft): { next: string | null; slots: string[] } | null {
-  const { shape } = request;
-  if (shape.shape !== 'pick') return null;
+  const shape = tableShape(request);
+  if (!shape) return null;
   const slots = shape.slots.flatMap((slot, i) => slot.role.role === 'target' ? [{ slot, i, spec: slot.role.spec }] : []);
   if (!slots.length) return null;
   const many = slots.length > 1;

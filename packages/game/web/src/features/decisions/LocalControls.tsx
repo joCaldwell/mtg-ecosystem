@@ -19,7 +19,8 @@ export function LocalControls({ control, draft, onChange, onComplete, confirmLab
   // A player never sees a handle: an option's detail shows only when it is
   // not the handle of the object it names.
   const shown = (option: Option | undefined) => !option?.detail ? '' : showHandles || option.detail !== option.object ? option.detail : '';
-  const tagged = (option: Option | undefined) => shown(option) && (showHandles ? `Handle ${shown(option)}` : shown(option));
+  // Only a detail that is the option's handle is tagged as one; a source name is not.
+  const tagged = (option: Option | undefined) => shown(option) && (showHandles && option?.detail === option?.object ? `Handle ${shown(option)}` : shown(option));
   const error = draftError(control, draft);
   const key = validationKey ?? JSON.stringify(control);
   const [validation, setValidation] = useState({ key, attempted: false });

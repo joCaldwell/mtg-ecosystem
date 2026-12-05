@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { Decision } from '@multiverse/game-server-sdk';
-import { admitsTablePick, chooseTablePick, draftedTablePicks, emptyTableDraft, offeredPass, promptTableOptions, removeTablePick, seatHandle, tableDraftError, tablePick, targetPrompt, type TableDraft } from '../web/src/decisions/table-choice.ts';
+import { admitsTablePick, chooseTablePick, draftedTablePicks, emptyTableDraft, offeredPass, onTableHandles, promptTableOptions, removeTablePick, seatHandle, tableAnswer, tableDraftError, tablePick, targetPrompt, type TableDraft } from '../web/src/decisions/table-choice.ts';
 import { draftedPairs, pairTablePick, subjectSlots, tablePairing } from '../web/src/decisions/table-pairing.ts';
 import { seatHandle as tableSeat } from '../web/src/presentation/live-play.ts';
 
@@ -131,13 +131,11 @@ test('two abilities on one card read apart by core source text, or use the compa
   assert.equal(tablePick(request, labels, { candidates: [same, same] }), null);
 });
 
-test('subject pairings and other shapes use the compact form', () => {
+test('subject pairings use the compact form', () => {
   const base = { reason: { reason: 'priority' }, player: 0, token: 't3', candidates: [{ candidate: 'object', object: 'h-a' }, { candidate: 'player', player: 1 }] } as const;
   const attack: Decision = { ...base, candidates: [...base.candidates], shape: { shape: 'pick', rules: [],
     slots: [{ role: { role: 'attack_with' }, subject: 0, allowed: [1], min: 0, max: 1, repeat: false }] } };
   assert.equal(tablePick(attack, labels, null), null);
-  const order: Decision = { ...base, candidates: [...base.candidates], shape: { shape: 'order', items: [0, 1], min: 2, max: 2 } };
-  assert.equal(tablePick(order, labels, null), null);
 });
 
 test('decisions light the same seat handles the table renders', () => {
@@ -199,6 +197,57 @@ test('review #615 item 7: the offered pass is read from the decision even when t
   assert.equal(offeredPass({ ...request, reason: { reason: 'targets', specs: [] } as unknown as Decision['reason'] }), null);
   const pick = request.shape as Extract<Decision['shape'], { shape: 'pick' }>;
   assert.equal(offeredPass({ ...request, shape: { ...pick, slots: [{ ...pick.slots[0]!, max: 2 }] } }), null);
+});
+
+test('trigger order: identical texts light their own source objects, clicks append in order, and confirm submits the order', () => {
+  const source = (object: string) => ({ kind: 'triggered' as const, oracle_id: 'synthetic', object, text: 'Synthetic trigger text' });
+  // Core's trigger placement: an `order` over every trigger (engine/triggers/placement.rs).
+  const request: Decision = {
+    reason: { reason: 'order_triggers' }, player: 0, token: 't-order',
+    candidates: [{ candidate: 'trigger', trigger: 't-1' }, { candidate: 'trigger', trigger: 't-2' }],
+    shape: { shape: 'order', items: [0, 1], min: 2, max: 2 },
+  };
+  const ctx = { candidates: [{ text: 'Synthetic trigger text', source: source('h-a') }, { text: 'Synthetic trigger text', source: source('h-b') }] };
+  const pick = tablePick(request, labels, ctx)!;
+  assert.equal(pick.ordered, true);
+  assert.equal(pick.single, false, 'an order keeps its confirm step');
+  assert.deepEqual(pick.options.map(o => [o.index, o.handle, o.verb, o.label, o.sourceName]), [
+    [0, 'h-a', 'Order', 'Synthetic trigger text', 'Card A'], [1, 'h-b', 'Order', 'Synthetic trigger text', 'Card B'],
+  ]);
+  // The second copy first.
+  let draft = click(request, pick, emptyTableDraft(request), 'h-b')!;
+  assert.deepEqual(draft, [[1]]);
+  assert.equal(tableDraftError(request, draft), 'Selection is outside the supplied slot.', 'every trigger must be placed');
+  draft = click(request, pick, draft, 'h-a')!;
+  assert.deepEqual(draft, [[1, 0]]);
+  assert.equal(tableDraftError(request, draft), null);
+  assert.deepEqual(tableAnswer(request, draft), { answer: 'order', order: [1, 0] });
+  // Clicking a placed card again gives it back.
+  assert.deepEqual(click(request, pick, draft, 'h-a'), [[1]]);
+  // Identical texts and no source: the compact form.
+  assert.equal(tablePick(request, labels, { candidates: ctx.candidates.map(({ text }) => ({ text })) }), null);
+});
+
+test('additional costs on a spell light its stack card, carry its name, and stay selectable by index', () => {
+  const source = { kind: 'spell' as const, oracle_id: 'synthetic', object: 'spell-1', text: 'Synthetic spell text' };
+  const request: Decision = {
+    reason: { reason: 'additional_costs' }, player: 0, token: 't-costs',
+    candidates: [
+      { candidate: 'additional_cost', id: 'cost-1', mana: { generic: '1', colored: [] } },
+      { candidate: 'additional_cost', id: 'cost-2', mana: { generic: '2', colored: [] } },
+    ] as unknown as Decision['candidates'],
+    shape: { shape: 'pick', slots: [{ role: { role: 'choice' }, subject: null, allowed: [0, 1], min: 0, max: 2, repeat: false }], rules: [] },
+  };
+  const ctx = { candidates: [{ text: 'Synthetic cost one', source }, { text: 'Synthetic cost two', source }] };
+  // The table labels the spell's object through its stack entry's card.
+  const named = [...labels, { handle: 'spell-1', name: 'Card A' }];
+  const pick = onTableHandles(tablePick(request, named, ctx)!, new Map([['spell-1', 'entry-1']]));
+  assert.deepEqual(pick.options.map(o => [o.index, o.handle, o.sourceName, o.object]), [[0, 'entry-1', 'Card A', 'spell-1'], [1, 'entry-1', 'Card A', 'spell-1']]);
+  // Each cost by its own index, the second alone first.
+  let draft = chooseTablePick(request, emptyTableDraft(request), [pick.options[1]!])!;
+  assert.deepEqual(draft, [[1]]);
+  draft = chooseTablePick(request, draft, [pick.options[0]!])!;
+  assert.deepEqual(tableAnswer(request, draft), { answer: 'pick', picks: [[1, 0]] });
 });
 
 // A combat-shaped pick: one slot per creature, subject the creature, allowed what it may pair with.

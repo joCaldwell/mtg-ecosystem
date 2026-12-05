@@ -35,6 +35,9 @@ export interface Option {
   readonly detail: string;
   /** The handle of the table object this option names, for its image. */
   readonly object?: string;
+  /** The printed card behind a source-backed option, for its image when the
+   * viewer is permitted the card but not an object handle. */
+  readonly oracle?: string;
 }
 export interface ChoiceRow extends Option {
   readonly options: readonly Option[];
@@ -96,6 +99,22 @@ export const emptyDraft: LocalDraft = Object.freeze({ selected: Object.freeze([]
 export interface ObjectLabel {
   readonly handle: string;
   readonly name: string | null;
+  readonly oracle_id?: never;
+}
+/** A printed card's name from producer metadata, for a decision source the
+ * viewer is permitted by `oracle_id` without an object handle. */
+export interface PrintedLabel {
+  readonly oracle_id: string;
+  readonly name: string;
+  readonly handle?: never;
+}
+export type Label = ObjectLabel | PrintedLabel;
+type DecisionSource = NonNullable<DecisionContext['source']>;
+/** The source card's permitted name: its object on the table, else its
+ * printed card. */
+export function sourceName(labels: readonly Label[], source: DecisionSource): string | null {
+  const shown = source.object ? labels.find((l) => l.handle === source.object)?.name : null;
+  return shown || (labels.find((l) => l.oracle_id === source.oracle_id)?.name ?? null);
 }
 type Candidate = Decision['candidates'][number];
 const flagLabels = {
@@ -161,55 +180,48 @@ export function candidateObject(c: Candidate | undefined): string | null {
   if (c.candidate === 'action' && 'card' in c.action) return c.action.card;
   return null;
 }
-/** One candidate's display: names come from the same permitted observation;
- * `detail` keeps the exact handle only where no name is known. `object` is
- * the handle of the table object the candidate names. */
+/** One candidate's display: names come from the same permitted observation.
+ * Core's candidate text never carries a handle (SDK-1), so it is shown as
+ * given. A candidate with a permitted source (a trigger, replacement,
+ * additional cost or mana ability) shows that source card's name and image
+ * beside its text; `object` is the handle of the table object it names. */
 export function candidateOption(
   request: Decision,
-  labels: readonly ObjectLabel[],
+  labels: readonly Label[],
   context: DecisionContext | null | undefined,
   index: number,
 ): Option {
   const c = request.candidates[index];
   const label = context?.candidates?.[index];
-  const object =
-    c?.candidate === 'object'
-      ? c.object
-      : c?.candidate === 'replacement' && c.choice.kind === 'source'
-        ? c.choice.object
-        : null;
-  // A stack candidate names the stack object as the table shows it: its
-  // display name first, never text that is only its handle.
-  if (c?.candidate === 'stack') {
-    const shown = labels.find((l) => l.handle === c.stack)?.name;
-    const text = label?.text && label.text !== c.stack ? label.text : null;
-    const source = label?.source?.text && label.source.text !== c.stack ? label.source.text : '';
-    return { id: String(index), label: shown || text || 'Stack item', detail: source, object: c.stack };
-  }
+  const nameOf = (handle: string) => labels.find((l) => l.handle === handle)?.name ?? null;
+  const id = String(index);
+  if (c?.candidate === 'stack')
+    return { id, label: nameOf(c.stack) || label?.text || candidateFallback(c), detail: label?.source?.text ?? '', object: c.stack };
+  if (c?.candidate === 'object')
+    return { id, label: nameOf(c.object) || label?.text || 'Unidentified object', detail: c.object, object: c.object };
   const identity = candidateObject(c);
-  const name = identity && labels.find((l) => l.handle === identity)?.name;
-  if (object !== null)
-    return {
-      id: String(index),
-      label: name || (label?.text !== identity && label?.text) || 'Unidentified object',
-      detail: object,
-      object,
-    };
+  const source = label?.source;
+  if (c && c.candidate !== 'action' && source) {
+    const object = source.object ?? identity;
+    return { id, label: label.text || candidateFallback(c), detail: sourceName(labels, source) ?? '',
+      ...(object ? { object } : {}), oracle: source.oracle_id };
+  }
+  const name = identity ? nameOf(identity) : null;
   const isBackFaceAction =
     c?.candidate === 'action' &&
     (c.action.action === 'cast_back_face' || c.action.action === 'play_land_back_face');
   return {
-    id: String(index),
+    id,
     label: [label?.text || (c ? candidateFallback(c) : 'Option'), isBackFaceAction && label?.text ? null : name]
       .filter(Boolean)
       .join(' · '),
-    detail: label?.source?.text ?? identity ?? '',
+    detail: source?.text ?? identity ?? '',
     ...(identity ? { object: identity } : {}),
   };
 }
 export function decisionSurface(
   request: Decision,
-  labels: readonly ObjectLabel[],
+  labels: readonly Label[],
   context?: DecisionContext | null,
 ): DecisionSurface {
   const { shape } = request;
@@ -269,9 +281,9 @@ export function decisionSurface(
       });
     case 'number': {
       const source = context?.source;
-      const name = source?.object ? labels.find((l) => l.handle === source.object)?.name : null;
+      const name = source ? sourceName(labels, source) : null;
       const subject: Option | null = source
-        ? { id: 'source', label: name || source.text, detail: name ? source.text : '', ...(source.object ? { object: source.object } : {}) }
+        ? { id: 'source', label: name || source.text, detail: name ? source.text : '', ...(source.object ? { object: source.object } : {}), oracle: source.oracle_id }
         : null;
       return supported({ ...base, kind: 'quantity', maxDigits: 65536, ...(subject ? { subject } : {}) });
     }
@@ -563,7 +575,7 @@ export function draftError(control: LocalControl, draft: LocalDraft): string | n
 }
 export function completeDecision(
   request: Decision,
-  labels: readonly ObjectLabel[],
+  labels: readonly Label[],
   draft: LocalDraft,
   context?: DecisionContext | null,
 ): Answer | null {
