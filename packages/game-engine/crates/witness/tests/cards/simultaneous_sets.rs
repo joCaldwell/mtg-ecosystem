@@ -31,6 +31,11 @@ const SENTINELS_EYES: &str = record!("0a7d6489-b239-4ce8-aea3-7b5d0e436f70");
 const BRIAR_SHIELD: &str = record!("9d437391-d476-4976-8714-6a1d3185ab52");
 const PARADISE_MANTLE: &str = record!("c1121b83-1ba2-473d-89c9-e3bbd4529072");
 const JACE_BELEREN: &str = record!("cc2b6e58-2d6f-495e-95f3-9496105c4cba");
+// Attachment hosts beyond creatures: an Aura on a land, a Curse on a player.
+const ESSENCE_RELIQUARY: &str = record!("528039f3-e8e6-499d-add4-43cf2d731b65");
+const PORTAL_OF_SANCTUARY: &str = record!("c30491b5-08fe-4694-9ac8-53be7b4b92ce");
+const WILD_GROWTH: &str = record!("706ae742-1807-44b7-a4fa-f2e26f61519a");
+const CURSE_OF_OPULENCE: &str = record!("ba0d3df2-3acf-46d7-8d64-8d67d1579adc");
 
 fn lowered(raw: &str) -> Definition {
     match mtg_witness::compile_pinned(raw) {
@@ -103,6 +108,10 @@ fn announce(g: &mut Game, slots: &[&[u32]], lands: &[u32]) {
         })
         .collect();
     Driver::answer(g, u64::MAX, Answer::Pick { picks });
+    // A cost of {T} alone asks for no mana.
+    if lands.is_empty() && !matches!(Driver::request(g, u64::MAX).reason, Reason::Mana { .. }) {
+        return;
+    }
     Driver::pay(g, lands);
 }
 
@@ -511,6 +520,92 @@ fn in_garruks_wake_destroys_both_kinds_you_dont_control() {
     assert_eq!(zone(&g, 4), Zone::Battlefield);
     assert_eq!(zone(&g, 5), Zone::Battlefield);
     assert_recoverable((&g).into());
+}
+
+/// The host need not be a creature: Essence Reliquary returns a land and
+/// the Auras you control on it. An opponent's Aura on that land falls off
+/// (CR 704.5m); your Aura on another land stays.
+#[test]
+fn essence_reliquary_returns_a_land_with_your_auras() {
+    let mut g = game(
+        &[ESSENCE_RELIQUARY, WILD_GROWTH],
+        &[
+            ("Essence Reliquary", 0, 0, false), // 0
+            ("Forest", 0, 0, false),            // 1: the target
+            ("Wild Growth", 0, 0, false),       // 2: yours, on the target
+            ("Wild Growth", 1, 1, false),       // 3: not yours, on the target
+            ("Forest", 0, 0, false),            // 4
+            ("Wild Growth", 0, 0, false),       // 5: yours, on the other land
+        ],
+        &[(2, 1), (3, 1), (5, 4)],
+    );
+    activate(&mut g, 0, &[&[1]], &[]);
+    settle(&mut g);
+    assert_eq!(zone(&g, 1), hand(0));
+    assert_eq!(zone(&g, 2), hand(0));
+    assert_eq!(zone(&g, 3), graveyard(1));
+    assert_eq!(zone(&g, 5), Zone::Battlefield);
+    // A forged board has no replay journal to restore from.
+    g.validate_state().unwrap();
+}
+
+/// "Each Aura attached to it" names permanents attached to that object only:
+/// a Curse on the target's controller is attached to a player, so it stays
+/// (CR 303.4, 702.5 Enchant player).
+#[test]
+fn portal_of_sanctuary_leaves_a_curse_on_its_controller() {
+    let mut g = game(
+        &[PORTAL_OF_SANCTUARY, CURSE_OF_OPULENCE],
+        &[
+            ("Portal of Sanctuary", 0, 0, false), // 0
+            ("Grizzly Bears", 0, 0, false),       // 1: the target
+            ("Curse of Opulence", 1, 1, false),   // 2: on the target's controller
+            ("Island", 0, 0, false),              // 3
+        ],
+        &[],
+    );
+    let curse = g.state.rules.objects.get_mut(&CardId(2)).unwrap();
+    curse.attached_to = Some(AttachmentHost::Player {
+        player: PlayerId(0),
+    });
+    curse.attachment_timestamp = Some(1);
+    activate(&mut g, 0, &[&[1]], &[3]);
+    settle(&mut g);
+    assert_eq!(zone(&g, 1), hand(0));
+    assert_eq!(zone(&g, 2), Zone::Battlefield);
+    assert_eq!(
+        g.state.rules.objects[&CardId(2)].attached_to,
+        Some(AttachmentHost::Player {
+            player: PlayerId(0)
+        })
+    );
+    // A forged board has no replay journal to restore from.
+    g.validate_state().unwrap();
+}
+
+/// "Each Aura attached to it" reads the Aura subtype: Equipment on the
+/// returned creature stays on the battlefield, unattached (CR 301.5c).
+#[test]
+fn portal_of_sanctuary_leaves_equipment_behind() {
+    let mut g = game(
+        &[PORTAL_OF_SANCTUARY, BRIAR_SHIELD, PARADISE_MANTLE],
+        &[
+            ("Portal of Sanctuary", 0, 0, false), // 0
+            ("Grizzly Bears", 0, 0, false),       // 1: the target
+            ("Briar Shield", 0, 0, false),        // 2: an Aura
+            ("Paradise Mantle", 0, 0, false),     // 3: an Equipment
+            ("Island", 0, 0, false),              // 4
+        ],
+        &[(2, 1), (3, 1)],
+    );
+    activate(&mut g, 0, &[&[1]], &[4]);
+    settle(&mut g);
+    assert_eq!(zone(&g, 1), hand(0));
+    assert_eq!(zone(&g, 2), hand(0));
+    assert_eq!(zone(&g, 3), Zone::Battlefield);
+    assert_eq!(g.state.rules.objects[&CardId(3)].attached_to, None);
+    // A forged board has no replay journal to restore from.
+    g.validate_state().unwrap();
 }
 
 /// Eaten by Spiders destroys the flier and the Equipment attached to it in
