@@ -820,7 +820,8 @@ export function applyAction(
     if (!step) throw new ServiceError(`Nothing to ${action.type}`);
     let next: Frame;
     try {
-      next = restoreFrame(session.frame, step);
+      // Read as a current frame is, with defaults for fields added since.
+      next = frameSchema.parse(restoreFrame(session.frame, step)) as Frame;
     } catch {
       throw new ServiceError(UNREADABLE, 422);
     }
@@ -856,7 +857,12 @@ export function applyAction(
   }
   if (action.type === "new-game") {
     // The games before it name the revision they were dealt from.
-    const { past } = framesOf({ frame: before, past: session.past, future: [] });
+    let past: Frame[];
+    try {
+      past = framesOf({ frame: before, past: session.past, future: [] }).past;
+    } catch {
+      throw new ServiceError(UNREADABLE, 422);
+    }
     for (const old of [before, ...past]) old.game ??= { step: 0, deck_revision: session.deck_revision };
     session.past = stepsOf(before, past);
     session.deck_revision = next!.deck_revision;

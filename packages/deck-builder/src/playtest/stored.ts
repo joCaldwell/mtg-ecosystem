@@ -83,5 +83,8 @@ export function convertFramed(json: string, deckId: number): string {
   const converted = { ...s, past: stepsOf(s.frame, s.past), future: stepsOf(s.frame, s.future) } as PlaytestSession;
   checkSession(converted, deckId);
   for (const f of [s.frame, ...s.past, ...s.future]) checkFrame(s, f);
+  // The steps restore exactly these frames, or the conversion stops.
+  if (JSON.stringify(framesOf(converted)) !== JSON.stringify({ past: s.past, future: s.future }))
+    throw new Error("History steps do not restore the saved frames");
   return JSON.stringify(converted);
 }

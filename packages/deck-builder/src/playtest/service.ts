@@ -16,7 +16,6 @@ import { framedSession, framedView, type FramedView } from "./history.ts";
 import { hold, lean, type Held, type LeanPlaytest } from "./lean.ts";
 import {
   actionSchema,
-  frameSchema,
   newGameFrame,
   MAX_OPPONENTS,
   UNREADABLE,
@@ -148,10 +147,18 @@ export type PlaytestReply = { playtest: PlaytestView } | { playtest_lean: LeanPl
 export type WireReply = PlaytestReply | { playtest: FramedView };
 /** The table as the client takes it. */
 export const playtestFor = (v: PlaytestView, wire: Pick<PlaytestWire, "steps">): PlaytestView | FramedView =>
-  (wire.steps ? v : framedView(v));
+  (wire.steps ? v : readable(() => framedView(v)));
+/** History steps that do not restore make the table unreadable. */
+function readable<T>(f: () => T): T {
+  try {
+    return f();
+  } catch {
+    throw new ServiceError(UNREADABLE, 422);
+  }
+}
 /** Notes the table before a write, as the client holds it. */
 const holding = (s: PlaytestSession, wire: PlaytestWire): Held | null =>
-  (wire.lean ? hold(wire.steps ? s : framedSession(s)) : null);
+  (wire.lean ? hold(wire.steps ? s : readable(() => framedSession(s))) : null);
 const answer = (saved: PlaytestView, held: Held | null, wire: PlaytestWire): WireReply => {
   const whole = playtestFor(saved, wire), change = held && lean(held, whole);
   return change ? { playtest_lean: change } : { playtest: whole } as WireReply;
@@ -320,7 +327,6 @@ export function changePlaytest(
     // The frame undo or redo restored reads as a current frame does.
     if (action.type === "undo" || action.type === "redo")
       try {
-        if (!frameSchema.safeParse(s.frame).success) throw Error();
         checkFrame(s, s.frame);
       } catch {
         throw new ServiceError(UNREADABLE, 422);

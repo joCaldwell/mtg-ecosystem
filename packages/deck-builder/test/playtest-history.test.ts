@@ -8,7 +8,7 @@ import { exportAccount } from "../src/accounts.ts";
 import { ServiceError } from "../src/errors.ts";
 import { framedSession, restoreFrame, stepTo } from "../src/playtest/history.ts";
 import type { Frame } from "../src/playtest/model.ts";
-import { changePlaytest, getPlaytest, savePlaytestUi, startPlaytest } from "../src/playtest/service.ts";
+import { changePlaytest, getPlaytest, readPlaytest, savePlaytestUi, startPlaytest } from "../src/playtest/service.ts";
 import type { PlaytestAction } from "../src/playtest/service.ts";
 import type { Database } from "../src/sqlite.ts";
 import { OWNER } from "./actors.ts";
@@ -214,4 +214,23 @@ test("schema 21 converts a long game saved with whole frames: undo and redo rest
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("a history step that does not restore answers as an unreadable table, never a server error", () => {
+  const t = table();
+  const act = (action: PlaytestAction) => {
+    const v = getPlaytest(t.db, OWNER, t.deck)!;
+    return changePlaytest(t.db, OWNER, t.deck, { session_id: v.session.id, expected_version: v.session.version, action }, { steps: false, lean: true });
+  };
+  act({ type: "keep" });
+  act({ type: "draw", count: 1 });
+  const stored = JSON.parse((t.db.prepare("SELECT payload_json FROM playtest_sessions WHERE deck_id = ?").get(t.deck) as { payload_json: string }).payload_json);
+  stored.past[0] = { s: [9999, 1, []] };
+  t.db.prepare("UPDATE playtest_sessions SET payload_json = ? WHERE deck_id = ?").run(JSON.stringify(stored), t.deck);
+  const unreadable = (f: () => unknown) => assert.throws(f, (e) => e instanceof ServiceError && e.status === 422);
+  unreadable(() => readPlaytest(t.db, OWNER, t.deck));
+  unreadable(() => act({ type: "draw", count: 1 }));
+  unreadable(() => act({ type: "new-game" }));
+  unreadable(() => { act({ type: "undo" }); act({ type: "undo" }); });
+  assert.ok(readPlaytest(t.db, OWNER, t.deck, null, { steps: true }));
 });
