@@ -2052,9 +2052,8 @@ export type ReflexiveWhen =
       performed: "paid";
     }
   | {
-      performed: "moved";
+      performed: "performed";
       step: number;
-      to: ResultZone;
     };
 /**
  * Permanent resolution is distinct from an empty instruction program.
