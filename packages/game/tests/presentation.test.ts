@@ -144,6 +144,27 @@ test('a graveyard handle missing from the view rejects the model', async () => {
   assert.throws(() => livePlayModel(changed, metadata), /Graveyard handle/);
 });
 
+test('a repeated graveyard handle rejects the model', async () => {
+  const { livePlayModel } = await import('../web/src/presentation/live-play.ts');
+  const changed = structuredClone(resume);
+  if (changed.state.status !== 'available') assert.fail();
+  const { view } = changed.state.observation;
+  const object = view.objects.find(object => object.zone.zone === 'hand')!;
+  object.zone = { zone: 'graveyard', owner: 0 };
+  view.players[0]!.graveyard = [object.handle, object.handle];
+  assert.throws(() => livePlayModel(changed, metadata), /Graveyard handle/);
+});
+
+test('a visible graveyard object omitted from its pile rejects the model', async () => {
+  const { livePlayModel } = await import('../web/src/presentation/live-play.ts');
+  const changed = structuredClone(resume);
+  if (changed.state.status !== 'available') assert.fail();
+  const { view } = changed.state.observation;
+  const object = view.objects.find(object => object.owner === 1)!;
+  object.zone = { zone: 'graveyard', owner: 1 };
+  assert.throws(() => livePlayModel(changed, metadata), /Graveyard handle/);
+});
+
 test('a face-down card shows only core characteristics', async () => {
   const { livePlayModel } = await import('../web/src/presentation/live-play.ts');
   const changed = structuredClone(resume);

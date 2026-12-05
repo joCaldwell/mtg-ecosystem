@@ -52,16 +52,19 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
     .map(({ player }) => player);
   const name = (player: number) => player === view.viewer ? 'You' : `Seat ${player + 1}`;
   const byHandle = new Map(view.objects.map((object) => [object.handle, object]));
+  const unlistedGraveyard = new Set(view.objects.filter((object) => object.zone.zone === 'graveyard').map((object) => object.handle));
+  const graveyardJoinError = 'Graveyard handles do not match the visible objects in their owners’ piles';
   const graveyards = new Map(view.players.map((player) => [
     player.player,
     player.graveyard.map((handle) => {
       const object = byHandle.get(handle);
-      if (!object || object.zone.zone !== 'graveyard' || object.zone.owner !== player.player) {
-        throw new Error('Graveyard handle does not identify an object in the owner’s pile');
+      if (!object || object.zone.zone !== 'graveyard' || object.zone.owner !== player.player || !unlistedGraveyard.delete(handle)) {
+        throw new Error(graveyardJoinError);
       }
       return object;
     }),
   ]));
+  if (unlistedGraveyard.size > 0) throw new Error(graveyardJoinError);
   const attacks = new Map(view.combat.map((attack) => [attack.attacker, attack]));
   const card = (object: VisibleObject): PlayCard => {
     const attack = attacks.get(object.handle);
