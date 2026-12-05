@@ -9,6 +9,7 @@ mod grouped_search;
 mod inspections;
 mod player_antecedents;
 mod pronoun_antecedents;
+mod public_graveyard_shuffle;
 mod revealed_prefix;
 
 use mtg_contracts::kir::{LibraryPartitionDestination, Tiers, definition_tiers};
