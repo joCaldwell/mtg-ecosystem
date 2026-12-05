@@ -185,5 +185,9 @@ pub(super) enum StepProgress {
         paid: Vec<(ObjectId, bool)>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         revealed: Vec<(ObjectId, Option<ObjectId>)>,
+        /// CR 401.4: each owner's order for their cards placed on top or
+        /// bottom of their library, in APNAP order.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        orders: Vec<(PlayerId, Vec<ObjectId>)>,
     },
 }

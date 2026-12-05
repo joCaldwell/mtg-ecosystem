@@ -358,8 +358,11 @@ fn facts(
                     libraries.insert(owner);
                 }
             }
-            ProposedEvent::ReorderLibraryTop { player, looked, .. }
-            | ProposedEvent::PutLibraryPrefixOnBottom { player, looked, .. }
+            ProposedEvent::PlaceInLibrary {
+                owner: player,
+                cards: looked,
+                ..
+            }
             | ProposedEvent::PartitionLibraryTop { player, looked, .. } => {
                 libraries.insert(*player);
                 players.insert(*player);

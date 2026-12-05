@@ -29,6 +29,22 @@ impl RulesTxn {
     pub(super) fn validate_library_position_memory(&self) -> Result<(), String> {
         validate_library_position_memory(self)
     }
+
+    /// CR 401.4: before `placed` cards of `owner`'s library go to one end,
+    /// forget each known position a seat can no longer derive. Every seat
+    /// knows how many cards were placed, but not always which. A lone
+    /// placed card is at that end. An unplaced card with every placed card
+    /// on one side of it moves by none or all of them. With placed cards on
+    /// both sides, its new position depends on the split, so it is
+    /// forgotten.
+    #[inline]
+    pub(super) fn forget_straddled_library_positions(
+        &mut self,
+        owner: PlayerId,
+        placed: &BTreeSet<CardId>,
+    ) {
+        forget_straddled_library_positions(self, owner, placed)
+    }
 }
 
 fn update_library_position_memory(txn: &mut RulesTxn, event: &ProposedEvent, actual: &EventFacts) {
@@ -60,12 +76,10 @@ fn update_library_position_memory(txn: &mut RulesTxn, event: &ProposedEvent, act
             ProposedEvent::ShuffleLibrary { player }
             | ProposedEvent::ShuffleLibraryToTop { player, .. } => player != owner,
 
-            // The unchanged tail keeps its known positions. Every
-            // permutation of the private prefix is possible to observers.
-            ProposedEvent::ReorderLibraryTop { looked, .. }
-            | ProposedEvent::PutLibraryPrefixOnBottom { looked, .. } => {
-                looked.len() <= 1 || !looked.contains(id)
-            }
+            // CR 401.4: the placement already forgot every position it
+            // made unknowable, reading the library before it changed
+            // (`forget_straddled_library_positions`).
+            ProposedEvent::PlaceInLibrary { .. } => true,
 
             // Scry can hide the size of the portion sent to the
             // bottom. Opponents cannot update positions from that count.
@@ -80,6 +94,36 @@ fn update_library_position_memory(txn: &mut RulesTxn, event: &ProposedEvent, act
             _ => true,
         }
     };
+    for knowledge in &mut txn.state.knowledge.visibility {
+        knowledge.public_tucked_cards.retain(retained);
+        knowledge.looked_library.retain(retained);
+    }
+}
+fn forget_straddled_library_positions(
+    txn: &mut RulesTxn,
+    owner: PlayerId,
+    placed: &BTreeSet<CardId>,
+) {
+    let library = txn
+        .state
+        .rules
+        .libraries
+        .get(&owner)
+        .cloned()
+        .unwrap_or_default();
+    let mut above = 0;
+    let mut forgotten = BTreeSet::new();
+    for card in &library {
+        if placed.contains(card) {
+            above += 1;
+            if placed.len() > 1 {
+                forgotten.insert(*card);
+            }
+        } else if above > 0 && above < placed.len() {
+            forgotten.insert(*card);
+        }
+    }
+    let retained = |id: &ObjectId| !forgotten.contains(&id.card);
     for knowledge in &mut txn.state.knowledge.visibility {
         knowledge.public_tucked_cards.retain(retained);
         knowledge.looked_library.retain(retained);
@@ -174,6 +218,19 @@ fn validate_library_position_memory(txn: &RulesTxn) -> Result<(), String> {
         .any(|view| view.public_tucked_cards != views[0].public_tucked_cards)
     {
         return Err("public library positions differ between seats".into());
+    }
+    // CR 400.7: a remembered position names an incarnation still in a
+    // library. A card that left is a new object, and its memory is stale.
+    if views.iter().any(|view| {
+        view.public_tucked_cards
+            .iter()
+            .chain(&view.looked_library)
+            .any(|id| {
+                !matches!(txn.state.rules.objects.get(&id.card),
+                Some(Object { id: current, zone: Zone::Library { .. }, .. }) if current == id)
+            })
+    }) {
+        return Err("stale library position memory".into());
     }
     for seat in 0..4 {
         txn.publicly_searched_hand(PlayerId(seat))?;

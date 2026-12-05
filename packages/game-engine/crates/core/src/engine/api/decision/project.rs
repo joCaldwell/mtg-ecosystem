@@ -136,7 +136,7 @@ fn viewer_reason(
         Reason::ResolveDiscard => Reason::ResolveDiscard,
         Reason::SearchLibrary => Reason::SearchLibrary,
         Reason::SearchSplitBattlefield => Reason::SearchSplitBattlefield,
-        Reason::LookChooseHand => Reason::LookChooseHand,
+        Reason::ChooseInspected => Reason::ChooseInspected,
         Reason::ResolveCardChoice => Reason::ResolveCardChoice,
         Reason::LibraryPartition { destination } => Reason::LibraryPartition { destination },
         Reason::OrderLibraryTop => Reason::OrderLibraryTop,

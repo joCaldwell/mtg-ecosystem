@@ -122,6 +122,7 @@ fn clifftop_lookout_puts_the_land_onto_the_battlefield_tapped() {
         .library_card("Grizzly Bears", 0)
         .libraries("Island", 4);
     let mut g = Game::new(b.prepare());
+    let rest = [Driver::object(&g, 4), Driver::object(&g, 5)];
     Driver::cast(&mut g, CardId(0));
     Driver::pay(&mut g, &[1, 2, 3]);
     settle(&mut g);
@@ -130,6 +131,31 @@ fn clifftop_lookout_puts_the_land_onto_the_battlefield_tapped() {
     assert_eq!(library(&g)[0], CardId(7));
     assert_eq!(bottom(&g, 2), vec![CardId(4), CardId(5)]);
     assert_eq!(library(&g).len(), 7);
+    // CR 400.7, 401.4: the rest never leave the library, so they stay the
+    // same objects and move in one random bottom placement, with no zone
+    // change of their own.
+    assert_eq!([Driver::object(&g, 4), Driver::object(&g, 5)], rest);
+    let mut placed = Vec::new();
+    for event in g.trace().occurrences() {
+        match &event.proposed {
+            ProposedEvent::PlaceInLibrary {
+                owner,
+                cards,
+                end,
+                random,
+            } => placed.push((*owner, cards.clone(), *end, *random)),
+            ProposedEvent::Move { object, .. } => {
+                assert!(!rest.contains(object), "{object:?} changed zones");
+            }
+            _ => {}
+        }
+    }
+    let [(P0, cards, LibraryEnd::Bottom, true)] = placed.as_slice() else {
+        panic!("expected one random bottom placement: {placed:?}");
+    };
+    let mut cards = cards.clone();
+    cards.sort();
+    assert_eq!(cards, rest.to_vec());
 }
 
 /// Evolutionary Leap: the first creature card revealed goes to its owner's
