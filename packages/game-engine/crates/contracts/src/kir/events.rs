@@ -740,7 +740,11 @@ fn event_atom(atom: &Atom, depth: usize, commander: bool) -> Result<(), KirError
         Atom::CommanderOf { player } => {
             commander && (*player == PlayerExpr::EachPlayer || player.is_you())
         }
-        Atom::OwnedBy { .. }
+        // CR 201.2: an event object's names would be read from last-known
+        // information, which no name reader supplies.
+        Atom::Named { .. }
+        | Atom::NotNamed { .. }
+        | Atom::OwnedBy { .. }
         | Atom::SharesCreatureTypeWith { .. }
         | Atom::Attacking
         | Atom::Blocking

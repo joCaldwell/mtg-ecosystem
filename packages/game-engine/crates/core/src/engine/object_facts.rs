@@ -92,6 +92,15 @@ impl ObjectFacts for DerivedObject<'_> {
             .tokens
             .contains_key(&self.object.id.card)
     }
+    // CR 201.2: a proposed face is the spell's face on the stack.
+    fn names(&self) -> Option<Vec<&str>> {
+        if let Some(face) = self.proposed_face {
+            return Some(Vec::from_iter(
+                Some(face.name.as_str()).filter(|name| !name.is_empty()),
+            ));
+        }
+        self.game.object_names(self.object).ok()
+    }
     fn copiable(&self) -> Option<Cow<'_, Characteristics>> {
         if let Some(face) = self.proposed_face {
             return Some(Cow::Borrowed(&face.characteristics));

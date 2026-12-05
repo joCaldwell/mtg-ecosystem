@@ -1235,6 +1235,11 @@ impl ObjectFacts for Frozen<'_> {
     fn is_token(&self) -> bool {
         self.token
     }
+    // No admitted event or history pattern reads a name from last-known
+    // information (the checker rejects name atoms there).
+    fn names(&self) -> Option<Vec<&str>> {
+        None
+    }
     fn copiable(&self) -> Option<Cow<'_, Characteristics>> {
         Some(Cow::Borrowed(&self.facts.characteristics))
     }

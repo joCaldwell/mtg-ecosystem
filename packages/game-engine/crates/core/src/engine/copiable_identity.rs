@@ -71,6 +71,17 @@ impl RulesTxn {
         fact_definition(self, source, transforms, face_down)
     }
 
+    /// CR 201.2: the names of `object`, the one reader every name
+    /// comparison uses (the name atoms, the legend rule, "share a name" and
+    /// "different names").
+    #[inline]
+    pub(crate) fn object_names<'txn>(
+        &'txn self,
+        object: &Object,
+    ) -> Result<Vec<&'txn str>, String> {
+        object_names(self, object)
+    }
+
     #[inline]
     pub(super) fn face_definition(
         &self,
@@ -101,6 +112,45 @@ fn copiable_definition(
     definition
         .face(face)
         .ok_or_else(|| "card has no selected face".into())
+}
+/// CR 201.2, 707.2, 613.1a: an object's names are copiable values. Rules
+/// text compares the exact Oracle name: printings with another printed or
+/// flavour name are the same Oracle card (CR 201.3, 201.6).
+/// - CR 708.2a: a face-down object has no name. CR 406.3a, 702.75a: neither
+///   has a card exiled face down by hideaway.
+/// - CR 709.3b, 709.4a: a split card has both halves' names except on the
+///   stack, where it has the cast half's. Fuse and Aftermath are rejected
+///   when the card compiles, so no fused spell has both. Rooms (CR 709.5)
+///   compile nowhere yet; supporting them must read their lock state here.
+/// - CR 712.8a, 715.4: any other two-part card outside the battlefield and
+///   stack has only its front face's (or normal) name, including an
+///   adventurer exiled on an adventure.
+/// - CR 712.8d-e, 715.3b-c: on the stack or battlefield, the face that is
+///   up; an Adventure spell, and a copy of one, has the Adventure's name.
+/// - Meld and flip layouts are rejected at ingest.
+/// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+fn object_names<'txn>(txn: &'txn RulesTxn, object: &Object) -> Result<Vec<&'txn str>, String> {
+    if object.face_down || object.hideaway.is_some() {
+        return Ok(vec![]);
+    }
+    let card = txn.definition(object.id.card)?;
+    let names: Vec<&str> = match object.zone {
+        Zone::Stack | Zone::Battlefield if card.layout != FaceLayout::Split => {
+            vec![&txn.copiable_definition(object.id)?.name]
+        }
+        Zone::Stack => vec![
+            &card
+                .face(object.id.face)
+                .ok_or("card has no selected face")?
+                .name,
+        ],
+        _ if card.layout == FaceLayout::Split => std::iter::once(&card.name)
+            .chain(card.back_face.as_deref().map(|half| &half.name))
+            .map(String::as_str)
+            .collect(),
+        _ => vec![&card.name],
+    };
+    Ok(names.into_iter().filter(|name| !name.is_empty()).collect())
 }
 fn copiable_characteristics<'txn>(
     txn: &'txn RulesTxn,

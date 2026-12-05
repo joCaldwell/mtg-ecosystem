@@ -369,6 +369,9 @@ fn damage_fact_matches(
         | Atom::CommanderOf { .. }
         | Atom::SharesCreatureTypeWith { .. }
         | Atom::History { .. } => false,
+        // The checker admits no name in a damage filter (CR 609.7a: the
+        // damage-time facts carry no names).
+        Atom::Named { .. } | Atom::NotNamed { .. } => false,
     })
 }
 fn damage_source_in(

@@ -89,6 +89,9 @@ pub trait ObjectFacts {
     fn counters(&self, _kind: Option<&CounterKind>) -> Option<Quantity> {
         None
     }
+    /// CR 201.2: the object's names; empty when it has none (CR 708.2a).
+    /// None means this reader cannot see them.
+    fn names(&self) -> Option<Vec<&str>>;
 }
 
 pub(crate) fn counter_balance<'a>(
@@ -267,6 +270,14 @@ pub fn matches_atom(object: &impl ObjectFacts, you: PlayerId, atom: &Atom) -> Tr
         }),
         Atom::Color { .. } | Atom::NotColor { .. } => known(object.current(), |c| {
             atom.matches_characteristics(c).unwrap()
+        }),
+        // CR 201.2, 708.2a: one of the object's names is (or none is) the
+        // printed name; an object with no name is named nothing.
+        Atom::Named { name } => object
+            .names()
+            .map_or(Tri::Unknown, |names| names.contains(&name.as_str()).into()),
+        Atom::NotNamed { name } => object.names().map_or(Tri::Unknown, |names| {
+            (!names.contains(&name.as_str())).into()
         }),
         Atom::ControlledBy { player } => controlled_by(object, you, player),
         Atom::CommanderOf { player } if player.is_you() => object.commander_for(Some(you)),
@@ -535,6 +546,11 @@ impl ObjectFacts for VisibleObject {
     fn is_token(&self) -> bool {
         self.token.is_some()
     }
+    fn names(&self) -> Option<Vec<&str>> {
+        self.names
+            .as_ref()
+            .map(|names| names.iter().map(String::as_str).collect())
+    }
     // A permitted view publishes a derived record. The copiable facts queried
     // from it are the mana value and the types of cards off the battlefield.
     fn copiable(&self) -> Option<Cow<'_, Characteristics>> {
@@ -623,6 +639,9 @@ impl ObjectFacts for InView<'_> {
     }
     fn is_token(&self) -> bool {
         self.object.is_token()
+    }
+    fn names(&self) -> Option<Vec<&str>> {
+        self.object.names()
     }
     fn copiable(&self) -> Option<Cow<'_, Characteristics>> {
         self.object.copiable()

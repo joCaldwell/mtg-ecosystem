@@ -208,6 +208,9 @@ fn battlefield_target_atom(atom: &Atom, top: bool) -> Result<(), KirError> {
         | Atom::NotLegendary
         | Atom::Basic
         | Atom::NotBasic
+        // CR 201.2, 708.2a: names, read on the permanent's copiable values.
+        | Atom::Named { .. }
+        | Atom::NotNamed { .. }
         | Atom::Color { .. }
         | Atom::NotColor { .. }
         | Atom::Tapped
@@ -274,6 +277,9 @@ pub fn cost_characteristic_predicate(filter: &Pred, battlefield: bool) -> bool {
                 })
         }
         Atom::Token | Atom::NotToken => battlefield,
+        // No cost reads a name; a chosen-cost reader would need the hidden
+        // card's names, so the card audit's admission does not carry over.
+        Atom::Named { .. } | Atom::NotNamed { .. } => false,
         // The card audit already admits exactly the printed characteristic
         // reads, including fixed comparisons, at a hidden-card site.
         _ => Walk::library_card_atom(atom).is_ok(),
@@ -855,6 +861,8 @@ impl<'a, 'e> Walk<'a, 'e> {
                 | Atom::NotLegendary
                 | Atom::Basic
                 | Atom::NotBasic
+                | Atom::Named { .. }
+                | Atom::NotNamed { .. }
                 | Atom::Color { .. }
                 | Atom::NotColor { .. }
                 | Atom::Tapped
@@ -3054,6 +3062,9 @@ impl<'a, 'e> Walk<'a, 'e> {
                 | Atom::NotLegendary
                 | Atom::Basic
                 | Atom::NotBasic
+                // CR 201.2: names are copiable values, read in any zone.
+                | Atom::Named { .. }
+                | Atom::NotNamed { .. }
                 | Atom::Color { .. }
                 | Atom::NotColor { .. }
                 // CR 205.2a, 205.3: the chosen type is a characteristic,
