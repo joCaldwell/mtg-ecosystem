@@ -4,9 +4,12 @@ import type { SubmissionResult } from '../generated/submission.js';
 import type { CommandExecution } from '../generated/execution.js';
 import type { PublicManifest } from '../generated/manifest.js';
 import type { SeatResume } from '../generated/resume.js';
+import type { PaymentAdviceRequest } from '../generated/payment_advice_request.js';
+import type { PaymentAdviceResponse } from '../generated/payment_advice.js';
 import type { SeatBootstrap } from '../generated/bootstrap.js';
 import { commandValidator, streamValidator, submissionValidator, executionValidator,
-  manifestValidator, commandIdValidator, counterValidator, resumeValidator, bootstrapValidator } from '../generated/validators.js';
+  manifestValidator, commandIdValidator, counterValidator, resumeValidator, bootstrapValidator,
+  payment_advice_requestValidator, payment_adviceValidator } from '../generated/validators.js';
 import { PROTOCOL_VERSION } from '../generated/protocol.ts';
 export { PROTOCOL_VERSION } from '../generated/protocol.ts';
 export class ProtocolError extends Error {
@@ -34,6 +37,22 @@ export function resume(value: unknown): SeatResume {
   exactNumbers(value);
   if (!resumeValidator(value) || value.protocol_version !== PROTOCOL_VERSION) throw new ProtocolError('Invalid seat resume');
   if (value.state.status === 'available' && value.state.observation.view.viewer !== value.viewer) throw new ProtocolError('Resume observation has a different viewer');
+  return value;
+}
+export function paymentAdviceRequest(value: unknown): PaymentAdviceRequest {
+  if (!payment_advice_requestValidator(value)) throw new ProtocolError('Invalid payment advice request');
+  return value;
+}
+export function paymentAdviceResponse(value: unknown): PaymentAdviceResponse {
+  exactNumbers(value);
+  if (!payment_adviceValidator(value)) throw new ProtocolError('Invalid payment advice response');
+  if (value.kind === 'answer') {
+    const answer = value.answer;
+    if (answer.answer !== 'pay' || !(answer.pay.step === 'spend' ||
+      answer.pay.step === 'spend_restricted' || (answer.pay.step === 'finish' && answer.pay.undo_on_failure))) {
+      throw new ProtocolError('Invalid advised payment answer');
+    }
+  }
   return value;
 }
 export function bootstrap(value: unknown): SeatBootstrap {

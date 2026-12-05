@@ -13,6 +13,23 @@ use mtg_view::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 
+mod live;
+pub use live::{ActivationAdvice, PaymentAdvice, payment_advice};
+
+#[derive(Default)]
+struct Work {
+    remaining: Option<usize>,
+}
+
+impl Work {
+    fn charge(&mut self, steps: usize) -> Option<()> {
+        if let Some(remaining) = &mut self.remaining {
+            *remaining = remaining.checked_sub(steps)?;
+        }
+        Some(())
+    }
+}
+
 /// CR 113.10a, 613.1f: each mana ability statics grant `o`, with its grant.
 pub fn granted_mana(o: &VisibleObject) -> impl Iterator<Item = (&GrantedAbilityId, &ManaAbility)> {
     o.granted_abilities
@@ -63,6 +80,7 @@ struct Planner<'a> {
     pool: BTreeMap<Color, Quantity>,
     scoped_mana: BTreeMap<Color, Quantity>,
     plan: Vec<PlannedMana>,
+    pools_after: Option<Vec<BTreeMap<Color, Quantity>>>,
 }
 pub fn repeated_amount(
     operand: &Amount,
@@ -178,7 +196,8 @@ impl Planner<'_> {
         spend(cost, &pool).is_some()
     }
 
-    fn fund(&mut self, cost: &ManaCost, nested: bool) -> bool {
+    fn fund(&mut self, cost: &ManaCost, nested: bool, work: &mut Work) -> Option<bool> {
+        work.charge(1 + cost.colored.len())?;
         let mut required = BTreeMap::<Color, Quantity>::new();
         for c in &cost.colored {
             required.entry(*c).or_default().add(&1.into());
@@ -188,8 +207,9 @@ impl Planner<'_> {
         // announcement of the same ability (CR 107.4e, 605.3a).
         let mut skipped = vec![false; self.sources.len()];
         for _ in 0..=2 * self.sources.len() {
+            work.charge(1)?;
             if self.can_fund(cost, nested) {
-                return true;
+                return Some(true);
             }
             let needed = required
                 .iter()
@@ -203,6 +223,7 @@ impl Planner<'_> {
                 })
                 .collect::<BTreeMap<_, _>>();
             let deficit = needed.keys().next().copied();
+            work.charge(self.sources.len())?;
             let chosen = self
                 .sources
                 .iter()
@@ -248,7 +269,7 @@ impl Planner<'_> {
                     )
                 })
                 .map(|(index, _)| index);
-            let Some(i) = chosen else { return false };
+            let Some(i) = chosen else { return Some(false) };
             let saved = (
                 self.used.clone(),
                 self.tapped.clone(),
@@ -256,9 +277,12 @@ impl Planner<'_> {
                 self.plan.len(),
             );
             self.used[self.sources[i].object_index] = true;
-            if self.fund_source_cost(i).is_none() {
+            if !self.fund_source_cost(i, work)? {
                 (self.used, self.tapped, self.pool) = (saved.0, saved.1, saved.2);
                 self.plan.truncate(saved.3);
+                if let Some(pools) = &mut self.pools_after {
+                    pools.truncate(saved.3);
+                }
                 skipped[i] = true;
                 continue;
             }
@@ -311,21 +335,31 @@ impl Planner<'_> {
                 bundle: source.choose_bundle.then(|| symbols.to_vec()),
                 hybrid: source.hybrid.clone(),
             });
+            if let Some(pools) = &mut self.pools_after {
+                pools.push(self.pool.clone());
+            }
         }
-        false
+        Some(false)
     }
 
-    fn fund_source_cost(&mut self, index: usize) -> Option<usize> {
+    fn fund_source_cost(&mut self, index: usize, work: &mut Work) -> Option<bool> {
+        work.charge(1)?;
         let Some(cost) = self.sources[index].cost.clone() else {
-            return Some(index);
+            return Some(true);
         };
-        if spend(&cost, &self.pool).is_none() && !self.fund(&cost, true) {
-            return None;
+        if spend(&cost, &self.pool).is_none() && !self.fund(&cost, true, work)? {
+            return Some(false);
         }
-        for (color, quantity) in spend(&cost, &self.pool)? {
-            self.pool.get_mut(&color)?.subtract(&quantity);
+        let Some(allocation) = spend(&cost, &self.pool) else {
+            return Some(false);
+        };
+        for (color, quantity) in allocation {
+            let Some(bucket) = self.pool.get_mut(&color) else {
+                return Some(false);
+            };
+            bucket.subtract(&quantity);
         }
-        Some(index)
+        Some(true)
     }
 }
 
@@ -876,8 +910,11 @@ pub fn plan_with_reservations(
         pool,
         scoped_mana,
         plan: vec![],
+        pools_after: None,
     };
-    planner.fund(cost, false).then(|| planner.plan.into())
+    planner
+        .fund(cost, false, &mut Work::default())?
+        .then(|| planner.plan.into())
 }
 
 /// CR 107.4e-f, 601.2f: the first announcement whose `cost` plus its

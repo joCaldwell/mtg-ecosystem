@@ -14,6 +14,7 @@ use std::{
 use tokio::sync::{Notify, Semaphore, oneshot};
 
 pub(crate) const READER_LIMIT: usize = 4;
+const ADVICE_LIMIT: usize = 2;
 type Reader = Arc<crate::resume_reader::ResumeReader>;
 
 // The production await seam also permits a deterministic held-reply regression.
@@ -76,6 +77,7 @@ pub struct Broker {
     notify: Arc<Notify>,
     reader: Arc<Mutex<Option<Reader>>>,
     reader_admission: Arc<Semaphore>,
+    advice_admission: Arc<Semaphore>,
 }
 impl Broker {
     pub fn start(process: WorkerProcess) -> (Self, tokio::task::JoinHandle<()>) {
@@ -96,6 +98,7 @@ impl Broker {
             notify: Arc::new(Notify::new()),
             reader: Arc::new(Mutex::new(Some(process.resume_reader()))),
             reader_admission: Arc::new(Semaphore::new(READER_LIMIT)),
+            advice_admission: Arc::new(Semaphore::new(ADVICE_LIMIT)),
         };
         let actor = broker.clone();
         let task = tokio::spawn(async move { actor.run(process, config).await });
@@ -125,8 +128,27 @@ impl Broker {
             .unwrap_or(Err(BrokerError::Unavailable))
     }
     pub(crate) async fn resume(&self, seat: u8) -> Result<SeatResume, BrokerError> {
-        let permit = self
-            .reader_admission
+        self.read_committed(&self.reader_admission, move |reader| reader.read(seat))
+            .await
+    }
+
+    pub(crate) async fn advise<T: Send + 'static>(
+        &self,
+        seat: u8,
+        advice: impl FnOnce(SeatResume) -> T + Send + 'static,
+    ) -> Result<T, BrokerError> {
+        self.read_committed(&self.advice_admission, move |reader| {
+            reader.read_for_advice(seat).map(advice)
+        })
+        .await
+    }
+
+    async fn read_committed<T: Send + 'static>(
+        &self,
+        admission: &Arc<Semaphore>,
+        read: impl FnOnce(Reader) -> Result<T, String> + Send + 'static,
+    ) -> Result<T, BrokerError> {
+        let permit = admission
             .clone()
             .try_acquire_owned()
             .map_err(|_| BrokerError::Busy)?;
@@ -140,7 +162,7 @@ impl Broker {
         let result = tokio::task::spawn_blocking(move || {
             // Admission follows the blocking job even if its caller is dropped.
             let _permit = permit;
-            reader.read(seat)
+            read(reader)
         })
         .await
         .map_err(|_| BrokerError::Unavailable)?;
@@ -383,6 +405,7 @@ mod tests {
             notify: Arc::new(Notify::new()),
             reader: Arc::new(Mutex::new(None)),
             reader_admission: Arc::new(Semaphore::new(READER_LIMIT)),
+            advice_admission: Arc::new(Semaphore::new(ADVICE_LIMIT)),
         }
     }
     fn page_request() -> WorkerCommand {

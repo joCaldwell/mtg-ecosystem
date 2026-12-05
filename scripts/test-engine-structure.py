@@ -63,6 +63,15 @@ class StructureTests(unittest.TestCase):
                     self.assertEqual(structure.mana_advice_errors(root), [
                         f'{planner.relative_to(root)}: mana advice may only use permitted inputs and public queries'
                     ])
+            planner.write_text('mod live;')
+            live = core / 'mana_advice/live.rs'
+            live.parent.mkdir()
+            live.write_text('use super::{Planner, Work};')
+            self.assertEqual(structure.mana_advice_errors(root), [])
+            live.write_text('use super::{Planner, super::Game};')
+            self.assertEqual(structure.mana_advice_errors(root), [
+                f'{live.relative_to(root)}: mana advice may only use permitted inputs and public queries'
+            ])
 
     def test_generated_and_binary_outputs_but_not_large_source_fixtures(self):
         self.assertIsNotNone(structure.artifact_reason('generated/run.json', 4, b'{}'))
