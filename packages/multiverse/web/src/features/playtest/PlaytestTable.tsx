@@ -181,10 +181,11 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
   const model = useMemo(() => buildModel(v, options), [v, playing, drawn, looking, side]); // eslint-disable-line react-hooks/exhaustive-deps
   const card = useMemo(() => cardMaker(v, options), [v, playing, drawn, looking, side]); // eslint-disable-line react-hooks/exhaustive-deps
   const library = ownedIds(v, "library", side);
-  // A pile's press toggles its viewer, or swaps to it from another pile's.
-  const openViewer = (zone: Zone) => {
+  // A pile's press toggles its viewer, or swaps to it from another pile's;
+  // searching the library opens it.
+  const openViewer = (zone: Zone, search = false) => {
     setLook(null);
-    setViewer((open) => (open === zone ? null : zone));
+    setViewer((open) => (open === zone && !search ? null : zone));
   };
   const askCount = (kind: "draw" | "mill" | "look") => {
     if (kind === "look" && !library.length) return;
@@ -199,7 +200,7 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
   const boardShown = focusSeat > 0 && side === 0 && playing && opponentsOf(v)[focusSeat - 1]?.defeated_turn === null;
   const focusValid = focusSeat > 0 && (side === focusSeat || boardShown);
   useEffect(() => { if (focus !== null && !focusValid) setFocus(null); }, [focus, focusValid]);
-  const play = playtestActions(v, act, { openViewer, askCount, openToken, askAttack, chooseDeck }, boardShown ? focusSeat : side, side);
+  const play = playtestActions(v, act, { viewing: viewer, openViewer, askCount, openToken, askAttack, chooseDeck }, boardShown ? focusSeat : side, side);
   /** Shows a seat by its number, or yours with 0. */
   const showSeat = (seat: number) => () => {
     if (seat === 0) setFocus(null);

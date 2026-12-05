@@ -41,7 +41,9 @@ export type LateAction = (latest: PlaytestView) => PlaytestAction | null;
 
 /** Table panels the adapter opens in the host. */
 export interface TableHost {
-  /** Opens a zone's viewer; the library opens on its top cards unless `search`. */
+  /** The zone whose viewer is open. */
+  viewing?: Zone | null;
+  /** Opens or closes a zone's viewer; `search` opens the library's. */
   openViewer(zone: Zone, search?: boolean): void;
   /** Asks how many cards to draw, mill or look at. */
   askCount(kind: "draw" | "mill" | "look"): void;
@@ -504,8 +506,9 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
       });
     },
     openPile(id) {
-      // While playing, the library opens on a look at its top cards.
-      if (id === "library" && playing) host.askCount("look");
+      // While playing, the library opens on a look at its top cards; its
+      // search viewer closes like any other.
+      if (id === "library" && playing && host.viewing !== "library") host.askCount("look");
       else host.openViewer(id as Zone);
     },
     pileMenu(id) {

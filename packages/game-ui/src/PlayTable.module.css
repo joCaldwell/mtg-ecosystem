@@ -231,7 +231,9 @@
 .stack[data-target] .stackHead { color: var(--game-text); }
 .cascade { display: flex; flex-direction: column; }
 .cascade > [data-play-slot] + [data-play-slot] { margin-block-start: calc(var(--game-title) - var(--game-pile-w) * 1.396); }
-.cascade > [data-play-slot]:hover, .cascade > [data-play-slot]:focus-within { z-index: 3; }
+.cascade > [data-play-slot]:hover { z-index: 3; }
+/* The card reached by keyboard stays on top of one under a resting pointer. */
+.cascade > [data-play-slot]:focus-within { z-index: 4; }
 .ghost, .stack[data-empty] .pileCard {
   display: block;
   inline-size: 100%;

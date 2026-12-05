@@ -43,9 +43,10 @@ export function dismisses(event: DismissEvent, panel: unknown, { toggle, anchor 
 }
 
 /** What a press on keeps a table overlay open: the piles, whose own click
- * opens, closes or swaps the overlay, and the table's popups (a card menu, a
- * counters panel or the preview, which may be opened from the overlay). */
-export const OVERLAY_KEEP = '[data-play-pile], [data-play-popup]';
+ * opens, closes or swaps the overlay, the table's popups (a card menu, a
+ * counters panel or the preview, which may be opened from the overlay) and
+ * any open popover, such as a host menu the overlay portals to the page. */
+export const OVERLAY_KEEP = '[data-play-pile], [data-play-popup], [popover]';
 
 /** What closes a table overlay, such as a zone viewer beside its pile: a
  * press that starts outside it and outside `keep` (so a drag out of it, or

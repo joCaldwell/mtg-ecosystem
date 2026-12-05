@@ -5,39 +5,35 @@ type SavedUi = PlaytestView["session"]["ui"];
  * and the observation draft. Which zone viewer is open is view state, local
  * to the page and never saved, so a click on a pile never waits on a save. */
 export type TableUi = Omit<SavedUi, "viewer">;
+export type UiField = keyof TableUi;
+export const UI_FIELDS: readonly UiField[] = ["selected", "pinned", "draft"];
 
 export function tableUi(ui: SavedUi): TableUi {
   const { viewer: _viewer, ...rest } = ui;
   return structuredClone(rest);
 }
 
-/** What a reread of the saved table does to the browser's copy. The change
- * stream echoes every save, this browser's own included, and the reread can
- * land after newer local edits or a later save:
- * - `stale`: an older version of the session than the one already held (read
- *   before a later save landed). Ignored whole, or the next save would send an
- *   outdated version.
- * - `keep`: this browser's own save coming back (the same version), or a newer
- *   table while local UI edits wait to be sent. The table is taken; the local
- *   selection, pinned card and draft stay.
- * - `adopt`: a newer table saved elsewhere (another tab), another session, or
- *   the first read. Its saved UI is taken. */
-export function rereadUi(
-  held: { id: string; version: number } | null,
-  read: { id: string; version: number },
-  unsent: boolean,
-): "stale" | "keep" | "adopt" {
-  if (!held || held.id !== read.id) return "adopt";
-  if (read.version < held.version) return "stale";
-  if (read.version === held.version || unsent) return "keep";
-  return "adopt";
+/** A table older than the one held: read before a later save landed. Taking
+ * it would send the next write with an outdated version. */
+export function isStale(held: { id: string; version: number } | null, read: { id: string; version: number }): boolean {
+  return !!held && held.id === read.id && read.version < held.version;
 }
 
-/** The local UI kept over a newer table: cards that left it leave the selection. */
-export function keptUi(local: TableUi, objects: Record<string, unknown>): TableUi {
-  return {
-    ...local,
-    selected: local.selected.filter((id) => !!objects[id]),
-    pinned: local.pinned && objects[local.pinned] ? local.pinned : null,
-  };
+/** The UI without cards that left the table. */
+export function prunedUi(ui: TableUi, objects: Record<string, unknown>): TableUi {
+  const selected = ui.selected.filter((id) => !!objects[id]);
+  const pinned = ui.pinned && objects[ui.pinned] ? ui.pinned : null;
+  return selected.length === ui.selected.length && pinned === ui.pinned ? ui : { ...ui, selected, pinned };
+}
+
+/** A reread of the same session: each field with an unacknowledged local
+ * edit keeps it, every other field takes the saved value (another tab's
+ * edit, or this browser's own save coming back). */
+export function mergeUi(local: TableUi, saved: TableUi, dirty: (field: UiField) => boolean,
+  objects: Record<string, unknown>): TableUi {
+  return prunedUi({
+    selected: dirty("selected") ? local.selected : saved.selected,
+    pinned: dirty("pinned") ? local.pinned : saved.pinned,
+    draft: dirty("draft") ? local.draft : saved.draft,
+  }, objects);
 }
