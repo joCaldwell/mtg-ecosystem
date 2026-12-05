@@ -66,6 +66,35 @@ pub(super) fn event_members(object: &ast::ObjectRef) -> Result<Option<SetExpr>, 
     Ok(Some(SetExpr::EventMembers { role }))
 }
 
+/// CR 301.5, 303.4, 608.2c: a battlefield "all"/"each" set whose printed
+/// "attached to it" names the permanent the account resolved the pronoun
+/// to, read as the set is. Any other set lowers unchanged.
+pub(super) fn board_set(cx: &StepCx<'_>, what: &ast::ObjectRef) -> Result<SetExpr, Failure> {
+    let filter = match what {
+        ast::ObjectRef::All(set) => &set.filter,
+        ast::ObjectRef::Each(set) => &set.filter,
+        _ => return lower_board_set(what, cx.context),
+    };
+    let Some(host) = filter.attached_to.as_deref() else {
+        return lower_board_set(what, cx.context);
+    };
+    let ast::DamageHistoryPredicateSourceTo::ObjectRef(host) = host else {
+        return Err(operand("filter", "attached_to:player"));
+    };
+    let host = permanent(cx, host)?;
+    let mut plain = what.clone();
+    match &mut plain {
+        ast::ObjectRef::All(set) => set.filter.attached_to = None,
+        ast::ObjectRef::Each(set) => set.filter.attached_to = None,
+        _ => unreachable!("checked set shape"),
+    }
+    let SetExpr::Matching { zone, mut filter } = lower_board_set(&plain, cx.context)? else {
+        unreachable!("board set lowering always matches the battlefield");
+    };
+    filter.0.push(Atom::AttachedTo { host });
+    Ok(SetExpr::Matching { zone, filter })
+}
+
 /// CR 608.2c: the object `object` names.
 pub(super) fn resolve(cx: &StepCx<'_>, object: &ast::ObjectRef) -> Result<Ref, Failure> {
     let resolved = convert(cx, object, false)?;

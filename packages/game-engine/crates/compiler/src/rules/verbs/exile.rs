@@ -138,7 +138,7 @@ fn exile_object(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Instructio
     if is_set(what) {
         let what = match graveyard_set(cx, what)? {
             Some(set) => set,
-            None => lower_board_set(what, cx.context)?,
+            None => referent::board_set(cx, what)?,
         };
         return Ok(cx.act(Verb::Move {
             what,

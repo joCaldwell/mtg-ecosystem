@@ -287,6 +287,12 @@ pub enum SetExpr {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         destination: Option<ZoneExpr>,
     },
+    /// CR 608.2c, 700.1: "A and B" for an action that acting on an object
+    /// twice does not repeat, read as one set: each part evaluated as the
+    /// verb would read it alone, members combined once. Only parts of
+    /// different shapes use it; announced parts are `Targets` and filters
+    /// of one zone are `Matching` with `AnyOf`.
+    Union { parts: Vec<SetExpr> },
 }
 
 #[derive(
@@ -348,6 +354,14 @@ impl Pred {
 }
 
 impl SetExpr {
+    /// The parts of a union, or the set itself.
+    pub fn parts(&self) -> &[SetExpr] {
+        match self {
+            Self::Union { parts } => parts,
+            other => std::slice::from_ref(other),
+        }
+    }
+
     /// CR 701.26b: the lands "you" in `context` control, on the battlefield.
     pub fn lands_you_control(context: Context) -> Self {
         Self::battlefield(Pred::lands_you_control(context))

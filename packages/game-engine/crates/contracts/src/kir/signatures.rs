@@ -121,7 +121,14 @@ impl OperandClass {
                 Some(Self::StepResult)
             }
             SetExpr::Revealed { .. } => Some(Self::Bound),
+            // Each part is classified on its own (`sets`).
+            SetExpr::Union { .. } => None,
         }
+    }
+
+    /// Every part of a set operand (CR 608.2c, 700.1).
+    pub fn sets(set: &SetExpr) -> Vec<Option<Self>> {
+        set.parts().iter().map(Self::set).collect()
     }
 
     /// Every recipient part of a damage step (CR 120.2).
@@ -766,10 +773,13 @@ impl<'a> Evaluated<'a> {
                 (slot(1), OperandClass::amount(amount)),
             ],
             Self::Shuffle { player } => vec![(slot(0), OperandClass::player(player))],
-            Self::TapStatus { what, .. }
-            | Self::Destroy { what, .. }
-            | Self::GrantPlay { what, .. }
-            | Self::Play { what, .. } => vec![(slot(0), OperandClass::set(what))],
+            Self::TapStatus { what, .. } | Self::Destroy { what, .. } => OperandClass::sets(what)
+                .into_iter()
+                .map(|class| (slot(0), class))
+                .collect(),
+            Self::GrantPlay { what, .. } | Self::Play { what, .. } => {
+                vec![(slot(0), OperandClass::set(what))]
+            }
             Self::ChangeFace { what, .. } | Self::Counter { what } => {
                 vec![(slot(0), OperandClass::reference(what))]
             }
@@ -810,7 +820,10 @@ impl<'a> Evaluated<'a> {
                 (slot(1), OperandClass::amount(count)),
             ],
             Self::Move { what, to } => {
-                let mut out = vec![(slot(0), OperandClass::set(what))];
+                let mut out: Vec<_> = OperandClass::sets(what)
+                    .into_iter()
+                    .map(|class| (slot(0), class))
+                    .collect();
                 if let Destination::Battlefield { controller, .. } = to {
                     out.push((slot(1), OperandClass::player(controller)));
                 }

@@ -158,7 +158,8 @@ impl Walk<'_, '_> {
                     | SetExpr::Revealed { .. }
                     | SetExpr::Captured {}
                     | SetExpr::EventMembers { .. }
-                    | SetExpr::Result { .. } => false,
+                    | SetExpr::Result { .. }
+                    | SetExpr::Union { .. } => false,
                 };
                 if !admitted {
                     return unaudited("resolution cast subject");

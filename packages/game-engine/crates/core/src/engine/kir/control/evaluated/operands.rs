@@ -892,6 +892,22 @@ fn evaluated_objects(
         SetExpr::Result { .. } => {
             return Err("read-only step result used for an object action".into());
         }
+        // CR 608.2b-c, 700.1: each part read as the verb reads it alone; a
+        // part with no member adds none. An object two parts name is acted
+        // on once.
+        SetExpr::Union { parts } => {
+            let mut members = vec![];
+            for part in parts {
+                if let Resolved::Present(objects) = txn.evaluated_objects(task, part)? {
+                    for object in objects {
+                        if !members.contains(&object) {
+                            members.push(object);
+                        }
+                    }
+                }
+            }
+            members
+        }
     }))
 }
 
@@ -1176,10 +1192,19 @@ fn evaluated_set(
     filter: &Pred,
 ) -> Result<Resolved<Vec<ObjectId>>, String> {
     let mut controllers: Option<Vec<PlayerId>> = None;
+    let mut hosts = Vec::new();
     let mut rest = Vec::new();
     let filter = &super::bound_values(task, filter)?;
     for atom in &filter.0 {
         match atom {
+            // CR 301.5, 303.4, 608.2c: "attached to it" reads the one
+            // object the pronoun names; a missing host names nothing.
+            Atom::AttachedTo { host } if *zone == ZoneExpr::Battlefield => {
+                match txn.evaluated_object(task, host)? {
+                    Resolved::Present(id) => hosts.push(id),
+                    Resolved::Absent(reason) => return Ok(Resolved::Absent(reason)),
+                }
+            }
             Atom::ControlledBy { player }
                 if !player.is_you()
                     && !player.is_opponents_of_you()
@@ -1230,7 +1255,13 @@ fn evaluated_set(
                 .collect(),
         ));
     }
-    let (objects, _) = txn.kernel_set(txn.kernel_root()?, zone, &Pred(rest))?;
+    let (mut objects, _) = txn.kernel_set(txn.kernel_root()?, zone, &Pred(rest))?;
+    objects.retain(|id| {
+        hosts.iter().all(|host| {
+            txn.current(*id)
+                .is_ok_and(|object| object.is_attached_to(*host))
+        })
+    });
     Ok(Resolved::Present(match controllers {
         Some(players) => objects
             .into_iter()

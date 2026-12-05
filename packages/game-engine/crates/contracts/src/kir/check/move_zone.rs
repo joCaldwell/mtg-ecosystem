@@ -8,6 +8,12 @@ use super::*;
 impl Walk<'_, '_> {
     pub(super) fn audit_move(&self, what: &SetExpr, to: &Destination) -> Result<Tiers, KirError> {
         match (what, to) {
+            // CR 400.3, 608.2c, 700.1: "return A and B to their owners'
+            // hands", "exile A and B": each battlefield part this audit
+            // admits alone, moved in one event.
+            (SetExpr::Union { parts }, Destination::Exile | Destination::OwnerHand) => {
+                self.union_audit(parts, |part| self.audit_move(part, to))
+            }
             (
                 SetExpr::One {
                     object: Ref::Source,
@@ -189,7 +195,7 @@ impl Walk<'_, '_> {
                 Destination::Exile | Destination::OwnerHand,
             ) => Self::audit_set_filter(
                 &ZoneExpr::Battlefield,
-                &self.without_source_exclusion(filter)?,
+                &self.without_source_exclusion(&self.without_attachment_host(filter))?,
                 true,
                 &self.bound,
             )
@@ -387,6 +393,11 @@ pub(super) fn capabilities(what: &SetExpr, to: &Destination, out: &mut BTreeSet<
                 Destination::Battlefield { .. } => Capability::GraveyardRecursionV1,
                 _ => Capability::PermanentRemovalV1,
             });
+        }
+        SetExpr::Union { parts } => {
+            for part in parts {
+                capabilities(part, to, out);
+            }
         }
         SetExpr::Pool { .. }
         | SetExpr::Targets { .. }
