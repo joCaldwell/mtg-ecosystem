@@ -470,7 +470,7 @@ export type Reason =
       reason: "search_split_battlefield";
     }
   | {
-      reason: "look_choose_hand";
+      reason: "choose_inspected";
     }
   | {
       reason: "resolve_card_choice";
