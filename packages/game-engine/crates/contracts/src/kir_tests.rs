@@ -2580,6 +2580,11 @@ fn a_static_count_names_one_attachment_host_at_top_level() {
     for host in [Ref::Source, Ref::AttachedTo] {
         assert!(admitted(&count(SetExpr::battlefield(attached(host)))));
     }
+    // CR 604.3: a characteristic-defining P/T may read the same count; the
+    // attachments on the battlefield are public state.
+    assert!(super::statics::cda_amount(&count(SetExpr::battlefield(
+        attached(Ref::Source)
+    ))));
     let nested = SetExpr::battlefield(Pred(vec![Atom::AnyOf {
         alternatives: vec![attached(Ref::Source), Pred(vec![Atom::Tapped])],
     }]));

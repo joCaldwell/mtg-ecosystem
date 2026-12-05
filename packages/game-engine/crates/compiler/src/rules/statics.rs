@@ -1871,17 +1871,22 @@ fn granted_keywords(
     let ast::GainedAbility::Keyword(g) = grant else {
         return keyword(grant).map(|k| Some(vec![k]));
     };
+    let ast::GainedAbilityKeyword {
+        keyword: k,
+        protection_attachment_exception,
+        cost_definition,
+    } = &**g;
     // CR 702.16c-d: "This effect doesn't remove <this Aura>" exempts an
     // attachment from the protection's SBA, which the printed keyword's
     // runtime has no exception for; a defined cost is a cost no keyword
     // here reads.
-    if g.protection_attachment_exception.is_some() {
+    if protection_attachment_exception.is_some() {
         return Err(gap("modifier:protection:attachment-exception"));
     }
-    if g.cost_definition.is_some() {
+    if cost_definition.is_some() {
         return Err(gap("modifier:grant:cost-definition"));
     }
-    let k = &*g.keyword;
+    let k = &**k;
     let (true, Some(from)) = (k.keyword == "protection", k.from.as_deref()) else {
         return keyword(grant).map(|k| Some(vec![k]));
     };
