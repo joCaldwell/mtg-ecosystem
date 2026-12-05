@@ -34,7 +34,7 @@ use serde_json::Value;
 use std::collections::BTreeSet;
 
 const OBSERVATION_PIN: (u32, &str) = (
-    119,
+    515f5c443a0591437a38cbc3439f6d065f5f895e9455846553041e7b51241e41,
     "725562c2064c1e6f2f616082834a23a2262de336bbb8709a65525a6dbf455dbb",
 );
 const SNAPSHOT_PIN: (u32, &str) = (
