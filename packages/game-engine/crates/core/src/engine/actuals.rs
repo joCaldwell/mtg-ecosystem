@@ -1477,6 +1477,57 @@ fn exiling_instruction(txn: &RulesTxn, actual: &Actual) -> Option<ExilingInstruc
         successor: movement.successor,
     })
 }
+// CR 401.2, 402.3, 404.2, 406.3: the identities that become public in
+// one unordered wave do not disclose their earlier hidden positions or IDs.
+// Equal keys occupy interchangeable slots under the incarnation reset
+// in CR 400.7. Public links such as a commander designation survive.
+pub(super) fn unordered_visibility_order<'a>(
+    txn: &'a RulesTxn,
+    objects: impl Iterator<Item = &'a Object>,
+) -> Vec<ObjectId> {
+    let mut rows = objects
+        .map(|successor| {
+            let zone = match successor.zone {
+                Zone::Battlefield => 0,
+                Zone::Graveyard { .. } => 1,
+                Zone::Exile => 2,
+                Zone::Command { .. } => 3,
+                Zone::Stack => 4,
+                Zone::Hand { .. } => 5,
+                Zone::Library { .. } => 6,
+            };
+            let card = &txn.state.rules.cards[&successor.id.card];
+            let commander = txn
+                .state
+                .rules
+                .commanders
+                .records
+                .keys()
+                .position(|id| *id == successor.id.card);
+            let selection = match successor.entry_selection {
+                Some(EntrySelection::Color { color }) => (Some(color), None, None),
+                Some(EntrySelection::CreatureType { kind }) => (None, Some(kind), None),
+                Some(EntrySelection::Player { player }) => (None, None, Some(player)),
+                None => (None, None, None),
+            };
+            let key = (
+                card.owner,
+                zone,
+                card.oracle_id.as_str(),
+                successor.id.face,
+                commander,
+                successor.controller,
+                selection,
+                successor.tapped,
+                successor.attached_to.and_then(AttachmentHost::player),
+            );
+            (key, successor.id)
+        })
+        .collect::<Vec<_>>();
+    rows.sort_by(|(left, _), (right, _)| left.cmp(right));
+    rows.into_iter().map(|(_, successor)| successor).collect()
+}
+
 fn publish_actuals(
     txn: &mut RulesTxn,
     before: &RulesTxn,
@@ -1485,6 +1536,43 @@ fn publish_actuals(
     occurrences: &[OccurrenceResult],
     reconcile: bool,
 ) -> Result<(), String> {
+    let movements = occurrences.iter().flat_map(|row| row.actual.moves());
+    let hidden_departures = movements
+        .filter(|movement| matches!(movement.from, Zone::Hand { .. } | Zone::Library { .. }))
+        .filter_map(|movement| txn.current(movement.successor).ok())
+        .filter(|object| {
+            matches!(
+                object.zone,
+                Zone::Battlefield | Zone::Graveyard { .. } | Zone::Exile | Zone::Command { .. }
+            ) && !object.face_down
+                && object.hideaway.is_none()
+        });
+    // Reserve at the settlement boundary, before a trigger can capture a
+    // successor and before general visibility walks the physical table.
+    let public_order = unordered_visibility_order(txn, hidden_departures);
+    for &object in &public_order {
+        txn.capture_trigger_source_handles(object)?;
+    }
+    // CR 402.3, 701.23: a simultaneous search result put into a hand
+    // gives its owner those cards, without revealing their library order.
+    // Draw attempts are separate proposals and keep their sequence.
+    if group.is_some() {
+        let found = occurrences
+            .iter()
+            .filter(|row| matches!(row.proposed, ProposedEvent::Move { .. }))
+            .flat_map(|row| row.actual.moves())
+            .filter(|movement| matches!(movement.from, Zone::Library { .. }))
+            .filter_map(|movement| txn.current(movement.successor).ok())
+            .filter(|object| matches!(object.zone, Zone::Hand { .. }));
+        let hand_order = unordered_visibility_order(txn, found);
+        if hand_order.len() > 1 {
+            for object in hand_order {
+                if let Zone::Hand { owner } = txn.current(object)?.zone {
+                    txn.reserve_object_handle(owner, object)?;
+                }
+            }
+        }
+    }
     let actuals = occurrences
         .iter()
         .map(|o| txn.occurrence_actuals(before, cause, group.as_ref(), o))
@@ -1623,7 +1711,12 @@ fn publish_actuals(
             txn.rules_mut().history.push(record);
         }
     }
-    txn.collect_triggers(before, occurrences, &actuals)?;
+    let trigger_order = if public_order.len() > 1 {
+        public_order.as_slice()
+    } else {
+        &[]
+    };
+    txn.collect_triggers(before, occurrences, &actuals, trigger_order)?;
     txn.collect_linked_returns();
     // 5. Bounded procedures and the resolving counter step bind the
     // members from this publication.

@@ -47,8 +47,9 @@ impl RulesTxn {
         before: &RulesTxn,
         occurrences: &[OccurrenceResult],
         actuals: &[Vec<Actual>],
+        public_order: &[ObjectId],
     ) -> Result<(), String> {
-        collect_triggers(self, before, occurrences, actuals)
+        collect_triggers(self, before, occurrences, actuals, public_order)
     }
 
     // CR 601.2i/603.2g/603.3: only the complete successful casting path calls
@@ -172,16 +173,53 @@ fn actual_witness(actual: &Actual) -> Option<TriggerEventWitness> {
     }
 }
 
+// Reorder only the slots occupied by members of this public wave. Actuals,
+// member identities and unrelated occurrences keep their committed order.
+fn order_wave_members<T>(rows: Vec<T>, rank: impl Fn(&T) -> Option<usize>) -> Vec<T> {
+    let mut ranked = Vec::new();
+    let slots = rows
+        .into_iter()
+        .map(|row| {
+            if let Some(rank) = rank(&row) {
+                ranked.push((rank, row));
+                None
+            } else {
+                Some(row)
+            }
+        })
+        .collect::<Vec<_>>();
+    ranked.sort_by_key(|(rank, _)| *rank);
+    let mut ranked = ranked.into_iter().map(|(_, row)| row);
+    slots
+        .into_iter()
+        .map(|slot| {
+            slot.unwrap_or_else(|| ranked.next().expect("ranked member for each empty slot"))
+        })
+        .collect()
+}
+
 fn collect_triggers(
     txn: &mut RulesTxn,
     before: &RulesTxn,
     occurrences: &[OccurrenceResult],
     actuals: &[Vec<Actual>],
+    public_order: &[ObjectId],
 ) -> Result<(), String> {
     if occurrences.len() != actuals.len() {
         return Err("trigger collection actual invariant".into());
     }
-    for (occurrence, members) in occurrences.iter().zip(actuals) {
+    let rank = |object| public_order.iter().position(|&id| id == object);
+    let wave = (!public_order.is_empty()).then(|| {
+        order_wave_members((0..occurrences.len()).collect(), |&i| {
+            occurrences[i]
+                .actual
+                .moves()
+                .filter_map(|movement| rank(movement.successor))
+                .min()
+        })
+    });
+    for i in (0..occurrences.len()).map(|i| wave.as_ref().map_or(i, |wave| wave[i])) {
+        let (occurrence, members) = (&occurrences[i], &actuals[i]);
         let mut taps = members
             .iter()
             .filter_map(|member| match member.facet(FacetKind::TapStatus) {
@@ -504,6 +542,13 @@ fn collect_triggers(
                 });
             }
         }
+        if !public_order.is_empty() {
+            witnesses = order_wave_members(witnesses, |witness| match witness {
+                TriggerEventWitness::ZoneChange { change, .. } => rank(change.successor),
+                TriggerEventWitness::Discarded { movement, .. } => rank(movement.successor),
+                _ => None,
+            });
+        }
         let mut seen = BTreeSet::new();
         for witness in witnesses {
             txn.collect_designation_trigger(&occurrence.id, &witness)?;
@@ -538,6 +583,7 @@ fn collect_triggers(
                         prior: before,
                         members,
                         all: actuals,
+                        public_order,
                         member: witness.committed_member(members),
                         seen: &mut seen,
                     }),

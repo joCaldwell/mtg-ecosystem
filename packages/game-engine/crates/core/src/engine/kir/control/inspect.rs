@@ -151,14 +151,13 @@ fn inspected_cards(
             let Some(player) = inspected(player)? else {
                 return Ok(None);
             };
-            let cards = txn
+            let hand = txn
                 .state
                 .rules
                 .objects
                 .values()
-                .filter(|object| object.zone == Zone::Hand { owner: player })
-                .map(|object| object.id)
-                .collect();
+                .filter(|object| object.zone == Zone::Hand { owner: player });
+            let cards = actuals::unordered_visibility_order(txn, hand);
             Ok(Some((viewer, cards, vec![], None)))
         }
         // CR 701.20a: cards an enclosing inspection bound, still where it

@@ -1546,6 +1546,112 @@ fn armillary_sphere_reveals_found_lands_before_they_move() {
     assert_eq!(shuffles(&g, 0), 1);
 }
 
+#[test]
+fn armillary_sphere_does_not_publish_the_searched_library_order() {
+    let [mut left, mut right] = [
+        (["Forest", "Island"], [3, 4]),
+        (["Island", "Forest"], [4, 3]),
+    ]
+    .map(|(library, found)| {
+        let mut fixture = board(SPHERE)
+            .permanent_or_hand("Armillary Sphere", 0, 0, false)
+            .permanent_or_hand("Swamp", 0, 0, false)
+            .permanent_or_hand("Swamp", 0, 0, false);
+        for name in library {
+            fixture = fixture.library_card(name, 0);
+        }
+        let mut game = Game::new(fixture.library_card("Grizzly Bears", 0).prepare());
+        let source = Driver::object(&game, 0);
+        Driver::action(
+            &mut game,
+            Action::ActivateAbility {
+                object: source,
+                ability: ActivatedAbilityIdentity::Printed { index: 0 },
+            },
+        );
+        Driver::pay(&mut game, &[1, 2]);
+        assert_eq!(next_choice(&mut game).reason, Reason::SearchLibrary);
+        (game, found)
+    });
+    let compare = |left: &Game, right: &Game| {
+        for seat in 0..2 {
+            assert_eq!(observation(left, seat), observation(right, seat));
+        }
+    };
+    compare(&left.0, &right.0);
+    for (game, ids) in [&mut left, &mut right] {
+        let found = objects(game, ids);
+        answer(game, 0, Reason::SearchLibrary, &found);
+        settle(game);
+        assert_eq!(observation(game, 1).view.known_searched_hand.len(), 2);
+        assert_recoverable((&*game).into());
+    }
+    compare(&left.0, &right.0);
+}
+
+#[test]
+fn scry_preserves_the_choosers_order_without_disclosing_it() {
+    let make = |physical: [&str; 2], reverse: bool| {
+        let mut prepared = board(&[CRYSTAL_BALL])
+            .permanent_or_hand("Crystal Ball", 0, 0, false)
+            .permanent_or_hand("Swamp", 0, 0, false)
+            .library_card(physical[0], 0)
+            .library_card(physical[1], 0)
+            .prepare();
+        if reverse {
+            let mut config = prepared.config.clone();
+            config
+                .initial
+                .libraries
+                .get_mut(&PlayerId(0))
+                .unwrap()
+                .reverse();
+            prepared = witness_scenario((*prepared.catalog).clone(), config);
+        }
+        let mut game = Game::new(prepared);
+        let object = Driver::object(&game, 0);
+        Driver::action(
+            &mut game,
+            Action::ActivateAbility {
+                object,
+                ability: ActivatedAbilityIdentity::Printed { index: 0 },
+            },
+        );
+        Driver::pay(&mut game, &[1]);
+        assert_eq!(next_choice(&mut game).reason, TO_BOTTOM);
+        game
+    };
+    let mut left = make(["Forest", "Island"], false);
+    let mut swapped_ids = make(["Island", "Forest"], true);
+    let mut swapped_order = make(["Island", "Forest"], false);
+    assert_eq!(observation(&left, 0), observation(&swapped_ids, 0));
+    assert_ne!(observation(&left, 0), observation(&swapped_order, 0));
+    let labels = |game: &Game| {
+        observation(game, 0)
+            .decision_context
+            .unwrap()
+            .candidates
+            .into_iter()
+            .map(|row| row.text)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(labels(&left), ["Forest", "Island"]);
+    assert_eq!(labels(&swapped_order), ["Island", "Forest"]);
+    for seat in 1..4 {
+        assert_eq!(observation(&left, seat), observation(&swapped_order, seat));
+    }
+    for game in [&mut left, &mut swapped_ids, &mut swapped_order] {
+        let chosen = game.state.rules.libraries[&PlayerId(0)][0];
+        answer(game, 0, TO_BOTTOM, &[game.object_id(chosen).unwrap()]);
+        settle(game);
+        assert_eq!(game.state.rules.libraries[&PlayerId(0)][1], chosen);
+    }
+    assert_eq!(observation(&left, 0), observation(&swapped_ids, 0));
+    for seat in 1..4 {
+        assert_eq!(observation(&left, seat), observation(&swapped_order, seat));
+    }
+}
+
 /// CR 400.2, 701.23e: revealed hand knowledge counts identities, not
 /// copies. Playing the hidden Forest or the revealed one leaves seat 1 the
 /// same permitted view and the same encoded observation, while revealing a
@@ -2358,6 +2464,60 @@ fn skyshroud_claim_collects_each_shockland_payment_before_one_entry() {
         assert_eq!(shuffles(&g, 0), 1);
         assert_recoverable((&g).into());
     }
+}
+
+#[test]
+fn searched_entry_choices_and_handles_keep_library_order_private() {
+    let [mut left, mut right] = [
+        (["Temple Garden", "Breeding Pool"], [5, 6]),
+        (["Breeding Pool", "Temple Garden"], [6, 5]),
+    ]
+    .map(|(lands, found)| {
+        let mut fixture = board(&[SKYSHROUD_CLAIM, TEMPLE_GARDEN, BREEDING_POOL])
+            .seats(4)
+            .permanent_or_hand("Skyshroud Claim", 0, 0, true);
+        for _ in 0..4 {
+            fixture = fixture.permanent_or_hand("Forest", 0, 0, false);
+        }
+        let mut game = Game::new(
+            fixture
+                .library_card(lands[0], 0)
+                .library_card(lands[1], 0)
+                .library_card("Grizzly Bears", 0)
+                .prepare(),
+        );
+        Driver::cast(&mut game, CardId(0));
+        Driver::pay(&mut game, &[1, 2, 3, 4]);
+        assert_eq!(next_choice(&mut game).reason, Reason::SearchLibrary);
+        (game, found)
+    });
+    let compare = |left: &Game, right: &Game| {
+        for seat in 0..4 {
+            assert_eq!(observation(left, seat), observation(right, seat));
+        }
+    };
+    compare(&left.0, &right.0);
+    for (game, ids) in [&mut left, &mut right] {
+        let found = objects(game, ids);
+        answer(game, 0, Reason::SearchLibrary, &found);
+    }
+    for pay in [true, false] {
+        for game in [&mut left.0, &mut right.0] {
+            assert_eq!(next_choice(game).reason, Reason::OptionalEffect);
+        }
+        compare(&left.0, &right.0);
+        for game in [&mut left.0, &mut right.0] {
+            entry_payment(game, pay);
+        }
+    }
+    for (game, ids) in [&mut left, &mut right] {
+        settle(game);
+        for (object, tapped) in objects(game, ids).into_iter().zip([false, true]) {
+            let row = game.current(object).unwrap();
+            assert_eq!((row.zone, row.tapped), (Zone::Battlefield, tapped));
+        }
+    }
+    compare(&left.0, &right.0);
 }
 
 /// Skyshroud Claim finding Temple Garden and Breeding Pool, the latter given

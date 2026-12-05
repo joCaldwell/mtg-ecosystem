@@ -59,6 +59,90 @@ fn observation(sample: &SampledGame) -> Observation {
     value
 }
 
+#[test]
+fn sampled_mill_roots_preserve_the_public_graveyard_join() {
+    let record = record!("d569d969-ce39-4314-b5f0-76b45f5c4c7f");
+    let mut catalog = FixtureCatalog::Witness.get().clone();
+    let mtg_compiler::CompileResult::Lowered { definition } = mtg_witness::compile_pinned(record)
+    else {
+        panic!("Dream Twist must lower");
+    };
+    catalog.definitions.push(*definition);
+    catalog
+        .definitions
+        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
+    let mut game = Game::new(
+        Board::new(catalog, "sampled-mill")
+            .step(TurnStep::PrecombatMain)
+            .permanent_or_hand("Dream Twist", 0, 0, true)
+            .permanent_or_hand("Island", 0, 0, false)
+            .library_card("Grizzly Bears", 1)
+            .library_card("Sol Ring", 1)
+            .library_card("Lightning Bolt", 1)
+            .library_card("Island", 2)
+            .libraries("Forest", LIBRARY_SIZE)
+            .prepare(),
+    );
+    Driver::cast(&mut game, CardId(0));
+    let targets = Driver::request(&mut game, 1);
+    let choice = targets
+        .pick_one(&Candidate::Player {
+            player: PlayerId(1),
+        })
+        .unwrap();
+    game.respond(targets.player, targets.id, choice).unwrap();
+    Driver::pay(&mut game, &[1]);
+    for _ in 0..game.live_players().len() {
+        Driver::pass(&mut game);
+    }
+    assert_eq!(Driver::request(&mut game, 1).reason, Reason::Priority);
+    assert!(game.state.rules.stack.is_empty());
+    assert_recoverable((&game).into());
+    let witness = SearchWorldWitness::new(&game);
+    let budget = Budget::unlimited();
+    let capture = witness.capture(PlayerId(0), budget).unwrap();
+    let mut first = proposal(&capture, &oracle_id(&game.prepared.catalog, "Forest"));
+    first.seats[2].ordered_library.push(HypotheticalCard {
+        symbol: "island-2".into(),
+        oracle_id: oracle_id(&game.prepared.catalog, "Island").into(),
+    });
+    let mut second = first.clone();
+    second.seats[2].ordered_library.reverse();
+    assert_ne!(
+        first.assignment_digest().unwrap(),
+        second.assignment_digest().unwrap()
+    );
+    for proposed in [first, second] {
+        let (game, root_map) = match witness.build(&capture, proposed, budget) {
+            SampleBuildOutcome::Complete { game, root_map } => (game, root_map),
+            SampleBuildOutcome::Rejected(reason) => panic!("sample rejected: {reason:?}"),
+            SampleBuildOutcome::Incomplete { .. } => panic!("unlimited sample did not finish"),
+        };
+        let sample = observation(&game);
+        let mapped = root_map.mapped_observation(&sample).unwrap();
+        assert_eq!(mapped, capture.data().context.observation);
+        let pass = Candidate::Action {
+            action: Action::Pass,
+        };
+        let captured = root_map.captured_decision().unwrap();
+        let answer = captured.pick_one(&pass).unwrap();
+        let local = sample.decision.as_ref().unwrap();
+        assert_eq!(root_map.token(&captured.id).unwrap(), local.id);
+        assert_eq!(
+            root_map.answer(&answer).unwrap(),
+            local.pick_one(&pass).unwrap()
+        );
+        let pile = mapped
+            .view
+            .objects
+            .iter()
+            .filter(|row| row.zone == Zone::Graveyard { owner: PlayerId(1) })
+            .collect::<Vec<_>>();
+        assert_eq!(pile.len(), 3);
+        assert!(pile.iter().all(|row| root_map.object(&row.handle).is_ok()));
+    }
+}
+
 fn witness_root(game: &mut Game, verify: impl Fn(&Observation)) {
     assert_eq!(Driver::request(game, u64::MAX).reason, Reason::Priority);
     game.validate_state().unwrap();

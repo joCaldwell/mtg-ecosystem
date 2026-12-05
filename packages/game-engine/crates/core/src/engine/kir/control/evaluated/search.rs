@@ -431,8 +431,18 @@ fn complete_search(
     chooser: PlayerId,
     mut found: Vec<ObjectId>,
 ) -> Result<(), String> {
-    found.sort();
     let search = txn.search_operands(&task)?.1.clone();
+    if RulesTxn::search_enters(&search.to) && search.from != SelectionZone::Graveyard {
+        // CR 701.23, 614.12: the found set has no printed order. Use the
+        // disclosure order for individual entry offers as well as arrival.
+        let cards = found
+            .iter()
+            .map(|&id| txn.current(id))
+            .collect::<Result<Vec<_>, _>>()?;
+        found = actuals::unordered_visibility_order(txn, cards.into_iter());
+    } else {
+        found.sort();
+    }
     if search.reveal && !found.is_empty() {
         txn.commit(
             ProposedEvent::RevealFound {

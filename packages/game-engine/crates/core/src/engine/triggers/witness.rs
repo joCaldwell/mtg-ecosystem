@@ -101,11 +101,26 @@ fn collect_trigger_witness_staged(
         TriggerEventWitness::SpellCast { cast } => Some(cast.spell.object),
         _ => None,
     };
+    let public_order = before
+        .as_ref()
+        .map_or(&[][..], |context| context.public_order);
+    let mut ordered = public_order
+        .iter()
+        .filter_map(|&id| observers.current(id).ok());
     for object in observers
         .state
         .rules
         .objects
         .values()
+        .map(|object| {
+            if public_order.contains(&object.id) {
+                ordered
+                    .next()
+                    .expect("one observer per member present in the wave")
+            } else {
+                object
+            }
+        })
         .filter(|o| {
             o.present_on_battlefield() || Some(o.id) == discarded || Some(o.id) == cast_source
         })

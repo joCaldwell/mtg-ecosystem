@@ -62,6 +62,82 @@ fn shown(g: &Game, seat: u8) -> usize {
         .count()
 }
 
+#[test]
+fn hand_inspections_and_effect_discard_hide_physical_card_order() {
+    const GRIMOIRE: &str = record!("ef809e99-34a2-4471-8269-f56bf8037686");
+    for (spell, record, cost) in [("Distress", DISTRESS, 2), ("Extortion", EXTORTION, 5)] {
+        let [mut left, mut right] = [
+            ["Forest", "Grizzly Bears", "Sol Ring"],
+            ["Sol Ring", "Forest", "Grizzly Bears"],
+        ]
+        .map(|hand| {
+            let mut fixture = four(&[record, GRIMOIRE]).permanent_or_hand(spell, 0, 0, true);
+            for _ in 0..cost {
+                fixture = fixture.permanent_or_hand("Swamp", 0, 0, false);
+            }
+            for name in hand {
+                fixture = fixture.card(name, 1, 1, HAND);
+            }
+            fixture = fixture.permanent_or_hand("Geth's Grimoire", 0, 0, false);
+            let mut game = Game::new(fixture.prepare());
+            Driver::cast(&mut game, CardId(0));
+            target_player(&mut game, 1);
+            Driver::pay(&mut game, &(1..=cost).collect::<Vec<_>>());
+            game
+        });
+        let a = next_choice(&mut left);
+        let b = next_choice(&mut right);
+        let compare = |left: &Game, right: &Game| {
+            for seat in [0, 2, 3] {
+                assert_eq!(
+                    observation(left, seat),
+                    observation(right, seat),
+                    "{spell}, seat {seat}"
+                );
+            }
+        };
+        compare(&left, &right);
+        for (game, decision) in [(&mut left, a), (&mut right, b)] {
+            let picks = if spell == "Distress" {
+                vec![0]
+            } else {
+                vec![0, 1]
+            };
+            game.respond(
+                decision.player,
+                decision.id,
+                Answer::Pick { picks: vec![picks] },
+            )
+            .unwrap();
+            let next = Driver::request(game, 1);
+            if spell == "Extortion" {
+                assert_eq!(next.reason, Reason::OrderTriggers);
+            } else {
+                assert_eq!(next.reason, Reason::Priority);
+            }
+            assert_eq!(
+                observation(game, 2)
+                    .view
+                    .objects
+                    .iter()
+                    .filter(|o| o.zone == GRAVEYARD)
+                    .count(),
+                if spell == "Distress" { 1 } else { 2 }
+            );
+        }
+        compare(&left, &right);
+        if spell == "Extortion" {
+            for game in [&mut left, &mut right] {
+                Driver::answer(game, 1, Answer::Order { order: vec![1, 0] });
+                assert_eq!(Driver::request(game, 1).reason, Reason::Priority);
+                assert_eq!(game.state.rules.stack.len(), 2);
+                assert_recoverable((&*game).into());
+            }
+            compare(&left, &right);
+        }
+    }
+}
+
 /// CR 701.20a, 608.2d, 701.9b: Distress shows the hand to every seat, offers
 /// only its nonland cards, and that player discards the chosen one.
 #[test]
@@ -268,7 +344,8 @@ fn extortion_discards_up_to_two_privately_chosen_cards() {
         (PlayerId(0), &Reason::ChooseInspected)
     );
     let hand: Vec<_> = (6..9).map(|card| Driver::object(&g, card)).collect();
-    assert_eq!(offered(&d), hand, "every card of the hand is offered");
+    assert!(hand.iter().all(|id| offered(&d).contains(id)));
+    assert_eq!(offered(&d).len(), hand.len());
     let Shape::Pick { slots, .. } = &d.shape else {
         panic!("expected one pick: {d:?}");
     };
@@ -387,7 +464,9 @@ fn thrull_surgeon_discards_one_privately_chosen_card() {
         (PlayerId(0), &Reason::ChooseInspected)
     );
     let hand: Vec<_> = (3..6).map(|card| Driver::object(&g, card)).collect();
-    assert_eq!(offered(&d), hand, "every card of the hand is offered");
+    let offered = offered(&d);
+    assert_eq!(offered.len(), hand.len());
+    assert!(hand.iter().all(|id| offered.contains(id)));
     let Shape::Pick { slots, .. } = &d.shape else {
         panic!("expected one pick: {d:?}");
     };
