@@ -15,6 +15,11 @@ export const ROUTES = {
     "path": "/v1/matches/{match_id}/resume",
     "response_schema": "resume"
   },
+  "get_payment_advice": {
+    "method": "POST",
+    "path": "/v1/matches/{match_id}/payment-advice",
+    "response_schema": "payment_advice"
+  },
   "get_manifest": {
     "method": "GET",
     "path": "/v1/matches/{match_id}/manifest",

@@ -1638,6 +1638,7 @@ fn treasure_cruise_partial_delve_survives_restore() {
                 matches!(&decision.shape, Shape::Pay { cost, step: PayStep::Spend, .. }
                 if cost.generic == 1.into() && cost.colored == [Color::U])
             );
+            crate::payment_advice::assert_no_advice(&game, decision.player);
             game = Game::restore(catalog.as_ref().clone(), &game.snapshot().unwrap()).unwrap();
             let answer = strategy.choose_with_game(&view, &game).unwrap();
             game.respond(decision.player, decision.id, answer).unwrap();
@@ -1706,6 +1707,7 @@ fn hour_of_reckoning_convokes_white_and_generic() {
     let mut strategy = Strategy::new(&catalog.catalog, Policy::Develop, [0; 4]);
     Driver::cast(&mut game, CardId(0));
     let decision = Driver::request(&mut game, 1);
+    crate::payment_advice::assert_no_advice(&game, decision.player);
     let source = decision
         .index(&Candidate::Action {
             action: Action::ActivateMana { object: drum },
@@ -1804,6 +1806,7 @@ fn organic_extinction_improvises_generic_only() {
             assert!(saw_improvise);
             assert_eq!(cost.generic, 0.into());
             assert_eq!(cost.colored, [Color::W, Color::W]);
+            crate::payment_advice::assert_no_advice(&game, decision.player);
             checked(&game);
         }
         let answer = strategy

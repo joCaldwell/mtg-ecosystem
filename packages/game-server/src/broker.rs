@@ -14,6 +14,7 @@ use std::{
 use tokio::sync::{Notify, Semaphore, oneshot};
 
 pub(crate) const READER_LIMIT: usize = 4;
+const ADVICE_LIMIT: usize = 2;
 type Reader = Arc<crate::resume_reader::ResumeReader>;
 
 // The production await seam also permits a deterministic held-reply regression.
@@ -76,6 +77,7 @@ pub struct Broker {
     notify: Arc<Notify>,
     reader: Arc<Mutex<Option<Reader>>>,
     reader_admission: Arc<Semaphore>,
+    advice_admission: Arc<Semaphore>,
 }
 impl Broker {
     pub fn start(process: WorkerProcess) -> (Self, tokio::task::JoinHandle<()>) {
@@ -96,6 +98,7 @@ impl Broker {
             notify: Arc::new(Notify::new()),
             reader: Arc::new(Mutex::new(Some(process.resume_reader()))),
             reader_admission: Arc::new(Semaphore::new(READER_LIMIT)),
+            advice_admission: Arc::new(Semaphore::new(ADVICE_LIMIT)),
         };
         let actor = broker.clone();
         let task = tokio::spawn(async move { actor.run(process, config).await });
@@ -125,8 +128,27 @@ impl Broker {
             .unwrap_or(Err(BrokerError::Unavailable))
     }
     pub(crate) async fn resume(&self, seat: u8) -> Result<SeatResume, BrokerError> {
-        let permit = self
-            .reader_admission
+        self.read_committed(&self.reader_admission, move |reader| reader.read(seat))
+            .await
+    }
+
+    pub(crate) async fn advise<T: Send + 'static>(
+        &self,
+        seat: u8,
+        advice: impl FnOnce(SeatResume) -> T + Send + 'static,
+    ) -> Result<T, BrokerError> {
+        self.read_committed(&self.advice_admission, move |reader| {
+            reader.read_for_advice(seat).map(advice)
+        })
+        .await
+    }
+
+    async fn read_committed<T: Send + 'static>(
+        &self,
+        admission: &Arc<Semaphore>,
+        read: impl FnOnce(Reader) -> Result<T, String> + Send + 'static,
+    ) -> Result<T, BrokerError> {
+        let permit = admission
             .clone()
             .try_acquire_owned()
             .map_err(|_| BrokerError::Busy)?;
@@ -140,7 +162,7 @@ impl Broker {
         let result = tokio::task::spawn_blocking(move || {
             // Admission follows the blocking job even if its caller is dropped.
             let _permit = permit;
-            reader.read(seat)
+            read(reader)
         })
         .await
         .map_err(|_| BrokerError::Unavailable)?;
@@ -383,6 +405,7 @@ mod tests {
             notify: Arc::new(Notify::new()),
             reader: Arc::new(Mutex::new(None)),
             reader_admission: Arc::new(Semaphore::new(READER_LIMIT)),
+            advice_admission: Arc::new(Semaphore::new(ADVICE_LIMIT)),
         }
     }
     fn page_request() -> WorkerCommand {
@@ -621,6 +644,300 @@ mod tests {
         broker.stop();
         assert_eq!(broker.resume(0).await, Err(BrokerError::Unavailable));
     }
+    #[tokio::test]
+    async fn payment_advice_http_is_seat_bound_read_only_and_survives_restore() {
+        use crate::{
+            auth::CredentialHashes,
+            http::{Host, HostedMatch},
+            protocol::{PaymentAdviceRequest, PaymentAdviceResponse, PublicManifest, ResumeState},
+            resume_reader::ResumeReader,
+            worker::Worker,
+        };
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let catalog = mtg_contracts::Catalog::read(include_str!(
+            "../../game-engine/tests/fixtures/expected-match-ir.json"
+        ))
+        .unwrap();
+        let config = mtg_core::MatchConfig::for_profile(
+            "commander-foundations-v1",
+            [3; 32],
+            mtg_core::PlayerId(0),
+        )
+        .unwrap();
+        let mut fixture = crate::resume_reader::tests::Fixture::new();
+        fixture.settle();
+        let request_at = |resume: SeatResume| {
+            let ResumeState::Available { observation } = resume.state else {
+                panic!("expected a committed offer");
+            };
+            PaymentAdviceRequest {
+                protocol_version: crate::protocol::PROTOCOL_VERSION,
+                expected_revision: resume.next,
+                token: observation.decision.unwrap().id,
+            }
+        };
+        let opening = request_at(fixture.worker.resume(0).unwrap());
+        let (credentials, capabilities) = CredentialHashes::issue("a1").unwrap();
+        let broker = idle();
+        *broker.reader.lock().unwrap() = Some(fixture.reader());
+        let host = Host::new(vec![
+            HostedMatch::new(
+                credentials,
+                PublicManifest::new("a1".into(), catalog.clone(), &config).unwrap(),
+                broker.clone(),
+            )
+            .unwrap(),
+        ])
+        .unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let router = host.router_at(address).unwrap();
+        let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        let ask = |seat: Option<usize>, path: &'static str, body: String| {
+            let authorization = seat
+                .map(|seat| format!("Authorization: Bearer {}\r\n", capabilities.seats[seat]))
+                .unwrap_or_default();
+            async move {
+                tokio::time::timeout(Duration::from_secs(5), async {
+                    let mut stream = tokio::net::TcpStream::connect(address).await.unwrap();
+                    let request = format!(
+                        "POST {path} HTTP/1.1\r\nHost: {address}\r\n{authorization}Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len(),
+                    );
+                    stream.write_all(request.as_bytes()).await.unwrap();
+                    let mut response = String::new();
+                    stream.read_to_string(&mut response).await.unwrap();
+                    let (head, body) = response.split_once("\r\n\r\n").unwrap();
+                    let status = head.split_ascii_whitespace().nth(1).unwrap().parse::<u16>().unwrap();
+                    (status, body.to_owned())
+                }).await.unwrap()
+            }
+        };
+        let path = "/v1/matches/a1/payment-advice";
+        let (status, response) = ask(Some(0), path, serde_json::to_string(&opening).unwrap()).await;
+        assert_eq!(status, 200);
+        assert!(matches!(
+            serde_json::from_str(&response).unwrap(),
+            PaymentAdviceResponse::None { .. }
+        ));
+        fixture.begin_first_cast();
+        let request = request_at(fixture.worker.resume(0).unwrap());
+        let body = serde_json::to_string(&request).unwrap();
+        assert_eq!(ask(None, path, body.clone()).await.0, 401);
+        assert_eq!(ask(Some(1), path, body.clone()).await.0, 409);
+        let wrong = PaymentAdviceRequest {
+            expected_revision: Counter::new(request.expected_revision.get() - 1),
+            ..request.clone()
+        };
+        assert_eq!(
+            ask(Some(0), path, serde_json::to_string(&wrong).unwrap())
+                .await
+                .0,
+            409
+        );
+        let wrong = PaymentAdviceRequest {
+            token: opening.token,
+            ..request.clone()
+        };
+        assert_eq!(
+            ask(Some(0), path, serde_json::to_string(&wrong).unwrap())
+                .await
+                .0,
+            409
+        );
+        assert_eq!(
+            ask(
+                Some(0),
+                path,
+                format!("{{\"protocol_version\":2,{}", &body[1..])
+            )
+            .await
+            .0,
+            400
+        );
+        assert_eq!(ask(Some(0), path, " ".repeat(4097)).await.0, 413);
+        assert_eq!(
+            ask(
+                Some(0),
+                "/v1/matches/a1/payment-advice?token=wrong",
+                body.clone()
+            )
+            .await
+            .0,
+            400
+        );
+        let state = |worker: &Worker| {
+            let views: Vec<_> = (0..4).map(|seat| worker.resume(seat).unwrap()).collect();
+            let pages: Vec<_> = (0..4)
+                .map(|seat| worker.stream_page(seat, 0, 32).unwrap())
+                .collect();
+            (
+                worker.head().clone(),
+                worker.state_sha256().unwrap(),
+                serde_json::to_vec(&(views, pages)).unwrap(),
+            )
+        };
+        let record_bytes = |directory: &std::path::Path| {
+            rusqlite::Connection::open_with_flags(
+                directory.join("match.sqlite3"),
+                rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+            )
+            .unwrap()
+            .prepare("SELECT body FROM records ORDER BY sequence")
+            .unwrap()
+            .query_map([], |row| row.get::<_, String>(0))
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap()
+        };
+        let before = state(&fixture.worker);
+        let records = record_bytes(&fixture.directory);
+        let (status, response) = ask(Some(0), path, body.clone()).await;
+        assert_eq!(status, 200);
+        let result: PaymentAdviceResponse = serde_json::from_str(&response).unwrap();
+        let PaymentAdviceResponse::Plan {
+            revision,
+            token,
+            activations,
+            ..
+        } = result
+        else {
+            panic!("the first Plains must fund this commander");
+        };
+        assert_eq!(revision, request.expected_revision);
+        assert_eq!(token, request.token);
+        assert_eq!(activations.len(), 1);
+        assert_eq!(
+            activations[0].ability,
+            mtg_core::ManaAbilityIdentity::Intrinsic {
+                color: mtg_contracts::Color::W
+            }
+        );
+
+        // Stress the work bound at the committed-read boundary. Extend only
+        // the callback's owned projection. The journal and publication stay real.
+        let exhausted = broker
+            .advise(0, {
+                let catalog = catalog.clone();
+                let request = request.clone();
+                move |mut resume| {
+                    let ResumeState::Available { observation } = &mut resume.state else {
+                        panic!("expected a committed payment");
+                    };
+                    let offered = observation
+                        .view
+                        .objects
+                        .iter()
+                        .find(|row| row.zone == mtg_core::Zone::Battlefield)
+                        .unwrap()
+                        .clone();
+                    for index in 0..10_000 {
+                        let mut row = offered.clone();
+                        row.handle = mtg_core::ObjectHandle(format!("test-public-{index}"));
+                        observation.view.objects.push(row);
+                    }
+                    PaymentAdviceResponse::for_publication(&catalog, request, resume)
+                }
+            })
+            .await
+            .unwrap();
+        assert_eq!(
+            exhausted,
+            Some(PaymentAdviceResponse::None {
+                protocol_version: request.protocol_version,
+                revision: request.expected_revision,
+                token: request.token.clone(),
+            })
+        );
+        assert_eq!(before, state(&fixture.worker));
+        assert_eq!(records, record_bytes(&fixture.directory));
+
+        // Reopen the same durable match and install a new committed reader.
+        broker.revoke_reader();
+        drop(fixture.worker);
+        let recovered =
+            Worker::recover(&fixture.directory, catalog, "a1", std::time::Instant::now()).unwrap();
+        assert_eq!(before, state(&recovered));
+        *broker.reader.lock().unwrap() = Some(Arc::new(
+            ResumeReader::open(
+                &fixture.directory,
+                &fixture.root,
+                recovered.identity().clone(),
+                recovered.read_descriptor().unwrap(),
+                crate::resume_reader::Liveness::open(std::process::id()).unwrap(),
+            )
+            .unwrap(),
+        ));
+        assert_eq!(ask(Some(0), path, body).await, (200, response));
+        assert_eq!(records, record_bytes(&fixture.directory));
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn held_advice_is_independent_of_resume_and_cannot_escape_its_epoch() {
+        let mut fixture = crate::resume_reader::tests::Fixture::new();
+        fixture.settle();
+        let broker = idle();
+        let reader = fixture.reader();
+        *broker.reader.lock().unwrap() = Some(reader.clone());
+
+        // Advice can open a committed read even while the resume connection
+        // is occupied. Then hold the advice calculations after their reads.
+        let (locked_tx, locked_rx) = oneshot::channel();
+        let (unlock_tx, unlock_rx) = std::sync::mpsc::channel();
+        let locked = tokio::task::spawn_blocking(move || {
+            let _connection = reader.hold_for_test();
+            locked_tx.send(()).unwrap();
+            unlock_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        });
+        locked_rx.await.unwrap();
+        let mut jobs = Vec::new();
+        let mut releases = Vec::new();
+        for _ in 0..ADVICE_LIMIT {
+            let (entered_tx, entered_rx) = oneshot::channel();
+            let (release_tx, release_rx) = std::sync::mpsc::channel();
+            let broker_for_job = broker.clone();
+            jobs.push(tokio::spawn(async move {
+                broker_for_job
+                    .advise(0, move |publication| {
+                        entered_tx.send(publication.next).unwrap();
+                        release_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+                    })
+                    .await
+            }));
+            releases.push(release_tx);
+            assert_eq!(
+                tokio::time::timeout(Duration::from_secs(2), entered_rx)
+                    .await
+                    .unwrap()
+                    .unwrap(),
+                fixture.worker.resume(0).unwrap().next,
+            );
+        }
+        unlock_tx.send(()).unwrap();
+        locked.await.unwrap();
+        let abandoned = jobs.pop().unwrap();
+        abandoned.abort();
+        assert!(abandoned.await.unwrap_err().is_cancelled());
+        assert_eq!(broker.advise(0, |_| ()).await, Err(BrokerError::Busy));
+        assert_eq!(
+            tokio::time::timeout(Duration::from_secs(2), broker.resume(0))
+                .await
+                .unwrap()
+                .unwrap(),
+            fixture.worker.resume(0).unwrap(),
+        );
+        assert!(broker.queue.lock().unwrap().requests.is_empty());
+        broker.revoke_reader();
+        for release in releases {
+            release.send(()).unwrap();
+        }
+        for job in jobs {
+            assert_eq!(job.await.unwrap(), Err(BrokerError::Unavailable));
+        }
+    }
+
     #[tokio::test]
     async fn dropped_read_retains_bounded_admission_and_revoked_epoch_cannot_escape() {
         use std::future::Future;
