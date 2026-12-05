@@ -292,13 +292,20 @@ function Settings(p: TableBarProps) {
   const m = useBarMenu();
   const day = (p.view.session.frame.day_night ?? "neither") as DayNight;
   const started = p.view.session.frame.opening.stage === "playing";
+  const mode = p.view.session.frame.opening.mode;
   return <>
     <button type="button" className={styles.icon32} aria-label="Settings" title="Settings" {...m.trigger}><BarIcon name="gear" /></button>
     <BarMenu label="Settings" {...m.menu} items={[
-      // The table's mulligan rule, changeable until your hand is kept.
-      { kind: "radio", id: "mulligans", label: "Mulligans", value: p.view.session.frame.opening.mode, disabled: started || p.busy,
+      // The table's mulligan rule, changeable until your hand is kept. A
+      // change redeals every hand still choosing, so the rule already in
+      // force does nothing; a pending save ignores presses rather than
+      // disabling the option, which would drop the menu's focus.
+      { kind: "radio", id: "mulligans", label: "Mulligans", value: mode, disabled: started,
         options: [{ value: "commander", label: "Commander" }, { value: "practice", label: "Practice" }],
-        onChange: (value) => p.act({ type: "mode", mode: value === "practice" ? "practice" : "commander" }) },
+        onChange: (value) => {
+          const next = value === "practice" ? "practice" : "commander";
+          if (!p.busy && next !== mode) p.act({ type: "mode", mode: next });
+        } },
       { kind: "separator", id: "rule-mulligans" },
       { kind: "radio", id: "cards", label: "Cards", value: p.settings.textCards ? "text" : "images",
         options: [{ value: "images", label: "Images" }, { value: "text", label: "Text" }],
