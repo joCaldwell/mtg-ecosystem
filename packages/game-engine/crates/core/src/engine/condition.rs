@@ -748,14 +748,7 @@ impl Walk<'_, '_, '_> {
     fn current_history(&self, query: &HistoryQuery) -> Result<Quantity, String> {
         let cast = match self.ctx {
             CondCtx::Trigger(read) if query.window == HistoryWindow::CommittedCast => {
-                match read.witness {
-                    TriggerEventWitness::ZoneChange { member, change }
-                        if change.successor == read.source =>
-                    {
-                        self.txn.state.rules.history.completed_cast(member, change)
-                    }
-                    _ => None,
-                }
+                entry_cast(self.txn, read.source, read.witness)
             }
             _ => None,
         };
@@ -775,6 +768,21 @@ impl Walk<'_, '_, '_> {
                 ..HistoryContext::for_controller(self.ctx.you(self.txn)?)
             },
         )
+    }
+}
+
+/// CR 400.7d: the source's entry witnessed this cast becoming a permanent.
+/// A copied spell has a stack predecessor but was never cast (CR 707.10).
+pub(super) fn entry_cast(
+    txn: &RulesTxn,
+    source: ObjectId,
+    witness: &TriggerEventWitness,
+) -> Option<StackId> {
+    match witness {
+        TriggerEventWitness::ZoneChange { member, change } if change.successor == source => {
+            txn.state.rules.history.completed_cast(member, change)
+        }
+        _ => None,
     }
 }
 

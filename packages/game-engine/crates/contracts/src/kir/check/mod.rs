@@ -1420,6 +1420,19 @@ impl<'a, 'e> Walk<'a, 'e> {
 
     fn condition_operands(&mut self, condition: &Cond) -> Result<(), KirError> {
         match condition {
+            // CR 400.7d: the mana-symbol comparison reads the cast that
+            // became this exact source, even in the trigger's resolving body.
+            Cond::Compare { .. }
+                if self.env.context == Context::Triggered
+                    && self
+                        .env
+                        .event
+                        .is_some_and(|event| *event.pattern() == EventPattern::self_enters())
+                    && HistoryQuery::compared(condition)
+                        .is_some_and(|(query, cmp, value)| query.entry_mana_test(cmp, value)) =>
+            {
+                Ok(())
+            }
             Cond::Compare { left, right, .. } => {
                 self.amount(left)?;
                 self.amount(right)

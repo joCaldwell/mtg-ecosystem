@@ -548,8 +548,8 @@ impl Checker<'_> {
         }
     }
 
-    /// CR 601.2, 603.4: "if you cast it" or "if its evoke cost was paid" on
-    /// the source's own entry, read from the cast that became it.
+    /// CR 400.7d, 601.2, 603.4: on the source's own entry, read the
+    /// cast that became it, the evoke payment or one spent mana symbol.
     fn committed_cast(&self, query: &HistoryQuery, value: &Quantity) -> Result<(), KirError> {
         let CondSite::Trigger { pattern } = self.site else {
             return Err(unread("committed_cast"));
@@ -558,7 +558,8 @@ impl Checker<'_> {
             *pattern == EventPattern::self_enters()
                 && *value == Quantity::from(1)
                 && (*query == HistoryQuery::own_cast()
-                    || *query == HistoryQuery::paid_cost(crate::EVOKE_COST)),
+                    || *query == HistoryQuery::paid_cost(crate::EVOKE_COST)
+                    || query.entry_mana_test(Cmp::AtLeast, value)),
             "committed_cast",
         )?;
         query.check()
