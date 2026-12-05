@@ -104,17 +104,30 @@ function canonical(value: unknown): string {
   return JSON.stringify(value ?? null);
 }
 
-/** The advice for one decision, or none. The read is aborted when the
- * decision changes or the table closes, and a late answer is dropped; a
- * failed or mismatched read means no auto-pay. */
+/** The outcome of one advice read, for the decision it was made for:
+ * core's advice, or `failed` when the read failed or answered another
+ * decision. No outcome yet means the read is pending. */
+export interface AdviceRead {
+  readonly revision: string;
+  readonly token: string;
+  readonly advice: PaymentAdviceResponse | 'failed';
+}
+/** Reads the advice for one decision. The read is aborted when the decision
+ * changes or the table closes, and a late answer is dropped. */
 export type Advise = (request: { readonly revision: string; readonly token: string }, signal: AbortSignal) => Promise<PaymentAdviceResponse | null>;
-export function loadAdvice(advise: Advise, request: { readonly revision: string; readonly token: string }, done: (advice: PaymentAdviceResponse | null) => void): () => void {
+export function loadAdvice(advise: Advise, request: { readonly revision: string; readonly token: string }, done: (read: AdviceRead) => void): () => void {
   const abort = new AbortController();
+  const finish = (advice: PaymentAdviceResponse | 'failed') => { if (!abort.signal.aborted) done({ revision: request.revision, token: request.token, advice }); };
   advise(request, abort.signal).then(
-    (advice) => { if (!abort.signal.aborted) done(advice && advice.token === request.token && advice.revision === request.revision ? advice : null); },
-    () => { if (!abort.signal.aborted) done(null); },
+    (advice) => finish(advice && advice.token === request.token && advice.revision === request.revision ? advice : 'failed'),
+    () => finish('failed'),
   );
   return () => abort.abort();
+}
+/** The read's advice when it was made for this decision at this revision;
+ * null while that read is pending. */
+export function adviceAt(read: AdviceRead | null, revision: string | null, token: string | null | undefined): PaymentAdviceResponse | 'failed' | null {
+  return read && revision !== null && read.revision === revision && read.token === token ? read.advice : null;
 }
 
 /** A confirmed auto-pay: the plan core advised for spell `stack`, how far it
@@ -132,42 +145,67 @@ export interface AutoPayRun {
    * is done and advice answers. */
   readonly stage: 'activate' | 'ability' | 'color' | 'check' | 'answer';
   readonly sent: string | null;
+  /** The decision and revision the player confirmed, until the first
+   * answer is sent: confirmation never carries over to another decision. */
+  readonly start: { readonly revision: string; readonly token: string } | null;
 }
 
-/** A confirmed run from advice for the current decision, or null when the
- * advice is for another decision or offers nothing. */
-export function startAutoPay(advice: PaymentAdviceResponse | null, decision: Decision | null | undefined, view: View): AutoPayRun | null {
-  if (!advice || advice.kind === 'none' || !decision || advice.token !== decision.token || decision.shape.shape !== 'pay'
-    || paymentStack(decision, view) !== advice.stack) return null;
+/** A confirmed run from advice for the current decision at `revision`, or
+ * null when the advice is for another decision or offers nothing. */
+export function startAutoPay(advice: PaymentAdviceResponse | 'failed' | null, decision: Decision | null | undefined, view: View, revision: string | null): AutoPayRun | null {
+  if (!advice || advice === 'failed' || advice.kind === 'none' || !decision || revision === null || advice.token !== decision.token
+    || advice.revision !== revision || decision.shape.shape !== 'pay' || paymentStack(decision, view) !== advice.stack) return null;
   const plan = advice.kind === 'plan' ? advice.activations : [];
   if (plan.length && decision.shape.step.step !== 'produce') return null;
-  return { stack: advice.stack, cost: decision.shape.cost, plan, done: 0, stage: plan.length ? 'activate' : 'answer', sent: null };
+  return { stack: advice.stack, cost: decision.shape.cost, plan, done: 0, stage: plan.length ? 'activate' : 'answer', sent: null, start: { revision, token: decision.token } };
 }
 
 export type AutoPayMove =
   /** Answer decision `token` and continue as `run`. */
   | { readonly kind: 'send'; readonly token: string; readonly answer: Answer; readonly run: AutoPayRun }
-  | { readonly kind: 'wait' }
+  /** Nothing to send yet; when `run` is given, the run has advanced (a step
+   * checked, an answer consumed) and continues as `run`. */
+  | { readonly kind: 'wait'; readonly run?: AutoPayRun }
   /** Hand the payment back to the player, saying why. */
   | { readonly kind: 'stop'; readonly note: string }
   /** The spell is cast. */
   | { readonly kind: 'done' };
+
+/** What the driver sees: the latest observation's decision and view, the
+ * revision of that decision's context, and the advice read for exactly that
+ * decision and revision (null while pending). */
+export interface AutoPayNow {
+  readonly decision: Decision | null | undefined;
+  readonly view: View;
+  readonly revision: string | null;
+  readonly advice: PaymentAdviceResponse | 'failed' | null;
+}
 
 /** The next move of a confirmed run on the latest observation. Each answer
  * goes to the decision in that observation, after checking the decision is
  * the one the plan expects: the offered source, its ability and color, and
  * after each activation exactly the advised pool. The command lifecycle is
  * the auto-pass one (autoPassStep): a token is answered at most once, and a
- * refused answer, an answer that was not consumed, another decision or a
- * different pool stops the run. */
-export function autoPayMove(run: AutoPayRun, now: { readonly decision: Decision | null | undefined; readonly view: View; readonly advice: PaymentAdviceResponse | null },
-  command: { readonly ready: boolean; readonly settled: string | null }, sent: ReadonlySet<string>): AutoPayMove {
+ * refused answer, an answer that was not consumed, a consumed answer that
+ * left the same decision, another decision, a different pool or a failed
+ * advice read stops the run. */
+export function autoPayMove(run: AutoPayRun, now: AutoPayNow, command: { readonly ready: boolean; readonly settled: string | null }, sent: ReadonlySet<string>): AutoPayMove {
+  const move = nextMove(run, now, command, sent);
+  return move.kind === 'wait' && move.run === run ? { kind: 'wait' } : move;
+}
+function nextMove(run: AutoPayRun, now: AutoPayNow, command: { readonly ready: boolean; readonly settled: string | null }, sent: ReadonlySet<string>): AutoPayMove {
   const { decision, view } = now;
+  const wait = (): AutoPayMove => ({ kind: 'wait', run });
+  if (run.start && (decision?.token !== run.start.token || now.revision !== run.start.revision))
+    return { kind: 'stop', note: 'The game changed before auto-pay started; check the payment and confirm again.' };
   if (run.sent !== null) {
     if (decision?.token === run.sent) {
-      return autoPassStep(run.sent, sent, command) === 'player' ? { kind: 'stop', note: 'The host did not accept the payment step.' } : { kind: 'wait' };
+      if (autoPassStep(run.sent, sent, command) === 'player') return { kind: 'stop', note: 'The host did not accept the payment step.' };
+      // Ready again only after the refresh that follows the outcome: a
+      // consumed answer that left this decision did not advance the payment.
+      return command.ready && command.settled === 'consumed' ? { kind: 'stop', note: 'The payment did not advance.' } : wait();
     }
-    if (!command.ready) return { kind: 'wait' };
+    if (!command.ready) return wait();
     if (command.settled !== 'consumed') return { kind: 'stop', note: 'The game changed before the payment step was taken.' };
     run = { ...run, sent: null };
   }
@@ -177,7 +215,7 @@ export function autoPayMove(run: AutoPayRun, now: { readonly decision: Decision 
   if (!decision || decision.player !== view.viewer) return { kind: 'stop', note: 'Another player acted during the payment.' };
   if (sent.has(decision.token)) return { kind: 'stop', note: 'The payment did not advance.' };
   const send = (answer: Answer | null, next: AutoPayRun, why: string): AutoPayMove =>
-    !answer ? { kind: 'stop', note: why } : command.ready ? { kind: 'send', token: decision.token, answer, run: { ...next, sent: decision.token } } : { kind: 'wait' };
+    !answer ? { kind: 'stop', note: why } : command.ready ? { kind: 'send', token: decision.token, answer, run: { ...next, sent: decision.token, start: null } } : wait();
   const paying = paymentStack(decision, view) === run.stack && decision.shape.shape === 'pay' && canonical(decision.shape.cost) === canonical(run.cost);
   const step = run.plan[run.done];
   let stage = run.stage;
@@ -199,8 +237,8 @@ export function autoPayMove(run: AutoPayRun, now: { readonly decision: Decision 
   if (step && stage === 'check') {
     if (!paying || decision.shape.shape !== 'pay' || decision.shape.step.step !== 'produce') return { kind: 'stop', note: 'An unexpected decision interrupted the payment.' };
     if (!samePool(decision.shape.pool, step.pool_after)) return { kind: 'stop', note: 'The mana pool differs from the plan.' };
-    run = { ...run, done: run.done + 1, stage: run.done + 1 < run.plan.length ? 'activate' : 'answer' };
-    return autoPayMove(run, now, command, sent);
+    // The checked step is kept even when the next move waits (for advice).
+    return nextMove({ ...run, done: run.done + 1, stage: run.done + 1 < run.plan.length ? 'activate' : 'answer' }, now, command, sent);
   }
   if (!paying || decision.shape.shape !== 'pay') return { kind: 'stop', note: 'An unexpected decision interrupted the payment.' };
   if (step && stage === 'activate') {
@@ -209,7 +247,9 @@ export function autoPayMove(run: AutoPayRun, now: { readonly decision: Decision 
     return send(offered.length === 1 ? activateAnswer(offered[0]!) : null, { ...run, stage: 'ability' }, 'A planned source is no longer offered.');
   }
   const { advice } = now;
-  if (!advice || advice.token !== decision.token) return { kind: 'wait' };
+  if (advice === null) return wait();
+  if (advice === 'failed') return { kind: 'stop', note: 'Payment advice is unavailable; pay the rest yourself.' };
+  if (advice.token !== decision.token) return wait();
   return send(advice.kind === 'answer' && advice.stack === run.stack ? advice.answer : null, { ...run, stage: 'answer' }, 'Auto-pay has no further step; pay the rest yourself.');
 }
 

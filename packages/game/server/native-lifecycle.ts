@@ -222,8 +222,7 @@ export function createNativeLifecycle(options: NativeLifecycleOptions): NativeGa
       const tail = url.pathname.slice(prefix.length);
       // Reviewed route authority: game-server/src/protocol.rs ROUTES. No arbitrary
       // proxy, operator, other match, encoded path or caller-selected destination.
-      const allowed = request.method === "GET" ? /^(manifest|resume|presentation|events|commands\/[a-f0-9]{32})$/.test(tail) : /^(commands|commands\/[a-f0-9]{32}\/cancel)$/.test(tail);
-      if (!allowed || (url.search && !(request.method === "GET" && tail === "events"))) throw unavailable();
+      if (!nativeRouteAllowed(request.method, tail) || (url.search && !(request.method === "GET" && tail === "events"))) throw unavailable();
       if (url.search) {
         const keys = [...url.searchParams.keys()];
         if (new Set(keys).size !== keys.length || keys.some(k => !["after", "limit", "wait_ms"].includes(k))) throw unavailable();
@@ -246,6 +245,14 @@ export function createNativeLifecycle(options: NativeLifecycleOptions): NativeGa
     async humanBootstrap(game, signal) { signal.throwIfAborted(); const bytes = bootstrap(game); if (!validate(bytes, game)) throw unavailable(); return bytes; },
     validateHumanBootstrap: validate,
   };
+}
+
+/** Seat routes the authenticated proxy forwards under `/v1/matches/<id>/`.
+ * Reviewed route authority: game-server/src/protocol.rs ROUTES. Payment
+ * advice is a seat-bound read the host serves by POST. */
+export function nativeRouteAllowed(method: string, tail: string): boolean {
+  return method === "GET" ? /^(manifest|resume|presentation|events|commands\/[a-f0-9]{32})$/.test(tail)
+    : method === "POST" && /^(commands|commands\/[a-f0-9]{32}\/cancel|payment-advice)$/.test(tail);
 }
 
 /** All existing admission pins plus two explicit host-private lifecycle settings.

@@ -154,12 +154,13 @@ sent. Untap has no priority and cleanup always stops, even under a yield. Paying
 a spell's mana, offered `activate_mana` sources light their objects and a click
 activates one; other sources and finishing answers stay in the bar. The client
 reads `paymentAdvice` for the current token and revision (aborted on change) and
-previews a `plan` with its final pool, or an `answer`; `none` means manual
-payment. A confirmed Auto-pay sends one answer per fresh decision, checking each
-planned source, ability and color pick is offered and the pool then equals
-`pool_after`, then follows core's advised answers until the spell is cast. Any
-mismatch, refused answer, other player's decision or Stop returns payment with a
-note; no token is answered twice. Other shapes use the compact form in the prompt bar, labelled with names
+previews a `plan` with its pool before spending, or an `answer`; `none` leaves
+manual payment. Auto-pay starts only at the confirmed token and revision, then
+sends one answer per decision, checking each planned source, ability and
+color pick is offered and the pool matches `pool_after`, then follows core's
+advised answers until the spell is cast. A mismatch, refused or ineffective
+answer, failed read, other player's decision or Stop returns payment with a
+note; while running, only Stop is offered. Other shapes use the compact form in the prompt bar, labelled with names
 and permitted images rather than handles; a number names its source. Display keeps core's exact quantities and
 states only supplied characteristics, targets, X and modes; the view gives no
 graveyard order, so a pile shows a top card only when it holds one.
@@ -179,7 +180,7 @@ checks before and after I/O.
 Native `serve-client` requires numeric loopback, exact Host, absent or matching
 Origin and non-cross-site Fetch Metadata; no CORS. Vite enforces the same boundary
 before forwarding to explicit `MTG_CLIENT_UPSTREAM`. The proxy admits reviewed read
-routes, submissions, execution status and queued-command cancellation only;
+routes, submissions, execution status, queued-command cancellation and payment advice only;
 bootstrap cannot change this mapping.
 
 Public responses enforce nosniff/no-referrer/frame denial and restrictive CSP:

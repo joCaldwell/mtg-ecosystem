@@ -13,7 +13,7 @@ import { DatabaseSync } from "node:sqlite";
 import { createHost } from "@mtg-ecosystem/deck-builder/host";
 import type { GameRecord, GameIdentity } from "../shared/contracts.ts";
 import { parseSeatBootstrap, parseClientConfig, GameClient, prepareCommand, PROTOCOL_VERSION } from "@multiverse/game-server-sdk";
-import { createNativeLifecycle } from "../server/native-lifecycle.ts";
+import { createNativeLifecycle, nativeRouteAllowed } from "../server/native-lifecycle.ts";
 import { privateDirectory, readPrivate } from "../server/native-private.ts";
 
 // Driver remains private; a fresh native child explicitly uses 0022 to prove
@@ -47,6 +47,11 @@ function privateTree(path: string) {
   }
 }
 
+test("hosted proxy forwards exactly the reviewed seat routes, payment advice by POST only", () => {
+  const command = `commands/${"a".repeat(32)}`;
+  for (const [method, tail] of [["GET", "manifest"], ["GET", "resume"], ["GET", "events"], ["GET", command], ["POST", "commands"], ["POST", `${command}/cancel`], ["POST", "payment-advice"]]) assert.ok(nativeRouteAllowed(method!, tail!), `${method} ${tail}`);
+  for (const [method, tail] of [["GET", "payment-advice"], ["POST", "payment-advice/"], ["POST", "payment-advice/x"], ["PUT", "payment-advice"], ["POST", "resume"], ["POST", command], ["GET", "commands"], ["POST", "actions/query"]]) assert.equal(nativeRouteAllowed(method!, tail!), false, `${method} ${tail}`);
+});
 test("private lifecycle storage refuses public roots and symlink-free modes remain explicit", () => {
   assert.throws(() => privateDirectory(tmpdir()), /0700/);
 });
@@ -154,6 +159,11 @@ test("real public host delivers only human bootstrap and proxies exact bytes und
     for (const tail of [metadata.descriptor.path + "/other", "/presentation/not-a-digest.json"]) assert.equal((await fetch(endpoint + tail)).status, 404);
     assert.equal((await fetch(artifactURL, { method: "POST", headers: { Authorization: `Bearer ${seat.capability}` } })).status, 503);
     const resume = await client.resume(); assert.equal(resume.viewer, 0);
+    if (resume.state.status === "available" && resume.state.observation.decision) {
+      // Payment advice is forwarded as an authenticated POST; the opening decision has none.
+      const advice = await client.paymentAdvice({ protocol_version: PROTOCOL_VERSION, expected_revision: resume.next, token: resume.state.observation.decision.token });
+      assert.equal(advice.kind, "none");
+    }
     assert.equal((await fetch(`${endpoint}/v1/matches/${f.game.id}/resume`)).status, 401);
     assert.equal((await fetch(`${endpoint}/v1/matches/${"f".repeat(32)}/resume`, { headers: { Authorization: `Bearer ${seat.capability}` } })).status, 503);
     // Native request paths bypass URL normalization to verify aliases are

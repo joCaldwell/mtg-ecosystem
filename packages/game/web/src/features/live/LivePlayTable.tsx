@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { PlayPrompt, PlayTable, type PlayAdapter, type PlayBadge, type PlayCard, type PlayPromptAction, type PlaySettings, type PlayTableModel } from '@multiverse/game-ui';
 import { bindingKey, type DecisionCompletion, type DecisionRequest, type Label, type Option } from '../../decisions/controls.ts';
-import { activateAnswer, answerText, autoPayMove, costText, finishAnswer, loadAdvice, paymentSources, paymentStack, poolText, startAutoPay, type Advise, type AutoPayRun, type PaymentAdviceResponse, type PaymentSource } from '../../decisions/payment.ts';
+import { activateAnswer, adviceAt, answerText, autoPayMove, costText, finishAnswer, loadAdvice, paymentSources, paymentStack, poolText, startAutoPay, type AdviceRead, type Advise, type AutoPayRun, type PaymentSource } from '../../decisions/payment.ts';
 import { addYield, autoPass, autoPassStep, expireYields, priorityMoment, toggleStop, yieldHolds, type PriorityStops, type PriorityYield } from '../../decisions/priority-stops.ts';
 import { admitsTablePick, chooseTablePick, draftedTablePicks, emptyTableDraft, offeredPass, onTableHandles, promptTableOptions, removeTablePick, seatHandle, tableAnswer, tableDraftError, tablePick, targetPrompt, type TableDraft, type TableOption } from '../../decisions/table-choice.ts';
 import { draftedPairs, pairTablePick, subjectSlots, tablePairing, type PairEnd, type PairSlot, type TablePairing } from '../../decisions/table-pairing.ts';
@@ -83,10 +83,12 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     if (!asked || tableDraftError(asked, picks)) return;
     respond(tableAnswer(asked, picks));
   }
-  function respond(response: DecisionCompletion['response']) {
-    if (!current || !draft || !binding) return;
+  /** Sends an answer to the current decision; false when nothing was sent. */
+  function respond(response: DecisionCompletion['response']): boolean {
+    if (!current || !draft || !binding) return false;
     const intent = originalDecisionIntent(draft, { binding: { ...binding }, response });
     if (intent) onIntent(intent);
+    return !!intent;
   }
 
   // Stops and yields: judged on the decision's own view, they answer only a
@@ -124,27 +126,33 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const payStack = asked ? paymentStack(asked, view) : null;
   const [run, setRun] = useState<AutoPayRun | null>(null);
   const [note, setNote] = useState<{ readonly stack: string; readonly text: string } | null>(null);
-  const [advice, setAdvice] = useState<PaymentAdviceResponse | null>(null);
-  // One read per decision, aborted when the decision changes or the table closes.
+  const [adviceRead, setAdviceRead] = useState<AdviceRead | null>(null);
+  // The revision of the latest decision's own context.
+  const revision = draft && request && draft.request.token === request.token ? draft.context.revision : null;
+  // One read per decision and revision, aborted when either changes or the table closes.
   const adviceFor = current && payStack && draft && advise && (!run || run.stage === 'answer') ? draft.context : null;
   const adviceKey = adviceFor ? JSON.stringify([adviceFor.revision, adviceFor.token]) : '';
-  useEffect(() => adviceFor && advise ? loadAdvice(advise, { revision: adviceFor.revision, token: adviceFor.token }, setAdvice) : undefined, [adviceKey]);
-  const offeredAdvice = current && advice && asked && advice.token === asked.token ? advice : null;
+  useEffect(() => adviceFor && advise ? loadAdvice(advise, { revision: adviceFor.revision, token: adviceFor.token }, setAdviceRead) : undefined, [adviceKey]);
+  // Advice for exactly this decision and revision: pending (null), failed, or core's.
+  const adviceNow = current ? adviceAt(adviceRead, revision, asked?.token) : null;
+  const offeredAdvice = adviceNow === 'failed' ? null : adviceNow;
   const paySent = useRef(new Set<string>());
-  const move = run ? autoPayMove(run, { decision: request, view, advice: offeredAdvice },
+  const move = run ? autoPayMove(run, { decision: request, view, revision, advice: adviceNow },
     { ready: command.phase === 'ready', settled: inFlight ? null : command.disposition }, paySent.current) : null;
+  const stopRun = (from: AutoPayRun, text: string) => { setRun(null); setNote({ stack: from.stack, text }); };
   useEffect(() => {
-    if (!run || !move || move.kind === 'wait') return;
+    if (!run || !move) return;
+    if (move.kind === 'wait') { if (move.run) setRun(move.run); return; }
     if (move.kind === 'send') {
       // Only the decision in the latest observation, with its own context.
       if (!current || !draft || draft.context.token !== move.token) return;
       paySent.current.add(move.token);
       setRun(move.run);
-      respond(move.answer);
+      if (!respond(move.answer)) stopRun(run, 'Auto-pay stopped: the payment step could not be sent.');
       return;
     }
-    setRun(null);
-    if (move.kind === 'stop') setNote({ stack: run.stack, text: `Auto-pay stopped: ${move.note}` });
+    if (move.kind === 'stop') stopRun(run, `Auto-pay stopped: ${move.note}`);
+    else setRun(null);
   });
   /** Where a source stands in the advised plan, 1-based; a running plan shows its remaining steps. */
   const planned = (id: string): number[] => {
@@ -170,10 +178,15 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     canDrag: () => false,
     move: () => {},
     candidate: (id) => {
+      // A running auto-pay owns the payment: the table shows its plan only.
+      if (run) {
+        const places = planned(id);
+        return places.length ? { label: `Auto-pay ${places.join(', ')}`, picked: true } : null;
+      }
       if (current && pairing && asked) return pairCandidate(pairing, asked, state, id);
       if (current && sources) {
         const places = planned(id);
-        if (!paying(id).length && !(run && places.length)) return null;
+        if (!paying(id).length) return null;
         return { label: places.length ? `Auto-pay ${places.join(', ')}` : 'Activate mana ability', picked: places.length > 0 };
       }
       if (!current || !pick) return null;
@@ -188,6 +201,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       return { label: places.length ? `Order ${places.join(', ')}` : verbs.length === 1 ? verbs[0]! : `${here.length} choices`, picked };
     },
     choose: (id) => {
+      if (run) return;
       if (current && pairing && asked) {
         const next = pairChoose(pairing, asked, state, id);
         if (next) setLocal({ ...state, ...next });
@@ -195,7 +209,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       }
       if (current && sources) {
         const here = paying(id);
-        if (!run && here.length === 1) respond(activateAnswer(here[0]!.index));
+        if (here.length === 1) respond(activateAnswer(here[0]!.index));
         return;
       }
       if (!current || !pick || !asked) return;
@@ -217,6 +231,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     if (!draft || !binding) return <PlayPrompt title="Checking your choice" detail="Checking the saved choice and table identity before showing controls." status={status} actions={[]} />;
     const title = reasonTitle(asked);
     const instruction = explanation?.instruction?.text ?? explanation?.source?.text ?? null;
+    if (run) return runPrompt(run);
     if (passing) return <PlayPrompt title="Passing priority" detail={auto?.why ?? turnLine(view)} status={status} actions={[]} busy />;
     if (pairing) return pairPrompt();
     if (sources || payStack) return payPrompt(title, instruction);
@@ -295,16 +310,11 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     if (!asked || !draft || !request || asked.shape.shape !== 'pay') return null;
     const shape = asked.shape;
     const nameOf = (handle: string) => cardAt(handle)?.face.name ?? 'a source';
-    if (run) {
-      const at = run.plan[run.done];
-      const detail = at ? `Step ${run.done + 1} of ${run.plan.length}: ${nameOf(at.source)}${at.color ? ` for ${at.color}` : ''}.` : 'Finishing the payment.';
-      return <PlayPrompt title="Auto-paying" detail={detail} status={status}
-        actions={[{ id: 'stop', label: 'Stop auto-pay', onSelect: () => { setRun(null); setNote({ stack: run.stack, text: 'Auto-pay stopped.' }); } }]} />;
-    }
     const plan = offeredAdvice?.kind === 'plan' ? offeredAdvice.activations : null;
     const auto: PlayPromptAction[] = offeredAdvice && offeredAdvice.kind !== 'none' ? [{ id: 'auto', label: 'Auto-pay', disabled: !current,
-      onSelect: () => { const next = startAutoPay(offeredAdvice, asked, view); if (next) { setNote(null); setRun(next); } } }] : [];
-    const preview = plan ? `Auto-pay: ${plan.map((step) => `${nameOf(step.source)}${step.color ? ` (${step.color})` : ''}`).join(' → ')}, leaving ${poolText(plan.at(-1)!.pool_after)}.`
+      onSelect: () => { const next = startAutoPay(offeredAdvice, asked, view, revision); if (next) { setNote(null); setRun(next); } } }] : [];
+    // pool_after is the pool once the plan has produced, before any is spent.
+    const preview = plan ? `Auto-pay: ${plan.map((step) => `${nameOf(step.source)}${step.color ? ` (${step.color})` : ''}`).join(' → ')}; pool before spending ${poolText(plan.at(-1)!.pool_after)}.`
       : offeredAdvice?.kind === 'answer' ? `Auto-pay: ${answerText(offeredAdvice.answer)}.` : null;
     const stopped = note && note.stack === payStack ? note.text : null;
     const line = `Cost ${costText(shape.cost)} · pool ${poolText(shape.pool)}`;
@@ -324,6 +334,15 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     const detail = [stopped, instruction, preview, onTable ? 'Click a highlighted source to activate it.' : null].filter(Boolean).join(' ');
     return <PlayPrompt title={title} detail={detail || line} actions={actions} primary={auto.length ? 'auto' : null} busy={!current}
       status={<><span>{line}</span>{status}</>} />;
+  }
+  /** A running auto-pay, over every decision it answers (sources, mana
+   * abilities, colors, finishing and spending): only Stop is offered. */
+  function runPrompt(running: AutoPayRun) {
+    const nameOf = (handle: string) => cardAt(handle)?.face.name ?? 'a source';
+    const at = running.plan[running.done];
+    const detail = at ? `Step ${running.done + 1} of ${running.plan.length}: ${nameOf(at.source)}${at.color ? ` for ${at.color}` : ''}.` : 'Finishing the payment.';
+    return <PlayPrompt title="Auto-paying" detail={detail} status={status}
+      actions={[{ id: 'stop', label: 'Stop auto-pay', onSelect: () => stopRun(running, 'Auto-pay stopped.') }]} />;
   }
   function instruction(): string | null {
     return explanation?.instruction?.text ?? explanation?.source?.text ?? null;
