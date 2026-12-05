@@ -64,7 +64,7 @@
     "unreachableDefinitions": true
   },
   "schema_dialect": "Draft7",
-  "schema_sha256": "b3bdfb245961ea7cd83b49beb53ece4e607d7c9193934201f8246c6c0128b60f",
+  "schema_sha256": "8eb95fb39e077fe633020ea0261f785080033995d34af33ecc32788fe6e26bd2",
   "files": [
     {
       "path": "command.d.ts",
@@ -120,7 +120,7 @@
     },
     {
       "path": "validators.js",
-      "sha256": "2bf73c02f09b9b0700028d35a3903028523e2881e5c256564ef090fde3cac717"
+      "sha256": "575dcb3d9ce4fa2ff7e52164ae07c952ea8d8ee6b864b081d1b4c2563bb15268"
     },
     {
       "path": "validators.d.ts",
