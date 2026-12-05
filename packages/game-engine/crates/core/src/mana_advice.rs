@@ -5,6 +5,7 @@ use mtg_contracts::kir::{
     Amount, Atom, Change, Layer, Pred, Ref, Scope, SetExpr, SubtypeFamily, SubtypeOp, ZoneExpr,
 };
 use mtg_contracts::mana_spend::spend;
+use mtg_contracts::predefined_tokens::PrintedAbilities;
 use mtg_contracts::{
     CardKind, Catalog, ChosenCostAction, Color, CostTerm, Definition, FaceLayout, FunctioningZone,
     KeywordAbility, ManaAbility, ManaCost, ManaLandController, ManaProduction,
@@ -724,6 +725,34 @@ struct PossibleAbilityLoss<'a> {
     printed: BTreeSet<&'a str>,
 }
 
+fn token_abilities(object: &VisibleObject) -> Option<&'static PrintedAbilities> {
+    Some(object.token.as_ref()?.mana_template?.printed_abilities())
+}
+
+fn non_token_definition<'a>(
+    catalog: &'a Catalog,
+    object: &VisibleObject,
+) -> Option<&'a Definition> {
+    if object.token.is_some() {
+        return None;
+    }
+    catalog.definition_by_oracle_id(&object.oracle_id)
+}
+
+fn printed_mana<'a>(
+    object: &VisibleObject,
+    definition: Option<&'a Definition>,
+    loss: &PossibleAbilityLoss<'_>,
+) -> &'a [ManaAbility] {
+    if let Some(abilities) = token_abilities(object) {
+        &abilities.mana_abilities
+    } else if loss.printed_is_proved(object) {
+        definition.map_or(&[], |definition| definition.mana_abilities.as_slice())
+    } else {
+        &[]
+    }
+}
+
 impl PossibleAbilityLoss<'_> {
     fn intrinsic_is_proved(&self, object: &VisibleObject) -> bool {
         !self.all.contains(object.handle.0.as_str())
@@ -774,8 +803,15 @@ fn possible_ability_loss<'a>(
                 .map_or(catalog.definitions.as_slice(), std::slice::from_ref)
         };
         // Without an active-face proof, keep every checked possibility.
-        for definition in active.into_iter().chain(definition_faces(roots)) {
-            for ability in &definition.static_abilities {
+        let template = token_abilities(holder);
+        let checked_faces = active
+            .into_iter()
+            .chain(definition_faces(roots))
+            .filter(|_| template.is_none())
+            .map(|definition| definition.static_abilities.as_slice());
+        let template_text = template.map(|abilities| abilities.static_abilities.as_slice());
+        for abilities in template_text.into_iter().chain(checked_faces) {
+            for ability in abilities {
                 if ability.functioning_zone != FunctioningZone::Battlefield {
                     continue;
                 }
@@ -873,10 +909,17 @@ fn could_produce_table(
     let mut reads = vec![];
     let loss = possible_ability_loss(catalog, view);
     for (index, o) in view.objects.iter().enumerate() {
-        let Some(d) = catalog.definition_by_oracle_id(&o.oracle_id) else {
+        let definition = non_token_definition(catalog, o);
+        if definition.is_none() && token_abilities(o).is_none() {
+            continue;
+        }
+        let Some(c) = o
+            .characteristics
+            .as_ref()
+            .or(definition.map(|d| &d.characteristics))
+        else {
             continue;
         };
-        let c = o.characteristics.as_ref().unwrap_or(&d.characteristics);
         if o.zone != Zone::Battlefield || o.phased_out || !c.has_type(CardKind::Land) {
             continue;
         }
@@ -888,8 +931,7 @@ fn could_produce_table(
             .collect();
         // CR 106.7, 113.10a: granted abilities are abilities the land has.
         let granted = granted_mana(o).map(|(_, a)| a);
-        let printed = loss.printed_is_proved(o).then_some(&d.mana_abilities);
-        for ability in printed.into_iter().flatten().chain(granted) {
+        for ability in printed_mana(o, definition, &loss).iter().chain(granted) {
             match &ability.production {
                 ManaProduction::LandsCouldProduce {
                     controller,
@@ -1054,27 +1096,21 @@ fn stable_departures(catalog: &Catalog, view: &PermittedView) -> bool {
                 object.zone == Zone::Battlefield && !object.phased_out && !object.face_down
             })
             .all(|object| {
-                object.token.is_none()
-                    && catalog
-                        .definition_by_oracle_id(&object.oracle_id)
-                        .is_some_and(|definition| {
-                            definition
-                                .static_abilities
-                                .iter()
-                                .chain(
-                                    definition
-                                        .back_face
-                                        .iter()
-                                        .flat_map(|face| &face.static_abilities),
-                                )
-                                .all(|ability| {
-                                    !matches!(
-                                        ability.effect,
-                                        StaticEffect::Continuous { .. }
-                                            | StaticEffect::DefinePowerToughness { .. }
-                                    )
-                                })
-                        })
+                let keeps_stable = |ability: &mtg_contracts::StaticAbility| {
+                    !matches!(
+                        ability.effect,
+                        StaticEffect::Continuous { .. } | StaticEffect::DefinePowerToughness { .. }
+                    )
+                };
+                if let Some(abilities) = token_abilities(object) {
+                    abilities.static_abilities.iter().all(keeps_stable)
+                } else {
+                    non_token_definition(catalog, object).is_some_and(|definition| {
+                        definition_faces(std::slice::from_ref(definition))
+                            .flat_map(|face| &face.static_abilities)
+                            .all(keeps_stable)
+                    })
+                }
             })
 }
 
@@ -1145,13 +1181,14 @@ fn plan_quote(
         {
             continue;
         }
-        // A token plans only the abilities statics grant it (CR 113.10a);
-        // its own printed and intrinsic mana are not planned.
-        let d = match (&o.token, catalog.definition_by_oracle_id(&o.oracle_id)) {
-            (None, Some(d)) => Some(d),
-            (None, None) => continue,
-            (Some(_), _) if o.granted_abilities.is_empty() => continue,
-            (Some(_), _) => None,
+        let d = match (non_token_definition(catalog, o), &o.token) {
+            (Some(definition), _) => Some(definition),
+            (None, Some(token))
+                if token.mana_template.is_some() || !o.granted_abilities.is_empty() =>
+            {
+                None
+            }
+            _ => continue,
         };
         let Some(c) = o.characteristics.as_ref().or(d.map(|d| &d.characteristics)) else {
             continue;
@@ -1163,10 +1200,9 @@ fn plan_quote(
             .find(|p| p.player == view.viewer)
             .map(|p| p.life.clone())
             .unwrap_or_default();
-        let printed = d
+        let printed = printed_mana(o, d, &loss)
             .iter()
-            .filter(|_| loss.printed_is_proved(o))
-            .flat_map(|d| d.mana_abilities.iter().enumerate())
+            .enumerate()
             .map(|(index, a)| {
                 (
                     ManaAbilityIdentity::Printed {

@@ -3874,6 +3874,14 @@ export interface TriggeredAbility {
  */
 export interface VisibleToken {
   keywords: KeywordAbility[];
+  /**
+   * Identifies the checked predefined template when all active printed abilities
+   * equal the template, including costs and output, and it prints a mana ability.
+   * Today only Treasure and Gold qualify. Omitted means unproved. This identifies
+   * abilities. Read the object row for usability and use the existing token
+   * identity for display.
+   */
+  mana_template?: PredefinedToken;
   name: string;
 }
 /**
