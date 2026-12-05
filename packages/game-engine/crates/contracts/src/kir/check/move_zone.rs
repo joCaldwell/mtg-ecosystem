@@ -41,6 +41,20 @@ impl Walk<'_, '_> {
                 },
                 Destination::OwnerLibraryShuffled,
             ) if self.env.context == Context::Spell => Ok(Tiers::EXECUTES),
+            // CR 401.1, 404.1, 701.24c: the announced player shuffles their
+            // entire graveyard into their library, even if no card moves.
+            (
+                SetExpr::Matching {
+                    zone: ZoneExpr::Graveyard { of },
+                    filter,
+                },
+                Destination::OwnerLibraryShuffled,
+            ) if self.env.context == Context::Spell
+                && filter.is_empty()
+                && self.player_target(of)? == Some(&TargetDomain::AnyPlayer) =>
+            {
+                Ok(Tiers::EXECUTES)
+            }
             // CR 400.3, 400.7, 608.2b: one announced object to the
             // destination its domain was reviewed for.
             (
@@ -274,16 +288,19 @@ impl Walk<'_, '_> {
     }
 }
 
-/// CR 404.1: exiling one announced player's graveyard; every other
-/// board-wide movement shares the reviewed wipe surface. One announced
-/// permanent: each destination names its reviewed surface.
+/// Exiling or shuffling one announced player's graveyard has its own
+/// capability (CR 404.1, 701.24c). Board-wide movement shares the reviewed
+/// wipe surface. A single object's capability follows its destination.
 pub(super) fn capabilities(what: &SetExpr, to: &Destination, out: &mut BTreeSet<Capability>) {
     match what {
         SetExpr::Matching {
             zone: ZoneExpr::Graveyard { .. },
             ..
         } => {
-            out.insert(Capability::EntryGraveyardExileV1);
+            out.insert(match to {
+                Destination::OwnerLibraryShuffled => Capability::OwnerLibraryShuffleMoveV1,
+                _ => Capability::EntryGraveyardExileV1,
+            });
         }
         SetExpr::Matching { .. } => {
             out.insert(Capability::BoardWipesV1);

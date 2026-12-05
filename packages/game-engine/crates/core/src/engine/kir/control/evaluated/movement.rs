@@ -591,8 +591,20 @@ fn commit_moves(
             if to == Destination::OwnerLibraryShuffled {
                 let mut children: Vec<_> = group.into_iter().collect();
                 let mut owners = BTreeSet::new();
-                for object in objects {
-                    owners.insert(txn.state.rules.cards[&object.card].owner);
+                if let SetExpr::Matching {
+                    zone: ZoneExpr::Graveyard { of },
+                    ..
+                } = &what
+                {
+                    // CR 701.24c: the graveyard already fixes the library,
+                    // including when the set is empty or all moves divert.
+                    if let Resolved::Present(owner) = txn.measured_player(task, of)? {
+                        owners.insert(owner);
+                    }
+                } else {
+                    for object in objects {
+                        owners.insert(txn.state.rules.cards[&object.card].owner);
+                    }
                 }
                 if let SetExpr::One {
                     object: Ref::Target { slot },
