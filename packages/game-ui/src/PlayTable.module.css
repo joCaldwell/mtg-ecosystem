@@ -433,7 +433,11 @@
   border-radius: .75rem;
   background: #0c0c0c;
   box-shadow: -1rem 0 3rem rgb(0 0 0 / .55);
+  /* It slides in from the table's edge with the board's own reflow (.layout),
+     same time and easing, so its edge leads the cards instead of covering them. */
+  transition: translate var(--game-fast) ease-out;
 }
+@starting-style { .drawer { translate: calc(100% + .5rem) 0; } }
 .drawerHead {
   display: flex;
   align-items: center;
@@ -478,6 +482,6 @@
   .table[data-drawer] > .drawer { box-shadow: none; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .lane, .pileCard, .layout, .hand[data-fan] > [data-play-slot] > [data-play-card],
+  .lane, .pileCard, .layout, .drawer, .hand[data-fan] > [data-play-slot] > [data-play-card],
   .hand[data-fan] > [data-play-slot] > [data-play-card]::before { transition: none; }
 }

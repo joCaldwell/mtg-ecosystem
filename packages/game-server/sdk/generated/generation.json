@@ -64,7 +64,7 @@
     "unreachableDefinitions": true
   },
   "schema_dialect": "Draft7",
-  "schema_sha256": "2f3548ae637ab74ac4b13f5f829afb85f2a56729de32ac34ca88bc44bab0a36b",
+  "schema_sha256": "5d85ee2066641ad1d8980569a861f22e693f2f2c6ca727dff5ab0aa8e238a8ea",
   "files": [
     {
       "path": "command.d.ts",
@@ -72,7 +72,7 @@
     },
     {
       "path": "stream.d.ts",
-      "sha256": "ad7a8495fefd1dbf0c8ff6ad03072951b4c750a4b6cd8337c2d18b16bfa5377b"
+      "sha256": "d449b0925b745ffd997d71a709ec3b0968b018292a319ca1809f44ae1eeb8118"
     },
     {
       "path": "submission.d.ts",
@@ -84,11 +84,11 @@
     },
     {
       "path": "manifest.d.ts",
-      "sha256": "6ef1cbe1627ba005bfa79ac88067d48464a2c6ade67d094c33fa3e4474a3e7c2"
+      "sha256": "26c490551ba9c7298f085358171064cb2f5eb004a15feda0c902d031e7f400eb"
     },
     {
       "path": "resume.d.ts",
-      "sha256": "038f3a6ff53d534bc0dfcee84c688b0e86e5865dba6c9d0f2f8c660c75e3f354"
+      "sha256": "9606b8776c04b8bbbf32df1dc1621916586b66a079ae0f6bbc1e047da26720a2"
     },
     {
       "path": "payment_advice_request.d.ts",
@@ -120,7 +120,7 @@
     },
     {
       "path": "validators.js",
-      "sha256": "ab4b7458e42d6a5a3e87989dca9f4459ac0446bb5654c630998dc004e0157c36"
+      "sha256": "978c11b19a76d365df674e174e38d3f960ed6e8dbb959fce1cd440ecde7daad2"
     },
     {
       "path": "validators.d.ts",

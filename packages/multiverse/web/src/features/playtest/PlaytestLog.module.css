@@ -78,15 +78,14 @@ button.row:focus-visible { outline: 2px solid var(--game-accent); outline-offset
   font-variant-numeric: tabular-nums;
 }
 
-/* The open turn: a borderless tile like the bar's current step, a deliberate
-   1rem step from the rows around it. */
+/* The open turn: a borderless tile like the bar's current step. Its heading
+   stays where the folded row was; only the rows below move, a 1rem step down. */
 .turn[data-open] {
-  margin-block: var(--s-6);
+  margin-block-end: var(--s-6);
   padding-block-end: var(--s-4);
   border-radius: var(--s-4);
   background: var(--playtest-log-tile);
 }
-.turn[data-open]:first-child { margin-block-start: 0; }
 .turn[data-open]:last-child { margin-block-end: 0; }
 .head { position: sticky; top: 0; z-index: 1; margin: 0; font: inherit; container-type: scroll-state; }
 /* Opaque, so lines never show through the stuck heading. */
