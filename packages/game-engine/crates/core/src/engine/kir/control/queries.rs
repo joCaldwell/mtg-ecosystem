@@ -18,6 +18,7 @@ impl RulesTxn {
     pub(in crate::engine) fn active_kernel_task(&self) -> Option<&Task> {
         active_kernel_task(self)
     }
+
     #[inline]
     pub(in crate::engine) fn kernel_root(&self) -> Result<&Resolving, String> {
         kernel_root(self)
@@ -86,6 +87,12 @@ impl RulesTxn {
         except: Option<u32>,
     ) -> Result<Vec<ObjectId>, String> {
         revealed_objects(self, task, var, filter, except)
+    }
+
+    /// CR 800.4a: the eligible inspected cards that are still in the game.
+    #[inline]
+    pub(super) fn inspected_offer(&self, eligible: &[ObjectId]) -> Vec<ObjectId> {
+        inspected_offer(self, eligible)
     }
 
     #[inline]
@@ -206,6 +213,14 @@ impl RulesTxn {
     pub(in crate::engine) fn kernel_charge(&self) -> usize {
         kernel_charge(self)
     }
+}
+
+fn inspected_offer(txn: &RulesTxn, eligible: &[ObjectId]) -> Vec<ObjectId> {
+    eligible
+        .iter()
+        .copied()
+        .filter(|object| txn.current(*object).is_ok())
+        .collect()
 }
 
 fn begin_kernel_control(txn: &mut RulesTxn, frame: Resolving) -> Result<(), String> {
@@ -615,6 +630,16 @@ fn schedule(
 }
 
 fn kernel_request(txn: &RulesTxn, task: &Task) -> Result<Option<Decision<Rules>>, String> {
+    // CR 401.4: each owner in turn orders their own cards.
+    if matches!(
+        task.stage,
+        Stage::Step(StepProgress::Moves {
+            controller: None,
+            ..
+        })
+    ) {
+        return txn.move_request(task);
+    }
     let Some(player) = task.chooser().filter(|p| txn.is_live(*p)) else {
         return Ok(None);
     };
@@ -742,6 +767,32 @@ fn kernel_request(txn: &RulesTxn, task: &Task) -> Result<Option<Decision<Rules>>
             bound(maximum)?,
         )));
     }
+    if let Stage::Ask(AskKind::PickInspected {
+        eligible,
+        minimum,
+        maximum,
+        ..
+    }) = &task.stage
+    {
+        // CR 701.20e: one question, even when no card qualifies, so the
+        // other players learn nothing from whether it is asked.
+        // CR 800.4a: a card that left the game is not offered.
+        let offered = txn.inspected_offer(eligible);
+        let maximum = (*maximum).min(offered.len());
+        let bound = |n: usize| u32::try_from(n).map_err(|_| "too many inspected candidates");
+        return Ok(Some(
+            txn.pick(
+                player,
+                Reason::ChooseInspected,
+                offered
+                    .into_iter()
+                    .map(|object| Candidate::Object { object })
+                    .collect(),
+                bound((*minimum).min(maximum))?,
+                bound(maximum)?,
+            ),
+        ));
+    }
     if let Some((_, remaining)) = task.single_pick() {
         let candidates: Vec<_> = remaining
             .iter()
@@ -766,6 +817,21 @@ fn still_offered(txn: &RulesTxn, task: &Task) -> Result<bool, String> {
         (Stage::Ask(AskKind::PickPlayers { candidates, .. }), _) => {
             Ok(candidates.iter().any(|player| txn.is_live(*player)))
         }
+        // CR 701.20e, 800.4a: asked while any inspected card remains, even
+        // when none qualifies.
+        (
+            Stage::Ask(AskKind::PickInspected { .. }),
+            Node::Choose {
+                domain:
+                    ChoiceDomain::Objects {
+                        set: SetExpr::Revealed { var, except, .. },
+                        ..
+                    },
+                ..
+            },
+        ) => Ok(!txn
+            .revealed_objects(task, *var, &Pred::default(), *except)?
+            .is_empty()),
         // CR 608.2d, 800.4a: an up-to-N choice asks about one candidate at
         // a time; one that has left the game since the choice began is
         // passed over, not offered. A single pick offers its current

@@ -46,10 +46,12 @@ const page = await client.poll({ after: '0', limit: 32, waitMs: 20_000 });
 | Area | Methods |
 | --- | --- |
 | Configuration | `parseSeatBootstrap`, `readClientConfig`, `parseClientConfig` |
-| Reads | `manifest`, `resume`, `poll`, `events`, `presentation` |
+| Reads | `manifest`, `resume`, `poll`, `events`, `presentation`, `paymentAdvice` |
 | Commands | `prepareCommand`, `parsePreparedCommand`, `submitExact`, `submit`, `execution`, `cancel` |
 
 Protocol validation is not gameplay legality or seat authorization.
+Payment advice binds the current revision and decision token. Abort the read when
+either changes. The caller confirms any preview and submits ordinary commands.
 [Server routes](../../../docs/game-engine-server.md) own limits and cursor
 semantics; the client contract owns
 [journaling](../../../docs/game-client.md#durable-command-journal), presentation and

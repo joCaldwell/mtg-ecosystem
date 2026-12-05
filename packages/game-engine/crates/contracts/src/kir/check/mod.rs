@@ -419,6 +419,10 @@ struct Walk<'a, 'e> {
     /// Variables of enclosing object `Choose` nodes with fixed bounds of
     /// one: each names at most one object (CR 608.2d).
     single_choices: Vec<u32>,
+    /// Inspected variables whose cards are the controller's own library
+    /// cards: an inspection of their library's top, or a choice among one.
+    /// The controller is then the owner who orders them (CR 401.4).
+    own_library: Vec<u32>,
     player_filter: bool,
     /// Completed steps of the innermost enclosing `Seq`.
     steps: Vec<Option<StepProducer>>,
@@ -514,6 +518,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             player_group: None,
             token_choices: vec![],
             single_choices: vec![],
+            own_library: vec![],
             player_filter: false,
             steps: Vec::new(),
             decisions: Vec::new(),
@@ -535,6 +540,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             player_group: None,
             token_choices: vec![],
             single_choices: vec![],
+            own_library: vec![],
             player_filter: false,
             steps: Vec::new(),
             decisions: Vec::new(),
@@ -2122,7 +2128,17 @@ impl<'a, 'e> Walk<'a, 'e> {
                         return Err(error);
                     }
                 }
+                let own =
+                    matches!(source, InspectSource::LibraryTop { player, .. } if player.is_you());
+                if own {
+                    self.own_library.push(*var);
+                    self.own_library.extend(until.map(|until| until.found));
+                }
                 let result = self.nested(body, true);
+                if own {
+                    self.own_library
+                        .truncate(self.own_library.len() - 1 - usize::from(until.is_some()));
+                }
                 if until.is_some() {
                     self.bound.pop();
                 }
@@ -2250,7 +2266,15 @@ impl<'a, 'e> Walk<'a, 'e> {
                 if single {
                     self.single_choices.push(*var);
                 }
+                let own = matches!(from, SetExpr::Revealed { var: pool, .. }
+                    if self.own_library.contains(pool));
+                if own {
+                    self.own_library.push(*var);
+                }
                 let result = self.nested(body, true);
+                if own {
+                    self.own_library.pop();
+                }
                 if single {
                     self.single_choices.pop();
                 }

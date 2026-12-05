@@ -1,0 +1,597 @@
+//! Advice for a committed payment offer, using only the seat's view and public definitions.
+//! CR 601.2f–h, 605.3, 106.12.
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+use super::{Planner, Source, Work, available_tap, granted_mana, production_colors};
+use mtg_contracts::kir::{Change, EventPattern, GrantedAbility, QuantityEvent, Scope, StaticRule};
+use mtg_contracts::{
+    CardKind, Catalog, Color, CostTerm, Definition, FaceLayout, FunctioningZone, KeywordAbility,
+    ManaProduction, Quantity, StaticEffect, basic_land_color,
+};
+use mtg_view::{
+    Action, Answer, Candidate, ManaAbilityIdentity, ManaPool, ObjectHandle, Observation, PayAnswer,
+    PayStep, PermittedView, Reason, ResolvedChange, Shape, StackHandle, VisibleEffect,
+    VisibleObject, VisibleStackEntry, Zone,
+};
+use std::collections::{BTreeMap, BTreeSet};
+
+const MAX_STEPS: usize = 10_000;
+const MAX_ACTIVATIONS: usize = 32;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PaymentAdvice {
+    Answer {
+        stack: StackHandle,
+        answer: Answer,
+    },
+    Plan {
+        stack: StackHandle,
+        activations: Vec<ActivationAdvice>,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ActivationAdvice {
+    pub source: ObjectHandle,
+    pub ability: ManaAbilityIdentity,
+    pub color: Option<Color>,
+    pub pool_after: ManaPool,
+}
+
+/// A preview for the current outer spell payment (CR 601.2g–h).
+pub fn payment_advice(catalog: &Catalog, observation: &Observation) -> Option<PaymentAdvice> {
+    advice(catalog, observation, MAX_STEPS)
+}
+
+#[cfg(feature = "testkit")]
+pub fn payment_advice_with_limit(
+    catalog: &Catalog,
+    observation: &Observation,
+    limit: usize,
+) -> Option<PaymentAdvice> {
+    advice(catalog, observation, limit)
+}
+
+fn advice(catalog: &Catalog, observation: &Observation, limit: usize) -> Option<PaymentAdvice> {
+    let mut work = Work {
+        remaining: Some(limit),
+    };
+    let view = &observation.view;
+    let decision = observation.decision.as_ref()?;
+    let Shape::Pay { cost, pool, step } = &decision.shape else {
+        return None;
+    };
+    if decision.player != view.viewer
+        || !matches!(
+            (&decision.reason, step),
+            (Reason::Mana { source: None }, PayStep::Produce { .. })
+                | (Reason::SpendMana { source: None }, PayStep::Spend)
+        )
+    {
+        return None;
+    }
+    let entry = view.stack.last()?;
+    let stack = entry.handle.as_ref()?;
+    work.charge(view.stack.len() + view.objects.len())?;
+    if entry.cast_complete
+        || entry.spell_copy
+        || entry.triggered.is_some()
+        || entry.ability.is_some()
+        || entry.controller != view.viewer
+        || view
+            .stack
+            .iter()
+            .filter(|row| !row.cast_complete && row.spell.is_some())
+            .count()
+            != 1
+    {
+        return None;
+    }
+    let spell_handle = entry.spell.as_ref()?;
+    let mut objects = BTreeMap::new();
+    for (index, object) in view.objects.iter().enumerate() {
+        if objects.insert(&object.handle.0, (index, object)).is_some() {
+            return None;
+        }
+    }
+    let (_, spell) = *objects.get(&spell_handle.0)?;
+    if spell.zone != Zone::Stack || spell.controller != view.viewer || spell.token.is_some() {
+        return None;
+    }
+    let definition = active_face(catalog, spell)?;
+    if !mana_only_cast(definition, entry, &mut work)? {
+        return None;
+    }
+
+    work.charge(1 + cost.colored.len() + pool.restricted.len())?;
+    if let Some(spend) = pool.spend(cost) {
+        let pay = match step {
+            PayStep::Produce { .. } => PayAnswer::Finish {
+                undo_on_failure: true,
+            },
+            PayStep::Spend => spend,
+        };
+        return Some(PaymentAdvice::Answer {
+            stack: stack.clone(),
+            answer: Answer::Pay { pay },
+        });
+    }
+    let PayStep::Produce { sources } = step else {
+        return None;
+    };
+
+    work.charge(sources.len())?;
+    let mut offered = BTreeSet::new();
+    let mut proved = Vec::new();
+    for index in sources {
+        let Candidate::Action {
+            action: Action::ActivateMana { object },
+        } = decision.candidates.get(*index as usize)?
+        else {
+            return None;
+        };
+        let (index, object) = *objects.get(&object.0)?;
+        if !offered.insert(&object.handle.0) {
+            return None;
+        }
+        if let Some(source) = source(catalog, view, index, object, &mut work)? {
+            proved.push(source);
+        }
+    }
+    if proved.is_empty() || !stable_production(catalog, view, &offered, &mut work)? {
+        return None;
+    }
+    let mut scoped_mana = BTreeMap::<Color, Quantity>::new();
+    for bucket in &pool.restricted {
+        scoped_mana
+            .entry(bucket.color)
+            .or_default()
+            .add(&bucket.amount);
+    }
+    let mut planner = Planner {
+        catalog,
+        view,
+        reserved: &[],
+        exclude: None,
+        sources: proved,
+        used: vec![false; view.objects.len()],
+        tapped: vec![false; view.objects.len()],
+        departed: Default::default(),
+        pool: pool.unrestricted.clone(),
+        scoped_mana,
+        plan: vec![],
+        pools_after: Some(vec![]),
+    };
+    if !planner.fund(cost, false, &mut work)? || planner.plan.len() > MAX_ACTIVATIONS {
+        return None;
+    }
+    work.charge(planner.plan.len() * (1 + pool.restricted.len()))?;
+    let activations = planner
+        .plan
+        .into_iter()
+        .zip(planner.pools_after?)
+        .map(|(row, unrestricted)| {
+            Some(ActivationAdvice {
+                source: row.source,
+                ability: row.ability?,
+                color: row.color,
+                pool_after: ManaPool {
+                    unrestricted,
+                    restricted: pool.restricted.clone(),
+                },
+            })
+        })
+        .collect::<Option<_>>()?;
+    Some(PaymentAdvice::Plan {
+        stack: stack.clone(),
+        activations,
+    })
+}
+
+/// CR 708.2, 709.3, 712.8, 715.4: only the proved face contributes text.
+fn active_face<'a>(catalog: &'a Catalog, object: &VisibleObject) -> Option<&'a Definition> {
+    if object.face_down {
+        return None;
+    }
+    let root = catalog.definition_by_oracle_id(&object.oracle_id)?;
+    match (&object.faces, &root.back_face) {
+        (None, None) if root.layout == FaceLayout::Single => Some(root),
+        (Some(faces), Some(back))
+            if root.layout == faces.layout
+                && root.name == faces.front_name
+                && back.name == faces.back_name =>
+        {
+            root.face(faces.active_face?)
+        }
+        _ => None,
+    }
+}
+
+fn mana_only_cast(
+    definition: &Definition,
+    entry: &VisibleStackEntry,
+    work: &mut Work,
+) -> Option<bool> {
+    // CR 702.66, 702.51, 702.126: the cast uses the cost alternatives on its
+    // stack definition. Checked continuous changes grant only battlefield
+    // abilities and the keyword union has no payment keyword to grant.
+    if definition.delve
+        || definition.convoke
+        || definition.improvise
+        || definition.retrace
+        || definition.escape.is_some()
+        || !definition.graveyard_costs.is_empty()
+    {
+        return Some(false);
+    }
+    let hybrid = &definition.characteristics.hybrid_mana;
+    work.charge(hybrid.len() + entry.hybrid_colors.len())?;
+    if entry.hybrid_colors.len() != hybrid.len()
+        || entry
+            .hybrid_colors
+            .iter()
+            .zip(hybrid)
+            .any(|(choice, symbol)| choice.color().is_none() || !symbol.colors.contains(choice))
+    {
+        return Some(false);
+    }
+    // The quote already includes announced X, modes and any mana costs.
+    // Prove that every possible selected program has no other term left.
+    for program in definition
+        .spell
+        .iter()
+        .chain(&definition.alternative_spell)
+        .chain(
+            definition
+                .modal_spell
+                .iter()
+                .flat_map(|modal| modal.selections.values()),
+        )
+    {
+        work.charge(1 + program.additional_costs.len())?;
+        if program.additional_costs.iter().any(|term| match term {
+            CostTerm::Mana { .. } => false,
+            CostTerm::TapSource
+            | CostTerm::Object { .. }
+            | CostTerm::PayLife { .. }
+            | CostTerm::RemoveSourceCounters { .. }
+            | CostTerm::Loyalty { .. } => true,
+        }) {
+            return Some(false);
+        }
+    }
+    Some(true)
+}
+
+/// Outer None means the offered source's active slots are unproved.
+/// Inner None means the slots are known and this source needs manual control.
+fn source<'a>(
+    catalog: &Catalog,
+    view: &'a PermittedView,
+    object_index: usize,
+    object: &'a VisibleObject,
+    work: &mut Work,
+) -> Option<Option<Source<'a>>> {
+    if object.zone != Zone::Battlefield
+        || object.controller != view.viewer
+        || object.phased_out
+        || object.token.is_some()
+    {
+        return None;
+    }
+    let printed = active_face(catalog, object)?;
+    let current = object.characteristics.as_ref()?;
+    let baseline = &printed.characteristics;
+    work.charge(1 + current.subtypes.len() + object.granted_abilities.len())?;
+    if current.kind != baseline.kind
+        || current.additional_types != baseline.additional_types
+        || current.subtypes != baseline.subtypes
+        || current.colors != baseline.colors
+        || current.all_creature_types != baseline.all_creature_types
+        || granted_mana(object).next().is_some()
+    {
+        return None;
+    }
+    let land = current.has_type(CardKind::Land);
+    let intrinsic: Vec<_> = current
+        .subtypes
+        .iter()
+        .filter_map(|subtype| land.then(|| basic_land_color(subtype)).flatten())
+        .collect();
+    let (ability, production) = match (intrinsic.as_slice(), printed.mana_abilities.as_slice()) {
+        ([color], []) if available_tap(object) => (
+            ManaAbilityIdentity::Intrinsic { color: *color },
+            ManaProduction::Fixed {
+                symbols: vec![*color],
+            },
+        ),
+        ([], [ability])
+            if ability.costs.0 == [CostTerm::TapSource]
+                && available_tap(object)
+                && ability.condition.is_none()
+                && ability.restriction.is_none()
+                && ability.hybrid_mana.is_empty()
+                && ability.spend_restriction.is_none()
+                && ability.riders.is_empty() =>
+        {
+            use ManaProduction as M;
+            match &ability.production {
+                M::Fixed { symbols } => work.charge(symbols.len())?,
+                M::Choose {
+                    colors,
+                    source_chosen: false,
+                    ..
+                } => work.charge(colors.len())?,
+                M::AnyColor => {}
+                M::Choose {
+                    source_chosen: true,
+                    ..
+                }
+                | M::Repeated { .. }
+                | M::Bundles { .. }
+                | M::SourceChosenColor
+                | M::CommanderColor
+                | M::ChooseDevotion {}
+                | M::LandsCouldProduce { .. }
+                | M::EventProducedType {}
+                | M::Instead { .. } => return Some(None),
+            }
+            (
+                ManaAbilityIdentity::Printed { index: 0 },
+                ability.production.clone(),
+            )
+        }
+        _ => return Some(None),
+    };
+    let colors = production_colors(catalog, view, &production, view.viewer, Some(object));
+    if colors.is_empty() {
+        return Some(None);
+    }
+    Some(Some(Source {
+        object_index,
+        ability,
+        handle: &object.handle,
+        land,
+        taps: true,
+        sacrifices: false,
+        stable_after_departure: false,
+        tap_other: None,
+        amount: match &production {
+            ManaProduction::Choose { amount, .. } => amount.clone(),
+            _ => 1.into(),
+        },
+        production,
+        choose_bundle: false,
+        colors,
+        cost: None,
+        hybrid: vec![],
+        harm: false,
+    }))
+}
+
+fn stable_production(
+    catalog: &Catalog,
+    view: &PermittedView,
+    offered: &BTreeSet<&String>,
+    work: &mut Work,
+) -> Option<bool> {
+    for object in &view.objects {
+        work.charge(1)?;
+        if !relevant_zone(&object.zone)
+            || object.phased_out
+            || !view.live_turn_order.contains(&object.controller)
+        {
+            continue;
+        }
+        // CR 708.2: a face-down object's hidden text never functions.
+        if !object.face_down {
+            // The checked token recipe isn't identified by its display name.
+            // A copied object likewise cannot prove its active text by Oracle ID.
+            if object.token.is_some() {
+                return None;
+            }
+            let definition = active_face(catalog, object)?;
+            for ability in &definition.static_abilities {
+                work.charge(1)?;
+                if functions_in(ability.functioning_zone, &object.zone)
+                    && static_interference(&ability.effect, object, offered, work)?
+                {
+                    return Some(false);
+                }
+            }
+            for ability in &definition.triggered {
+                work.charge(1)?;
+                if functions_in(ability.functioning_zone, &object.zone)
+                    && mana_tap(ability.condition.pattern(), work)?
+                {
+                    return Some(false);
+                }
+            }
+        }
+        for grant in &object.granted_abilities {
+            work.charge(1)?;
+            match &grant.ability {
+                GrantedAbility::Triggered(ability)
+                    if mana_tap(ability.condition.pattern(), work)? =>
+                {
+                    return Some(false);
+                }
+                GrantedAbility::Triggered(_)
+                | GrantedAbility::Mana(_)
+                | GrantedAbility::Activated(_) => {}
+            }
+        }
+    }
+    for effect in &view.effects {
+        work.charge(1)?;
+        match effect {
+            VisibleEffect::Continuous {
+                targets, changes, ..
+            } => {
+                work.charge(targets.len() + changes.len())?;
+                if targets.iter().any(|target| {
+                    target
+                        .current
+                        .as_ref()
+                        .is_some_and(|h| offered.contains(&h.0))
+                }) && changes.iter().any(source_change)
+                {
+                    return Some(false);
+                }
+            }
+            VisibleEffect::RegenerationShield { .. }
+            | VisibleEffect::CombatProhibition { .. }
+            | VisibleEffect::PreventDamage { .. }
+            | VisibleEffect::AdditionalLandPlays { .. }
+            | VisibleEffect::PlayPermission { .. } => {}
+        }
+    }
+    Some(true)
+}
+
+fn relevant_zone(zone: &Zone) -> bool {
+    match zone {
+        Zone::Battlefield | Zone::Graveyard { .. } | Zone::Stack | Zone::Command { .. } => true,
+        Zone::Hand { .. } | Zone::Library { .. } | Zone::Exile => false,
+    }
+}
+
+fn functions_in(functioning: FunctioningZone, zone: &Zone) -> bool {
+    match functioning {
+        FunctioningZone::Battlefield => *zone == Zone::Battlefield,
+        FunctioningZone::Graveyard => matches!(zone, Zone::Graveyard { .. }),
+        FunctioningZone::Stack => *zone == Zone::Stack,
+        FunctioningZone::Hand => matches!(zone, Zone::Hand { .. }),
+        FunctioningZone::Any => true,
+    }
+}
+
+fn static_interference(
+    effect: &StaticEffect,
+    object: &VisibleObject,
+    offered: &BTreeSet<&String>,
+    work: &mut Work,
+) -> Option<bool> {
+    Some(match effect {
+        StaticEffect::Continuous {
+            affects, changes, ..
+        } => {
+            work.charge(changes.len())?;
+            let reaches_source = match affects {
+                Scope::Source => offered.contains(&object.handle.0),
+                Scope::Matching { .. } => true,
+            };
+            for change in changes {
+                let interferes = match change {
+                    Change::GrantAbility { ability } => match ability {
+                        // CR 613.1f: a tap can change which recipients qualify.
+                        GrantedAbility::Triggered(ability) => {
+                            mana_tap(ability.condition.pattern(), work)?
+                        }
+                        GrantedAbility::Mana(_) => reaches_source,
+                        GrantedAbility::Activated(_) => false,
+                    },
+                    Change::RemoveAllAbilities { .. }
+                    | Change::Subtypes { .. }
+                    | Change::SetColors { .. }
+                    | Change::AddTypes { .. }
+                    | Change::SetCardTypes { .. }
+                    | Change::RemoveCardTypes { .. }
+                    | Change::AllCreatureTypes
+                    | Change::Controller { .. }
+                    | Change::PowerToughness { .. }
+                    | Change::SetPowerToughness { .. } => reaches_source,
+                    Change::AddKeywords { keywords }
+                    | Change::RemoveKeywords { keywords }
+                    | Change::ForbidKeywords { keywords } => {
+                        work.charge(keywords.len())?;
+                        reaches_source && keywords.contains(&KeywordAbility::Haste)
+                    }
+                };
+                if interferes {
+                    return Some(true);
+                }
+            }
+            false
+        }
+        StaticEffect::Rule { rule, .. } => match rule {
+            StaticRule::ModifyQuantity { event, .. } => match event {
+                QuantityEvent::ProduceMana => true,
+                QuantityEvent::DrawCards { .. }
+                | QuantityEvent::DrawFromEmptyLibrary
+                | QuantityEvent::GainLife
+                | QuantityEvent::CreateTokens { .. }
+                | QuantityEvent::PutCounters { .. } => false,
+            },
+            StaticRule::Combat { .. }
+            | StaticRule::CantBeCountered { .. }
+            | StaticRule::RestrictStackActions
+            | StaticRule::Replacement { .. }
+            | StaticRule::SpellCost { .. }
+            | StaticRule::MaximumHandSize { .. }
+            | StaticRule::AdditionalLandPlays { .. }
+            | StaticRule::PlayPermission { .. }
+            | StaticRule::CastAsThoughFlash { .. }
+            | StaticRule::Block { .. }
+            | StaticRule::AttackRestriction { .. }
+            | StaticRule::AttackCost { .. }
+            | StaticRule::PreventDamage { .. }
+            | StaticRule::RedirectDamage { .. }
+            | StaticRule::ModifyDamage { .. }
+            | StaticRule::DamageCantBePrevented { .. } => false,
+        },
+        StaticEffect::ChooseOnEntry { .. }
+        | StaticEffect::EntersTapped { .. }
+        | StaticEffect::PayLifeOrEnterTapped { .. }
+        | StaticEffect::RevealOrEnterTapped { .. }
+        | StaticEffect::EntersWithCounters { .. }
+        | StaticEffect::EntersWithAnnouncedXCounters { .. }
+        | StaticEffect::EntersWithCostCounters { .. } => false,
+        StaticEffect::DefinePowerToughness { .. } => offered.contains(&object.handle.0),
+    })
+}
+
+fn source_change(change: &ResolvedChange) -> bool {
+    match change {
+        ResolvedChange::RemoveAllAbilities { .. }
+        | ResolvedChange::Subtypes { .. }
+        | ResolvedChange::AddTypes { .. }
+        | ResolvedChange::AllCreatureTypes
+        | ResolvedChange::SetColors { .. }
+        | ResolvedChange::Controller { .. } => true,
+        ResolvedChange::PowerToughness { .. } | ResolvedChange::SetPowerToughness { .. } => true,
+        ResolvedChange::AddKeywords { .. } => true,
+    }
+}
+
+fn mana_tap(event: &EventPattern, work: &mut Work) -> Option<bool> {
+    work.charge(1)?;
+    Some(match event {
+        EventPattern::BecomesTapped { activator, .. } => activator.is_some(),
+        EventPattern::AnyOf { first, second } => mana_tap(first, work)? || mana_tap(second, work)?,
+        EventPattern::Grouped { pattern, .. } => mana_tap(pattern, work)?,
+        EventPattern::CounterThreshold { .. }
+        | EventPattern::CountersPlaced { .. }
+        | EventPattern::Enters { .. }
+        | EventPattern::Dies { .. }
+        | EventPattern::TurnedFaceUp { .. }
+        | EventPattern::Attacks { .. }
+        | EventPattern::AttackDeclaration { .. }
+        | EventPattern::AttacksAlone { .. }
+        | EventPattern::AttacksWithGreaterPower { .. }
+        | EventPattern::AttacksUnblocked { .. }
+        | EventPattern::Cast { .. }
+        | EventPattern::ManaSpent { .. }
+        | EventPattern::BecomesTarget { .. }
+        | EventPattern::Draws { .. }
+        | EventPattern::GainsLife { .. }
+        | EventPattern::Sacrifices { .. }
+        | EventPattern::Discards { .. }
+        | EventPattern::LeavesBattlefield { .. }
+        | EventPattern::Blocks { .. }
+        | EventPattern::BecomesBlocked { .. }
+        | EventPattern::BlockingPair { .. }
+        | EventPattern::IsDealtDamage { .. }
+        | EventPattern::StepBegins { .. }
+        | EventPattern::DealsDamage { .. } => false,
+    })
+}

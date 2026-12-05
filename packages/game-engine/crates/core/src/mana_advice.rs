@@ -14,6 +14,25 @@ use mtg_view::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 
+mod live;
+#[cfg(feature = "testkit")]
+pub use live::payment_advice_with_limit;
+pub use live::{ActivationAdvice, PaymentAdvice, payment_advice};
+
+#[derive(Default)]
+struct Work {
+    remaining: Option<usize>,
+}
+
+impl Work {
+    fn charge(&mut self, steps: usize) -> Option<()> {
+        if let Some(remaining) = &mut self.remaining {
+            *remaining = remaining.checked_sub(steps)?;
+        }
+        Some(())
+    }
+}
+
 /// CR 113.10a, 613.1f: each mana ability statics grant `o`, with its grant.
 pub fn granted_mana(o: &VisibleObject) -> impl Iterator<Item = (&GrantedAbilityId, &ManaAbility)> {
     o.granted_abilities
@@ -63,10 +82,11 @@ struct Planner<'a> {
     sources: Vec<Source<'a>>,
     used: Vec<bool>,
     tapped: Vec<bool>,
-    departed: Vec<bool>,
+    departed: BTreeSet<usize>,
     pool: BTreeMap<Color, Quantity>,
     scoped_mana: BTreeMap<Color, Quantity>,
     plan: Vec<PlannedMana>,
+    pools_after: Option<Vec<BTreeMap<Color, Quantity>>>,
 }
 pub fn repeated_amount(
     operand: &Amount,
@@ -92,7 +112,7 @@ pub fn repeated_amount(
 
 impl Planner<'_> {
     fn can_use(&self, source: &Source<'_>) -> bool {
-        !self.departed.iter().any(|departed| *departed) || source.stable_after_departure
+        self.departed.is_empty() || source.stable_after_departure
     }
 
     fn tap_helper(&self, source: &Source<'_>) -> Option<usize> {
@@ -135,8 +155,10 @@ impl Planner<'_> {
                     self.view
                         .objects
                         .iter()
-                        .zip(&self.departed)
-                        .filter_map(|(object, &departed)| (!departed).then_some(object)),
+                        .enumerate()
+                        .filter_map(|(index, object)| {
+                            (!self.departed.contains(&index)).then_some(object)
+                        }),
                     self.view.viewer,
                     color,
                 )
@@ -154,9 +176,7 @@ impl Planner<'_> {
                     .iter()
                     .enumerate()
                     .filter(|(index, object)| {
-                        if self.departed[*index]
-                            || (*index == source.object_index && source.sacrifices)
-                        {
+                        if self.departed.contains(index) {
                             return false;
                         }
                         let mut facts = query::in_view(self.view, object);
@@ -181,6 +201,32 @@ impl Planner<'_> {
         )
     }
 
+    fn choose_color(
+        &self,
+        source: &Source<'_>,
+        colors: &[Color],
+        preferred: Option<Color>,
+    ) -> Option<Color> {
+        let available = |color| {
+            self.departed.is_empty()
+                || !matches!(source.production, ManaProduction::ChooseDevotion {})
+                || self.amount(source, Some(color)) > Quantity::zero()
+        };
+        preferred
+            .filter(|color| colors.contains(color) && available(*color))
+            .or_else(|| colors.iter().copied().find(|&color| available(color)))
+    }
+
+    fn has_output(&self, source: &Source<'_>, deficit: Option<Color>) -> bool {
+        match source.production {
+            ManaProduction::Repeated { .. } => self.amount(source, None) > Quantity::zero(),
+            ManaProduction::ChooseDevotion {} if !self.departed.is_empty() => self
+                .choose_color(source, &source.colors, deficit)
+                .is_some_and(|color| deficit.is_none_or(|needed| color == needed)),
+            _ => true,
+        }
+    }
+
     fn balance(&self, color: &Color, nested: bool) -> Quantity {
         let mut amount = self.pool.get(color).cloned().unwrap_or_default();
         if !nested && let Some(spell) = self.scoped_mana.get(color) {
@@ -199,18 +245,21 @@ impl Planner<'_> {
         spend(cost, &pool).is_some()
     }
 
-    fn fund(&mut self, cost: &ManaCost, nested: bool) -> bool {
+    fn fund(&mut self, cost: &ManaCost, nested: bool, work: &mut Work) -> Option<bool> {
+        work.charge(1 + cost.colored.len())?;
         let mut required = BTreeMap::<Color, Quantity>::new();
         for c in &cost.colored {
             required.entry(*c).or_default().add(&1.into());
         }
         // A source whose own cost cannot be funded (one filter-land
         // announcement) is skipped, and its object stays free for another
-        // announcement of the same ability (CR 107.4e, 605.3a).
+        // announcement of the same ability (CR 107.4e, 605.3a). Every
+        // iteration that continues skips a candidate or uses its object.
         let mut skipped = vec![false; self.sources.len()];
-        for _ in 0..=2 * self.sources.len() {
+        loop {
+            work.charge(1 + cost.colored.len())?;
             if self.can_fund(cost, nested) {
-                return true;
+                return Some(true);
             }
             let needed = required
                 .iter()
@@ -224,6 +273,19 @@ impl Planner<'_> {
                 })
                 .collect::<BTreeMap<_, _>>();
             let deficit = needed.keys().next().copied();
+            work.charge(self.sources.len())?;
+            if work.remaining.is_some() {
+                // The live screen admits no priced or board-dependent source.
+                // Account for each surviving source's output probes here.
+                for (index, source) in self.sources.iter().enumerate() {
+                    if !self.used[source.object_index] && !skipped[index] {
+                        work.charge(source.colors.len())?;
+                        if let ManaProduction::Fixed { symbols } = &source.production {
+                            work.charge(symbols.len())?;
+                        }
+                    }
+                }
+            }
             let chosen = self
                 .sources
                 .iter()
@@ -234,23 +296,11 @@ impl Planner<'_> {
                     source.tap_other.is_none() || self.tap_helper(source).is_some()
                 })
                 .filter(|(_, source)| deficit.is_none_or(|color| source.colors.contains(&color)))
-                .filter(|(_, source)| match source.production {
-                    ManaProduction::Repeated { .. } => self.amount(source, None) > Quantity::zero(),
-                    ManaProduction::ChooseDevotion {} if self.departed.contains(&true) => {
-                        let color =
-                            deficit.or_else(|| {
-                                source.colors.iter().copied().find(|color| {
-                                    self.amount(source, Some(*color)) > Quantity::zero()
-                                })
-                            });
-                        self.amount(source, color) > Quantity::zero()
-                    }
-                    _ => true,
-                })
+                .filter(|(_, source)| self.has_output(source, deficit))
                 .min_by_key(|(index, source)| {
                     let mut needed = needed.clone();
                     let mut useful = Quantity::zero();
-                    let color = deficit.or_else(|| source.colors.first().copied());
+                    let color = deficit.or_else(|| self.choose_color(source, &source.colors, None));
                     let symbols = match &source.production {
                         ManaProduction::Fixed { symbols }
                         | ManaProduction::Repeated { symbols, .. } => symbols.as_slice(),
@@ -280,7 +330,8 @@ impl Planner<'_> {
                     )
                 })
                 .map(|(index, _)| index);
-            let Some(i) = chosen else { return false };
+            let Some(i) = chosen else { return Some(false) };
+            work.charge(self.used.len() + self.tapped.len() + self.departed.len())?;
             let saved = (
                 self.used.clone(),
                 self.tapped.clone(),
@@ -289,17 +340,28 @@ impl Planner<'_> {
                 self.plan.len(),
             );
             self.used[self.sources[i].object_index] = true;
-            if self.fund_source_cost(i).is_none() || !self.can_use(&self.sources[i]) {
+            let paid = self.fund_source_cost(i, work)?;
+            let source = &self.sources[i];
+            let tap_other = self.tap_helper(source);
+            if !paid
+                || !self.can_use(source)
+                || (self.departed != saved.2
+                    && (!self.has_output(source, deficit)
+                        || (source.tap_other.is_some() && tap_other.is_none())))
+            {
                 (self.used, self.tapped, self.departed, self.pool) =
                     (saved.0, saved.1, saved.2, saved.3);
                 self.plan.truncate(saved.4);
+                if let Some(pools) = &mut self.pools_after {
+                    pools.truncate(saved.4);
+                }
                 skipped[i] = true;
                 continue;
             }
-            let source = &self.sources[i];
-            let tap_other = self.tap_helper(source);
             // CR 601.2h, 602.2b, 605.3b: pay the source's departure before credit.
-            self.departed[source.object_index] = source.sacrifices;
+            if source.sacrifices {
+                self.departed.insert(source.object_index);
+            }
             let colors = if matches!(source.production, ManaProduction::LandsCouldProduce { .. })
                 && (source.taps || self.tapped.iter().any(|tapped| *tapped))
             {
@@ -315,23 +377,12 @@ impl Planner<'_> {
                     view.viewer,
                     Some(&view.objects[source.object_index]),
                 )
-            } else if matches!(source.production, ManaProduction::ChooseDevotion {})
-                && self.departed.contains(&true)
-            {
-                source
-                    .colors
-                    .iter()
-                    .copied()
-                    .filter(|color| self.amount(source, Some(*color)) > Quantity::zero())
-                    .collect()
             } else {
                 source.colors.clone()
             };
             let color = match source.production {
                 ManaProduction::Fixed { .. } | ManaProduction::Repeated { .. } => None,
-                _ => deficit
-                    .filter(|color| colors.contains(color))
-                    .or_else(|| colors.first().copied()),
+                _ => self.choose_color(source, &colors, deficit),
             };
             let symbols = match &source.production {
                 ManaProduction::Fixed { symbols } | ManaProduction::Repeated { symbols, .. } => {
@@ -340,6 +391,7 @@ impl Planner<'_> {
                 _ => color.as_slice(),
             };
             let amount = self.amount(source, color);
+            work.charge(symbols.len())?;
             self.tapped[source.object_index] = source.taps;
             if let Some(helper) = tap_other {
                 self.tapped[helper] = true;
@@ -356,21 +408,30 @@ impl Planner<'_> {
                 bundle: source.choose_bundle.then(|| symbols.to_vec()),
                 hybrid: source.hybrid.clone(),
             });
+            if let Some(pools) = &mut self.pools_after {
+                pools.push(self.pool.clone());
+            }
         }
-        false
     }
 
-    fn fund_source_cost(&mut self, index: usize) -> Option<usize> {
+    fn fund_source_cost(&mut self, index: usize, work: &mut Work) -> Option<bool> {
+        work.charge(1)?;
         let Some(cost) = self.sources[index].cost.clone() else {
-            return Some(index);
+            return Some(true);
         };
-        if spend(&cost, &self.pool).is_none() && !self.fund(&cost, true) {
-            return None;
+        if spend(&cost, &self.pool).is_none() && !self.fund(&cost, true, work)? {
+            return Some(false);
         }
-        for (color, quantity) in spend(&cost, &self.pool)? {
-            self.pool.get_mut(&color)?.subtract(&quantity);
+        let Some(allocation) = spend(&cost, &self.pool) else {
+            return Some(false);
+        };
+        for (color, quantity) in allocation {
+            let Some(bucket) = self.pool.get_mut(&color) else {
+                return Some(false);
+            };
+            bucket.subtract(&quantity);
         }
-        Some(index)
+        Some(true)
     }
 }
 
@@ -1081,12 +1142,15 @@ fn plan_quote(
         sources,
         used: vec![false; view.objects.len()],
         tapped: vec![false; view.objects.len()],
-        departed: vec![false; view.objects.len()],
+        departed: BTreeSet::new(),
         pool,
         scoped_mana,
         plan: vec![],
+        pools_after: None,
     };
-    planner.fund(cost, false).then(|| planner.plan.into())
+    planner
+        .fund(cost, false, &mut Work::default())?
+        .then(|| planner.plan.into())
 }
 
 /// CR 107.4e-f, 601.2f: the first announcement whose `cost` plus its

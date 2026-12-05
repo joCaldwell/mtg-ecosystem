@@ -6,8 +6,8 @@ use crate::{
     delivery::{CSP, Delivery, OriginPolicy},
     ipc::{WorkerCommand, WorkerErrorCode, WorkerReply},
     protocol::{
-        self, CommandDecoder, CommandExecutionStatus, PublicManifest, RejectionReason,
-        SubmissionResult,
+        self, CommandDecoder, CommandExecutionStatus, PaymentAdviceRequest, PaymentAdviceResponse,
+        PublicManifest, RejectionReason, SubmissionResult,
     },
 };
 use axum::{
@@ -24,6 +24,7 @@ use std::{collections::BTreeMap, sync::Arc, time::Duration};
 use tokio::sync::Semaphore;
 
 const REQUEST_LIMIT: usize = 64;
+const ADVICE_REQUEST_LIMIT: usize = 8;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(25);
 pub struct HostedMatch {
     pub credentials: CredentialHashes,
@@ -52,6 +53,7 @@ struct App {
     matches: BTreeMap<String, Arc<HostedMatch>>,
     decoder: CommandDecoder,
     requests: Arc<Semaphore>,
+    advice_requests: Arc<Semaphore>,
     delivery: Delivery,
 }
 #[derive(Clone)]
@@ -78,6 +80,7 @@ impl Host {
             delivery,
             decoder: CommandDecoder::new()?,
             requests: Arc::new(Semaphore::new(REQUEST_LIMIT)),
+            advice_requests: Arc::new(Semaphore::new(ADVICE_REQUEST_LIMIT)),
         })))
     }
     pub fn router(self) -> Router {
@@ -90,7 +93,18 @@ impl Host {
             .route(protocol::RESUME_ROUTE, get(resume))
             .route(protocol::PRESENTATION_ROUTE, get(presentation))
             .fallback(public_asset)
-            .layer(middleware::from_fn_with_state(self.clone(), bound_request))
+            .layer(middleware::from_fn_with_state(
+                self.0.requests.clone(),
+                bound_request,
+            ))
+            .merge(
+                Router::new()
+                    .route(protocol::PAYMENT_ADVICE_ROUTE, post(payment_advice))
+                    .layer(middleware::from_fn_with_state(
+                        self.0.advice_requests.clone(),
+                        bound_request,
+                    )),
+            )
             .with_state(self)
     }
     /// All externally served routers use the configured origin policy, including
@@ -189,8 +203,12 @@ fn worker_failure(code: WorkerErrorCode) -> Response {
         WorkerErrorCode::Unavailable => StatusCode::SERVICE_UNAVAILABLE,
     })
 }
-async fn bound_request(State(host): State<Host>, request: Request, next: Next) -> Response {
-    let Ok(_permit) = host.0.requests.clone().try_acquire_owned() else {
+async fn bound_request(
+    State(admission): State<Arc<Semaphore>>,
+    request: Request,
+    next: Next,
+) -> Response {
+    let Ok(_permit) = admission.try_acquire_owned() else {
         return failure(StatusCode::TOO_MANY_REQUESTS);
     };
     tokio::time::timeout(REQUEST_TIMEOUT, next.run(request))
@@ -407,6 +425,50 @@ async fn resume(State(host): State<Host>, Path(id): Path<String>, request: Reque
             Ok(body) => response(StatusCode::OK, body),
             Err(_) => failure(StatusCode::SERVICE_UNAVAILABLE),
         },
+        Err(error) => broker_failure(error),
+    }
+}
+
+async fn payment_advice(
+    State(host): State<Host>,
+    Path(id): Path<String>,
+    request: Request,
+) -> Response {
+    let (item, seat) = match host.authenticate(&id, request.headers()) {
+        Ok(value) => value,
+        Err(status) => return failure(status),
+    };
+    if request.uri().query().is_some()
+        || request
+            .headers()
+            .get(header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .is_none_or(|v| v.split(';').next() != Some("application/json"))
+    {
+        return failure(StatusCode::BAD_REQUEST);
+    }
+    let body = match read_body(
+        request.into_body(),
+        protocol::MAX_PAYMENT_ADVICE_REQUEST_BYTES,
+    )
+    .await
+    {
+        Ok(body) => body,
+        Err(status) => return failure(status),
+    };
+    let Ok(request) = PaymentAdviceRequest::decode(&body) else {
+        return failure(StatusCode::BAD_REQUEST);
+    };
+    let match_data = Arc::clone(&item);
+    match item
+        .broker
+        .advise(seat, move |resume| {
+            PaymentAdviceResponse::for_publication(&match_data.manifest.catalog, request, resume)
+        })
+        .await
+    {
+        Ok(Some(advice)) => json(&advice),
+        Ok(None) => failure(StatusCode::CONFLICT),
         Err(error) => broker_failure(error),
     }
 }

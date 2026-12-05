@@ -11,7 +11,7 @@ use std::{
     os::unix::fs::{FileExt, MetadataExt, PermissionsExt},
     path::{Component, Path, PathBuf},
     sync::{
-        Mutex,
+        Arc, Mutex,
         atomic::{AtomicBool, Ordering},
     },
     time::Duration,
@@ -127,14 +127,20 @@ fn uri(path: &Path) -> String {
 
 pub(crate) struct CommittedReader {
     connection: Connection,
+    source: Arc<ReadSource>,
+}
+
+struct ReadSource {
     directory: PathBuf,
     private_root: PathBuf,
     owner: u32,
     files: [FileIdentity; 3],
     descriptor: ReadDescriptor,
 }
-impl CommittedReader {
-    pub(crate) fn open(
+const DATABASE_FILES: [&str; 3] = ["match.sqlite3", "match.sqlite3-wal", "match.sqlite3-shm"];
+
+impl ReadSource {
+    fn pin(
         directory: &Path,
         private_root: &Path,
         descriptor: ReadDescriptor,
@@ -143,10 +149,19 @@ impl CommittedReader {
             .map_err(|_| "owner unavailable")?
             .uid();
         directories(directory, private_root, owner)?;
-        let names = ["match.sqlite3", "match.sqlite3-wal", "match.sqlite3-shm"];
-        let files = names.map(|name| private_file(&directory.join(name), owner));
+        let files = DATABASE_FILES.map(|name| private_file(&directory.join(name), owner));
         let [db, wal, shm] = files;
-        let files = [db?, wal?, shm?];
+        Ok(Self {
+            directory: directory.into(),
+            private_root: private_root.into(),
+            owner,
+            files: [db?, wal?, shm?],
+            descriptor,
+        })
+    }
+
+    fn connect(self: &Arc<Self>) -> Result<CommittedReader, String> {
+        self.validate_files()?;
         // Verified against rusqlite 0.40.2 and bundled libsqlite3-sys 0.38.2:
         // sqlite3.c unixOpenSharedMemory skips O_RDWR|O_CREAT for readonly_shm.
         // unixLockSharedMemory fails rather than initializes an unowned SHM.
@@ -158,29 +173,20 @@ impl CommittedReader {
             | OpenFlags::SQLITE_OPEN_PRIVATE_CACHE
             | OpenFlags::SQLITE_OPEN_NOFOLLOW
             | OpenFlags::SQLITE_OPEN_URI;
-        let connection = Connection::open_with_flags(uri(&directory.join(names[0])), flags)
-            .map_err(|_| "read-only database unavailable")?;
+        let connection =
+            Connection::open_with_flags(uri(&self.directory.join(DATABASE_FILES[0])), flags)
+                .map_err(|_| "read-only database unavailable")?;
         connection
             .busy_timeout(Duration::from_millis(100))
             .map_err(|_| "reader timeout unavailable")?;
-        let reader = Self {
+        Ok(CommittedReader {
             connection,
-            directory: directory.into(),
-            private_root: private_root.into(),
-            owner,
-            files,
-            descriptor,
-        };
-        // Verify with a fresh snapshot before admitting any reader to the broker.
-        reader.read(0)?;
-        Ok(reader)
+            source: Arc::clone(self),
+        })
     }
     fn validate_files(&self) -> Result<(), String> {
         directories(&self.directory, &self.private_root, self.owner)?;
-        for (index, name) in ["match.sqlite3", "match.sqlite3-wal", "match.sqlite3-shm"]
-            .iter()
-            .enumerate()
-        {
+        for (index, name) in DATABASE_FILES.iter().enumerate() {
             if private_file(&self.directory.join(name), self.owner)? != self.files[index] {
                 return Err("reader database identity changed".into());
             }
@@ -192,6 +198,20 @@ impl CommittedReader {
         }
         Ok(())
     }
+}
+
+impl CommittedReader {
+    pub(crate) fn open(
+        directory: &Path,
+        private_root: &Path,
+        descriptor: ReadDescriptor,
+    ) -> Result<Self, String> {
+        let reader = Arc::new(ReadSource::pin(directory, private_root, descriptor)?).connect()?;
+        // Verify with a fresh snapshot before admitting any reader to the broker.
+        reader.read(0)?;
+        Ok(reader)
+    }
+
     pub(crate) fn read(&self, seat: u8) -> Result<store::CommittedPublications, String> {
         self.read_snapshot(seat, || {})
     }
@@ -200,22 +220,23 @@ impl CommittedReader {
         seat: u8,
         after_pins: impl FnOnce(),
     ) -> Result<store::CommittedPublications, String> {
-        self.validate_files()?;
+        self.source.validate_files()?;
         let tx = self
             .connection
             .unchecked_transaction()
             .map_err(|_| "reader transaction unavailable")?;
         let generation: String = tx.query_row("SELECT CASE WHEN typeof(value)='text' AND length(CAST(value AS BLOB))<=20 THEN value ELSE NULL END FROM metadata WHERE key='generation'", [], |r| r.get(0)).map_err(|_| "reader generation unavailable")?;
         let bootstrap: String = tx.query_row("SELECT CASE WHEN typeof(value)='text' AND length(CAST(value AS BLOB))<=?1 THEN value ELSE NULL END FROM metadata WHERE key='bootstrap'", [store::MAX_RECORD_BYTES as i64], |r| r.get(0)).map_err(|_| "reader bootstrap unavailable")?;
-        if generation != self.descriptor.generation.to_string()
-            || mtg_contracts::sha256(bootstrap.as_bytes()) != self.descriptor.bootstrap_sha256
+        if generation != self.source.descriptor.generation.to_string()
+            || mtg_contracts::sha256(bootstrap.as_bytes())
+                != self.source.descriptor.bootstrap_sha256
         {
             return Err("reader Ready pins changed".into());
         }
         after_pins();
         let result = store::resume_publications(&tx, seat)?;
         tx.commit().map_err(|_| "reader transaction failed")?;
-        self.validate_files()?;
+        self.source.validate_files()?;
         Ok(result)
     }
 }
@@ -226,6 +247,7 @@ pub(crate) struct ResumeReader {
     live: Liveness,
     identity: WorkerIdentity,
     reader: Mutex<CommittedReader>,
+    source: Arc<ReadSource>,
 }
 impl ResumeReader {
     pub(crate) fn open(
@@ -242,6 +264,7 @@ impl ResumeReader {
             active: AtomicBool::new(true),
             live,
             identity,
+            source: Arc::clone(&reader.source),
             reader: Mutex::new(reader),
         })
     }
@@ -268,6 +291,15 @@ impl ResumeReader {
             self.check()?;
             reader.read(seat)?
         };
+        let resume = assemble_resume(&self.identity, seat, publications)?;
+        self.check()?;
+        Ok(resume)
+    }
+
+    /// Advice uses the same pinned epoch with its own connection and snapshot.
+    pub(crate) fn read_for_advice(&self, seat: u8) -> Result<SeatResume, String> {
+        self.check()?;
+        let publications = self.source.connect()?.read(seat)?;
         let resume = assemble_resume(&self.identity, seat, publications)?;
         self.check()?;
         Ok(resume)
@@ -311,6 +343,7 @@ pub(crate) mod tests {
         pub root: PathBuf,
         pub directory: PathBuf,
         pub worker: Worker,
+        _cleanup: FixtureRoot,
     }
     impl Fixture {
         pub(crate) fn new() -> Self {
@@ -338,6 +371,7 @@ pub(crate) mod tests {
             )
             .unwrap();
             Self {
+                _cleanup: FixtureRoot(root.clone()),
                 root,
                 directory,
                 worker,
@@ -348,7 +382,7 @@ pub(crate) mod tests {
                 if !matches!(self.worker.host_state().phase, WorkerPhase::Running) {
                     return;
                 }
-                self.worker.advance(std::time::Instant::now()).unwrap();
+                self.worker.advance(self.worker.test_clock()).unwrap();
             }
             panic!("bounded worker settle");
         }
@@ -364,13 +398,68 @@ pub(crate) mod tests {
                 .unwrap(),
             )
         }
+        pub(crate) fn begin_first_cast(&mut self) {
+            use mtg_core::{Action, Candidate, Flag, Reason};
+            for id in 1..=32 {
+                self.settle();
+                let (seat, commitment, observation) = (0..4)
+                    .find_map(|seat| {
+                        let resume = self.worker.resume(seat).unwrap();
+                        let ResumeState::Available { observation } = resume.state else {
+                            return None;
+                        };
+                        observation.decision.as_ref()?;
+                        Some((seat, resume.next, observation))
+                    })
+                    .expect("acting seat");
+                let decision = observation.decision.as_ref().unwrap();
+                if matches!(decision.reason, Reason::Mana { source: None }) {
+                    assert_eq!(seat, 0);
+                    return;
+                }
+                let candidate = match decision.reason {
+                    Reason::OpeningHand { .. } => Candidate::Flag { flag: Flag::Keep },
+                    Reason::Priority => decision
+                        .candidates
+                        .iter()
+                        .find(|row| matches!(row, Candidate::Action { action: Action::PlayLand { .. } }))
+                        .or_else(|| decision.candidates.iter().find(|row|
+                            matches!(row, Candidate::Action { action: Action::Cast { card } }
+                                if observation.view.objects.iter().any(|object|
+                                    &object.handle == card && matches!(object.zone, mtg_core::Zone::Command { .. })
+                                )
+                            )
+                        ))
+                        .cloned()
+                        .unwrap_or(Candidate::Action { action: Action::Pass }),
+                    _ => panic!("unexpected opening decision"),
+                };
+                self.worker
+                    .submit(
+                        seat,
+                        crate::protocol::CommandEnvelope {
+                            protocol_version: PROTOCOL_VERSION,
+                            command_id: format!("{id:032x}"),
+                            expected_revision: commitment,
+                            command: crate::protocol::CommandBody::Decision {
+                                token: decision.id.clone(),
+                                answer: decision.pick_one(&candidate).unwrap(),
+                            },
+                        },
+                        self.worker.test_clock(),
+                    )
+                    .unwrap();
+            }
+            panic!("opening spell payment not offered");
+        }
         fn sql(&self) -> Connection {
             Connection::open(self.directory.join("match.sqlite3")).unwrap()
         }
     }
-    impl Drop for Fixture {
+    struct FixtureRoot(PathBuf);
+    impl Drop for FixtureRoot {
         fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.root);
+            let _ = fs::remove_dir_all(&self.0);
         }
     }
     fn catalog() -> mtg_contracts::Catalog {

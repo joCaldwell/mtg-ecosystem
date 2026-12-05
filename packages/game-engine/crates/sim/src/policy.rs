@@ -1061,7 +1061,7 @@ impl Strategy<'_> {
             (
                 Reason::SearchLibrary
                 | Reason::SearchSplitBattlefield
-                | Reason::LookChooseHand
+                | Reason::ChooseInspected
                 | Reason::ResolveCardChoice,
                 Shape::Pick { slots, .. },
             ) => Answer::Pick {

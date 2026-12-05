@@ -672,6 +672,10 @@ impl Worker {
     pub fn state_sha256(&self) -> Result<String, String> {
         self.game.state_digest()
     }
+    #[cfg(test)]
+    pub(crate) fn test_clock(&self) -> Instant {
+        self.last_sample.unwrap()
+    }
     pub fn stream_page(&self, seat: u8, after: u64, limit: u32) -> Result<StreamPage, String> {
         self.store.stream_page(seat, after, limit)
     }
