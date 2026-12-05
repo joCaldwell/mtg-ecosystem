@@ -215,15 +215,20 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
   const openLibrary = () => (counting ? setDialog(null) : askCount(verb));
   const closePanel = () => { setDialog(null); returnFocus(); };
   // The seat's token button toggles its search; the top bar opens yours.
+  const tokenOpener = useRef<HTMLElement | null>(null);
   const openToken = (seat: number) => {
     setDialog((open) => (open === "library" ? null : open));
     setSplitting(null);
+    tokenOpener.current = document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : null;
     setTokenSeat(token === seat ? null : seat);
   };
   const closeToken = (refocus: boolean) => {
-    // Focus goes back while the button still shows, expanded; once focused it stays shown.
+    // Focus goes back to its opener (the seat's button, or the Game menu's)
+    // while the seat's button still shows, expanded; once focused it stays shown.
+    const opener = tokenOpener.current?.isConnected ? tokenOpener.current : null;
     if (refocus && tokenSeat !== null)
-      document.querySelector<HTMLElement>(`[data-play-seat="${seatId(tokenSeat)}"] [data-play-add]`)?.focus({ preventScroll: true });
+      (opener ?? document.querySelector<HTMLElement>(`[data-play-seat="${seatId(tokenSeat)}"] [data-play-add]`))?.focus({ preventScroll: true });
+    tokenOpener.current = null;
     setTokenSeat(null);
   };
   const askAttack = (ids: readonly string[], seat: number) => { setDialog(null); setSplitting({ ids, seat, value: String(ids.length) }); };

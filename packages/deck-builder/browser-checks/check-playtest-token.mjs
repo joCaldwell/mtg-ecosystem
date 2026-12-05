@@ -3,6 +3,7 @@
 // button opens the token search under that seat, yours or an opponent's; it
 // finds catalog tokens by name and by Scryfall syntax, Enter creates the
 // highlighted token for that seat and Escape returns focus to the button.
+// Without opponents the Game menu opens it for you.
 // CHECKS_SHOTS=<dir> saves screenshots at 1440×900 and 1280×800.
 import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
@@ -44,7 +45,14 @@ try {
     const page = await context.newPage();
     const errors = [];
     page.on('pageerror', (e) => errors.push(e.message));
-    const shot = (name) => shots ? page.screenshot({ path: `${shots}/${width}x${height}-${name}.png` }) : undefined;
+    const shot = async (name) => {
+      if (!shots) return;
+      // The visible rows' art has loaded and faded in (the fixture serves real image URLs).
+      await page.waitForFunction(() => [...document.querySelectorAll('[role="dialog"] [role="option"] img')].slice(0, 8)
+        .every((img) => img.hasAttribute('data-loaded')), null, { timeout: 8000 }).catch(() => {});
+      await page.waitForTimeout(300);
+      await page.screenshot({ path: `${shots}/${width}x${height}-${name}.png` });
+    };
     await page.goto(`${base}/deck/${DECK}/playtest`);
     await page.waitForSelector('[aria-label="Playtest table"]');
     await page.waitForTimeout(1000);
@@ -124,6 +132,37 @@ try {
     assert.equal((await tokens()).find((t) => t.owner === 0).name, second, 'Enter creates the highlighted result');
     await shot('5-created');
     assert.ok(first, 'results have text');
+
+    // No opponents, so no seat buttons: the Game menu opens the search for
+    // you, inside the table; Escape returns focus to the menu's button.
+    view = await api('GET');
+    await act({ type: 'opponents', count: 0 });
+    await page.reload();
+    await page.waitForSelector('[aria-label="Playtest table"]');
+    await page.waitForTimeout(800);
+    assert.equal(await page.locator('[data-play-add]').count(), 0, 'a table without opponents has no seat buttons');
+    const game = page.getByRole('button', { name: 'Game', exact: true });
+    const fromMenu = async () => {
+      await game.click();
+      await page.getByText('Create token…', { exact: true }).click();
+      await search.waitFor();
+    };
+    await fromMenu();
+    assert.equal(await search.evaluate((e) => e === document.activeElement), true, 'the search takes focus');
+    await page.keyboard.press('Escape');
+    await search.waitFor({ state: 'detached' });
+    assert.equal(await game.evaluate((e) => e === document.activeElement), true, 'Escape refocuses the Game menu button');
+    await fromMenu();
+    await search.fill('treasure');
+    await settle();
+    await inside();
+    await shot('6-solo');
+    const before = (await tokens()).filter((t) => t.owner === 0).length;
+    await page.keyboard.press('Enter');
+    await page.waitForTimeout(800);
+    const mine = (await tokens()).filter((t) => t.owner === 0);
+    assert.equal(mine.length, before + 1, 'the Game menu creates your token');
+    assert.equal(mine.at(-1).name, 'Treasure');
 
     assert.deepEqual(errors, [], 'no page errors');
     await context.close();

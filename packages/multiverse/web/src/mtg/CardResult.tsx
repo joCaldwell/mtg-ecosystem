@@ -52,7 +52,10 @@ export function CardResult({ card, id, highlighted, onPick, onHighlight, end, fl
       {...hover(card)}
     >
       {compact && <span className={styles.art} aria-hidden="true">
-        {card.image_art_crop && <img src={card.image_art_crop} alt="" loading="lazy" decoding="async" />}
+        {card.image_art_crop && <img src={card.image_art_crop} alt="" loading="lazy" decoding="async"
+          // Fades in once loaded; a cached image can finish before React attaches onLoad.
+          ref={(img) => { if (img?.complete && img.naturalWidth > 0) img.dataset.loaded = ""; }}
+          onLoad={(e) => { e.currentTarget.dataset.loaded = ""; }} />}
       </span>}
       <span className={styles.head}>
         <span className={styles.name}>{card.name}</span>

@@ -85,14 +85,14 @@ export function search(db: Database, actor: Actor | null, query: string, opts: S
   const limit = opts.limit ?? 50;
   try {
     // SQLite reports an oversized expression when preparing, so both are inside.
-    const where = `WHERE ${clauses.join(" AND ")} ORDER BY name LIMIT ?`;
+    const where = `WHERE ${clauses.join(" AND ")}`;
     // The token named as typed (Treasure), then names starting with it, then
     // plain tokens before the two-sided ones that join their names.
-    const byName = "ORDER BY name = ? COLLATE NOCASE DESC, name LIKE ? || '%' DESC, instr(name, ' // ') > 0, ";
     const typed = query.trim();
-    const tokens = opts.tokens ? (db.prepare(`${TOKEN_CARDS} SELECT ${RESULT_COLUMNS}, 1 AS token FROM cards ${where.replace("ORDER BY ", byName)}`)
+    const tokens = opts.tokens ? (db.prepare(`${TOKEN_CARDS} SELECT ${RESULT_COLUMNS}, 1 AS token FROM cards ${where}
+      ORDER BY name = ? COLLATE NOCASE DESC, name LIKE ? || '%' DESC, instr(name, ' // ') > 0, name LIMIT ?`)
       .all(...params, typed, typed, limit) as unknown as SearchResult[]) : [];
-    const cards = tokens.length < limit ? db.prepare(`SELECT ${RESULT_COLUMNS} FROM cards ${where}`)
+    const cards = tokens.length < limit ? db.prepare(`SELECT ${RESULT_COLUMNS} FROM cards ${where} ORDER BY name LIMIT ?`)
       .all(...params, limit - tokens.length) as unknown as SearchResult[] : [];
     return prices.resolve([...tokens, ...cards]);
   } catch (e) {

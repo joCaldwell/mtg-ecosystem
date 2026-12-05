@@ -82,6 +82,8 @@ test("token search runs card syntax over the catalog, tokens first; the playtest
     assert.deepEqual(search(db, OWNER, "pow>=4 t:beast", {tokens: true}).map(r => [r.name, r.power]), [["Beast", "4"]]);
     assert.deepEqual(search(db, OWNER, "o:sacrifice t:artifact", {tokens: true}).map(r => r.name), ["Clue", "Food", "Treasure"]);
     assert.ok(search(db, OWNER, "a", {tokens: true, limit: 3}).length <= 3);
+    // A price filter's own subquery keeps its ORDER BY; the token ranking binds after it.
+    assert.deepEqual(search(db, OWNER, "-usd>1 t:artifact", {tokens: true}).filter(r => r.token).map(r => r.name), ["Clue", "Food", "Treasure"]);
     const treasure = search(db, OWNER, "treasure", {tokens: true})[0]!;
     const deck = createDeck(db, OWNER, "Token table");
     add(db, deck, manufactor!.oracle_id!, {quantity: 8});
