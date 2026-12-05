@@ -29,8 +29,8 @@ export function drawOffer(deps: DrawOfferDeps) {
     if (toastId !== null) deps.dismiss(toastId);
     toastId = null;
   };
-  /** Undoes the draw only if, when the undo's turn comes, the table is still
-   * exactly what the draw left: an edit queued ahead of it is never undone. */
+  /** Undoes the draw only if the latest table, with every change queued ahead
+   * of the undo, is still exactly what the draw left: an edit is never undone. */
   const undo = (frame: string) => {
     retire();
     return deps.act((latest) => frameKey(latest) === frame ? { type: "undo" } : null);

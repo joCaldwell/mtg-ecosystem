@@ -45,7 +45,7 @@ impl TargetTriggerDraft {
 
 impl RulesTxn {
     #[inline]
-    pub(super) fn targeted_permanents(entry: &StackInstance) -> BTreeSet<ObjectId> {
+    pub(in crate::engine) fn targeted_permanents(entry: &StackInstance) -> BTreeSet<ObjectId> {
         targeted_permanents(entry)
     }
 
@@ -99,11 +99,31 @@ fn targeted_permanents(entry: &StackInstance) -> BTreeSet<ObjectId> {
 }
 fn stage_target_triggers(txn: &mut RulesTxn) -> Result<(), String> {
     let entry = txn.top()?;
-    let actor = entry.controller;
-    let is_spell = entry.kind.is_spell();
+    let drafts = collect_target_drafts(
+        txn,
+        entry.controller,
+        entry.kind.is_spell(),
+        RulesTxn::targeted_permanents(entry),
+    )?;
+    if !drafts.is_empty() {
+        txn.rules_mut()
+            .stack
+            .last_mut()
+            .ok_or("missing targeting entry")?
+            .target_triggers = drafts;
+    }
+    Ok(())
+}
+
+fn collect_target_drafts(
+    txn: &mut RulesTxn,
+    actor: PlayerId,
+    is_spell: bool,
+    subjects: BTreeSet<ObjectId>,
+) -> Result<Vec<TargetTriggerDraft>, String> {
     let mut drafts = Vec::new();
     let unreserved = txn.remaining_stack_slots();
-    for subject in RulesTxn::targeted_permanents(entry) {
+    for subject in subjects {
         if !txn
             .current(subject)
             .is_ok_and(Object::present_on_battlefield)
@@ -147,7 +167,9 @@ fn stage_target_triggers(txn: &mut RulesTxn) -> Result<(), String> {
                 });
                 if matched {
                     if drafts.len() >= unreserved {
-                        return txn.preflight_trigger_emission(drafts.len() + 1);
+                        return txn
+                            .preflight_trigger_emission(drafts.len() + 1)
+                            .map(|()| drafts);
                     }
                     drafts.push(TargetTriggerDraft {
                         source: Box::new(txn.object_before(object.id)?),
@@ -170,16 +192,20 @@ fn stage_target_triggers(txn: &mut RulesTxn) -> Result<(), String> {
             }
         }
     }
-    if !drafts.is_empty() {
-        txn.preflight_trigger_emission(drafts.len())?;
-        txn.rules_mut()
-            .stack
-            .last_mut()
-            .ok_or("missing targeting entry")?
-            .target_triggers = drafts;
-    }
-    Ok(())
+    txn.preflight_trigger_emission(drafts.len())?;
+    Ok(drafts)
 }
+
+pub(in crate::engine) fn publish_updated_targets(
+    txn: &mut RulesTxn,
+    id: TargetOccurrenceId,
+    actor: PlayerId,
+    newly_targeted: BTreeSet<ObjectId>,
+) -> Result<(), String> {
+    let drafts = collect_target_drafts(txn, actor, true, newly_targeted)?;
+    publish_target_drafts(txn, id, drafts)
+}
+
 fn finish_target_triggers(txn: &mut RulesTxn, id: StackId) -> Result<(), String> {
     let entry = txn.top()?;
     if entry.id != id || !txn.stack_entry_complete(entry) {
@@ -196,6 +222,21 @@ fn finish_target_triggers(txn: &mut RulesTxn, id: StackId) -> Result<(), String>
             .ok_or("missing targeting entry")?
             .target_triggers,
     );
+    publish_target_drafts(
+        txn,
+        TargetOccurrenceId {
+            targeting: id,
+            update: None,
+        },
+        drafts,
+    )
+}
+
+fn publish_target_drafts(
+    txn: &mut RulesTxn,
+    id: TargetOccurrenceId,
+    drafts: Vec<TargetTriggerDraft>,
+) -> Result<(), String> {
     txn.preflight_trigger_emission(drafts.iter().filter(|d| txn.is_live(d.controller)).count())?;
     for draft in drafts {
         if txn.is_live(draft.controller) {
@@ -208,7 +249,7 @@ fn finish_target_triggers(txn: &mut RulesTxn, id: StackId) -> Result<(), String>
                 None,
                 None,
                 (
-                    TriggerOccurrenceId::Target(TargetOccurrenceId { targeting: id }),
+                    TriggerOccurrenceId::Target(id.clone()),
                     draft.witness,
                     binding,
                 ),

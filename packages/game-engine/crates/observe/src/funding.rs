@@ -215,6 +215,7 @@ mod tests {
             players: vec![VisiblePlayer {
                 monarch: false,
                 exile: vec![],
+                graveyard: vec![],
                 library_shuffles: 0,
                 poison_counters: 0.into(),
                 energy_counters: 0.into(),
@@ -225,6 +226,7 @@ mod tests {
                 restricted_mana: vec![],
                 hand_count: 0,
                 library_count: 0,
+                restrictions: vec![],
             }],
             objects: vec![],
             stack: vec![],

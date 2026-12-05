@@ -237,7 +237,9 @@ describe("product package boundaries", () => {
     for (const imp of imports) {
       const target = resolveImport(imp);
       if (!target.bare && target.inSrc === null) problems.push(`${describeImport(imp)} escapes product browser source`);
-      if (imp.spec.startsWith("@mtg-ecosystem/deck-builder") && !(imp.spec === "@mtg-ecosystem/deck-builder/contracts" && imp.typeOnly && layerOf(imp.file) === "api")) {
+      // The playtest table predicts its changes with the backend's own reducer.
+      if (imp.spec.startsWith("@mtg-ecosystem/deck-builder") && !(imp.spec === "@mtg-ecosystem/deck-builder/contracts" && imp.typeOnly && layerOf(imp.file) === "api")
+        && !(imp.spec === "@mtg-ecosystem/deck-builder/playtest" && imp.file === "features/playtest/usePlaytest.ts")) {
         problems.push(`${describeImport(imp)} bypasses the backend public contract`);
       }
       if (imp.spec.startsWith("@multiverse/game/") && !(

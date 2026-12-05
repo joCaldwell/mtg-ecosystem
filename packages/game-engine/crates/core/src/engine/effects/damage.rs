@@ -1,4 +1,5 @@
 use super::*;
+use mtg_contracts::kir::PlayerAction;
 
 impl RulesTxn {
     // CR 608.2b / 611.2c: creation rechecks current control; the captured
@@ -799,7 +800,15 @@ fn write_damage(txn: &mut RulesTxn, tx: &DamageGroup) -> Result<EventFacts, Stri
     for ((kind, id), amount) in totals {
         if kind == 0 {
             let player = PlayerId(id as u8);
-            let (previous, current) = txn.rules_mut().players[player.0 as usize].lose_life(&amount);
+            // CR 120.3a, 119.8: the damage is dealt, but a player who can't
+            // lose life keeps their total.
+            let (previous, current) =
+                if gain_prior.player_restricted(player, PlayerAction::LoseLife)? {
+                    let life = txn.state.rules.players[player.0 as usize].life.clone();
+                    (life.clone(), life)
+                } else {
+                    txn.rules_mut().players[player.0 as usize].lose_life(&amount)
+                };
             results.push(DamageResult {
                 recipient: DamageRecipient::Player { player },
                 previous,

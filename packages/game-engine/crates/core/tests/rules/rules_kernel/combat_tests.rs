@@ -762,6 +762,19 @@ fn assert_hidden_prefix_parity(
                 .collect::<Vec<_>>();
             names.sort_unstable();
             assert_eq!(names, ["Forest", "Island"]);
+            let pile = &a.view.players[0].graveyard;
+            if matches!(destination, Zone::Graveyard { .. }) {
+                let handles_in_order = a
+                    .view
+                    .objects
+                    .iter()
+                    .filter(|row| row.zone == destination)
+                    .map(|row| row.handle.clone())
+                    .collect::<Vec<_>>();
+                assert_eq!(*pile, handles_in_order);
+            } else {
+                assert!(pile.is_empty());
+            }
             assert_eq!(
                 serde_json::to_vec(&a).unwrap(),
                 serde_json::to_vec(&b).unwrap()
@@ -781,6 +794,55 @@ fn sdk_3_mill_keeps_hidden_prefix_order_private() {
             },
         }
     });
+}
+
+#[test]
+fn sdk_3_graveyard_keeps_earlier_waves_and_removes_only_exact_departures() {
+    let owner = PlayerId(0);
+    let graveyard = Zone::Graveyard { owner };
+    let mut game = Game::new(
+        Board::new(FixtureCatalog::Match.get().clone(), "graveyard-waves")
+            .card("Forest", 0, 0, graveyard)
+            .library_card("Grizzly Bears", 0)
+            .library_card("Island", 0)
+            .prepare(),
+    );
+    let forest = object(&game, 0);
+    let mill_one = |game: &mut Game| {
+        let count = 1.into();
+        let cards = game.library_prefix(owner, &count).unwrap();
+        game.commit(
+            ProposedEvent::Mill {
+                player: owner,
+                count,
+                cards,
+            },
+            BatchCause::Fixture,
+        )
+        .unwrap();
+    };
+    mill_one(&mut game);
+    let first = *game.state.rules.graveyards[0].last().unwrap();
+    mill_one(&mut game);
+    let second = *game.state.rules.graveyards[0].last().unwrap();
+    assert_eq!(game.state.rules.graveyards[0], [forest, first, second]);
+    let move_to = |game: &mut Game, object, destination| {
+        game.commit(
+            ProposedEvent::Move {
+                object,
+                destination,
+            },
+            BatchCause::Fixture,
+        )
+        .unwrap();
+    };
+    move_to(&mut game, first, Zone::Hand { owner });
+    assert_eq!(game.state.rules.graveyards[0], [forest, second]);
+    let in_hand = game.object_id(first.card).unwrap();
+    move_to(&mut game, in_hand, graveyard);
+    let returned = game.object_id(first.card).unwrap();
+    assert_ne!(returned, first);
+    assert_eq!(game.state.rules.graveyards[0], [forest, second, returned]);
 }
 
 #[test]
@@ -1016,6 +1078,12 @@ fn mill_keeps_the_known_top_and_hides_the_rest_of_a_shared_wave() {
         );
     }
     compare(&left, &right);
+    for seat in (0..4).map(PlayerId) {
+        let view = crate::support::observe(&left, seat).view;
+        assert_eq!(view.players[0].graveyard.len(), 3);
+        assert_eq!(view.players[1].graveyard.len(), 1);
+        assert!(view.players[2..].iter().all(|row| row.graveyard.is_empty()));
+    }
 }
 
 #[test]
@@ -1085,18 +1153,12 @@ fn identical_copies_stay_interchangeable_after_a_public_copy_is_concealed() {
             .unwrap();
             game.refresh_visibility().unwrap();
             let observed = crate::support::observe(game, viewer);
-            let pile = observed
-                .view
-                .objects
-                .iter()
-                .filter(|row| row.zone == graveyard)
-                .collect::<Vec<_>>();
+            let pile = &observed.view.players[0].graveyard;
             assert_eq!(pile.len(), 2);
-            assert_eq!(pile[0].names, pile[1].names);
-            picked.push((
-                pile[0].handle.clone(),
-                game.resolve_handle(viewer, &pile[0].handle).unwrap(),
-            ));
+            let selected = pile.last().unwrap().clone();
+            let id = game.resolve_handle(viewer, &selected).unwrap();
+            assert_eq!(game.zone(id), Some(graveyard));
+            picked.push((selected, id));
         }
         compare(&left, &right);
         assert_eq!(picked[0].0, picked[1].0);

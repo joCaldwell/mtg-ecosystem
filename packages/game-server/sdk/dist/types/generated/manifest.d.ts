@@ -1004,6 +1004,11 @@ export type Verb =
       what: Ref;
     }
   | {
+      mode: RetargetMode;
+      verb: "retarget_spell";
+      what: Ref;
+    }
+  | {
       verb: "return_from_linked_exile";
     }
   | {
@@ -1204,6 +1209,11 @@ export type Verb =
       player: PlayerExpr;
       verb: "shuffle";
     };
+/**
+ * This interface was referenced by `PublicManifest`'s JSON-Schema
+ * via the `definition` "RetargetMode".
+ */
+export type RetargetMode = "choose_new" | "change_all";
 /**
  * Who or what damage is dealt to (CR 120.1-120.3).
  *
@@ -2100,6 +2110,10 @@ export type TargetDomain =
          * Ability alternatives have no spell characteristics.
          */
         predicate?: Pred | null;
+        /**
+         * CR 115.7a: exact number of targets announced by the spell.
+         */
+        target_count?: number | null;
       };
     }
   | "stack_or_battlefield"
@@ -2235,6 +2249,7 @@ export type Capability =
       | "stack_spell_target_v1"
       | "stack_ability_target_v1"
       | "counter_stack_object_v1"
+      | "retarget_spell_v1"
       | "regeneration_shield_v1"
       | "controlled_creature_spell_copy_v1"
       | "tap_source_cost_v1"
@@ -2322,6 +2337,7 @@ export type Capability =
   | "quantity_replacement_v1"
   | "unpreventable_damage_v1"
   | "activation_prohibition_v1"
+  | "player_restriction_v1"
   | "characteristic_power_toughness_v1"
   | "transforming_double_faced_v1"
   | "adventurer_v1"
@@ -2538,6 +2554,11 @@ export type StaticRule =
       abilities: ActivationBan;
       affects: Scope;
       rule: "activation_prohibition";
+    }
+  | {
+      action: PlayerAction;
+      player: PlayerExpr;
+      rule: "player_restriction";
     };
 /**
  * This interface was referenced by `PublicManifest`'s JSON-Schema
@@ -2705,6 +2726,14 @@ export type CounterRecipients = "permanents" | "creatures";
  * via the `definition` "ActivationBan".
  */
 export type ActivationBan = "non_mana" | "all";
+/**
+ * CR 101.2: an action a player rule says a player can't take. Each is
+ * enforced where the action would happen.
+ *
+ * This interface was referenced by `PublicManifest`'s JSON-Schema
+ * via the `definition` "PlayerAction".
+ */
+export type PlayerAction = "gain_life" | "lose_life" | "lose_game" | "win_game";
 
 /**
  * Only public open-decklist facts. No seed, private profile digest or state ID.

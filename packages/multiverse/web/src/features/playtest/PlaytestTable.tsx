@@ -49,7 +49,9 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
   const v = c.view!, s = v.session, f = s.frame;
   // Your own game has begun: the turn counter counts your turns.
   const started = f.opening.stage === "playing";
-  const busy = c.pending > 0;
+  // Only a change the table cannot show yet holds controls back: every
+  // other change shows at once and queues in order behind the last.
+  const busy = c.behind > 0;
   const [dialog, setDialog] = useState<Dialogs>(null),
     [rolls, setRolls] = useState<TableRoll[]>([]),
     [alternate, setAlternate] = useState(false),
@@ -164,6 +166,9 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
   }
   // One undo step, so undo returns to the game it replaced.
   const newGame = () => { if (!busy) act({ type: "new-game" }); };
+  // A change the table showed and the server refused: the table is back to
+  // the saved one, and says why.
+  useEffect(() => { if (c.rollback) toast(c.rollback.error); }, [c.rollback, toast]);
   // Any other change to the table retires the draw's Undo offer.
   useEffect(() => { offer.seen(v); }, [v, offer]);
   useEffect(() => {

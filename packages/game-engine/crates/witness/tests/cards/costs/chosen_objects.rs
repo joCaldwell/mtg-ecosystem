@@ -538,6 +538,7 @@ fn graveyard_exile_follows_mana_and_moves_only_own_cards() {
         .get_mut(&moved.card)
         .unwrap()
         .zone = yard(0);
+    forged.state.rules.graveyards[0].push(moved);
     assert!(
         forged
             .validate_state()

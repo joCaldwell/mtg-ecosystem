@@ -1485,8 +1485,15 @@ pub(super) fn unordered_visibility_order(
     txn: &RulesTxn,
     objects: impl Iterator<Item = ObjectId>,
 ) -> Vec<ObjectId> {
+    unordered_visibility_order_with(txn, objects.map(|id| (id, ())))
+}
+
+fn unordered_visibility_order_with<K: Copy + Ord>(
+    txn: &RulesTxn,
+    objects: impl Iterator<Item = (ObjectId, K)>,
+) -> Vec<ObjectId> {
     let mut rows = objects
-        .map(|id| {
+        .map(|(id, continuing_position)| {
             // A departed searcher can retain its found set in the saved
             // turn. Its members all left the game and still have card IDs.
             let object = txn.current(id).ok();
@@ -1513,10 +1520,28 @@ pub(super) fn unordered_visibility_order(
                 Some(EntrySelection::Player { player }) => (None, None, Some(player)),
                 None => (None, None, None),
             };
+            // A generated definition's Oracle ID embeds an engine ID. Its
+            // visible template has a name and public printed characteristics.
+            let token = txn.state.rules.tokens.get(&id.card).map(|token| {
+                let definition = &token.definition;
+                let chars = &definition.characteristics;
+                (
+                    definition.name.as_str(),
+                    chars.kind,
+                    &chars.additional_types,
+                    &chars.subtypes,
+                    &chars.colors,
+                    chars.all_creature_types,
+                    &chars.power,
+                    &chars.toughness,
+                    &definition.keywords,
+                )
+            });
             let key = (
                 card.owner,
                 zone,
-                card.oracle_id.as_str(),
+                token.is_none().then_some(card.oracle_id.as_str()),
+                token,
                 id.face,
                 commander,
                 object.map(|row| row.controller),
@@ -1525,12 +1550,44 @@ pub(super) fn unordered_visibility_order(
                 object
                     .and_then(|row| row.attached_to)
                     .and_then(AttachmentHost::player),
+                continuing_position,
             );
             (key, id)
         })
         .collect::<Vec<_>>();
     rows.sort_by_key(|(key, _)| *key);
     rows.into_iter().map(|(_, successor)| successor).collect()
+}
+
+fn graveyard_arrivals<'a>(
+    txn: &RulesTxn,
+    before: &RulesTxn,
+    movements: impl Iterator<Item = &'a MoveOutcome>,
+) -> Vec<ObjectId> {
+    let arrivals = movements.filter_map(|movement| {
+        let Zone::Graveyard { .. } = movement.destination else {
+            return None;
+        };
+        // The ordered public zones can distinguish otherwise identical
+        // predecessors. Cards in a hidden zone have no shared position.
+        let position = match movement.from {
+            Zone::Stack => before
+                .state
+                .rules
+                .stack
+                .iter()
+                .position(|entry| entry.source == Some(movement.previous))
+                .map(|slot| (0, slot)),
+            Zone::Graveyard { owner } => before
+                .graveyard(owner)
+                .iter()
+                .position(|id| *id == movement.previous)
+                .map(|slot| (1, slot)),
+            _ => None,
+        };
+        Some((movement.successor, position))
+    });
+    unordered_visibility_order_with(txn, arrivals)
 }
 
 fn publish_actuals(
@@ -1541,8 +1598,8 @@ fn publish_actuals(
     occurrences: &[OccurrenceResult],
     reconcile: bool,
 ) -> Result<(), String> {
-    let movements = occurrences.iter().flat_map(|row| row.actual.moves());
-    let hidden_departures = movements
+    let movements = || occurrences.iter().flat_map(|row| row.actual.moves());
+    let hidden_departures = movements()
         .filter(|movement| matches!(movement.from, Zone::Hand { .. } | Zone::Library { .. }))
         .filter_map(|movement| txn.current(movement.successor).ok())
         .filter(|object| {
@@ -1557,6 +1614,15 @@ fn publish_actuals(
     let public_order = unordered_visibility_order(txn, hidden_departures.map(|object| object.id));
     for &object in &public_order {
         txn.capture_trigger_source_handles(object)?;
+    }
+    // CR 404.1–3: append once per settled wave. Only actual graveyard
+    // arrivals enter the pile, and simultaneous arrivals use public facts.
+    for object in graveyard_arrivals(txn, before, movements()) {
+        let Zone::Graveyard { owner } = txn.current(object)?.zone else {
+            return Err("graveyard arrival changed zone before publication".into());
+        };
+        txn.capture_trigger_source_handles(object)?;
+        txn.rules_mut().graveyards[usize::from(owner.0)].push(object);
     }
     // CR 402.3, 701.23: a simultaneous search result put into a hand
     // gives its owner those cards, without revealing their library order.

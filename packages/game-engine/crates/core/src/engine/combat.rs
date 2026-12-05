@@ -1,4 +1,5 @@
 use super::*;
+use mtg_contracts::kir::PlayerAction;
 use mtg_contracts::kir::{BlockRestriction, CombatProhibitionScope, CombatRequirement, StaticRule};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1550,30 +1551,40 @@ fn stabilization_wave_with_legends(
             .values()
             .filter_map(|o| txn.cessation(o)),
     );
-    let losses = txn
-        .live_players()
-        .into_iter()
-        .filter_map(|p| {
-            let x = &txn.state.rules.players[p.0 as usize];
-            if x.life <= Quantity::zero() {
-                Some((p, PlayerLossReason::Life))
-            } else if x.poison_counters >= Quantity::from(10) {
-                Some((p, PlayerLossReason::Poison))
-            } else if x.failed_draw {
-                Some((p, PlayerLossReason::FailedDraw))
-            } else if txn
-                .state
-                .rules
-                .commanders
-                .combat_loss_candidates()
-                .contains(&p)
-            {
-                Some((p, PlayerLossReason::CommanderDamage))
-            } else {
-                None
+    let mut losses = vec![];
+    for p in txn.live_players() {
+        // CR 104.3, 101.2: a player who can't lose the game doesn't, by
+        // any state-based action. Life, poison and commander damage persist
+        // (CR 104.3b, c, j), so that player loses at the first check after
+        // the rule stops applying.
+        if txn.player_restricted(p, PlayerAction::LoseGame)? {
+            // CR 704.5b: an empty-library draw counts only until the next
+            // check, so this check consumes it.
+            if txn.state.rules.players[p.0 as usize].failed_draw {
+                txn.rules_mut().players[p.0 as usize].failed_draw = false;
             }
-        })
-        .collect::<Vec<_>>();
+            continue;
+        }
+        let x = &txn.state.rules.players[p.0 as usize];
+        let reason = if x.life <= Quantity::zero() {
+            PlayerLossReason::Life
+        } else if x.poison_counters >= Quantity::from(10) {
+            PlayerLossReason::Poison
+        } else if x.failed_draw {
+            PlayerLossReason::FailedDraw
+        } else if txn
+            .state
+            .rules
+            .commanders
+            .combat_loss_candidates()
+            .contains(&p)
+        {
+            PlayerLossReason::CommanderDamage
+        } else {
+            continue;
+        };
+        losses.push((p, reason));
+    }
     if occurrences.is_empty() && losses.is_empty() {
         txn.consume_checked_deathtouch(&checked_deathtouch)?;
     }

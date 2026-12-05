@@ -336,12 +336,19 @@ fn stack_target_legal(
     chooser: PlayerId,
     domain: &TargetDomain,
 ) -> bool {
-    let (classes, predicate) = match domain {
-        TargetDomain::Stack { classes, predicate } => (classes.as_slice(), predicate.as_ref()),
-        TargetDomain::StackOrBattlefield => (&[mtg_contracts::StackTargetClass::Spell][..], None),
+    let (classes, predicate, target_count) = match domain {
+        TargetDomain::Stack {
+            classes,
+            predicate,
+            target_count,
+        } => (classes.as_slice(), predicate.as_ref(), *target_count),
+        TargetDomain::StackOrBattlefield => {
+            (&[mtg_contracts::StackTargetClass::Spell][..], None, None)
+        }
         _ => return false,
     };
     txn.stack_entry_complete(entry)
+        && target_count.is_none_or(|count| txn.bound_target_count(entry) == count as usize)
         && classes.contains(&entry.kind.target_class())
         && (!entry.kind.is_spell()
             || predicate.is_none_or(|predicate| {
