@@ -120,6 +120,8 @@ try {
   assert.equal(await inField(page, hand[2]), 1);
   assert.equal(await inField(page, field[0]), 0);
   await page.waitForTimeout(DELAY * 3);
+  const deadline = Date.now() + 5000;
+  while (answered < before + 2 && Date.now() < deadline) await page.waitForTimeout(50);
   assert.equal(sent.length, before + 2);
   assert.deepEqual(sent.slice(before).map((s) => s.version), [version, version + 1], 'the second is sent against the first one\'s version');
   assert.ok(sent[before + 1].at - sent[before].at >= DELAY - 20, 'the second waits for the first answer');
@@ -129,6 +131,7 @@ try {
   assert.equal(await inField(page, hand[2]), 1);
   assert.equal(await inField(page, field[0]), 0);
   assert.deepEqual(errors, []);
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
   console.log('playtest optimistic actions: ok');
 } finally {
   await browser.close();
