@@ -257,7 +257,7 @@ fn face_account(source: &SourceFace, face: &ParseResult) -> Result<Proof<FaceAcc
             Ok(spans) => spans,
             Err(decline) => return Ok(Err(decline)),
         };
-        if let Err(decline) = printed_symbols(&paths, &refs, &fields, &tree, line, &spans) {
+        if let Err(decline) = printed_symbols(&fields, &tree, line, &spans, &paths, &refs) {
             return Ok(Err(decline));
         }
         if let Err(reason) = super::printed::action_operands(typed, &line.text, &spans) {
@@ -4119,12 +4119,12 @@ fn spans(
 /// mode cost, `{TK}`, an X count of `{E}`) or a
 /// read symbol the clause does not print declines the block.
 fn printed_symbols(
-    paths: &AbilityPaths<'_>,
-    refs: &[RefEntry],
     fields: &SpanFields<'_>,
     tree: &Tree<'_>,
     line: &ingest::SourceLine,
     spans: &BlockResolutionSpans,
+    paths: &AbilityPaths<'_>,
+    refs: &[RefEntry],
 ) -> Proof<()> {
     use ast::PrintedSymbol;
 
