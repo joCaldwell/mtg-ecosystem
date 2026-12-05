@@ -1,7 +1,7 @@
 // Against a disposable fixture server only (node serve.ts --port 8830):
 // with every table action delayed 300 ms, a dropped card lands before the
-// server answers and stays the same element, with its art, once it does; a
-// refused drop goes back to the server's table with a toast; two quick drags
+// server answers, ends the drag (no outlines left) and stays the same
+// element, with its art, once it does; a refused drop goes back to the server's table with a toast; two quick drags
 // show at once and are sent one after the other, the second against the
 // version the first left.
 import assert from 'node:assert/strict';
@@ -91,6 +91,9 @@ try {
   }, hand[0]);
   await page.waitForTimeout(DELAY + 300);
   assert.equal(answered, 1);
+  // The dragged card unmounted on the drop, yet the drag ended: no target
+  // stays outlined and the hover preview works again.
+  assert.equal(await page.locator('[data-dragging], [data-eligible]').count(), 0, 'the drag ended with the drop');
   assert.equal(await page.evaluate((id) => {
     const card = document.querySelector(`[data-play-field] [data-play-id="${id}"]`);
     return card?.dataset.checkMark === 'kept' && card.querySelector('img') === window.__art;
