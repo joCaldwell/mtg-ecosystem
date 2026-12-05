@@ -52,7 +52,7 @@ pub(super) fn lower(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction,
     let ast::Amount::Fixed(count) = count.as_ref() else {
         return Err(reject("count"));
     };
-    let maximum = i64::from(count.value);
+    let maximum = count.value;
     if maximum < 1 {
         return Err(reject("count"));
     }

@@ -2111,6 +2111,15 @@ fn moved_to_hidden(nodes: &[Node], slot: u32) -> bool {
     })
 }
 
+/// Whether `node`, or a step of its sequence, is a condition.
+fn conditional_step(node: &Node) -> bool {
+    match node {
+        Node::If { .. } => true,
+        Node::Seq(members) => members.iter().any(conditional_step),
+        _ => false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2950,14 +2959,5 @@ mod tests {
             chooser: you,
             node: Box::new(Node::Seq(vec![gain, mill])),
         }));
-    }
-}
-
-/// Whether `node`, or a step of its sequence, is a condition.
-fn conditional_step(node: &Node) -> bool {
-    match node {
-        Node::If { .. } => true,
-        Node::Seq(members) => members.iter().any(conditional_step),
-        _ => false,
     }
 }
