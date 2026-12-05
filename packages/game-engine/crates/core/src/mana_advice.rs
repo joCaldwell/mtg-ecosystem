@@ -1059,10 +1059,16 @@ fn plan_quote(
                 && matches!(identity, ManaAbilityIdentity::Printed { .. })
                 && match &ability.production {
                     ManaProduction::Repeated { count, .. } => stable_count(count),
-                    ManaProduction::LandsCouldProduce { .. } | ManaProduction::Instead { .. } => {
-                        false
-                    }
-                    _ => true,
+                    ManaProduction::LandsCouldProduce { .. }
+                    | ManaProduction::EventProducedType {}
+                    | ManaProduction::Instead { .. } => false,
+                    ManaProduction::Fixed { .. }
+                    | ManaProduction::Bundles { .. }
+                    | ManaProduction::AnyColor
+                    | ManaProduction::SourceChosenColor
+                    | ManaProduction::CommanderColor
+                    | ManaProduction::Choose { .. }
+                    | ManaProduction::ChooseDevotion {} => true,
                 };
             let productions = match active_production(view, o.controller, &ability.production) {
                 ManaProduction::Bundles { options } => options
