@@ -356,10 +356,12 @@ export const api = {
   // ---------- card search ----------
   resolveCard: (name: string) =>
     request<{ matches: CardRow[]; suggestions: string[] }>("GET", `/api/resolve?${new URLSearchParams({ name })}`),
-  search: (q: string, deckId?: number, filterIdentity = true, signal?: AbortSignal) => {
+  /** With `tokens`, tokens and emblems that match come first. */
+  search: (q: string, deckId?: number, filterIdentity = true, signal?: AbortSignal, tokens = false) => {
     const params = new URLSearchParams({ q });
     if (deckId !== undefined) params.set("deck", String(deckId));
     if (!filterIdentity) params.set("filter", "off");
+    if (tokens) params.set("tokens", "on");
     return request<CardData[]>("GET", `/api/search?${params}`, undefined, signal);
   },
 };

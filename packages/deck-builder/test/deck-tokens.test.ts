@@ -12,6 +12,8 @@ import { deckState, publicDeckState } from "../src/state.ts";
 import { createDeck, shortlistCard } from "../src/deck/service.ts";
 import { setVisibility } from "../src/sharing.ts";
 import { renderDeck } from "../src/mcp/render.ts";
+import { search } from "../src/search/index.ts";
+import { changePlaytest, startPlaytest } from "../src/playtest/service.ts";
 import { add, cut } from "./helpers.ts";
 import { OWNER, agent } from "./actors.ts";
 
@@ -68,6 +70,30 @@ test("deck and allow-listed public payloads track membership, omit maybes and re
     assert.deepEqual(publicDeckState(db, null, slug).tokens, []);
     setVisibility(db, OWNER, deck, "private");
     assert.throws(() => publicDeckState(db, null, slug), {status: 404});
+  } finally { db.close(); }
+});
+
+test("token search runs card syntax over the catalog, tokens first; the playtest creates a catalog token", () => {
+  const db = populated();
+  try {
+    assert.deepEqual(search(db, OWNER, "treasure").map(r => r.name), [], "card search alone finds no token");
+    const found = search(db, OWNER, "t:token c:g", {tokens: true});
+    assert.deepEqual(found.map(r => [r.name, r.token, r.color_identity]), [["Beast", 1, "G"], ["Beast", 1, "G"], ["Plant", 1, "G"]]);
+    assert.deepEqual(search(db, OWNER, "pow>=4 t:beast", {tokens: true}).map(r => [r.name, r.power]), [["Beast", "4"]]);
+    assert.deepEqual(search(db, OWNER, "o:sacrifice t:artifact", {tokens: true}).map(r => r.name), ["Clue", "Food", "Treasure"]);
+    assert.ok(search(db, OWNER, "a", {tokens: true, limit: 3}).length <= 3);
+    // A price filter's own subquery keeps its ORDER BY; the token ranking binds after it.
+    assert.deepEqual(search(db, OWNER, "-usd>1 t:artifact", {tokens: true}).filter(r => r.token).map(r => r.name), ["Clue", "Food", "Treasure"]);
+    const treasure = search(db, OWNER, "treasure", {tokens: true})[0]!;
+    const deck = createDeck(db, OWNER, "Token table");
+    add(db, deck, manufactor!.oracle_id!, {quantity: 8});
+    let view = startPlaytest(db, OWNER, deck, { mode: "practice" });
+    view = changePlaytest(db, OWNER, deck, { session_id: view.session.id, expected_version: view.session.version, action: { type: "keep" } });
+    view = changePlaytest(db, OWNER, deck, { session_id: view.session.id, expected_version: view.session.version,
+      action: { type: "token", oracle_id: treasure.oracle_id } });
+    const made = view.session.frame.objects[view.session.frame.zones.battlefield.at(-1)!]!;
+    assert.deepEqual([made.token, made.owner, view.session.cards[made.oracle_id]!.name, view.session.cards[made.oracle_id]!.type_line],
+      [true, 0, "Treasure", "Token Artifact — Treasure"]);
   } finally { db.close(); }
 });
 

@@ -311,10 +311,14 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
     const seat = overlayAnchor && !pile ? Array.from(frame.querySelectorAll<HTMLElement>('[data-play-seat]'))
       .find((el) => el.dataset.playSeat === overlayAnchor)?.getBoundingClientRect() : undefined;
     if (seat && overlayPlacement === 'popover') {
+      // It keeps inside the table: at its own width, and no lower than the bottom.
+      const width = overlayRef.current?.offsetWidth || 320;
+      const top = Math.min(seat.top - outer.top + FIT.seatStrip, outer.height - gap);
       const below: CSSProperties = {
-        insetInlineStart: Math.max(gap, Math.min(seat.left - outer.left, outer.width - 320 - gap)),
-        insetBlockStart: Math.min(seat.top - outer.top + FIT.seatStrip, outer.height - gap),
+        insetInlineStart: Math.max(gap, Math.min(seat.left - outer.left, outer.width - width - gap)),
+        insetBlockStart: top,
         maxInlineSize: outer.width - gap * 2,
+        maxBlockSize: Math.max(0, outer.height - top - gap),
       };
       setOverlayBox((prev) => prev && JSON.stringify(prev) === JSON.stringify(below) ? prev : below);
       return;
