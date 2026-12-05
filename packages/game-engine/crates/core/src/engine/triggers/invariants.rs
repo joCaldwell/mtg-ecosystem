@@ -1355,6 +1355,16 @@ fn validate_trigger_occurrence<'a>(
         return Err("snapshot mana witness occurrence invariant".into());
     }
     let subject = witness.subject();
+    let occurrence_subject = match witness {
+        // CR 122.6–7: settlement reports one balance change per holder and kind.
+        TriggerEventWitness::CounterChanged { change, holder, .. } => Some(
+            TriggerSubject::Counter(holder.object, change.counter.clone()),
+        ),
+        _ => match witness.block_pair() {
+            Some(pair) => Some(TriggerSubject::BlockPair(pair)),
+            None => subject.map(TriggerSubject::Object),
+        },
+    };
     let damage_member = match witness {
         TriggerEventWitness::DamageDealt { damage, .. } => Some(damage.id),
         _ => None,
@@ -1390,13 +1400,31 @@ fn validate_trigger_occurrence<'a>(
             CheckedOccurrence::Occurrence => None,
             CheckedOccurrence::HistoryMember(member) => Some(member),
         },
-        subject,
+        subject: occurrence_subject,
         damage: damage_member,
         group_player,
         group_source,
         attack_defender: witness.attack_defender_key(),
     }) {
         return Err("snapshot duplicate trigger occurrence".into());
+    }
+    // CR 603.2c: collection can see several views of one member. A member
+    // supplied by a witness can refuse a duplicate here, never distinguish it.
+    let single = witness.committed_member(|| retained_movement_member(txn, event, witness));
+    let group = match witness {
+        TriggerEventWitness::Grouped { members, .. } => members.as_slice(),
+        _ => &[],
+    };
+    if single
+        .into_iter()
+        .chain(
+            group
+                .iter()
+                .map(|member| WitnessMember::Actual(member.id.clone())),
+        )
+        .any(|member| !seen.insert_committed(event, source, ability, member))
+    {
+        return Err("snapshot duplicate committed trigger member".into());
     }
     // CR 400.7, 603.2c: a particular incarnation enters once and dies
     // once, even if a saved trigger gives it a second occurrence ID.
@@ -1417,6 +1445,46 @@ fn validate_trigger_occurrence<'a>(
         return Err("snapshot duplicate trigger movement".into());
     }
     Ok(())
+}
+
+fn retained_movement_member(
+    txn: &RulesTxn,
+    event: &TriggerOccurrenceId,
+    witness: &TriggerEventWitness,
+) -> Option<EventId> {
+    let TriggerOccurrenceId::Batch(occurrence) = event else {
+        return None;
+    };
+    let (object, enters) = match witness {
+        TriggerEventWitness::Entered { entrant, .. } => (entrant.object, true),
+        TriggerEventWitness::TokenEntered { object } => (*object, true),
+        TriggerEventWitness::Sacrificed { object, .. } => (object.object, false),
+        // Standalone damage already keys on its hit ID. Grouped hits keep
+        // their committed member IDs and are checked together above.
+        _ => return None,
+    };
+    txn.state
+        .rules
+        .history
+        .records
+        .iter()
+        .find_map(|row| match (&row.id, &row.fact) {
+            (
+                HistoryId::Actual(member),
+                HistoryFact::Moved {
+                    from,
+                    to,
+                    appearance,
+                    ..
+                },
+            ) if member.occurrence == *occurrence
+                && appearance.object == Some(object)
+                && *(if enters { to } else { from }) == Some(Zone::Battlefield) =>
+            {
+                Some(member.clone())
+            }
+            _ => None,
+        })
 }
 
 fn validate_trigger_entry(

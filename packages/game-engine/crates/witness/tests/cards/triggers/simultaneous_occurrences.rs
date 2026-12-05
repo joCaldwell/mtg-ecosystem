@@ -1,8 +1,15 @@
 use super::*;
+use mtg_contracts::StaticAbility;
+use mtg_contracts::kir::{
+    Atom, BlockingSubject, CombatRequirement, CounterKind, Pred, Scope, StaticEffect, StaticRule,
+};
 
 const SPEAKER: &str = record!("e4bacf1b-0a45-4c73-857d-dffadb7e6fa5");
 const VITO: &str = record!("7336a541-3ae9-4ab2-acb8-f574c0a5b3a9");
 const NIGHTHAWK: &str = record!("feb244f8-bcb1-44cf-9940-2719221a7309");
+const FEEDER: &str = record!("5b147eab-39dd-4c2a-8f59-d778037788aa");
+const AFFLICTION: &str = record!("411ba1a2-30bb-4618-b874-6be0d996f07d");
+const HOUND: &str = record!("d40fd63b-f55d-49f6-b4e5-a8d00f22e8e1");
 
 fn board_with_replacements(definitions: Vec<Definition>, step: TurnStep) -> Board {
     let mut catalog = FixtureCatalog::Witness.get().clone();
@@ -216,7 +223,13 @@ fn simultaneous_occurrences_counts_gains_for_distinct_players_and_honors_a_turn_
 }
 
 #[test]
-fn simultaneous_occurrences_granted_damage_groups_keep_each_source() {
+fn simultaneous_occurrences_damage_groups_keep_each_source_and_member() {
+    for granted in [false, true] {
+        check_damage_groups(granted);
+    }
+}
+
+fn check_damage_groups(granted: bool) {
     use mtg_contracts::kir::{Change, EventGroupBy, GrantedAbility, Pred, StaticEffect};
     const DORMANT: &str = record!("2bc3d5b2-076f-4e01-87be-28d7eb70a2db");
     // Use a checked grant with broader wording than the frozen card.
@@ -243,6 +256,11 @@ fn simultaneous_occurrences_granted_damage_groups_keep_each_source() {
             permanent_recipient: None,
         }),
     });
+    if !granted {
+        let printed = ability.clone();
+        grantor.static_abilities.remove(1);
+        grantor.triggered.push(printed);
+    }
     grantor.source_labels = None;
     grantor.capabilities = grantor.requirements();
     assert_eq!(definition_tiers(grantor).unwrap(), Tiers::EXECUTES);
@@ -269,13 +287,17 @@ fn simultaneous_occurrences_granted_damage_groups_keep_each_source() {
     let mut sources = Vec::new();
     for entry in &g.state.rules.stack {
         let StackKind::Triggered {
-            ability: EffectiveTriggerAbility::Granted { .. },
+            ability,
             witness: TriggerEventWitness::Grouped { members, .. },
             ..
         } = &entry.kind
         else {
-            panic!("expected a granted damage group");
+            panic!("expected a damage group");
         };
+        assert_eq!(
+            matches!(ability, EffectiveTriggerAbility::Granted { .. }),
+            granted
+        );
         let [member] = members.as_slice() else {
             panic!("one hit for each attacker");
         };
@@ -287,7 +309,381 @@ fn simultaneous_occurrences_granted_damage_groups_keep_each_source() {
     sources.sort();
     assert_eq!(sources, attackers);
     assert_recoverable_pending(&g);
+    let duplicate = duplicate_first_trigger(&g);
+    assert_forgery_rejected(&g, duplicate, "duplicate trigger occurrence");
+
+    // Keep both groups' sources and hits, but claim the second group's hit
+    // used the same committed member as the first group's.
+    let mut forged: Snapshot = strict_read(&g.snapshot().unwrap()).unwrap();
+    let [first, second] = forged.state.rules.stack.as_mut_slice() else {
+        unreachable!();
+    };
+    let (
+        StackKind::Triggered {
+            witness: TriggerEventWitness::Grouped { members: first, .. },
+            ..
+        },
+        StackKind::Triggered {
+            witness:
+                TriggerEventWitness::Grouped {
+                    members: second, ..
+                },
+            ..
+        },
+    ) = (&first.kind, &mut second.kind)
+    else {
+        unreachable!();
+    };
+    assert_eq!(first[0].id.occurrence, second[0].id.occurrence);
+    assert_ne!(first[0].id, second[0].id);
+    second[0].id = first[0].id.clone();
+    assert_forgery_rejected(&g, forged, "duplicate committed trigger member");
 
     settle(&mut g);
     assert_eq!(hand(&g, 1), hand_before + 2);
+}
+
+fn duplicate_first_trigger(g: &Game) -> Snapshot {
+    let mut snapshot: Snapshot = strict_read(&g.snapshot().unwrap()).unwrap();
+    let mut copy = snapshot.state.rules.stack[0].clone();
+    let StackKind::Triggered { trigger_id, .. } = &mut copy.kind else {
+        panic!("expected a trigger");
+    };
+    trigger_id.0 = snapshot.state.rules.next_trigger_id;
+    copy.id.0 = snapshot.state.rules.next_stack_id;
+    snapshot.state.rules.next_trigger_id += 1;
+    snapshot.state.rules.next_stack_id += 1;
+    snapshot.state.rules.stack.push(copy);
+    snapshot
+}
+
+fn checked_observer(definition: &mut Definition, pattern: EventPattern) {
+    definition.triggered[0].condition = TriggerCondition::on(pattern);
+    definition.source_labels = None;
+    definition.capabilities = definition.requirements();
+    assert_eq!(definition_tiers(definition).unwrap(), Tiers::EXECUTES);
+}
+
+fn order_and_restore(g: &mut Game, count: usize) {
+    let order = Driver::request(g, u64::MAX);
+    assert_eq!(order.reason, Reason::OrderTriggers);
+    assert_eq!(order.candidates.len(), count);
+    assert_eq!(g.state.rules.pending_triggers.len(), count);
+    assert_recoverable_pending(g);
+    let indices = (0..u32::try_from(count).unwrap()).collect();
+    g.respond(order.player, order.id, Answer::Order { order: indices })
+        .unwrap();
+    assert_eq!(Driver::request(g, u64::MAX).reason, Reason::Priority);
+    assert_eq!(g.state.rules.stack.len(), count);
+    assert_recoverable_pending(g);
+    assert_forgery_rejected(
+        g,
+        duplicate_first_trigger(g),
+        "duplicate trigger occurrence",
+    );
+}
+
+fn counter_placement(counter: CounterKind) -> EventPattern {
+    EventPattern::CountersPlaced {
+        object: Pred::default(),
+        counter,
+        placer: None,
+    }
+}
+
+fn alternative(first: EventPattern, second: EventPattern) -> EventPattern {
+    EventPattern::AnyOf {
+        first: Box::new(first),
+        second: Box::new(second),
+    }
+}
+
+fn counter_observer_game(pattern: EventPattern, observes_entry: bool) -> Game {
+    let mut definitions = compiled(&[IMPACT_TREMORS, FEEDER, AFFLICTION], false);
+    checked_observer(&mut definitions[0], pattern);
+    let mut g = Game::new(prepare(
+        board_with_replacements(definitions, TurnStep::PrecombatMain)
+            .permanent_or_hand("Spike Feeder", 0, 0, true)
+            .permanent_or_hand("Forest", 0, 0, false)
+            .permanent_or_hand("Forest", 0, 0, false)
+            .permanent_or_hand("Forest", 0, 0, false)
+            .permanent_or_hand("Grim Affliction", 0, 0, true)
+            .permanent_or_hand("Swamp", 0, 0, false)
+            .permanent_or_hand("Swamp", 0, 0, false)
+            .permanent_or_hand("Swamp", 0, 0, false)
+            .permanent_or_hand("Impact Tremors", 0, 0, !observes_entry)
+            .permanent_or_hand("Mountain", 0, 0, false)
+            .permanent_or_hand("Mountain", 0, 0, false),
+    ));
+    Driver::cast(&mut g, CardId(0));
+    Driver::pay(&mut g, &[1, 2, 3]);
+    g
+}
+
+fn proliferate_feeder(g: &mut Game) {
+    settle(g);
+    Driver::cast(g, CardId(8));
+    Driver::pay(g, &[9, 10]);
+    settle(g);
+    let feeder = Driver::object(g, 0);
+    Driver::cast(g, CardId(4));
+    Driver::pick_object(g, feeder);
+    Driver::pay(g, &[5, 6, 7]);
+    crate::proliferate(g, 0, &[(feeder, true)], None);
+}
+
+/// Checked observers watch both kinds that Grim Affliction proliferates
+/// and the two balance changes when state-based actions remove the pair.
+#[test]
+fn simultaneous_occurrences_counters_keep_each_kind() {
+    use CounterKind::{MinusOneMinusOne, PlusOnePlusOne};
+    let falling = |counter| EventPattern::CounterThreshold {
+        object: Pred::default(),
+        counter,
+        threshold: 2,
+        increasing: false,
+    };
+    for increasing in [true, false] {
+        let pattern = if increasing {
+            alternative(
+                counter_placement(PlusOnePlusOne),
+                counter_placement(MinusOneMinusOne),
+            )
+        } else {
+            alternative(falling(PlusOnePlusOne), falling(MinusOneMinusOne))
+        };
+        let mut g = counter_observer_game(pattern, false);
+        proliferate_feeder(&mut g);
+        let count = if increasing { 3 } else { 2 };
+        order_and_restore(&mut g, count);
+        let rows: Vec<_> = g
+            .state
+            .rules
+            .stack
+            .iter()
+            .map(|entry| {
+                let StackKind::Triggered {
+                    witness: TriggerEventWitness::CounterChanged { member, change, .. },
+                    ..
+                } = &entry.kind
+                else {
+                    panic!("expected a counter balance change");
+                };
+                (member, change)
+            })
+            .collect();
+        let plus_kind = rows
+            .iter()
+            .find(|(_, change)| change.counter == PlusOnePlusOne)
+            .unwrap();
+        let minus = rows
+            .iter()
+            .find(|(member, change)| {
+                member.occurrence == plus_kind.0.occurrence && change.counter == MinusOneMinusOne
+            })
+            .unwrap();
+        assert_ne!(plus_kind.0, minus.0);
+        let balances =
+            |change: &mtg_core::CounterChange| (change.previous.clone(), change.current.clone());
+        if increasing {
+            assert_eq!(balances(plus_kind.1), (2.into(), 3.into()));
+            assert_eq!(balances(minus.1), (1.into(), 2.into()));
+        } else {
+            assert_eq!(balances(plus_kind.1), (3.into(), 1.into()));
+            assert_eq!(balances(minus.1), (2.into(), 0.into()));
+            let mut forged = duplicate_first_trigger(&g);
+            // Keep the other kind absent, so only the shared member can
+            // catch this copy of a valid decrease.
+            forged.state.rules.stack.remove(1);
+            let StackKind::Triggered {
+                witness: TriggerEventWitness::CounterChanged { change, .. },
+                ..
+            } = &mut forged.state.rules.stack[1].kind
+            else {
+                unreachable!();
+            };
+            change.counter = if change.counter == PlusOnePlusOne {
+                MinusOneMinusOne
+            } else {
+                PlusOnePlusOne
+            };
+            assert_forgery_rejected(&g, forged, "duplicate committed trigger member");
+        }
+        let opponent_life = life(&g, 1);
+        settle(&mut g);
+        assert_eq!(life(&g, 1), plus(&opponent_life, -(count as i64)));
+    }
+}
+
+#[test]
+fn simultaneous_occurrences_entry_and_placement_share_one_member() {
+    let mut g = counter_observer_game(
+        alternative(
+            EventPattern::Enters { object: creature() },
+            counter_placement(CounterKind::PlusOnePlusOne),
+        ),
+        true,
+    );
+    drive(&mut g, &[], triggered);
+    assert_eq!(g.state.rules.stack.len(), 1);
+    assert_recoverable_pending(&g);
+
+    let mut forged = duplicate_first_trigger(&g);
+    let StackKind::Triggered {
+        witness: TriggerEventWitness::Entered { entrant, .. },
+        ..
+    } = &forged.state.rules.stack[0].kind
+    else {
+        panic!("expected one refined entry witness");
+    };
+    let (member, change, holder) = forged
+        .state
+        .rules
+        .history
+        .records
+        .iter()
+        .find_map(|row| match (&row.id, &row.fact) {
+            (
+                mtg_core::HistoryId::Actual(member),
+                HistoryFact::CountersPlaced {
+                    change,
+                    holder: Some(holder),
+                    ..
+                },
+            ) if holder.object == entrant.object && change.with_entry.is_some() => {
+                Some((member.clone(), change.clone(), holder.clone()))
+            }
+            _ => None,
+        })
+        .expect("the genuine placement attached to this entry");
+    let StackKind::Triggered {
+        witness, binding, ..
+    } = &mut forged.state.rules.stack[1].kind
+    else {
+        unreachable!();
+    };
+    *binding = serde_json::from_value(serde_json::json!({
+        "players": { "controller_of_event_object": holder.controller },
+        "amounts": { "occurrence": change.delta() }
+    }))
+    .unwrap();
+    *witness = TriggerEventWitness::CounterChanged {
+        member,
+        change,
+        holder,
+    };
+    assert_forgery_rejected(&g, forged, "duplicate committed trigger member");
+}
+
+fn creature() -> Pred {
+    Pred(vec![Atom::Type {
+        kind: CardKind::Creature,
+    }])
+}
+
+/// A checked observer outside combat sees two declarations sharing a
+/// blocker. Each declaration still triggers once if it matches both sides.
+#[test]
+fn simultaneous_occurrences_block_pairs_keep_both_creatures() {
+    let block = |subject| EventPattern::BlockingPair {
+        subject,
+        attacker: creature(),
+        blocker: creature(),
+    };
+    for both_sides in [false, true] {
+        let mut definitions = compiled(&[IMPACT_TREMORS, HOUND], false);
+        let pattern = if both_sides {
+            alternative(
+                block(BlockingSubject::Attacker),
+                block(BlockingSubject::Blocker),
+            )
+        } else {
+            block(BlockingSubject::Attacker)
+        };
+        checked_observer(&mut definitions[0], pattern);
+        let hound = &mut definitions[1];
+        hound.triggered.clear();
+        hound.static_abilities.push(StaticAbility {
+            functioning_zone: FunctioningZone::Battlefield,
+            effect: StaticEffect::Rule {
+                condition: None,
+                rule: StaticRule::Combat {
+                    affects: Scope::Source,
+                    requirement: CombatRequirement::UnlimitedBlocks,
+                },
+            },
+        });
+        hound.source_labels = None;
+        hound.capabilities = hound.requirements();
+        let mut g = Game::new(prepare(
+            board_with_replacements(definitions, TurnStep::BeginningCombat)
+                .permanent_or_hand("Impact Tremors", 0, 0, false)
+                .permanent_or_hand("Grizzly Bears", 0, 0, false)
+                .permanent_or_hand("Grizzly Bears", 0, 0, false)
+                .permanent_or_hand("Ashmouth Hound", 1, 1, false),
+        ));
+        let [a, b, blocker_id] = [1, 2, 3].map(|n| Driver::object(&g, n));
+        drive(&mut g, &[a, b], |g| {
+            matches!(g.state.rules.frame, Frame::Blockers { .. })
+        });
+        let d = Driver::request(&mut g, u64::MAX);
+        assert_eq!(d.reason, Reason::Blockers);
+        let answer = d.block(vec![(blocker_id, a), (blocker_id, b)]);
+        g.respond(d.player, d.id, answer).unwrap();
+        order_and_restore(&mut g, 2);
+        let mut attackers: Vec<_> = g
+            .state
+            .rules
+            .stack
+            .iter()
+            .map(|entry| match &entry.kind {
+                StackKind::Triggered {
+                    witness:
+                        TriggerEventWitness::BlockedCreature {
+                            blocker, attacker, ..
+                        }
+                        | TriggerEventWitness::BlockedByCreature {
+                            blocker, attacker, ..
+                        },
+                    ..
+                } => {
+                    assert_eq!(blocker.object, blocker_id);
+                    attacker.object
+                }
+                _ => panic!("expected a block pair"),
+            })
+            .collect();
+        attackers.sort();
+        assert_eq!(attackers, [a, b]);
+
+        if both_sides {
+            let mut forged = duplicate_first_trigger(&g);
+            let StackKind::Triggered {
+                witness, binding, ..
+            } = &mut forged.state.rules.stack[2].kind
+            else {
+                unreachable!();
+            };
+            let TriggerEventWitness::BlockedCreature {
+                blocker,
+                attacker,
+                controller_at_match,
+            } = witness
+            else {
+                panic!("collection starts with the blocker's side");
+            };
+            let mut wire = serde_json::to_value(&*binding).unwrap();
+            wire["players"]["controller_of_event_object"] =
+                serde_json::to_value(blocker.controller).unwrap();
+            wire["objects"]["combat_counterpart"]["facts"] =
+                serde_json::to_value(&*blocker).unwrap();
+            *binding = serde_json::from_value(wire).unwrap();
+            *witness = TriggerEventWitness::BlockedByCreature {
+                blocker: blocker.clone(),
+                attacker: attacker.clone(),
+                controller_at_match: *controller_at_match,
+            };
+            assert_forgery_rejected(&g, forged, "duplicate trigger occurrence");
+        }
+    }
 }
