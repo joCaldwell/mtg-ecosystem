@@ -7,14 +7,13 @@ import { CountPrompt } from "./CountPrompt.tsx";
 import { HotkeySheet } from "./HotkeySheet.tsx";
 import { LibraryLook, type LookPlaces } from "./LibraryLook.tsx";
 import { LIBRARY_VERBS, LibraryPanel, type LibraryVerb } from "./LibraryPanel.tsx";
-import { NewGameDialog } from "./NewGameDialog.tsx";
 import { drawOffer, type DrawOfferDeps } from "./drawOffer.ts";
 import { decodeToggles, nextTurn, stepBack, stepForward } from "./phaseTrack.ts";
 import { playtestActions, type Destination } from "./playAdapter.ts";
 import {
   PLAYER_SEAT, allKept, buildModel, cardMaker, openingOf, openingStateOf, opponentsOf, ownedIds, playsDeck, seatId, seatName, seatOf, type ModelOptions,
 } from "./playModel.ts";
-import { TableBar, type TableSettings } from "./PlaytestBar.tsx";
+import { RuleMenu, TableBar, type TableSettings } from "./PlaytestBar.tsx";
 import { PlaytestLog } from "./PlaytestLog.tsx";
 import { PlaytestNotes } from "./PlaytestNotes.tsx";
 import { ProliferateDialog } from "./ProliferateDialog.tsx";
@@ -31,7 +30,7 @@ const DRAWN_MARK_MS = 3000;
 const DRAW_UNDO_MS = 3000;
 const DEFAULT_SETTINGS: TableSettings = { textCards: false, activation: "click" };
 type Build = (latest: PlaytestView) => PlaytestAction | null;
-type Dialogs = "restart" | "token" | "library" | "roll" | "proliferate" | "hotkeys" | null;
+type Dialogs = "token" | "library" | "roll" | "proliferate" | "hotkeys" | null;
 
 function decodeSettings(raw: string | null): TableSettings {
   try {
@@ -147,7 +146,15 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
       if (action.deck_id !== null) setFocus(seatId(action.seat));
       return;
     }
+    // A new game opens on your opening hand, with nothing of the last one open.
+    if (action.type === "new-game") {
+      setFocus(null);
+      setViewer(null);
+      setSplitting(null);
+    }
   }
+  // One undo step, so undo returns to the game it replaced.
+  const newGame = () => { if (!busy) act({ type: "new-game" }); };
   // Any other change to the table retires the draw's Undo offer.
   useEffect(() => { offer.seen(v); }, [v, offer]);
   useEffect(() => {
@@ -289,7 +296,7 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
       e.preventDefault();
       if (live) act({ type: "shuffle", ...mine });
     },
-    "shift+n": () => setDialog("restart"),
+    "shift+n": newGame,
     r: () => setDialog("roll"),
     "?": () => setDialog("hotkeys"),
     z: undo,
@@ -314,6 +321,8 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
   const bottomNote = `${seatId(side)}-bottom`;
   const prompt = !playing ? (
     <section className={styles.opening} aria-label={side ? `${seatName(v, side)}: opening hand` : "Opening hand"}>
+      {/* The rule is the table's, changeable until your own hand is kept. */}
+      {!started && <span className={styles.ruleSlot}><RuleMenu className={styles.rule} view={v} busy={busy} act={act} /></span>}
       {opening.mulligans > 0 && <span className={styles.setAside}>
         <span className={styles.backs} aria-hidden="true">
           {Array.from({ length: Math.min(opening.mulligans, 3) }, (_, i) => <span key={i} style={{ "--i": i } as CSSProperties} />)}
@@ -363,7 +372,7 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
         side={side} live={live} busy={busy} status={c.status} error={c.error} failure={c.failure} landed={c.landed}
         onRetrySave={() => void c.retrySave()} onReload={() => void c.reload()} won={won}
         settings={settings} onSettings={setSettings} toggles={toggles} onToggles={setToggles}
-        drawer={drawer} onDrawer={setDrawer} act={act} onDialog={setDialog}
+        drawer={drawer} onDrawer={setDrawer} act={act} onDialog={setDialog} onNewGame={newGame}
         onDrawSeveral={() => askCount("draw")} onCreateToken={() => openToken(side)}
         onOpponents={play.setOpponents} onDayNight={play.setDayNight} />
       <div className={styles.area}>
@@ -425,11 +434,6 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
           }}
         />
       </div>
-      {dialog === "restart" && (
-        <NewGameDialog deckName={s.deck_name} commanders={deck.cards.filter((x) => x.role === "commander" && !x.maybe)}
-          initialMode={f.opening.mode} replaces="table" keepsDraft={!!c.ui.draft.text} busy={busy}
-          onStart={(mode) => { setDialog(null); void c.start(mode, true); }} onClose={() => setDialog(null)} />
-      )}
       {dialog === "roll" && (
         <RollDialog rolls={rolls} onRoll={(roll) => setRolls((previous) => [roll, ...previous].slice(0, 12))}
           onClose={() => setDialog(null)} />

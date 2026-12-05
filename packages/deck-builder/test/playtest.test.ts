@@ -1402,3 +1402,34 @@ test("an active seat that leaves keeps its turn without acting: the step moves, 
     assert.deepEqual([f().active, f().turn], [0, 2]);
   }
 });
+
+test("a new game is one undo step under the table's rule, dealt from the saved deck", () => {
+  const t = table([], 2);
+  t.act({ type: "draw", count: 2 });
+  const before = t.view.session;
+  // The saved deck changes after the game began.
+  add(t.db, t.deck, "id-ball");
+  t.act({ type: "new-game" });
+  let s = t.view.session;
+  assert.equal(s.id, before.id);
+  assert.equal(s.frame.opening.stage, "choosing");
+  assert.equal(s.frame.opening.mode, "practice");
+  assert.equal(s.frame.turn, 0);
+  assert.equal(s.frame.zones.hand.length, 7);
+  assert.deepEqual(s.frame.stats, { drawn: 0, lands: 0, spells: 0, since_turn: null });
+  assert.deepEqual(s.frame.opponents.map((o) => [o.life, o.deck]), [[40, null], [40, null]]);
+  assert.ok(Object.values(s.frame.objects).some((o) => o.oracle_id === "id-ball"));
+  assert.ok(s.deck_revision > before.deck_revision);
+  assert.equal(s.log.at(-1)!.kind, "new-game");
+  assert.ok(t.view.computed.can_undo);
+  // Undo restores the old game whole; redo deals the new one again.
+  t.act({ type: "undo" });
+  s = t.view.session;
+  assert.deepEqual(s.frame, before.frame);
+  assert.ok(s.cards["id-ball"]);
+  t.act({ type: "redo" });
+  assert.equal(t.view.session.frame.opening.stage, "choosing");
+  // Allowed while a hand is still being chosen, as often as wanted.
+  t.act({ type: "new-game" });
+  assert.equal(t.view.session.frame.zones.hand.length, 7);
+});

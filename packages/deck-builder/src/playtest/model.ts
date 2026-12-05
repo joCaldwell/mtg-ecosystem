@@ -219,7 +219,7 @@ const SHARED_ZONES: ReadonlySet<Zone> = new Set(["battlefield", "stack"]);
 export const LOG_KINDS = [
   "draw", "mill", "reveal", "look", "land", "cast", "resolve", "move", "token", "shuffle", "face-down", "face-up",
   "counter", "proliferate", "player-counter", "life", "designation", "day-night", "top-revealed", "mulligan", "keep",
-  "opponents", "attack", "combat-damage", "commander-damage", "control", "defeat", "deck",
+  "opponents", "attack", "combat-damage", "commander-damage", "control", "defeat", "deck", "new-game",
 ] as const;
 export type PlaytestLogKind = (typeof LOG_KINDS)[number];
 /** One thing that happened, as data; the client words it. Cards are oracle
@@ -442,6 +442,9 @@ export const actionSchema = z.discriminatedUnion("type", [
   /** An opponent plays one of your decks, or, with null, goes back to the
    * board alone. */
   z.object({ type: z.literal("seat-deck"), seat: opponentSeat, deck_id: z.number().int().min(1).nullable() }),
+  /** Deals the saved deck afresh under the table's mulligan rule, as one
+   * undo step: undo returns to the game it replaced. */
+  z.object({ type: z.literal("new-game") }),
   moveAction,
   tapAction,
   counterAction,
@@ -608,6 +611,27 @@ export function dealDeck(f: Frame, cards: SeatDeck["cards"], seat: number) {
   const shuffled = shuffle(library);
   f.zones.hand.push(...shuffled.splice(0, 7));
   f.zones.library.push(...shuffled);
+}
+/** A new game's table: the deck dealt to you, board-only opponents. */
+export function newGameFrame(mode: Mode, opponents: number, cards: SeatDeck["cards"]): Frame {
+  const frame: Frame = {
+    step: 0,
+    objects: {},
+    zones: Object.fromEntries(ZONES.map((z) => [z, [] as string[]])) as Frame["zones"],
+    life: 40,
+    player: { counters: {}, monarch: false, initiative: false, top_revealed: false, commander_damage: {} },
+    opponents: Array.from({ length: opponents }, (_, i) => makeOpponent(i + 1)),
+    day_night: "neither",
+    revealed: null,
+    stats: { drawn: 0, lands: 0, spells: 0, since_turn: null },
+    turn: 0,
+    active: 0,
+    phase: "main",
+    fired: { untap: false, draw: false },
+    opening: { stage: "choosing", mode, mulligans: 0, bottom: [] },
+  };
+  dealDeck(frame, cards, 0);
+  return frame;
 }
 /** Turns pass in seat order among the seats that take them. */
 function nextSeat(f: Frame): number {
@@ -963,6 +987,7 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
     !openingActions.includes(action.type) &&
     action.type !== "opponents" &&
     action.type !== "seat-deck" &&
+    action.type !== "new-game" &&
     !reorderingHand &&
     !(
       action.type === "edit" &&
@@ -1439,6 +1464,15 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
         Object.assign(o, { deck: { id: deck.id, name: deck.name }, life: 40, opening: { stage: "choosing", mulligans: 0, bottom: [] } });
       }
       log.push({ kind: "deck", target: action.seat, on: !!deck, ...(deck ? { name: deck.name.slice(0, 60) } : {}) });
+      break;
+    }
+    case "new-game": {
+      if (deck?.id !== session.deck_id) throw new ServiceError("A new game deals this table's own deck");
+      // The cards stay known to the games undo returns to.
+      for (const { card } of deck.cards) session.cards[card.oracle_id] = card;
+      // As many seats as now, board-only, as a started session seats them.
+      session.frame = newGameFrame(f.opening.mode, f.opponents.length, deck.cards);
+      log.push({ kind: "new-game" });
       break;
     }
   }

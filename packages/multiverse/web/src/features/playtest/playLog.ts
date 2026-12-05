@@ -10,10 +10,13 @@ export type LogPart = string | { readonly oracle: string; readonly name: string 
 export interface LogLine { key: string; parts: LogPart[]; text: string }
 export interface LogTurn { turn: number; label: string; counts: TurnCounts; lines: LogLine[] }
 
-/** The entries of the current timeline: the session keeps undone entries for
- * redo, and each entry names the step that produced it. */
+/** The entries of the current game's timeline: the session keeps undone
+ * entries for redo, and each entry names the step that produced it. A new
+ * game starts its own log; undoing it shows the game before. */
 export function visibleLog(session: Session): LogEntry[] {
-  return session.log.filter((entry) => entry.step <= session.frame.step);
+  const log = session.log.filter((entry) => entry.step <= session.frame.step);
+  const start = log.map((entry) => entry.kind).lastIndexOf("new-game");
+  return log.slice(start + 1);
 }
 
 const COUNTED = { draw: "drawn", land: "lands", cast: "spells" } as const;
@@ -200,5 +203,6 @@ function sentence(session: Session, raw: LogEntry): LogPart[] {
     case "mulligan": return [entry.count ? `Mulliganed to ${entry.count}` : "Mulliganed"];
     case "keep": return entry.count ? line(`Kept ${entry.value}, bottomed `) : [`Kept ${entry.value}`];
     case "deck": return [entry.on ? `Dealt ${entry.name ?? "a deck"} to ${who}` : `Put ${who} back to board only`];
+    case "new-game": return ["Started a new game"];
   }
 }

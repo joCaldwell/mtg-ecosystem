@@ -14,8 +14,7 @@ import {
   applyAction,
   checkSaveRoom,
   actionSchema,
-  dealDeck,
-  makeOpponent,
+  newGameFrame,
   MAX_OPPONENTS,
   uiSchema,
   view,
@@ -234,32 +233,9 @@ export function startPlaytest(
     }
     const deck = getDeck(db, actor, deckId),
       cards: Record<string, TableCard> = {};
-    const frame: Frame = {
-      step: 0,
-      objects: {},
-      zones: Object.fromEntries(
-        ZONES.map((z) => [z, [] as string[]]),
-      ) as Frame["zones"],
-      life: 40,
-      player: { counters: {}, monarch: false, initiative: false, top_revealed: false, commander_damage: {} },
-      opponents: Array.from({ length: opponentCount(db, actor) }, (_, i) => makeOpponent(i + 1)),
-      day_night: "neither",
-      revealed: null,
-      stats: { drawn: 0, lands: 0, spells: 0, since_turn: null },
-      turn: 0,
-      active: 0,
-      phase: "main",
-      fired: { untap: false, draw: false },
-      opening: {
-        stage: "choosing",
-        mode: parsed.data.mode as Mode,
-        mulligans: 0,
-        bottom: [],
-      },
-    };
     const dealt = deckCards(db, actor, deck.cards);
     for (const { card } of dealt) cards[card.oracle_id] = card;
-    dealDeck(frame, dealt, 0);
+    const frame = newGameFrame(parsed.data.mode as Mode, opponentCount(db, actor), dealt);
     const session: PlaytestSession = {
       format: 1,
       id: randomUUID(),
@@ -339,14 +315,21 @@ export function changePlaytest(
       setSetting(db, actor, OPPONENTS_SETTING, String(action.count));
       return view(s);
     }
+    // A new game is dealt from the deck as it is saved now.
+    const own = action.type === "new-game" ? getDeck(db, actor, deckId) : null;
     applyAction(
       s,
       action,
       action.type === "token" && action.oracle_id
         ? tableCard(db, actor, action.oracle_id)
         : undefined,
-      action.type === "seat-deck" && action.deck_id !== null ? seatDeck(db, actor, action.deck_id) : undefined,
+      own ? { id: deckId, name: own.deck.name, cards: deckCards(db, actor, own.cards) }
+        : action.type === "seat-deck" && action.deck_id !== null ? seatDeck(db, actor, action.deck_id) : undefined,
     );
+    if (own) {
+      s.deck_name = own.deck.name;
+      s.deck_revision = own.deck.revision;
+    }
     s.ui.selected = s.ui.selected.filter((id) => !!s.frame.objects[id]);
     if (s.ui.pinned && !s.frame.objects[s.ui.pinned]) s.ui.pinned = null;
     bump(s);
