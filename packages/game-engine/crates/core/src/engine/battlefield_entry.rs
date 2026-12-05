@@ -168,7 +168,11 @@ impl RulesTxn {
     }
 
     #[inline]
-    pub(super) fn can_pay_entry_life(&self, controller: PlayerId, amount: &Quantity) -> bool {
+    pub(super) fn can_pay_entry_life(
+        &self,
+        controller: PlayerId,
+        amount: &Quantity,
+    ) -> Result<bool, String> {
         can_pay_entry_life(self, controller, amount)
     }
 
@@ -195,7 +199,7 @@ impl RulesTxn {
         controller: PlayerId,
         _entrant: ObjectId,
         choice: &EntryChoice,
-    ) -> bool {
+    ) -> Result<bool, String> {
         entry_choice_open(self, controller, _entrant, choice)
     }
 
@@ -234,7 +238,7 @@ impl RulesTxn {
         controller: PlayerId,
         entrant: ObjectId,
         choice: &EntryChoice,
-    ) -> Option<Decision<Rules>> {
+    ) -> Result<Option<Decision<Rules>>, String> {
         entry_choice_decision(self, controller, entrant, choice)
     }
 
@@ -448,7 +452,7 @@ fn apply_entry_replacements(
         // the entrant's already offered payment.
         entrant.tapped |= match modifiers.accepted {
             Some(accepted) => !accepted,
-            None if !txn.entry_choice_open(entrant.controller, previous, &choice) => true,
+            None if !txn.entry_choice_open(entrant.controller, previous, &choice)? => true,
             None => {
                 return Err("payable entry requires a battlefield entry continuation".into());
             }
@@ -663,9 +667,12 @@ fn entry_life_cost(txn: &RulesTxn, object: ObjectId) -> Result<Option<Quantity>,
         _ => None,
     })
 }
-fn can_pay_entry_life(txn: &RulesTxn, controller: PlayerId, amount: &Quantity) -> bool {
-    txn.is_live(controller)
-        && txn.state.rules.players[usize::from(controller.0)].can_pay_life(amount)
+fn can_pay_entry_life(
+    txn: &RulesTxn,
+    controller: PlayerId,
+    amount: &Quantity,
+) -> Result<bool, String> {
+    Ok(txn.is_live(controller) && txn.can_pay_life(controller, amount)?)
 }
 fn entry_reveal_candidates(
     txn: &RulesTxn,
@@ -696,11 +703,11 @@ fn entry_choice_open(
     controller: PlayerId,
     _entrant: ObjectId,
     choice: &EntryChoice,
-) -> bool {
-    match choice {
-        EntryChoice::Life(amount) => txn.can_pay_entry_life(controller, amount),
+) -> Result<bool, String> {
+    Ok(match choice {
+        EntryChoice::Life(amount) => txn.can_pay_entry_life(controller, amount)?,
         EntryChoice::Reveal(_) => txn.is_live(controller),
-    }
+    })
 }
 fn entry_payment_decision(
     txn: &RulesTxn,
@@ -771,17 +778,17 @@ fn entry_choice_decision(
     controller: PlayerId,
     entrant: ObjectId,
     choice: &EntryChoice,
-) -> Option<Decision<Rules>> {
-    match choice {
+) -> Result<Option<Decision<Rules>>, String> {
+    Ok(match choice {
         EntryChoice::Life(amount) => txn
-            .can_pay_entry_life(controller, amount)
+            .can_pay_entry_life(controller, amount)?
             .then(|| txn.entry_payment_decision(controller, entrant)),
         EntryChoice::Reveal(filter) => {
             let cards = txn.entry_reveal_candidates(controller, entrant, filter);
             txn.is_live(controller)
                 .then(|| txn.entry_reveal_decision(controller, entrant, &cards))
         }
-    }
+    })
 }
 fn entry_reveal_answer(
     input: &PendingInput,
@@ -803,10 +810,11 @@ fn begin_battlefield_entry(
     force_tapped: bool,
 ) -> Result<(), String> {
     let controller = txn.current(object)?.controller;
-    if txn
-        .entry_choice(entry_face(object, &cause))?
-        .is_some_and(|choice| txn.entry_choice_open(controller, object, &choice))
-    {
+    let open = match txn.entry_choice(entry_face(object, &cause))? {
+        Some(choice) => txn.entry_choice_open(controller, object, &choice)?,
+        None => false,
+    };
+    if open {
         let resume = txn.save_frame(resume);
         txn.rules_mut().frame = Frame::BattlefieldEntry {
             entry: Box::new(PendingEntry {
@@ -874,7 +882,7 @@ fn battlefield_entry_request(
     let choice = txn
         .entry_choice(entry_face(entry.object, &entry.cause))?
         .ok_or("missing entry choice")?;
-    Ok(txn.entry_choice_decision(entry.controller, entry.object, &choice))
+    txn.entry_choice_decision(entry.controller, entry.object, &choice)
 }
 fn battlefield_entry_step(txn: &mut RulesTxn, entry: PendingEntry) -> Result<(), String> {
     let resume = txn.saved_frame(entry.resume)?.clone();
@@ -886,7 +894,7 @@ fn battlefield_entry_step(txn: &mut RulesTxn, entry: PendingEntry) -> Result<(),
     let choice = txn
         .entry_choice(entry_face(entry.object, &entry.cause))?
         .ok_or("missing entry choice")?;
-    let payment = if txn.entry_choice_open(entry.controller, entry.object, &choice) {
+    let payment = if txn.entry_choice_open(entry.controller, entry.object, &choice)? {
         let input = input.ok_or("missing entry decision")?;
         if input.player != entry.controller {
             return Err("wrong entering controller".into());

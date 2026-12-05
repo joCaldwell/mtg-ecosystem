@@ -226,6 +226,7 @@ mod tests {
                 restricted_mana: vec![],
                 hand_count: 0,
                 library_count: 0,
+                restrictions: vec![],
             }],
             objects: vec![],
             stack: vec![],

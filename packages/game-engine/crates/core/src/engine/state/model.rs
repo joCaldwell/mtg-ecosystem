@@ -53,9 +53,6 @@ pub struct Player {
     pub last_known: Option<PlayerLastKnown>,
 }
 impl Player {
-    pub fn can_pay_life(&self, amount: &Quantity) -> bool {
-        *amount == Quantity::zero() || (*amount > Quantity::zero() && self.life >= *amount)
-    }
     pub(in crate::engine) fn lose_life(&mut self, amount: &Quantity) -> (Quantity, Quantity) {
         let previous = self.life.clone();
         self.life.subtract(amount);
