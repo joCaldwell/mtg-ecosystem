@@ -1234,7 +1234,9 @@ fn private_top_selection_replays_and_hides_bottom_order() {
             let hand = Driver::object(&g, original[1].0);
             answer(&mut g, 0, Reason::ChooseInspected, &[hand]);
             assert_eq!(next_choice(&mut g).reason, Reason::OrderLibraryBottom);
-            private_to(&mut g, 0, size);
+            // CR 608.2c: the chosen card is already in the hand; the
+            // chooser orders the rest it still sees.
+            private_to(&mut g, 0, size - 1);
             let order_wait = observation(&g, 1);
             checked(&g);
             assert_recoverable((&g).into());
@@ -3236,35 +3238,26 @@ fn private_top_selection_reveals_only_the_optional_match_before_bottom_ordering(
             let original = library(&game, 0);
             let taken = Driver::object(&game, original[0].0);
             answer(&mut game, 0, Reason::ChooseInspected, &[taken]);
-            assert_eq!(next_choice(&mut game).reason, Reason::OrderLibraryBottom);
             let identity = identity_in(&game.prepared.catalog, eligible);
-            let ordered = (1..4)
-                .map(|seat| {
-                    let o = observation(&game, seat);
-                    assert_eq!(
-                        o.view.revealed_library_cards,
-                        vec![(PlayerId(0), identity.clone())]
-                    );
-                    assert!(o.view.known_library_positions.is_empty());
-                    o
-                })
-                .collect::<Vec<_>>();
-            assert_recoverable((&game).into());
-            let order = objects(&game, &[original[3].0, original[2].0, original[1].0]);
-            answer(&mut game, 0, Reason::OrderLibraryBottom, &order);
+            // CR 608.2c: the revealed card goes to the hand before the rest
+            // are ordered, so a commander's return is asked first (CR 903.9b).
             if commander {
                 let d = next_choice(&mut game);
                 assert!(
                     matches!(d.reason, Reason::CommanderReturn { object: Some(named), .. }
                     if named == taken)
                 );
+                // The revealed card is still on top of the library, shown to
+                // every seat (CR 701.20a, 903.9b).
                 for seat in 1..4 {
                     let o = observation(&game, seat);
-                    assert_eq!(
-                        o.view.revealed_library_cards,
-                        vec![(PlayerId(0), identity.clone())]
-                    );
-                    assert!(o.view.known_library_positions.is_empty());
+                    let known = o
+                        .view
+                        .known_library_positions
+                        .iter()
+                        .map(|p| (p.library_owner, p.position, p.oracle_id.clone()))
+                        .collect::<Vec<_>>();
+                    assert_eq!(known, [(PlayerId(0), 1, identity.clone())]);
                 }
                 assert_recoverable((&game).into());
                 let response = d
@@ -3274,6 +3267,24 @@ fn private_top_selection_reveals_only_the_optional_match_before_bottom_ordering(
                     .unwrap();
                 game.respond(d.player, d.id, response).unwrap();
             }
+            assert_eq!(next_choice(&mut game).reason, Reason::OrderLibraryBottom);
+            // The revealed card is in its owner's hand, known to every seat
+            // (CR 701.20a); the cards being ordered stay hidden.
+            let ordered = (1..4)
+                .map(|seat| {
+                    let o = observation(&game, seat);
+                    assert!(o.view.revealed_library_cards.is_empty());
+                    assert_eq!(
+                        o.view.known_searched_hand,
+                        vec![(PlayerId(0), identity.clone())]
+                    );
+                    assert!(o.view.known_library_positions.is_empty());
+                    o
+                })
+                .collect::<Vec<_>>();
+            assert_recoverable((&game).into());
+            let order = objects(&game, &[original[3].0, original[2].0, original[1].0]);
+            answer(&mut game, 0, Reason::OrderLibraryBottom, &order);
             settle(&mut game);
             assert_eq!(
                 library(&game, 0),
@@ -3379,20 +3390,84 @@ fn private_top_selection_randomizes_remainder_after_taking_or_declining() {
     }
 }
 
+const STRATEGIC_PLANNING: &str = record!("02b5acf3-47cb-4d39-9307-e02656f1879b");
+
+/// CR 608.2c-d, 110.2a, 401.4: Elvish Rejuvenator puts the land it chose
+/// onto the battlefield tapped under its controller's control and the rest
+/// on the bottom in one random placement, with no order question.
 #[test]
-fn private_top_selection_rejects_adjacent_destination() {
-    let planning = record!("02b5acf3-47cb-4d39-9307-e02656f1879b");
-    for raw in [ELVISH_REJUVENATOR, planning] {
-        let result = mtg_witness::compile_pinned(raw);
-        let mtg_compiler::CompileResult::Unsupported { path, reason } = result else {
-            panic!("different looked-card destination was accepted: {result:?}");
-        };
-        assert!(!path.is_empty());
-        assert!(
-            reason.contains("step-result:remainder") || reason.contains("look-at"),
-            "{reason}"
+fn private_top_selection_puts_a_chosen_land_onto_the_battlefield_tapped() {
+    let mut setup = board(&[ELVISH_REJUVENATOR])
+        .seats(4)
+        .permanent_or_hand("Elvish Rejuvenator", 0, 0, true);
+    for _ in 0..3 {
+        setup = setup.permanent_or_hand("Forest", 0, 0, false);
+    }
+    for card in [
+        "Grizzly Bears",
+        "Plains",
+        "Lightning Bolt",
+        "Island",
+        "Sol Ring",
+        "Forest",
+    ] {
+        setup = setup.library_card(card, 0);
+    }
+    let mut game = Game::with_trace(setup.prepare(), TraceMode::Detailed);
+    Driver::cast(&mut game, CardId(0));
+    Driver::pay(&mut game, &[1, 2, 3]);
+    let original = library(&game, 0);
+    inspect_private_prefix(&mut game, 5, 2, 0, 1);
+    let plains = Driver::object(&game, original[1].0);
+    answer(&mut game, 0, Reason::ChooseInspected, &[plains]);
+    settle(&mut game);
+    let entered = game.current(Driver::object(&game, original[1].0)).unwrap();
+    assert_eq!(entered.zone, Zone::Battlefield);
+    assert!(entered.tapped);
+    assert_eq!(entered.controller, PlayerId(0));
+    let after = library(&game, 0);
+    assert_eq!(after[0], original[5]);
+    let mut rest = after[1..].to_vec();
+    rest.sort();
+    let mut expected = [original[0], original[2], original[3], original[4]].to_vec();
+    expected.sort();
+    assert_eq!(rest, expected);
+    assert_eq!(shuffles(&game, 0), 0);
+}
+
+/// CR 608.2c-d: Strategic Planning puts the card it chose into its hand
+/// and the rest into its graveyard.
+#[test]
+fn private_top_selection_puts_the_rest_into_the_graveyard() {
+    let prepared = board(&[STRATEGIC_PLANNING])
+        .seats(4)
+        .permanent_or_hand("Strategic Planning", 0, 0, true)
+        .permanent_or_hand("Island", 0, 0, false)
+        .permanent_or_hand("Island", 0, 0, false)
+        .library_card("Grizzly Bears", 0)
+        .library_card("Island", 0)
+        .library_card("Lightning Bolt", 0)
+        .library_card("Forest", 0)
+        .prepare();
+    let mut game = Game::with_trace(prepared, TraceMode::Detailed);
+    Driver::cast(&mut game, CardId(0));
+    Driver::pay(&mut game, &[1, 2]);
+    let original = library(&game, 0);
+    inspect_private_prefix(&mut game, 3, 3, 1, 1);
+    let island = Driver::object(&game, original[1].0);
+    answer(&mut game, 0, Reason::ChooseInspected, &[island]);
+    settle(&mut game);
+    assert_eq!(
+        game.zone(Driver::object(&game, original[1].0)),
+        Some(Zone::Hand { owner: PlayerId(0) })
+    );
+    for card in [original[0], original[2]] {
+        assert_eq!(
+            game.zone(Driver::object(&game, card.0)),
+            Some(Zone::Graveyard { owner: PlayerId(0) })
         );
     }
+    assert_eq!(library(&game, 0), [original[3]]);
 }
 
 /// Pictures of Spider-Man's "reveal up to two creature cards from among
@@ -3464,10 +3539,10 @@ fn private_top_selection_decline_invalidates_the_old_opening_bottom_suffix() {
             .iter()
             .cloned(),
     );
+    assert!(history.contains(&OwnKnowledgeAction::LibraryBottomRandomized { count: 4 }));
     assert!(matches!(
         known_suffix(&history, after.len()),
-        Err(SearchRejection::UnsupportedHistory(reason))
-            if reason == "random library bottom placement is outside foundations search"
+        Err(SearchRejection::UnsupportedHistory(_))
     ));
 }
 
@@ -3495,9 +3570,9 @@ fn private_top_selection_resumes_the_second_commander_replacement() {
     let original = library(&game, 0);
     let selected = objects(&game, &[4, 5]);
     answer(&mut game, 0, Reason::ChooseInspected, &selected);
-    let bottom = objects(&game, &[8, 7, 6]);
-    answer(&mut game, 0, Reason::OrderLibraryBottom, &bottom);
 
+    // CR 608.2c, 903.9b: the chosen cards go to the hand, each commander's
+    // return asked in turn, before the rest are ordered.
     for (object, flag) in selected
         .into_iter()
         .zip([Flag::CommandZone, Flag::Destination])
@@ -3512,6 +3587,8 @@ fn private_top_selection_resumes_the_second_commander_replacement() {
         let response = d.pick_one(&Candidate::Flag { flag }).unwrap();
         game.respond(d.player, d.id, response).unwrap();
     }
+    let bottom = objects(&game, &[8, 7, 6]);
+    answer(&mut game, 0, Reason::OrderLibraryBottom, &bottom);
     settle(&mut game);
 
     assert_eq!(

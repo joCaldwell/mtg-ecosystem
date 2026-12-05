@@ -58,15 +58,19 @@ fn inspected_cards_impl(
 ) -> Result<Option<Inspected>, String> {
     inspected_cards(txn, task, viewer, source)
 }
+// The inspection stays in effect while a replacement question raised by
+// one of its body's events is asked (CR 616.1), so a request built in the
+// kernel frame and rebuilt under that question shows the same objects.
 fn inspection_visible(txn: &RulesTxn, viewer: PlayerId, object: ObjectId) -> bool {
-    matches!(&txn.state.rules.frame, Frame::Kernel { task }
-            if txn.is_live(viewer)
-                && (task.inspection_shows(object, Shown::Only(viewer))
-                    || task.inspection_shows(object, Shown::All)))
+    txn.active_kernel_task().is_some_and(|task| {
+        txn.is_live(viewer)
+            && (task.inspection_shows(object, Shown::Only(viewer))
+                || task.inspection_shows(object, Shown::All))
+    })
 }
 fn inspection_viewer(txn: &RulesTxn, viewer: PlayerId) -> bool {
-    matches!(&txn.state.rules.frame, Frame::Kernel { task }
-            if txn.is_live(viewer) && task.inspected_by(viewer))
+    txn.active_kernel_task()
+        .is_some_and(|task| txn.is_live(viewer) && task.inspected_by(viewer))
 }
 fn remember_inspection_impl(
     txn: &mut RulesTxn,

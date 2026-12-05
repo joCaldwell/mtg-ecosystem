@@ -130,16 +130,14 @@ pub(super) fn peel(effects: &[ast::Sentence]) -> Result<Peeled<'_>, Failure> {
 /// [`peel`] for sentences at `root` in the block's tree: a quoted ability's
 /// sentences are read where the static's account certified them.
 pub(super) fn peel_at<'e>(effects: &'e [ast::Sentence], root: &str) -> Result<Peeled<'e>, Failure> {
-    if shows_prefix(effects)
-        || private_selection(effects)
-        || crate::rules::reveal::top_card_pair(effects)
-    {
+    if crate::rules::reveal::top_card_pair(effects) {
         direct_sentences(effects)?;
         return Ok(Peeled {
             sentences: crate::references::copied_sentences(effects, effects.to_vec()),
             wraps: vec![],
         });
     }
+    let prefixes = prefix_inspections(effects);
     let mut sentences = Vec::with_capacity(effects.len());
     // Each core sentence's printed sentence, and each core step's printed
     // step, by core position.
@@ -182,6 +180,7 @@ pub(super) fn peel_at<'e>(effects: &'e [ast::Sentence], root: &str) -> Result<Pe
                 core_index,
                 &mut steps,
                 &mut wraps,
+                &prefixes,
             )?;
         }
         // CR 608.2c-d: "you may choose a <value>. If you do, [step]": the
@@ -203,6 +202,7 @@ pub(super) fn peel_at<'e>(effects: &'e [ast::Sentence], root: &str) -> Result<Pe
                 core_index,
                 &mut steps,
                 &mut wraps,
+                &prefixes,
             )?;
             wraps[may].end = steps.len();
         }
@@ -310,23 +310,41 @@ fn choice_reader(sentence: &ast::Sentence) -> bool {
         && sentence.steps.len() == 1
 }
 
-/// CR 608.2d: the optional group after a private look is that look's
-/// selection, owned whole by the shared step lowering, not a control wrap.
-/// CR 701.20a: a block beginning with a public library-prefix reveal keeps
-/// its printed "may"; the reveal lowering bounds the choice by it.
-fn shows_prefix(effects: &[ast::Sentence]) -> bool {
-    effects.first().is_some_and(|first| {
-        direct_sentence(first).is_ok() && crate::rules::reveal::shows_prefix(first)
-    })
+/// The account paths of the block's inspections of a library's top cards
+/// (CR 401.2, 701.20a, 701.20e).
+fn prefix_inspections(effects: &[ast::Sentence]) -> Vec<String> {
+    effects
+        .iter()
+        .flat_map(|sentence| &sentence.steps)
+        .filter(|step| match step {
+            ast::Effect::LookAt(looked) => {
+                matches!(looked.what.as_ref(), ast::EffectLookAtWhat::LookTop(_))
+            }
+            ast::Effect::Reveal(shown) => {
+                matches!(shown.what.as_ref(), ast::ObjectRef::LibraryCards(_))
+            }
+            _ => false,
+        })
+        .filter_map(crate::references::step_path)
+        .collect()
 }
 
-fn private_selection(effects: &[ast::Sentence]) -> bool {
-    let [look, group, ..] = effects else {
-        return false;
+/// CR 608.2d: `step` chooses among the cards of one of the block's library
+/// prefix inspections (`prefixes`). Its printed "may" is the choice's own
+/// lower bound (`rules::selection`), not a control wrap.
+fn prefix_choice(step: &ast::Effect, prefixes: &[String]) -> bool {
+    let what = match step {
+        ast::Effect::MoveZone(movement) if movement.decided_by.is_none() => &movement.what,
+        ast::Effect::Reveal(shown) => &shown.what,
+        _ => return false,
     };
-    direct_sentence(look).is_ok()
-        && direct_sentence(group).is_ok()
-        && crate::rules::look::selects_privately(look, group)
+    let pool = match what.as_ref() {
+        ast::ObjectRef::Filter(selected) => selected.filter.from_among.as_deref(),
+        ast::ObjectRef::FromPool(selected) => Some(selected.pool.as_ref()),
+        _ => None,
+    };
+    pool.and_then(crate::references::objects_step)
+        .is_some_and(|pool| prefixes.contains(&pool))
 }
 
 /// CR 118.12, 608.2c: a sentence that is only "[player] may pay [cost]",
@@ -429,9 +447,44 @@ fn peel_step<'e>(
     sentence: usize,
     steps: &mut Vec<(ast::Effect, &'e ast::Effect)>,
     wraps: &mut Vec<Wrap<'e>>,
+    prefixes: &[String],
 ) -> Result<(), Failure> {
     let start = steps.len();
     match step {
+        // CR 608.2d, 701.20a: "you may reveal a [filter] card from among
+        // them and put it into your hand" is one choice among a library
+        // prefix's cards with a minimum of zero, revealed, then the moves of
+        // the chosen cards and the rest.
+        ast::Effect::OptionalGroup(group)
+            if matches!(group.who.as_ref(), ast::PlayerRef::You(_))
+                && group.optional.is_none()
+                && group.decided_by.is_none()
+                && group.steps.first().is_some_and(|first| {
+                    matches!(first, ast::Effect::Reveal(_)) && prefix_choice(first, prefixes)
+                })
+                && group.steps[1..]
+                    .iter()
+                    .all(|step| matches!(step, ast::Effect::MoveZone(_))) =>
+        {
+            let [first, rest @ ..] = group.steps.as_slice() else {
+                unreachable!("a prefix choice is the group's first step");
+            };
+            let mut core = first.clone();
+            if let ast::Effect::Reveal(shown) = &mut core {
+                shown.optional = Some(ast::True);
+            }
+            steps.push((core, first));
+            for (k, child) in rest.iter().enumerate() {
+                peel_step(
+                    child,
+                    &format!("{path}/steps/{}", k + 1),
+                    sentence,
+                    steps,
+                    wraps,
+                    prefixes,
+                )?;
+            }
+        }
         // CR 608.2d: "[player] may [steps]" as one choice.
         ast::Effect::OptionalGroup(group) => {
             let ast::EffectOptionalGroup {
@@ -464,7 +517,14 @@ fn peel_step<'e>(
                 },
             });
             for (k, child) in inner.iter().enumerate() {
-                peel_step(child, &format!("{path}/steps/{k}"), sentence, steps, wraps)?;
+                peel_step(
+                    child,
+                    &format!("{path}/steps/{k}"),
+                    sentence,
+                    steps,
+                    wraps,
+                    prefixes,
+                )?;
             }
             wraps[at].end = steps.len();
         }
@@ -506,6 +566,7 @@ fn peel_step<'e>(
                 }
             }
         }
+        _ if prefix_choice(step, prefixes) => steps.push((step.clone(), step)),
         _ => {
             let mut core = step.clone();
             if let Some(who) = peel_may(&mut core, path) {
@@ -2003,7 +2064,6 @@ fn may_move(node: &Node) -> bool {
             | V::Sacrifice { .. }
             | V::Search { .. }
             | V::Counter { .. }
-            | V::LookChooseHand { .. }
             | V::PartitionLibraryTop { .. } => true,
             // CR 704.3: damage is acted on by state-based actions, which
             // are not checked while a spell or ability resolves.
@@ -2026,7 +2086,6 @@ fn may_move(node: &Node) -> bool {
             | V::RestrictCombat { .. }
             | V::InstallReplacement { .. }
             | V::ChangeFace { .. }
-            | V::ReorderLibraryTop { .. }
             | V::Shuffle { .. } => false,
         },
         Node::Seq(nodes) => nodes.iter().any(may_move),

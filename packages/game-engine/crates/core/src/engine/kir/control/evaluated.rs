@@ -20,8 +20,6 @@ use play::PlayProgress;
 mod sampled_cards;
 mod search;
 pub(super) use search::SearchProgress;
-mod selection;
-pub(in crate::engine) use selection::CapturedSelection;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct StepInstance {
@@ -115,9 +113,6 @@ impl TryFrom<Vec<(StepKey, StepDecision)>> for StepDecisions {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "progress", rename_all = "snake_case", deny_unknown_fields)]
 pub(super) enum StepProgress {
-    SelectCaptured {
-        captured: CapturedSelection,
-    },
     Search {
         search: SearchProgress,
     },

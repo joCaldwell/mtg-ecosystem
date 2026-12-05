@@ -158,6 +158,26 @@ pub(super) fn lower(
             cx.source_block,
         ));
     }
+    // CR 400.3, 401.4, 608.2c, 701.20a: inspected cards, or the rest of a
+    // choice among a library prefix's inspected cards, go to their owner's
+    // hand, graveyard or library (`selection::inspected_destination`).
+    let inspected = match referent::inspection(what) {
+        Some((set, owner)) => {
+            let library = matches!(&set, SetExpr::Revealed { var, .. } if references::library_cards(*var));
+            Some((set, owner, library))
+        }
+        None => selection::rest(cx, what)?.map(|(set, owner)| (set, owner, true)),
+    };
+    if let Some((set, owner, library)) = inspected {
+        if tapped.is_some() {
+            return Err(step("move-zone", "entry_modifier"));
+        }
+        if who.is_some() || controller.is_some() {
+            return Err(step("move-zone", "mover"));
+        }
+        let to = selection::inspected_destination(to, *order, &owner, library)?;
+        return Ok(cx.act(Verb::Move { what: set, to }));
+    }
     if tapped.is_some() || order.is_some() {
         return Err(step("move-zone", "entry_modifier"));
     }
@@ -203,33 +223,6 @@ pub(super) fn lower(
         }
         let slot = bind_graveyard_target(cx.program, cx.slots, what, own_library)?;
         return Ok(Instruction::move_target(slot, destination, cx.source_block));
-    }
-    // CR 400.3, 701.20a: an inspected card goes to its owner's hand or
-    // graveyard, printed "your" when you inspected your own cards and
-    // "their" when you inspected another player's.
-    if let Some((set, owner)) = referent::inspection(what) {
-        let ast::ZoneRef {
-            zone,
-            position: None,
-            depth: None,
-            owner: Some(printed),
-        } = to.as_ref()
-        else {
-            return Err(operand("destination", "inspected_zone"));
-        };
-        let to = match zone {
-            ast::Zone::Hand => Destination::OwnerHand,
-            ast::Zone::Graveyard => Destination::OwnerGraveyard,
-            _ => return Err(operand("destination", "inspected_zone")),
-        };
-        if !match printed.as_ref() {
-            Owner::Your => owner.is_you(),
-            Owner::Their => !owner.is_you(),
-            _ => false,
-        } {
-            return Err(operand("destination", "inspected_owner"));
-        }
-        return Ok(cx.act(Verb::Move { what: set, to }));
     }
     let to = lower_zone_destination(to)?;
     if let Some(object) = referent::successor(cx, what, &to)? {

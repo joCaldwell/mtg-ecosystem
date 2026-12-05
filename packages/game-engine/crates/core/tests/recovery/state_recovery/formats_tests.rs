@@ -559,10 +559,6 @@ fn library_entry_shapes() -> Vec<String> {
             "revealed": [[object, object], [object, null]],
         },
     }));
-    let reorder = capture(
-        "select_captured",
-        serde_json::json!({"phase": "order", "selected": []}),
-    );
     let mut frame = frame.clone();
     frame.cursor = 1;
     frame.outcomes = vec![InstructionOutcome::Effect {
@@ -583,19 +579,6 @@ fn library_entry_shapes() -> Vec<String> {
     completed["state"]["frame"] = serde_json::to_value(Frame::Resolve { frame }).unwrap();
     let split = search(serde_json::json!({"phase": "split", "found": [object, object]}));
     let grouped = search(serde_json::json!({"phase": "pick", "found": [object]}));
-    let look = capture("select_captured", serde_json::json!({"phase": "pick"}));
-    let order = capture(
-        "select_captured",
-        serde_json::json!({"phase": "order", "selected": [object]}),
-    );
-    let selected_move = capture(
-        "select_captured",
-        serde_json::json!({
-            "phase": "settle",
-            "selected": [object],
-            "ordered": [],
-        }),
-    );
     let found_move = search(serde_json::json!({
         "phase": "settle", "found": [object],
     }));
@@ -637,13 +620,9 @@ fn library_entry_shapes() -> Vec<String> {
     [
         search_entry,
         entry,
-        reorder,
         completed,
         split,
         grouped,
-        look,
-        order,
-        selected_move,
         found_move,
         bottomed,
         partition_select,
