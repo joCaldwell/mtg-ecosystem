@@ -441,3 +441,110 @@ fn each_ward_instance_triggers_separately() {
         }
     }
 }
+
+/// CR 702.21a, 800.4a: Ward reads the exact activation. Its former alias
+/// survives a concession while the ordering decision is still pending.
+#[test]
+fn cor14_ward_reads_the_activated_invocation_after_concession() {
+    use mtg_core::TriggerEventRead;
+
+    const AUGUR: &str = record!("e68d1b86-3996-4bbf-9086-a76a7f9ce2a4");
+    let mut catalog = FixtureCatalog::Witness.get().clone();
+    catalog
+        .definitions
+        .extend([TOMAKUL_HONOR_GUARD, AUGUR].map(lowered));
+    catalog
+        .definitions
+        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
+    catalog.validate().unwrap();
+    let mut g = game(
+        Board::new(catalog, "ward-stack-operand")
+            .step(TurnStep::Upkeep)
+            .seats(3)
+            .permanent_or_hand("Aven Augur", 0, 0, false)
+            .permanent_or_hand("Tomakul Honor Guard", 1, 1, false)
+            .permanent_or_hand("Tomakul Honor Guard", 1, 1, false),
+    );
+    let source = Driver::object(&g, 0);
+    let guards = [1, 2].map(|card| Driver::object(&g, card));
+    Driver::action(
+        &mut g,
+        Action::ActivateAbility {
+            object: source,
+            ability: ActivatedAbilityIdentity::Printed { index: 0 },
+        },
+    );
+    let target = Driver::request(&mut g, 1);
+    g.respond(
+        target.player,
+        target.id,
+        target.pick_objects(guards.to_vec()),
+    )
+    .unwrap();
+    let request = Driver::request(&mut g, 1);
+    assert_eq!(
+        (request.player, &request.reason),
+        (P1, &Reason::OrderTriggers)
+    );
+    assert_eq!(zone(&g, 0), Zone::Graveyard { owner: P0 });
+    let observe = |game: &Game| {
+        let QueryResult::Complete(QueryValue::Observation(obs)) =
+            game.observe(P1, Budget::unlimited())
+        else {
+            panic!("missing chooser observation");
+        };
+        obs
+    };
+    let live = observe(&g);
+    let [activation] = live.view.stack.as_slice() else {
+        panic!("one activation");
+    };
+    assert!(activation.spell.is_none());
+    let stack = activation.handle.clone().unwrap();
+    let order = live.decision_context.as_ref().unwrap();
+    assert_eq!(order.candidates.len(), 2);
+    for label in &order.candidates {
+        assert_eq!(
+            label.event_reads,
+            [TriggerEventRead::Stack {
+                stack: stack.clone(),
+                gone: false
+            }]
+        );
+    }
+    let restored = restore_snapshot(&g, &g.snapshot().unwrap());
+    assert_eq!(observe(&restored), live);
+    g.concede(P0).unwrap();
+    let request = Driver::request(&mut g, 1);
+    assert_eq!(
+        (request.player, &request.reason),
+        (P1, &Reason::OrderTriggers)
+    );
+    let gone = observe(&g);
+    assert!(
+        gone.view
+            .stack
+            .iter()
+            .all(|entry| entry.handle.as_ref() != Some(&stack))
+    );
+    let labels = &gone.decision_context.as_ref().unwrap().candidates;
+    for (label, prior) in labels.iter().zip(&order.candidates) {
+        assert_eq!(label.source, prior.source);
+        assert_eq!(
+            label.event_reads,
+            [TriggerEventRead::Stack {
+                stack: stack.clone(),
+                gone: true
+            }]
+        );
+    }
+    assert_eq!(observe(&restore_snapshot(&g, &g.snapshot().unwrap())), gone);
+    assert_recoverable_pending(&g);
+    g.respond(
+        request.player,
+        request.id,
+        Answer::Order { order: vec![0, 1] },
+    )
+    .unwrap();
+    settle(&mut g);
+}

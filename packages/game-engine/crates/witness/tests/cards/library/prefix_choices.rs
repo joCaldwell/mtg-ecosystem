@@ -908,16 +908,13 @@ fn cor14_simultaneous_grants_keep_priority_positions_independent_of_physical_ids
 fn cor14_effect_list_and_target_order_across_hidden_ids() {
     use mtg_core::VisibleEffect;
 
+    const GEMHIDE: &str = "Gemhide Sliver";
+
     let catalog = catalog(&[
         COLLECTED_COMPANY,
         record!("2c09ca09-8e62-4fe3-9b3d-61573dd2ffbc"),
         record!("204f9afe-c20b-4933-b5cd-aa572784762a"),
     ]);
-    let all = |game: &Game| {
-        (0..4)
-            .map(|seat| observation(game, seat))
-            .collect::<Vec<_>>()
-    };
     let run = |reverse: bool| {
         let entrants = if reverse {
             ["Grizzly Bears", "Gemhide Sliver"]
@@ -933,6 +930,8 @@ fn cor14_effect_list_and_target_order_across_hidden_ids() {
         }
         let prepared = board
             .permanent_or_hand("Overrun", 0, 0, true)
+            .permanent_or_hand("Unsummon", 0, 0, true)
+            .permanent_or_hand("Island", 0, 0, false)
             .library_card(entrants[0], 0)
             .library_card(entrants[1], 0)
             .prepare();
@@ -946,71 +945,54 @@ fn cor14_effect_list_and_target_order_across_hidden_ids() {
                 .swap(0, 1);
         }
         let mut game = Game::new(witness_scenario(catalog.clone(), config));
-        let before = all(&game);
+        let before = all_seats(&game);
         cast(&mut game, 4);
         let picks = library(&game, 0);
         take(&mut game, Reason::ChooseInspected, &picks);
         settle(&mut game);
-        let after_entry = all(&game);
+        let after_entry = all_seats(&game);
         Driver::cast(&mut game, CardId(10));
         Driver::pay(&mut game, &[5, 6, 7, 8, 9]);
         settle(&mut game);
-        (before, after_entry, all(&game))
-    };
-    let (before_left, entry_left, after_left) = run(false);
-    let (before_right, entry_right, after_right) = run(true);
-    assert_eq!(before_left, before_right);
-    assert_eq!(entry_left, entry_right);
-    let effects = |o: &Observation| {
-        o.view
-            .effects
-            .iter()
-            .map(|e| {
-                let VisibleEffect::Continuous {
-                    handle,
-                    targets,
-                    changes,
-                    ..
-                } = e
+        let installed = all_seats(&game);
+        let gemhide = Driver::object(&game, if reverse { 14 } else { 13 });
+        assert_eq!(game.definition(gemhide.card).unwrap().name, GEMHIDE);
+        Driver::cast(&mut game, CardId(11));
+        Driver::pick_object(&mut game, gemhide);
+        Driver::pay(&mut game, &[12]);
+        settle(&mut game);
+        let after = all_seats(&game);
+        let restored = restore_snapshot(&game, &game.snapshot().unwrap());
+        assert_eq!(all_seats(&restored), after);
+        for (prior, current) in installed.iter().zip(&after) {
+            assert_eq!(prior.view.effects.len(), 2);
+            for (old, new) in prior.view.effects.iter().zip(&current.view.effects) {
+                let (
+                    VisibleEffect::Continuous { targets: old, .. },
+                    VisibleEffect::Continuous { targets: new, .. },
+                ) = (old, new)
                 else {
-                    panic!("{e:?}")
+                    panic!("expected continuous effects");
                 };
-                (
-                    handle.clone(),
-                    changes.clone(),
-                    targets
-                        .iter()
-                        .map(|t| {
-                            let id = t.current.as_ref().unwrap();
-                            let row = o.view.objects.iter().find(|o| &o.handle == id).unwrap();
-                            (id.clone(), row.oracle_id.clone())
+                assert_eq!(old.len(), 2);
+                let former = old
+                    .iter()
+                    .position(|target| {
+                        prior.view.objects.iter().any(|object| {
+                            Some(&object.handle) == target.current.as_ref()
+                                && object.oracle_id == identity_in(&catalog, GEMHIDE)
                         })
-                        .collect::<Vec<_>>(),
-                )
-            })
-            .collect::<Vec<_>>()
+                    })
+                    .unwrap();
+                for (index, (left, right)) in old.iter().zip(new).enumerate() {
+                    assert_eq!(left.announced, right.announced);
+                    assert_eq!(right.current.is_none(), index == former);
+                }
+            }
+        }
+        (before, after_entry, installed, after)
     };
-    for (seat, (left, right)) in after_left.iter().zip(&after_right).enumerate() {
-        let left = effects(left);
-        let right = effects(right);
-        assert_eq!(left.len(), 2);
-        assert_eq!(right.len(), 2);
-        eprintln!("seat {seat}, left effects {left:?}, right effects {right:?}");
-        assert_eq!(
-            left.iter()
-                .map(|(handle, kind, _)| (handle, kind))
-                .collect::<Vec<_>>(),
-            right
-                .iter()
-                .map(|(handle, kind, _)| (handle, kind))
-                .collect::<Vec<_>>(),
-            "one resolution changed the order of its effect handles or kinds"
-        );
-    }
-    assert_eq!(
-        after_left, after_right,
-        "public effect target positions differ"
-    );
+    assert_eq!(run(false), run(true));
 }
 
 #[test]
@@ -1045,6 +1027,7 @@ fn cor14_same_index_orders_the_same_watchdog_trigger() {
             .library_card("Faithful Watchdog", 0)
             .library_card("Forest", 0)
             .prepare();
+        let mut verifier = SnapshotVerifier::new(prepared.clone(), TraceMode::Detailed);
         let mut game = Game::with_trace(prepared, TraceMode::Detailed);
         cast(&mut game, 4);
         take(&mut game, Reason::ChooseInspected, &[CardId(8), CardId(9)]);
@@ -1100,8 +1083,6 @@ fn cor14_same_index_orders_the_same_watchdog_trigger() {
             })
             .collect();
         assert!(order_counters == [7, 8] || order_counters == [8, 7]);
-        let mut verifier =
-            SnapshotVerifier::new(game.prepared.as_ref().clone(), TraceMode::Detailed);
         game = verifier.verify(&game.snapshot().unwrap()).unwrap();
         assert_eq!(observation(&game, 1), order_observation);
         game.respond(
@@ -1143,4 +1124,203 @@ fn cor14_same_index_orders_the_same_watchdog_trigger() {
     );
     assert_eq!(damage_left, damage_right);
     assert_eq!(damage_left.iter().map(|(_, damage)| damage).sum::<u32>(), 2);
+}
+
+fn all_seats(game: &Game) -> Vec<Observation> {
+    (0..4).map(|seat| observation(game, seat)).collect()
+}
+
+/// The same index names the Aura on the same host after a hidden-ID swap.
+#[test]
+fn cor14_disenchant_index_follows_the_public_aura_host() {
+    const DISENCHANT: &str = record!("a7e97fa9-4b72-4548-b854-5be5f18a6f1a");
+    let run = |reverse| {
+        let mut g = Game::new(
+            board(&[UNITED_BATTLEFRONT, PACIFISM, DISENCHANT])
+                .seats(4)
+                .permanent_or_hand("United Battlefront", 0, 0, true)
+                .permanent_or_hand("Plains", 0, 0, false)
+                .permanent_or_hand("Plains", 0, 0, false)
+                .permanent_or_hand("Plains", 0, 0, false)
+                .permanent_or_hand("Plains", 0, 0, false)
+                .permanent_or_hand("Grizzly Bears", 1, 1, false)
+                .permanent_or_hand("Storm Crow", 1, 1, false)
+                .library_card("Pacifism", 0)
+                .library_card("Pacifism", 0)
+                .permanent_or_hand("Disenchant", 1, 1, true)
+                .permanent_or_hand("Plains", 1, 1, false)
+                .permanent_or_hand("Plains", 1, 1, false)
+                .prepare(),
+        );
+        let initial = all_seats(&g);
+        cast(&mut g, 4);
+        take(&mut g, Reason::ChooseInspected, &[CardId(7), CardId(8)]);
+        for host in if reverse { [6, 5] } else { [5, 6] } {
+            take(&mut g, Reason::EntryAttachment, &[CardId(host)]);
+        }
+        settle(&mut g);
+        let entered = all_seats(&g);
+        Driver::pass(&mut g);
+        Driver::cast(&mut g, CardId(9));
+        let decision = Driver::request(&mut g, 1);
+        assert!(matches!(decision.reason, Reason::Targets { .. }));
+        assert_eq!(decision.player, PlayerId(1));
+        let pending = all_seats(&g);
+        assert_eq!(decision.candidates.len(), 2);
+        checked(&g);
+        let answer = Answer::Pick {
+            picks: vec![vec![0]],
+        };
+        g.respond(decision.player, decision.id, answer).unwrap();
+        Driver::pay(&mut g, &[10, 11]);
+        settle(&mut g);
+        let after = all_seats(&g);
+        let [remaining] = after[1]
+            .view
+            .objects
+            .iter()
+            .filter(|row| {
+                row.oracle_id == "5f5e0b10-c8cf-450c-bfd3-bcb0528ec330"
+                    && row.zone == Zone::Battlefield
+            })
+            .collect::<Vec<_>>()[..]
+        else {
+            panic!("one Aura remains attached");
+        };
+        assert!(remaining.attached_to.is_some());
+        (initial, entered, pending, after)
+    };
+    assert_eq!(run(false), run(true));
+}
+
+/// CR 115.1a, 611.2c: the two announced slots keep their order on a
+/// resolved effect, even when the larger handle was chosen first.
+#[test]
+fn cor14_synchronized_strike_keeps_the_announced_slots() {
+    use mtg_core::VisibleEffect;
+
+    const STRIKE: &str = record!("59d9070c-dc60-420e-aa0e-32cfb97dfe88");
+    let catalog = catalog(&[COLLECTED_COMPANY, STRIKE]);
+    let run = |reverse| {
+        let names = if reverse {
+            ["Storm Crow", "Grizzly Bears"]
+        } else {
+            ["Grizzly Bears", "Storm Crow"]
+        };
+        let prepared = Board::new(catalog.clone(), "cor14-announced-slots")
+            .seats(4)
+            .step(TurnStep::PrecombatMain)
+            .permanent_or_hand("Collected Company", 0, 0, true)
+            .permanent_or_hand("Forest", 0, 0, false)
+            .permanent_or_hand("Forest", 0, 0, false)
+            .permanent_or_hand("Forest", 0, 0, false)
+            .permanent_or_hand("Forest", 0, 0, false)
+            .permanent_or_hand("Forest", 0, 0, false)
+            .permanent_or_hand("Forest", 0, 0, false)
+            .permanent_or_hand("Forest", 0, 0, false)
+            .permanent_or_hand("Synchronized Strike", 0, 0, true)
+            .library_card(names[0], 0)
+            .library_card(names[1], 0)
+            .prepare();
+        let mut config = prepared.config.clone();
+        if reverse {
+            config
+                .initial
+                .libraries
+                .get_mut(&PlayerId(0))
+                .unwrap()
+                .swap(0, 1);
+        }
+        let mut g = Game::new(witness_scenario(catalog.clone(), config));
+        let prior = all_seats(&g);
+        cast(&mut g, 4);
+        let choices = library(&g, 0);
+        take(&mut g, Reason::ChooseInspected, &choices);
+        settle(&mut g);
+        let entered = all_seats(&g);
+        let mut targets = [9, 10].map(|id| Driver::object(&g, id));
+        targets.sort_by_cached_key(|object| g.handle_for(PlayerId(0), *object).unwrap());
+        targets.reverse();
+        Driver::cast(&mut g, CardId(8));
+        let decision = Driver::request(&mut g, 1);
+        let Shape::Pick { slots, .. } = &decision.shape else {
+            panic!("expected the announced target group");
+        };
+        let mut rows = targets
+            .map(|object| decision.index(&Candidate::Object { object }).unwrap())
+            .into_iter();
+        let picks = slots
+            .iter()
+            .map(|slot| rows.by_ref().take(slot.max as usize).collect())
+            .collect();
+        g.respond(decision.player, decision.id, Answer::Pick { picks })
+            .unwrap();
+        Driver::pay(&mut g, &[5, 6, 7]);
+        settle(&mut g);
+        let resolved = all_seats(&g);
+        for (viewer, obs) in resolved.iter().enumerate() {
+            let [
+                VisibleEffect::Continuous {
+                    targets: actual, ..
+                },
+            ] = obs.view.effects.as_slice()
+            else {
+                panic!("one continuous effect");
+            };
+            let expected =
+                targets.map(|object| g.handle_for(PlayerId(viewer as u8), object).unwrap());
+            assert_eq!(
+                actual
+                    .iter()
+                    .map(|target| target.announced.clone())
+                    .collect::<Vec<_>>(),
+                expected
+            );
+        }
+        let restored = restore_snapshot(&g, &g.snapshot().unwrap());
+        assert_eq!(all_seats(&restored), resolved);
+        (prior, entered, resolved)
+    };
+    assert_eq!(run(false), run(true));
+}
+
+/// CR 611.2a-b: one play permission holds an unordered set of exiled objects.
+#[test]
+fn cor14_light_up_the_stage_orders_its_permission_per_seat() {
+    use mtg_core::VisibleEffect;
+
+    const LIGHT_UP_THE_STAGE: &str = record!("8d286376-f386-43ab-a9bd-8478fb9e2497");
+    let run = |cards: [&str; 2]| {
+        let mut g = table(
+            &[LIGHT_UP_THE_STAGE],
+            "Light Up the Stage",
+            &["Mountain"; 3],
+            &cards,
+        );
+        let before = all_seats(&g);
+        cast(&mut g, 3);
+        settle(&mut g);
+        let after = all_seats(&g);
+        for obs in &after {
+            let [VisibleEffect::PlayPermission { targets, .. }] = obs.view.effects.as_slice()
+            else {
+                panic!("one permission over both cards");
+            };
+            let [first, second] = targets.as_slice() else {
+                panic!("two permission members");
+            };
+            assert!(first.announced < second.announced);
+            assert_eq!(Some(&first.announced), first.current.as_ref());
+            assert_eq!(Some(&second.announced), second.current.as_ref());
+        }
+        assert_eq!(
+            all_seats(&restore_snapshot(&g, &g.snapshot().unwrap())),
+            after
+        );
+        (before, after)
+    };
+    assert_eq!(
+        run(["Grizzly Bears", "Storm Crow"]),
+        run(["Storm Crow", "Grizzly Bears"])
+    );
 }
