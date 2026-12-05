@@ -797,7 +797,10 @@ pub(crate) fn library_cards(var: u32) -> bool {
     BLOCK.with(|block| {
         block.borrow().as_ref().is_some_and(|table| {
             table.prefixes.contains(&var)
-                || table.prefix_choices.iter().any(|(_, chosen)| *chosen == var)
+                || table
+                    .prefix_choices
+                    .iter()
+                    .any(|(_, chosen)| *chosen == var)
         })
     })
 }

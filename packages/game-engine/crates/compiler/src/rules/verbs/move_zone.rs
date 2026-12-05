@@ -163,7 +163,8 @@ pub(super) fn lower(
     // hand, graveyard or library (`selection::inspected_destination`).
     let inspected = match referent::inspection(what) {
         Some((set, owner)) => {
-            let library = matches!(&set, SetExpr::Revealed { var, .. } if references::library_cards(*var));
+            let library =
+                matches!(&set, SetExpr::Revealed { var, .. } if references::library_cards(*var));
             Some((set, owner, library))
         }
         None => selection::rest(cx, what)?.map(|(set, owner)| (set, owner, true)),

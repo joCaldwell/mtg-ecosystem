@@ -151,7 +151,10 @@ fn revealed(var: u32) -> SetExpr {
 /// CR 608.2c-d, 701.20a, 701.20e: lower `step` when it selects among a
 /// library-prefix inspection's cards, or a simultaneous group with such a
 /// member, to its instructions; `None` for any other step.
-pub(super) fn lower(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Option<Vec<Instruction>>, Failure> {
+pub(super) fn lower(
+    cx: &mut StepCx<'_>,
+    s: &ast::Effect,
+) -> Result<Option<Vec<Instruction>>, Failure> {
     match s {
         ast::Effect::MoveZone(movement) => {
             let Some(selection) = selection(&movement.what, movement.optional.is_some())? else {
@@ -221,11 +224,17 @@ pub(super) fn lower(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Option<Vec<I
                 return Ok(None);
             };
             let selects = |member: &ast::Effect| match member {
-                ast::Effect::MoveZone(movement) => selection(&movement.what, false)
-                    .map(|selection| selection.is_some()),
+                ast::Effect::MoveZone(movement) => {
+                    selection(&movement.what, false).map(|selection| selection.is_some())
+                }
                 _ => Ok(false),
             };
-            if !steps.iter().map(selects).collect::<Result<Vec<_>, _>>()?.contains(&true) {
+            if !steps
+                .iter()
+                .map(selects)
+                .collect::<Result<Vec<_>, _>>()?
+                .contains(&true)
+            {
                 return Ok(None);
             }
             let mut instructions = vec![];
@@ -325,7 +334,10 @@ pub(super) fn inspected_destination(
 /// block's one choice among them did not choose, and their owner, you.
 /// `None` when the account did not resolve `what` to the rest of such a
 /// choice.
-pub(super) fn rest(cx: &StepCx<'_>, what: &ast::ObjectRef) -> Result<Option<(SetExpr, PlayerExpr)>, Failure> {
+pub(super) fn rest(
+    cx: &StepCx<'_>,
+    what: &ast::ObjectRef,
+) -> Result<Option<(SetExpr, PlayerExpr)>, Failure> {
     let Some(choices) = crate::references::remainder(what) else {
         return Ok(None);
     };

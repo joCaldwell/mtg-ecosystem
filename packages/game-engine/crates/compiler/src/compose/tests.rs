@@ -4821,7 +4821,9 @@ fn prefix_inspection(raw: &str) -> (kir::InspectVisibility, u32, u32, kir::Node)
     };
     let kir::Node::Inspect {
         var,
-        source: kir::InspectSource::LibraryTop { count, until: None, .. },
+        source: kir::InspectSource::LibraryTop {
+            count, until: None, ..
+        },
         visibility,
         body,
         ..
@@ -4863,25 +4865,53 @@ fn prefix_moves(node: &kir::Node, out: &mut Vec<(kir::SetExpr, kir::Destination)
 fn library_prefix_choices_lower_inside_their_inspection() {
     use kir::{Destination as D, InspectVisibility as V};
     for (raw, visibility, count, bounds, chosen_to, rest_to) in [
-        (GLINT_NEST_CRANE, V::Private, 4, (0, 1), D::OwnerHand, D::OwnerLibraryBottom),
-        (STOCK_UP, V::Private, 5, (2, 2), D::OwnerHand, D::OwnerLibraryBottom),
-        (GRISLY_SALVAGE, V::Public, 5, (0, 1), D::OwnerHand, D::OwnerGraveyard),
+        (
+            GLINT_NEST_CRANE,
+            V::Private,
+            4,
+            (0, 1),
+            D::OwnerHand,
+            D::OwnerLibraryBottom,
+        ),
+        (
+            STOCK_UP,
+            V::Private,
+            5,
+            (2, 2),
+            D::OwnerHand,
+            D::OwnerLibraryBottom,
+        ),
+        (
+            GRISLY_SALVAGE,
+            V::Public,
+            5,
+            (0, 1),
+            D::OwnerHand,
+            D::OwnerGraveyard,
+        ),
     ] {
         let (shown, look, looked, body) = prefix_inspection(raw);
         assert_eq!((shown, looked), (visibility, count));
         let kir::Node::Seq(members) = &body else {
             panic!("{body:?}");
         };
-        let [kir::Node::Choose {
-            var: chosen,
-            domain:
-                kir::ChoiceDomain::Objects {
-                    set: kir::SetExpr::Revealed { var: pool, except: None, .. },
-                    minimum,
-                    maximum,
-                },
-            ..
-        }] = members.as_slice()
+        let [
+            kir::Node::Choose {
+                var: chosen,
+                domain:
+                    kir::ChoiceDomain::Objects {
+                        set:
+                            kir::SetExpr::Revealed {
+                                var: pool,
+                                except: None,
+                                ..
+                            },
+                        minimum,
+                        maximum,
+                    },
+                ..
+            },
+        ] = members.as_slice()
         else {
             panic!("{body:?}");
         };
@@ -5757,4 +5787,3 @@ fn inspection_fold_rejects_a_moved_step_read() {
     assert!(matches!(&members[..], [_, kir::Node::Inspect { body, .. }]
         if matches!(body.as_ref(), kir::Node::Seq(inner) if inner.len() == 2)));
 }
-

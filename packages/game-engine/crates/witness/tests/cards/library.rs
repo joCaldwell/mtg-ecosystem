@@ -10,6 +10,7 @@ mod hand_choices;
 mod inspections;
 mod placements;
 mod player_antecedents;
+mod prefix_choices;
 mod pronoun_antecedents;
 mod public_graveyard_shuffle;
 mod revealed_prefix;
@@ -3397,9 +3398,10 @@ const STRATEGIC_PLANNING: &str = record!("02b5acf3-47cb-4d39-9307-e02656f1879b")
 /// on the bottom in one random placement, with no order question.
 #[test]
 fn private_top_selection_puts_a_chosen_land_onto_the_battlefield_tapped() {
-    let mut setup = board(&[ELVISH_REJUVENATOR])
-        .seats(4)
-        .permanent_or_hand("Elvish Rejuvenator", 0, 0, true);
+    let mut setup =
+        board(&[ELVISH_REJUVENATOR])
+            .seats(4)
+            .permanent_or_hand("Elvish Rejuvenator", 0, 0, true);
     for _ in 0..3 {
         setup = setup.permanent_or_hand("Forest", 0, 0, false);
     }
