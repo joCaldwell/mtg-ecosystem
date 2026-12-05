@@ -1,19 +1,24 @@
-import type { Mode, PlaytestAction, PlaytestUiPatch, PlaytestView } from "../../api/client.ts";
+import type { LeanPlaytest, Mode, PlaytestAction, PlaytestReply, PlaytestUiPatch, PlaytestView } from "../../api/client.ts";
 import { isStale, mergeUi, prunedUi, tableUi, UI_FIELDS, type TableUi, type UiField } from "./uiSync.ts";
 
 type Draft = TableUi["draft"];
 type Build = (latest: PlaytestView) => PlaytestAction | null;
+type Held = { id: string; version: number };
 /** The server and browser the table syncs with, injected so tests control
  * every response and timer. */
 export interface SyncIO {
-  get(): Promise<{ playtest: PlaytestView | null }>;
-  saveUi(sessionId: string, version: number, patch: PlaytestUiPatch): Promise<{ playtest: PlaytestView }>;
-  act(sessionId: string, version: number, action: PlaytestAction): Promise<{ playtest: PlaytestView }>;
+  /** Given the table this tab holds, the server may answer that it is unchanged. */
+  get(held?: Held): Promise<{ playtest: PlaytestView | null } | { playtest_held: Held }>;
+  saveUi(sessionId: string, version: number, patch: PlaytestUiPatch): Promise<PlaytestReply>;
+  act(sessionId: string, version: number, action: PlaytestAction): Promise<PlaytestReply>;
   start(mode: Mode, prior: PlaytestView | undefined, replace: boolean): Promise<{ playtest: PlaytestView }>;
   observe(draft: Draft & { session_id: string }): Promise<unknown>;
   /** The table the server will save for an action, or null when only the
    * server can work it out (the backend's shared reducer). */
   predict(held: PlaytestView, action: PlaytestAction): PlaytestView | null;
+  /** The whole table a lean reply describes, from the table the write was
+   * sent against; throws when that is not the table (the backend's). */
+  expand(held: PlaytestView, reply: LeanPlaytest): PlaytestView;
   /** Optional draft recovery: a scratch copy of the draft per session. */
   scratch: { read(key: string): string | null; write(key: string, value: string): void; remove(key: string): void };
   uuid(): string;
@@ -188,6 +193,25 @@ export class PlaytestSync {
     this.sent = zero();
     this.acked = zero();
   }
+  /** The whole saved table. */
+  private async read(): Promise<PlaytestView | null> {
+    const r = await this.io.get();
+    if (!("playtest" in r)) throw new Error("The server did not send the table");
+    return r.playtest;
+  }
+  /** The whole table a write's reply describes. A lean reply expands from the
+   * table the write was sent against; one that does not fit it is never
+   * guessed at: the table is read again instead. */
+  private async whole(base: PlaytestView, reply: PlaytestReply): Promise<PlaytestView> {
+    if ("playtest" in reply) return reply.playtest;
+    try {
+      return this.io.expand(base, reply.playtest_lean);
+    } catch {
+      const read = await this.read();
+      if (!read) throw new Error("The playtest was replaced. Reload the saved session.");
+      return read;
+    }
+  }
 
   private enqueue(job: () => Promise<void | typeof SKIPPED>): Promise<boolean> {
     this.set({ pending: this.state.pending + 1, status: "saving" });
@@ -210,8 +234,8 @@ export class PlaytestSync {
   /** Inside a queued job: sends the fields with unacknowledged edits (or
    * those of `only`) and marks the sent edits acknowledged once saved. */
   private async sendUi(only?: readonly UiField[]) {
-    const s = this.server?.session;
-    if (!s) return;
+    const base = this.server, s = base?.session;
+    if (!base || !s) return;
     const fields = UI_FIELDS.filter((f) => this.dirty(f) && (!only || only.includes(f)));
     if (!fields.length) return;
     const marks = { ...this.edited };
@@ -233,7 +257,7 @@ export class PlaytestSync {
       this.uncertain = null;
       this.set({ landed: false });
     }
-    this.apply(r.playtest);
+    this.apply(await this.whole(base, r));
   }
   private flush = () => this.enqueue(() => this.sendUi());
 
@@ -263,9 +287,15 @@ export class PlaytestSync {
     if (!this.open || generation !== this.generation) return;
     this.set({ loading: true });
     try {
-      const r = await this.io.get();
+      // The table held when the reread was sent: an answer that it is
+      // unchanged means that one, whatever lands meanwhile.
+      const holding = this.server;
+      const r = await this.io.get(holding ? { id: holding.session.id, version: holding.session.version } : undefined);
       if (!this.open || generation !== this.generation) return;
-      const read = r.playtest;
+      const read = !("playtest_held" in r) ? r.playtest
+        : holding && r.playtest_held.id === holding.session.id && r.playtest_held.version === holding.session.version ? holding
+        : await this.read();
+      if (!this.open || generation !== this.generation) return;
       const held = this.server?.session ?? null;
       if (read && isStale(held, read.session)) return;
       const sameSession = !!read && held?.id === read.session.id;
@@ -379,13 +409,22 @@ export class PlaytestSync {
       if (change.build) this.show();
       this.uncertain = change.sent = { id: s.id, version: s.version };
       this.set({ landed: null });
+      let reply: PlaytestReply;
       try {
-        applied = (await this.io.act(s.id, s.version, change.action)).playtest;
+        reply = await this.io.act(s.id, s.version, change.action);
       } catch (e) {
         // A 4xx answer saved nothing, even if another tab's save follows.
         const status = (e as { status?: unknown }).status;
         if (typeof status === "number" && status >= 400 && status < 500) this.uncertain = { ...this.uncertain, refused: true };
         this.refuse(change, e);
+        throw e;
+      }
+      try {
+        applied = await this.whole(latest, reply);
+      } catch (e) {
+        // It landed, but the table it left is unknown until a reread.
+        this.settle(change);
+        this.show();
         throw e;
       }
       this.uncertain = null;

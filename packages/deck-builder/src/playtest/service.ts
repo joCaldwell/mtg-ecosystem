@@ -12,6 +12,7 @@ import { ServiceError } from "../errors.ts";
 import type { TokenFacts } from "../token-catalog.ts";
 import { getMemory, remember } from "../memory.ts";
 import { applyChange, bump } from "./change.ts";
+import { hold, lean, type Held, type LeanPlaytest } from "./lean.ts";
 import {
   actionSchema,
   newGameFrame,
@@ -21,7 +22,7 @@ import {
   ZONES,
   sessionSchema,
 } from "./model.ts";
-import type { Frame, Mode, PlaytestSession, SeatDeck, TableCard } from "./model.ts";
+import type { Frame, Mode, PlaytestSession, PlaytestView, SeatDeck, TableCard } from "./model.ts";
 export type {
   PlaytestAction,
   PlaytestUiPatch,
@@ -193,6 +194,28 @@ export function getPlaytest(db: Database, actor: Actor, deckId: number) {
   const session = read(db, actor, deckId);
   return session ? view(session) : null;
 }
+/** A write's answer: the whole table, or, when the request asks for it
+ * (`?reply=lean`), its change from the table the write was sent against.
+ * A client that never asks keeps the whole table. */
+export type PlaytestReply = { playtest: PlaytestView } | { playtest_lean: LeanPlaytest };
+const answer = (saved: PlaytestView, held: Held | null): PlaytestReply => {
+  const change = held && lean(held, saved);
+  return change ? { playtest_lean: change } : { playtest: saved };
+};
+/** A reread that names the table it holds (`?held=<session id>:<version>`)
+ * is told when the saved table is that one, instead of being sent it again. */
+export function readPlaytest(db: Database, actor: Actor, deckId: number, heldTable?: string | null):
+  { playtest: PlaytestView | null } | { playtest_held: { id: string; version: number } } {
+  requireDeck(db, actor, deckId);
+  requireUi(actor, "Read the owner's playtest");
+  const m = heldTable?.match(/^([^:]{1,100}):(\d{1,16})$/);
+  if (m) {
+    const row = db.prepare("SELECT json_extract(payload_json, '$.id') AS id, json_extract(payload_json, '$.version') AS version FROM playtest_sessions WHERE deck_id = ? AND user_id = ?")
+      .get(deckId, actor.user_id) as { id: unknown; version: unknown } | undefined;
+    if (row && row.id === m[1] && row.version === Number(m[2])) return { playtest_held: { id: m[1]!, version: Number(m[2]) } };
+  }
+  return { playtest: getPlaytest(db, actor, deckId) };
+}
 const startSchema = z.object({
   mode: z.enum(["commander", "practice"]),
   replace: z.boolean().default(false),
@@ -302,12 +325,17 @@ function checkVersion(
       409,
     );
 }
+export function changePlaytest(db: Database, actor: Actor, deckId: number,
+  input: { session_id?: unknown; expected_version?: unknown; action?: unknown }): PlaytestView;
+export function changePlaytest(db: Database, actor: Actor, deckId: number,
+  input: { session_id?: unknown; expected_version?: unknown; action?: unknown }, reply: "lean"): PlaytestReply;
 export function changePlaytest(
   db: Database,
   actor: Actor,
   deckId: number,
   input: { session_id?: unknown; expected_version?: unknown; action?: unknown },
-) {
+  reply?: "lean",
+): PlaytestView | PlaytestReply {
   requireDeckOwner(db, actor, deckId);
   requireUi(actor, "Change a playtest");
   const parsed = actionSchema.safeParse(input?.action);
@@ -319,6 +347,7 @@ export function changePlaytest(
     const s = read(db, actor, deckId);
     if (!s) throw new ServiceError("Start a session first", 404);
     checkVersion(s, input.session_id, input.expected_version);
+    const held = reply ? hold(s) : null;
     const action = parsed.data;
     // A new game is dealt from the deck as it is saved now, seated as a
     // fresh start seats it.
@@ -336,15 +365,21 @@ export function changePlaytest(
     if (own) s.deck_name = own.deck.name;
     // The count is the player's choice for the next game, even when it seats no one.
     if (action.type === "opponents") setSetting(db, actor, OPPONENTS_SETTING, String(action.count));
-    return changed ? write(db, actor, s) : view(s);
+    const saved = changed ? write(db, actor, s) : view(s);
+    return reply ? answer(saved, held) : saved;
   });
 }
+export function savePlaytestUi(db: Database, actor: Actor, deckId: number,
+  input: { session_id?: unknown; expected_version?: unknown; ui?: unknown }): PlaytestView;
+export function savePlaytestUi(db: Database, actor: Actor, deckId: number,
+  input: { session_id?: unknown; expected_version?: unknown; ui?: unknown }, reply: "lean"): PlaytestReply;
 export function savePlaytestUi(
   db: Database,
   actor: Actor,
   deckId: number,
   input: { session_id?: unknown; expected_version?: unknown; ui?: unknown },
-) {
+  reply?: "lean",
+): PlaytestView | PlaytestReply {
   requireDeckOwner(db, actor, deckId);
   requireUi(actor, "Save playtest selection and draft");
   const parsed = uiSchema.safeParse(input?.ui);
@@ -354,6 +389,7 @@ export function savePlaytestUi(
     const s = read(db, actor, deckId);
     if (!s) throw new ServiceError("Start a session first", 404);
     checkVersion(s, input.session_id, input.expected_version);
+    const held = reply ? hold(s) : null;
     const patch = parsed.data;
     for (const id of [
       ...(patch.selected ?? []),
@@ -378,7 +414,8 @@ export function savePlaytestUi(
     }
     Object.assign(s.ui, patch);
     bump(s);
-    return write(db, actor, s);
+    const saved = write(db, actor, s);
+    return reply ? answer(saved, held) : saved;
   });
 }
 const observationSchema = z.object({
