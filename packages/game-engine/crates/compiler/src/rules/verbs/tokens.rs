@@ -120,13 +120,8 @@ fn recipe(token: &ast::TokenSpec) -> Result<(kir::TokenSpec, bool), Failure> {
     if attacking.is_some() || attacking_defender.is_some() || blocking.is_some() {
         return Err(operand("token", "attacking"));
     }
-    let kind = match predefined {
-        ast::PredefinedTokenName::Treasure => PredefinedToken::Treasure,
-        ast::PredefinedTokenName::Gold => PredefinedToken::Gold,
-        ast::PredefinedTokenName::Food => PredefinedToken::Food,
-        ast::PredefinedTokenName::Clue => PredefinedToken::Clue,
-        other => return Err(operand("token", format!("predefined:{}", variant(other)))),
-    };
+    let kind = PredefinedToken::from_name(predefined.as_str())
+        .ok_or_else(|| operand("token", format!("predefined:{}", variant(predefined))))?;
     Ok((kir::TokenSpec::Predefined { kind }, *tapped == Some(true)))
 }
 

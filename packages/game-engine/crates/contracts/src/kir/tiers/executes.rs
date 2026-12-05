@@ -2276,14 +2276,8 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
     for a in &d.static_abilities {
         a.validate_static(d)?;
     }
-    for a in &d.mana_abilities {
-        mana_ability(d, a)?;
-    }
-    u32::try_from(d.activated.len()).map_err(|_| "activated ability index limit")?;
+    activation_surfaces(d)?;
     u32::try_from(d.triggered.len()).map_err(|_| "trigger ability index limit")?;
-    for a in &d.activated {
-        activated(d, a)?;
-    }
     for a in &d.triggered {
         triggered(d, a)?;
     }
@@ -2291,6 +2285,19 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
         triggered_mana_body(a)?;
     }
     mana_spent_triggers(d)?;
+    Ok(())
+}
+
+/// CR 111.3, 602.2, 605.3: a predefined token's abilities use the same
+/// decision and resolution surfaces as abilities on printed permanents.
+pub(in crate::kir) fn activation_surfaces(d: &Definition) -> Result<(), String> {
+    for a in &d.mana_abilities {
+        mana_ability(d, a)?;
+    }
+    u32::try_from(d.activated.len()).map_err(|_| "activated ability index limit")?;
+    for a in &d.activated {
+        activated(d, a)?;
+    }
     Ok(())
 }
 
