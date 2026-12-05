@@ -443,6 +443,8 @@ fn damage_event_matches(
     }
     Ok(true)
 }
+/// CR 615.12: whether a static or resolved rule says this damage can't be
+/// prevented. Both forms are read here and nowhere else.
 fn damage_unpreventable(
     txn: &RulesTxn,
     kind: DamageKind,
@@ -455,7 +457,12 @@ fn damage_unpreventable(
             return Ok(true);
         }
     }
-    Ok(false)
+    // CR 611.2a: a resolved rule watches every damage event of its kind
+    // until it ends (KIR checker `audit_installed_rule`).
+    Ok(txn.state.rules.effects.iter().any(|effect| {
+        matches!(effect.kind, ResolvedEffectKind::DamageCantBePrevented { kind: filter }
+            if kind_matches(filter, kind))
+    }))
 }
 fn static_damage_application(
     txn: &RulesTxn,

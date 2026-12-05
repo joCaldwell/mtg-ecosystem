@@ -588,7 +588,6 @@ impl DelayedEvent {
     }
 }
 
-/// One game action. A verb acts on every member of its operands as one
 /// A replacement effect installed by a resolving instruction.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "event", rename_all = "snake_case", deny_unknown_fields)]
@@ -608,6 +607,21 @@ pub enum ReplacementRule {
     },
 }
 
+/// CR 611.2a-c: a rule a resolving instruction installs for a duration.
+/// Each arm carries the payload of the static rule it shares readers with
+/// (`StaticRule::PlayerRestriction`, `DamageCantBePrevented`). The affected
+/// players are fixed as the rule is installed (CR 611.2c).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "rule", rename_all = "snake_case", deny_unknown_fields)]
+pub enum InstallableRule {
+    /// CR 101.2: the players `player` names as the rule is installed can't
+    /// take `action`.
+    Player(PlayerRestriction),
+    /// CR 615.12: matching damage can't be prevented.
+    DamageCantBePrevented { event: DamageEvent },
+}
+
+/// One game action. A verb acts on every member of its operands as one
 /// simultaneous event unless its rule says otherwise (CR 608.2c, 101.4).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "verb", rename_all = "snake_case", deny_unknown_fields)]
@@ -820,6 +834,11 @@ pub enum Verb {
     /// CR 614.1, 615.1, 611.2a: a resolving replacement effect.
     InstallReplacement {
         rule: ReplacementRule,
+        until: Until,
+    },
+    /// CR 611.2a-c: a resolving rule that lasts `until`.
+    InstallRule {
+        rule: InstallableRule,
         until: Until,
     },
     /// CR 701.27.

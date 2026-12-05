@@ -23,6 +23,7 @@ mod retarget;
 pub(crate) use exile::exile_until_cast;
 mod for_each;
 mod gain_abilities;
+mod install;
 mod keyword_actions;
 mod library;
 mod life;
@@ -1278,6 +1279,14 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
             reads_only(s, &["what", "rule", "duration"])?;
             combat::lower_rule(cx, &e.what, &e.rule, required(name, &e.duration)?)
         }
+        E::PlayerRule(e) => {
+            reads_only(s, &["rule", "duration"])?;
+            install::player_rule(cx, e)
+        }
+        E::Prohibit(e) => {
+            reads_only(s, &["prohibition", "duration"])?;
+            install::prohibit(cx, e)
+        }
         E::Choice(e) => {
             reads_only(s, &["who", "options"])?;
             instruction_choice(cx, e)
@@ -1600,12 +1609,10 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
         | E::CopyCard(_)
         | E::ChangeText(_)
         | E::RedirectDamage(_)
-        | E::Prohibit(_)
         | E::CastLimit(_)
         | E::TargetingAsThough(_)
         | E::LoyaltyActivationLimit(_)
         | E::EndEffectAction(_)
-        | E::PlayerRule(_)
         | E::ControlPlayer(_)
         | E::LegendRuleExemption(_)
         | E::CostModification(_)

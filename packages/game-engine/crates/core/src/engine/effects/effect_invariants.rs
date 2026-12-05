@@ -379,6 +379,42 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
                                     0
                                 }
                     }
+                    // CR 611.2c: the players fixed at resolution, in seat
+                    // order; one who has since left stays named.
+                    (
+                        Node::Do(Verb::InstallRule {
+                            rule:
+                                mtg_contracts::kir::InstallableRule::Player(
+                                    mtg_contracts::kir::PlayerRestriction { action, .. },
+                                ),
+                            until: Until::EndOfTurn,
+                        }),
+                        ResolvedEffectKind::PlayerRestriction {
+                            players,
+                            action: saved,
+                        },
+                    ) => {
+                        let mut seats = txn.state.rules.original_seating.iter();
+                        once && e.duration.until == Until::EndOfTurn
+                            && action == saved
+                            && !players.is_empty()
+                            && players
+                                .iter()
+                                .all(|player| seats.any(|seat| seat == player))
+                            && e.target_handles.is_empty()
+                    }
+                    (
+                        Node::Do(Verb::InstallRule {
+                            rule:
+                                mtg_contracts::kir::InstallableRule::DamageCantBePrevented { event },
+                            until: Until::EndOfTurn,
+                        }),
+                        ResolvedEffectKind::DamageCantBePrevented { kind },
+                    ) => {
+                        once && e.duration.until == Until::EndOfTurn
+                            && *kind == event.kind
+                            && e.target_handles.is_empty()
+                    }
                     (
                         Node::Do(Verb::RestrictCombat {
                             affects,

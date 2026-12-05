@@ -1,7 +1,7 @@
 use super::*;
 use mtg_contracts::kir::{
-    CombatProhibitionScope, CombatRequirement, Cond, DamageKindFilter, PlayAction, PlayZone, Pred,
-    SubtypeFamily, SubtypeOp,
+    CombatProhibitionScope, CombatRequirement, Cond, DamageKindFilter, PlayAction, PlayZone,
+    PlayerAction, Pred, SubtypeFamily, SubtypeOp,
 };
 /// CR 611.2c-d, 608.2h: one change of a resolved continuous effect, as the
 /// KIR `Change` it came from with each amount read once at resolution and
@@ -206,6 +206,21 @@ visible_effects! {
     AdditionalLandPlays(handle) {
         origin: VisibleEffectSource<O> => nested,
         count: Quantity,
+        duration: VisibleDuration,
+    },
+    // CR 101.2, 611.2c: the players a resolved rule named as it was
+    // installed, in seat order, can't take `action`. A named player who
+    // has left the game stays listed: the rule still names them.
+    PlayerRestriction(handle) {
+        origin: VisibleEffectSource<O> => nested,
+        players: Vec<PlayerId>,
+        action: PlayerAction,
+        duration: VisibleDuration,
+    },
+    // CR 615.12: a resolved rule; damage of `kind` can't be prevented.
+    DamageCantBePrevented(handle) {
+        origin: VisibleEffectSource<O> => nested,
+        kind: DamageKindFilter,
         duration: VisibleDuration,
     },
     // CR 611.2a-b, 400.7: the origin's controller may play or cast these

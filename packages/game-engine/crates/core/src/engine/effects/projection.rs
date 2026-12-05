@@ -379,6 +379,23 @@ fn project_effect<
             count: count.clone(),
             duration,
         },
+        ResolvedEffectKind::PlayerRestriction { players, action } => {
+            VisibleEffect::PlayerRestriction {
+                handle,
+                origin,
+                players: players.clone(),
+                action: *action,
+                duration,
+            }
+        }
+        ResolvedEffectKind::DamageCantBePrevented { kind } => {
+            VisibleEffect::DamageCantBePrevented {
+                handle,
+                origin,
+                kind: *kind,
+                duration,
+            }
+        }
         ResolvedEffectKind::PlayPermission {
             zone,
             objects,

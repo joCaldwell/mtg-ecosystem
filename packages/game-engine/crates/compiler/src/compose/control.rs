@@ -2149,6 +2149,7 @@ fn may_move(node: &Node) -> bool {
             | V::Continuous { .. }
             | V::RestrictCombat { .. }
             | V::InstallReplacement { .. }
+            | V::InstallRule { .. }
             | V::ChangeFace { .. }
             | V::Shuffle { .. } => false,
         },
