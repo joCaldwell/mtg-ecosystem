@@ -20,7 +20,7 @@ export interface FitLane {
 }
 
 /** A player's chip in the band above the battlefield, the viewer's among
- * them: a FIT.seatStrip strip, or a FIT.seatPill pill once it left the game. */
+ * them: FIT.seatStrip tall, FIT.seatPill wide once it left the game. */
 export interface FitSeat {
   readonly out?: boolean;
 }
@@ -74,13 +74,12 @@ export const FIT = {
   openingGap: 10,
   handCount: 40, // the hand's card count after its last card
   promptRoom: 88, // the opening choice under the hand, with its 16px gap
-  seatStrip: 56, // a seat's name, life and counters: every live chip is this tall
+  seatStrip: 60, // a seat's life ring, name and counters: every chip is this tall
   seatPill: 168, // a seat that left the game
-  seatPillMin: 104, // a pill's narrowest, its label cut short, before a live seat wraps
-  seatPillHeight: 28,
-  seatPillDrop: 14, // a pill beside live seats sits level with their header rows
-  seatFloor: 152, // a live seat's narrowest: its life controls and menu
-  seatGap: 8, // between seats
+  seatPillMin: 112, // its narrowest, its label cut short, before a live seat wraps
+  seatFloor: 208, // a live seat's narrowest: its life steps and ring, a name and its menu
+  seatSteps: 320, // below this, a seat holding a choice drops its life steps for the choice and its count
+  seatGap: 6, // between seats, and the band's inset around them: one unit
   seatTop: 4, // the field's top room under the band
   overlapLimit: .3, // the least of each hand card shown before the hand scrolls
   wide: 8, // hand cards shown whole, side by side; more overlap
@@ -187,6 +186,7 @@ interface SeatFrame { rows: number[][]; widths: number[]; scroll: boolean }
  * false), the row keeps its floors and scrolls. Which board the field
  * shows changes none of it, so no chip moves. */
 function seatFrame(seats: readonly FitSeat[], width: number, wrap = true): SeatFrame {
+  width -= 2 * FIT.seatGap; // the band's inset
   const rows: number[][] = [];
   let used = 0;
   seats.forEach((seat, i) => {
@@ -214,13 +214,11 @@ function least(seat: FitSeat): number {
   return seat.out ? FIT.seatPillMin : FIT.seatFloor;
 }
 
-/** The band's height with the field's gap under it: each row a strip, or a
- * row of pills dropped level with the live seats' header rows. */
+/** The band's height with the field's gap under it: a strip per row, the
+ * gaps between them and the band's inset. */
 function bandHeight(seats: readonly FitSeat[], frame: SeatFrame): number {
   if (!seats.length) return 0;
-  const pill = FIT.seatPillHeight + (seats.some((seat) => !seat.out) ? FIT.seatPillDrop : 0);
-  const height = (i: number) => seats[i]!.out ? pill : FIT.seatStrip;
-  return frame.rows.reduce((sum, row) => sum + Math.max(...row.map(height)) + FIT.seatGap, 0) - FIT.seatGap + FIT.rowGap;
+  return frame.rows.length * (FIT.seatStrip + FIT.seatGap) + FIT.seatGap + FIT.rowGap;
 }
 
 /** A board with a card in each of its rows: what the band's wrapping leaves

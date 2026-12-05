@@ -56,12 +56,22 @@
 }
 /* Choosing an opening hand happens on the felt, which then has no shelf. */
 .layout[data-reveal='full'] > .felt { grid-row: 1 / -1; margin-block-end: -1rem; border-radius: 0; box-shadow: none; }
-/* Seats too many for one row at FIT.seatFloor wrap onto another, as play-fit.ts breaks them. */
-.seats { grid-area: seats; display: flex; flex-wrap: wrap; align-items: flex-start; gap: .5rem; min-inline-size: 0; }
+/* Seats too many for one row at FIT.seatFloor wrap onto another, as play-fit.ts
+   breaks them. One unit (FIT.seatGap) insets the band and parts its chips, so
+   the shown chip's wash sits evenly inside it. */
+.seats {
+  grid-area: seats;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: .375rem;
+  min-inline-size: 0;
+  padding: .375rem;
+  border-radius: 1rem;
+  background: rgb(0 0 0 / .26);
+}
 /* Narrower than one seat's floor, the band scrolls inside itself; the page never does. */
 .seats[data-scroll] { flex-wrap: nowrap; overflow-x: auto; overscroll-behavior-x: contain; }
-/* A defeated seat's pill sits level with the live seats' header rows. */
-.seats:has(> :not([data-out])) > [data-out] { margin-block-start: .875rem; } /* FIT.seatPillDrop */
 .layout[data-seats] .field { padding-block-start: .25rem; }
 
 .field {
@@ -117,7 +127,7 @@
 .field[data-seat] {
   border-radius: .75rem;
   background: color-mix(in srgb, var(--game-seat) 5%, transparent);
-  box-shadow: inset 0 3px 0 var(--game-seat), inset 0 0 0 1px color-mix(in srgb, var(--game-seat) 55%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--game-seat) 45%, transparent);
 }
 /* Between lanes the host picks the row: the field shows only a faint outline. */
 .field[data-target] { outline-color: rgb(255 255 255 / .18); }

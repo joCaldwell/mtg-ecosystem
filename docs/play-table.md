@@ -35,9 +35,10 @@ prompts, yields and dev mode, MTGO multiplayer layout.
   +/- keys; proliferate. Always-visible player counters: poison, commander damage
   per commander, energy, experience, rad, monarch, initiative,
   day/night. Commander tax derives from cast count.
-- **Layout.** A seat bar heads the table: one equal chip per player (life,
-  counters, designations, menu), yours first, then opponents in turn order.
-  A chip shows its board and counts choices waiting there; no chip moves.
+- **Layout.** A seat bar heads the table: one equal chip per player (life in a
+  ring draining from 40, counters, designations, menu), yours first, then
+  opponents in turn order. A chip shows its board, taking its seat colour, and
+  counts choices waiting there; no chip moves.
   The rail holds your command zone (commander with tax badge) and library,
   graveyard and exile piles. In a live game every total is the engine's, read-only.
   Battlefield lanes (lands back, creatures front, others beside) are
