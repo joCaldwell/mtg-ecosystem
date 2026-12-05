@@ -3165,7 +3165,10 @@ impl<'a> Walker<'a> {
                     {
                         self.refined.push(result.step.clone());
                         if let Some(choice) = step_of(path)
-                            && matches!(self.paths.effect(choice), Some(ast::Effect::ChooseObject(_)))
+                            && matches!(
+                                self.paths.effect(choice),
+                                Some(ast::Effect::ChooseObject(_))
+                            )
                         {
                             self.chosen.push((result.step.clone(), choice.to_owned()));
                         }

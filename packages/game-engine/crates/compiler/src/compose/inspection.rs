@@ -311,7 +311,10 @@ fn private_choices(var: u32, node: &Node) -> Result<(), Failure> {
             var: chosen,
             domain:
                 kir::ChoiceDomain::Objects {
-                    set: kir::SetExpr::Revealed { var: pool, filter, .. },
+                    set:
+                        kir::SetExpr::Revealed {
+                            var: pool, filter, ..
+                        },
                     ..
                 },
             body,

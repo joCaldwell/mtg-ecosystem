@@ -3498,3 +3498,55 @@ fn durable_results_nest_only_under_non_iterating_control() {
         ))
     );
 }
+
+/// CR 402.3, 608.2d, 701.9b: "reveal your hand. Choose a card from it. Discard
+/// that card." A choice among inspected cards is exactly one or up to a fixed
+/// number, so it stays satisfiable when cards leave the game (CR 800.4a); the
+/// discard names those cards, with no count and no random selection.
+#[test]
+fn a_choice_among_a_revealed_hand_names_the_discarded_cards() {
+    let you = PlayerExpr::you(Context::Spell);
+    let revealed = |var| SetExpr::Revealed {
+        var,
+        filter: Pred::default(),
+        except: None,
+    };
+    let program = |minimum, maximum, amount: Option<Amount>, random| Node::Inspect {
+        var: 0,
+        viewer: you.clone(),
+        source: InspectSource::Hand {
+            player: you.clone(),
+        },
+        visibility: InspectVisibility::Public,
+        body: Box::new(Node::Choose {
+            var: 1,
+            chooser: you.clone(),
+            domain: ChoiceDomain::Objects {
+                set: revealed(0),
+                minimum: Amount::fixed(minimum),
+                maximum: Amount::fixed(maximum),
+            },
+            body: Box::new(Node::Do(Verb::Discard {
+                player: you.clone(),
+                amount,
+                random,
+                what: Some(revealed(1)),
+            })),
+        }),
+    };
+    assert!(check(&program(1, 1, None, false), &spell(&[])).is_ok());
+    assert!(check(&program(0, 2, None, false), &spell(&[])).is_ok());
+    // A required choice of two could be left unsatisfiable by a departure.
+    assert!(matches!(
+        check(&program(2, 2, None, false), &spell(&[])),
+        Err(KirError::Unaudited(message)) if message == "choice needs a current public object set"
+    ));
+    assert!(matches!(
+        check(&program(1, 1, None, true), &spell(&[])),
+        Err(KirError::Type(message)) if message == "discard of named cards is not random"
+    ));
+    assert!(matches!(
+        check(&program(1, 1, Some(Amount::fixed(1)), false), &spell(&[])),
+        Err(KirError::Type(message)) if message == "discard of named cards takes no count"
+    ));
+}

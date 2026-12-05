@@ -247,11 +247,12 @@ impl Task {
                 if *shown_to == shown && cards.contains(&object))
         })
     }
-    /// CR 701.20e: whether `viewer` alone is looking at some cards while
-    /// the look's body is performed.
-    pub(in crate::engine) fn looks_privately(&self, viewer: PlayerId) -> bool {
+    /// CR 701.20a, 701.20e: whether some cards are revealed, or looked at
+    /// by `viewer` alone, while the inspection's body is performed.
+    pub(in crate::engine) fn inspected_by(&self, viewer: PlayerId) -> bool {
         self.bindings.values().any(|binding| {
-            matches!(binding, Binding::Inspected { shown_to: Shown::Only(v), .. } if *v == viewer)
+            matches!(binding, Binding::Inspected { shown_to, .. }
+                if *shown_to == Shown::All || *shown_to == Shown::Only(viewer))
         })
     }
     pub(in crate::engine) fn sacrifice_choices(&self) -> &[(PlayerId, ObjectId)] {

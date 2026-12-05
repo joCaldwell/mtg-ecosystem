@@ -135,7 +135,10 @@ pub(super) fn produced(effect: &Effect) -> Option<Produced> {
         // names the chosen ones (CR 608.2d).
         effect if inspects_hand(effect) => Some(Produced::InPlace),
         Effect::ChooseObject(effect)
-            if matches!(effect.what.as_ref(), ast::AmountCounterCountOn::ObjectRef(_)) =>
+            if matches!(
+                effect.what.as_ref(),
+                ast::AmountCounterCountOn::ObjectRef(_)
+            ) =>
         {
             Some(Produced::InPlace)
         }
