@@ -8,7 +8,7 @@ import { PlaySeatView } from './PlaySeat.tsx';
 import { PlayIcon } from './PlayIcon.tsx';
 import { PlayMenu } from './PlayMenu.tsx';
 import { useOverlayDismiss } from './play-dismiss.ts';
-import { PlayPreview, PREVIEW_CHIPS, PREVIEW_MIN, PREVIEW_W, type PreviewDock } from './PlayPreview.tsx';
+import { PlayPreview, PREVIEW_STRIPS, PREVIEW_W, type PreviewDock } from './PlayPreview.tsx';
 import { fitCards, FIT, RATIO } from './play-fit.ts';
 import surface from './surface.module.css';
 import styles from './PlayTable.module.css';
@@ -250,9 +250,9 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
     '--game-card-w': `${fit.card}px`, '--game-hand-w': `${fit.hand}px`, '--game-hand-step': `${fit.handStep}px`,
   } : {}) as CSSProperties;
 
-  // The preview sits on the half of the board away from the card, above or
-  // below the card's row (the hand counts as a row), so it never covers the
-  // card or its neighbours. It follows the live card and goes when the card
+  // The preview has one home, the field's top right beside the rail, at one
+  // size for every card; it moves to the mirrored top left only while the
+  // card would sit under it. It follows the live card and goes when the card
   // leaves its element.
   useLayoutEffect(() => {
     const table = root.current, frame = layout.current;
@@ -260,25 +260,14 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
     if (!shown.element.isConnected) { setShown(null); return; }
     const outer = table.getBoundingClientRect(), inner = frame.getBoundingClientRect();
     const rail = frame.querySelector('[data-play-rail]')?.getBoundingClientRect();
+    // The field, or the board beside the rail while choosing an opening hand.
+    const field = frame.querySelector('[data-play-field]')?.getBoundingClientRect();
+    const start = field?.left ?? inner.left + FIT.pad, end = field?.right ?? (rail?.left ?? inner.right) - FIT.pad;
+    const top = field?.top ?? inner.top + FIT.pad, bottom = field?.bottom ?? inner.bottom - FIT.inset;
     const card = shown.element.getBoundingClientRect();
-    // The row's cards, not its band: lanes grow to share the board's height.
-    const band = shown.element.closest('[data-play-row], [data-play-hand]');
-    const row = Array.from(band?.querySelectorAll('[data-play-slot]') ?? [], (el) => el.getBoundingClientRect())
-      .reduce((acc, r) => ({ top: Math.min(acc.top, r.top), bottom: Math.max(acc.bottom, r.bottom) }), { top: card.top, bottom: card.bottom });
-    const start = inner.left + FIT.pad, end = (rail?.left ?? inner.right) - FIT.pad;
-    const top = inner.top + FIT.pad, bottom = inner.bottom - FIT.inset;
     const live = cards.get(shown.card.id) ?? shown.card;
-    // Room for the state strip and the other-face hint under the image.
-    const below = ((live.counters?.length || live.marks?.length) ? 40 : 0) + (live.otherFace ? 24 : 0)
-      + (attachmentTree(live).length ? PREVIEW_CHIPS : 0);
-    const widthFor = (room: number) => Math.min(PREVIEW_W, (room - below) / RATIO, end - start);
-    const above = row.top - FIT.pad - top, under = bottom - row.bottom - FIT.pad;
-    const up = widthFor(above) >= widthFor(under);
-    let width = widthFor(Math.max(above, under)), y = up ? row.top - FIT.pad - width * RATIO - below : row.bottom + FIT.pad;
-    // Too little room either side of the row even at PREVIEW_MIN: as a last
-    // resort use the board's full height on the far half, still clear of the card.
-    if (width < PREVIEW_MIN) { width = widthFor(bottom - top); y = top; }
-    y = Math.max(top, y);
+    // Full width unless the field is too short for the image and every strip under it.
+    const width = Math.max(0, Math.min(PREVIEW_W, (bottom - top - PREVIEW_STRIPS) / RATIO, end - start));
     // A card already shown about as large as its preview would be (often
     // the opening hand, a large look) gets none, judged by the measured
     // sizes, unless the preview adds something: counters, marks, facts,
@@ -287,9 +276,11 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
     const adds = Boolean(live.counters?.length || live.marks?.length || live.facts?.length || attachmentTree(live).length
       || (live.faceDown && live.hiddenFace) || (alternate && live.otherFace));
     if (width < card.width * PREVIEW_GAIN && !adds) { setDock(null); return; }
-    const left = card.left + card.width / 2 < (start + end) / 2;
-    const x = left ? end - width : start;
-    const next: PreviewDock = { left: x - outer.left, top: y - outer.top, width };
+    const height = width * RATIO + PREVIEW_STRIPS;
+    const overlap = (x: number) => Math.max(0, Math.min(card.right, x + width) - Math.max(card.left, x))
+      * Math.max(0, Math.min(card.bottom, top + height) - Math.max(card.top, top));
+    const home = end - width, x = overlap(home) > overlap(start) ? start : home;
+    const next: PreviewDock = { left: x - outer.left, top: top - outer.top, width };
     setDock((prev) => prev && prev.left === next.left && prev.top === next.top && prev.width === next.width ? prev : next);
   }, [shown, model, box, cards, alternate]);
 

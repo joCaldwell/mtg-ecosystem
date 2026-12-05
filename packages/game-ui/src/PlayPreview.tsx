@@ -5,10 +5,9 @@ import styles from './PlayPreview.module.css';
 
 /** The preview's widest face, in px (PlayPreview.module.css). */
 export const PREVIEW_W = 320;
-/** The preview shrinks to this width to stay clear of the card's row before it covers it. */
-export const PREVIEW_MIN = 240;
-/** Room under the image for one row of attachment chips. */
-export const PREVIEW_CHIPS = 40;
+/** Room under the image for the state strip, other-face hint and one row of
+ * attachment chips, reserved for every card so the size never changes. */
+export const PREVIEW_STRIPS = 40 + 24 + 40;
 
 /** Where the preview docks inside the table, in px from its top left. */
 export interface PreviewDock {
@@ -18,7 +17,7 @@ export interface PreviewDock {
 }
 
 /** A large, readable view of the hovered or focused card, placed by PlayTable
- * clear of the card and its row. Counters and marks sit in a strip under the
+ * at its fixed home. Counters and marks sit in a strip under the
  * image, then the attached cards' names as chips: pointing at a chip shows
  * that card here, and `onHold` keeps the preview open meanwhile. It is not a
  * popover, so host shortcuts keep working on the hovered card. */
