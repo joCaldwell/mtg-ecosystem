@@ -1685,6 +1685,14 @@ export type PlayAction = "play" | "cast";
  */
 export type PlayZone = "exile" | "own_graveyard";
 /**
+ * CR 602.5, 605.1a: the activated abilities a prohibition forbids. The
+ * wider ban orders greater, so several prohibitions combine by `max`.
+ *
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "ActivationBan".
+ */
+export type ActivationBan = "non_mana" | "all";
+/**
  * A CR 614.1c choice attached to one public battlefield incarnation.
  *
  * This interface was referenced by `StreamPage`'s JSON-Schema
@@ -3377,6 +3385,14 @@ export interface KnownLibraryPosition {
  * via the `definition` "VisibleObject".
  */
 export interface VisibleObject {
+  /**
+   * CR 602.5, 605.1a: the activated abilities of this battlefield
+   * permanent that a rule forbids activating now, for every player who
+   * could activate them. Absent means the server proved that no such rule
+   * applies, not that it was not computed. An object that is not
+   * published (or is off the battlefield) carries no proof either way.
+   */
+  activation_ban?: ActivationBan | null;
   attached_player?: number | null;
   attached_to?: string | null;
   attachments?: string[];
