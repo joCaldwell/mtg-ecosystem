@@ -1134,6 +1134,9 @@ fn plan_quote(
             }
         }
     }
+    if allow_sacrifice && !sources.iter().any(|source| source.sacrifices) {
+        return None;
+    }
     let mut planner = Planner {
         catalog,
         view,
