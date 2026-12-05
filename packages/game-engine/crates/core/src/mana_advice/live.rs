@@ -1,10 +1,10 @@
 //! Advice for a committed payment offer, using only the seat's view and public definitions.
 //! CR 601.2f–h, 605.3, 106.12.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
-use super::{Planner, Source, Work, available_tap, granted_mana, production_colors};
+use super::{Planner, Source, Work, active_face, available_tap, granted_mana, production_colors};
 use mtg_contracts::kir::{Change, EventPattern, GrantedAbility, QuantityEvent, Scope, StaticRule};
 use mtg_contracts::{
-    CardKind, Catalog, Color, CostTerm, Definition, FaceLayout, FunctioningZone, KeywordAbility,
+    CardKind, Catalog, Color, CostTerm, Definition, FunctioningZone, KeywordAbility,
     ManaProduction, Quantity, StaticEffect, basic_land_color,
 };
 use mtg_view::{
@@ -155,6 +155,7 @@ fn advice(catalog: &Catalog, observation: &Observation, limit: usize) -> Option<
         sources: proved,
         used: vec![false; view.objects.len()],
         tapped: vec![false; view.objects.len()],
+        departed: Default::default(),
         pool: pool.unrestricted.clone(),
         scoped_mana,
         plan: vec![],
@@ -184,25 +185,6 @@ fn advice(catalog: &Catalog, observation: &Observation, limit: usize) -> Option<
         stack: stack.clone(),
         activations,
     })
-}
-
-/// CR 708.2, 709.3, 712.8, 715.4: only the proved face contributes text.
-fn active_face<'a>(catalog: &'a Catalog, object: &VisibleObject) -> Option<&'a Definition> {
-    if object.face_down {
-        return None;
-    }
-    let root = catalog.definition_by_oracle_id(&object.oracle_id)?;
-    match (&object.faces, &root.back_face) {
-        (None, None) if root.layout == FaceLayout::Single => Some(root),
-        (Some(faces), Some(back))
-            if root.layout == faces.layout
-                && root.name == faces.front_name
-                && back.name == faces.back_name =>
-        {
-            root.face(faces.active_face?)
-        }
-        _ => None,
-    }
 }
 
 fn mana_only_cast(
@@ -351,6 +333,8 @@ fn source<'a>(
         handle: &object.handle,
         land,
         taps: true,
+        sacrifices: false,
+        stable_after_departure: false,
         tap_other: None,
         amount: match &production {
             ManaProduction::Choose { amount, .. } => amount.clone(),
