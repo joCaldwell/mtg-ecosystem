@@ -109,6 +109,16 @@ pub enum TokenTemplate {
     },
 }
 
+impl TokenTemplate {
+    pub(super) fn creation_recipe(&self) -> Option<TokenSpec> {
+        match self {
+            Self::Created(spec) => Some(TokenSpec::Creature { spec: spec.clone() }),
+            Self::Predefined { kind } => Some(TokenSpec::Predefined { kind: *kind }),
+            Self::TokenCopy { .. } | Self::SpellCopy { .. } => None,
+        }
+    }
+}
+
 impl TokenIdentity {
     pub(super) fn is_copy(&self) -> bool {
         matches!(self.spec, TokenTemplate::SpellCopy { .. })
@@ -136,6 +146,14 @@ pub(super) fn origin_recipe<'p>(
         .instructions
         .get(origin.instruction as usize)?
         .token_recipe_at(&origin.path)
+}
+
+pub(super) fn matches_origin_recipe(
+    program: &SpellProgram,
+    origin: &TokenOrigin,
+    expected: &TokenSpec,
+) -> bool {
+    origin_recipe(program, origin) == Some(expected)
 }
 
 // CR 707.2: the immutable definition excludes counters, marked damage,
@@ -653,7 +671,7 @@ fn apply_token_creation(
                 ),
                 TokenSpec::Predefined { kind } => (
                     TokenTemplate::Predefined { kind: *kind },
-                    predefined_token_templates::definition(&base, card, *kind),
+                    kind.definition(format!("token:{}", card.0)),
                 ),
                 TokenSpec::Copy { .. } => unreachable!("rejected above"),
             },
@@ -733,10 +751,7 @@ fn validate_tokens_state(txn: &RulesTxn) -> Result<(), String> {
         // CR 111.1: the recipe at the token's origin address, never another
         // instruction or node of the same program.
         let origin = t.origin.as_ref();
-        let creates = |p: &SpellProgram, spec: &CreatureToken| {
-            matches!(origin.and_then(|origin| origin_recipe(p, origin)),
-                Some(mtg_contracts::kir::TokenSpec::Creature { spec: token }) if token == spec)
-        };
+        let recipe = t.spec.creation_recipe();
         // CR 113.7a, 113.10a: an ability a static grants in quotes resolves
         // from its grantor, whose grant may end before the token does; any
         // card of this game whose face grants the recipe may be its origin.
@@ -770,42 +785,29 @@ fn validate_tokens_state(txn: &RulesTxn) -> Result<(), String> {
             Ok(false)
         };
         let expected_for = |source: &Definition| -> Result<Definition, String> {
+            if let Some(recipe) = &recipe {
+                let creates = |program: &SpellProgram| {
+                    origin.is_some_and(|origin| matches_origin_recipe(program, origin, recipe))
+                };
+                // CR 111.1: the source may be a spell, an activation, or a
+                // triggered ability (including a quoted or resolving trigger).
+                if !source
+                    .spell_programs()
+                    .chain(source.triggered.iter().flat_map(|a| a.programs()))
+                    .chain(source.activated.iter().flat_map(|a| a.programs()))
+                    .any(creates)
+                    && !txn.resolution_trigger_created_token(t.source, origin, recipe)?
+                    && !granted_creates(&creates)?
+                {
+                    return Err("snapshot token differs from creating instruction".into());
+                }
+            }
             Ok(match &t.spec {
                 TokenTemplate::Created(spec) => {
                     spec.validate()?;
-                    // CR 111.1: any of the source's spell, activated or
-                    // triggered programs may be the creating recipe.
-                    if !source.spell_programs().any(|p| creates(p, spec))
-                        && !source
-                            .triggered
-                            .iter()
-                            .flat_map(|a| a.programs())
-                            .any(|p| creates(p, spec))
-                        && !source
-                            .activated
-                            .iter()
-                            .flat_map(|a| a.programs())
-                            .any(|p| creates(p, spec))
-                        && !txn.resolution_trigger_created_token(t.source, origin, &t.spec)?
-                        && !granted_creates(&|p| creates(p, spec))?
-                    {
-                        return Err("snapshot token differs from creating instruction".into());
-                    }
                     token_definition(source, *id, spec)
                 }
-                TokenTemplate::Predefined { kind } => {
-                    if !predefined_token_templates::can_create(source, origin, *kind)
-                        && !txn.resolution_trigger_created_token(t.source, origin, &t.spec)?
-                        && !granted_creates(&|p| {
-                            predefined_token_templates::creates(p, origin, *kind)
-                        })?
-                    {
-                        return Err(
-                            "snapshot predefined token differs from creating instruction".into(),
-                        );
-                    }
-                    predefined_token_templates::definition(source, *id, *kind)
-                }
+                TokenTemplate::Predefined { kind } => kind.definition(format!("token:{}", id.0)),
                 TokenTemplate::TokenCopy { original } => {
                     let prior = txn
                         .state

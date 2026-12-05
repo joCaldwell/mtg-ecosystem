@@ -4,8 +4,10 @@ import type { SubmissionResult } from '../generated/submission.js';
 import type { CommandExecution } from '../generated/execution.js';
 import type { PublicManifest } from '../generated/manifest.js';
 import type { SeatResume } from '../generated/resume.js';
+import type { PaymentAdviceRequest } from '../generated/payment_advice_request.js';
+import type { PaymentAdviceResponse } from '../generated/payment_advice.js';
 import type { SeatBootstrap } from '../generated/bootstrap.js';
-import { command, commandIdentifier, counter, execution, manifest, stream, submission, resume, bootstrap, ProtocolError } from './validation.ts';
+import { command, commandIdentifier, counter, execution, manifest, stream, submission, resume, bootstrap, paymentAdviceRequest, paymentAdviceResponse, ProtocolError } from './validation.ts';
 import { strictJSON } from './strict-json.ts';
 import { requestJSON } from './transport.ts';
 import { presentationDescriptor, presentationArtifact } from './public.ts';
@@ -21,6 +23,8 @@ export type { SubmissionResult, RejectionReason } from '../generated/submission.
 export type { CommandExecution, CommandExecutionStatus } from '../generated/execution.js';
 export type { PublicManifest, Catalog, Decklist, DeckEntry } from '../generated/manifest.js';
 export type { SeatResume, ResumeState } from '../generated/resume.js';
+export type { PaymentAdviceRequest } from '../generated/payment_advice_request.js';
+export type { PaymentAdviceResponse, PaymentActivation } from '../generated/payment_advice.js';
 export type { SeatBootstrap } from '../generated/bootstrap.js';
 
 
@@ -120,6 +124,17 @@ export class GameClient {
   async resume(options: { signal?: AbortSignal } = {}): Promise<SeatResume> {
     const result = resume(await this.#request('get_resume', undefined, options.signal, { maximumBytes: 131_072 }));
     if (result.match_id !== this.#matchId) throw new ProtocolError('Seat resume has a different match identifier');
+    return result;
+  }
+  /** Read a preview or exact next answer for the authenticated committed decision. */
+  async paymentAdvice(request: PaymentAdviceRequest, options: { signal?: AbortSignal } = {}): Promise<PaymentAdviceResponse> {
+    const body = JSON.stringify(request);
+    if (new TextEncoder().encode(body).byteLength > 4096) throw new ProtocolError('Payment advice request exceeds limit');
+    const sent = paymentAdviceRequest(strictJSON(body));
+    const result = paymentAdviceResponse(await this.#request('get_payment_advice', body, options.signal));
+    if (result.revision !== sent.expected_revision || result.token !== sent.token) {
+      throw new ProtocolError('Payment advice has a different revision or token');
+    }
     return result;
   }
   /** Durable execution disposition for this authenticated seat's command ID. */

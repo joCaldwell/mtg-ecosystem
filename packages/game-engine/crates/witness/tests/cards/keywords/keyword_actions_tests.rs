@@ -26,6 +26,9 @@ const PIT_FIGHT: &str = record!("ef4b0ced-70a1-41d8-9aed-34e75f979c5f");
 const CONSULATE_SURVEILLANCE: &str = record!("06d62e22-df9c-488e-8d2d-793eaf4cd75c");
 const OLTEC_MATTERWEAVER: &str = record!("3cb91696-242f-4e91-806b-61b1bb45a20c");
 const ELECTRODUPLICATE: &str = record!("112f2b3f-32e7-40b1-b80e-0b99184a840c");
+const BLOOD_FOUNTAIN: &str = record!("abfa5753-8c02-4e2f-8f98-b0636907293a");
+const RAPACIOUS_DRAGON: &str = record!("0944ec2e-1dd9-459f-8f1d-667242cf52fe");
+const REST_IN_PEACE: &str = record!("087f9ad7-e74f-40e2-8102-1ed2925d0418");
 const DOUBLING_SEASON: &str = record!("01546b7d-a233-4176-8843-d732074dc5b6");
 
 fn compile(raw: &str) -> mtg_compiler::CompileResult {
@@ -375,6 +378,7 @@ fn investigate_clue_activation_sacrifices_the_artifact_and_draws() {
     pay(&mut game, 0, &["Plains"]);
     empty_stack(&mut game);
     let clue = card(&game, "Clue Token", 0, false);
+    assert_recoverable((&game).into());
     let library_before = game.state.rules.libraries[&PlayerId(0)].len();
     Driver::action(
         &mut game,
@@ -1015,6 +1019,176 @@ fn copy_of_target_artifact_token_copies_a_clue_and_a_copy_of_it() {
         },
         "token copy provenance",
     );
+}
+
+/// The synthetic creator has convoke so that the copy witness distinguishes a
+/// canonical token recipe from a clone of its creator (CR 111.3, 707.2).
+#[test]
+fn matterweaver_copies_bloods_activation_and_no_creator_traits() {
+    let mut catalog = FixtureCatalog::Witness.get().clone();
+    for raw in [BLOOD_FOUNTAIN, OLTEC_MATTERWEAVER] {
+        let mtg_compiler::CompileResult::Lowered { mut definition } = compile(raw) else {
+            panic!("expected lowered copy witness");
+        };
+        if definition.name == "Blood Fountain" {
+            definition.convoke = true;
+            definition.capabilities = definition.requirements();
+        }
+        catalog.definitions.push(*definition);
+    }
+    catalog
+        .definitions
+        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
+    let mut scenario = Board::new(catalog, "blood-copy-witness")
+        .step(TurnStep::PrecombatMain)
+        .libraries("Forest", 6);
+    for name in [
+        "Blood Fountain",
+        "Oltec Matterweaver",
+        "Grizzly Bears",
+        "Island",
+    ] {
+        scenario = add(scenario, name, 0, true);
+    }
+    scenario = add(scenario, "Swamp", 0, false);
+    scenario = add(scenario, "Plains", 0, false);
+    for _ in 0..5 {
+        scenario = add(scenario, "Forest", 0, false);
+    }
+    let mut game = Game::with_trace(scenario.prepare(), TraceMode::Detailed);
+    cast(&mut game, "Blood Fountain", 0);
+    pay(&mut game, 0, &["Swamp"]);
+    empty_stack(&mut game);
+    let source = card(&game, "Blood Fountain", 0, false);
+    let original = card(&game, "Blood Token", 0, false);
+    assert!(game.copiable_definition(source).unwrap().convoke);
+    cast(&mut game, "Oltec Matterweaver", 0);
+    pay(&mut game, 0, &["Plains", "Forest", "Forest"]);
+    empty_stack(&mut game);
+    cast_with_oltec(
+        &mut game,
+        "Grizzly Bears",
+        &["Forest", "Forest"],
+        2,
+        Some(original),
+    );
+    empty_stack(&mut game);
+    let [first, copy] = tokens(&game)[..] else {
+        panic!("expected original and copied Blood");
+    };
+    assert_eq!(first, original);
+    assert_ne!(copy, original);
+    for token in [original, copy] {
+        let c = game.characteristics(token).unwrap();
+        assert_eq!(c.kind, CardKind::Artifact);
+        assert!(c.additional_types.is_empty());
+        assert_eq!(c.subtypes, ["Blood"]);
+        assert_eq!(
+            game.state.rules.objects[&token.card].controller,
+            PlayerId(0)
+        );
+        assert_eq!(game.state.rules.cards[&token.card].owner, PlayerId(0));
+        let definition = game.copiable_definition(token).unwrap();
+        assert!(!definition.convoke);
+        assert_eq!(
+            *definition,
+            PredefinedToken::Blood.definition(format!("token:{}", token.card.0)),
+        );
+    }
+    assert_recoverable((&game).into());
+    let discard = card(&game, "Island", 0, true);
+    let library_before = game.state.rules.libraries[&PlayerId(0)].len();
+    Driver::action(
+        &mut game,
+        Action::ActivateAbility {
+            object: copy,
+            ability: ActivatedAbilityIdentity::Printed { index: 0 },
+        },
+    );
+    pay(&mut game, 0, &["Forest"]);
+    let choice = Driver::request(&mut game, 1);
+    assert_eq!(
+        choice.reason,
+        Reason::ChosenObjectCost {
+            action: ChosenCostAction::Discard
+        }
+    );
+    Driver::pick_object(&mut game, discard);
+    empty_stack(&mut game);
+    assert_eq!(tokens(&game), [original]);
+    assert_eq!(
+        game.state.rules.libraries[&PlayerId(0)].len(),
+        library_before - 1
+    );
+    assert_recoverable((&game).into());
+}
+
+#[test]
+fn matterweaver_treasure_copy_reverses_its_exile_with_rest_in_peace() {
+    let mut scenario = board(&[OLTEC_MATTERWEAVER, RAPACIOUS_DRAGON, REST_IN_PEACE]);
+    for name in ["Rapacious Dragon", "Grizzly Bears", "Murder"] {
+        scenario = add(scenario, name, 0, true);
+    }
+    scenario = add(scenario, "Oltec Matterweaver", 0, false);
+    scenario = add(scenario, "Rest in Peace", 1, false);
+    scenario = add(scenario, "Grizzly Bears", 1, false);
+    scenario = add(scenario, "Mountain", 0, false);
+    for _ in 0..6 {
+        scenario = add(scenario, "Forest", 0, false);
+    }
+    let mut game = Game::with_trace(scenario.prepare(), TraceMode::Detailed);
+    cast_with_oltec(
+        &mut game,
+        "Rapacious Dragon",
+        &["Mountain", "Forest", "Forest", "Forest", "Forest"],
+        1,
+        None,
+    );
+    empty_stack(&mut game);
+    let original = card(&game, "Treasure Token", 0, false);
+    cast_with_oltec(
+        &mut game,
+        "Grizzly Bears",
+        &["Forest", "Forest"],
+        2,
+        Some(original),
+    );
+    empty_stack(&mut game);
+    let copy = *tokens(&game).last().unwrap();
+    assert_ne!(original, copy);
+    let before = game.current(copy).unwrap().clone();
+    let history = game.state.rules.history.clone();
+    let pending = game.state.rules.pending_triggers.clone();
+    let mana = game.state.rules.players[0].mana.clone();
+
+    cast(&mut game, "Murder", 0);
+    let victim = card(&game, "Grizzly Bears", 1, false);
+    Driver::pick_object(&mut game, victim);
+    let payment = Driver::request(&mut game, 1);
+    let source = payment
+        .index(&Candidate::Action {
+            action: Action::ActivateMana { object: copy },
+        })
+        .unwrap();
+    Driver::answer(
+        &mut game,
+        1,
+        Answer::Pay {
+            pay: PayAnswer::Activate { source },
+        },
+    );
+    let color = Driver::request(&mut game, 1);
+    pick(&mut game, &color, &[Candidate::Color { color: Color::B }]);
+    Driver::request(&mut game, 1);
+    assert_eq!(game.state.rules.objects[&copy.card].zone, Zone::Exile);
+    assert_recoverable_pending(&game);
+    Driver::pay(&mut game, &[]);
+    empty_stack(&mut game);
+    assert_eq!(game.current(copy).unwrap(), &before);
+    assert_eq!(game.state.rules.history, history);
+    assert_eq!(game.state.rules.pending_triggers, pending);
+    assert_eq!(game.state.rules.players[0].mana, mana);
+    assert_recoverable((&game).into());
 }
 
 #[test]

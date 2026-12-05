@@ -1,5 +1,5 @@
-import { Fragment, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
-import { PlayContext, usePlay } from './play-context.ts';
+import { Fragment, useRef, useState, type CSSProperties } from 'react';
+import { usePlay } from './play-context.ts';
 import { useDrop } from './play-drop.tsx';
 import { amountIsZero, readOnlyAdapter, type PlayCard, type PlayMenuItem, type PlaySeat } from './play-model.ts';
 import { PlayBadgeView, PlayCardView } from './PlayCard.tsx';
@@ -8,19 +8,23 @@ import { PlayIcon } from './PlayIcon.tsx';
 import { PlayMenu } from './PlayMenu.tsx';
 import styles from './PlaySeat.module.css';
 
-/** Another player's seat: a strip with name, life, counters, commander
+/** A player's chip in the band: a strip with name, life, counters, commander
  * damage and designations, and, expanded, one lane of the permanents they
  * control. The whole seat is a drop target, `{ zone: seat.id }`, taking a
  * dragged stack whole; what a drop means (an attack) is the host's. A seat
  * that left the game is a small pill that opens its final totals.
  * With `onShow`, the name (or the header) shows the seat's board at full
- * size; `self` is the viewer's own strip while another board is shown. */
-export function PlaySeatView({ seat, open, onToggle, groups, card, gap, width, lit = false, self = false, shown: showing = false, onShow, readOnly = false }: {
+ * size. `self` is the viewer's own chip: never a lane, a larger life total,
+ * and counters and designations stepped and toggled in place. */
+export function PlaySeatView({ seat, open, onToggle, groups, card, gap, width, lit = false, self = false, shown: showing = false, onShow, readOnly = false, handle = self ? undefined : seat.id }: {
   seat: PlaySeat;
   open: boolean;
   onToggle: () => void;
-  /** The viewer's strip: player edits go to the viewer, with no seat handle. */
+  /** The viewer's own chip. */
   self?: boolean;
+  /** The seat handle its edits name; undefined edits the viewer's own side.
+   * By default the seat's id, or none for the viewer's chip. */
+  handle?: string | undefined;
   /** This seat's board is the one shown at full size. */
   shown?: boolean;
   onShow?: (() => void) | undefined;
@@ -40,7 +44,6 @@ export function PlaySeatView({ seat, open, onToggle, groups, card, gap, width, l
   // Drops (attacks) are the viewer's own act; edits are the seat's.
   const drop = useDrop({ zone: seat.id }, false, true);
   const adapter = readOnly ? readOnlyAdapter(host) : host;
-  const handle = self ? undefined : seat.id;
   const [editing, setEditing] = useState(false);
   const [panel, setPanel] = useState<HTMLElement | null>(null);
   const [menu, setMenu] = useState<{ x: number; y: number; element: HTMLElement } | null>(null);
@@ -126,8 +129,14 @@ export function PlaySeatView({ seat, open, onToggle, groups, card, gap, width, l
         </span>}
         {refused && <span className={styles.after} data-refused=""><span className={styles.outcome} title={refused}>{refused}</span></span>}
         <div className={styles.chips} role="group" aria-label={`${seat.name}: counters`}>
-          {shown.map((badge) => <PlayBadgeView key={badge.key} badge={badge} className={styles.chip} />)}
-          {active.map((d) => <span key={d.key} className={styles.designation} title={d.label}>
+          {/* The viewer's own step on hover and toggle off with a click; every
+              counter and designation is also in the panel, by keyboard too. */}
+          {shown.map((badge) => <PlayBadgeView key={badge.key} badge={badge} className={styles.chip} hover={self}
+            onAdjust={self && adapter.adjustPlayer ? (delta) => adapter.adjustPlayer!(badge.key, delta, handle) : undefined} />)}
+          {active.map((d) => self ? <button key={d.key} type="button" className={styles.designation} aria-pressed="true"
+            title={d.label} aria-label={d.label} disabled={!adapter.toggleDesignation} onClick={() => adapter.toggleDesignation?.(d.key, handle)}>
+            {d.icon && <PlayIcon name={d.icon} />}
+          </button> : <span key={d.key} className={styles.designation} title={d.label}>
             {d.icon && <PlayIcon name={d.icon} />}<span className={styles.hidden}>{d.label}</span>
           </span>)}
         </div>
@@ -153,12 +162,4 @@ export function PlaySeatView({ seat, open, onToggle, groups, card, gap, width, l
       onToggle={adapter.toggleDesignation && ((key) => adapter.toggleDesignation!(key, handle))}
       onClose={() => setPanel(null)} />}
   </section>;
-}
-
-/** Cards inside show and preview only: no menu, counter panel, drag, drop
- * or click action, whatever the host's adapter offers. */
-export function ReadOnlyPlay({ on, children }: { on: boolean; children: ReactNode }) {
-  const play = usePlay();
-  const value = useMemo(() => on ? { ...play, adapter: readOnlyAdapter(play.adapter), openMenu: () => {}, openCounters: () => {}, actable: () => false } : play, [on, play]);
-  return on ? <PlayContext.Provider value={value}>{children}</PlayContext.Provider> : <>{children}</>;
 }

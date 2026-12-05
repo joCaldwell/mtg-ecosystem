@@ -44,6 +44,10 @@ impl Walk<'_, '_> {
                 return unaudited("token copy controller");
             }
         }
+        if let TokenSpec::Predefined { kind } = token {
+            super::super::tiers::activation_surfaces(&kind.definition(String::new()))
+                .map_err(KirError::Unaudited)?;
+        }
         if count.as_fixed().is_some() {
             Self::fixed_at_least(count, 1, "token count")?;
             if count.as_fixed().and_then(Quantity::to_u32).is_none() {

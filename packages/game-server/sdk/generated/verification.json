@@ -12,7 +12,7 @@
     "esbuild": "0.28.2",
     "playwright": "1.65.0"
   },
-  "generation_manifest_sha256": "f58160f2b91173ae31fc18efd41c183b7da2127f0028eb153fb87bef11d05135",
+  "generation_manifest_sha256": "3d9c89a1497389b57a7322f426e2a8c2064446327a6e4464dc5ab37913835994",
   "generation": {
     "protocol_version": 2,
     "routes": [
@@ -33,6 +33,12 @@
         "operation": "get_resume",
         "path": "/v1/matches/{match_id}/resume",
         "response_schema": "resume"
+      },
+      {
+        "method": "POST",
+        "operation": "get_payment_advice",
+        "path": "/v1/matches/{match_id}/payment-advice",
+        "response_schema": "payment_advice"
       },
       {
         "method": "GET",
@@ -65,7 +71,7 @@
         "response_schema": "submission"
       }
     ],
-    "routes_sha256": "26534615694e6509294786c3dd574fb92a97632445e93379f2e54816badbac77",
+    "routes_sha256": "70692eee9f4ee51d57bb27198da36ccd42e09d4cd632cc01296a9acb6a2eaed0",
     "generator": "json-schema-to-typescript@16.0.0",
     "generator_options": {
       "bannerComment": "/* Generated from Rust mtg-server schema; do not edit. */",
@@ -73,7 +79,7 @@
       "unreachableDefinitions": true
     },
     "schema_dialect": "Draft7",
-    "schema_sha256": "31232d6f70d2527c1550939676e8b26baf1db21bf1ff2ce0a79ee80dc00291f3",
+    "schema_sha256": "87af7e59fce088d6b8979efae23acf544fce545079e9546a7d8a0eabc197af76",
     "files": [
       {
         "path": "command.d.ts",
@@ -81,7 +87,7 @@
       },
       {
         "path": "stream.d.ts",
-        "sha256": "ab817aef9c81bc015844ca463b6e2de14ff5ca26df6046e504f53a22743a8f7d"
+        "sha256": "6dfa04a5f61ac74093772fa09876a6e3450e008e2cb315d924687fa8270d194f"
       },
       {
         "path": "submission.d.ts",
@@ -93,11 +99,19 @@
       },
       {
         "path": "manifest.d.ts",
-        "sha256": "60d7f2b1d6f91bc0f12a93f171fd2a3ba354fbe32a7fac4aeee70fe092cc47be"
+        "sha256": "d1f9aed0a9b39e7bf1692a901c0a9189b97235cdedf68df3422f79bf029c2d2a"
       },
       {
         "path": "resume.d.ts",
-        "sha256": "c868212f945e331ecf0d171b4f3b0073fb8b8073f9770c198b6a68b7e19985ae"
+        "sha256": "a4fc791bafe6393cbc06f9e1babcb597323c296b035df8497811c912d3e3ead2"
+      },
+      {
+        "path": "payment_advice_request.d.ts",
+        "sha256": "3e9991cb5a56d15defd292c9de349e66bc177e993cd22bb7ae701e603445f3f4"
+      },
+      {
+        "path": "payment_advice.d.ts",
+        "sha256": "3af10cfa97ccd5c65446414f2936f5840edf958751e4b70e66460b4249af452d"
       },
       {
         "path": "bootstrap.d.ts",
@@ -117,15 +131,15 @@
       },
       {
         "path": "routes.ts",
-        "sha256": "a0280d021adf619bc895eeee7a363ac2b3f5deec11ed9f09eb56d4ff17abc331"
+        "sha256": "0a6046e52a95553f6dbcc74e42e0374818fc556f9d835fa7bc90926989247d5f"
       },
       {
         "path": "validators.js",
-        "sha256": "c0b33d873f7ac1228bc51ff3e0a0ab3532f405780b9ed7dbaeea5d4a5b03fea8"
+        "sha256": "18989db1f6004d9fae9392c2cc5d42c3655b8f034f0e03f5b86916a336ccb140"
       },
       {
         "path": "validators.d.ts",
-        "sha256": "3036d4812943e12236b031299a44ae42c8536228a9566c74960510940fe7ca01"
+        "sha256": "6a62efc7ba931e188484aa85a928c1a59210926f09e56784fa1c1a9d97f754aa"
       },
       {
         "path": "protocol.ts",
@@ -158,11 +172,11 @@
       "sources": [
         {
           "path": "scripts/generate.mjs",
-          "sha256": "8b17eae5b5ab6c3259def380264d4d3e5100d111c66aa9cc3486a1ffadca4f51"
+          "sha256": "c1f3f6c8743a60d352aa84591fab755866cb152c657711c725492d5a425ebeec"
         },
         {
           "path": "scripts/standalone.mjs",
-          "sha256": "b79e1b5b55a0255d773d7d72873bebccfc35de93b866168ad5dffef9f980c998"
+          "sha256": "8f718fe28f41acc8be77b87fff27c170813c36e9777eb09b0c88c78e841220b2"
         },
         {
           "path": "scripts/numeric-formats.mjs",
@@ -218,6 +232,12 @@
       "response_schema": "resume"
     },
     {
+      "method": "POST",
+      "operation": "get_payment_advice",
+      "path": "/v1/matches/{match_id}/payment-advice",
+      "response_schema": "payment_advice"
+    },
+    {
       "method": "GET",
       "operation": "get_manifest",
       "path": "/v1/matches/{match_id}/manifest",
@@ -248,13 +268,13 @@
       "response_schema": "submission"
     }
   ],
-  "route_manifest_sha256": "26534615694e6509294786c3dd574fb92a97632445e93379f2e54816badbac77",
+  "route_manifest_sha256": "70692eee9f4ee51d57bb27198da36ccd42e09d4cd632cc01296a9acb6a2eaed0",
   "strict_raw_json": {
     "nested_duplicate_keys": "rejected after escape decoding",
     "numeric_lexemes": "canonical safe integers only",
     "maximum_nesting": 128
   },
-  "node_tests": 61,
+  "node_tests": 64,
   "steps": [
     {
       "name": "generate",
@@ -293,6 +313,7 @@
         "tests/generate.test.ts",
         "tests/manifest.test.ts",
         "tests/package.test.ts",
+        "tests/payment-advice.test.ts",
         "tests/prepared-command.test.ts",
         "tests/presentation-producer.test.ts",
         "tests/presentation.test.ts",
@@ -305,7 +326,7 @@
       "signal": null
     }
   ],
-  "log_sha256": "da95d59b1a02a7b56abfcc432ea3674d81f157b48e61eddc25e75b4b0a2b9fd1",
+  "log_sha256": "535027fa885283742b50b967c3919853dafd741d984f54c21c939256e0e2cfff",
   "source_files": [
     {
       "path": ".gitignore",
@@ -319,8 +340,8 @@
     },
     {
       "path": "README.md",
-      "bytes": 5523,
-      "sha256": "2f051b9a63bf14ff48d35f4f686837a0cea1d2d5339d37974bf155ac6b503a4a"
+      "bytes": 5701,
+      "sha256": "ff27af29524d4f0a38f6ec35748126478c84a608996cc22e9698247620090c53"
     },
     {
       "path": "browser/index.html",
@@ -359,8 +380,8 @@
     },
     {
       "path": "scripts/generate.mjs",
-      "bytes": 10289,
-      "sha256": "8b17eae5b5ab6c3259def380264d4d3e5100d111c66aa9cc3486a1ffadca4f51"
+      "bytes": 10501,
+      "sha256": "c1f3f6c8743a60d352aa84591fab755866cb152c657711c725492d5a425ebeec"
     },
     {
       "path": "scripts/numeric-formats.mjs",
@@ -369,8 +390,8 @@
     },
     {
       "path": "scripts/standalone.mjs",
-      "bytes": 2593,
-      "sha256": "b79e1b5b55a0255d773d7d72873bebccfc35de93b866168ad5dffef9f980c998"
+      "bytes": 2684,
+      "sha256": "8f718fe28f41acc8be77b87fff27c170813c36e9777eb09b0c88c78e841220b2"
     },
     {
       "path": "scripts/test-browser-host.mjs",
@@ -385,7 +406,7 @@
     {
       "path": "scripts/verify.mjs",
       "bytes": 4747,
-      "sha256": "4fabee498449a89208db7d15dad5dbfce2dd7b747930794528f634b35391c7ae"
+      "sha256": "63aa97e8d57bd315404a3b0e02adcde5cdb9ed4138159bb9bf6988699f213b3a"
     },
     {
       "path": "src/browser.ts",
@@ -394,8 +415,8 @@
     },
     {
       "path": "src/client.ts",
-      "bytes": 10471,
-      "sha256": "429f7bcbe19569668f9d4b259e09728aa14480877bc82b5c5ab8dca5ca48598d"
+      "bytes": 11597,
+      "sha256": "1238008604a10710ee8aa3ad00e5e02389b162b2f29643a2c9e444991f9b1404"
     },
     {
       "path": "src/examples/commander-consumer.mjs",
@@ -449,8 +470,8 @@
     },
     {
       "path": "src/validation.ts",
-      "bytes": 4539,
-      "sha256": "b06f549cd63ec09f63cc50816536a96f97925e0d4c05993ddf18fa0c71d20eb4"
+      "bytes": 5502,
+      "sha256": "cf406dccfcdf8e264269249c404939c0570c2be599e510e9eb8ea30634f5e8ba"
     },
     {
       "path": "tests/client.test.ts",
@@ -491,6 +512,11 @@
       "path": "tests/package.test.ts",
       "bytes": 1424,
       "sha256": "52b4bc7778adfc1be007b6f809e82cf540dedd8f5d39540635c4b632e1269d6d"
+    },
+    {
+      "path": "tests/payment-advice.test.ts",
+      "bytes": 3245,
+      "sha256": "a7ed0d1f557fa278f1991c3fb353cf0da9e6870cfa3a46881bbae73f8630a661"
     },
     {
       "path": "tests/prepared-command.test.ts",

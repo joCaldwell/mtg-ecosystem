@@ -17,7 +17,7 @@ prompts, yields and dev mode, MTGO multiplayer layout.
 
 ## Table design
 
-- **One table, two adapters.** game-ui owns seats, player panels, zone piles,
+- **One table, two adapters.** game-ui owns seats, zone piles,
   lanes, hand, cards, counters, hover preview and prompt bar. The host supplies a
   table model and an affordance adapter naming each object's actions. With the
   engine off, the table records the player's actions and doesn't enforce rules;
@@ -35,11 +35,16 @@ prompts, yields and dev mode, MTGO multiplayer layout.
   +/- keys; proliferate. Always-visible player counters: poison, commander damage
   per commander, energy, experience, rad, monarch, initiative,
   day/night. Commander tax derives from cast count.
-- **Layout.** You at the bottom, opponents on top in sections that shrink and
-  collapse. Playtest opponents are optional; solo goldfishing leaves
-  no opponent trace. The player panel holds life, counters and a compact command zone
-  (commander with tax badge). Library, graveyard and exile are piles at the edge
-  of your area. Battlefield lanes (lands back, creatures front, others beside)
+- **Layout.** A seat bar heads the table: your chip first, then opponents in
+  turn order, each with life, counters, designations and a menu (counters and
+  designations panel). Your chip has the larger life total and is never a
+  lane; solo it is the whole bar, and it stays above the opening hand. Order,
+  widths and rows never change: showing or playing another board only marks
+  its chip, which folds to its strip. The rail
+  holds your command zone (commander with tax badge) and the library,
+  graveyard and exile piles, set back while another board shows. In a live
+  game your life and counters are the engine's, read-only like opponents'.
+  Battlefield lanes (lands back, creatures front, others beside)
   are reorderable; identical permanents group until anything differs;
   attachments tuck under their host.
   Log, observations and tags live in a default-closed drawer.
@@ -54,10 +59,9 @@ opponents playing their own decks have landed.
 3. **Live client on the table.** The live game renders on the shared table:
    supplied candidates light up, a click casts or targets, and one prompt bar
    holds the rest with a contextual Space action; attackers and blockers pair
-   by clicking, and phase stops and yields pass priority for the player.
-   Remaining: payment by clicking and an auto-pay preview (SDK-2), readable
-   non-object candidates (SDK-1) and graveyard order (SDK-3), all engine items
-   first.
+   by clicking, phase stops and yields pass priority for the player, and mana
+   is paid by clicking sources or a confirmed auto-pay of core's advice.
+   Remaining: graveyard order (SDK-3), an engine item first.
 4. **Engine on/off (future goal).** Build a board by hand, then let the engine
    resolve from it. Needs an engine entry point that loads a manual state (an
    engine plan item then). Two verbs as in Forge: *place* without triggers and

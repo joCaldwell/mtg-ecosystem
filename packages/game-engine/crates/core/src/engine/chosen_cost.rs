@@ -800,13 +800,13 @@ fn validate_paid_object(
                 && paid.before.zone == from
                 && movement.previous == id
                 && movement.from == from
-                && movement.destination == to
+                && replacement::paid_move_destination(txn, &paid.before, movement, to)?
                 && movement.successor.card == id.card
                 && id.incarnation.checked_add(1) == Some(movement.successor.incarnation)
                 && match live {
                     Some(o) => {
                         o.id.incarnation > movement.successor.incarnation
-                            || (o.id == movement.successor && o.zone == to)
+                            || (o.id == movement.successor && o.zone == movement.destination)
                     }
                     // A resolving ability can retain its receipt after
                     // its controller and all cards they own have left.

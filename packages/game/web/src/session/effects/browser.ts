@@ -97,6 +97,8 @@ function makeBrowserSession(protocolSchemaHash?: string, endpoint?: string, requ
         manifest: readSignal => bounded(readSignal, deadline => sdk.manifest({ signal: deadline })),
         resume: readSignal => bounded(readSignal, deadline => sdk.resume({ signal: deadline })),
         poll: (after, readSignal) => bounded(readSignal, deadline => sdk.poll({ after, limit: 32, waitMs: 20_000, signal: deadline })),
+        paymentAdvice: (revision, token, readSignal) => bounded(readSignal, deadline =>
+          sdk.paymentAdvice({ protocol_version: PROTOCOL_VERSION, expected_revision: revision, token }, { signal: deadline })),
         async presentation(readSignal) {
           try {
             const { descriptor, artifact } = await bounded(readSignal, deadline => sdk.presentation({ signal: deadline }));

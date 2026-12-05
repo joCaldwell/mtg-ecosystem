@@ -6,9 +6,10 @@ test('proxy destination is a canonical explicit numeric loopback, including port
   for (const value of ['http://127.0.0.1:80', 'http://127.0.0.1:18741', 'http://[::1]:65535']) assert.equal(upstreamOrigin(value), value);
   for (const value of ['http://localhost:18741', 'http://127.0.0.2:10', 'http://127.0.0.1:0', 'http://127.0.0.1:65536', 'http://127.0.0.1:080', 'http://127.0.0.1:1/', 'http://127.0.0.1:1\n', 'http://evil.test', 'http://u@127.0.0.1:2']) assert.throws(() => upstreamOrigin(value));
 });
-test('live proxy exposes only exact reviewed query, cancel, submit and execution routes', () => {
+test('live proxy exposes only exact reviewed query, cancel, submit, execution and payment advice routes', () => {
   const command = `/v1/matches/a1/commands/${'a'.repeat(32)}`;
   assert.ok(apiRouteAllowed('POST', '/v1/matches/a1/commands'));
+  assert.ok(apiRouteAllowed('POST', '/v1/matches/a1/payment-advice'));
   assert.ok(apiRouteAllowed('GET', command));
   assert.ok(apiRouteAllowed('POST', `${command}/cancel`));
   assert.equal(apiRouteAllowed('POST', '/v1/matches/a1/actions/query'),false);
@@ -17,6 +18,7 @@ test('live proxy exposes only exact reviewed query, cancel, submit and execution
     ['GET', '/v1/matches/a1/actions/query'], ['POST', '/v1/matches/a1/actions/query?viewer=0'], ['POST', `${command}/cancel/`], ['POST', '/v1/matches/a1/commands?viewer=0'],
     ['GET', `${command}?x=1`], ['GET', `${command}/`], ['GET', command.slice(0, -1)],
     ['POST', '/v1/matches/a1/%63ommands'], ['PUT', '/v1/matches/a1/commands'],
+    ['GET', '/v1/matches/a1/payment-advice'], ['POST', '/v1/matches/a1/payment-advice/'], ['POST', '/v1/matches/a1/payment-advice?viewer=0'],
   ]) assert.equal(apiRouteAllowed(method, path!), false);
 });
 test('local Host/Origin/Fetch Metadata are checked before upstream rewriting', () => {

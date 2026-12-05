@@ -24,5 +24,7 @@ export function apiRouteAllowed(method: string | undefined, target: string): boo
   return readRouteAllowed(method, target)
     || (method === 'POST' && /^\/v1\/matches\/[0-9a-f]{1,64}\/commands$/.test(target))
     || (method === 'POST' && /^\/v1\/matches\/[0-9a-f]{1,64}\/commands\/[0-9a-f]{32}\/cancel$/.test(target))
+    // Seat-bound payment advice: a read the host serves by POST.
+    || (method === 'POST' && /^\/v1\/matches\/[0-9a-f]{1,64}\/payment-advice$/.test(target))
     || (method === 'GET' && /^\/v1\/matches\/[0-9a-f]{1,64}\/commands\/[0-9a-f]{32}$/.test(target));
 }

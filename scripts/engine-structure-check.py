@@ -219,8 +219,10 @@ def mana_advice_errors(root):
     errors = []
     for path in sorted(core.rglob('*.rs')):
         code = rust_code(path.read_text())
-        if path == core / 'mana_advice.rs':
+        if path == core / 'mana_advice.rs' or core / 'mana_advice' in path.parents:
             code = re.sub(r'\bcrate\s*::\s*query\b', '', code)
+            if path.parent == core / 'mana_advice':
+                code = re.sub(r'\buse\s+super\s*::\s*(?=\{)', '', code)
             if re.search(r'\b(?:crate|super|engine)\b', code):
                 errors.append(f'{path.relative_to(root)}: mana advice may only use permitted inputs and public queries')
             continue

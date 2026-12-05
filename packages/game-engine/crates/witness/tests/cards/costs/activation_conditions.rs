@@ -496,6 +496,8 @@ fn resolution_payment_receipts_keep_condition_evidence() {
             .unwrap();
         g.respond(d.player, d.id, pass).unwrap();
     }
+    let d = Driver::request(&mut g, u64::MAX);
+    crate::payment_advice::assert_no_advice(&g, d.player);
     play_spire(&mut g, spire, rejects_forged_checks);
     let d = Driver::request(&mut g, u64::MAX);
     assert!(matches!(d.reason, Reason::Mana { .. }), "{d:?}");

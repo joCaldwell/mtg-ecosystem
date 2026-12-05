@@ -496,6 +496,8 @@ fn an_unpaid_morph_cost_abandons_the_special_action() {
     let hermit = cast_face_down(&mut game);
     Driver::action(&mut game, Action::TurnFaceUp { object: hermit });
     // One Forest cannot pay {3}{G}{G}; the tap is reversed (CR 733.1).
+    let offer = Driver::request(&mut game, u64::MAX);
+    crate::payment_advice::assert_no_advice(&game, offer.player);
     Driver::pay(&mut game, &[1]);
     assert!(game.current(hermit).unwrap().face_down);
     assert!(!game.current(Driver::object(&game, 1)).unwrap().tapped);

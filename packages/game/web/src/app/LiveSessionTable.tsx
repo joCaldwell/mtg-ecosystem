@@ -41,6 +41,7 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   return <GameSurface className={styles.liveSurface}><SessionStatus diagnostics={diagnostics} snapshot={snapshot} onStop={session.stop} />{model && observation
     ? <div className={styles.table}><LivePlayTable model={model} view={observation.view} draft={draft} request={request} enabled={openingEnabled}
         status={command} command={snapshot.command} printed={printed} onIntent={intent => { void session.submitIntent(intent); }}
-        stops={stops} onStopsChange={(next) => { setStops(next); saveStops(account, next); }} /></div>
+        stops={stops} onStopsChange={(next) => { setStops(next); saveStops(account, next); }}
+        advise={interactive ? session.paymentAdvice : undefined} /></div>
     : <section className={styles.page}><Heading>Live table</Heading><p>{snapshot.connection === 'pending' ? 'Waiting for the first committed observation.' : 'Import a single-seat file to open your permitted view.'}</p>{command}{emptyActions}</section>}</GameSurface>;
 }

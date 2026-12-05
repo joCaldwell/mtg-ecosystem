@@ -271,6 +271,7 @@ button.counters:hover .badge { border-color: rgb(255 255 255 / .6); }
 }
 .step:hover { background: rgb(255 255 255 / .16); }
 .badge[data-persistent] .step { display: inline-flex; opacity: .45; }
+.badge[data-adjustable][data-hover]:hover .step { display: inline-flex; }
 .badge[data-persistent]:hover .step, .badge[data-persistent] .step:focus-visible { opacity: 1; }
 .badge[data-zero] .badgeBody { opacity: .55; }
 .badge[data-tone='loyalty'] .step:hover { background: rgb(0 0 0 / .12); }

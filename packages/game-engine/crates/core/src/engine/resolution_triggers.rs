@@ -11,7 +11,7 @@
 use super::tokens::{TokenOrigin, TokenTemplate};
 use super::*;
 use history_query::{ExilingInstruction, HistoryFact, HistoryId};
-use mtg_contracts::kir::{self, DelayedEvent, EventPattern, Node, PlayerExpr};
+use mtg_contracts::kir::{self, DelayedEvent, EventPattern, Node, PlayerExpr, TokenSpec};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
@@ -401,9 +401,9 @@ impl RulesTxn {
         &self,
         source: ObjectId,
         origin: Option<&TokenOrigin>,
-        needle: &TokenTemplate,
+        recipe: &TokenSpec,
     ) -> Result<bool, String> {
-        resolution_trigger_created_token(self, source, origin, needle)
+        resolution_trigger_created_token(self, source, origin, recipe)
     }
 
     #[inline]
@@ -1051,7 +1051,7 @@ fn resolution_trigger_created_token(
     txn: &RulesTxn,
     source: ObjectId,
     origin: Option<&TokenOrigin>,
-    needle: &TokenTemplate,
+    recipe: &TokenSpec,
 ) -> Result<bool, String> {
     let Some(origin) = origin else {
         return Ok(false);
@@ -1061,19 +1061,7 @@ fn resolution_trigger_created_token(
             continue;
         }
         let program = txn.resolution_trigger_program(creator)?;
-        // CR 111.1: the recipe at the token's origin address.
-        let matches = match (super::tokens::origin_recipe(program, origin), needle) {
-            (
-                Some(mtg_contracts::kir::TokenSpec::Creature { spec }),
-                TokenTemplate::Created(wanted),
-            ) => spec == wanted,
-            (
-                Some(mtg_contracts::kir::TokenSpec::Predefined { kind }),
-                TokenTemplate::Predefined { kind: wanted },
-            ) => kind == wanted,
-            _ => false,
-        };
-        if matches {
+        if tokens::matches_origin_recipe(program, origin, recipe) {
             return Ok(true);
         }
     }
@@ -1128,21 +1116,17 @@ fn created_members_match(
     recipe: &mtg_contracts::kir::TokenSpec,
     created: &[ObjectId],
 ) -> bool {
-    use mtg_contracts::kir::TokenSpec;
     let rules = &txn.state.rules;
     rules
         .tokens
         .iter()
         .filter(|(_, identity)| identity.origin.as_ref() == Some(origin))
         .map(|(&card, identity)| {
-            let recipe_matches = match (&identity.spec, recipe) {
-                (TokenTemplate::Created(made), TokenSpec::Creature { spec }) => made == spec,
-                (TokenTemplate::Predefined { kind: made }, TokenSpec::Predefined { kind }) => {
-                    made == kind
-                }
-                (TokenTemplate::TokenCopy { .. }, TokenSpec::Copy { .. }) => true,
-                _ => false,
-            };
+            let recipe_matches = identity.spec.creation_recipe().as_ref() == Some(recipe)
+                || matches!(
+                    (&identity.spec, recipe),
+                    (TokenTemplate::TokenCopy { .. }, TokenSpec::Copy { .. })
+                );
             (identity.source == source
                 && recipe_matches
                 && rules
