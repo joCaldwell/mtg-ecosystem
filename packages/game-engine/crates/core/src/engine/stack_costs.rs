@@ -624,6 +624,7 @@ fn announce_ability(
     // CR 602.2b, 700.2a: modes are chosen first, then their targets.
     let targeted = !activated.program.targets.is_empty() || activated.modal.is_some();
     let entry = StackInstance {
+        target_update: None,
         target_triggers: vec![],
         mode_mask: None,
         hybrid_colors: vec![],
@@ -924,6 +925,7 @@ fn validate_activated_entry(
     Ok(())
 }
 fn validate_stack_bindings(txn: &RulesTxn, entry: &StackInstance) -> Result<(), String> {
+    let retargeted = spell_copy::validate_live_target_update(txn, entry)?;
     if entry.mana_uncounterable && (!entry.kind.is_spell() || entry.paid.is_none()) {
         return Err("spending rider requires a paid spell".into());
     }
@@ -1068,7 +1070,7 @@ fn validate_stack_bindings(txn: &RulesTxn, entry: &StackInstance) -> Result<(), 
                 .announced_stack_targets
                 .iter()
                 .any(|entries| entries.len() != entry.stack_targets.len())
-            || entry.stack_targets.iter().any(|target| *target >= entry.id)
+            || !retargeted && entry.stack_targets.iter().any(|target| *target >= entry.id)
         {
             return Err("snapshot stack target binding invariant".into());
         }

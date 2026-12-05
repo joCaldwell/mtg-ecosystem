@@ -3144,6 +3144,7 @@ fn settled_action_shapes() -> String {
                             mtg_contracts::StackTargetClass::Spell,
                             mtg_contracts::StackTargetClass::ActivatedAbility,
                         ],
+                        target_count: None,
                         predicate: Some(mtg_contracts::kir::Pred(vec![
                             mtg_contracts::kir::Atom::NotType {
                                 kind: mtg_contracts::CardKind::Creature,

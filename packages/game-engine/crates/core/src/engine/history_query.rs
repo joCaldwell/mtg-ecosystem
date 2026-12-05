@@ -18,6 +18,7 @@ pub enum HistoryId {
     Declaration(EventId),
     Cast(StackId),
     Activation(StackId),
+    TargetUpdate(spell_copy::TargetUpdateId),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -67,6 +68,9 @@ pub enum HistoryFact {
     },
     Activated {
         from: Zone,
+    },
+    TargetUpdate {
+        update: Box<spell_copy::TargetUpdate>,
     },
     Moved {
         from: Option<Zone>,
@@ -475,6 +479,10 @@ fn validate_history(txn: &RulesTxn) -> Result<(), String> {
                         })
                     }
                     && seen.insert((&record.id, 0))
+            }
+            (HistoryId::TargetUpdate(id), HistoryFact::TargetUpdate { update }) => {
+                seen.insert((&record.id, 0))
+                    && spell_copy::valid_target_update(txn, *id, record.player, update)?
             }
             (HistoryId::Activation(id), HistoryFact::Activated { .. }) => {
                 id.0 < rules.next_stack_id && seen.insert((&record.id, 0))

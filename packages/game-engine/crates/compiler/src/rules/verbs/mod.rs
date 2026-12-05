@@ -11,6 +11,7 @@ mod choose_object;
 mod combat;
 mod continuous;
 mod copy_spell;
+mod retarget;
 mod counter;
 mod counters;
 mod damage;
@@ -1483,6 +1484,14 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
             )?;
             copy_spell::lower(cx, e)
         }
+        E::ChooseNewTargets(e) => {
+            reads_only(s, &["what", "who", "timing", "optional"])?;
+            retarget::choose_new(cx, e)
+        }
+        E::ChangeTargets(e) => {
+            reads_only(s, &["what", "who", "scope"])?;
+            retarget::change_all(cx, e)
+        }
         E::Counter(e) => {
             reads_only(s, &["what"])?;
             counter::lower(cx, &e.what)
@@ -1580,8 +1589,6 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
         | E::FightEachOther(_)
         | E::Modal(_)
         | E::CopyCard(_)
-        | E::ChooseNewTargets(_)
-        | E::ChangeTargets(_)
         | E::ChangeText(_)
         | E::RedirectDamage(_)
         | E::Prohibit(_)

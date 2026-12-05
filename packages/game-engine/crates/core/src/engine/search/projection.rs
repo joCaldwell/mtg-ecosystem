@@ -489,7 +489,7 @@ fn project_sampled_world(
             }
             HistoryFact::CreatedToken {} => ProjectedHistoryFact::CreatedToken {},
             // Sampled worlds have no live triggers to restore from these receipts.
-            HistoryFact::CountersPlaced { .. } => continue,
+            HistoryFact::CountersPlaced { .. } | HistoryFact::TargetUpdate { .. } => continue,
             HistoryFact::Activated { from } => ProjectedHistoryFact::Activated { from: *from },
             HistoryFact::Moved {
                 from,

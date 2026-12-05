@@ -645,13 +645,19 @@ impl Strategy<'_> {
             })
             .filter(|s| {
                 use mtg_contracts::StackTargetClass;
-                let (classes, predicate) = match &t.domain {
-                    TargetDomain::Stack { classes, predicate } => {
-                        (classes.as_slice(), predicate.as_ref())
+                let (classes, predicate, target_count) = match &t.domain {
+                    TargetDomain::Stack { classes, predicate, target_count } => {
+                        (classes.as_slice(), predicate.as_ref(), *target_count)
                     }
-                    TargetDomain::StackOrBattlefield => (&[StackTargetClass::Spell][..], None),
+                    TargetDomain::StackOrBattlefield => (&[StackTargetClass::Spell][..], None, None),
                     _ => return false,
                 };
+                if target_count.is_some_and(|count| {
+                    s.targets.len() + s.player_targets.len() + s.entity_targets.len()
+                        + s.stack_targets.len() != count as usize
+                }) {
+                    return false;
+                }
                 if s.controller == v.viewer && !predicate.is_some_and(|p| p.names_you()) {
                     return false;
                 }

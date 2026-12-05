@@ -279,6 +279,7 @@ impl Walk<'_, '_> {
                 TargetDomain::Stack {
                     classes,
                     predicate: None,
+                    target_count: None,
                 },
             ) if classes.as_slice() == [crate::StackTargetClass::Spell]
                 && matches!(self.env.context, Context::Spell | Context::Triggered) =>
