@@ -904,7 +904,8 @@ pub(super) fn condition_set(set: &SetExpr) -> bool {
         | SetExpr::LiveResult { .. }
         | SetExpr::Captured {}
         | SetExpr::EventMembers { .. }
-        | SetExpr::Revealed { .. } => false,
+        | SetExpr::Revealed { .. }
+        | SetExpr::Union { .. } => false,
     }
 }
 

@@ -544,33 +544,11 @@ fn skips_on_absent_target(node: &kir::Node) -> bool {
     kir::target_slots(&kir::Node::Do(verb)).is_empty()
 }
 
-/// CR 115.3, 608.2b: a batch consumes the entire occurrence once.
-fn batch_group_verb(verb: &Verb, count: usize) -> bool {
-    let whole = |what: &kir::SetExpr| matches!(what, kir::SetExpr::Targets { slots } if slots.iter().copied().eq(0..count as u32));
-    // CR 608.2b, 611.2c: one temporary modification of every legal member
-    // ("they each get +2/+2").
-    if let Some((what, _)) = verb.temporary_modification() {
-        return whole(what);
-    }
-    matches!(
-        verb,
-        Verb::Tap { what }
-        | Verb::Untap { what }
-        | Verb::Destroy { what, regeneration_forbidden: false }
-        | Verb::Move {
-            what,
-            to: kir::Destination::Exile | kir::Destination::OwnerHand
-                | kir::Destination::Battlefield { .. },
-        } if matches!(what, kir::SetExpr::Targets { slots } if
-            slots.iter().copied().eq(0..count as u32))
-    )
-}
-
 /// One verb consumes the occurrence as a set. Later steps can read its
 /// result. A resolution payment can guard the batch when it reads no targets.
 fn batch_group_node(node: &kir::Node, count: usize) -> bool {
     match node {
-        kir::Node::Do(verb) => batch_group_verb(verb, count),
+        kir::Node::Do(verb) => verb.batches_targets(count),
         kir::Node::Seq(nodes) => {
             let mut consumers = nodes
                 .iter()
@@ -632,7 +610,7 @@ fn validate_target_bindings(
                 TargetDomain::BattlefieldPermanent
                 | TargetDomain::ControlledBattlefieldPermanent
         )) || p.has_optional_targets()
-            || !matches!(targeted.next().and_then(kir::Node::verb), Some(verb) if batch_group_verb(verb, 1))
+            || !matches!(targeted.next().and_then(kir::Node::verb), Some(verb) if verb.batches_targets(1))
             || targeted.next().is_some()
         {
             return cell("target", "variable_count_requires_one_batch_occurrence");
@@ -727,7 +705,7 @@ fn validate_target_bindings(
             || p.instructions.iter().any(|Instruction::Kernel { node, .. }| {
                 let slots = kir::target_slots(node);
                 let slot = optional as u32;
-                slots.contains(&slot) && (slots.len() != 1
+                slots.contains(&slot) && !p.whole_target_set(node) && (slots.len() != 1
                     || !matches!(node, kir::Node::Do(
                         kir::Verb::Destroy { what, .. }
                         | kir::Verb::Tap { what }

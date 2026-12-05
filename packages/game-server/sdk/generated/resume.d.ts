@@ -1145,6 +1145,10 @@ export type SetExpr =
       filter: Pred;
       set: "result";
       step: number;
+    }
+  | {
+      parts: SetExpr[];
+      set: "union";
     };
 /**
  * This interface was referenced by `SeatResume`'s JSON-Schema

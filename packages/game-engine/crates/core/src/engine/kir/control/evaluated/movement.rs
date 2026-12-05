@@ -120,6 +120,14 @@ impl RulesTxn {
     }
 }
 
+/// A set whose members a predicate names as the move is performed,
+/// alone or as a union part (CR 608.2h).
+fn reads_filter(what: &SetExpr) -> bool {
+    what.parts()
+        .iter()
+        .any(|part| matches!(part, SetExpr::Matching { .. }))
+}
+
 fn move_zone(txn: &RulesTxn, object: ObjectId, to: &Destination) -> Result<Zone, String> {
     let owner = txn.state.rules.cards[&object.card].owner;
     Ok(match to {
@@ -223,6 +231,21 @@ fn move_members(
     task: &Task,
     what: &SetExpr,
 ) -> Result<Resolved<Vec<ObjectId>>, String> {
+    // CR 608.2b-c, 700.1: each battlefield part as a move reads it alone,
+    // an object two parts name moved once.
+    if let SetExpr::Union { parts } = what {
+        let mut members = vec![];
+        for part in parts {
+            if let Resolved::Present(objects) = txn.move_members(task, part)? {
+                for object in objects {
+                    if !members.contains(&object) {
+                        members.push(object);
+                    }
+                }
+            }
+        }
+        return Ok(Resolved::Present(members));
+    }
     if let SetExpr::LiveResult { step, zone, filter } = what {
         return txn.live_result(task, *step, *zone, filter);
     }
@@ -389,7 +412,7 @@ fn begin_move(
             return txn.commit_moves(&task, &objects, &[], &[], &[], &[], block);
         }
         Some(player)
-    } else if (matches!(what, SetExpr::Matching { .. }) && !objects.is_empty())
+    } else if (reads_filter(what) && !objects.is_empty())
         || next_library_order(txn, &task, &objects, &[])?.is_some()
     {
         // CR 608.2c, 800.4a: a concession during replacement choice
@@ -1117,7 +1140,7 @@ fn validate_library_orders(
         // a member has since left the game with its owner (CR 800.4a).
         || (orders.is_empty()
             && owed.is_empty()
-            && !matches!(what, SetExpr::Matching { .. })
+            && !reads_filter(what)
             && objects.iter().all(|object| txn.current(*object).is_ok()))
     {
         return Err(invalid());
