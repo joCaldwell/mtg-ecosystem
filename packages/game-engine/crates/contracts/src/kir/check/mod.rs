@@ -512,6 +512,50 @@ fn kind<T>(detail: impl Into<String>) -> Result<T, KirError> {
 fn unaudited<T>(detail: impl Into<String>) -> Result<T, KirError> {
     Err(KirError::Unaudited(detail.into()))
 }
+
+/// CR 608.2c, 700.1: a union holds two or more distinct, non-union parts
+/// that no simpler set denotes: announced parts are one `Targets` part and
+/// filters of one zone are one `Matching` part with `AnyOf`.
+fn union_shape(parts: &[SetExpr]) -> Result<(), KirError> {
+    if parts.len() < 2
+        || parts
+            .iter()
+            .any(|part| matches!(part, SetExpr::Union { .. }))
+        || parts
+            .iter()
+            .enumerate()
+            .any(|(i, part)| parts[..i].contains(part))
+    {
+        return kind("union parts");
+    }
+    let announced = parts.iter().filter(|part| {
+        matches!(
+            part,
+            SetExpr::Targets { .. }
+                | SetExpr::One {
+                    object: Ref::Target { .. }
+                }
+        )
+    });
+    if announced.count() > 1 {
+        return kind("announced union parts are one target set");
+    }
+    let zones: Vec<_> = parts
+        .iter()
+        .filter_map(|part| match part {
+            SetExpr::Matching { zone, .. } => Some(zone),
+            _ => None,
+        })
+        .collect();
+    if zones
+        .iter()
+        .enumerate()
+        .any(|(i, zone)| zones[..i].contains(zone))
+    {
+        return kind("one zone's union filters are one matching set");
+    }
+    Ok(())
+}
 impl<'a, 'e> Walk<'a, 'e> {
     fn new(env: &'a Env<'e>) -> Self {
         Self {
@@ -975,7 +1019,15 @@ impl<'a, 'e> Walk<'a, 'e> {
                 .map(drop),
             SetExpr::Matching { zone, filter } => {
                 self.zone(zone)?;
-                self.pred(filter)
+                for atom in &filter.0 {
+                    if let Atom::AttachedTo { host } = atom {
+                        if *zone != ZoneExpr::Battlefield {
+                            return unaudited("attachment host outside the battlefield");
+                        }
+                        self.expect(host, &[RefKind::Object], "attachment host")?;
+                    }
+                }
+                self.pred(&without_attachment_host(filter))
             }
             SetExpr::Pool { pool } => self.expect(pool, &[RefKind::Pool], "pool").map(drop),
             // CR 115.3: distinct announced slots. The program may bind one
@@ -988,6 +1040,12 @@ impl<'a, 'e> Walk<'a, 'e> {
                     self.expect(&Ref::Target { slot: *slot }, &[RefKind::Object], "object")
                         .map(drop)
                 })
+            }
+            // CR 608.2c, 700.1: one canonical set per printed "A and B". Only
+            // the set verbs' audits admit a union.
+            SetExpr::Union { parts } => {
+                union_shape(parts)?;
+                parts.iter().try_for_each(|part| self.set(part))
             }
             SetExpr::LiveResult { step, zone, filter } => {
                 self.pred(filter)?;
@@ -3134,6 +3192,14 @@ impl<'a, 'e> Walk<'a, 'e> {
     /// before reading the rest, which is audited as an ordinary set filter.
     /// A spell's source is never on the battlefield and its "other" names
     /// an antecedent, so a spell never carries the exclusion.
+    /// CR 301.5, 303.4, 608.2c: a battlefield set's "attached to it",
+    /// read against the one object the host names as the set is read
+    /// (core `evaluated_set`). Only destruction and movement admit it;
+    /// every other audit still rejects the atom.
+    pub(super) fn without_attachment_host(&self, filter: &Pred) -> Pred {
+        without_attachment_host(filter)
+    }
+
     pub(super) fn without_source_exclusion(&self, filter: &Pred) -> Result<Pred, KirError> {
         let other = Atom::IsNot {
             object: Ref::Source,
@@ -3579,4 +3645,17 @@ fn partitions_control(var: u32, verb: &Verb) -> bool {
     && filter.0.contains(&Atom::OwnedBy {
         player: bound.clone(),
     }))
+}
+
+/// A predicate without its top-level attachment hosts, which
+/// [`Walk::set`] checks name one object.
+fn without_attachment_host(filter: &Pred) -> Pred {
+    Pred(
+        filter
+            .0
+            .iter()
+            .filter(|atom| !matches!(atom, Atom::AttachedTo { .. }))
+            .cloned()
+            .collect(),
+    )
 }

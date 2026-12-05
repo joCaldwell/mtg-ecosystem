@@ -74,7 +74,7 @@ impl Walk<'_, '_> {
                 );
                 Self::audit_set_filter(
                     &ZoneExpr::Battlefield,
-                    &self.without_source_exclusion(&ordinary)?,
+                    &self.without_source_exclusion(&self.without_attachment_host(&ordinary))?,
                     true,
                     &self.bound,
                 )?;
@@ -87,6 +87,11 @@ impl Walk<'_, '_> {
                     Tiers::EXECUTES
                 })
             }
+            // CR 608.2c, 700.1: "destroy A and B" destroys each battlefield
+            // part this audit admits alone, in one event.
+            SetExpr::Union { parts } => self.union_audit(parts, |part| {
+                self.audit_destroy(part, regeneration_forbidden)
+            }),
             _ => unaudited("verb"),
         }
     }
@@ -105,6 +110,11 @@ pub(super) fn capabilities(what: &SetExpr, out: &mut BTreeSet<Capability>) {
         }
         SetExpr::Matching { .. } | SetExpr::Targets { .. } => {
             out.insert(Capability::BoardWipesV1);
+        }
+        SetExpr::Union { parts } => {
+            for part in parts {
+                capabilities(part, out);
+            }
         }
         SetExpr::One { .. }
         | SetExpr::Pool { .. }

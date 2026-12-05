@@ -406,6 +406,30 @@ impl Verb {
             _ => None,
         }
     }
+
+    /// CR 115.3, 608.2b: the verb acts once on every announced slot,
+    /// `0..count`, as one set.
+    pub fn batches_targets(&self, count: usize) -> bool {
+        let whole = |what: &SetExpr| matches!(what, SetExpr::Targets { slots } if slots.iter().copied().eq(0..count as u32));
+        // CR 608.2b, 611.2c: one temporary modification of every legal member
+        // ("they each get +2/+2").
+        if let Some((what, _)) = self.temporary_modification() {
+            return whole(what);
+        }
+        match self {
+            Self::Tap { what }
+            | Self::Untap { what }
+            | Self::Destroy {
+                what,
+                regeneration_forbidden: false,
+            }
+            | Self::Move {
+                what,
+                to: Destination::Exile | Destination::OwnerHand | Destination::Battlefield { .. },
+            } => whole(what),
+            _ => false,
+        }
+    }
 }
 
 /// Whether a subtype change adds to or replaces a family's subtypes.

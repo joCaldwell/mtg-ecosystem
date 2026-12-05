@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties }
 import { GameSurface, PlayTable } from "@multiverse/game-ui";
 import type { DeckState, PlaytestAction, PlaytestView, Zone } from "../../api/client.ts";
 import { faceOf } from "../../domain/table.ts";
-import { Tabs, pressesFocusedControl, useHotkeys, useLocalStorage, useToast } from "../../ui/index.ts";
+import { pressesFocusedControl, useHotkeys, useLocalStorage, useToast } from "../../ui/index.ts";
 import { CountPrompt } from "./CountPrompt.tsx";
 import { HotkeySheet } from "./HotkeySheet.tsx";
 import { LibraryLook, type LookPlaces } from "./LibraryLook.tsx";
@@ -460,13 +460,11 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
             open: drawer !== null,
             title: drawer === "log" ? "Log" : "Notes",
             fill: true,
+            // The bar's Notes and Log buttons switch and close it.
+            bare: true,
             onClose: () => setDrawer(null),
-            content: <div className={styles.drawerTabs}>
-              <Tabs aria-label="Drawer" value={drawer ?? "notes"} onChange={(id) => setDrawer(id as "notes" | "log")}
-                tabs={[{ id: "notes", label: "Notes" }, { id: "log", label: "Log" }]} />
-              {drawer === "log" ? <PlaytestLog view={v} />
-                : <PlaytestNotes controller={c} deck={deck} objectId={pinned} onDeckReload={onDeckReload} />}
-            </div>,
+            content: drawer === "log" ? <PlaytestLog view={v} />
+              : <PlaytestNotes controller={c} deck={deck} objectId={pinned} onDeckReload={onDeckReload} />,
           }}
         />
       </div>

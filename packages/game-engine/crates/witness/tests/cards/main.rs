@@ -66,6 +66,7 @@ mod retarget;
 mod reveal_until;
 mod sagas;
 mod search_projection;
+mod simultaneous_sets;
 mod source_exclusion;
 mod source_host;
 mod source_pronouns;
