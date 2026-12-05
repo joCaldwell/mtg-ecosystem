@@ -32,6 +32,7 @@ const ENDLESS_RANKS: &str = record!("69d4ecac-4735-4667-bfc1-c8800b436d08");
 const INFERNAL_CONTRACT: &str = record!("4372205f-45e6-49c7-b1fd-13a41e20d4de");
 const AYARA: &str = record!("388168b3-ec68-4af2-b88c-6a5ec88c15f6");
 const GLIMMER_BAIRN: &str = record!("118cdf8b-44fb-4c3e-86c4-e7f4b1267646");
+const ZULAPORT_CUTTHROAT: &str = record!("76b003e0-15af-4f22-bdf2-1ade5430964a");
 const JAN_JANSEN: &str = record!("cb491d8a-2e9f-46fe-9590-44c3b4a25f1b");
 const DIREGRAF_COLOSSUS: &str = record!("fd62ad01-601f-4250-bc2a-8ef3982e45c4");
 const GATEKEEPER_GARGOYLE: &str = record!("a175de44-3a7e-4165-8f9a-8173c0df13d6");
@@ -385,14 +386,21 @@ fn halves_round_as_printed() {
 #[test]
 fn endless_ranks_rounds_down_and_glimmer_bairn_sacrifices_a_token() {
     let mut g = game(
-        board(&[ENDLESS_RANKS, DEATH_BARON, DIREGRAF_COLOSSUS, GLIMMER_BAIRN])
-            .step(TurnStep::Untap)
-            .permanent_or_hand("Endless Ranks of the Dead", 0, 0, false)
-            .permanent_or_hand("Death Baron", 0, 0, false)
-            .permanent_or_hand("Death Baron", 0, 0, false)
-            .permanent_or_hand("Diregraf Colossus", 0, 0, false)
-            .permanent_or_hand("Glimmer Bairn", 0, 0, false)
-            .permanent_or_hand("Grizzly Bears", 0, 0, false),
+        board(&[
+            ENDLESS_RANKS,
+            DEATH_BARON,
+            DIREGRAF_COLOSSUS,
+            GLIMMER_BAIRN,
+            ZULAPORT_CUTTHROAT,
+        ])
+        .step(TurnStep::Untap)
+        .permanent_or_hand("Endless Ranks of the Dead", 0, 0, false)
+        .permanent_or_hand("Death Baron", 0, 0, false)
+        .permanent_or_hand("Death Baron", 0, 0, false)
+        .permanent_or_hand("Diregraf Colossus", 0, 0, false)
+        .permanent_or_hand("Glimmer Bairn", 0, 0, false)
+        .permanent_or_hand("Grizzly Bears", 0, 0, false)
+        .permanent_or_hand("Zulaport Cutthroat", 0, 0, false),
     );
     for _ in 0..64 {
         let d = Driver::request(&mut g, u64::MAX);
@@ -432,9 +440,18 @@ fn endless_ranks_rounds_down_and_glimmer_bairn_sacrifices_a_token() {
         }]
     );
     assert_recoverable((&g).into());
-    Driver::pick_object(&mut g, zombies[0].id);
+    let zombie = zombies[0].id;
+    let mut opponent_life = g.state.rules.players[1].life.clone();
+    opponent_life.subtract(&q(1));
+    Driver::pick_object(&mut g, zombie);
     resolve(&mut g);
     assert!(tokens(&g, P0, "Zombie Token").is_empty());
+    assert!(
+        g.state.rules.graveyards[0]
+            .iter()
+            .all(|id| id.card != zombie.card)
+    );
+    assert_eq!(g.state.rules.players[1].life, opponent_life);
     assert_eq!(pt(&g, 4), (q(3), q(4)));
 }
 
