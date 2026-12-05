@@ -140,6 +140,52 @@ fn printed_sacrifice_is_tried_after_both_sacrifice_free_quotes() {
 }
 
 #[test]
+fn mana_template_uses_the_same_tap_and_sickness_checks_as_printed_mana() {
+    use mtg_contracts::PredefinedToken;
+
+    let catalog = mtg_compiler::catalog::embedded_catalog("match").unwrap();
+    let mut view = view();
+    let mut token = land(&catalog, "Forest", view.viewer.0);
+    token.oracle_id.clear();
+    token.names = None;
+    token.characteristics = Some(
+        PredefinedToken::Treasure
+            .definition("token:test".into())
+            .characteristics,
+    );
+    token
+        .characteristics
+        .as_mut()
+        .unwrap()
+        .additional_types
+        .push(CardKind::Creature);
+    token.token = Some(mtg_core::VisibleToken {
+        name: "Treasure Token".into(),
+        keywords: vec![],
+        mana_template: Some(PredefinedToken::Treasure),
+    });
+    token.attack_ready = false;
+    view.objects.push(token);
+    let green = ManaCost {
+        generic: 0.into(),
+        colored: vec![Color::G],
+    };
+    assert!(plan_for(&catalog, &view, &green, None).is_none());
+    view.objects[0].attack_ready = true;
+    let plan = plan_for(&catalog, &view, &green, None).unwrap();
+    assert_eq!(plan[0].source, view.objects[0].handle);
+    assert_eq!(
+        plan[0].ability,
+        Some(ManaAbilityIdentity::Printed { index: 0 })
+    );
+    view.objects[0].tapped = true;
+    assert!(plan_for(&catalog, &view, &green, None).is_none());
+    view.objects[0].tapped = false;
+    view.objects[0].token.as_mut().unwrap().mana_template = None;
+    assert!(plan_for(&catalog, &view, &green, None).is_none());
+}
+
+#[test]
 fn printed_sacrifice_without_tap_leaves_the_battlefield_before_later_counts() {
     let catalog = sacrifice_catalog();
     let mut view = view();
@@ -251,6 +297,7 @@ fn granted_any_color_land_is_planned_by_its_granted_identity() {
     v.objects[0].granted_abilities = granted.clone();
     v.objects[1].oracle_id.clear();
     v.objects[1].token = Some(mtg_core::VisibleToken {
+        mana_template: None,
         name: "Cryptolith Rite".into(),
         keywords: vec![],
     });
@@ -262,6 +309,7 @@ fn granted_any_color_land_is_planned_by_its_granted_identity() {
     let token = &mut v.objects[0];
     token.oracle_id.clear();
     token.token = Some(mtg_core::VisibleToken {
+        mana_template: None,
         name: "Saproling".into(),
         keywords: vec![],
     });

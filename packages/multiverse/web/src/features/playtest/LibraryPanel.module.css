@@ -1,0 +1,25 @@
+/* The verb spans the panel; the actions are menu rows under a rule. */
+.verbs { display: flex; }
+.verbs > * { flex: 1; }
+.actions {
+  display: grid;
+  margin-inline: calc(var(--s-2) * -1);
+  padding-block-start: var(--s-2);
+  border-top: 1px solid var(--line);
+}
+.action {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  padding: var(--s-2) var(--s-2);
+  border-radius: var(--r-md);
+  color: var(--text);
+  font-size: var(--text-sm);
+  text-align: start;
+  white-space: nowrap;
+}
+.action:hover:not(:disabled), .action:focus-visible { background: var(--hover); }
+.action:focus-visible { outline-offset: -2px; }
+.action:disabled { color: var(--muted); cursor: default; }
+.tick { display: inline-flex; flex: none; inline-size: 12px; color: var(--text-soft); }
+.label { flex: 1; }

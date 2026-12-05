@@ -731,6 +731,14 @@ pub struct DecisionContext {
 pub struct VisibleToken {
     pub name: String,
     pub keywords: Vec<KeywordAbility>,
+    /// Identifies the checked predefined template when all active printed abilities
+    /// equal the template, including costs and output, and it prints a mana ability.
+    /// Today only Treasure and Gold qualify. Omitted means unproved. This identifies
+    /// abilities. Read the object row for usability and use the existing token
+    /// identity for display.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "mtg_contracts::PredefinedToken")]
+    pub mana_template: Option<mtg_contracts::PredefinedToken>,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "zone", rename_all = "snake_case", deny_unknown_fields)]

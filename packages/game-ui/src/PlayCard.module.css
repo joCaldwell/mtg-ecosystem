@@ -349,35 +349,6 @@ button.counters:hover .badge { border-color: rgb(255 255 255 / .6); }
 }
 .slot[data-tapped] > .token { inset-block-start: calc((var(--game-h) - var(--game-w)) / 2); }
 .slot[data-size='tucked'] > .attack, .slot[data-size='tucked'] > .token { display: none; }
-/* A small card's name, one line under it. */
-.slot[data-caption] { margin-block-end: 1rem; }
-.caption {
-  position: absolute;
-  inset-block-start: calc(100% + .1875rem);
-  inset-inline: 0;
-  overflow: hidden;
-  color: var(--game-muted);
-  font: 600 .625rem/1 var(--game-sans);
-  text-align: center;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-/* Pointed at or focused, the caption shows the whole name over its
-   neighbours. */
-.slot[data-caption]:hover > .caption, .slot[data-caption]:focus-within > .caption {
-  z-index: 6;
-  inset-inline: 50% auto;
-  translate: -50% 0;
-  overflow: visible;
-  inline-size: max-content;
-  max-inline-size: 16rem;
-  padding: .125rem .375rem;
-  margin-block-start: -.125rem;
-  border-radius: .25rem;
-  background: rgb(10 10 10 / .94);
-  box-shadow: 0 0 0 1px rgb(255 255 255 / .18);
-  color: var(--game-text);
-}
 .mark { font-size: .6875rem; min-block-size: 1.125rem; }
 .mark:not(.badge) {
   display: inline-flex;

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { attachmentTree, decodeHandles, encodeHandles, groupCards, guardAdapter, liveSeatChoices, liveSelection, readOnlyAdapter, seatOpen, viewerModel } from "../src/play-model.ts";
+import { attachmentTree, bandSeats, candidateCount, decodeHandles, encodeHandles, groupCards, guardAdapter, liveSelection, readOnlyAdapter, viewerModel } from "../src/play-model.ts";
 
 const card = (id, attachments = []) => ({ id, face: { name: id }, attachments });
 
@@ -16,28 +16,31 @@ test("slot handles survive spaces and other separators", () => {
   assert.deepEqual(decodeHandles(undefined), []);
 });
 
-test("a seat collapses while empty and opens with permanents until the player chooses", () => {
-  assert.equal(seatOpen(true, undefined), false);
-  assert.equal(seatOpen(false, undefined), true);
-  // Expanded by hand while empty, then given a permanent: back to the default.
-  assert.equal(seatOpen(true, { open: true, empty: true }), true);
-  assert.equal(seatOpen(false, { open: true, empty: true }), true);
-  // Collapsed by hand with permanents stays collapsed while it has some…
-  assert.equal(seatOpen(false, { open: false, empty: false }), false);
-  // …and the choice lapses once it loses its last.
-  assert.equal(seatOpen(true, { open: false, empty: false }), false);
-  assert.equal(seatOpen(true, { open: true, empty: false }), false);
+test("a chip counts the host's candidates on its board, attachments included", () => {
+  const offered = new Set(["B", "A", "x"]);
+  const host = { candidate(id) { return offered.has(id) ? { label: "Target", picked: id === "A" } : null; } };
+  const cards = [card("C", [card("B", [card("A")]), card("D")]), card("E")];
+  assert.equal(candidateCount(cards, host), 2);
+  assert.equal(candidateCount(cards, {}), 0);
+  assert.equal(candidateCount([], host), 0);
+  // A card holding two of the host's choices, such as two triggers of one permanent, counts both.
+  const two = { candidate(id) { return id === "E" ? { label: "2 choices", count: 2 } : null; } };
+  assert.equal(candidateCount(cards, two), 2);
 });
 
-test("a seat's old collapse choice never comes back after its occupancy changes", () => {
-  const collapsed = new Map([["seat:1", { open: false, empty: false }]]);
-  // Still holding permanents: the choice stands and the map is unchanged.
-  assert.equal(liveSeatChoices(collapsed, [{ id: "seat:1", cards: [1] }]), collapsed);
-  // Loses its last permanent: the choice is forgotten…
-  const emptied = liveSeatChoices(collapsed, [{ id: "seat:1", cards: [] }]);
-  assert.equal(emptied.has("seat:1"), false);
-  // …so a new permanent opens it again instead of reviving the old collapse.
-  assert.equal(seatOpen(false, emptied.get("seat:1")), true);
+test("every chip carries its board's permanents, the viewer's own too, so each can count its candidates", () => {
+  const lane = (id, cards) => ({ id, label: id, cards });
+  const seat = (id, cards) => ({ id, name: id, life: 40, counters: [], damage: [], designations: [], cards, battlefield: [[lane(`${id}:l`, cards)]] });
+  const model = {
+    player: { id: "me", name: "Me", life: 40, counters: [], designations: [], zones: [] },
+    opponents: [seat("o1", [card("x")]), seat("o2", [])],
+    battlefield: [[lane("front", [card("m1"), card("m2")])], [lane("lands", [card("m3")])]],
+    hand: { id: "hand", label: "Hand", cards: [] }, piles: [],
+  };
+  const band = bandSeats(model, "o1");
+  assert.deepEqual(band.map(({ seat, shown }) => [seat.id, shown, seat.cards.map(({ id }) => id)]),
+    [["me", false, ["m1", "m2", "m3"]], ["o1", true, ["x"]], ["o2", false, []]]);
+  assert.deepEqual(bandSeats(model, undefined, true).map(({ seat }) => seat.id), ["me"]);
 });
 
 test("a stack split between seats counts each seat's attackers", () => {

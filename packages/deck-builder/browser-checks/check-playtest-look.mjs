@@ -34,7 +34,7 @@ try {
   await page.waitForSelector('[aria-label="Playtest table"]');
   await page.waitForTimeout(800);
   const strip = page.locator('section[role="dialog"][aria-label$="of library"]');
-  const prompt = page.getByRole('dialog', { name: 'Look at the top' });
+  const prompt = page.getByRole('dialog', { name: 'Library', exact: true });
   const looked = () => strip.locator('[data-look]').evaluateAll((els) => els.map((el) => el.getAttribute('data-look')));
 
   // S asks for N before any card shows.
@@ -118,8 +118,9 @@ try {
   // comes back with its placements.
   await page.getByRole('button', { name: 'More' }).click();
   await page.getByText('Draw several…', { exact: true }).click();
-  const drawPrompt = page.getByRole('dialog', { name: 'Draw cards' });
+  const drawPrompt = page.getByRole('dialog', { name: 'Library', exact: true });
   await drawPrompt.waitFor();
+  assert.equal(await drawPrompt.getByRole('button', { name: 'Draw', exact: true }).getAttribute('aria-pressed'), 'true', 'the panel opens on Draw');
   await page.keyboard.press('Escape');
   await drawPrompt.waitFor({ state: 'detached' });
   await strip.waitFor();
