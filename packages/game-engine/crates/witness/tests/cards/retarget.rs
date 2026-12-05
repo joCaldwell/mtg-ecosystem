@@ -449,7 +449,7 @@ fn shunt_keeps_the_only_target_without_asking_for_it() {
 #[test]
 fn wild_ricochet_copies_the_changed_targets_of_the_live_spell() {
     let mut g = game(
-        board(&[WILD_RICOCHET], 2)
+        board(&[WILD_RICOCHET, SHUNT], 2)
             .permanent_or_hand("Unsummon", 0, 0, true)
             .permanent_or_hand("Wild Ricochet", 1, 1, true)
             .permanent_or_hand("Grizzly Bears", 0, 0, false)
@@ -458,7 +458,11 @@ fn wild_ricochet_copies_the_changed_targets_of_the_live_spell() {
             .permanent_or_hand("Mountain", 1, 1, false)
             .permanent_or_hand("Mountain", 1, 1, false)
             .permanent_or_hand("Mountain", 1, 1, false)
-            .permanent_or_hand("Mountain", 1, 1, false),
+            .permanent_or_hand("Mountain", 1, 1, false)
+            .permanent_or_hand("Shunt", 0, 0, true)
+            .permanent_or_hand("Mountain", 0, 0, false)
+            .permanent_or_hand("Mountain", 0, 0, false)
+            .permanent_or_hand("Mountain", 0, 0, false),
     );
     let first = object(&g, 2);
     let second = object(&g, 3);
@@ -481,6 +485,30 @@ fn wild_ricochet_copies_the_changed_targets_of_the_live_spell() {
     assert_eq!(original.targets, vec![Driver::object(&g, 3)]);
     assert_eq!(copy.targets, original.targets);
     assert_eq!(copy.controller, P1);
+    let copied = copy.id;
+    recover(&g);
+
+    priority(&mut g, P0);
+    cast_target(&mut g, 9, stack(copied), &[10, 11, 12]);
+    let d = resolving(&mut g);
+    assert_eq!(d.reason, Reason::ResolveEntityChoice);
+    let bears = object(&g, 2);
+    answer(&mut g, &d, &[&[bears]]);
+    assert_eq!(Driver::request(&mut g, Q).reason, Reason::Priority);
+    assert_eq!(top(&g).id, copied);
+    recover(&g);
+    assert_eq!(resolving(&mut g).reason, Reason::Priority);
+    assert_eq!(top(&g).id, spell);
+    assert_eq!(
+        g.state.rules.objects[&CardId(2)].zone,
+        Zone::Hand { owner: P0 }
+    );
+    recover(&g);
+    assert_eq!(resolving(&mut g).reason, Reason::Priority);
+    assert_eq!(
+        g.state.rules.objects[&CardId(3)].zone,
+        Zone::Hand { owner: P1 }
+    );
     recover(&g);
 }
 
