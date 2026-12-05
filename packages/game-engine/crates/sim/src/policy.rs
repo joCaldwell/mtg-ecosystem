@@ -670,10 +670,13 @@ impl Strategy<'_> {
                             }
                         }
                         let spell = self.stack_target(v, spec, Some(&spells));
-                        let permanent = self.object_target(v, definition, program, spec, Some(&permanents));
-                        let chosen = spell.map(|stack| Candidate::Stack { stack })
+                        let permanent =
+                            self.object_target(v, definition, program, spec, Some(&permanents));
+                        let chosen = spell
+                            .map(|stack| Candidate::Stack { stack })
                             .or_else(|| permanent.map(|object| Candidate::Object { object }));
-                        let index = allowed.iter()
+                        let index = allowed
+                            .iter()
                             .find(|&&index| d.candidate(index).ok() == chosen.as_ref())
                             .or_else(|| allowed.first())
                             .ok_or("empty cross-zone target slot")?;

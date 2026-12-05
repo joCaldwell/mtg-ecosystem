@@ -466,8 +466,10 @@ fn valid_copy_target(
                 }
         }
         CopyTarget::Stack { stack, handles } => {
-            matches!(spec.domain, TargetDomain::Stack { .. } | TargetDomain::StackOrBattlefield)
-                && *stack < upper_stack
+            matches!(
+                spec.domain,
+                TargetDomain::Stack { .. } | TargetDomain::StackOrBattlefield
+            ) && *stack < upper_stack
                 && handles.len() == 4
         }
     }
@@ -719,9 +721,13 @@ fn copy_slot_candidates(
                         .map(|stack| Candidate::Stack { stack }),
                 );
             }
-            for row in txn.state.rules.objects.values().filter(|_| {
-                matches!(original, Candidate::Object { .. }) || mixed
-            }) {
+            for row in txn
+                .state
+                .rules
+                .objects
+                .values()
+                .filter(|_| matches!(original, Candidate::Object { .. }) || mixed)
+            {
                 if txn.object_target_legal_by(
                     row.id,
                     copy.copier,
@@ -765,10 +771,12 @@ fn changed_copy_target(
                 .collect(),
         }),
         (_, CopyTarget::Object { .. }, Candidate::Object { object })
-        | (true, CopyTarget::Stack { .. }, Candidate::Object { object }) => Ok(CopyTarget::Object {
-            object: *object,
-            handles: txn.capture_trigger_source_handles(*object)?,
-        }),
+        | (true, CopyTarget::Stack { .. }, Candidate::Object { object }) => {
+            Ok(CopyTarget::Object {
+                object: *object,
+                handles: txn.capture_trigger_source_handles(*object)?,
+            })
+        }
         (_, CopyTarget::Stack { .. }, Candidate::Stack { stack })
         | (true, CopyTarget::Object { .. }, Candidate::Stack { stack }) => Ok(CopyTarget::Stack {
             stack: *stack,
@@ -795,7 +803,8 @@ fn copy_target_step(
         .checked_mul(copy.count as usize)
         .ok_or("copy target resource limit")?;
     let slot = progress.selected.len() % n;
-    let mixed = copy_spec(copy.program()?, slot).is_some_and(|spec| spec.domain == TargetDomain::StackOrBattlefield);
+    let mixed = copy_spec(copy.program()?, slot)
+        .is_some_and(|spec| spec.domain == TargetDomain::StackOrBattlefield);
     let originals = if n > 1 && constrained(copy.program()?) {
         copy.announcement.targets
     } else {

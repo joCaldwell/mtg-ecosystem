@@ -633,14 +633,19 @@ fn target_decision(txn: &RulesTxn) -> Result<Decision<Rules>, String> {
                 for object in txn.state.rules.objects.values() {
                     if txn.object_target_legal_for(entry, object.id, spec)? {
                         allowed.push(candidate_index(
-                            &mut candidates, Candidate::Object { object: object.id },
+                            &mut candidates,
+                            Candidate::Object { object: object.id },
                         ));
                     }
                 }
                 if spec.domain == TargetDomain::StackOrBattlefield {
-                    allowed.extend(txn.eligible_stack_targets_for(spec, entry.controller, Some(entry.id))
-                        .into_iter()
-                        .map(|stack| candidate_index(&mut candidates, Candidate::Stack { stack })));
+                    allowed.extend(
+                        txn.eligible_stack_targets_for(spec, entry.controller, Some(entry.id))
+                            .into_iter()
+                            .map(|stack| {
+                                candidate_index(&mut candidates, Candidate::Stack { stack })
+                            }),
+                    );
                 }
                 allowed
             }

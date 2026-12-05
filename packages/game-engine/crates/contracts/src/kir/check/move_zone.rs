@@ -241,8 +241,13 @@ impl Walk<'_, '_> {
             {
                 return unaudited("cross-zone move requires one required owner-hand target");
             }
-            return Ok(self.audit_target_move_arm(slot, &TargetDomain::stack_spells(), to)?
-                .meet(self.audit_target_move_arm(slot, &TargetDomain::BattlefieldPermanent, to)?));
+            return Ok(self
+                .audit_target_move_arm(slot, &TargetDomain::stack_spells(), to)?
+                .meet(self.audit_target_move_arm(
+                    slot,
+                    &TargetDomain::BattlefieldPermanent,
+                    to,
+                )?));
         }
         self.audit_target_move_arm(slot, domain, to)
     }
@@ -261,9 +266,14 @@ impl Walk<'_, '_> {
                 | TargetDomain::GraveyardCard { .. }
         );
         match (to, domain) {
-            (Destination::OwnerHand, TargetDomain::Stack { classes, predicate: None })
-                if classes.as_slice() == [crate::StackTargetClass::Spell]
-                    && matches!(self.env.context, Context::Spell | Context::Triggered) =>
+            (
+                Destination::OwnerHand,
+                TargetDomain::Stack {
+                    classes,
+                    predicate: None,
+                },
+            ) if classes.as_slice() == [crate::StackTargetClass::Spell]
+                && matches!(self.env.context, Context::Spell | Context::Triggered) =>
             {
                 Ok(Tiers::EXECUTES)
             }
@@ -308,8 +318,14 @@ impl Walk<'_, '_> {
             ) => Ok(Tiers::EXECUTES),
             // The reviewed higher-tier shapes keep their tier labels.
             (Destination::OwnerHand | Destination::OwnerLibraryTop, _)
-                if matches!(domain, TargetDomain::BattlefieldPermanent | TargetDomain::ControlledBattlefieldPermanent)
-                    && self.env.targets[slot as usize].filter.as_ref().is_some_and(PermanentFilter::requires_creature) =>
+                if matches!(
+                    domain,
+                    TargetDomain::BattlefieldPermanent
+                        | TargetDomain::ControlledBattlefieldPermanent
+                ) && self.env.targets[slot as usize]
+                    .filter
+                    .as_ref()
+                    .is_some_and(PermanentFilter::requires_creature) =>
             {
                 Ok(Tiers::SEARCH_HOSTING)
             }

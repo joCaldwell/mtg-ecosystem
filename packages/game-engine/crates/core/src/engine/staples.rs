@@ -144,12 +144,12 @@ fn object_target_legal_by(
         TargetDomain::BattlefieldPermanent
         | TargetDomain::ControlledBattlefieldPermanent
         | TargetDomain::StackOrBattlefield => txn.permanent_target_legal(
-                object,
-                controller,
-                source_object,
-                source.power.as_ref(),
-                spec,
-            )?,
+            object,
+            controller,
+            source_object,
+            source.power.as_ref(),
+            spec,
+        )?,
         TargetDomain::GraveyardCard { .. }
         | TargetDomain::OwnGraveyardCreatureCard
         | TargetDomain::OwnGraveyardCard => txn

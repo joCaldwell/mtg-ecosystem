@@ -947,13 +947,21 @@ fn cross_zone_target_rejects_shared_qualifiers_before_binding() {
         let what = object(&json!({
             "ref": "target", "selectionId": "line:0:1",
             "count": {"amount":"fixed","value":1}, "filter": filter,
-        })).unwrap();
+        }))
+        .unwrap();
         let mut program = program();
         let mut slots = BTreeMap::new();
         let failure = bind_printed_target(
-            &mut program, &mut slots, &what, TargetRequirement::OwnerHand,
-        ).unwrap_err();
-        assert_eq!(code(failure), "operand:target_filter:cross_zone:shared_qualifier");
+            &mut program,
+            &mut slots,
+            &what,
+            TargetRequirement::OwnerHand,
+        )
+        .unwrap_err();
+        assert_eq!(
+            code(failure),
+            "operand:target_filter:cross_zone:shared_qualifier"
+        );
         assert!(program.targets.is_empty() && slots.is_empty());
     }
 }

@@ -2632,11 +2632,13 @@ fn has_destroy_permanent(program: &SpellProgram) -> bool {
     })
 }
 fn permanent_owner_hand_target(target: &TargetSpec) -> bool {
-    matches!(target.domain, TargetDomain::BattlefieldPermanent | TargetDomain::StackOrBattlefield)
-        && !target
-            .filter
-            .as_ref()
-            .is_some_and(PermanentFilter::requires_creature)
+    matches!(
+        target.domain,
+        TargetDomain::BattlefieldPermanent | TargetDomain::StackOrBattlefield
+    ) && !target
+        .filter
+        .as_ref()
+        .is_some_and(PermanentFilter::requires_creature)
 }
 fn has_permanent_owner_hand(program: &SpellProgram) -> bool {
     program

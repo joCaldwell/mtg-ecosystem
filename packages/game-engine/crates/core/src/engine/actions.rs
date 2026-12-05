@@ -406,7 +406,8 @@ fn has_target_domain(
                 .eligible_stack_targets_for(spec, player, None)
                 .is_empty(),
             TargetDomain::StackOrBattlefield => {
-                !txn.eligible_stack_targets_for(spec, player, None).is_empty()
+                !txn.eligible_stack_targets_for(spec, player, None)
+                    .is_empty()
                     || legal_object(spec)?
             }
             TargetDomain::BattlefieldPermanent

@@ -1300,7 +1300,8 @@ impl<'a, 'e> Walk<'a, 'e> {
                 object: Ref::Target { slot },
             } if !matches!(
                 self.domain(*slot)?,
-                TargetDomain::AnyDamageTarget | TargetDomain::Stack { .. }
+                TargetDomain::AnyDamageTarget
+                    | TargetDomain::Stack { .. }
                     | TargetDomain::StackOrBattlefield
             ) =>
             {
@@ -1663,13 +1664,23 @@ impl<'a, 'e> Walk<'a, 'e> {
                 self.destination(to)
             }
             Verb::Move {
-                what: SetExpr::One { object: object @ Ref::Target { .. } },
+                what:
+                    SetExpr::One {
+                        object: object @ Ref::Target { .. },
+                    },
                 to: Destination::OwnerHand,
-            } => self.expect(
-                object,
-                &[RefKind::Object, RefKind::StackObject, RefKind::StackOrBattlefield, RefKind::Entity],
-                "owner-hand move target",
-            ).map(drop),
+            } => self
+                .expect(
+                    object,
+                    &[
+                        RefKind::Object,
+                        RefKind::StackObject,
+                        RefKind::StackOrBattlefield,
+                        RefKind::Entity,
+                    ],
+                    "owner-hand move target",
+                )
+                .map(drop),
             Verb::Move { what, to } => {
                 self.set(what)?;
                 self.destination(to)

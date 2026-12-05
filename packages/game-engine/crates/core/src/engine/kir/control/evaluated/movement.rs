@@ -191,8 +191,14 @@ fn moves_graveyard_cards(txn: &RulesTxn, what: &SetExpr) -> Result<bool, String>
 }
 /// CR 400.7, 608.2b: the live spell named by the announced slot. Only
 /// the checked owner-hand Move reads this arm of a target as an object.
-fn stack_move_target<'a>(txn: &'a RulesTxn, what: &SetExpr) -> Result<Option<&'a StackInstance>, String> {
-    let SetExpr::One { object: Ref::Target { slot } } = what else {
+fn stack_move_target<'a>(
+    txn: &'a RulesTxn,
+    what: &SetExpr,
+) -> Result<Option<&'a StackInstance>, String> {
+    let SetExpr::One {
+        object: Ref::Target { slot },
+    } = what
+    else {
         return Ok(None);
     };
     let frame = txn.kernel_root()?;
@@ -205,8 +211,11 @@ fn stack_move_target<'a>(txn: &'a RulesTxn, what: &SetExpr) -> Result<Option<&'a
         return Ok(None);
     }
     Ok(txn.state.rules.stack.iter().find(|entry| {
-        entry.id == *target && entry.kind.is_spell()
-            && entry.source.is_some_and(|source| txn.zone(source) == Some(Zone::Stack))
+        entry.id == *target
+            && entry.kind.is_spell()
+            && entry
+                .source
+                .is_some_and(|source| txn.zone(source) == Some(Zone::Stack))
     }))
 }
 fn move_members(
@@ -690,7 +699,12 @@ fn commit_moves(
     // CR 400.7, 405.1: retire the exact spell once its movement has
     // settled. During a replacement question it still belongs on the stack.
     if let Some(stack) = stack_move {
-        let position = rules_txn.state.rules.stack.iter().position(|entry| entry.id == stack)
+        let position = rules_txn
+            .state
+            .rules
+            .stack
+            .iter()
+            .position(|entry| entry.id == stack)
             .ok_or("settled spell missing from stack")?;
         rules_txn.unstack(position)?;
     }
@@ -806,7 +820,9 @@ fn surviving_move_members(
                             role: kir::EventObjectRole::ZoneChangeSuccessor,
                         },
                 } => txn.move_event_successor_present(*o),
-                SetExpr::One { object: Ref::Target { .. } } if spell.is_some() => spell == Some(*o),
+                SetExpr::One {
+                    object: Ref::Target { .. },
+                } if spell.is_some() => spell == Some(*o),
                 _ => txn.move_member_present(*o, graveyard),
             }) && txn.is_live(txn.state.rules.cards[&o.card].owner)
         })

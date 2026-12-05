@@ -643,22 +643,33 @@ fn trigger_step(txn: &mut RulesTxn, frame: Frame) -> Result<(), String> {
             if txn.unbound_modes(txn.top()?)? {
                 return txn.bind_trigger_modes(placement, stack_id);
             }
-            let mixed_stack = txn.program()?.targets.first().is_some_and(|t| {
-                t.domain == TargetDomain::StackOrBattlefield
-            }) && matches!(
-                txn.state.rules.pending.as_ref().ok_or("missing trigger target input")?.one()?,
-                Candidate::Stack { .. }
-            );
-            if !mixed_stack && txn.program()?.targets.first().is_some_and(|t| {
-                matches!(
-                    t.domain,
-                    TargetDomain::StackOrBattlefield | TargetDomain::BattlefieldPermanent
-                        | TargetDomain::ControlledBattlefieldPermanent
-                        | TargetDomain::OwnGraveyardCreatureCard
-                        | TargetDomain::GraveyardCard { .. }
-                        | TargetDomain::OwnGraveyardCard
-                )
-            }) {
+            let mixed_stack = txn
+                .program()?
+                .targets
+                .first()
+                .is_some_and(|t| t.domain == TargetDomain::StackOrBattlefield)
+                && matches!(
+                    txn.state
+                        .rules
+                        .pending
+                        .as_ref()
+                        .ok_or("missing trigger target input")?
+                        .one()?,
+                    Candidate::Stack { .. }
+                );
+            if !mixed_stack
+                && txn.program()?.targets.first().is_some_and(|t| {
+                    matches!(
+                        t.domain,
+                        TargetDomain::StackOrBattlefield
+                            | TargetDomain::BattlefieldPermanent
+                            | TargetDomain::ControlledBattlefieldPermanent
+                            | TargetDomain::OwnGraveyardCreatureCard
+                            | TargetDomain::GraveyardCard { .. }
+                            | TargetDomain::OwnGraveyardCard
+                    )
+                })
+            {
                 return txn.bind_trigger_object_targets(placement, stack_id);
             }
             if txn.program()?.targets.first().is_some_and(|t| {

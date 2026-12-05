@@ -602,9 +602,14 @@ fn validate_target_bindings(
     context: Option<Context>,
     modal: bool,
 ) -> Result<(), String> {
-    if p.targets.iter().any(|target| target.domain == TargetDomain::StackOrBattlefield)
-        && (modal || p.targets.len() != 1 || p.target_group().is_some()
-            || p.variable_target_count().is_some() || p.has_optional_targets()
+    if p.targets
+        .iter()
+        .any(|target| target.domain == TargetDomain::StackOrBattlefield)
+        && (modal
+            || p.targets.len() != 1
+            || p.target_group().is_some()
+            || p.variable_target_count().is_some()
+            || p.has_optional_targets()
             || !p.targets[0].announcement.distinct_from.is_empty())
     {
         return cell("target", "cross_zone_requires_one_required_slot");
@@ -900,7 +905,8 @@ fn validate_target_bindings(
             }
         } else if matches!(
             t.domain,
-            TargetDomain::BattlefieldPermanent | TargetDomain::ControlledBattlefieldPermanent
+            TargetDomain::BattlefieldPermanent
+                | TargetDomain::ControlledBattlefieldPermanent
                 | TargetDomain::StackOrBattlefield
         ) {
             return Err("permanent target requires explicit filter".into());
@@ -3262,7 +3268,11 @@ mod tests {
             second.selection_id = "line:0:2".into();
             let mut invalid = valid.clone();
             invalid.targets.push(second);
-            assert!(admit_spell(&invalid, false).unwrap_err().contains("cross_zone_requires_one_required_slot"));
+            assert!(
+                admit_spell(&invalid, false)
+                    .unwrap_err()
+                    .contains("cross_zone_requires_one_required_slot")
+            );
         }
 
         let mut optional = valid.clone();
@@ -3273,19 +3283,38 @@ mod tests {
         let what = kir::SetExpr::target(0);
         for forbidden in [
             Verb::Counter { what: operand },
-            Verb::CopySpell { what: operand, copier: you.clone(), count: kir::Amount::fixed(1), may_retarget: true },
-            Verb::Move { what: what.clone(), to: kir::Destination::Exile },
+            Verb::CopySpell {
+                what: operand,
+                copier: you.clone(),
+                count: kir::Amount::fixed(1),
+                may_retarget: true,
+            },
+            Verb::Move {
+                what: what.clone(),
+                to: kir::Destination::Exile,
+            },
             Verb::Continuous {
                 what,
                 changes: vec![kir::Change::Controller { player: you }],
                 until: kir::Until::EndOfTurn,
             },
-            Verb::Draw { player: PlayerExpr::OwnerOf { object: operand }, amount: kir::Amount::fixed(1) },
-            Verb::Draw { player: PlayerExpr::ControllerOf { object: operand }, amount: kir::Amount::fixed(1) },
-            Verb::Shuffle { player: PlayerExpr::ControllerOf { object: operand } },
+            Verb::Draw {
+                player: PlayerExpr::OwnerOf { object: operand },
+                amount: kir::Amount::fixed(1),
+            },
+            Verb::Draw {
+                player: PlayerExpr::ControllerOf { object: operand },
+                amount: kir::Amount::fixed(1),
+            },
+            Verb::Shuffle {
+                player: PlayerExpr::ControllerOf { object: operand },
+            },
         ] {
             let instruction = Instruction::act(forbidden, 0);
-            let invalid = program(vec![movement.clone(), instruction.clone()], vec![mixed.clone()]);
+            let invalid = program(
+                vec![movement.clone(), instruction.clone()],
+                vec![mixed.clone()],
+            );
             assert!(admit_spell(&invalid, false).is_err(), "{instruction:?}");
         }
     }

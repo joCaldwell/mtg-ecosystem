@@ -646,7 +646,9 @@ impl Strategy<'_> {
             .filter(|s| {
                 use mtg_contracts::StackTargetClass;
                 let (classes, predicate) = match &t.domain {
-                    TargetDomain::Stack { classes, predicate } => (classes.as_slice(), predicate.as_ref()),
+                    TargetDomain::Stack { classes, predicate } => {
+                        (classes.as_slice(), predicate.as_ref())
+                    }
                     TargetDomain::StackOrBattlefield => (&[StackTargetClass::Spell][..], None),
                     _ => return false,
                 };
@@ -1432,8 +1434,10 @@ impl Strategy<'_> {
         p.targets.iter().all(|t| match t.domain {
             TargetDomain::PlayerGraveyardCards { .. } => true, // The owning player is mandatory, cards are optional.
             TargetDomain::Stack { .. } => self.stack_target(v, t, None).is_some(),
-            TargetDomain::StackOrBattlefield => self.stack_target(v, t, None).is_some()
-                || self.object_target(v, d, p, t, None).is_some(),
+            TargetDomain::StackOrBattlefield => {
+                self.stack_target(v, t, None).is_some()
+                    || self.object_target(v, d, p, t, None).is_some()
+            }
             TargetDomain::PlayerOrPlaneswalker => !v.live_turn_order.is_empty(),
             TargetDomain::AnyPlayer
             | TargetDomain::OpponentPlayer
