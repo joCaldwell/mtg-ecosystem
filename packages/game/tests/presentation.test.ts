@@ -205,3 +205,19 @@ test('live table model shows a monarch trigger without a card source and an Aura
   assert.equal(table.stack!.cards[0]?.face.name, 'The monarch draws a card');
   assert.ok(table.player.zones[0]!.cards.find(value => value.id === card.handle)?.facts?.includes('Attached to You'));
 });
+
+test('review #615 item 9: a spell object handle finds the stack card that shows it', async () => {
+  const { stackAliases } = await import('../web/src/presentation/live-play.ts');
+  const { decisionSurface } = await import('../web/src/decisions/controls.ts');
+  // Opaque handles: the stack card is keyed by its entry handle, the decision names the spell object.
+  const view = { stack: [{ handle: 'entry-1', spell: 'object-1' }, { handle: 'entry-2', spell: 'entry-2' }, { spell: 'object-3' }] } as unknown as Parameters<typeof stackAliases>[0];
+  const aliases = stackAliases(view);
+  assert.deepEqual([...aliases], [['object-1', 'entry-1']]);
+  // The table adds an alias label per stack card, so the source resolves to its name.
+  const labels = [{ handle: 'entry-1', name: 'Card A' }, ...[...aliases].map(([object]) => ({ handle: object, name: 'Card A' }))];
+  const request = { player: 0, token: 't-x', reason: { reason: 'announce_x' }, candidates: [], shape: { shape: 'number', min: '0', max: null } } as unknown as Decision;
+  const surface = decisionSurface(request, labels, { source: { kind: 'spell', oracle_id: 'synthetic', text: 'Synthetic text', object: 'object-1' } } as unknown as Parameters<typeof decisionSurface>[2]);
+  assert.ok(surface.status === 'supported' && surface.control.kind === 'quantity');
+  assert.equal(surface.control.subject?.label, 'Card A');
+  assert.equal(surface.control.subject?.object, 'object-1');
+});

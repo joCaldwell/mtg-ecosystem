@@ -8,3 +8,8 @@
   margin-inline-end: var(--game-space-2);
   vertical-align: middle;
 }
+
+/* The stops bar sits above the table, so it never covers a card. */
+.live { block-size: 100%; display: flex; flex-direction: column; min-inline-size: 0; }
+.live > :first-child { flex: none; }
+.field { flex: 1; min-block-size: 0; }

@@ -9,10 +9,12 @@ export function LiveGamePage({ gameId }: { gameId: string }) {
   const policy = session.mode === "hosted" && session.user ? session.ui_request_budget : undefined;
   const count = policy?.count;
   const windowMs = policy?.window_ms;
+  const account = session.user ? String(session.user.id) : undefined;
   const host = useMemo<typeof gameBrowserHost>(() => {
-    if (count === undefined || windowMs === undefined) return gameBrowserHost;
+    const base = account ? { ...gameBrowserHost, account } : gameBrowserHost;
+    if (count === undefined || windowMs === undefined) return base;
     return {
-      ...gameBrowserHost,
+      ...base,
       requestFetch: productFetch,
       startRequestBudget: () => beginGameRequestBudget({ count, window_ms: windowMs }),
       api: {
@@ -23,6 +25,6 @@ export function LiveGamePage({ gameId }: { gameId: string }) {
         },
       },
     };
-  }, [count, windowMs]);
+  }, [account, count, windowMs]);
   return <GameLiveGamePage key={session.user?.id} host={host} gameId={gameId} />;
 }
