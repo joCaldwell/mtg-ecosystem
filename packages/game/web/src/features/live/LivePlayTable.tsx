@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { PlayPrompt, PlayTable, type PlayAdapter, type PlayBadge, type PlayCard, type PlayPromptAction, type PlaySettings, type PlayTableModel } from '@multiverse/game-ui';
 import { bindingKey, type DecisionRequest, type ObjectLabel, type Option } from '../../decisions/controls.ts';
-import { addYield, autoPass, priorityMoment, toggleStop, yieldHolds, type PriorityStops, type PriorityYield } from '../../decisions/priority-stops.ts';
-import { admitsTablePick, chooseTablePick, draftedTablePicks, emptyTableDraft, promptTableOptions, removeTablePick, seatHandle, tableDraftError, tablePick, targetPrompt, type TableDraft, type TableOption } from '../../decisions/table-choice.ts';
+import { addYield, autoPass, autoPassStep, expireYields, priorityMoment, toggleStop, yieldHolds, type PriorityStops, type PriorityYield } from '../../decisions/priority-stops.ts';
+import { admitsTablePick, chooseTablePick, draftedTablePicks, emptyTableDraft, offeredPass, promptTableOptions, removeTablePick, seatHandle, tableDraftError, tablePick, targetPrompt, type TableDraft, type TableOption } from '../../decisions/table-choice.ts';
 import { draftedPairs, pairTablePick, subjectSlots, tablePairing, type PairEnd, type PairSlot, type TablePairing } from '../../decisions/table-pairing.ts';
-import type { DecisionIntent } from '../../session/command.ts';
+import type { CommandSnapshot, DecisionIntent } from '../../session/command.ts';
 import { liveDecisionBinding, originalDecisionIntent, type LiveDecisionDraft } from '../../session/live-decision.ts';
-import type { View } from '../../presentation/live-play.ts';
+import { stackAliases, type View } from '../../presentation/live-play.ts';
 import { LiveDecision } from './LiveDecision.tsx';
 import { LiveStops } from './LiveStops.tsx';
 import styles from './LivePlayTable.module.css';
@@ -23,7 +23,7 @@ const NONE: ReadonlySet<string> = new Set();
  * priority decision with its offered pass, and nothing else. Shapes the
  * table cannot answer by clicking use the compact form in the prompt bar.
  * Nothing here decides legality. */
-export function LivePlayTable({ model, view, draft, request, enabled, onIntent, status, stops, onStopsChange }: {
+export function LivePlayTable({ model, view, draft, request, enabled, onIntent, status, command, stops, onStopsChange }: {
   readonly model: PlayTableModel;
   readonly view: View;
   /** The decision captured with its command context; see LiveDecisionDraft. */
@@ -34,21 +34,31 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   readonly onIntent: (intent: DecisionIntent) => void;
   /** Command progress, such as a choice being saved or sent. */
   readonly status?: ReactNode;
+  /** The command lifecycle, so an automatic pass is sent once per decision
+   * and a refused one hands the decision back to the player. */
+  readonly command: CommandSnapshot;
   /** The viewer's phase stops, kept by the host in this browser only. */
   readonly stops: PriorityStops;
   readonly onStopsChange: (stops: PriorityStops) => void;
 }) {
   const own = seatHandle(view.viewer);
   const cards = useMemo(() => tableCards(model), [model]);
+  // A spell's object handle finds the stack card that shows it.
+  const aliases = useMemo(() => stackAliases(view), [view]);
+  const cardAt = (id: string) => cards.get(id) ?? cards.get(aliases.get(id) ?? '');
   const reachable = useMemo(() => clickable(model), [model]);
-  const labels = useMemo<ObjectLabel[]>(() => [...cards.values()].map((card) => ({ handle: card.id, name: card.face.name })), [cards]);
+  const labels = useMemo<ObjectLabel[]>(() => [
+    ...[...cards.values()].map((card) => ({ handle: card.id, name: card.face.name })),
+    ...[...aliases].flatMap(([object, id]) => { const card = cards.get(id); return card ? [{ handle: object, name: card.face.name }] : []; }),
+  ], [cards, aliases]);
   const binding = draft && liveDecisionBinding(draft);
   const current = !!(enabled && draft && binding && request && request.token === draft.request.token && request.player === draft.request.player);
   const asked = draft?.request ?? null;
   const explanation = draft?.explanation ?? null;
   const pick = useMemo(() => asked ? tablePick(asked, labels, explanation) : null, [asked, labels, explanation]);
   const pairing = useMemo(() => asked && !pick ? tablePairing(asked, labels, explanation) : null, [asked, pick, labels, explanation]);
-  const identity = binding && asked ? JSON.stringify([bindingKey(binding), asked.candidates, asked.shape]) : '';
+  // No current request (or a new one) drops the draft, pairs included.
+  const identity = binding && asked && request ? JSON.stringify([bindingKey(binding), asked.candidates, asked.shape]) : '';
   const fresh = () => ({ identity, picks: asked ? emptyTableDraft(asked) : [], focus: null, armed: null });
   const [local, setLocal] = useState<{ identity: string; picks: TableDraft; focus: string | null; armed: number | null }>(fresh);
   // A new decision or binding drops the draft while rendering, so a stale
@@ -63,24 +73,30 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   }
 
   // Stops and yields: judged on the decision's own view, they answer only a
-  // priority decision with the pass it offers, once per decision.
+  // priority decision with the pass it offers, at most once per decision token.
   const [yields, setYields] = useState<readonly PriorityYield[]>([]);
   const moment = useMemo(() => view.setup ? null : priorityMoment(view), [view]);
-  const offeredPass = current && asked?.reason.reason === 'priority' && pick?.single ? pick.pass : null;
-  const auto = offeredPass !== null && moment ? autoPass(moment, stops, yields) : null;
-  const passed = useRef<string | null>(null);
+  // Every observation expires yields whose condition has ended, so none revives.
+  useEffect(() => { if (moment) setYields((held) => expireYields(held, moment)); }, [moment]);
+  const passIndex = current && asked ? offeredPass(asked) : null;
+  const auto = passIndex !== null && moment ? autoPass(moment, stops, yields) : null;
+  const sent = useRef(new Set<string>());
+  const passKey = asked ? `${asked.player}:${asked.token}` : '';
+  const inFlight = command.phase === 'persisting' || command.phase === 'sending' || command.phase === 'unresolved';
+  const step = auto?.pass ? autoPassStep(passKey, sent.current, { ready: command.phase === 'ready', settled: inFlight ? null : command.disposition }) : null;
+  const passing = !!auto?.pass && step !== 'player';
   useEffect(() => {
-    if (!auto || offeredPass === null) return;
-    if (auto.yields !== yields) setYields(auto.yields);
-    if (auto.pass && passed.current !== identity) { passed.current = identity; send([[offeredPass]]); }
+    if (step !== 'send' || passIndex === null) return;
+    sent.current.add(passKey);
+    send([[passIndex]]);
   });
   const shownYields = moment ? yields.filter((y) => yieldHolds(y, moment)) : yields;
   // Yields the open priority decision can take; taking one passes now and keeps passing.
-  const offers: PriorityYield[] = offeredPass === null || !moment || auto?.pass ? [] : [
+  const offers: PriorityYield[] = passIndex === null || !moment || passing ? [] : [
     { kind: 'turn', turn: moment.turn },
     ...(moment.stack.length ? [{ kind: 'stack' } as const] : []),
     ...[...new Set(moment.stack.filter((id): id is string => id !== null))]
-      .map((id): PriorityYield => ({ kind: 'object', id, name: cards.get(id)?.face.name ?? 'this object' })),
+      .map((id): PriorityYield => ({ kind: 'object', id, name: cardAt(id)?.face.name ?? 'this object' })),
   ];
   /** A click offering these options: one completes a single pick; otherwise
    * the draft takes the next pick core allows, or gives one back. */
@@ -127,7 +143,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   }), [own, current, pick, pairing, asked, state, draft, binding]);
 
   const media = (option: Option) => {
-    const image = option.object ? cards.get(option.object)?.face.image : null;
+    const image = option.object ? cardAt(option.object)?.face.image : null;
     return image ? <img className={styles.thumb} src={image} alt="" referrerPolicy="no-referrer" decoding="async" /> : null;
   };
   const prompt = (() => {
@@ -135,11 +151,11 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     if (!draft || !binding) return <PlayPrompt title="Checking your choice" detail="Checking the saved choice and table identity before showing controls." status={status} actions={[]} />;
     const title = reasonTitle(asked);
     const instruction = explanation?.instruction?.text ?? explanation?.source?.text ?? null;
+    if (passing) return <PlayPrompt title="Passing priority" detail={auto?.why ?? turnLine(view)} status={status} actions={[]} busy />;
     if (pairing) return pairPrompt();
     if (!pick) return <PlayPrompt title={title} detail={instruction ?? turnLine(view)} status={status} actions={[]}>
       <LiveDecision draft={draft} request={request} labels={labels} enabled={enabled} media={media} onIntent={onIntent} />
     </PlayPrompt>;
-    if (auto?.pass) return <PlayPrompt title="Passing priority" detail={auto.why ?? turnLine(view)} status={status} actions={[]} busy />;
     const focused = state.focus ? offered(state.focus) : null;
     const picked = (option: TableOption) => state.picks[option.slot]?.includes(option.index) ?? false;
     const button = (option: TableOption): PlayPromptAction => ({
@@ -169,7 +185,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     const line = targets && targets.slots.length > 1 ? targets.slots.join(' · ')
       : !pick.single && chosen > 0 ? `${chosen} chosen${error ? ` · ${error}` : ''}` : null;
     const detail = focused?.length ? `Choose what to do with ${cards.get(state.focus!)?.face.name ?? 'this card'}.`
-      : [instruction, targets?.next ?? null, onTable ? (pick.single ? 'Click a highlighted card or player.' : 'Click highlighted cards or players to choose them.') : null].filter(Boolean).join(' ');
+      : [step === 'player' ? 'The automatic pass was not accepted; choose what to do.' : null, instruction, targets?.next ?? null, onTable ? (pick.single ? 'Click a highlighted card or player.' : 'Click highlighted cards or players to choose them.') : null].filter(Boolean).join(' ');
     const primary = focused?.length ? null : pick.single ? (pick.pass !== null ? String(pick.pass) : null) : error === null ? 'confirm' : null;
     return <PlayPrompt title={title} detail={detail || turnLine(view)} actions={actions} primary={primary} busy={!current}
       status={line || status ? <>{line && <span>{line}</span>}{status}</> : null} />;
@@ -209,7 +225,8 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     return explanation?.instruction?.text ?? explanation?.source?.text ?? null;
   }
 
-  const shown = useMemo(() => pairing && asked ? withPairs(model, pairing, asked, state.picks) : model, [model, pairing, asked, state.picks]);
+  // Pairs are drawn only while their decision is current.
+  const shown = useMemo(() => current && pairing && asked ? withPairs(model, pairing, asked, state.picks) : model, [current, model, pairing, asked, state.picks]);
   return <div className={styles.live}>
     <LiveStops stops={stops} moment={moment} yields={shownYields} offers={offers}
       onToggle={(side, step) => onStopsChange(toggleStop(stops, side, step))}

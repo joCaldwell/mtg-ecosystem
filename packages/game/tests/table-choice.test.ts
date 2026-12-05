@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { Decision } from '@multiverse/game-server-sdk';
-import { admitsTablePick, chooseTablePick, draftedTablePicks, emptyTableDraft, promptTableOptions, removeTablePick, seatHandle, tableDraftError, tablePick, targetPrompt, type TableDraft } from '../web/src/decisions/table-choice.ts';
+import { admitsTablePick, chooseTablePick, draftedTablePicks, emptyTableDraft, offeredPass, promptTableOptions, removeTablePick, seatHandle, tableDraftError, tablePick, targetPrompt, type TableDraft } from '../web/src/decisions/table-choice.ts';
 import { draftedPairs, pairTablePick, subjectSlots, tablePairing } from '../web/src/decisions/table-pairing.ts';
 import { seatHandle as tableSeat } from '../web/src/presentation/live-play.ts';
 
@@ -162,6 +162,43 @@ test('target slots name each slot, and the prompt says which comes next', () => 
   assert.equal(prompt.next, 'Choose target 2 of 2: up to 1.');
   assert.deepEqual(prompt.slots, ['Target 1: Card A', 'Target 2: none yet']);
   assert.equal(targetPrompt(request, pick, [[0], [1]])!.next, null);
+});
+
+test('review #615 item 5: the prompt names the slot a click fills', () => {
+  // Target 1 optional, target 2 required: the required slot fills first.
+  const request: Decision = {
+    reason: { reason: 'targets', specs: [] } as unknown as Decision['reason'], player: 0, token: 't-order',
+    candidates: [{ candidate: 'object', object: 'h-a' }, { candidate: 'object', object: 'h-b' }],
+    shape: { shape: 'pick', slots: [
+      { role: { role: 'target', spec: 0 }, subject: null, allowed: [0, 1], min: 0, max: 1, repeat: false },
+      { role: { role: 'target', spec: 1 }, subject: null, allowed: [0, 1], min: 1, max: 1, repeat: false },
+    ], rules: [] },
+  };
+  const pick = tablePick(request, labels, null)!;
+  const empty = emptyTableDraft(request);
+  assert.equal(targetPrompt(request, pick, empty)!.next, 'Choose target 2 of 2: 1.');
+  const after = click(request, pick, empty, 'h-a')!;
+  assert.deepEqual(after, [[], [0]]);
+  assert.equal(targetPrompt(request, pick, after)!.next, 'Choose target 1 of 2: up to 1.');
+  assert.deepEqual(click(request, pick, after, 'h-b'), [[1], [0]]);
+});
+
+test('review #615 item 7: the offered pass is read from the decision even when the table cannot show it', () => {
+  // Two different abilities that read the same, with no source text: the table falls back to the form.
+  const request: Decision = {
+    reason: { reason: 'priority' }, player: 0, token: 't-amb',
+    candidates: [
+      { candidate: 'action', action: { action: 'activate_ability', object: 'h-a', ability: { ability: 'printed', index: 0 } } },
+      { candidate: 'action', action: { action: 'activate_ability', object: 'h-a', ability: { ability: 'printed', index: 1 } } },
+      { candidate: 'action', action: { action: 'pass' } },
+    ],
+    shape: { shape: 'pick', slots: [{ role: { role: 'choice' }, subject: null, allowed: [0, 1, 2], min: 1, max: 1, repeat: false }], rules: [] },
+  };
+  assert.equal(tablePick(request, labels, null), null);
+  assert.equal(offeredPass(request), 2);
+  assert.equal(offeredPass({ ...request, reason: { reason: 'targets', specs: [] } as unknown as Decision['reason'] }), null);
+  const pick = request.shape as Extract<Decision['shape'], { shape: 'pick' }>;
+  assert.equal(offeredPass({ ...request, shape: { ...pick, slots: [{ ...pick.slots[0]!, max: 2 }] } }), null);
 });
 
 // A combat-shaped pick: one slot per creature, subject the creature, allowed what it may pair with.

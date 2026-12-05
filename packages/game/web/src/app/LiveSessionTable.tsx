@@ -11,19 +11,21 @@ import styles from './LiveSessionTable.module.css';
 
 /** Shared standalone/product composition. Host owns routing; one session owns
  * all authorization, reads, discovery, journal and command effects. */
-export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyActions, diagnostics = false, interactive = true, images = publicZoneImages }: {
+export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyActions, diagnostics = false, interactive = true, images = publicZoneImages, account }: {
   readonly session: ReadSession<File>; readonly snapshot: ReadSnapshot;
   readonly headingLevel?: 1 | 2; readonly emptyActions?: ReactNode; readonly diagnostics?: boolean;
   readonly interactive?: boolean;
   /** Where card images come from: the product's own origin, or public zones only. */
   readonly images?: CardImages;
+  /** The product account whose phase stops apply; none keeps every stop. */
+  readonly account?: string;
 }) {
   const Heading = headingLevel === 1 ? 'h1' : 'h2';
   const currentContext = session.commandContext();
   const observation = snapshot.read?.state.status === 'available' ? snapshot.read.state.observation : null;
   const request = observation?.decision ?? null;
   const [captured, setCaptured] = useState<LiveDecisionDraft | null>(null);
-  const [stops, setStops] = useState(loadStops);
+  const [stops, setStops] = useState(() => loadStops(account));
   // Capture on draft creation, including build/catalog/schema and incarnation.
   // Never reconstruct context in a completion callback. Keep the disabled draft
   // across transient reads; identity changes reset DecisionPanel synchronously.
@@ -37,7 +39,7 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   const command = <CommandStatus command={snapshot.command} connected={interactive && snapshot.connection === 'ready'} onRetry={() => { if (interactive) void session.retryCommand(); }} />;
   return <GameSurface className={styles.liveSurface}><SessionStatus diagnostics={diagnostics} snapshot={snapshot} onStop={session.stop} />{model && observation
     ? <div className={styles.table}><LivePlayTable model={model} view={observation.view} draft={draft} request={request} enabled={openingEnabled}
-        status={command} onIntent={intent => { void session.submitIntent(intent); }}
-        stops={stops} onStopsChange={(next) => { setStops(next); saveStops(next); }} /></div>
+        status={command} command={snapshot.command} onIntent={intent => { void session.submitIntent(intent); }}
+        stops={stops} onStopsChange={(next) => { setStops(next); saveStops(account, next); }} /></div>
     : <section className={styles.page}><Heading>Live table</Heading><p>{snapshot.connection === 'pending' ? 'Waiting for the first committed observation.' : 'Import a single-seat file to open your permitted view.'}</p>{command}{emptyActions}</section>}</GameSurface>;
 }

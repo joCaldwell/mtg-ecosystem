@@ -87,9 +87,10 @@ test('mode and stack candidates label from core output without guessing', () => 
   const surface = decisionSurface(d, []);
   assert.equal(surface.status, 'supported');
   if (surface.status !== 'supported' || surface.control.kind !== 'choice') assert.fail('expected a choice');
+  // The handle stays on the option for the table, never in its text (review #615 item 8).
   assert.deepEqual(
     surface.control.options.map(({ label, detail }) => [label, detail]),
-    [['Draw a card. + Gain 3 life.', ''], ['Stack item', 's1']],
+    [['Draw a card. + Gain 3 life.', ''], ['Stack item', '']],
   );
 });
 test('a cost order uses the supplied labels and submits the candidate index', () => {

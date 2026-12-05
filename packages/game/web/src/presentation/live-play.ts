@@ -186,6 +186,14 @@ function faceOf(object: VisibleObject | undefined, printed: ReadonlyMap<string, 
   };
 }
 
+/** The table card that stands for an object on the stack: a spell's object
+ * handle maps to its stack entry's card when the entry has its own handle,
+ * so a decision naming the spell's object (an X announcement's source)
+ * finds the card the table shows. */
+export function stackAliases(view: Pick<View, 'stack'>): ReadonlyMap<string, string> {
+  return new Map(view.stack.flatMap((entry) => entry.handle && entry.spell && entry.handle !== entry.spell ? [[entry.spell, entry.handle] as const] : []));
+}
+
 function stackCard(entry: View['stack'][number], index: number, cursor: string, byHandle: ReadonlyMap<string, VisibleObject>,
   printed: ReadonlyMap<string, Printed>, images: CardImages, card: (object: VisibleObject) => PlayCard, targetNames: readonly string[]): PlayCard {
   const object = entry.spell ? byHandle.get(entry.spell) : undefined;

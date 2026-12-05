@@ -178,8 +178,15 @@ export function candidateOption(
       : c?.candidate === 'replacement' && c.choice.kind === 'source'
         ? c.choice.object
         : null;
-  // A stack candidate names the stack object, as the table shows it.
-  const identity = candidateObject(c) ?? (c?.candidate === 'stack' ? c.stack : null);
+  // A stack candidate names the stack object as the table shows it: its
+  // display name first, never text that is only its handle.
+  if (c?.candidate === 'stack') {
+    const shown = labels.find((l) => l.handle === c.stack)?.name;
+    const text = label?.text && label.text !== c.stack ? label.text : null;
+    const source = label?.source?.text && label.source.text !== c.stack ? label.source.text : '';
+    return { id: String(index), label: shown || text || 'Stack item', detail: source, object: c.stack };
+  }
+  const identity = candidateObject(c);
   const name = identity && labels.find((l) => l.handle === identity)?.name;
   if (object !== null)
     return {
@@ -196,7 +203,7 @@ export function candidateOption(
     label: [label?.text || (c ? candidateFallback(c) : 'Option'), isBackFaceAction && label?.text ? null : name]
       .filter(Boolean)
       .join(' · '),
-    detail: label?.source?.text ?? identity ?? (c?.candidate === 'stack' ? c.stack : ''),
+    detail: label?.source?.text ?? identity ?? '',
     ...(identity ? { object: identity } : {}),
   };
 }

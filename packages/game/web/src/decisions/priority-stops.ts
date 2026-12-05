@@ -58,18 +58,38 @@ export function yieldHolds(y: PriorityYield, moment: PriorityMoment): boolean {
   return moment.stack.includes(y.id);
 }
 
-/** For a priority decision that offers a pass: whether the client passes,
- * and the yields still in force (the same array when none ended). A held
- * yield passes; otherwise a step without a stop passes, but only with an
- * empty stack, so the player always sees something put on the stack. */
-export function autoPass(moment: PriorityMoment, stops: PriorityStops, yields: readonly PriorityYield[]): { pass: boolean; why: string | null; yields: readonly PriorityYield[] } {
+/** The yields still in force in a view the client sees: the same array when
+ * none ended. Run on every observation, so a yield whose condition ended in
+ * any view is gone and never revives. */
+export function expireYields(yields: readonly PriorityYield[], moment: PriorityMoment): readonly PriorityYield[] {
   const held = yields.filter((y) => yieldHolds(y, moment));
-  const kept = held.length === yields.length ? yields : held;
-  if (held.length) return { pass: true, why: yieldLabel(held[0]!), yields: kept };
+  return held.length === yields.length ? yields : held;
+}
+
+/** For a priority decision that offers a pass: whether the client passes,
+ * and the yields still in force (the same array when none ended). Steps that
+ * always stop (cleanup, CR 514.3a) stop even under a yield. Otherwise a held
+ * yield passes, and a step without a stop passes only with an empty stack,
+ * so the player always sees something put on the stack. */
+export function autoPass(moment: PriorityMoment, stops: PriorityStops, yields: readonly PriorityYield[]): { pass: boolean; why: string | null; yields: readonly PriorityYield[] } {
+  const kept = expireYields(yields, moment);
+  if (!(STOP_STEPS as readonly TurnStep[]).includes(moment.step)) return { pass: false, why: null, yields: kept };
+  if (kept.length) return { pass: true, why: yieldLabel(kept[0]!), yields: kept };
   const list = moment.own ? stops.own : stops.others;
-  const stopStep = (STOP_STEPS as readonly TurnStep[]).includes(moment.step);
-  if (moment.stack.length === 0 && stopStep && !list.includes(moment.step as StopStep)) return { pass: true, why: `No stop at ${stepName(moment.step)}`, yields: kept };
+  if (moment.stack.length === 0 && !list.includes(moment.step as StopStep)) return { pass: true, why: `No stop at ${stepName(moment.step)}`, yields: kept };
   return { pass: false, why: null, yields: kept };
+}
+
+/** What the client does about an automatic pass for decision `token`:
+ * send it once, wait while a command is in flight, or hand the decision
+ * back to the player. Keyed on the decision token alone, so a new controller
+ * incarnation or a paused resource never sends a second pass for the same
+ * decision; after any definitive outcome other than being consumed, that
+ * token is the player's. */
+export type AutoPassStep = 'send' | 'wait' | 'player';
+export function autoPassStep(token: string, sent: ReadonlySet<string>, command: { readonly ready: boolean; readonly settled: string | null }): AutoPassStep {
+  if (sent.has(token)) return command.settled !== null && command.settled !== 'consumed' ? 'player' : 'wait';
+  return command.ready ? 'send' : 'wait';
 }
 
 /** Adds a yield, replacing one of the same kind and object. */
@@ -101,10 +121,16 @@ const STEP_SHORT: Record<StopStep, string> = {
 export function stepName(step: TurnStep): string { return STEP_NAMES[step]; }
 export function stepShort(step: StopStep): string { return STEP_SHORT[step]; }
 
-/** Reads saved stops, keeping only known steps; anything unreadable is every stop. */
+/** Reads saved stops strictly: each side a list of distinct known stop
+ * steps. Anything else, even one bad entry, is every stop, so a damaged
+ * save never makes the client pass for the player. */
 export function parseStops(value: unknown): PriorityStops {
-  const side = (list: unknown) => Array.isArray(list) ? STOP_STEPS.filter((step) => list.includes(step)) : null;
-  if (!value || typeof value !== 'object') return ALL_STOPS;
-  const own = side((value as Record<string, unknown>).own), others = side((value as Record<string, unknown>).others);
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return ALL_STOPS;
+  const record = value as Record<string, unknown>;
+  if (Object.keys(record).some((key) => key !== 'own' && key !== 'others')) return ALL_STOPS;
+  const side = (list: unknown): StopStep[] | null => Array.isArray(list)
+    && list.every((step) => (STOP_STEPS as readonly unknown[]).includes(step))
+    && new Set(list).size === list.length ? STOP_STEPS.filter((step) => list.includes(step)) : null;
+  const own = side(record.own), others = side(record.others);
   return own && others ? { own, others } : ALL_STOPS;
 }

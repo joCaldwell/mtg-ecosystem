@@ -116,14 +116,17 @@ test('a yield answers only the offered priority pass, and cancelling it is one c
   await expect(stops.getByRole('button', { name: /Yielding/ })).toHaveCount(0);
 });
 
-test('turning off the current stop passes once, and the choice persists in this browser only', async ({ page }) => {
+test('turning off the current stop passes once, and without an account nothing is stored', async ({ page }) => {
   const proof = await host(page, 'priority');
   const upkeep = page.getByRole('group', { name: 'Stops on your turn' }).getByRole('button', { name: 'Upkeep', exact: true });
   await upkeep.click();
   await expect(upkeep).toHaveAttribute('aria-pressed', 'false');
   await expect.poll(() => proof.commands.length).toBe(1);
   expect(proof.commands[0]).toEqual({answer:'pick',picks:[[0]]});
-  expect(JSON.parse(await page.evaluate(() => localStorage.getItem('multiverse.game.stops.v1') ?? 'null')).own).not.toContain('upkeep');
+  // The standalone table has no product account: stops are per account, so this page keeps them in memory only.
+  expect(await page.evaluate(() => Object.keys(localStorage).filter((key) => key.startsWith('multiverse.game.stops.v1')))).toEqual([]);
+  await page.waitForTimeout(200);
+  expect(proof.commands.length, 'one pass per decision token').toBe(1);
 });
 
 test('attackers pair by clicking a creature, then the player it attacks', async ({ page }) => {

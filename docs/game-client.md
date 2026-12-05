@@ -138,9 +138,11 @@ form. Target slots are named per spec and labelled from permitted
 pairs show on the table as attack arrows and block badges. The client checks only
 the supplied counts and joint rules, never legality. Phase stops and yields
 answer an offered priority decision with its offered pass, judged on that
-decision's view (step, stack, turn), and nothing else; stops are a per-browser
-preference, never journaled or sent. Untap has no priority and cleanup always
-stops. Other shapes use the compact form in the prompt bar, labelled with names
+decision's view (step, stack, turn), and nothing else. A token passes at most
+once; a refused pass returns the decision to the player, and every observation
+expires yields whose condition ended. Stops are a per-account browser
+preference (the standalone table keeps them in memory), never journaled or
+sent. Untap has no priority and cleanup always stops, even under a yield. Other shapes use the compact form in the prompt bar, labelled with names
 and permitted images rather than handles; a number names its source. Display keeps core's exact quantities and
 states only supplied characteristics, targets, X and modes; the view gives no
 graveyard order, so a pile shows a top card only when it holds one.

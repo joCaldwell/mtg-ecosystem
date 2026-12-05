@@ -107,5 +107,15 @@ test('a number decision names its source, and a stack candidate names its stack 
     shape:{shape:'distribute',buckets:[{candidate:0,min:'0',max:'2'},{candidate:1,min:'0',max:'2'}],gates:[],total:'2'} as unknown as DecisionRequest['shape']};
   const dist = decisionSurface(s, labels, null);
   assert.ok(dist.status === 'supported' && dist.control.kind === 'quantities');
-  assert.deepEqual(dist.control.fields.map(f => [f.label, f.object ?? null]), [['Stack item · Same label', 'copy-b'], ['Seat 2', null]]);
+  assert.deepEqual(dist.control.fields.map(f => [f.label, f.object ?? null]), [['Same label', 'copy-b'], ['Seat 2', null]]);
+});
+
+test('review #615 item 8: a stack target shows its name, never its handle', () => {
+  const s: DecisionRequest = {...base,reason:{reason:'targets',specs:[]} as unknown as DecisionRequest['reason'],candidates:[{candidate:'stack',stack:'copy-b'},{candidate:'stack',stack:'h-unknown'}],
+    shape:{shape:'distribute',buckets:[{candidate:0,min:'0',max:'2'},{candidate:1,min:'0',max:'2'}],gates:[],total:'2'} as unknown as DecisionRequest['shape']};
+  // Context text that is only the handle is never shown.
+  const ctx = { candidates: [{ text: 'copy-b', source: { kind: 'spell' as const, oracle_id: 'synthetic', text: 'copy-b' } }, { text: 'h-unknown' }] } as unknown as Parameters<typeof decisionSurface>[2];
+  const dist = decisionSurface(s, labels, ctx);
+  assert.ok(dist.status === 'supported' && dist.control.kind === 'quantities');
+  assert.deepEqual(dist.control.fields.map(f => [f.label, f.detail, f.object]), [['Same label', '', 'copy-b'], ['Stack item', '', 'h-unknown']]);
 });
