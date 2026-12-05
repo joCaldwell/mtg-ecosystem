@@ -223,6 +223,10 @@ export function startPlaytest(
       } catch (error) {
         if (!(error instanceof ServiceError) || error.status !== 422)
           throw error;
+        // D19: a table that no longer reads is kept byte for byte before
+        // anything replaces it.
+        db.prepare("INSERT INTO playtest_unreadable (deck_id, user_id, payload_json) VALUES (?, ?, ?)")
+          .run(deckId, actor.user_id, existingRow.payload_json);
       }
       if (previous)
         checkVersion(
@@ -315,7 +319,8 @@ export function changePlaytest(
       setSetting(db, actor, OPPONENTS_SETTING, String(action.count));
       return view(s);
     }
-    // A new game is dealt from the deck as it is saved now.
+    // A new game is dealt from the deck as it is saved now, seated as a
+    // fresh start seats it.
     const own = action.type === "new-game" ? getDeck(db, actor, deckId) : null;
     applyAction(
       s,
@@ -325,11 +330,9 @@ export function changePlaytest(
         : undefined,
       own ? { id: deckId, name: own.deck.name, cards: deckCards(db, actor, own.cards) }
         : action.type === "seat-deck" && action.deck_id !== null ? seatDeck(db, actor, action.deck_id) : undefined,
+      own ? { opponents: opponentCount(db, actor), deck_revision: own.deck.revision } : undefined,
     );
-    if (own) {
-      s.deck_name = own.deck.name;
-      s.deck_revision = own.deck.revision;
-    }
+    if (own) s.deck_name = own.deck.name;
     s.ui.selected = s.ui.selected.filter((id) => !!s.frame.objects[id]);
     if (s.ui.pinned && !s.frame.objects[s.ui.pinned]) s.ui.pinned = null;
     bump(s);

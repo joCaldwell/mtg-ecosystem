@@ -198,7 +198,13 @@ export interface Frame {
   fired: { untap: boolean; draw: boolean };
   /** Your opening hand; the mode is the table's. */
   opening: Opening & { mode: Mode };
+  /** The game this frame belongs to, once the session has started another:
+   * the step it began at, where its log starts, and the deck revision it was
+   * dealt from, which undo and redo restore. Absent while the session holds
+   * one game. */
+  game?: GameStart;
 }
+export interface GameStart { step: number; deck_revision: number }
 export interface PlaytestUi {
   selected: string[];
   pinned: string | null;
@@ -219,7 +225,7 @@ const SHARED_ZONES: ReadonlySet<Zone> = new Set(["battlefield", "stack"]);
 export const LOG_KINDS = [
   "draw", "mill", "reveal", "look", "land", "cast", "resolve", "move", "token", "shuffle", "face-down", "face-up",
   "counter", "proliferate", "player-counter", "life", "designation", "day-night", "top-revealed", "mulligan", "keep",
-  "opponents", "attack", "combat-damage", "commander-damage", "control", "defeat", "deck", "new-game",
+  "opponents", "attack", "combat-damage", "commander-damage", "control", "defeat", "deck",
 ] as const;
 export type PlaytestLogKind = (typeof LOG_KINDS)[number];
 /** One thing that happened, as data; the client words it. Cards are oracle
@@ -443,7 +449,9 @@ export const actionSchema = z.discriminatedUnion("type", [
    * board alone. */
   z.object({ type: z.literal("seat-deck"), seat: opponentSeat, deck_id: z.number().int().min(1).nullable() }),
   /** Deals the saved deck afresh under the table's mulligan rule, as one
-   * undo step: undo returns to the game it replaced. */
+   * undo step: undo returns to the game it replaced. It writes no log entry,
+   * so clients that predate it still read the log; the frame's `game` marks
+   * where the new game begins. */
   z.object({ type: z.literal("new-game") }),
   moveAction,
   tapAction,
@@ -798,6 +806,7 @@ export function applyAction(
   action: PlaytestAction,
   tokenCard?: TableCard,
   deck?: SeatDeck,
+  next?: NextGame,
 ): void {
   if (action.type === "undo" || action.type === "redo") {
     const from = action.type === "undo" ? session.past : session.future;
@@ -806,13 +815,14 @@ export function applyAction(
     if (!next) throw new ServiceError(`Nothing to ${action.type}`);
     to.push(session.frame);
     session.frame = next;
+    if (next.game) session.deck_revision = next.game.deck_revision;
     return;
   }
   const before = structuredClone(session.frame);
   const entries: LogDraft[] = [];
   if (action.type === "batch")
     for (const one of action.actions) perform(session, one, undefined, entries);
-  else perform(session, action, tokenCard, entries, deck);
+  else perform(session, action, tokenCard, entries, deck, next);
   if (action.type !== "reveal") session.frame.revealed = null;
   const stats = session.frame.stats;
   for (const entry of entries) {
@@ -831,6 +841,11 @@ export function applyAction(
   if (!frameSchema.safeParse(session.frame).success || !z.array(logSchema).safeParse(drafts).success) {
     session.frame = before;
     throw new ServiceError(PAST_BOUND);
+  }
+  if (action.type === "new-game") {
+    // The games before it name the revision they were dealt from.
+    for (const old of [before, ...session.past]) old.game ??= { step: 0, deck_revision: session.deck_revision };
+    session.deck_revision = next!.deck_revision;
   }
   session.past.push(before);
   if (session.past.length > 100) session.past.shift();
@@ -966,7 +981,10 @@ function faceDownLabels(f: Frame, ids: readonly string[]): string[] | undefined 
 type SingleAction = Exclude<PlaytestAction, { type: "batch" | "undo" | "redo" }>;
 /** Actions on one player's library, hand or opening, for `seat` or you. */
 const SEATED: ReadonlySet<string> = new Set(["draw", "mill", "reveal", "top-revealed", "arrange-top", "shuffle", "untap-all", "mulligan", "keep", "bottom"]);
-function perform(session: PlaytestSession, action: SingleAction, tokenCard: TableCard | undefined, log: LogDraft[], deck?: SeatDeck): void {
+/** What a new game takes from the account, as a fresh start does: the
+ * player's chosen opponent count and the saved deck's revision. */
+export interface NextGame { opponents: number; deck_revision: number }
+function perform(session: PlaytestSession, action: SingleAction, tokenCard: TableCard | undefined, log: LogDraft[], deck?: SeatDeck, next?: NextGame): void {
   const f = session.frame;
   const named = (ids: readonly string[]) => ids.map((id) => object(f, id).oracle_id);
   const unknown = (id: string) => !known(f, id);
@@ -1467,12 +1485,13 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
       break;
     }
     case "new-game": {
-      if (deck?.id !== session.deck_id) throw new ServiceError("A new game deals this table's own deck");
-      // The cards stay known to the games undo returns to.
+      if (deck?.id !== session.deck_id || !next) throw new ServiceError("A new game deals this table's own deck");
+      // The session keeps one card map, so a card refreshed since then shows
+      // its new facts in the games undo returns to as well.
       for (const { card } of deck.cards) session.cards[card.oracle_id] = card;
-      // As many seats as now, board-only, as a started session seats them.
-      session.frame = newGameFrame(f.opening.mode, f.opponents.length, deck.cards);
-      log.push({ kind: "new-game" });
+      // Seated as a fresh start seats them: the chosen count, board-only.
+      session.frame = newGameFrame(f.opening.mode, next.opponents, deck.cards);
+      session.frame.game = { step: f.step + 1, deck_revision: next.deck_revision };
       break;
     }
   }
@@ -1593,6 +1612,7 @@ const frameObject = z.object({
   // Frames saved before it have run no step automation.
   fired: z.object({ untap: z.boolean(), draw: z.boolean() }).default(() => ({ untap: false, draw: false })),
   opening: openingObject.extend({ mode: z.enum(["commander", "practice"]) }),
+  game: z.object({ step: z.number().int().min(0), deck_revision: z.number().int().min(0) }).optional(),
 });
 // A frame saved before the game totals starts them at zero, counting from
 // its turn; one saved during the opening hand has missed nothing.

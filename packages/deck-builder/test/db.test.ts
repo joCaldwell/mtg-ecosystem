@@ -20,7 +20,7 @@ const dir = mkdtempSync(join(tmpdir(), "deck-builder-db-"));
 test.after(() => rmSync(dir, { recursive: true, force: true }));
 
 describe("opening a database", () => {
-  test("schema 18 gains durable game-stop handoff without changing owned records and reopens as schema 19", () => {
+  test("schema 18 gains durable game-stop handoff without changing owned records and reopens as the current schema", () => {
     const path = join(dir, "v18-games.db");
     const old = openDb(path);
     const deck = createDeck(old, OWNER, "Preserved v18 deck");
@@ -31,8 +31,10 @@ describe("opening a database", () => {
     old.prepare("INSERT INTO game_launches(id,user_id,request_id,input_hash,record_json) VALUES(?,?,?,?,?)").run(record.id, OWNER.user_id, "synthetic-request", "synthetic-input", JSON.stringify(record));
     old.close();
     const upgraded = openDb(path);
-    assert.equal((upgraded.prepare("SELECT value FROM meta WHERE key='schema_version'").get() as { value: string }).value, "19");
+    assert.equal((upgraded.prepare("SELECT value FROM meta WHERE key='schema_version'").get() as { value: string }).value, String(SCHEMA_VERSION));
     assert.deepEqual(getDeck(upgraded, OWNER, deck), before);
+    // Schema 20 keeps unreadable playtests a replace would overwrite.
+    assert.ok(upgraded.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='playtest_unreadable'").get());
     assert.equal((upgraded.prepare("SELECT record_json FROM game_launches WHERE id=?").get(record.id) as { record_json: string }).record_json, JSON.stringify(record));
     upgraded.prepare("DELETE FROM game_launches WHERE id=?").run(record.id);
     assert.deepEqual(JSON.parse((upgraded.prepare("SELECT target_json FROM game_stop_jobs WHERE id=?").get(record.id) as { target_json: string }).target_json), { id: record.id, identity });

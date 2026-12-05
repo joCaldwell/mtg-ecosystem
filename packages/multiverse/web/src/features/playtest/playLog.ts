@@ -12,11 +12,11 @@ export interface LogTurn { turn: number; label: string; counts: TurnCounts; line
 
 /** The entries of the current game's timeline: the session keeps undone
  * entries for redo, and each entry names the step that produced it. A new
- * game starts its own log; undoing it shows the game before. */
+ * game starts its own log at the step its frame names; undoing it shows the
+ * game before. */
 export function visibleLog(session: Session): LogEntry[] {
-  const log = session.log.filter((entry) => entry.step <= session.frame.step);
-  const start = log.map((entry) => entry.kind).lastIndexOf("new-game");
-  return log.slice(start + 1);
+  const start = session.frame.game?.step ?? 0;
+  return session.log.filter((entry) => entry.step > start && entry.step <= session.frame.step);
 }
 
 const COUNTED = { draw: "drawn", land: "lands", cast: "spells" } as const;
@@ -27,6 +27,9 @@ const COUNTED = { draw: "drawn", land: "lands", cast: "spells" } as const;
  * the frame's `stats`, which survive log trimming. */
 export function logTurns(session: Session): LogTurn[] {
   const turns: LogTurn[] = [];
+  // A game started on this table opens its log with that line.
+  const game = session.frame.game?.step;
+  if (game) turns.push({ turn: 0, label: "Opening hand", counts: { drawn: 0, lands: 0, spells: 0 }, lines: [{ key: `game.${game}`, parts: ["Started a new game"], text: "Started a new game" }] });
   visibleLog(session).forEach((entry, index) => {
     let group = turns.at(-1);
     if (!group || group.turn !== entry.turn) {
@@ -203,6 +206,5 @@ function sentence(session: Session, raw: LogEntry): LogPart[] {
     case "mulligan": return [entry.count ? `Mulliganed to ${entry.count}` : "Mulliganed"];
     case "keep": return entry.count ? line(`Kept ${entry.value}, bottomed `) : [`Kept ${entry.value}`];
     case "deck": return [entry.on ? `Dealt ${entry.name ?? "a deck"} to ${who}` : `Put ${who} back to board only`];
-    case "new-game": return ["Started a new game"];
   }
 }

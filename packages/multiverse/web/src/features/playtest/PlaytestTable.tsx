@@ -96,6 +96,22 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
   const [draft, setDraft] = useState<{ verb: LibraryVerb; count: string }>({ verb, count });
   // Focus returns to whatever opened the library panel or the look (the library, or the table).
   const lookOpener = useRef<HTMLElement | null>(null);
+  // Another game on this table, started here or synced from another tab, or
+  // undone back to: nothing of the last one stays open, so no viewer, look or
+  // panel shows the new game's hidden cards in the old one's place. Reset
+  // while rendering, so the stale panel never paints.
+  const game = f.game?.step ?? 0;
+  const [shownGame, setShownGame] = useState(game);
+  if (shownGame !== game) {
+    setShownGame(game);
+    setFocus(null);
+    setViewer(null);
+    setLookState(null);
+    setSplitting(null);
+    setDeckSeat(null);
+    setDialog(null);
+    setDrawn([]);
+  }
   const hovered = useRef<string | null>(null);
   const { toast, dismiss } = useToast();
   const latest = useRef(v);
@@ -144,13 +160,6 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
     }
     if (action.type === "seat-deck") {
       if (action.deck_id !== null) setFocus(seatId(action.seat));
-      return;
-    }
-    // A new game opens on your opening hand, with nothing of the last one open.
-    if (action.type === "new-game") {
-      setFocus(null);
-      setViewer(null);
-      setSplitting(null);
     }
   }
   // One undo step, so undo returns to the game it replaced.

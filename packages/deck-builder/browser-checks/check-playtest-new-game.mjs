@@ -2,8 +2,8 @@
 // a deck with no game deals one at once, with no dialog; the opening row's
 // rule menu switches Commander and Practice (re-picking the rule in force
 // saves nothing) and leaves with the row on Keep; New game mid-game is one
-// undo step back to the game it replaced; Settings then shows the rule
-// locked. `--out DIR` saves a screenshot of each state at 1440x900 and 1280x800.
+// undo step back to the game it replaced, with its deck revision, and closes
+// a library search open in another tab; Settings then shows the rule locked. `--out DIR` saves a screenshot of each state at 1440x900 and 1280x800.
 import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
 import { parseArgs } from 'node:util';
@@ -60,15 +60,28 @@ for (const [w, h, deck] of [[1440, 900, 3], [1280, 800, 4]]) {
   await page.keyboard.press('n');
   await page.waitForTimeout(300);
   const played = await api(deck);
+  // Another tab is searching the library when the new game starts.
+  const other = await context.newPage();
+  other.on('pageerror', (e) => errors.push(String(e)));
+  await other.goto(`${base}/deck/${deck}/playtest`, { waitUntil: 'networkidle' });
+  await other.locator('[data-play-pile="library"]').click();
+  await other.getByRole('dialog', { name: 'Library', exact: true }).getByText('Search the library').click();
+  const search = other.locator('input[type="search"]');
+  await search.waitFor();
+  await page.bringToFront();
   await page.getByRole('button', { name: 'Game', exact: true }).click();
   await page.getByRole('button', { name: /^New game/ }).click();
   await page.getByRole('button', { name: 'Mulligans: Practice' }).waitFor();
+  await other.getByRole('button', { name: 'Mulligans: Practice' }).waitFor();
+  assert.equal(await search.count(), 0, 'the other tab closes its library search');
+  await other.close();
   await shot('4-new-game-mid-game');
   await page.getByRole('button', { name: 'Undo', exact: true }).click();
   await page.getByRole('button', { name: /Next turn/ }).waitFor();
   const back = await api(deck);
-  assert.deepEqual({ ...back.session.frame, step: 0 }, { ...played.session.frame, step: 0 });
-  assert.equal(back.session.frame.step, played.session.frame.step);
+  const { game, ...frame } = back.session.frame;
+  assert.deepEqual(frame, played.session.frame);
+  assert.deepEqual([game.deck_revision, back.session.deck_revision], [played.session.deck_revision, played.session.deck_revision]);
   await shot('5-new-game-undone');
   await page.getByRole('button', { name: 'Settings' }).click();
   const locked = page.getByRole('menuitemradio', { name: 'Practice' });
@@ -78,4 +91,4 @@ for (const [w, h, deck] of [[1440, 900, 3], [1280, 800, 4]]) {
   await context.close();
 }
 await browser.close();
-console.log('PASS: the first visit deals with no dialog; the opening row switches the rule, re-picking saves nothing, and it leaves on Keep; New game undoes to the game it replaced; Settings shows the rule locked.');
+console.log('PASS: the first visit deals with no dialog; the opening row switches the rule, re-picking saves nothing, and it leaves on Keep; New game closes a library search in another tab and undoes to the game it replaced; Settings shows the rule locked.');
