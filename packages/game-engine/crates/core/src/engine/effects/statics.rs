@@ -1,4 +1,5 @@
 use super::*;
+use mtg_contracts::kir::{ActivationBan, ActivationProhibition};
 
 impl RulesTxn {
     /// CR 613.7m: the APNAP rank a static source's timestamp was given.
@@ -323,6 +324,32 @@ impl RulesTxn {
         target: &'a Object,
     ) -> Result<impl Iterator<Item = (&'a Object, &'a StaticRule)> + 'a, String> {
         spell_static_rules(self, target)
+    }
+
+    /// CR 602.5, 101.2: the widest activation ban the live battlefield
+    /// statics put on `object` now. A prohibition names permanents (CR
+    /// 109.2), so an object off the battlefield, such as a card in hand or
+    /// a graveyard, has none. `sources` limits the statics read as in the
+    /// other `*_with_sources` queries.
+    #[inline]
+    pub(in crate::engine) fn activation_ban_with_sources(
+        &self,
+        object: ObjectId,
+        sources: Option<&[CardId]>,
+    ) -> Result<Option<ActivationBan>, String> {
+        activation_ban(self, object, sources)
+    }
+
+    /// CR 602.5, 101.2: whether an ability of `object` can't be activated
+    /// now. "Can't" beats any permission to activate. Every place an
+    /// activation can begin reads this.
+    #[inline]
+    pub(in crate::engine) fn activation_prohibited(
+        &self,
+        object: ObjectId,
+        mana_ability: bool,
+    ) -> Result<bool, String> {
+        Ok(activation_ban(self, object, None)?.is_some_and(|ban| ban.forbids(mana_ability)))
     }
 
     /// CR 702.61a–c: a completed spell restricts actions anywhere on the
@@ -1037,6 +1064,39 @@ fn combat_statics(
                 .then_some(requirement)
         })
         .collect())
+}
+
+fn activation_ban(
+    txn: &RulesTxn,
+    object: ObjectId,
+    sources: Option<&[CardId]>,
+) -> Result<Option<ActivationBan>, String> {
+    let Ok(target) = txn.current(object) else {
+        return Ok(None);
+    };
+    if !target.present_on_battlefield() {
+        return Ok(None);
+    }
+    let mut rules = txn
+        .live_static_rules(txn.battlefield_statics(sources)?)?
+        .into_iter()
+        .filter_map(|(source, rule)| match rule {
+            StaticRule::ActivationProhibition(ActivationProhibition { affects, abilities }) => {
+                Some((source, affects, *abilities))
+            }
+            _ => None,
+        })
+        .peekable();
+    if rules.peek().is_none() {
+        return Ok(None);
+    }
+    let facts = txn.color_layer_with_sources(target.id, sources)?;
+    Ok(rules
+        .filter(|(source, affects, _)| {
+            txn.static_matches(affects, source, target, &facts, target.controller)
+        })
+        .map(|(_, _, ban)| ban)
+        .max())
 }
 
 fn static_land_allowance(

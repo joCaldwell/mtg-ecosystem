@@ -451,6 +451,7 @@ fn survivors_and_public_reversal_memories_are_owner_scoped() {
             keywords: vec![],
             granted_abilities: vec![],
             restrictions: vec![],
+            activation_ban: None,
             token: None,
             plus_one_counters: Quantity::zero(),
             counters: vec![],

@@ -540,6 +540,11 @@ fn validate_activation(
     {
         return Err("invalid activated ability source/permission".into());
     }
+    // CR 602.5, 101.2: a prohibition beats the permission to activate.
+    // The reader is battlefield-only, so hand and graveyard abilities pass.
+    if txn.activation_prohibited(object, false)? {
+        return Err("a static ability prohibits activating this ability".into());
+    }
     if ability.program.timing == SpellTiming::MainPhase && !txn.main_phase_action(player) {
         return Err("activation requires sorcery timing".into());
     }

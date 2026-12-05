@@ -1139,9 +1139,13 @@ fn plan_quote(
     let mut sources = vec![];
     let loss = possible_ability_loss(catalog, view);
     for (object_index, o) in view.objects.iter().enumerate() {
+        // CR 602.5, 605.1a: the view proves each permanent's activation ban.
+        // One that covers mana abilities forbids all of them, printed,
+        // granted and intrinsic (CR 305.6) alike.
         if !controlled_permanent(view, o)
             || exclude == Some(&o.handle)
             || reserved.contains(&&o.handle)
+            || o.activation_ban.is_some_and(|ban| ban.forbids(true))
         {
             continue;
         }

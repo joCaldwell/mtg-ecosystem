@@ -1,4 +1,5 @@
 mod ability_loss;
+mod activation_bans;
 mod activation_costs;
 mod actuals;
 mod antecedents;

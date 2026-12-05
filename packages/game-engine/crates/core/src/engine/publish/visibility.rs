@@ -206,6 +206,7 @@ struct ObjectCore {
     keywords: Vec<KeywordAbility>,
     granted: Vec<(ability_layers::GrantKey, mtg_contracts::kir::GrantedAbility)>,
     restrictions: Vec<CreatureRestriction>,
+    activation_ban: Option<mtg_contracts::kir::ActivationBan>,
     token: Option<VisibleToken>,
     mana_ability_used: Option<bool>,
     characteristics: Characteristics,
@@ -1026,6 +1027,7 @@ where
             keywords: vec![],
             granted_abilities: vec![],
             restrictions: vec![],
+            activation_ban: None,
             attachments: vec![],
             attached_to: None,
             attached_player: None,
@@ -1072,6 +1074,7 @@ where
         keywords,
         granted,
         restrictions,
+        activation_ban,
         token,
         mana_ability_used,
         characteristics,
@@ -1115,6 +1118,7 @@ where
             })
             .collect::<Result<_, String>>()?,
         restrictions,
+        activation_ban,
         token,
         mana_ability_used,
         plus_one_counters: object.plus_one_counters.clone(),
@@ -1201,6 +1205,9 @@ fn object_core(
             .filter(|r| current.contains(r))
             .collect()
         },
+        // CR 602.5, 109.2: battlefield permanents only; the reader returns
+        // none elsewhere.
+        activation_ban: txn.activation_ban_with_sources(object.id, static_sources)?,
         token: txn
             .state
             .rules

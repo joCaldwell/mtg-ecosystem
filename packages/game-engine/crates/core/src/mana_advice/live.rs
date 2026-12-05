@@ -2,7 +2,10 @@
 //! CR 601.2f–h, 605.3, 106.12.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::{Planner, Source, Work, active_face, available_tap, granted_mana, production_colors};
-use mtg_contracts::kir::{Change, EventPattern, GrantedAbility, QuantityEvent, Scope, StaticRule};
+use mtg_contracts::kir::{
+    ActivationProhibition, Atom, Change, EventPattern, GrantedAbility, Pred, QuantityEvent, Ref,
+    Scope, StaticRule,
+};
 use mtg_contracts::{
     CardKind, Catalog, Color, CostTerm, Definition, FunctioningZone, KeywordAbility,
     ManaProduction, Quantity, StaticEffect, basic_land_color,
@@ -503,6 +506,18 @@ fn static_interference(
                 | QuantityEvent::CreateTokens { .. }
                 | QuantityEvent::PutCounters { .. } => false,
             },
+            // CR 602.5: each source's ban is published on it
+            // (`VisibleObject::activation_ban`); the plan relies on that
+            // proof only while the ban's reach can't change as sources tap.
+            StaticRule::ActivationProhibition(ActivationProhibition { affects, .. }) => {
+                match affects {
+                    Scope::Source => false,
+                    Scope::Matching { filter, .. } => {
+                        work.charge(filter.0.len())?;
+                        !tap_stable(filter)
+                    }
+                }
+            }
             StaticRule::Combat { .. }
             | StaticRule::CantBeCountered { .. }
             | StaticRule::RestrictStackActions
@@ -542,6 +557,20 @@ fn source_change(change: &ResolvedChange) -> bool {
         ResolvedChange::PowerToughness { .. } | ResolvedChange::SetPowerToughness { .. } => true,
         ResolvedChange::AddKeywords { .. } => true,
     }
+}
+
+/// Whether every object `filter` admits stays admitted, and every other
+/// stays out, while mana sources tap: it reads only card types, control and
+/// the attachment host, none of which a tap changes.
+fn tap_stable(filter: &Pred) -> bool {
+    filter.0.iter().all(|atom| match atom {
+        Atom::Type { .. } | Atom::NotType { .. } | Atom::ControlledBy { .. } => true,
+        Atom::Is {
+            object: Ref::AttachedTo,
+        } => true,
+        Atom::AnyOf { alternatives } => alternatives.iter().all(tap_stable),
+        _ => false,
+    })
 }
 
 fn mana_tap(event: &EventPattern, work: &mut Work) -> Option<bool> {
