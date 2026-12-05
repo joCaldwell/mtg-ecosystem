@@ -294,6 +294,18 @@ pub(crate) fn names_source(node: &ast::ObjectRef) -> bool {
     })
 }
 
+/// CR 301.5, 303.4: the account names this object node the permanent the
+/// source is attached to ("enchanted creature", or "it" after it), outside
+/// any quoted ability. A node the table does not hold is not.
+pub(crate) fn names_attached_host(node: &ast::ObjectRef) -> bool {
+    !in_quoted()
+        && object(node).is_some_and(|resolved| {
+            matches!(&resolved.entry, RefEntry::Ref(entry)
+                if entry.scope.is_none()
+                    && matches!(*entry.r#ref, ResolvedRef::AttachedTo(_)))
+        })
+}
+
 /// A lowering test's fragment (archive JSON for one ability) has no printed
 /// row for the account to read. This installs the answer the account gives
 /// every `this` and self node of a face whose nouns agree with its type

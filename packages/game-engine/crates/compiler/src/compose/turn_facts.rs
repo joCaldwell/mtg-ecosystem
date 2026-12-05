@@ -636,7 +636,7 @@ fn damage(clause: &ast::ConditionDamageHistory) -> Option<Check> {
 }
 
 pub(super) fn spell_cast(clause: &ast::Condition, window: HistoryWindow) -> Option<Check> {
-    use ast::{Condition as C, ConditionManaSpentToCastMana as Mana, PhaseName};
+    use ast::{Condition as C, PhaseName};
     let this_spell =
         |what: &ast::ObjectRef| matches!(what, ast::ObjectRef::This(this) if this.noun == "spell");
     match clause {
@@ -675,29 +675,62 @@ pub(super) fn spell_cast(clause: &ast::Condition, window: HistoryWindow) -> Opti
             )))
         }
         C::ManaSpentToCast(mana)
-            if window == HistoryWindow::CommittedCast
-                && this_spell(&mana.what)
-                && mana.source.is_none() =>
+            if window == HistoryWindow::CommittedCast && this_spell(&mana.what) =>
         {
-            let color = match mana.mana {
-                Mana::White => Color::W,
-                Mana::Blue => Color::U,
-                Mana::Black => Color::B,
-                Mana::Red => Color::R,
-                Mana::Green => Color::G,
-                Mana::Colorless => Color::C,
-                _ => return None,
-            };
-            Check::compared(
-                HistoryQuery {
-                    aggregate: HistoryAggregate::Sum {
-                        field: HistoryField::ManaSpent { color },
-                    },
-                    ..HistoryQuery::casts(window, HistoryPlayer::Any, HistoryCast::default())
-                },
-                &mana.comparison,
-            )
+            cast_mana(mana)
         }
         _ => None,
     }
+}
+
+/// CR 400.7d, 603.6a: both the event subject and the condition's own
+/// object mention name this permanent. At a self-entry the Entered role
+/// and the source denote the same incarnation.
+pub(super) fn entry_mana(
+    trigger: Option<&ast::Trigger>,
+    refs: &[crate::resolution::RefEntry],
+    path: &str,
+    clause: &ast::Condition,
+) -> Option<Check> {
+    use crate::resolution::{RefEntry, ResolvedRef, object_role_label};
+    let ast::Condition::ManaSpentToCast(mana) = clause else {
+        return None;
+    };
+    let reference = |path: &str| {
+        refs.iter().find_map(|entry| match entry {
+            RefEntry::Ref(row) if row.path == path && row.scope.is_none() => {
+                Some(row.r#ref.as_ref())
+            }
+            _ => None,
+        })
+    };
+    if !matches!(trigger, Some(ast::Trigger::Enters(_)))
+        || !matches!(reference("/trigger/what"), Some(ResolvedRef::Source(_)))
+    {
+        return None;
+    }
+    match reference(&format!("{path}/what"))? {
+        ResolvedRef::Source(_) => {}
+        ResolvedRef::EventObject(object)
+            if object.role == object_role_label(kir::EventObjectRole::Entered) => {}
+        _ => return None,
+    }
+    cast_mana(mana).filter(|check| check.cmp == Cmp::AtLeast && check.value == Quantity::from(1))
+}
+
+fn cast_mana(mana: &ast::ConditionManaSpentToCast) -> Option<Check> {
+    use ast::ConditionManaSpentToCastMana as Mana;
+    if mana.source.is_some() {
+        return None;
+    }
+    let color = match mana.mana {
+        Mana::White => Color::W,
+        Mana::Blue => Color::U,
+        Mana::Black => Color::B,
+        Mana::Red => Color::R,
+        Mana::Green => Color::G,
+        Mana::Colorless => Color::C,
+        _ => return None,
+    };
+    Check::compared(HistoryQuery::mana_spent(color), &mana.comparison)
 }

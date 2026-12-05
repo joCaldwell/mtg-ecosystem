@@ -529,13 +529,19 @@ fn kernel_amount(txn: &RulesTxn, frame: &Resolving, amount: &Amount) -> Result<Q
         }
         Amount::History { query } => {
             let entry = txn.entry(frame.stack_id)?;
-            let event = match &entry.kind {
-                StackKind::Triggered { witness, .. } => witness.history_id(),
-                _ => None,
-            };
-            let event_player = match &entry.kind {
-                StackKind::Triggered { witness, .. } => witness.event_player(),
-                _ => None,
+            let (event, event_player, cast) = match &entry.kind {
+                StackKind::Spell => (None, None, Some(entry.id)),
+                StackKind::Triggered { witness, .. } => (
+                    witness.history_id(),
+                    witness.event_player(),
+                    entry
+                        .source
+                        .filter(|_| {
+                            query.window == mtg_contracts::kir::HistoryWindow::CommittedCast
+                        })
+                        .and_then(|source| super::condition::entry_cast(txn, source, witness)),
+                ),
+                StackKind::Activated { .. } => (None, None, None),
             };
             txn.read_history(
                 query,
@@ -543,7 +549,7 @@ fn kernel_amount(txn: &RulesTxn, frame: &Resolving, amount: &Amount) -> Result<Q
                     source: entry.source,
                     event: event.as_ref(),
                     event_player,
-                    cast: Some(entry.id),
+                    cast,
                     ..HistoryContext::for_controller(entry.controller)
                 },
             )

@@ -59,6 +59,7 @@ mod affected_set;
 mod attached_statics;
 mod durations;
 mod enchant_restriction;
+mod granted_protection;
 mod keyword_grants;
 mod power_toughness;
 mod recipient;

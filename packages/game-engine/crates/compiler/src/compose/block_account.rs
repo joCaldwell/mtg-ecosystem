@@ -257,7 +257,7 @@ fn face_account(source: &SourceFace, face: &ParseResult) -> Result<Proof<FaceAcc
             Ok(spans) => spans,
             Err(decline) => return Ok(Err(decline)),
         };
-        if let Err(decline) = printed_symbols(&fields, &tree, line, &spans) {
+        if let Err(decline) = printed_symbols(&fields, &tree, line, &spans, &paths, &refs) {
             return Ok(Err(decline));
         }
         if let Err(reason) = super::printed::action_operands(typed, &line.text, &spans) {
@@ -1942,12 +1942,11 @@ fn refs(
     }
     walker.walk(0, role)?;
     walker.resolve_players()?;
-    // CR 113.10: a granted ability's references belong to its own scope.
-    if walker
-        .out
-        .iter()
-        .any(|row| entry_path(row).contains("/abilities/"))
-    {
+    // CR 113.10: a quoted granted ability's references belong to its own
+    // scope (`walker.granted`). A keyword grant's operands ("protection
+    // from its own colors") and a cost change's `abilities` scope are not
+    // quoted bodies and stay in the block's.
+    if walker.out.iter().any(|row| in_quoted(entry_path(row))) {
         return Err(no("scope:granted-ability"));
     }
     walker.out.append(&mut walker.granted);
@@ -4124,6 +4123,8 @@ fn printed_symbols(
     tree: &Tree<'_>,
     line: &ingest::SourceLine,
     spans: &BlockResolutionSpans,
+    paths: &AbilityPaths<'_>,
+    refs: &[RefEntry],
 ) -> Proof<()> {
     use ast::PrintedSymbol;
 
@@ -4201,7 +4202,18 @@ fn printed_symbols(
                     || !owned_fields
                         .iter()
                         .any(|field| fields.owns_symbol(field, path, &nested_fields(field)))
-                    || !spent_mana_symbol(condition, &text[start..=index])
+                    || !spent_mana_symbol(
+                        turn_facts::spell_cast(condition, kir::HistoryWindow::CommittedCast)
+                            .or_else(|| {
+                                turn_facts::entry_mana(
+                                    paths.trigger("/trigger"),
+                                    refs,
+                                    path,
+                                    condition,
+                                )
+                            }),
+                        &text[start..=index],
+                    )
                 {
                     return Err(no("symbols:unread"));
                 }
@@ -4259,7 +4271,7 @@ fn printed_symbols(
     Ok(())
 }
 
-fn spent_mana_symbol(condition: &ast::Condition, symbol: &str) -> bool {
+fn spent_mana_symbol(check: Option<turn_facts::Check>, symbol: &str) -> bool {
     let Some(turn_facts::Check {
         query:
             kir::HistoryQuery {
@@ -4271,7 +4283,7 @@ fn spent_mana_symbol(condition: &ast::Condition, symbol: &str) -> bool {
             },
         cmp: kir::Cmp::AtLeast,
         value,
-    }) = turn_facts::spell_cast(condition, kir::HistoryWindow::CommittedCast)
+    }) = check
     else {
         return false;
     };
@@ -5492,5 +5504,29 @@ mod tests {
             with_duration(json!({"ref": "it"})).unwrap_err().0,
             "other:context"
         );
+    }
+
+    /// CR 113.10: the granted-ability guard in [`refs`] refuses a block
+    /// entry only inside a quoted ability a static grants. A keyword
+    /// grant's operand (Earnest Fellowship's "protection from its own
+    /// colors") and a cost change's `abilities` scope (Strong Back's equip
+    /// cost) stay in the block's own scope.
+    #[test]
+    fn the_granted_ability_guard_reads_only_quoted_bodies() {
+        for quoted in [
+            "/effect/modifiers/0/abilities/0/ability",
+            "/effect/modifiers/0/abilities/1/ability/effect/what",
+            "/effect/abilities/0/ability/trigger/what",
+        ] {
+            assert!(in_quoted(quoted), "{quoted}");
+        }
+        for outer in [
+            "/effect/modifiers/0/abilities/0/keyword/from/0/what",
+            "/effect/scope/abilities/filter/targets",
+            "/effect/modifiers/0/forEach/attachedTo",
+            "/effect/abilities/0/abilityless",
+        ] {
+            assert!(!in_quoted(outer), "{outer}");
+        }
     }
 }
