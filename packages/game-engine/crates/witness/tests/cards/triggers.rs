@@ -41,6 +41,7 @@ mod performed_reflexives;
 mod resolution_triggers;
 mod resolving_life_gain;
 mod self_entry_mana;
+mod simultaneous_occurrences;
 mod turn_history;
 mod upkeep_keywords;
 mod vocabulary;

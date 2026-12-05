@@ -327,6 +327,9 @@ export interface PlayDrawer {
   /** The content fills the drawer and scrolls itself, so its sticky headings
    * belong to its own scroll container. */
   readonly fill?: boolean;
+  /** The host's own controls name, switch and close the drawer: no head or
+   * close button and no outline; its surface lifts it off the table. */
+  readonly bare?: boolean;
 }
 
 /** What a read-only seat offers: previews only. Clicks are handled as
