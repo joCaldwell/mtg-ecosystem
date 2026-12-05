@@ -235,6 +235,7 @@ export function cardMaker(view: PlaytestView, options: ModelOptions): (id: strin
         label: obj.attacking ? `Attacking ${seatName(view, obj.attacking)}` : "Attacking you", tone: obj.attacking } : null,
       counters,
       marks,
+      ...(bottom >= 0 ? { setAside: true } : {}),
       manualStats: manual,
       liveStats: stats,
       facts,
