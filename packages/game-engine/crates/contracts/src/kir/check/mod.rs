@@ -615,7 +615,7 @@ impl<'a, 'e> Walk<'a, 'e> {
         }
     }
 
-    fn audit_resolved_move(&self, rule: &ReplacementRule, until: &Until) -> Result<(), KirError> {
+    fn audit_resolved_move(&self, rule: &ReplacementRule, until: &Until) -> Result<u32, KirError> {
         if self.env.context != Context::Spell || *until != Until::EndOfTurn {
             return unaudited("resolving move replacement context or duration");
         }
@@ -634,7 +634,7 @@ impl<'a, 'e> Walk<'a, 'e> {
         {
             return unaudited("resolving move replacement needs one required permanent target");
         }
-        Ok(())
+        Ok(slot)
     }
 
     // The permanent filter is checked at both target boundaries (CR 601.2c,
@@ -1716,7 +1716,15 @@ impl<'a, 'e> Walk<'a, 'e> {
             Verb::InstallReplacement {
                 rule: rule @ ReplacementRule::Move { .. },
                 until,
-            } => self.audit_resolved_move(rule, until),
+            } => {
+                let slot = self.audit_resolved_move(rule, until)?;
+                self.expect(
+                    &Ref::Target { slot },
+                    &[RefKind::Object],
+                    "move replacement target",
+                )
+                .map(drop)
+            }
             // CR 701.24c: this is the resolving spell itself, rather than a
             // reference to one of the ordinary object domains.
             Verb::Move {
@@ -3127,7 +3135,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                 ReplacementRule::Destruction { .. } => {
                     unaudited("destruction replacement duration")
                 }
-                ReplacementRule::Move { .. } => self.audit_resolved_move(rule, until),
+                ReplacementRule::Move { .. } => self.audit_resolved_move(rule, until).map(drop),
             },
             Verb::Attach {
                 what: Ref::Source,

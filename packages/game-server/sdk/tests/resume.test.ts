@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { GameClient, ProtocolError, parseSeatBootstrap } from '../src/client.ts';
-import { resume } from '../src/validation.ts';
+import { resume, stream } from '../src/validation.ts';
 
 const fixture = () => ({ protocol_version: 2, match_id: 'abc', viewer: 0, engine_build_id: 'e'.repeat(64), server_build_id: 'f'.repeat(64),
   catalog_sha256: 'd'.repeat(64), next: '18446744073709551615', state: { status: 'pending' }, lifecycle: null, outcome: null });
@@ -23,6 +23,41 @@ test('resume keeps the permitted view through lifecycle changes and rejects inco
   assert.throws(() => resume({ ...value, viewer: 1 }), /different viewer/);
   assert.throws(() => resume({ ...value, state: { status: 'pending', observation } }), ProtocolError);
   assert.throws(() => resume({ ...value, state: { status: 'available' } }), ProtocolError);
+});
+
+test('resume and stream keep the same ordered mixed effects and reject private replacement keys', () => {
+  const origin = { source: { announced: 'source', current: null }, oracle_id: 'spell', controller: 0 };
+  const duration = { duration: 'end_of_turn', turn: 1 };
+  const effects = [
+    {
+      effect: 'move_replacement', handle: 'move', origin, duration,
+      target: { announced: 'departed', current: null },
+      from: { zone: 'battlefield' }, to: { zone: 'graveyards' }, instead: { to: 'exile' },
+    },
+    { effect: 'player_restriction', handle: 'life', origin, duration, players: [0, 1], action: 'gain_life' },
+    { effect: 'damage_cant_be_prevented', handle: 'damage', origin, duration, kind: 'all' },
+  ];
+  const observation = { observation_version: 119, decision: null, view: {
+    active: 0, priority: 0, viewer: 0, turn_owner: 0, live_turn_order: [0, 1],
+    turn: { number: 1, lands_played: 0, step: 'precombat_main' },
+    players: [], combat: [], commanders: [], objects: [], stack: [], effects,
+  } };
+  const resumed = (value: unknown) => resume({ ...fixture(), state: { status: 'available', observation: value } });
+  const streamed = (value: unknown) => stream({
+    protocol_version: 2, next: '1', has_more: false,
+    entries: [{ cursor: '1', publication: { kind: 'view_replaced', observation: value } }],
+  }, '0');
+  const { state } = resumed(observation);
+  const [{ publication }] = streamed(observation).entries;
+  assert.equal(state.status, 'available');
+  assert.equal(publication.kind, 'view_replaced');
+  assert.deepEqual(state.observation.view.effects, effects);
+  assert.deepEqual(publication.observation, state.observation);
+  const forged = { ...observation, view: { ...observation.view,
+    effects: [{ ...effects[0], replacement_key: { kind: 'resolved', effect: 47 } }, ...effects.slice(1)],
+  } };
+  assert.throws(() => resumed(forged), ProtocolError);
+  assert.throws(() => streamed(forged), ProtocolError);
 });
 
 test('resume reads once, correlates match, and preserves pending/lifecycle/outcome independently', async () => {

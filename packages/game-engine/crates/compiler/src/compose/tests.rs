@@ -5939,3 +5939,32 @@ fn a_move_replacement_rejects_subjects_without_an_announced_identity() {
         );
     }
 }
+
+#[test]
+fn an_installed_move_cannot_choose_among_multiple_antecedents_or_slots() {
+    let faunsbane = move_rule_fixture!("b707c131-de13-4d4d-839d-b9f47d62f090");
+    let unnatural = move_rule_fixture!("597d1dce-67e8-4c37-9781-eeaeb7c2d7b7");
+    let full = compile(CURRENT, faunsbane);
+    assert!(
+        matches!(&full, CompileResult::Unsupported { path, reason }
+            if path == "account" && reason == "account:vocabulary:effect=create-role"),
+        "{full:?}"
+    );
+    let full = compile(CURRENT, unnatural);
+    assert!(
+        matches!(full, CompileResult::Unsupported { .. }),
+        "{full:?}"
+    );
+
+    // Read Faunsbane's unchanged replacement in the two-creature fight scope,
+    // independently of its earlier Role and sacrifice-cost admission.
+    let faunsbane: serde_json::Value = serde_json::from_str(faunsbane).unwrap();
+    let other: serde_json::Value = serde_json::from_str(unnatural).unwrap();
+    let fight = other["faces"][0]["result"]["abilities"][1]["effects"][0].clone();
+    let replace = faunsbane["faces"][0]["result"]["abilities"][1]["effects"][1].clone();
+    let Err(failure) = accounted(unnatural, 1, Some(vec![fight, replace])) else {
+        panic!("a type-only reference must not choose one of two creatures");
+    };
+    assert_eq!(failure.path, "account");
+    assert_eq!(failure.reason, "account:ref:ambiguous");
+}

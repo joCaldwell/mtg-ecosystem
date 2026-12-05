@@ -539,13 +539,25 @@ fn installed_move_replacement_projection_ignores_private_effect_and_hidden_card_
         game.state.rules.next_effect_id = first_effect;
         game
     }
+    fn published(game: &Game, viewer: PlayerId) -> SearchContext {
+        let QueryResult::Complete(QueryValue::SearchContext(context)) =
+            game.search_context(viewer, "paired-effect-order".into(), Budget::unlimited())
+        else {
+            panic!("expected permitted history");
+        };
+        context
+    }
     fn same_observations(left: &Game, right: &Game) {
         for viewer in [P0, P1] {
-            let left = observe(left, viewer);
-            let right = observe(right, viewer);
-            assert_eq!(left, right);
-            let encoded = serde_json::to_string(&left).unwrap();
-            assert_eq!(serde_json::from_str::<Observation>(&encoded).unwrap(), left);
+            let left = published(left, viewer);
+            let right = published(right, viewer);
+            assert_eq!(left.permitted_history, right.permitted_history);
+            assert_eq!(left.observation, right.observation);
+            let encoded = serde_json::to_string(&left.observation).unwrap();
+            assert_eq!(
+                serde_json::from_str::<Observation>(&encoded).unwrap(),
+                left.observation
+            );
         }
     }
     let mut left = setup(["Island", "Forest"], 10);
