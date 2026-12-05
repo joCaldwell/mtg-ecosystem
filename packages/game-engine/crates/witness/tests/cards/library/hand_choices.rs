@@ -82,8 +82,20 @@ fn distress_discards_the_chosen_nonland_card() {
         (PlayerId(0), &Reason::ResolveObjectChoice)
     );
     assert!(d.index(&Candidate::Object { object: forest }).is_none());
+    let seen = crate::checked_decision_labels(&g, &d);
+    let labels = seen.decision_context.unwrap().candidates;
+    let [label] = labels.as_slice() else {
+        panic!("expected a label for the sole nonland card");
+    };
+    let handle = g.handle_for(PlayerId(0), bears).unwrap();
+    assert_eq!(label.text, "Grizzly Bears");
+    assert!(!label.text.contains(&handle.0));
+    assert_eq!(label.source, None);
     for seat in 0..4 {
         assert_eq!(shown(&g, seat), 2, "seat {seat} does not see the reveal");
+        if seat != 0 {
+            assert!(observation(&g, seat).decision_context.is_none());
+        }
     }
     assert_recoverable_pending(&g);
     g.actual_journal = Some(Box::default());
