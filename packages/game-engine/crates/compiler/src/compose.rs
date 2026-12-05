@@ -573,7 +573,7 @@ fn trigger(
     event: &ast::Trigger,
     modifiers: &ast::TriggerModifiers,
     body: TriggerBody<'_>,
-    condition: Option<&ast::Condition>,
+    condition: Option<(&ast::Condition, &[crate::resolution::RefEntry])>,
     block: usize,
     vars: &VarIds,
 ) -> Result<TriggeredAbility, Failure> {
@@ -644,7 +644,7 @@ fn trigger_event(
     card: &Card<'_>,
     trigger: &ast::Trigger,
     body: TriggerBody<'_>,
-    condition: Option<&ast::Condition>,
+    condition: Option<(&ast::Condition, &[crate::resolution::RefEntry])>,
     block: usize,
     vars: &VarIds,
 ) -> Result<TriggeredAbility, Failure> {
@@ -661,7 +661,13 @@ fn trigger_event(
     // CR 603.4: the clause is read against the event; a clause no row reads
     // rejects after the effects, so an effect rejection names the effect.
     let intervening = condition
-        .map(|condition| events::intervening(condition, &pattern))
+        .map(|(clause, refs)| {
+            let leaf = |path: &str, clause: &ast::Condition| {
+                Ok(turn_facts::entry_mana(Some(trigger), refs, path, clause)
+                    .map(|check| check.query.compare(check.cmp, check.value)))
+            };
+            events::intervening(clause, &pattern, Some(&leaf))
+        })
         .transpose();
     let mut condition = TriggerCondition::Event {
         pattern,
@@ -2023,6 +2029,7 @@ fn compose_face(
                         &typed_blocks[block],
                         &segments,
                     )?;
+                    let condition = condition.as_deref().map(|clause| (clause, refs));
                     // CR 603.3c, 700.2: modes are chosen as the trigger is
                     // put on the stack.
                     if modal::declared(effects) {
@@ -2046,7 +2053,7 @@ fn compose_face(
                                     event,
                                     &modifiers,
                                     TriggerBody::Effects(sentences),
-                                    condition.as_deref(),
+                                    condition,
                                     block,
                                     &vars,
                                 )
@@ -2083,7 +2090,7 @@ fn compose_face(
                             event,
                             &modifiers,
                             TriggerBody::ReturnFromLinkedExile,
-                            condition.as_deref(),
+                            condition,
                             block,
                             &vars,
                         )?
@@ -2092,15 +2099,7 @@ fn compose_face(
                         &site,
                         &result.lines[block].text,
                     )? {
-                        trigger(
-                            &card,
-                            event,
-                            &modifiers,
-                            body,
-                            condition.as_deref(),
-                            block,
-                            &vars,
-                        )?
+                        trigger(&card, event, &modifiers, body, condition, block, &vars)?
                     } else {
                         let peeled = control::peel(effects)?;
                         let lower = |sentences: &[ast::Sentence]| {
@@ -2109,7 +2108,7 @@ fn compose_face(
                                 event,
                                 &modifiers,
                                 TriggerBody::Effects(sentences),
-                                condition.as_deref(),
+                                condition,
                                 block,
                                 &vars,
                             )

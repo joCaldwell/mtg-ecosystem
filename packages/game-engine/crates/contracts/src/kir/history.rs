@@ -212,6 +212,28 @@ impl HistoryQuery {
         )
     }
 
+    /// CR 601.2h, 400.7d: the amount of this type paid on one committed cast.
+    pub fn mana_spent(color: Color) -> Self {
+        Self {
+            aggregate: HistoryAggregate::Sum {
+                field: HistoryField::ManaSpent { color },
+            },
+            ..Self::casts(
+                HistoryWindow::CommittedCast,
+                HistoryPlayer::Any,
+                HistoryCast::default(),
+            )
+        }
+    }
+
+    /// CR 400.7d: the supported single-symbol threshold on a self-entry.
+    pub(super) fn entry_mana_test(&self, cmp: Cmp, value: &Quantity) -> bool {
+        cmp == Cmp::AtLeast
+            && *value == Quantity::from(1)
+            && matches!(self.aggregate, HistoryAggregate::Sum { field: HistoryField::ManaSpent { color } }
+                if *self == Self::mana_spent(color))
+    }
+
     pub fn paid_cost(identity: impl Into<String>) -> Self {
         Self::casts(
             HistoryWindow::CommittedCast,

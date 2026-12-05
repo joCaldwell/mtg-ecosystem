@@ -536,7 +536,7 @@ fn lane_d_observed_triggers_require_complete_alternatives_and_intervening_operan
 fn read_intervening(raw: &serde_json::Value, pattern: &EventPattern) -> Result<kir::Cond, Failure> {
     let condition = ast::Condition::deserialize(raw)
         .map_err(|error| unsupported("abilities.condition", error.to_string()))?;
-    events::intervening(&condition, pattern)
+    events::intervening(&condition, pattern, None)
 }
 
 fn read_activation_restriction(

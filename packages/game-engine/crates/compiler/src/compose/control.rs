@@ -1308,6 +1308,18 @@ impl Site<'_> {
         {
             return Ok(Some(check.query.compare(check.cmp, check.value)));
         }
+        if self.context == Context::Triggered
+            && matches!(condition, C::ManaSpentToCast(_))
+            && let ast::Ability::Triggered(ability) = self.typed
+            && let Some(check) = super::turn_facts::entry_mana(
+                Some(&ability.trigger),
+                self.resolution.block_refs(self.index)?,
+                path,
+                condition,
+            )
+        {
+            return Ok(Some(check.query.compare(check.cmp, check.value)));
+        }
         Ok(Some(match condition {
             // CR 608.2c, 701.20a, 701.20e: "if it's a [card filter]" of the
             // card an earlier inspection of this block looked at or revealed
