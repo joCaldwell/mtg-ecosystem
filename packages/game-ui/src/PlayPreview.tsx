@@ -41,7 +41,7 @@ export function PlayPreview({ card, dock, alternate, textOnly, onHold }: {
   // (CR 708.5), otherwise its back; either way marked, with whatever stats the host states.
   const down = current.faceDown;
   const real = down ? current.hiddenFace : face;
-  return <div className={styles.preview} aria-hidden="true"
+  return <div className={styles.preview} aria-hidden="true" data-play-popup=""
     style={{ left: dock.left, top: dock.top, '--game-preview-w': `${dock.width}px` } as CSSProperties}>
     <div className={styles.frame}>
       <div className={styles.card} data-tapped={current.tapped || undefined}>

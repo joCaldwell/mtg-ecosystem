@@ -51,7 +51,7 @@ export function PlayMenu({ label, items, x, y, beside, returnFocus, onClose }: {
   useDismiss(root, () => close('outside'), {
     toggle: returnFocus?.hasAttribute('aria-haspopup') ? returnFocus : null, anchor: returnFocus, exclusive: true,
   });
-  return <div ref={root} popover="manual" tabIndex={-1} className={styles.menu} style={{ left: position.left, top: position.top }}
+  return <div ref={root} popover="manual" tabIndex={-1} className={styles.menu} data-play-popup="" style={{ left: position.left, top: position.top }}
     onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Tab' || e.key === 'Escape') { e.preventDefault(); close('inside'); } }}
     onContextMenu={(e) => e.preventDefault()}>
     <div className={styles.heading}>{label}</div>

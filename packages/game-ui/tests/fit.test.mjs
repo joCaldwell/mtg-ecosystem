@@ -64,7 +64,7 @@ test("seat cards are about 68px at 1440 and 90px at 1920, larger for a lone seat
     // Collapsed seats cost one strip and share the band's width equally.
     const strips = fitCards({ ...box, rows: small, seats: [empty, empty, empty] });
     assert.deepEqual(strips.seatCards, [target, target, target]);
-    const band = box.width - FIT.pad * 3 - FIT.rail;
+    const band = box.width - FIT.pad * 2;
     const filled = strips.seatWidths.reduce((a, b) => a + b, 0) + 2 * FIT.seatGap;
     assert.ok(strips.seatWidths.every((w) => w === strips.seatWidths[0]) && filled <= band && filled > band - 4, `${strips.seatWidths}`);
     // A small board leaves the seat cards at their target.
@@ -130,7 +130,7 @@ test("a seat never narrows past its life controls and menu; seats that cannot al
   // Four defeated pills and one live seat on narrowing bands (a drawer open at 1280).
   for (const width of [1280, 1040, 890, 800, 640, 320]) {
     const fit = fitCards({ ...at1280, width, rows: small, seats: [out, out, out, out, open(6)] });
-    const band = width - FIT.pad * 3 - FIT.rail;
+    const band = width - FIT.pad * 2;
     assert.ok(fit.seatWidths.slice(0, 4).every((w) => w >= FIT.seatPillMin && w <= FIT.seatPill), `${width}: ${fit.seatWidths}`);
     assert.ok(fit.seatWidths[4] >= FIT.seatFloor, `${width}: ${fit.seatWidths}`);
     // Narrower than a floor, the band keeps one row that scrolls inside itself.
@@ -149,16 +149,16 @@ test("with the drawer open, the band wraps or scrolls by its seats alone, and an
   const out = { lane: lane(0), open: false, out: true };
   const live = { lane: lane(3), open: true };
   const short = { ...at1280, width: 890 }, tall = { ...short, height: 900 }; // the log drawer takes the rest
-  const band = short.width - FIT.pad * 3 - FIT.rail;
+  const band = short.width - FIT.pad * 2;
   const early = [[lane(1)], [], [lane(3)]];
   const cases = [
     // Four pills narrow so the live seat keeps their row: no pill-only row.
     { box: short, seats: [out, out, out, out, live], wraps: false },
-    // Four live seats and a pill keep one row that scrolls inside itself on
+    // Five live seats and a pill keep one row that scrolls inside itself on
     // a short table, and wrap on a taller one...
-    { box: short, seats: [out, live, live, live, live], wraps: false },
-    { box: tall, seats: [out, live, live, live, live], wraps: true },
-    { box: short, seats: [live, live, live, live, live], wraps: false },
+    { box: short, seats: [out, live, live, live, live, live], wraps: false },
+    { box: tall, seats: [out, live, live, live, live, live], wraps: true },
+    { box: short, seats: [live, live, live, live, live, live], wraps: false },
   ];
   for (const { box, seats, wraps } of cases) {
     // ...whichever board the field shows: the band never rewraps on a switch.

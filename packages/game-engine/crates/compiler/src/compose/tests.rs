@@ -2980,11 +2980,6 @@ macro_rules! card_fixture {
 fn another_target_requires_a_proved_exclusion() {
     let archive = accepted_manifest(CURRENT).unwrap();
     for (raw, reason) in [
-        // Farrel's Mantle excludes the enchanted attacker, not the Aura.
-        (
-            card_fixture!("ffae3ff4-67f7-4e41-b166-c63f88c7aa08"),
-            "account:other:context",
-        ),
         // Myr Retriever would exclude the card in its new zone.
         (
             card_fixture!("d07d3be3-f69d-4484-8467-cffd43871788"),
@@ -5801,6 +5796,20 @@ fn instruction_choice_neighbours_reject() {
     assert_eq!(failure.path, "account");
 }
 
+/// Respells an attachment word throughout a row's printed text and AST.
+fn respell(value: &mut serde_json::Value, from: &str, to: &str) {
+    match value {
+        serde_json::Value::String(s) if s == from => *s = to.into(),
+        serde_json::Value::String(s) => {
+            let capital = |w: &str| w[..1].to_uppercase() + &w[1..];
+            *s = s.replace(&capital(from), &capital(to));
+        }
+        serde_json::Value::Array(items) => items.iter_mut().for_each(|v| respell(v, from, to)),
+        serde_json::Value::Object(fields) => fields.values_mut().for_each(|v| respell(v, from, to)),
+        _ => {}
+    }
+}
+
 /// CR 301.5, 303.4: "equipped" names an Equipment's host and "enchanted" an
 /// Aura's. The lowered scope reads only the source's attachment, so a static
 /// whose word names the other kind rejects instead of lowering.
@@ -5810,20 +5819,6 @@ fn attachment_words_name_the_sources_own_kind() {
         include_str!("../../../../tests/fixtures/cards/1c169307-71f5-4679-8b5a-d60c1109b9db.json");
     const ENSOUL: &str =
         include_str!("../../../../tests/fixtures/cards/02628058-c9d8-4265-afd1-3fb697ec89f7.json");
-    fn respell(value: &mut serde_json::Value, from: &str, to: &str) {
-        match value {
-            serde_json::Value::String(s) if s == from => *s = to.into(),
-            serde_json::Value::String(s) => {
-                let capital = |w: &str| w[..1].to_uppercase() + &w[1..];
-                *s = s.replace(&capital(from), &capital(to));
-            }
-            serde_json::Value::Array(items) => items.iter_mut().for_each(|v| respell(v, from, to)),
-            serde_json::Value::Object(fields) => {
-                fields.values_mut().for_each(|v| respell(v, from, to))
-            }
-            _ => {}
-        }
-    }
     for (raw, from, to) in [
         (STALACTITE, "equipped", "enchanted"),
         (ENSOUL, "enchanted", "equipped"),
@@ -5839,6 +5834,51 @@ fn attachment_words_name_the_sources_own_kind() {
             "{from}"
         );
     }
+}
+
+/// CR 301.5, 303.4: a trigger's "equipped/enchanted" subject is the host of
+/// the source's own attachment kind. An Equipment's "enchanted" subject and
+/// an Aura's "equipped" one reject at the subject; a multi-subtype source
+/// (Lead Pipe, a Clue Equipment) waits on the executable tier's sole-subtype
+/// row.
+#[test]
+fn trigger_host_subjects_name_the_sources_own_kind() {
+    const LOST_JITTE: &str =
+        include_str!("../../../../tests/fixtures/cards/a9d72f78-2ab5-4e2e-ab7b-ef875e0a0609.json");
+    const FAVOR_OF_THE_WOODS: &str =
+        include_str!("../../../../tests/fixtures/cards/285ba9af-bdb8-4b31-b0c5-59aa40d4e3e9.json");
+    const LEAD_PIPE: &str =
+        include_str!("../../../../tests/fixtures/cards/ed2ef95e-8851-4226-9c63-4c19ea323b82.json");
+    for (raw, from, to) in [
+        (LOST_JITTE, "equipped", "enchanted"),
+        (FAVOR_OF_THE_WOODS, "enchanted", "equipped"),
+    ] {
+        assert!(lower_current(raw).is_ok(), "{from}");
+        let edited = changed(raw, |row| {
+            respell(&mut row["source"]["oracle_text"], from, to);
+            respell(&mut row["faces"][0]["result"], from, to);
+        });
+        let failure = lower_current(&edited).unwrap_err();
+        assert_eq!(
+            (failure.path.as_str(), failure.reason.as_str()),
+            ("trigger.what", "host_without_attachment"),
+            "{from}"
+        );
+    }
+    let failure = lower_current(LEAD_PIPE).unwrap_err();
+    assert_eq!(
+        (failure.path.as_str(), failure.reason.as_str()),
+        ("trigger.what", "host_with_other_subtypes")
+    );
+    // Farrel's Mantle: "Whenever enchanted creature attacks and isn't
+    // blocked, its controller may have it deal damage …". "It" is the
+    // creature that attacked (CR 603.2), which the event names with no
+    // object role; the host words alone do not prove it after a reattach.
+    let failure = lower_current(card_fixture!("ffae3ff4-67f7-4e41-b166-c63f88c7aa08")).unwrap_err();
+    assert_eq!(
+        (failure.path.as_str(), failure.reason.as_str()),
+        ("account", "account:ref:unrepresented")
+    );
 }
 
 #[test]
