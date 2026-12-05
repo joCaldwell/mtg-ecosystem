@@ -1,5 +1,6 @@
 import type { PlayAdapter, PlayMenuItem, PlayPlace } from "@multiverse/game-ui";
 import type { PlaytestAction, PlaytestView, TableRow, Zone } from "../../api/client.ts";
+import type { LibraryAction } from "./LibraryPanel.tsx";
 import { ROW_LABELS, TABLE_ZONES, faceOf } from "../../domain/table.ts";
 import {
   COUNTER_LABELS, DAMAGE_KEY, SHARED_ZONES, allKept, counterBadge, counterLabel, hasCompanion, isPlaneswalker, openingOf, openingStateOf, opponentsOf,
@@ -45,8 +46,8 @@ export interface TableHost {
   viewing?: Zone | null;
   /** Opens or closes a zone's viewer; `search` opens the library's. */
   openViewer(zone: Zone, search?: boolean): void;
-  /** Asks how many cards to draw, mill or look at. */
-  askCount(kind: "draw" | "mill" | "look"): void;
+  /** Opens or closes the library panel. */
+  openLibrary(): void;
   /** Opens the token search for a seat (0 is you). */
   openToken?(seat: number): void;
   /** Asks how many of a dropped stack attack a seat; the host declares that
@@ -506,28 +507,10 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
       });
     },
     openPile(id) {
-      // While playing, the library opens on a look at its top cards; its
-      // search viewer closes like any other.
-      if (id === "library" && playing && host.viewing !== "library") host.askCount("look");
+      // While playing, the library opens its panel (a click or a right-click);
+      // its search viewer closes like any other.
+      if (id === "library" && playing && host.viewing !== "library") host.openLibrary();
       else host.openViewer(id as Zone);
-    },
-    pileMenu(id) {
-      if (id !== "library" || !playing) return [];
-      const empty = !own("library").length;
-      const revealing = (frame: Frame) => !!(side ? frame.opponents?.[side - 1]?.top_revealed : frame.player?.top_revealed);
-      return [
-        { id: "draw", label: "Draw", hint: "D", disabled: empty, onSelect: () => act({ type: "draw", count: 1, ...mine }) },
-        { id: "draw-several", label: "Draw several…", hint: "Shift+D", disabled: empty, onSelect: () => host.askCount("draw") },
-        { id: "draw-bottom", label: "Draw from the bottom", disabled: empty, onSelect: () => act({ type: "draw", count: 1, bottom: true, ...mine }) },
-        { id: "mill", label: "Mill one", hint: "M", disabled: empty, separated: true, onSelect: () => act({ type: "mill", count: 1, ...mine }) },
-        { id: "mill-several", label: "Mill several…", hint: "Shift+M", disabled: empty, onSelect: () => host.askCount("mill") },
-        { id: "look", label: "Look at the top…", hint: "S", disabled: empty, separated: true, onSelect: () => host.askCount("look") },
-        { id: "reveal", label: "Reveal the top card", disabled: empty, onSelect: () => act({ type: "reveal", ...mine }) },
-        { id: "top-revealed", label: revealing(f) ? "Stop revealing the top card" : "Play with the top card revealed",
-          onSelect: () => later((lf) => ({ type: "top-revealed", value: !revealing(lf), ...mine })) },
-        { id: "search", label: "Search the library", separated: true, onSelect: () => host.openViewer("library", true) },
-        { id: "shuffle", label: "Shuffle", hint: "Ctrl+S", onSelect: () => act({ type: "shuffle", ...mine }) },
-      ];
     },
     // Before keep the server accepts only opening choices, so the counter,
     // life and designation controls are offered only while playing.
@@ -575,6 +558,20 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
   function setDayNight(value: DayNight) {
     if (playing) later((lf) => (lf.day_night ?? "neither") === value ? null : { type: "day-night", value });
   }
-  return { adapter, moveTo, cast, resolve, toggleTap, flip, faceDown, stepCounter, tokenCopy, setDayNight, attack, combatDamage, giveControl,
+  /** The library panel's one-click actions, while the side plays. */
+  function libraryActions(): LibraryAction[] {
+    if (!playing) return [];
+    const empty = !own("library").length;
+    const revealing = (frame: Frame) => !!(side ? frame.opponents?.[side - 1]?.top_revealed : frame.player?.top_revealed);
+    return [
+      { id: "search", label: "Search the library", onSelect: () => host.openViewer("library", true) },
+      { id: "shuffle", label: "Shuffle", hint: "Ctrl+S", onSelect: () => act({ type: "shuffle", ...mine }) },
+      { id: "draw-bottom", label: "Draw from the bottom", disabled: empty, onSelect: () => act({ type: "draw", count: 1, bottom: true, ...mine }) },
+      { id: "reveal", label: "Reveal the top card", disabled: empty, onSelect: () => act({ type: "reveal", ...mine }) },
+      { id: "top-revealed", label: "Play with the top card revealed", checked: revealing(f),
+        onSelect: () => later((lf) => ({ type: "top-revealed", value: !revealing(lf), ...mine })) },
+    ];
+  }
+  return { adapter, moveTo, libraryActions, cast, resolve, toggleTap, flip, faceDown, stepCounter, tokenCopy, setDayNight, attack, combatDamage, giveControl,
     setOpponents, exists, zoneOf };
 }

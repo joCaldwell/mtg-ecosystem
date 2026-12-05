@@ -19,20 +19,10 @@ export interface FitLane {
   readonly stacked?: number;
 }
 
-/** A player's chip in the band above the battlefield, the viewer's among them. */
+/** A player's chip in the band above the battlefield, the viewer's among
+ * them: FIT.seatStrip tall, FIT.seatPill wide once it left the game. */
 export interface FitSeat {
-  /** Its permanents, in one lane. */
-  readonly lane: FitLane;
-  /** Expanded to show its lane; otherwise a FIT.seatStrip strip. */
-  readonly open: boolean;
-  /** Left the game: a FIT.seatPill pill. */
   readonly out?: boolean;
-  /** Its board is the one shown at full size: folded to its strip, it keeps
-   * the width its lane would take, so no chip moves. */
-  readonly shown?: boolean;
-  /** The viewer's own chip: never a lane, and no seat for the lone seat's
-   * larger cards. */
-  readonly self?: boolean;
 }
 
 export interface FitInput {
@@ -56,12 +46,8 @@ export interface FitResult {
   readonly handScroll: boolean;
   /** Per row and lane: the gap between card slots, negative when the lane overlaps. */
   readonly gaps: readonly (readonly number[])[];
-  /** Per seat: card width in its lane. */
-  readonly seatCards: readonly number[];
-  /** Per seat: its width, the lane's need or its share of an overflowing band. */
+  /** Per seat: its width, an equal share of its row. */
   readonly seatWidths: readonly number[];
-  /** Per seat: the gap between its card slots, negative when it overlaps. */
-  readonly seatGaps: readonly number[];
   /** A seat's floor is wider than the band: the band scrolls inside itself. */
   readonly seatScroll: boolean;
 }
@@ -73,6 +59,7 @@ export const FIT = {
   handMin: 64,
   pad: 12, // .layout padding and column gap
   inset: 16, // space under the hand
+  shelf: 12, // the shelf above the hand, under the felt's rim
   rail: 150,
   fieldTop: 16, // room above the top row for counter buttons and attachments
   rowGap: 8, // between field rows, and between the field and the hand
@@ -87,23 +74,13 @@ export const FIT = {
   openingGap: 10,
   handCount: 40, // the hand's card count after its last card
   promptRoom: 88, // the opening choice under the hand, with its 16px gap
-  seatStrip: 56, // a seat's name, life and counters; a collapsed seat is only this
-  seatMin: 44, // the smallest card in a seat's lane
-  seatLone: 1.25, // a lone seat's cards, against several seats'
-  seatHead: 272, // the narrowest live seat that shows its strip whole
+  seatStrip: 60, // a seat's life ring, name and counters: every chip is this tall
   seatPill: 168, // a seat that left the game
-  seatPillMin: 104, // a pill's narrowest, its label cut short, before a live seat wraps
-  seatPillHeight: 28,
-  seatPillDrop: 14, // a pill beside live seats sits level with their header rows
-  seatFloor: 152, // a live seat's narrowest: its life controls and menu
-  seatShort: 860, // at this table height (900px of screen) or less, seat cards are a step smaller
-  seatStep: .8,
-  seatCaption: 16, // the name line under each seat card
-  seatFoot: 5, // under an expanded seat's lane
-  seatGap: 8, // between seats
-  seatInline: 12, // a seat's inline padding and border
+  seatPillMin: 112, // its narrowest, its label cut short, before a live seat wraps
+  seatFloor: 208, // a live seat's narrowest: its life steps and ring, a name and its menu
+  seatSteps: 320, // below this, a seat holding a choice drops its life steps for the choice and its count
+  seatGap: 6, // between seats, and the band's inset around them: one unit
   seatTop: 4, // the field's top room under the band
-  keep: .8, // the player's cards give the band height down to this share of the base card
   overlapLimit: .3, // the least of each hand card shown before the hand scrolls
   wide: 8, // hand cards shown whole, side by side; more overlap
   handOverlap: .35, // a longer hand overlaps each card by this share
@@ -200,35 +177,16 @@ function laneGaps(rows: FitInput['rows'], width: number, card: number): number[]
   });
 }
 
-/** The seat cards' size before any seat overflows: about 68px at 1440 and
- * 90px at 1920, a quarter larger for a lone seat, and a step smaller on a
- * table FIT.seatShort tall or less (900px of screen), so the band leaves
- * the board its room. */
-export function seatTarget(width: number, live: number, height = Infinity): number {
-  const size = (68 + (width - 1440) / 21.8) * (live === 1 ? FIT.seatLone : 1) * (height <= FIT.seatShort ? FIT.seatStep : 1);
-  return Math.max(FIT.seatMin, Math.round(size));
-}
-
-/** A live seat's natural width with this card: its strip, or its lane. */
-function seatNeed(seat: FitSeat, card: number): number {
-  if (!seat.open) return FIT.seatHead;
-  const lane = seat.lane.slots ? laneWidth(seat.lane, card) + FIT.slotGap : FIT.laneInline;
-  return Math.max(FIT.seatHead, FIT.seatInline + lane);
-}
-
 interface SeatFrame { rows: number[][]; widths: number[]; scroll: boolean }
-interface SeatFill { cards: number[]; gaps: number[]; band: number }
 
-/** Seats fill the band: each takes the width its content needs at `target`
- * and an equal share of what is left over, so extra width shows more cards
- * in a row rather than larger ones. When the band overflows, the narrow
- * seats keep their need and the rest share what is left, never below
- * FIT.seatFloor. Defeated pills narrow toward FIT.seatPillMin first, so a
- * live seat wraps onto another row only when the floors still do not fit;
- * unwrapped (`wrap` false), the row keeps its floors and scrolls. Which
- * board the field shows changes none of it, so no chip moves. */
-function seatFrame(seats: readonly FitSeat[], width: number, target: number, wrap = true): SeatFrame {
-  // Rows in seat order, as the band's flex wrap breaks them.
+/** Seats fill the band in rows, as its flex wrap breaks them: the live
+ * seats of a row share it equally, never below FIT.seatFloor. Defeated
+ * pills narrow toward FIT.seatPillMin first, so a live seat wraps onto
+ * another row only when the floors still do not fit; unwrapped (`wrap`
+ * false), the row keeps its floors and scrolls. Which board the field
+ * shows changes none of it, so no chip moves. */
+function seatFrame(seats: readonly FitSeat[], width: number, wrap = true): SeatFrame {
+  width -= 2 * FIT.seatGap; // the band's inset
   const rows: number[][] = [];
   let used = 0;
   seats.forEach((seat, i) => {
@@ -236,28 +194,14 @@ function seatFrame(seats: readonly FitSeat[], width: number, target: number, wra
     if (row && (!wrap || used + FIT.seatGap + least(seat) <= width)) { row.push(i); used += FIT.seatGap + least(seat); }
     else { rows.push([i]); used = least(seat); }
   });
-  const widths = seats.map((seat) => seat.out ? FIT.seatPill : seatNeed(seat, target));
+  const widths = seats.map(() => 0);
   for (const row of rows) {
     const live = row.filter((i) => !seats[i]!.out), outs = row.length - live.length;
-    const total = live.reduce((sum, i) => sum + widths[i]!, 0);
-    let room = width - FIT.seatGap * (row.length - 1);
+    const room = width - FIT.seatGap * (row.length - 1);
     // Pills narrow only as far as the live seats' floors need, to FIT.seatPillMin.
     const pill = outs ? Math.max(FIT.seatPillMin, Math.min(FIT.seatPill, (room - live.length * FIT.seatFloor) / outs)) : 0;
-    for (const i of row) if (seats[i]!.out) widths[i] = pill;
-    room -= outs * pill;
-    if (total > room) {
-      // Water-fill: the narrowest seats keep their need; the rest share
-      // equally. The rows hold every seat's floor, so no share falls below it.
-      const order = [...live].sort((a, b) => widths[a]! - widths[b]!);
-      order.forEach((i, n) => {
-        const share = room / (order.length - n);
-        widths[i] = Math.min(widths[i]!, share);
-        room -= widths[i]!;
-      });
-    } else if (live.length) {
-      const spare = (room - total) / live.length;
-      for (const i of live) widths[i]! += spare;
-    }
+    const share = live.length ? (room - outs * pill) / live.length : 0;
+    for (const i of row) widths[i] = seats[i]!.out ? pill : share;
   }
   // A row wider than the band keeps its floors and scrolls inside itself
   // (FitResult.seatScroll); the page never does.
@@ -270,26 +214,11 @@ function least(seat: FitSeat): number {
   return seat.out ? FIT.seatPillMin : FIT.seatFloor;
 }
 
-/** The seats' cards in their framed widths: each from `size`, shrinking only
- * where its lane overflows its width and overlapping below FIT.seatMin; and
- * the band's height, a shown seat folded to its strip. */
-function seatFill(seats: readonly FitSeat[], frame: SeatFrame, size: number): SeatFill {
-  const cards: number[] = [], gaps: number[] = [];
-  // A defeated pill drops level with the live seats' header rows.
-  const pill = FIT.seatPillHeight + (seats.some((seat) => !seat.out) ? FIT.seatPillDrop : 0);
-  const heights = seats.map((seat, i) => {
-    const width = frame.widths[i]!;
-    let card = size;
-    while (card > FIT.seatMin && seatNeed(seat, card) > width) card--;
-    cards.push(card);
-    const across = width - FIT.seatInline - FIT.slotGap;
-    gaps.push(seat.open && !seat.out ? laneGaps([[seat.lane]], across, card)[0]![0]! : FIT.slotGap);
-    return seat.open && !seat.out && !seat.shown
-      ? FIT.seatStrip + FIT.laneBlock + slotHeight(seat.lane, card) + FIT.seatCaption + FIT.seatFoot
-      : seat.out ? pill : FIT.seatStrip;
-  });
-  const band = frame.rows.reduce((sum, row) => sum + Math.max(...row.map((i) => heights[i]!)) + FIT.seatGap, 0);
-  return { cards, gaps, band: seats.length ? band - FIT.seatGap + FIT.rowGap : 0 };
+/** The band's height with the field's gap under it: a strip per row, the
+ * gaps between them and the band's inset. */
+function bandHeight(seats: readonly FitSeat[], frame: SeatFrame): number {
+  if (!seats.length) return 0;
+  return frame.rows.length * (FIT.seatStrip + FIT.seatGap) + FIT.seatGap + FIT.rowGap;
 }
 
 /** A board with a card in each of its rows: what the band's wrapping leaves
@@ -299,37 +228,26 @@ const NOMINAL: FitInput['rows'] = [0, 1, 2].map(() => [{ slots: 1, tapped: 0, tu
 export function fitCards(input: FitInput): FitResult {
   const seats = input.seats ?? [];
   const width = fieldWidth(input.width), seatRoom = bandWidth(input.width), base = baseCard(input.width);
-  const target = seatTarget(input.width, seats.filter((seat) => !seat.out && !seat.self).length, input.height);
   const top = seats.length ? FIT.seatTop : FIT.fieldTop;
-  const room = input.height - FIT.pad - top - FIT.inset - FIT.rowGap;
+  // The hand lies on the shelf, FIT.shelf under the felt's rim.
+  const room = input.height - FIT.pad - top - FIT.inset - FIT.shelf - FIT.rowGap;
   // Seats wrap while every wrapped row holds its floors and a board with a
   // card in each row still fits under the wrapped band at its smallest;
   // otherwise they keep one row that scrolls (the band's CSS stops wrapping
   // with FitResult.seatScroll). Neither the board shown nor the hand's
   // length decides it (the hand counts as FIT.wide cards), so showing
   // another board or drawing never rewraps the band.
-  const open = seats.map((seat) => ({ ...seat, shown: false }));
-  const wrapped = seatFrame(open, seatRoom, FIT.seatMin);
+  const wrapped = seatFrame(seats, seatRoom);
   const nominal = handLayout({ ...input, hand: FIT.wide, opening: false }).hand;
   const wrap = wrapped.rows.length < 2 || (!wrapped.scroll
-    && fits(NOMINAL, width, room - nominal * RATIO - seatFill(open, wrapped, FIT.seatMin).band, FIT.min));
-  const frame = seatFrame(seats, seatRoom, target, wrap);
-  let fill = seatFill(seats, frame, target);
-  const seatResult = () => ({ seatCards: fill.cards, seatWidths: frame.widths, seatGaps: fill.gaps, seatScroll: frame.scroll });
+    && fits(NOMINAL, width, room - nominal * RATIO - bandHeight(seats, wrapped), FIT.min));
+  const frame = wrap ? wrapped : seatFrame(seats, seatRoom, false);
+  const band = bandHeight(seats, frame);
+  const seatResult = { seatWidths: frame.widths, seatScroll: frame.scroll };
   // The opening hand sits under the band.
-  const hand = handLayout(input, input.opening ? fill.band : 0);
+  const hand = handLayout(input, input.opening ? band : 0);
   const result = { hand: hand.hand, handStep: hand.step, handScroll: hand.scroll };
-  if (input.opening) return { card: base, gaps: input.rows.map((row) => row.map(() => FIT.slotGap)), ...seatResult(), ...result };
-  const height = room - hand.hand * RATIO;
-  // The band gives way to a crowded board: the player's cards give up
-  // height only down to FIT.keep of the base card (or what the smallest
-  // seat cards would leave them). Only the seats' cards shrink; their widths hold.
-  const mine = (band: number) => largest(input.rows, width, height - band, base);
-  const keep = Math.min(mine(seatFill(seats, frame, FIT.seatMin).band), Math.max(FIT.min, Math.round(base * FIT.keep)));
-  let size = target;
-  while (size > FIT.seatMin && mine(fill.band) < keep) fill = seatFill(seats, frame, --size);
-  // A board that overflows even at FIT.min takes what the seats can still give.
-  while (size > FIT.seatMin && !fits(input.rows, width, height - fill.band, FIT.min)) fill = seatFill(seats, frame, --size);
-  const card = mine(fill.band);
-  return { card, gaps: laneGaps(input.rows, width, card), ...seatResult(), ...result };
+  if (input.opening) return { card: base, gaps: input.rows.map((row) => row.map(() => FIT.slotGap)), ...seatResult, ...result };
+  const card = largest(input.rows, width, room - hand.hand * RATIO - band, base);
+  return { card, gaps: laneGaps(input.rows, width, card), ...seatResult, ...result };
 }
