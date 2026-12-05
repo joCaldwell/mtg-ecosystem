@@ -20,9 +20,7 @@
   --game-hand-w: 9.375rem;
   --game-hand-step: calc(var(--game-hand-w) + .375rem);
   --game-peek: max(1.5rem, calc(var(--game-card-w) * 1.396 * .13));
-  /* The rail's cards shrink on short tables so the whole column fits. */
   --game-mini-w: clamp(4.25rem, calc((100cqh - 24rem) / 4.4), 6.25rem);
-  --game-pile-w: clamp(4rem, calc((100cqh - 24rem) / 5), 5.625rem);
   position: absolute;
   inset: 0;
   display: grid;
@@ -36,12 +34,13 @@
   transition: inset var(--game-fast) ease-out;
 }
 
-/* Every player, the viewer first, sits in a band above the battlefield, side
-   by side, each as wide as play-fit.ts gives it. The band is as tall as its tallest seat and sits
-   one row gap above the battlefield (FIT.seatTop). */
+/* Every player, the viewer first, sits in a band across the whole table,
+   over the battlefield and the rail, side by side, each as wide as
+   play-fit.ts gives it. The band is as tall as its tallest seat and sits one
+   row gap above the battlefield (FIT.seatTop). */
 .layout[data-seats] {
   grid-template-rows: auto minmax(0, 1fr) auto;
-  grid-template-areas: 'seats rail' 'field rail' 'hand rail';
+  grid-template-areas: 'seats seats' 'field rail' 'hand rail';
 }
 /* Seats too many for one row at FIT.seatFloor wrap onto another, as play-fit.ts breaks them. */
 .seats { grid-area: seats; display: flex; flex-wrap: wrap; align-items: flex-start; gap: .5rem; min-inline-size: 0; }
@@ -174,47 +173,86 @@
 .opening > .hand { flex: none; inline-size: 100%; }
 .openingPrompt { max-inline-size: 100%; }
 
-/* One compact rail: the command zone, then the piles at the bottom. Life and
-   player counters are the viewer's chip in the band. */
+/* One compact rail under the band: the command zone, then the piles. Life
+   and player counters are the viewer's chip in the band. */
 .rail {
   grid-area: rail;
   display: flex;
   flex-direction: column;
   gap: .75rem;
   min-block-size: 0;
+  /* Room for a drop target's ring inside the scroll box. */
+  padding-block: .375rem;
+  /* Its cards size to its own height (below). Only at their floor does it
+     overflow, and then it scrolls with a scrollbar. */
+  container-type: size;
   overflow: hidden auto;
-  scrollbar-width: none;
+  scrollbar-width: thin;
 }
-.piles {
+/* Every stack is a 1rem label and gap over a card, .75rem from the next;
+   each command card after the first adds a 1.125rem title bar. The cards
+   take what is left: PlayTable sets the stack and title counts. */
+.rail > * {
+  --game-pile-w: clamp(2rem, calc((100cqh - var(--game-rail-stacks, 4) * 1.75rem
+    - var(--game-rail-titles, 0) * 1.125rem) / (var(--game-rail-stacks, 4) * 1.396)), 5.625rem);
+}
+/* Bare cards: every zone and pile is a label and count over its
+   cards at one size, with no outline; an empty one is a faint card-sized
+   space; only a drag lights them. */
+.piles, .zones {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: .5rem;
+  gap: .75rem;
 }
 /* The viewer's zones and piles while another board is shown: still theirs, set back. */
 .piles[data-dim], .zones[data-dim] { opacity: .5; transition: opacity var(--game-fast); }
 .piles[data-dim]:hover, .piles[data-dim]:focus-within, .zones[data-dim]:hover, .zones[data-dim]:focus-within { opacity: 1; }
-.zones { display: flex; flex-direction: column; gap: .625rem; }
-.zone {
+.stack {
+  /* Command cards stand at pile size; each card after the first shows only
+     its title bar above the next. */
+  --game-mini-w: var(--game-pile-w);
+  --game-title: max(1.125rem, calc(var(--game-pile-w) * 1.396 * .13));
   position: relative;
   display: grid;
-  justify-items: center;
-  gap: .25rem;
-  padding: .375rem .375rem .25rem;
-  border: 1px dashed rgb(255 255 255 / .12);
-  border-radius: .625rem;
-  transition: background var(--game-fast), border-color var(--game-fast);
+  gap: .3125rem;
+  inline-size: var(--game-pile-w);
+  border-radius: .375rem;
+  transition: background var(--game-fast), outline-color var(--game-fast);
 }
-.zone[data-eligible] { border-color: rgb(255 255 255 / .32); }
-.zone[data-target] { border-color: var(--game-accent); border-style: solid; background: var(--game-selection); box-shadow: 0 0 0 1px var(--game-accent); }
-/* An empty zone (the command zone once the commander is cast) is a slim
-   labelled slot until a card comes back. */
-.zone[data-empty] { padding-block: .625rem; }
-.zoneCards { display: flex; gap: .375rem; }
-.zoneLabel { color: var(--game-muted); font: 600 .6875rem/1.2 var(--game-sans); }
-.pile { position: relative; display: grid; gap: .25rem; justify-items: center; border: 1px dashed transparent; border-radius: .5rem; padding: .1875rem; }
-.pile[data-eligible] { border-color: rgb(255 255 255 / .22); }
-.pile[data-target] { border-color: var(--game-accent); background: var(--game-selection); box-shadow: 0 0 0 1px var(--game-accent); }
+.stackHead {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: .25rem;
+  /* The label may run past a narrow card; the count stays at its right edge. */
+  margin-inline: -.25rem;
+  color: var(--game-muted);
+  font: 600 .6875rem/1 var(--game-sans);
+  white-space: nowrap;
+}
+.stackLabel { overflow: hidden; text-overflow: ellipsis; }
+.stackCount { color: var(--game-text); font-weight: 700; font-variant-numeric: tabular-nums; }
+.stack[data-empty] .stackCount { color: var(--game-muted); }
+/* During a drag, places a card could go are faintly ringed; the one under the pointer takes the accent. */
+.stack[data-eligible] { outline: 1px solid rgb(255 255 255 / .18); outline-offset: .25rem; }
+.stack[data-target] { outline: 2px solid var(--game-accent); outline-offset: .25rem; background: var(--game-selection); }
+.stack[data-target] .stackHead { color: var(--game-text); }
+.cascade { display: flex; flex-direction: column; }
+.cascade > [data-play-slot] + [data-play-slot] { margin-block-start: calc(var(--game-title) - var(--game-pile-w) * 1.396); }
+.cascade > [data-play-slot]:hover { z-index: 3; }
+/* The card reached by keyboard stays on top of one under a resting pointer. */
+.cascade > [data-play-slot]:focus-within { z-index: 4; }
+/* Pile-sized, not the stack's width: a wider label must not grow the card. */
+.ghost, .stack[data-empty] .pileCard {
+  display: block;
+  inline-size: var(--game-pile-w);
+  aspect-ratio: 488 / 680;
+  border: 0;
+  border-radius: calc(var(--game-pile-w) * .048);
+  background: rgb(255 255 255 / .035);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / .03);
+}
 .pileCard {
   --game-w: var(--game-pile-w);
   position: relative;
@@ -229,28 +267,12 @@
   box-shadow: 1px 1px 0 #1b1b1b, 2px 2px 0 #151515, 3px 3px 0 #101010, 0 .5rem 1rem rgb(0 0 0 / .4);
   transition: transform var(--game-fast), box-shadow var(--game-fast);
 }
-/* An empty pile is a compact labelled count; during a drag it is outlined in place, never resized. */
-.pile[data-empty] .pileCard {
-  display: inline-flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: .5rem;
-  aspect-ratio: auto;
-  inline-size: 100%;
-  block-size: 2rem;
-  padding-inline: .625rem .375rem;
-  box-shadow: none;
-  border-style: dashed;
-  border-color: rgb(255 255 255 / .22);
-  background: rgb(255 255 255 / .015);
-  color: var(--game-muted);
-  font: 600 .75rem/1 var(--game-sans);
+/* The pile whose viewer is open. */
+.pile[data-open] .stackHead { color: var(--game-text); }
+.pile[data-open] .pileCard, .pile[data-open] .pileCard:hover:not(:disabled) {
+  transform: none;
+  box-shadow: 0 0 0 2px var(--game-text), 0 .5rem 1.25rem rgb(0 0 0 / .55);
 }
-.pile[data-empty] .pileBadge { position: static; translate: none; min-inline-size: 1.5rem; padding: .1875rem .375rem; box-shadow: none; }
-.pile[data-empty] { align-self: stretch; }
-.pile[data-empty] > .pileLabel { display: none; }
-.pile[data-empty][data-eligible] .pileCard { border-color: rgb(255 255 255 / .45); }
-.pile[data-empty][data-target] .pileCard { border-style: solid; border-color: var(--game-accent); color: var(--game-text); }
 .pileCard:hover:not(:disabled) { transform: translateY(-2px); box-shadow: 0 0 0 1px rgb(255 255 255 / .35), 0 .5rem 1.25rem rgb(0 0 0 / .55); }
 .pileCard:disabled { cursor: default; }
 .back {
@@ -262,23 +284,6 @@
     repeating-linear-gradient(45deg, #2a2016 0 6px, #241b12 6px 12px);
   border: 3px solid #120d08;
 }
-.pileBadge {
-  position: absolute;
-  inset-block-end: .375rem;
-  inset-inline-start: 50%;
-  translate: -50% 0;
-  z-index: 2;
-  min-inline-size: 1.75rem;
-  padding: .25rem .5rem;
-  border-radius: 999px;
-  border: 1px solid rgb(255 255 255 / .22);
-  background: rgb(10 10 10 / .9);
-  color: var(--game-text);
-  font: 700 .8125rem/1 var(--game-sans);
-  font-variant-numeric: tabular-nums;
-  box-shadow: 0 2px 6px rgb(0 0 0 / .5);
-}
-.pileLabel { color: var(--game-muted); font: 600 .75rem/1 var(--game-sans); }
 /* A revealed library top shows face up like a graveyard's, marked with an eye. */
 .eye {
   position: absolute;
@@ -295,14 +300,17 @@
 }
 .eye svg { inline-size: .75rem; block-size: .75rem; }
 
+/* The scrim dims the whole table, band included; the rail with the open
+   pile stays lit beside its viewer. */
 .scrim {
-  grid-column: 1;
+  grid-column: 1 / -1;
   grid-row: 1 / -1;
   z-index: 14;
   border-radius: .75rem;
   background: rgb(0 0 0 / .5);
   pointer-events: none;
 }
+.layout:has(> .scrim) > .rail { position: relative; z-index: 15; }
 .overlay {
   position: absolute;
   z-index: 15;

@@ -43,3 +43,21 @@ test("scrolling what holds the opener closes the menu; scrolling inside it does 
   // The document scrolling moves the card too.
   assert.equal(dismisses(scroll(holds(card, table)), panel, { anchor: card }), true);
 });
+
+test("a zone viewer closes on an outside press or Escape, never on its pile, a drag out of it or a menu opened from it", async () => {
+  const { overlayDismisses } = await import("../src/play-dismiss.ts");
+  const viewer = { name: "viewer" }, pile = { name: "pile", keep: true }, menu = { name: "menu", keep: true }, field = { name: "field" };
+  const keep = (node) => node?.keep === true;
+  assert.equal(overlayDismisses(press("pointerdown", card, field, table), viewer, keep), true);
+  // The press that starts a drag out of the viewer is inside it.
+  assert.equal(overlayDismisses(press("pointerdown", card, viewer, table), viewer, keep), false);
+  // Its own pile, or another, toggles or swaps it on click: no close then reopen.
+  assert.equal(overlayDismisses(press("pointerdown", { name: "button" }, pile, table), viewer, keep), false);
+  assert.equal(overlayDismisses(press("pointerdown", { name: "item" }, menu, table), viewer, keep), false);
+  // Focus and scroll leave a working panel open; only a press's start counts.
+  assert.equal(overlayDismisses({ type: "focusin", target: card, composedPath: () => [card, table] }, viewer, keep), false);
+  assert.equal(overlayDismisses(press("scroll", table), viewer, keep), false);
+  assert.equal(overlayDismisses(press("click", card, table), viewer, keep), false);
+  assert.equal(overlayDismisses({ type: "keydown", key: "Escape" }, viewer, keep), true);
+  assert.equal(overlayDismisses({ type: "keydown", key: "Escape", defaultPrevented: true }, viewer, keep), false);
+});
