@@ -38,14 +38,15 @@
   --game-text-title: 1.0625rem;
   --game-header-height: 3rem;
   --game-fast: 120ms;
-  /* Seat colours: each player's seat and the creatures attacking it; 0 is
-     the viewer. */
-  --game-seat-0: #8fb8ff;
-  --game-seat-1: #f5b642;
-  --game-seat-2: #b48cff;
-  --game-seat-3: #3fd1bc;
-  --game-seat-4: #f47fbf;
-  --game-seat-5: #a6d84a;
+  /* Seat colours: each player's seat, the creatures attacking it and the mat
+     under their board; 0 is the viewer. One lightness and a muted chroma, so
+     no seat outshines another, and no green, which the felt already is. */
+  --game-seat-0: oklch(.77 .1 255);
+  --game-seat-1: oklch(.77 .095 78);
+  --game-seat-2: oklch(.74 .12 300);
+  --game-seat-3: oklch(.77 .095 190);
+  --game-seat-4: oklch(.74 .12 335);
+  --game-seat-5: oklch(.73 .11 40);
 }
 
 .surface { font: var(--game-text-body)/1.45 var(--game-sans); color: var(--game-text); color-scheme: dark; font-synthesis: none; text-rendering: optimizeLegibility; min-width: 0; }
