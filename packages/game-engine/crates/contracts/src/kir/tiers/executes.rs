@@ -1409,18 +1409,20 @@ fn mana_ability(d: &Definition, a: &ManaAbility) -> Result<(), String> {
     if let Some(cost) = a.costs.chosen()
         && (!match cost.action {
             ChosenCostAction::Tap => {
-                a.production == ManaProduction::AnyColor
-                    && a.costs.0.len() == 1 + usize::from(a.taps_source())
+                matches!(
+                    a.production,
+                    ManaProduction::Fixed { .. } | ManaProduction::AnyColor
+                ) && a.costs.0.len() == 1 + usize::from(a.taps_source())
             }
             ChosenCostAction::Sacrifice => {
-                cost.filter == kir::Pred::creatures()
+                cost.count == 1
+                    && cost.filter == kir::Pred::creatures()
                     && a.taps_source()
                     && matches!(a.production, ManaProduction::Fixed { .. })
                     && a.costs.0.len() == 2
             }
             _ => false,
-        } || cost.count != 1
-            || cost.minimum_power.is_some()
+        } || cost.minimum_power.is_some()
             || !a.hybrid_mana.is_empty()
             || a.condition.is_some()
             || a.restriction.is_some()

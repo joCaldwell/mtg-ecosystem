@@ -362,9 +362,9 @@ fn forged_relic_receipts_reject(game: &Game, helper: ObjectId) {
         let receipt = cast
             .mana_activations
             .iter_mut()
-            .find(|a| a.tapped_other == Some(helper))
+            .find(|a| a.written_taps.iter().any(|tap| tap.object == helper))
             .expect("the Relic's receipt");
-        assert_eq!(receipt.tapped_other, Some(helper));
+        assert_eq!(receipt.written_taps.len(), 1);
         forge(receipt);
         board(&mut forged);
         let err = forged.validate_state().unwrap_err();
@@ -380,8 +380,8 @@ fn forged_relic_receipts_reject(game: &Game, helper: ObjectId) {
     let before = game.object_before(bears).unwrap();
     let err = edit(
         &|receipt| {
-            receipt.tapped_other = Some(bears);
-            receipt.tapped_other_before = Some(Box::new(before.clone()));
+            receipt.written_taps[0].object = bears;
+            receipt.written_taps[0].before = Some(Box::new(before.clone()));
         },
         &|g| {
             g.state.rules.objects.get_mut(&CardId(4)).unwrap().tapped = true;

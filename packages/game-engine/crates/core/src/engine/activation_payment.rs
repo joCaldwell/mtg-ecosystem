@@ -250,7 +250,7 @@ impl BoundCostTerm {
                     })
                 })
             } else {
-                txn.chosen_cost_payable(self.player, self.source, cost, &self.selected)?
+                txn.chosen_cost_payable(self.player, self.source, cost, false, &self.selected)?
             };
             if !payable {
                 return Err(ILLEGAL_ORDER.into());
@@ -627,7 +627,7 @@ fn stack_activation_payment(
         {
             return Err("activation's source cannot pay two tap costs".into());
         }
-        if !txn.chosen_cost_payable(player, source, chosen, subjects)? {
+        if !txn.chosen_cost_payable(player, source, chosen, terms.taps_source(), subjects)? {
             return Err("chosen-object cost is not payable".into());
         }
     }

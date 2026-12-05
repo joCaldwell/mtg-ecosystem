@@ -105,13 +105,15 @@ impl RulesTxn {
     }
 
     #[inline]
-    fn next_chosen_objects(
+    pub(super) fn next_chosen_objects(
         &self,
-        entry: &StackInstance,
+        player: PlayerId,
+        source: ObjectId,
         cost: &ChosenObjectCost,
+        reserve_source_tap: bool,
         prefix: &[ObjectId],
     ) -> Result<Vec<ObjectId>, String> {
-        next_chosen_objects(self, entry, cost, prefix)
+        next_chosen_objects(self, player, source, cost, reserve_source_tap, prefix)
     }
 
     #[inline]
@@ -137,9 +139,10 @@ impl RulesTxn {
         player: PlayerId,
         source: ObjectId,
         cost: &ChosenObjectCost,
+        reserve_source_tap: bool,
         selected: &[ObjectId],
     ) -> Result<bool, String> {
-        chosen_cost_payable(self, player, source, cost, selected)
+        chosen_cost_payable(self, player, source, cost, reserve_source_tap, selected)
     }
 
     #[inline]
@@ -404,16 +407,13 @@ fn can_choose_cost(
 }
 fn next_chosen_objects(
     txn: &RulesTxn,
-    entry: &StackInstance,
+    player: PlayerId,
+    source: ObjectId,
     cost: &ChosenObjectCost,
+    reserve_source_tap: bool,
     prefix: &[ObjectId],
 ) -> Result<Vec<ObjectId>, String> {
-    let mut eligible = txn.eligible_cost_objects(
-        entry.controller,
-        entry.source_id()?,
-        cost,
-        txn.chosen_tap_reservation(entry),
-    )?;
+    let mut eligible = txn.eligible_cost_objects(player, source, cost, reserve_source_tap)?;
     let Ok(count) = usize::try_from(cost.count) else {
         return Ok(vec![]);
     };
@@ -458,7 +458,13 @@ fn chosen_cost_request(
             )
         }));
     }
-    let eligible = txn.next_chosen_objects(entry, &cost, selected)?;
+    let eligible = txn.next_chosen_objects(
+        entry.controller,
+        entry.source_id()?,
+        &cost,
+        txn.chosen_tap_reservation(entry),
+        selected,
+    )?;
     Ok((!eligible.is_empty()).then(|| {
         txn.pick_objects(
             entry.controller,
@@ -515,7 +521,13 @@ fn chosen_cost_step(
         txn.rules_mut().frame = Frame::ChosenObjectCost { cast, selected };
         return Ok(());
     }
-    let eligible = txn.next_chosen_objects(entry, &cost, &selected)?;
+    let eligible = txn.next_chosen_objects(
+        entry.controller,
+        entry.source_id()?,
+        &cost,
+        txn.chosen_tap_reservation(entry),
+        &selected,
+    )?;
     if eligible.is_empty() {
         let undo = cast.undo_mana;
         let resumes = cast.resume.is_some();
@@ -531,25 +543,35 @@ fn chosen_cost_step(
         .take()
         .ok_or("missing cost selection")?
         .object()?;
-    if eligible.binary_search(&object).is_err() {
-        return Err("ineligible cost selection".into());
-    }
-    selected.push(object);
-    if u32::try_from(selected.len()) == Ok(cost.count) {
+    if extend_chosen_objects(&cost, &eligible, &mut selected, object)? {
         txn.payment_step_with_objects(cast, &selected)
     } else {
         txn.rules_mut().frame = Frame::ChosenObjectCost { cast, selected };
         Ok(())
     }
 }
+pub(super) fn extend_chosen_objects(
+    cost: &ChosenObjectCost,
+    eligible: &[ObjectId],
+    selected: &mut Vec<ObjectId>,
+    object: ObjectId,
+) -> Result<bool, String> {
+    if eligible.binary_search(&object).is_err() {
+        return Err("ineligible cost selection".into());
+    }
+    selected.push(object);
+    Ok(u32::try_from(selected.len()) == Ok(cost.count))
+}
+
 fn chosen_cost_payable(
     txn: &RulesTxn,
     player: PlayerId,
     source: ObjectId,
     cost: &ChosenObjectCost,
+    reserve_source_tap: bool,
     selected: &[ObjectId],
 ) -> Result<bool, String> {
-    let eligible = txn.eligible_cost_objects(player, source, cost, false)?;
+    let eligible = txn.eligible_cost_objects(player, source, cost, reserve_source_tap)?;
     Ok(if let Some(minimum) = cost.minimum_power {
         txn.crew_choices(&eligible, selected, minimum)?.1
     } else {
