@@ -1,13 +1,13 @@
 {
-  "native_source": "185da5aea97e2c75d488c74f1e235c0a6943937f",
-  "sdk_source": "185da5aea97e2c75d488c74f1e235c0a6943937f",
-  "protocol_schema_sha256": "31232d6f70d2527c1550939676e8b26baf1db21bf1ff2ce0a79ee80dc00291f3",
+  "native_source": "4c47c984bd382c8eee4f52b64eb9bcfe933ab471",
+  "sdk_source": "4c47c984bd382c8eee4f52b64eb9bcfe933ab471",
+  "protocol_schema_sha256": "ddb41c74603db5945591f056d969be12d4fd6df58ddb5f722beff46eec2bde5d",
   "bootstrap_schema_sha256": "35509924e00400f4e079d674c621ca84ae5fb7b3e36406d18993856d3356a705",
-  "engine_build_id": "95d9d704cc1de83798a12a65edb54be9fded220646d05b2c177cdc34b4abecca",
-  "server_build_id": "2c68ddf95a91bc135f4905c18df640cdf2bff985ab1e4374cafd6eb2a92f4783",
+  "engine_build_id": "c4122658ff13d863eb94fcc87711095ec3f9f2e5b020c4a9a0435a376c437cb2",
+  "server_build_id": "1f016bf764693eaa179f9c0d4df2ed6bcb91b78773907bb864490ac320649773",
   "profile": "commander-foundations-v1",
   "catalog_sha256": "1a8c4d8dc5b332c23ebea6d581ff172e3132a902c8305ee43647595b9c0cd6a1",
   "observation_version": 119,
-  "sdk_build_manifest_sha256": "968f25271c69e926f2b48cd9412b598f7e19ad62be8470ee217551e94cc14c79",
+  "sdk_build_manifest_sha256": "4d1bd58754fca93e0f6bf6e8c8e901d209373b312364d02fb0677133f35a0adf",
   "scope": "Native protocol 2 schema, generated SDK browser build and offline Foundations Worker captures."
 }
