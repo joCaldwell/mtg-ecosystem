@@ -2,8 +2,8 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
 use kir::{
-    Allowance, Change, CombatRequirement, Cond, GrantedAbility, HandSizeChange, Scope,
-    SpellCostChange, StaticRule, ZoneExpr,
+    ActivationBan, ActivationProhibition, Allowance, Change, CombatRequirement, Cond,
+    GrantedAbility, HandSizeChange, Scope, SpellCostChange, StaticRule, ZoneExpr,
 };
 
 fn gap(code: &str) -> Failure {
@@ -570,6 +570,11 @@ pub(crate) fn lower_static(
                 },
                 None,
             ),
+            ast::GameProhibition::Activate(x) => rule(
+                Battlefield,
+                StaticRule::ActivationProhibition(activation_prohibition(x)?),
+                None,
+            ),
             _ => return Err(gap("prohibit")),
         },
         S::CastLimit(_) => return Err(gap("cast-limit")),
@@ -815,6 +820,60 @@ fn entry_choice(effects: &[ast::Sentence]) -> Option<kir::EntryChoiceSpec> {
         _ => return None,
     };
     matches!(who.as_ref(), ast::PlayerRef::You(_)).then_some(choice)
+}
+
+/// CR 602.5, 605.1a, 109.2: "Activated abilities of [permanents] can't be
+/// activated [unless they're mana abilities]." The rule restricts objects.
+/// A ban that names who can't activate or when ("your opponents can't
+/// activate … during your turn") restricts players instead, and rejects by
+/// name; so do the loyalty and {T}-cost qualifiers and a chosen name (an
+/// entry choice this lowering does not make).
+fn activation_prohibition(
+    x: &ast::GameProhibitionActivate,
+) -> Result<ActivationProhibition<Scope>, Failure> {
+    if x.who.is_some() || x.when.is_some() {
+        return Err(gap("prohibit:activate:activator"));
+    }
+    let ast::ObjectRef::Each(each) = &*x.abilities else {
+        return Err(gap("prohibit:activate:abilities"));
+    };
+    let filter = &*each.filter;
+    let fields = crate::operands::present_fields(filter);
+    for (field, code) in [
+        ("loyalty_ability", "prohibit:activate:loyalty"),
+        ("tap_in_cost", "prohibit:activate:tap-in-cost"),
+    ] {
+        if fields.contains(&field) {
+            return Err(gap(code));
+        }
+    }
+    if filter.cls != Some(ast::ObjectFilterCls::Ability)
+        || filter.ability_kind != Some(ast::ObjectFilterAbilityKind::Activated)
+        || fields.iter().any(|field| {
+            !matches!(
+                *field,
+                "cls" | "ability_kind" | "ability_source" | "mana_ability"
+            )
+        })
+    {
+        return Err(gap("prohibit:activate:abilities"));
+    }
+    let abilities = match filter.mana_ability {
+        None => ActivationBan::All,
+        Some(false) => ActivationBan::NonMana,
+        Some(true) => return Err(gap("prohibit:activate:mana-only")),
+    };
+    let source = filter
+        .ability_source
+        .as_deref()
+        .ok_or_else(|| gap("prohibit:activate:unsourced"))?;
+    if matches!(source, ast::ObjectRef::Each(e) if e.filter.chosen_name.is_some()) {
+        return Err(gap("prohibit:chosen-name"));
+    }
+    Ok(ActivationProhibition {
+        affects: scope(source, false)?,
+        abilities,
+    })
 }
 
 fn scope(what: &ast::ObjectRef, spell: bool) -> Result<Scope, Failure> {

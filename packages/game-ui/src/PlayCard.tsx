@@ -1,4 +1,4 @@
-import { useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from 'react';
 import { PLAY_DRAG_TYPE, usePlay } from './play-context.ts';
 import { amountIsZero, attachmentTree, encodeHandles, type PlayAttackCount, type PlayBadge, type PlayCandidate, type PlayCard, type PlayFace } from './play-model.ts';
 import { PlayIcon } from './PlayIcon.tsx';
@@ -6,13 +6,65 @@ import styles from './PlayCard.module.css';
 
 const LONG_PRESS_MS = 500;
 
+/** How long a face shows only its blank card before falling back to text
+ * while its art loads. Art that arrives sooner replaces the blank with no
+ * text frame between; 250 ms keeps a slow load from reading as a stall, and
+ * is enough for a local or cached image, which takes a few ms. */
+export const ART_GRACE_MS = 250;
+
 /** One face: its image when permitted and loadable, otherwise its text. */
 export function PlayFaceView({ face, textOnly = false, className }: { face: PlayFace; textOnly?: boolean; className?: string | undefined }) {
   const { renderText } = usePlay();
-  return <span className={`${styles.face} ${className ?? ''}`}>
-    <span className={styles.text}>{renderText ? renderText(face) : <DefaultText face={face} />}</span>
-    {!textOnly && face.image && <FaceImage key={face.image} src={face.image} />}
+  const text = <span className={styles.text}>{renderText ? renderText(face) : <DefaultText face={face} />}</span>;
+  const cls = `${styles.face} ${className ?? ''}`;
+  return !textOnly && face.image ? <ArtFace key={face.image} src={face.image} className={cls}>{text}</ArtFace>
+    : <span className={cls}>{text}</span>;
+}
+
+/** `wait`: neither text nor art, within the grace period. `text`: the grace
+ * ran out first. `art`: shown at once. `fade`: art that came after the text
+ * fades in over it. `failed`: text only. */
+type ArtPhase = 'wait' | 'text' | 'art' | 'fade' | 'failed';
+
+function ArtFace({ src, className, children }: { src: string; className: string; children: ReactNode }) {
+  const [phase, setPhase] = useState<ArtPhase>('wait');
+  const img = useRef<HTMLImageElement>(null);
+  // Before the first paint: an image already in memory shows at once.
+  useLayoutEffect(() => {
+    const el = img.current;
+    if (el?.complete) { setPhase(el.naturalWidth > 0 ? 'art' : 'failed'); return; }
+    const timer = setTimeout(() => setPhase((p) => p === 'wait' ? 'text' : p), ART_GRACE_MS);
+    return () => clearTimeout(timer);
+  }, []);
+  function loaded() {
+    // Decoded before shown, so the art never paints as a blank frame; art
+    // that cannot decode falls back to the text.
+    img.current?.decode().then(
+      () => setPhase((p) => p === 'wait' ? 'art' : p === 'text' ? 'fade' : p),
+      () => setPhase('failed'));
+  }
+  return <span className={className} data-art={phase}>
+    {children}
+    {phase !== 'failed' && <img ref={img} className={styles.image} src={src} alt=""
+      draggable={false} referrerPolicy="no-referrer" onLoad={loaded} onError={() => setPhase('failed')} />}
   </span>;
+}
+
+/** URLs already requested, oldest first; a failed one may be tried again. */
+const preloaded = new Set<string>();
+const PRELOAD_MEMORY = 512;
+/** Fetch a card's face images ahead of its preview, while the hover delay runs. */
+export function preloadFaces(card: PlayCard) {
+  for (const face of [card.face, card.otherFace, card.hiddenFace]) {
+    const src = face?.image;
+    if (!src || preloaded.has(src)) continue;
+    preloaded.add(src);
+    if (preloaded.size > PRELOAD_MEMORY) preloaded.delete(preloaded.values().next().value!);
+    const image = new Image();
+    image.referrerPolicy = 'no-referrer';
+    image.onerror = () => preloaded.delete(src);
+    image.src = src;
+  }
 }
 
 function DefaultText({ face }: { face: PlayFace }) {
@@ -22,14 +74,6 @@ function DefaultText({ face }: { face: PlayFace }) {
     {face.text && <span className={styles.textRules}>{face.text}</span>}
     {face.stats && <span className={styles.textStats}>{face.stats}</span>}
   </>;
-}
-
-function FaceImage({ src }: { src: string }) {
-  const [state, setState] = useState<'pending' | 'ready' | 'failed'>('pending');
-  return state !== 'failed' && <img className={styles.image} data-ready={state === 'ready' || undefined} src={src} alt=""
-    decoding="async" draggable={false} referrerPolicy="no-referrer"
-    ref={(img) => { if (img?.complete && img.naturalWidth > 0 && state === 'pending') setState('ready'); }}
-    onLoad={() => setState('ready')} onError={() => setState('failed')} />;
 }
 
 /** A counter or mark. `focusable` keeps its +/- steps visible and in the tab

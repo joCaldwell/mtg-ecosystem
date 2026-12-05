@@ -43,6 +43,7 @@ mod board {
             keywords: d.keywords.clone(),
             granted_abilities: vec![],
             restrictions: vec![],
+            activation_ban: None,
             token: None,
             loyalty_counters: 0.into(),
             loyalty_used_this_turn: false,
