@@ -14,6 +14,11 @@ export declare const ROUTES: {
         readonly path: "/v1/matches/{match_id}/resume";
         readonly response_schema: "resume";
     };
+    readonly get_payment_advice: {
+        readonly method: "POST";
+        readonly path: "/v1/matches/{match_id}/payment-advice";
+        readonly response_schema: "payment_advice";
+    };
     readonly get_manifest: {
         readonly method: "GET";
         readonly path: "/v1/matches/{match_id}/manifest";

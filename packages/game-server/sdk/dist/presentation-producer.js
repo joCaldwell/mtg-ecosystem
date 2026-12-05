@@ -50067,22 +50067,22 @@ function validate561(data, { instancePath = "", parentData, parentDataProperty, 
 var pattern191 = new RegExp("^[0-9a-f]{64}$", "u");
 var pattern192 = new RegExp("^[0-9a-f]+$", "u");
 var pattern193 = new RegExp("^http://(127\\.0\\.0\\.1|\\[::1\\]):[1-9][0-9]{0,4}$", "u");
-var presentation_descriptorValidator = validate1479;
-var pattern195 = new RegExp("^/presentation/[0-9a-f]{64}\\.json$", "u");
-function validate1479(data, { instancePath = "", parentData, parentDataProperty, rootData = data } = {}) {
+var presentation_descriptorValidator = validate1561;
+var pattern225 = new RegExp("^/presentation/[0-9a-f]{64}\\.json$", "u");
+function validate1561(data, { instancePath = "", parentData, parentDataProperty, rootData = data } = {}) {
   let vErrors = null;
   let errors = 0;
   if (errors === 0) {
     if (data && typeof data == "object" && !Array.isArray(data)) {
       let missing0;
       if (data.presentation_version === void 0 && (missing0 = "presentation_version") || data.catalog_sha256 === void 0 && (missing0 = "catalog_sha256") || data.presentation_sha256 === void 0 && (missing0 = "presentation_sha256") || data.presentation_schema_sha256 === void 0 && (missing0 = "presentation_schema_sha256") || data.producer_sha256 === void 0 && (missing0 = "producer_sha256") || data.path === void 0 && (missing0 = "path")) {
-        validate1479.errors = [{ instancePath, schemaPath: "#/required", keyword: "required", params: { missingProperty: missing0 }, message: "must have required property '" + missing0 + "'" }];
+        validate1561.errors = [{ instancePath, schemaPath: "#/required", keyword: "required", params: { missingProperty: missing0 }, message: "must have required property '" + missing0 + "'" }];
         return false;
       } else {
         const _errs1 = errors;
         for (const key0 in data) {
           if (!(key0 === "catalog_sha256" || key0 === "path" || key0 === "presentation_schema_sha256" || key0 === "presentation_sha256" || key0 === "presentation_version" || key0 === "producer_sha256")) {
-            validate1479.errors = [{ instancePath, schemaPath: "#/additionalProperties", keyword: "additionalProperties", params: { additionalProperty: key0 }, message: "must NOT have additional properties" }];
+            validate1561.errors = [{ instancePath, schemaPath: "#/additionalProperties", keyword: "additionalProperties", params: { additionalProperty: key0 }, message: "must NOT have additional properties" }];
             return false;
             break;
           }
@@ -50094,21 +50094,21 @@ function validate1479(data, { instancePath = "", parentData, parentDataProperty,
             if (errors === _errs2) {
               if (typeof data0 === "string") {
                 if (func2(data0) > 64) {
-                  validate1479.errors = [{ instancePath: instancePath + "/catalog_sha256", schemaPath: "#/properties/catalog_sha256/maxLength", keyword: "maxLength", params: { limit: 64 }, message: "must NOT have more than 64 characters" }];
+                  validate1561.errors = [{ instancePath: instancePath + "/catalog_sha256", schemaPath: "#/properties/catalog_sha256/maxLength", keyword: "maxLength", params: { limit: 64 }, message: "must NOT have more than 64 characters" }];
                   return false;
                 } else {
                   if (func2(data0) < 64) {
-                    validate1479.errors = [{ instancePath: instancePath + "/catalog_sha256", schemaPath: "#/properties/catalog_sha256/minLength", keyword: "minLength", params: { limit: 64 }, message: "must NOT have fewer than 64 characters" }];
+                    validate1561.errors = [{ instancePath: instancePath + "/catalog_sha256", schemaPath: "#/properties/catalog_sha256/minLength", keyword: "minLength", params: { limit: 64 }, message: "must NOT have fewer than 64 characters" }];
                     return false;
                   } else {
                     if (!pattern191.test(data0)) {
-                      validate1479.errors = [{ instancePath: instancePath + "/catalog_sha256", schemaPath: "#/properties/catalog_sha256/pattern", keyword: "pattern", params: { pattern: "^[0-9a-f]{64}$" }, message: 'must match pattern "^[0-9a-f]{64}$"' }];
+                      validate1561.errors = [{ instancePath: instancePath + "/catalog_sha256", schemaPath: "#/properties/catalog_sha256/pattern", keyword: "pattern", params: { pattern: "^[0-9a-f]{64}$" }, message: 'must match pattern "^[0-9a-f]{64}$"' }];
                       return false;
                     }
                   }
                 }
               } else {
-                validate1479.errors = [{ instancePath: instancePath + "/catalog_sha256", schemaPath: "#/properties/catalog_sha256/type", keyword: "type", params: { type: "string" }, message: "must be string" }];
+                validate1561.errors = [{ instancePath: instancePath + "/catalog_sha256", schemaPath: "#/properties/catalog_sha256/type", keyword: "type", params: { type: "string" }, message: "must be string" }];
                 return false;
               }
             }
@@ -50123,21 +50123,21 @@ function validate1479(data, { instancePath = "", parentData, parentDataProperty,
               if (errors === _errs4) {
                 if (typeof data1 === "string") {
                   if (func2(data1) > 83) {
-                    validate1479.errors = [{ instancePath: instancePath + "/path", schemaPath: "#/properties/path/maxLength", keyword: "maxLength", params: { limit: 83 }, message: "must NOT have more than 83 characters" }];
+                    validate1561.errors = [{ instancePath: instancePath + "/path", schemaPath: "#/properties/path/maxLength", keyword: "maxLength", params: { limit: 83 }, message: "must NOT have more than 83 characters" }];
                     return false;
                   } else {
                     if (func2(data1) < 83) {
-                      validate1479.errors = [{ instancePath: instancePath + "/path", schemaPath: "#/properties/path/minLength", keyword: "minLength", params: { limit: 83 }, message: "must NOT have fewer than 83 characters" }];
+                      validate1561.errors = [{ instancePath: instancePath + "/path", schemaPath: "#/properties/path/minLength", keyword: "minLength", params: { limit: 83 }, message: "must NOT have fewer than 83 characters" }];
                       return false;
                     } else {
-                      if (!pattern195.test(data1)) {
-                        validate1479.errors = [{ instancePath: instancePath + "/path", schemaPath: "#/properties/path/pattern", keyword: "pattern", params: { pattern: "^/presentation/[0-9a-f]{64}\\.json$" }, message: 'must match pattern "^/presentation/[0-9a-f]{64}\\.json$"' }];
+                      if (!pattern225.test(data1)) {
+                        validate1561.errors = [{ instancePath: instancePath + "/path", schemaPath: "#/properties/path/pattern", keyword: "pattern", params: { pattern: "^/presentation/[0-9a-f]{64}\\.json$" }, message: 'must match pattern "^/presentation/[0-9a-f]{64}\\.json$"' }];
                         return false;
                       }
                     }
                   }
                 } else {
-                  validate1479.errors = [{ instancePath: instancePath + "/path", schemaPath: "#/properties/path/type", keyword: "type", params: { type: "string" }, message: "must be string" }];
+                  validate1561.errors = [{ instancePath: instancePath + "/path", schemaPath: "#/properties/path/type", keyword: "type", params: { type: "string" }, message: "must be string" }];
                   return false;
                 }
               }
@@ -50152,21 +50152,21 @@ function validate1479(data, { instancePath = "", parentData, parentDataProperty,
                 if (errors === _errs6) {
                   if (typeof data2 === "string") {
                     if (func2(data2) > 64) {
-                      validate1479.errors = [{ instancePath: instancePath + "/presentation_schema_sha256", schemaPath: "#/properties/presentation_schema_sha256/maxLength", keyword: "maxLength", params: { limit: 64 }, message: "must NOT have more than 64 characters" }];
+                      validate1561.errors = [{ instancePath: instancePath + "/presentation_schema_sha256", schemaPath: "#/properties/presentation_schema_sha256/maxLength", keyword: "maxLength", params: { limit: 64 }, message: "must NOT have more than 64 characters" }];
                       return false;
                     } else {
                       if (func2(data2) < 64) {
-                        validate1479.errors = [{ instancePath: instancePath + "/presentation_schema_sha256", schemaPath: "#/properties/presentation_schema_sha256/minLength", keyword: "minLength", params: { limit: 64 }, message: "must NOT have fewer than 64 characters" }];
+                        validate1561.errors = [{ instancePath: instancePath + "/presentation_schema_sha256", schemaPath: "#/properties/presentation_schema_sha256/minLength", keyword: "minLength", params: { limit: 64 }, message: "must NOT have fewer than 64 characters" }];
                         return false;
                       } else {
                         if (!pattern191.test(data2)) {
-                          validate1479.errors = [{ instancePath: instancePath + "/presentation_schema_sha256", schemaPath: "#/properties/presentation_schema_sha256/pattern", keyword: "pattern", params: { pattern: "^[0-9a-f]{64}$" }, message: 'must match pattern "^[0-9a-f]{64}$"' }];
+                          validate1561.errors = [{ instancePath: instancePath + "/presentation_schema_sha256", schemaPath: "#/properties/presentation_schema_sha256/pattern", keyword: "pattern", params: { pattern: "^[0-9a-f]{64}$" }, message: 'must match pattern "^[0-9a-f]{64}$"' }];
                           return false;
                         }
                       }
                     }
                   } else {
-                    validate1479.errors = [{ instancePath: instancePath + "/presentation_schema_sha256", schemaPath: "#/properties/presentation_schema_sha256/type", keyword: "type", params: { type: "string" }, message: "must be string" }];
+                    validate1561.errors = [{ instancePath: instancePath + "/presentation_schema_sha256", schemaPath: "#/properties/presentation_schema_sha256/type", keyword: "type", params: { type: "string" }, message: "must be string" }];
                     return false;
                   }
                 }
@@ -50181,21 +50181,21 @@ function validate1479(data, { instancePath = "", parentData, parentDataProperty,
                   if (errors === _errs8) {
                     if (typeof data3 === "string") {
                       if (func2(data3) > 64) {
-                        validate1479.errors = [{ instancePath: instancePath + "/presentation_sha256", schemaPath: "#/properties/presentation_sha256/maxLength", keyword: "maxLength", params: { limit: 64 }, message: "must NOT have more than 64 characters" }];
+                        validate1561.errors = [{ instancePath: instancePath + "/presentation_sha256", schemaPath: "#/properties/presentation_sha256/maxLength", keyword: "maxLength", params: { limit: 64 }, message: "must NOT have more than 64 characters" }];
                         return false;
                       } else {
                         if (func2(data3) < 64) {
-                          validate1479.errors = [{ instancePath: instancePath + "/presentation_sha256", schemaPath: "#/properties/presentation_sha256/minLength", keyword: "minLength", params: { limit: 64 }, message: "must NOT have fewer than 64 characters" }];
+                          validate1561.errors = [{ instancePath: instancePath + "/presentation_sha256", schemaPath: "#/properties/presentation_sha256/minLength", keyword: "minLength", params: { limit: 64 }, message: "must NOT have fewer than 64 characters" }];
                           return false;
                         } else {
                           if (!pattern191.test(data3)) {
-                            validate1479.errors = [{ instancePath: instancePath + "/presentation_sha256", schemaPath: "#/properties/presentation_sha256/pattern", keyword: "pattern", params: { pattern: "^[0-9a-f]{64}$" }, message: 'must match pattern "^[0-9a-f]{64}$"' }];
+                            validate1561.errors = [{ instancePath: instancePath + "/presentation_sha256", schemaPath: "#/properties/presentation_sha256/pattern", keyword: "pattern", params: { pattern: "^[0-9a-f]{64}$" }, message: 'must match pattern "^[0-9a-f]{64}$"' }];
                             return false;
                           }
                         }
                       }
                     } else {
-                      validate1479.errors = [{ instancePath: instancePath + "/presentation_sha256", schemaPath: "#/properties/presentation_sha256/type", keyword: "type", params: { type: "string" }, message: "must be string" }];
+                      validate1561.errors = [{ instancePath: instancePath + "/presentation_sha256", schemaPath: "#/properties/presentation_sha256/type", keyword: "type", params: { type: "string" }, message: "must be string" }];
                       return false;
                     }
                   }
@@ -50208,21 +50208,21 @@ function validate1479(data, { instancePath = "", parentData, parentDataProperty,
                     let data4 = data.presentation_version;
                     const _errs10 = errors;
                     if (!(typeof data4 == "number" && (!(data4 % 1) && !isNaN(data4)) && isFinite(data4))) {
-                      validate1479.errors = [{ instancePath: instancePath + "/presentation_version", schemaPath: "#/properties/presentation_version/type", keyword: "type", params: { type: "integer" }, message: "must be integer" }];
+                      validate1561.errors = [{ instancePath: instancePath + "/presentation_version", schemaPath: "#/properties/presentation_version/type", keyword: "type", params: { type: "integer" }, message: "must be integer" }];
                       return false;
                     }
                     if (errors === _errs10) {
                       if (typeof data4 == "number" && isFinite(data4)) {
                         if (data4 > 1 || isNaN(data4)) {
-                          validate1479.errors = [{ instancePath: instancePath + "/presentation_version", schemaPath: "#/properties/presentation_version/maximum", keyword: "maximum", params: { comparison: "<=", limit: 1 }, message: "must be <= 1" }];
+                          validate1561.errors = [{ instancePath: instancePath + "/presentation_version", schemaPath: "#/properties/presentation_version/maximum", keyword: "maximum", params: { comparison: "<=", limit: 1 }, message: "must be <= 1" }];
                           return false;
                         } else {
                           if (data4 < 1 || isNaN(data4)) {
-                            validate1479.errors = [{ instancePath: instancePath + "/presentation_version", schemaPath: "#/properties/presentation_version/minimum", keyword: "minimum", params: { comparison: ">=", limit: 1 }, message: "must be >= 1" }];
+                            validate1561.errors = [{ instancePath: instancePath + "/presentation_version", schemaPath: "#/properties/presentation_version/minimum", keyword: "minimum", params: { comparison: ">=", limit: 1 }, message: "must be >= 1" }];
                             return false;
                           } else {
                             if (!formats0.validate(data4)) {
-                              validate1479.errors = [{ instancePath: instancePath + "/presentation_version", schemaPath: "#/properties/presentation_version/format", keyword: "format", params: { format: "uint32" }, message: 'must match format "uint32"' }];
+                              validate1561.errors = [{ instancePath: instancePath + "/presentation_version", schemaPath: "#/properties/presentation_version/format", keyword: "format", params: { format: "uint32" }, message: 'must match format "uint32"' }];
                               return false;
                             }
                           }
@@ -50240,21 +50240,21 @@ function validate1479(data, { instancePath = "", parentData, parentDataProperty,
                       if (errors === _errs12) {
                         if (typeof data5 === "string") {
                           if (func2(data5) > 64) {
-                            validate1479.errors = [{ instancePath: instancePath + "/producer_sha256", schemaPath: "#/properties/producer_sha256/maxLength", keyword: "maxLength", params: { limit: 64 }, message: "must NOT have more than 64 characters" }];
+                            validate1561.errors = [{ instancePath: instancePath + "/producer_sha256", schemaPath: "#/properties/producer_sha256/maxLength", keyword: "maxLength", params: { limit: 64 }, message: "must NOT have more than 64 characters" }];
                             return false;
                           } else {
                             if (func2(data5) < 64) {
-                              validate1479.errors = [{ instancePath: instancePath + "/producer_sha256", schemaPath: "#/properties/producer_sha256/minLength", keyword: "minLength", params: { limit: 64 }, message: "must NOT have fewer than 64 characters" }];
+                              validate1561.errors = [{ instancePath: instancePath + "/producer_sha256", schemaPath: "#/properties/producer_sha256/minLength", keyword: "minLength", params: { limit: 64 }, message: "must NOT have fewer than 64 characters" }];
                               return false;
                             } else {
                               if (!pattern191.test(data5)) {
-                                validate1479.errors = [{ instancePath: instancePath + "/producer_sha256", schemaPath: "#/properties/producer_sha256/pattern", keyword: "pattern", params: { pattern: "^[0-9a-f]{64}$" }, message: 'must match pattern "^[0-9a-f]{64}$"' }];
+                                validate1561.errors = [{ instancePath: instancePath + "/producer_sha256", schemaPath: "#/properties/producer_sha256/pattern", keyword: "pattern", params: { pattern: "^[0-9a-f]{64}$" }, message: 'must match pattern "^[0-9a-f]{64}$"' }];
                                 return false;
                               }
                             }
                           }
                         } else {
-                          validate1479.errors = [{ instancePath: instancePath + "/producer_sha256", schemaPath: "#/properties/producer_sha256/type", keyword: "type", params: { type: "string" }, message: "must be string" }];
+                          validate1561.errors = [{ instancePath: instancePath + "/producer_sha256", schemaPath: "#/properties/producer_sha256/type", keyword: "type", params: { type: "string" }, message: "must be string" }];
                           return false;
                         }
                       }
@@ -50270,29 +50270,29 @@ function validate1479(data, { instancePath = "", parentData, parentDataProperty,
         }
       }
     } else {
-      validate1479.errors = [{ instancePath, schemaPath: "#/type", keyword: "type", params: { type: "object" }, message: "must be object" }];
+      validate1561.errors = [{ instancePath, schemaPath: "#/type", keyword: "type", params: { type: "object" }, message: "must be object" }];
       return false;
     }
   }
-  validate1479.errors = vErrors;
+  validate1561.errors = vErrors;
   return errors === 0;
 }
-var presentationValidator = validate1480;
-var schema1035 = { "$schema": "http://json-schema.org/draft-07/schema#", "additionalProperties": false, "properties": { "cards": { "items": { "additionalProperties": false, "properties": { "ability_mapping": { "const": "unavailable" }, "faces": { "items": { "additionalProperties": false, "properties": { "face_index": { "maximum": 7, "minimum": 0, "type": "integer" }, "image_url": { "maxLength": 2048, "type": ["string", "null"] }, "mana_cost": { "maxLength": 16384, "type": ["string", "null"] }, "name": { "maxLength": 1024, "minLength": 1, "type": "string" }, "oracle_text": { "maxLength": 16384, "type": ["string", "null"] }, "type_line": { "maxLength": 16384, "type": ["string", "null"] } }, "required": ["face_index", "name", "oracle_text", "mana_cost", "type_line", "image_url"], "type": "object" }, "maxItems": 8, "minItems": 1, "type": "array" }, "oracle_id": { "type": "string" }, "printing_id": { "type": "string" }, "source_sha256": { "pattern": "^[0-9a-f]{64}$", "type": "string" } }, "required": ["oracle_id", "printing_id", "source_sha256", "ability_mapping", "faces"], "type": "object" }, "maxItems": 1e3, "type": "array" }, "catalog_sha256": { "pattern": "^[0-9a-f]{64}$", "type": "string" }, "presentation_version": { "const": 1 } }, "required": ["presentation_version", "catalog_sha256", "cards"], "type": "object" };
-function validate1480(data, { instancePath = "", parentData, parentDataProperty, rootData = data } = {}) {
+var presentationValidator = validate1562;
+var schema1137 = { "$schema": "http://json-schema.org/draft-07/schema#", "additionalProperties": false, "properties": { "cards": { "items": { "additionalProperties": false, "properties": { "ability_mapping": { "const": "unavailable" }, "faces": { "items": { "additionalProperties": false, "properties": { "face_index": { "maximum": 7, "minimum": 0, "type": "integer" }, "image_url": { "maxLength": 2048, "type": ["string", "null"] }, "mana_cost": { "maxLength": 16384, "type": ["string", "null"] }, "name": { "maxLength": 1024, "minLength": 1, "type": "string" }, "oracle_text": { "maxLength": 16384, "type": ["string", "null"] }, "type_line": { "maxLength": 16384, "type": ["string", "null"] } }, "required": ["face_index", "name", "oracle_text", "mana_cost", "type_line", "image_url"], "type": "object" }, "maxItems": 8, "minItems": 1, "type": "array" }, "oracle_id": { "type": "string" }, "printing_id": { "type": "string" }, "source_sha256": { "pattern": "^[0-9a-f]{64}$", "type": "string" } }, "required": ["oracle_id", "printing_id", "source_sha256", "ability_mapping", "faces"], "type": "object" }, "maxItems": 1e3, "type": "array" }, "catalog_sha256": { "pattern": "^[0-9a-f]{64}$", "type": "string" }, "presentation_version": { "const": 1 } }, "required": ["presentation_version", "catalog_sha256", "cards"], "type": "object" };
+function validate1562(data, { instancePath = "", parentData, parentDataProperty, rootData = data } = {}) {
   let vErrors = null;
   let errors = 0;
   if (errors === 0) {
     if (data && typeof data == "object" && !Array.isArray(data)) {
       let missing0;
       if (data.presentation_version === void 0 && (missing0 = "presentation_version") || data.catalog_sha256 === void 0 && (missing0 = "catalog_sha256") || data.cards === void 0 && (missing0 = "cards")) {
-        validate1480.errors = [{ instancePath, schemaPath: "#/required", keyword: "required", params: { missingProperty: missing0 }, message: "must have required property '" + missing0 + "'" }];
+        validate1562.errors = [{ instancePath, schemaPath: "#/required", keyword: "required", params: { missingProperty: missing0 }, message: "must have required property '" + missing0 + "'" }];
         return false;
       } else {
         const _errs1 = errors;
         for (const key0 in data) {
           if (!(key0 === "cards" || key0 === "catalog_sha256" || key0 === "presentation_version")) {
-            validate1480.errors = [{ instancePath, schemaPath: "#/additionalProperties", keyword: "additionalProperties", params: { additionalProperty: key0 }, message: "must NOT have additional properties" }];
+            validate1562.errors = [{ instancePath, schemaPath: "#/additionalProperties", keyword: "additionalProperties", params: { additionalProperty: key0 }, message: "must NOT have additional properties" }];
             return false;
             break;
           }
@@ -50304,7 +50304,7 @@ function validate1480(data, { instancePath = "", parentData, parentDataProperty,
             if (errors === _errs2) {
               if (Array.isArray(data0)) {
                 if (data0.length > 1e3) {
-                  validate1480.errors = [{ instancePath: instancePath + "/cards", schemaPath: "#/properties/cards/maxItems", keyword: "maxItems", params: { limit: 1e3 }, message: "must NOT have more than 1000 items" }];
+                  validate1562.errors = [{ instancePath: instancePath + "/cards", schemaPath: "#/properties/cards/maxItems", keyword: "maxItems", params: { limit: 1e3 }, message: "must NOT have more than 1000 items" }];
                   return false;
                 } else {
                   var valid1 = true;
@@ -50316,13 +50316,13 @@ function validate1480(data, { instancePath = "", parentData, parentDataProperty,
                       if (data1 && typeof data1 == "object" && !Array.isArray(data1)) {
                         let missing1;
                         if (data1.oracle_id === void 0 && (missing1 = "oracle_id") || data1.printing_id === void 0 && (missing1 = "printing_id") || data1.source_sha256 === void 0 && (missing1 = "source_sha256") || data1.ability_mapping === void 0 && (missing1 = "ability_mapping") || data1.faces === void 0 && (missing1 = "faces")) {
-                          validate1480.errors = [{ instancePath: instancePath + "/cards/" + i0, schemaPath: "#/properties/cards/items/required", keyword: "required", params: { missingProperty: missing1 }, message: "must have required property '" + missing1 + "'" }];
+                          validate1562.errors = [{ instancePath: instancePath + "/cards/" + i0, schemaPath: "#/properties/cards/items/required", keyword: "required", params: { missingProperty: missing1 }, message: "must have required property '" + missing1 + "'" }];
                           return false;
                         } else {
                           const _errs6 = errors;
                           for (const key1 in data1) {
                             if (!(key1 === "ability_mapping" || key1 === "faces" || key1 === "oracle_id" || key1 === "printing_id" || key1 === "source_sha256")) {
-                              validate1480.errors = [{ instancePath: instancePath + "/cards/" + i0, schemaPath: "#/properties/cards/items/additionalProperties", keyword: "additionalProperties", params: { additionalProperty: key1 }, message: "must NOT have additional properties" }];
+                              validate1562.errors = [{ instancePath: instancePath + "/cards/" + i0, schemaPath: "#/properties/cards/items/additionalProperties", keyword: "additionalProperties", params: { additionalProperty: key1 }, message: "must NOT have additional properties" }];
                               return false;
                               break;
                             }
@@ -50331,7 +50331,7 @@ function validate1480(data, { instancePath = "", parentData, parentDataProperty,
                             if (data1.ability_mapping !== void 0) {
                               const _errs7 = errors;
                               if ("unavailable" !== data1.ability_mapping) {
-                                validate1480.errors = [{ instancePath: instancePath + "/cards/" + i0 + "/ability_mapping", schemaPath: "#/properties/cards/items/properties/ability_mapping/const", keyword: "const", params: { allowedValue: "unavailable" }, message: "must be equal to constant" }];
+                                validate1562.errors = [{ instancePath: instancePath + "/cards/" + i0 + "/ability_mapping", schemaPath: "#/properties/cards/items/properties/ability_mapping/const", keyword: "const", params: { allowedValue: "unavailable" }, message: "must be equal to constant" }];
                                 return false;
                               }
                               var valid2 = _errs7 === errors;
@@ -50345,11 +50345,11 @@ function validate1480(data, { instancePath = "", parentData, parentDataProperty,
                                 if (errors === _errs8) {
                                   if (Array.isArray(data3)) {
                                     if (data3.length > 8) {
-                                      validate1480.errors = [{ instancePath: instancePath + "/cards/" + i0 + "/faces", schemaPath: "#/properties/cards/items/properties/faces/maxItems", keyword: "maxItems", params: { limit: 8 }, message: "must NOT have more than 8 items" }];
+                                      validate1562.errors = [{ instancePath: instancePath + "/cards/" + i0 + "/faces", schemaPath: "#/properties/cards/items/properties/faces/maxItems", keyword: "maxItems", params: { limit: 8 }, message: "must NOT have more than 8 items" }];
                                       return false;
                                     } else {
                                       if (data3.length < 1) {
-                                        validate1480.errors = [{ instancePath: instancePath + "/cards/" + i0 + "/faces", schemaPath: "#/properties/cards/items/properties/faces/minItems", keyword: "minItems", params: { limit: 1 }, message: "must NOT have fewer than 1 items" }];
+                                        validate1562.errors = [{ instancePath: instancePath + "/cards/" + i0 + "/faces", schemaPath: "#/properties/cards/items/properties/faces/minItems", keyword: "minItems", params: { limit: 1 }, message: "must NOT have fewer than 1 items" }];
                                         return false;
                                       } else {
                                         var valid3 = true;
@@ -50361,13 +50361,13 @@ function validate1480(data, { instancePath = "", parentData, parentDataProperty,
                                             if (data4 && typeof data4 == "object" && !Array.isArray(data4)) {
                                               let missing2;
                                               if (data4.face_index === void 0 && (missing2 = "face_index") || data4.name === void 0 && (missing2 = "name") || data4.oracle_text === void 0 && (missing2 = "oracle_text") || data4.mana_cost === void 0 && (missing2 = "mana_cost") || data4.type_line === void 0 && (missing2 = "type_line") || data4.image_url === void 0 && (missing2 = "image_url")) {
-                                                validate1480.errors = [{ instancePath: instancePath + "/cards/" + i0 + "/faces/" + i1, schemaPath: "#/properties/cards/items/properties/faces/items/required", keyword: "required", params: { missingProperty: missing2 }, message: "must have required property '" + missing2 + "'" }];
+                                                validate1562.errors = [{ instancePath: instancePath + "/cards/" + i0 + "/faces/" + i1, schemaPath: "#/properties/cards/items/properties/faces/items/required", keyword: "required", params: { missingProperty: missing2 }, message: "must have required property '" + missing2 + "'" }];
                                                 return false;
                                               } else {
                                                 const _errs12 = errors;
                                                 for (const key2 in data4) {
                                                   if (!(key2 === "face_index" || key2 === "image_url" || key2 === "mana_cost" || key2 === "name" || key2 === "oracle_text" || key2 === "type_line")) {
-                                                    validate1480.errors = [{ instancePath: instancePath + "/cards/" + i0 + "/faces/" + i1, schemaPath: "#/properties/cards/items/properties/faces/items/additionalProperties", keyword: "additionalProperties", params: { additionalProperty: key2 }, message: "must NOT have additional properties" }];
+                                                    validate1562.errors = [{ instancePath: instancePath + "/cards/" + i0 + "/faces/" + i1, schemaPath: "#/properties/cards/items/properties/faces/items/additionalProperties", keyword: "additionalProperties", params: { additionalProperty: key2 }, message: "must NOT have additional properties" }];
                                                     return false;
                                                     break;
                                                   }
@@ -50377,17 +50377,17 @@ function validate1480(data, { instancePath = "", parentData, parentDataProperty,
                                                     let data5 = data4.face_index;
                                                     const _errs13 = errors;
                                                     if (!(typeof data5 == "number" && (!(data5 % 1) && !isNaN(data5)) && isFinite(data5))) {
-                                                      validate1480.errors = [{ instancePath: instancePath + "/cards/" + i0 + "/faces/" + i1 + "/face_index", schemaPath: "#/properties/cards/items/properties/faces/items/properties/face_index/type", keyword: "type", params: { type: "integer" }, message: "must be integer" }];
+                                                      validate1562.errors = [{ instancePath: instancePath + "/cards/" + i0 + "/faces/" + i1 + "/face_index", schemaPath: "#/properties/cards/items/properties/faces/items/properties/face_index/type", keyword: "type", params: { type: "integer" }, message: "must be integer" }];
                                                       return false;
                                                     }
                                                     if (errors === _errs13) {
                                                       if (typeof data5 == "number" && isFinite(data5)) {
                                                         if (data5 > 7 || isNaN(data5)) {
-                                                          validate1480.errors = [{ instancePath: instancePath + "/cards/" + i0 + "/faces/" + i1 + "/face_index", schemaPath: "#/properties/cards/items/properties/faces/items/properties/face_index/maximum", keyword: "maximum", params: { comparison: "<=", limit: 7 }, message: "must be <= 7" }];
+                                                          validate1562.errors = [{ instancePath: instancePath + "/cards/" + i0 + "/faces/" + i1 + "/face_index", schemaPath: "#/properties/cards/items/properties/faces/items/properties/face_index/maximum", keyword: "maximum", params: { comparison: "<=", limit: 7 }, message: "must be <= 7" }];
                                                           return false;
                                                         } else {
                                                           if (data5 < 0 || isNaN(data5)) {
-                                                            validate1480.errors = [{ instancePath: instancePath + "/cards/" + i0 + "/faces/" + i1 + "/face_index", schemaPath: "#/properties/cards/items/properties/faces/items/properties/face_index/minimum", keyword: "minimum", params: { comparison: ">=", limit: 0 }, message: "must be >= 0" }];
+                                                            validate1562.errors = [{ instancePath: instancePath + "/cards/" + i0 + "/faces/" + i1 + "/face_index", schemaPath: "#/properties/cards/items/properties/faces/items/properties/face_index/minimum", keyword: "minimum", params: { comparison: ">=", limit: 0 }, message: "must be >= 0" }];
                                                             return false;
                                                           }
                                                         }
@@ -50402,13 +50402,13 @@ function validate1480(data, { instancePath = "", parentData, parentDataProperty,
                                                       let data6 = data4.image_url;
                                                       const _errs15 = errors;
                                                       if (typeof data6 !== "string" && data6 !== null) {
-                                                        validate1480.errors = [{ instancePath: instancePath + "/cards/" + i0 + "/faces/" + i1 + "/image_url", schemaPath: "#/properties/cards/items/properties/faces/items/properties/image_url/type", keyword: "type", params: { type: schema1035.properties.cards.items.properties.faces.items.properties.image_url.type }, message: "must be string,null" }];
+                                                        validate1562.errors = [{ instancePath: instancePath + "/cards/" + i0 + "/faces/" + i1 + "/image_url", schemaPath: "#/properties/cards/items/properties/faces/items/properties/image_url/type", keyword: "type", params: { type: schema1137.properties.cards.items.properties.faces.items.properties.image_url.type }, message: "must be string,null" }];
                                                         return false;
                                                       }
                                                       if (errors === _errs15) {
                                                         if (typeof data6 === "string") {
                                                           if (func2(data6) > 2048) {
-                                                            validate1480.errors = [{ instancePath: instancePath + "/cards/" + i0 + "/faces/" + i1 + "/image_url", schemaPath: "#/properties/cards/items/properties/faces/items/properties/image_url/maxLength", keyword: "maxLength", params: { limit: 2048 }, message: "must NOT have more than 2048 characters" }];
+                                                            validate1562.errors = [{ instancePath: instancePath + "/cards/" + i0 + "/faces/" + i1 + "/image_url", schemaPath: "#/properties/cards/items/properties/faces/items/properties/image_url/maxLength", keyword: "maxLength", params: { limit: 2048 }, message: "must NOT have more than 2048 characters" }];
                                                             return false;
                                                           }
                                                         }
@@ -50422,13 +50422,13 @@ function validate1480(data, { instancePath = "", parentData, parentDataProperty,
                                                         let data7 = data4.mana_cost;
                                                         const _errs17 = errors;
                                                         if (typeof data7 !== "string" && data7 !== null) {
-                                                          validate1480.errors = [{ instancePath: instancePath + "/cards/" + i0 + "/faces/" + i1 + "/mana_cost", schemaPath: "#/properties/cards/items/properties/faces/items/properties/mana_cost/type", keyword: "type", params: { type: schema1035.properties.cards.items.properties.faces.items.properties.mana_cost.type }, message: "must be string,null" }];
+                                                          validate1562.errors = [{ instancePath: instancePath + "/cards/" + i0 + "/faces/" + i1 + "/mana_cost", schemaPath: "#/properties/cards/items/properties/faces/items/properties/mana_cost/type", keyword: "type", params: { type: schema1137.properties.cards.items.properties.faces.items.properties.mana_cost.type }, message: "must be string,null" }];
                                                           return false;
                                                         }
                                                         if (errors === _errs17) {
                                                           if (typeof data7 === "string") {
                                                             if (func2(data7) > 16384) {
-                                                              validate1480.errors = [{ instancePath: instancePath + "/cards/" + i0 + "/faces/" + i1 + "/mana_cost", schemaPath: "#/properties/cards/items/properties/faces/items/properties/mana_cost/maxLength", keyword: "maxLength", params: { limit: 16384 }, message: "must NOT have more than 16384 characters" }];
+                                                              validate1562.errors = [{ instancePath: instancePath + "/cards/" + i0 + "/faces/" + i1 + "/mana_cost", schemaPath: "#/properties/cards/items/properties/faces/items/properties/mana_cost/maxLength", keyword: "maxLength", params: { limit: 16384 }, message: "must NOT have more than 16384 characters" }];
                                                               return false;
                                                             }
                                                           }
@@ -50444,16 +50444,16 @@ function validate1480(data, { instancePath = "", parentData, parentDataProperty,
                                                           if (errors === _errs19) {
                                                             if (typeof data8 === "string") {
                                                               if (func2(data8) > 1024) {
-                                                                validate1480.errors = [{ instancePath: instancePath + "/cards/" + i0 + "/faces/" + i1 + "/name", schemaPath: "#/properties/cards/items/properties/faces/items/properties/name/maxLength", keyword: "maxLength", params: { limit: 1024 }, message: "must NOT have more than 1024 characters" }];
+                                                                validate1562.errors = [{ instancePath: instancePath + "/cards/" + i0 + "/faces/" + i1 + "/name", schemaPath: "#/properties/cards/items/properties/faces/items/properties/name/maxLength", keyword: "maxLength", params: { limit: 1024 }, message: "must NOT have more than 1024 characters" }];
                                                                 return false;
                                                               } else {
                                                                 if (func2(data8) < 1) {
-                                                                  validate1480.errors = [{ instancePath: instancePath + "/cards/" + i0 + "/faces/" + i1 + "/name", schemaPath: "#/properties/cards/items/properties/faces/items/properties/name/minLength", keyword: "minLength", params: { limit: 1 }, message: "must NOT have fewer than 1 characters" }];
+                                                                  validate1562.errors = [{ instancePath: instancePath + "/cards/" + i0 + "/faces/" + i1 + "/name", schemaPath: "#/properties/cards/items/properties/faces/items/properties/name/minLength", keyword: "minLength", params: { limit: 1 }, message: "must NOT have fewer than 1 characters" }];
                                                                   return false;
                                                                 }
                                                               }
                                                             } else {
-                                                              validate1480.errors = [{ instancePath: instancePath + "/cards/" + i0 + "/faces/" + i1 + "/name", schemaPath: "#/properties/cards/items/properties/faces/items/properties/name/type", keyword: "type", params: { type: "string" }, message: "must be string" }];
+                                                              validate1562.errors = [{ instancePath: instancePath + "/cards/" + i0 + "/faces/" + i1 + "/name", schemaPath: "#/properties/cards/items/properties/faces/items/properties/name/type", keyword: "type", params: { type: "string" }, message: "must be string" }];
                                                               return false;
                                                             }
                                                           }
@@ -50466,13 +50466,13 @@ function validate1480(data, { instancePath = "", parentData, parentDataProperty,
                                                             let data9 = data4.oracle_text;
                                                             const _errs21 = errors;
                                                             if (typeof data9 !== "string" && data9 !== null) {
-                                                              validate1480.errors = [{ instancePath: instancePath + "/cards/" + i0 + "/faces/" + i1 + "/oracle_text", schemaPath: "#/properties/cards/items/properties/faces/items/properties/oracle_text/type", keyword: "type", params: { type: schema1035.properties.cards.items.properties.faces.items.properties.oracle_text.type }, message: "must be string,null" }];
+                                                              validate1562.errors = [{ instancePath: instancePath + "/cards/" + i0 + "/faces/" + i1 + "/oracle_text", schemaPath: "#/properties/cards/items/properties/faces/items/properties/oracle_text/type", keyword: "type", params: { type: schema1137.properties.cards.items.properties.faces.items.properties.oracle_text.type }, message: "must be string,null" }];
                                                               return false;
                                                             }
                                                             if (errors === _errs21) {
                                                               if (typeof data9 === "string") {
                                                                 if (func2(data9) > 16384) {
-                                                                  validate1480.errors = [{ instancePath: instancePath + "/cards/" + i0 + "/faces/" + i1 + "/oracle_text", schemaPath: "#/properties/cards/items/properties/faces/items/properties/oracle_text/maxLength", keyword: "maxLength", params: { limit: 16384 }, message: "must NOT have more than 16384 characters" }];
+                                                                  validate1562.errors = [{ instancePath: instancePath + "/cards/" + i0 + "/faces/" + i1 + "/oracle_text", schemaPath: "#/properties/cards/items/properties/faces/items/properties/oracle_text/maxLength", keyword: "maxLength", params: { limit: 16384 }, message: "must NOT have more than 16384 characters" }];
                                                                   return false;
                                                                 }
                                                               }
@@ -50486,13 +50486,13 @@ function validate1480(data, { instancePath = "", parentData, parentDataProperty,
                                                               let data10 = data4.type_line;
                                                               const _errs23 = errors;
                                                               if (typeof data10 !== "string" && data10 !== null) {
-                                                                validate1480.errors = [{ instancePath: instancePath + "/cards/" + i0 + "/faces/" + i1 + "/type_line", schemaPath: "#/properties/cards/items/properties/faces/items/properties/type_line/type", keyword: "type", params: { type: schema1035.properties.cards.items.properties.faces.items.properties.type_line.type }, message: "must be string,null" }];
+                                                                validate1562.errors = [{ instancePath: instancePath + "/cards/" + i0 + "/faces/" + i1 + "/type_line", schemaPath: "#/properties/cards/items/properties/faces/items/properties/type_line/type", keyword: "type", params: { type: schema1137.properties.cards.items.properties.faces.items.properties.type_line.type }, message: "must be string,null" }];
                                                                 return false;
                                                               }
                                                               if (errors === _errs23) {
                                                                 if (typeof data10 === "string") {
                                                                   if (func2(data10) > 16384) {
-                                                                    validate1480.errors = [{ instancePath: instancePath + "/cards/" + i0 + "/faces/" + i1 + "/type_line", schemaPath: "#/properties/cards/items/properties/faces/items/properties/type_line/maxLength", keyword: "maxLength", params: { limit: 16384 }, message: "must NOT have more than 16384 characters" }];
+                                                                    validate1562.errors = [{ instancePath: instancePath + "/cards/" + i0 + "/faces/" + i1 + "/type_line", schemaPath: "#/properties/cards/items/properties/faces/items/properties/type_line/maxLength", keyword: "maxLength", params: { limit: 16384 }, message: "must NOT have more than 16384 characters" }];
                                                                     return false;
                                                                   }
                                                                 }
@@ -50509,7 +50509,7 @@ function validate1480(data, { instancePath = "", parentData, parentDataProperty,
                                                 }
                                               }
                                             } else {
-                                              validate1480.errors = [{ instancePath: instancePath + "/cards/" + i0 + "/faces/" + i1, schemaPath: "#/properties/cards/items/properties/faces/items/type", keyword: "type", params: { type: "object" }, message: "must be object" }];
+                                              validate1562.errors = [{ instancePath: instancePath + "/cards/" + i0 + "/faces/" + i1, schemaPath: "#/properties/cards/items/properties/faces/items/type", keyword: "type", params: { type: "object" }, message: "must be object" }];
                                               return false;
                                             }
                                           }
@@ -50521,7 +50521,7 @@ function validate1480(data, { instancePath = "", parentData, parentDataProperty,
                                       }
                                     }
                                   } else {
-                                    validate1480.errors = [{ instancePath: instancePath + "/cards/" + i0 + "/faces", schemaPath: "#/properties/cards/items/properties/faces/type", keyword: "type", params: { type: "array" }, message: "must be array" }];
+                                    validate1562.errors = [{ instancePath: instancePath + "/cards/" + i0 + "/faces", schemaPath: "#/properties/cards/items/properties/faces/type", keyword: "type", params: { type: "array" }, message: "must be array" }];
                                     return false;
                                   }
                                 }
@@ -50533,7 +50533,7 @@ function validate1480(data, { instancePath = "", parentData, parentDataProperty,
                                 if (data1.oracle_id !== void 0) {
                                   const _errs25 = errors;
                                   if (typeof data1.oracle_id !== "string") {
-                                    validate1480.errors = [{ instancePath: instancePath + "/cards/" + i0 + "/oracle_id", schemaPath: "#/properties/cards/items/properties/oracle_id/type", keyword: "type", params: { type: "string" }, message: "must be string" }];
+                                    validate1562.errors = [{ instancePath: instancePath + "/cards/" + i0 + "/oracle_id", schemaPath: "#/properties/cards/items/properties/oracle_id/type", keyword: "type", params: { type: "string" }, message: "must be string" }];
                                     return false;
                                   }
                                   var valid2 = _errs25 === errors;
@@ -50544,7 +50544,7 @@ function validate1480(data, { instancePath = "", parentData, parentDataProperty,
                                   if (data1.printing_id !== void 0) {
                                     const _errs27 = errors;
                                     if (typeof data1.printing_id !== "string") {
-                                      validate1480.errors = [{ instancePath: instancePath + "/cards/" + i0 + "/printing_id", schemaPath: "#/properties/cards/items/properties/printing_id/type", keyword: "type", params: { type: "string" }, message: "must be string" }];
+                                      validate1562.errors = [{ instancePath: instancePath + "/cards/" + i0 + "/printing_id", schemaPath: "#/properties/cards/items/properties/printing_id/type", keyword: "type", params: { type: "string" }, message: "must be string" }];
                                       return false;
                                     }
                                     var valid2 = _errs27 === errors;
@@ -50558,11 +50558,11 @@ function validate1480(data, { instancePath = "", parentData, parentDataProperty,
                                       if (errors === _errs29) {
                                         if (typeof data13 === "string") {
                                           if (!pattern191.test(data13)) {
-                                            validate1480.errors = [{ instancePath: instancePath + "/cards/" + i0 + "/source_sha256", schemaPath: "#/properties/cards/items/properties/source_sha256/pattern", keyword: "pattern", params: { pattern: "^[0-9a-f]{64}$" }, message: 'must match pattern "^[0-9a-f]{64}$"' }];
+                                            validate1562.errors = [{ instancePath: instancePath + "/cards/" + i0 + "/source_sha256", schemaPath: "#/properties/cards/items/properties/source_sha256/pattern", keyword: "pattern", params: { pattern: "^[0-9a-f]{64}$" }, message: 'must match pattern "^[0-9a-f]{64}$"' }];
                                             return false;
                                           }
                                         } else {
-                                          validate1480.errors = [{ instancePath: instancePath + "/cards/" + i0 + "/source_sha256", schemaPath: "#/properties/cards/items/properties/source_sha256/type", keyword: "type", params: { type: "string" }, message: "must be string" }];
+                                          validate1562.errors = [{ instancePath: instancePath + "/cards/" + i0 + "/source_sha256", schemaPath: "#/properties/cards/items/properties/source_sha256/type", keyword: "type", params: { type: "string" }, message: "must be string" }];
                                           return false;
                                         }
                                       }
@@ -50577,7 +50577,7 @@ function validate1480(data, { instancePath = "", parentData, parentDataProperty,
                           }
                         }
                       } else {
-                        validate1480.errors = [{ instancePath: instancePath + "/cards/" + i0, schemaPath: "#/properties/cards/items/type", keyword: "type", params: { type: "object" }, message: "must be object" }];
+                        validate1562.errors = [{ instancePath: instancePath + "/cards/" + i0, schemaPath: "#/properties/cards/items/type", keyword: "type", params: { type: "object" }, message: "must be object" }];
                         return false;
                       }
                     }
@@ -50588,7 +50588,7 @@ function validate1480(data, { instancePath = "", parentData, parentDataProperty,
                   }
                 }
               } else {
-                validate1480.errors = [{ instancePath: instancePath + "/cards", schemaPath: "#/properties/cards/type", keyword: "type", params: { type: "array" }, message: "must be array" }];
+                validate1562.errors = [{ instancePath: instancePath + "/cards", schemaPath: "#/properties/cards/type", keyword: "type", params: { type: "array" }, message: "must be array" }];
                 return false;
               }
             }
@@ -50603,11 +50603,11 @@ function validate1480(data, { instancePath = "", parentData, parentDataProperty,
               if (errors === _errs31) {
                 if (typeof data14 === "string") {
                   if (!pattern191.test(data14)) {
-                    validate1480.errors = [{ instancePath: instancePath + "/catalog_sha256", schemaPath: "#/properties/catalog_sha256/pattern", keyword: "pattern", params: { pattern: "^[0-9a-f]{64}$" }, message: 'must match pattern "^[0-9a-f]{64}$"' }];
+                    validate1562.errors = [{ instancePath: instancePath + "/catalog_sha256", schemaPath: "#/properties/catalog_sha256/pattern", keyword: "pattern", params: { pattern: "^[0-9a-f]{64}$" }, message: 'must match pattern "^[0-9a-f]{64}$"' }];
                     return false;
                   }
                 } else {
-                  validate1480.errors = [{ instancePath: instancePath + "/catalog_sha256", schemaPath: "#/properties/catalog_sha256/type", keyword: "type", params: { type: "string" }, message: "must be string" }];
+                  validate1562.errors = [{ instancePath: instancePath + "/catalog_sha256", schemaPath: "#/properties/catalog_sha256/type", keyword: "type", params: { type: "string" }, message: "must be string" }];
                   return false;
                 }
               }
@@ -50619,7 +50619,7 @@ function validate1480(data, { instancePath = "", parentData, parentDataProperty,
               if (data.presentation_version !== void 0) {
                 const _errs33 = errors;
                 if (1 !== data.presentation_version) {
-                  validate1480.errors = [{ instancePath: instancePath + "/presentation_version", schemaPath: "#/properties/presentation_version/const", keyword: "const", params: { allowedValue: 1 }, message: "must be equal to constant" }];
+                  validate1562.errors = [{ instancePath: instancePath + "/presentation_version", schemaPath: "#/properties/presentation_version/const", keyword: "const", params: { allowedValue: 1 }, message: "must be equal to constant" }];
                   return false;
                 }
                 var valid0 = _errs33 === errors;
@@ -50631,11 +50631,11 @@ function validate1480(data, { instancePath = "", parentData, parentDataProperty,
         }
       }
     } else {
-      validate1480.errors = [{ instancePath, schemaPath: "#/type", keyword: "type", params: { type: "object" }, message: "must be object" }];
+      validate1562.errors = [{ instancePath, schemaPath: "#/type", keyword: "type", params: { type: "object" }, message: "must be object" }];
       return false;
     }
   }
-  validate1480.errors = vErrors;
+  validate1562.errors = vErrors;
   return errors === 0;
 }
 

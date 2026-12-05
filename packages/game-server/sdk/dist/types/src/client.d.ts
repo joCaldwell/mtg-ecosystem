@@ -4,6 +4,8 @@ import type { SubmissionResult } from '../generated/submission.js';
 import type { CommandExecution } from '../generated/execution.js';
 import type { PublicManifest } from '../generated/manifest.js';
 import type { SeatResume } from '../generated/resume.js';
+import type { PaymentAdviceRequest } from '../generated/payment_advice_request.js';
+import type { PaymentAdviceResponse } from '../generated/payment_advice.js';
 import type { SeatBootstrap } from '../generated/bootstrap.js';
 import type { PresentationDescriptor, PresentationArtifact } from './public.js';
 export { parseClientConfig, readClientConfig } from './public.js';
@@ -16,6 +18,8 @@ export type { SubmissionResult, RejectionReason } from '../generated/submission.
 export type { CommandExecution, CommandExecutionStatus } from '../generated/execution.js';
 export type { PublicManifest, Catalog, Decklist, DeckEntry } from '../generated/manifest.js';
 export type { SeatResume, ResumeState } from '../generated/resume.js';
+export type { PaymentAdviceRequest } from '../generated/payment_advice_request.js';
+export type { PaymentAdviceResponse, PaymentActivation } from '../generated/payment_advice.js';
 export type { SeatBootstrap } from '../generated/bootstrap.js';
 /** Parse only an explicitly imported single-seat file; never persist or log it. */
 export declare function parseSeatBootstrap(text: string): SeatBootstrap;
@@ -68,6 +72,10 @@ export declare class GameClient {
     resume(options?: {
         signal?: AbortSignal;
     }): Promise<SeatResume>;
+    /** Read a preview or exact next answer for the authenticated committed decision. */
+    paymentAdvice(request: PaymentAdviceRequest, options?: {
+        signal?: AbortSignal;
+    }): Promise<PaymentAdviceResponse>;
     /** Durable execution disposition for this authenticated seat's command ID. */
     execution(id: string, options?: {
         signal?: AbortSignal;

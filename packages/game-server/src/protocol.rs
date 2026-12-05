@@ -8,6 +8,7 @@ pub const PROTOCOL_VERSION: u32 = 2;
 pub const MAX_COMMAND_BYTES: usize = 65_536;
 pub const MAX_RESUME_BYTES: usize = 131_072;
 pub const MAX_BOOTSTRAP_BYTES: usize = 4096;
+pub const MAX_PAYMENT_ADVICE_REQUEST_BYTES: usize = 4096;
 pub const JS_MAX_SAFE_INTEGER: u64 = (1_u64 << 53) - 1;
 
 /// Shared endpoint authority for the Rust router and generated client adapter.
@@ -24,9 +25,10 @@ pub const COMMAND_STATUS_ROUTE: &str = "/v1/matches/{match_id}/commands/{command
 pub const COMMAND_CANCEL_ROUTE: &str = "/v1/matches/{match_id}/commands/{command_id}/cancel";
 pub const MANIFEST_ROUTE: &str = "/v1/matches/{match_id}/manifest";
 pub const RESUME_ROUTE: &str = "/v1/matches/{match_id}/resume";
+pub const PAYMENT_ADVICE_ROUTE: &str = "/v1/matches/{match_id}/payment-advice";
 pub const PRESENTATION_ROUTE: &str = "/v1/matches/{match_id}/presentation";
 pub const CLIENT_CONFIG_ROUTE: &str = "/client-config.json";
-pub const ROUTES: [RouteSpec; 8] = [
+pub const ROUTES: [RouteSpec; 9] = [
     RouteSpec {
         operation: "get_client_config",
         method: "GET",
@@ -44,6 +46,12 @@ pub const ROUTES: [RouteSpec; 8] = [
         method: "GET",
         path: RESUME_ROUTE,
         response_schema: "resume",
+    },
+    RouteSpec {
+        operation: "get_payment_advice",
+        method: "POST",
+        path: PAYMENT_ADVICE_ROUTE,
+        response_schema: "payment_advice",
     },
     RouteSpec {
         operation: "get_manifest",
@@ -212,6 +220,119 @@ impl From<Counter> for String {
     fn from(value: Counter) -> Self {
         value.0.to_string()
     }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PaymentAdviceRequest {
+    #[schemars(range(min = 2, max = 2))]
+    pub protocol_version: u32,
+    pub expected_revision: Counter,
+    pub token: DecisionToken,
+}
+
+impl PaymentAdviceRequest {
+    pub(crate) fn decode(bytes: &[u8]) -> Result<Self, String> {
+        let text = std::str::from_utf8(bytes).map_err(|_| "invalid advice request")?;
+        let request: Self = mtg_contracts::strict_read(text)?;
+        if request.protocol_version != PROTOCOL_VERSION {
+            return Err("unsupported protocol version".into());
+        }
+        Ok(request)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PaymentActivation {
+    pub source: mtg_core::ObjectHandle,
+    pub ability: mtg_core::ManaAbilityIdentity,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<mtg_contracts::Color>,
+    pub pool_after: mtg_core::ManaPool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum PaymentAdviceResponse {
+    None {
+        #[schemars(range(min = 2, max = 2))]
+        protocol_version: u32,
+        revision: Counter,
+        token: DecisionToken,
+    },
+    Plan {
+        #[schemars(range(min = 2, max = 2))]
+        protocol_version: u32,
+        revision: Counter,
+        token: DecisionToken,
+        stack: mtg_core::StackHandle,
+        #[schemars(length(min = 1, max = 32))]
+        activations: Vec<PaymentActivation>,
+    },
+    Answer {
+        #[schemars(range(min = 2, max = 2))]
+        protocol_version: u32,
+        revision: Counter,
+        token: DecisionToken,
+        stack: mtg_core::StackHandle,
+        answer: Answer,
+    },
+}
+impl PaymentAdviceResponse {
+    pub(crate) fn for_publication(
+        catalog: &mtg_contracts::Catalog,
+        request: PaymentAdviceRequest,
+        resume: SeatResume,
+    ) -> Option<Self> {
+        use mtg_core::mana_advice::{PaymentAdvice, payment_advice};
+        let ResumeState::Available { observation } = resume.state else {
+            return None;
+        };
+        let revision = resume.next;
+        let token = request.token;
+        if revision != request.expected_revision || observation.decision.as_ref()?.id != token {
+            return None;
+        }
+        let protocol_version = PROTOCOL_VERSION;
+        Some(match payment_advice(catalog, &observation) {
+            None => Self::None {
+                protocol_version,
+                revision,
+                token,
+            },
+            Some(PaymentAdvice::Answer { stack, answer }) => Self::Answer {
+                protocol_version,
+                revision,
+                token,
+                stack,
+                answer,
+            },
+            Some(PaymentAdvice::Plan { stack, activations }) => Self::Plan {
+                protocol_version,
+                revision,
+                token,
+                stack,
+                activations: activations
+                    .into_iter()
+                    .map(|row| PaymentActivation {
+                        source: row.source,
+                        ability: row.ability,
+                        color: row.color,
+                        pool_after: row.pool_after,
+                    })
+                    .collect(),
+            },
+        })
+    }
+}
+
+pub fn payment_advice_request_schema() -> Schema {
+    schema::<PaymentAdviceRequest>(false)
+}
+
+pub fn payment_advice_schema() -> Schema {
+    safe_numeric_schema(schema::<PaymentAdviceResponse>(true))
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

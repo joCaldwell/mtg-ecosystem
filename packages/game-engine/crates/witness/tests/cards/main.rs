@@ -43,6 +43,7 @@ mod moved_reads;
 mod names;
 mod nested_results;
 mod noncreature_counters;
+mod payment_advice;
 mod per_player;
 mod permanents_mana;
 mod planeswalker;
