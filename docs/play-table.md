@@ -17,9 +17,8 @@ prompts, yields and dev mode, MTGO multiplayer layout.
 
 ## Table design
 
-- **One table, two adapters.** game-ui owns seats, zone piles,
-  lanes, hand, cards, counters, hover preview and prompt bar. The host supplies a
-  table model and an affordance adapter naming each object's actions. With the
+- **One table, two adapters.** game-ui owns seats, zone piles, lanes, hand,
+  cards, counters, hover preview and prompt bar. The host supplies a table model and an affordance adapter naming each object's actions. With the
   engine off, the table records the player's actions and doesn't enforce rules;
   win, loss and other rules come from the engine, whose adapter offers only legal
   candidates and turns gestures into answers.
@@ -35,19 +34,15 @@ prompts, yields and dev mode, MTGO multiplayer layout.
   +/- keys; proliferate. Always-visible player counters: poison, commander damage
   per commander, energy, experience, rad, monarch, initiative,
   day/night. Commander tax derives from cast count.
-- **Layout.** A seat bar heads the table: your chip first, then opponents in
-  turn order, each with life, counters, designations and a menu (counters and
-  designations panel). Your chip has the larger life total and is never a
-  lane; solo it is the whole bar, and it stays above the opening hand. Order,
-  widths and rows never change: showing or playing another board only marks
-  its chip, which folds to its strip. The rail
-  holds your command zone (commander with tax badge) and the library,
-  graveyard and exile piles, set back while another board shows. In a live
-  game your life and counters are the engine's, read-only like opponents'.
-  Battlefield lanes (lands back, creatures front, others beside)
-  are reorderable; identical permanents group until anything differs;
-  attachments tuck under their host.
-  Log, observations and tags live in a default-closed drawer.
+- **Layout.** A seat bar heads the table: a chip per player (life, counters,
+  designations, menu), yours first, then opponents in turn order. Order and
+  widths never change; showing another board only marks its chip. The rail
+  holds your command zone (commander with tax badge) and library, graveyard
+  and exile piles. In a live game every total is the engine's, read-only.
+  Battlefield lanes (lands back, creatures front, others beside) are
+  reorderable; identical permanents group until anything differs; attachments
+  tuck under their host. Log, observations and tags live in a default-closed
+  drawer.
 
 ## Phases
 
@@ -74,4 +69,4 @@ opponents playing their own decks have landed.
 
 Fast design iteration: web typecheck, affected tests and one capture of changed
 screens per round; Josh judges screenshots; full browser QA only before a
-production promotion. PRs land against `main`, separate from engine lanes.
+production promotion.
