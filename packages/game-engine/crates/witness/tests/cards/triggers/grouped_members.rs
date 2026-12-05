@@ -168,8 +168,11 @@ fn reject_forged_hits(g: &Game, pending: bool) {
         let decoded: Snapshot = serde_json::from_value(json.clone()).unwrap();
         let mut structural = g.fork();
         structural.state = decoded.state;
-        if lie == "key" {
-            assert!(structural.validate_trigger_state().is_err());
+        if lie == "key" || (pending && matches!(lie, "facts" | "omit")) {
+            assert!(
+                structural.validate_trigger_state().is_err(),
+                "pending={pending}, lie={lie}"
+            );
         } else {
             structural
                 .validate_trigger_state()
@@ -229,6 +232,30 @@ fn grouped_members_heroes_keep_each_recipient_and_hit_through_restore() {
             [(heroes, 5.into()), (first, 1.into())]
         );
         assert_eq!(hits(&pending[1].witness, 2), [(second, 1.into())]);
+        let mtg_core::QueryResult::Complete(mtg_core::QueryValue::Observation(obs)) =
+            g.observe(PlayerId(0), mtg_core::Budget::unlimited())
+        else {
+            panic!("expected the grouped trigger options");
+        };
+        let mut sizes = Vec::new();
+        for label in &obs.decision_context.unwrap().candidates {
+            let members = label
+                .event_reads
+                .iter()
+                .filter_map(|read| match read {
+                    mtg_core::TriggerEventRead::Object {
+                        role: mtg_contracts::kir::EventObjectRole::DealtDamage,
+                        object,
+                        gone: false,
+                    } => Some(object.clone()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
+            assert!(members.windows(2).all(|pair| pair[0] < pair[1]));
+            sizes.push(members.len());
+        }
+        sizes.sort_unstable();
+        assert_eq!(sizes, [1, 2]);
         let frozen = pending.clone();
         assert_recoverable_pending(&g);
         reject_forged_hits(&g, true);

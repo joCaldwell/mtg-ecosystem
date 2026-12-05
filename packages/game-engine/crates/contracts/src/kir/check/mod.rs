@@ -353,7 +353,10 @@ pub struct EventReads {
 /// Delayed and reflexive children get their own invocation's operands. Reads
 /// in those bodies do not distinguish options for the enclosing trigger.
 pub fn event_reads(program: &SpellProgram) -> Result<EventReads, KirError> {
-    let env = scan_env();
+    let env = Env {
+        context: Context::Triggered,
+        ..scan_env()
+    };
     let mut walk = Walk::scan(&env, None);
     walk.event_reads = Some(EventReads::default());
     walk.program(program)?;

@@ -15041,6 +15041,15 @@
       "ast_sha256": "2059d3b0819722679af221545e12ebe6c2cd9701d12817f96411b5e26a8bbee8",
       "archive": "archive-manifest-r7-candidate-99ce9872e732e59fd854adf378ff36a106ae192a872a003ae0aa418336c43a72.json",
       "archive_line": 34764
+    },
+    {
+      "file": "cards/d057289d-5e28-43d5-8ff3-4a1bc723477d.json",
+      "oracle_id": "d057289d-5e28-43d5-8ff3-4a1bc723477d",
+      "record_sha256": "e3d23191b149b4c0068abc4a391fbf85384e06c3872ad5025246972a4c1d808a",
+      "source_sha256": "025d4008dbfde9bc9b8f8c02a020267ffb1e7500e70ad1b8e14ec4779ed19b3f",
+      "ast_sha256": "2fc6b422ea4084560b3bd501a66c6eba957cbcfb703a595e057bf8701265ea6f",
+      "archive": "archive-manifest-r7-candidate-99ce9872e732e59fd854adf378ff36a106ae192a872a003ae0aa418336c43a72.json",
+      "archive_line": 31414
     }
   ]
 }

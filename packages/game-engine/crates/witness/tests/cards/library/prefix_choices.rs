@@ -740,8 +740,11 @@ fn glint_raker_rest_group_stays_rejected() {
 
 #[test]
 fn cor14_simultaneous_grants_keep_observer_order_independent_of_physical_ids() {
+    use mtg_core::ManaAbilityIdentity;
+
     let catalog = catalog(&[
         COLLECTED_COMPANY,
+        record!("2bc3d5b2-076f-4e01-87be-28d7eb70a2db"),
         record!("2c09ca09-8e62-4fe3-9b3d-61573dd2ffbc"),
         record!("bd47398d-da35-4a09-8754-771af91b14f4"),
     ]);
@@ -761,8 +764,11 @@ fn cor14_simultaneous_grants_keep_observer_order_independent_of_physical_ids() {
             .permanent_or_hand("Forest", 0, 0, false)
             .permanent_or_hand("Forest", 0, 0, false)
             .permanent_or_hand("Forest", 0, 0, false)
+            .permanent_or_hand("Dormant Sliver", 0, 0, false)
             .library_card(entrants[0], 0)
             .library_card(entrants[1], 0)
+            .library_card("Island", 0)
+            .library_card("Island", 0)
             .prepare();
         let mut config = prepared.config.clone();
         if reverse {
@@ -778,11 +784,20 @@ fn cor14_simultaneous_grants_keep_observer_order_independent_of_physical_ids() {
             .map(|seat| observation(&game, seat))
             .collect::<Vec<_>>();
         cast(&mut game, 4);
-        let picks = library(&game, 0);
+        let picks = library(&game, 0)
+            .into_iter()
+            .filter(|card| matches!(card.0, 6 | 7))
+            .collect::<Vec<_>>();
         take(&mut game, Reason::ChooseInspected, &picks);
+        let bottom = next_choice(&mut game);
+        assert_eq!(bottom.reason, Reason::OrderLibraryBottom);
+        Driver::answer(&mut game, 1, Answer::Order { order: vec![0, 1] });
+        let order = next_choice(&mut game);
+        assert_eq!(order.reason, Reason::OrderTriggers);
+        Driver::answer(&mut game, 1, Answer::Order { order: vec![0, 1] });
         settle(&mut game);
-        let observation = observation(&game, 1);
-        let grant_orders = observation
+        let observer = observation(&game, 1);
+        let grant_orders = observer
             .view
             .objects
             .iter()
@@ -793,7 +808,7 @@ fn cor14_simultaneous_grants_keep_observer_order_independent_of_physical_ids() {
                     row.granted_abilities
                         .iter()
                         .map(|ability| {
-                            observation
+                            observer
                                 .view
                                 .objects
                                 .iter()
@@ -806,18 +821,58 @@ fn cor14_simultaneous_grants_keep_observer_order_independent_of_physical_ids() {
                 )
             })
             .collect::<Vec<_>>();
-        (initial, observation, grant_orders)
+        let priority = all_seats(&game);
+        let mut game = restore_snapshot(&game, &game.snapshot().unwrap());
+        assert_eq!(all_seats(&game), priority);
+        let source = Driver::object(&game, 5);
+        Driver::action(&mut game, Action::ActivateMana { object: source });
+        let choice = Driver::request(&mut game, 1);
+        assert!(matches!(choice.reason, Reason::ManaAbility { .. }));
+        assert_eq!(choice.candidates.len(), 2);
+        let offered = all_seats(&game);
+        let snapshot = game.snapshot().unwrap();
+        let restored = restore_snapshot(&game, &snapshot);
+        assert_eq!(all_seats(&restored), offered);
+        let results = choice
+            .candidates
+            .iter()
+            .enumerate()
+            .map(|(index, candidate)| {
+                let Candidate::ManaAbility {
+                    ability: ManaAbilityIdentity::Granted { grant },
+                } = candidate
+                else {
+                    panic!("expected a granted mana ability");
+                };
+                let grantor = game.handle_for(choice.player, grant.grantor).unwrap();
+                let mut game = restored.fork();
+                Driver::answer(
+                    &mut game,
+                    1,
+                    Answer::Pick {
+                        picks: vec![vec![index as u32]],
+                    },
+                );
+                let color = Driver::request(&mut game, 1);
+                let answer = color
+                    .pick_one(&Candidate::Color { color: Color::G })
+                    .unwrap();
+                Driver::answer(&mut game, 1, answer);
+                let _ = Driver::request(&mut game, 1);
+                let result = all_seats(&game);
+                assert_eq!(result[0].view.players[0].mana[&Color::G], Quantity::from(1));
+                (grantor, result)
+            })
+            .collect::<Vec<_>>();
+        (initial, priority, grant_orders, offered, results)
     };
-    let (before_left, left, left_order) = run(false);
-    let (before_right, right, right_order) = run(true);
-    assert_eq!(before_left, before_right);
-    assert_eq!(left_order.len(), 2);
-    eprintln!("left {left_order:?}; right {right_order:?}");
-    assert_eq!(
-        left_order, right_order,
-        "observer sees internal grantor order"
+    let left = run(false);
+    let right = run(true);
+    assert_eq!(left.2.len(), 2);
+    assert!(
+        left == right,
+        "paired Sliver observations or mana choices differ"
     );
-    assert_eq!(left, right);
 }
 
 #[test]
@@ -829,8 +884,10 @@ fn cor14_simultaneous_grants_keep_priority_positions_independent_of_physical_ids
         record!("792d7818-ee5c-4254-b969-7b50f475c629"),
         record!("020225db-5623-49c2-8cdf-1ec2a05b8b0a"),
     ]);
-    let run = |reverse: bool| {
-        let auras = if reverse {
+    let run = |reverse: bool, copies: bool| {
+        let auras = if copies {
+            ["Hermetic Study"; 2]
+        } else if reverse {
             ["Compulsory Rest", "Hermetic Study"]
         } else {
             ["Hermetic Study", "Compulsory Rest"]
@@ -868,6 +925,9 @@ fn cor14_simultaneous_grants_keep_priority_positions_independent_of_physical_ids
             take(&mut game, Reason::EntryAttachment, &[CardId(7)]);
         }
         settle(&mut game);
+        let active = all_seats(&game);
+        let mut game = restore_snapshot(&game, &game.snapshot().unwrap());
+        assert_eq!(all_seats(&game), active);
         let decision = Driver::request(&mut game, u64::MAX);
         assert_eq!(decision.player, PlayerId(0));
         assert_eq!(decision.reason, Reason::Priority);
@@ -887,21 +947,58 @@ fn cor14_simultaneous_grants_keep_priority_positions_independent_of_physical_ids
                     return None;
                 };
                 let source = game.definition(grant.grantor.card).unwrap();
-                Some((index, source.name.clone()))
+                let handle = game.handle_for(decision.player, grant.grantor).unwrap();
+                Some((index, source.name.clone(), handle))
             })
             .collect::<Vec<_>>();
-        (initial, inspected, indexed)
+        assert_eq!(indexed.len(), 2);
+        let activations = indexed
+            .iter()
+            .filter(|(_, name, _)| name == "Hermetic Study")
+            .map(|&(index, _, ref handle)| {
+                let mut game = game.fork();
+                Driver::answer(
+                    &mut game,
+                    1,
+                    Answer::Pick {
+                        picks: vec![vec![index as u32]],
+                    },
+                );
+                let target = Driver::request(&mut game, 1);
+                let answer = target.entity_targets(vec![mtg_core::TargetEntity::Player {
+                    player: PlayerId(2),
+                }]);
+                Driver::answer(&mut game, 1, answer);
+                let after_target = Driver::request(&mut game, 1);
+                if matches!(after_target.reason, Reason::Mana { .. }) {
+                    Driver::pay(&mut game, &[]);
+                }
+                assert_eq!(Driver::request(&mut game, 1).reason, Reason::Priority);
+                let stacked = all_seats(&game);
+                let invoked = stacked[0].view.stack[0].ability.as_ref().unwrap();
+                let ActivatedAbilityIdentity::Granted { grant } = &invoked.ability else {
+                    panic!("expected the selected grant on the stack");
+                };
+                assert_eq!(&grant.grantor, handle);
+                settle(&mut game);
+                assert_eq!(
+                    observation(&game, 0).view.players[2].life,
+                    Quantity::from(39)
+                );
+                (stacked, all_seats(&game))
+            })
+            .collect::<Vec<_>>();
+        (initial, inspected, active, indexed, activations)
     };
-    let (before_left, choose_left, left) = run(false);
-    let (before_right, choose_right, right) = run(true);
-    assert_eq!(before_left, before_right);
-    assert_eq!(choose_left, choose_right);
-    assert_eq!(left.len(), 2);
-    eprintln!("left priority positions {left:?}; right priority positions {right:?}");
-    assert_eq!(
-        left, right,
-        "one priority index selects a different granted ability"
-    );
+    for copies in [false, true] {
+        let left = run(false, copies);
+        let right = run(true, copies);
+        assert_eq!(left.4.len(), if copies { 2 } else { 1 });
+        assert!(
+            left == right,
+            "paired Aura observations or activation results differ"
+        );
+    }
 }
 
 #[test]
@@ -915,7 +1012,7 @@ fn cor14_effect_list_and_target_order_across_hidden_ids() {
         record!("2c09ca09-8e62-4fe3-9b3d-61573dd2ffbc"),
         record!("204f9afe-c20b-4933-b5cd-aa572784762a"),
     ]);
-    let run = |reverse: bool| {
+    let run = |reverse: bool, different_turns: bool| {
         let entrants = if reverse {
             ["Grizzly Bears", "Gemhide Sliver"]
         } else {
@@ -928,13 +1025,18 @@ fn cor14_effect_list_and_target_order_across_hidden_ids() {
         for _ in 0..9 {
             board = board.permanent_or_hand("Forest", 0, 0, false);
         }
-        let prepared = board
+        let mut board = board
             .permanent_or_hand("Overrun", 0, 0, true)
             .permanent_or_hand("Unsummon", 0, 0, true)
             .permanent_or_hand("Island", 0, 0, false)
             .library_card(entrants[0], 0)
-            .library_card(entrants[1], 0)
-            .prepare();
+            .library_card(entrants[1], 0);
+        if different_turns {
+            board = board
+                .permanent_or_hand("Grizzly Bears", 0, 0, true)
+                .libraries("Island", 2);
+        }
+        let prepared = board.prepare();
         let mut config = prepared.config.clone();
         if reverse {
             config
@@ -944,11 +1046,50 @@ fn cor14_effect_list_and_target_order_across_hidden_ids() {
                 .unwrap()
                 .swap(0, 1);
         }
+        if different_turns {
+            let library = config.initial.libraries.get_mut(&PlayerId(0)).unwrap();
+            let draw = library.pop().unwrap();
+            library.insert(0, draw);
+        }
         let mut game = Game::new(witness_scenario(catalog.clone(), config));
         let before = all_seats(&game);
+        if different_turns {
+            Driver::cast(&mut game, CardId(15));
+            Driver::pay(&mut game, &[1, 2]);
+            settle(&mut game);
+            for _ in 0..250 {
+                let request = Driver::request(&mut game, 1);
+                if game.state.rules.turn.number == 5
+                    && game.state.rules.turn.step == TurnStep::PrecombatMain
+                {
+                    break;
+                }
+                let answer = match request.reason {
+                    Reason::Priority => request
+                        .pick_one(&Candidate::Action {
+                            action: Action::Pass,
+                        })
+                        .unwrap(),
+                    Reason::Attackers => request.attack(vec![]),
+                    _ => panic!("unexpected turn-boundary decision: {:?}", request.reason),
+                };
+                game.respond(request.player, request.id, answer).unwrap();
+            }
+            assert_eq!(game.state.rules.turn.number, 5);
+            assert_eq!(game.state.rules.turn.step, TurnStep::PrecombatMain);
+        }
         cast(&mut game, 4);
-        let picks = library(&game, 0);
+        let picks = if different_turns {
+            vec![CardId(if reverse { 14 } else { 13 })]
+        } else {
+            library(&game, 0)
+        };
         take(&mut game, Reason::ChooseInspected, &picks);
+        if different_turns {
+            let order = next_choice(&mut game);
+            assert_eq!(order.reason, Reason::OrderLibraryBottom);
+            Driver::answer(&mut game, 1, Answer::Order { order: vec![0, 1] });
+        }
         settle(&mut game);
         let after_entry = all_seats(&game);
         Driver::cast(&mut game, CardId(10));
@@ -992,7 +1133,12 @@ fn cor14_effect_list_and_target_order_across_hidden_ids() {
         }
         (before, after_entry, installed, after)
     };
-    assert_eq!(run(false), run(true));
+    for different_turns in [false, true] {
+        assert!(
+            run(false, different_turns) == run(true, different_turns),
+            "effect observations differ with different_turns={different_turns}"
+        );
+    }
 }
 
 #[test]
@@ -1323,4 +1469,106 @@ fn cor14_light_up_the_stage_orders_its_permission_per_seat() {
         run(["Grizzly Bears", "Storm Crow"]),
         run(["Storm Crow", "Grizzly Bears"])
     );
+}
+
+/// The grantor and the bearer are different facts. Two equally labelled
+/// triggers from one grantor identify their different bearers.
+#[test]
+fn cor14_granted_trigger_options_name_the_bearer() {
+    use mtg_core::TriggerSourceRef;
+
+    let catalog = catalog(&[
+        COLLECTED_COMPANY,
+        record!("2bc3d5b2-076f-4e01-87be-28d7eb70a2db"),
+        record!("2c09ca09-8e62-4fe3-9b3d-61573dd2ffbc"),
+        record!("bd47398d-da35-4a09-8754-771af91b14f4"),
+    ]);
+    let play = |reverse| {
+        let (first, second) = if reverse {
+            ("Gemhide Sliver", "Manaweft Sliver")
+        } else {
+            ("Manaweft Sliver", "Gemhide Sliver")
+        };
+        let prepared = Board::new(catalog.clone(), "cor14-granted-trigger")
+            .seats(4)
+            .step(TurnStep::PrecombatMain)
+            .permanent_or_hand("Collected Company", 0, 0, true)
+            .permanent_or_hand("Forest", 0, 0, false)
+            .permanent_or_hand("Forest", 0, 0, false)
+            .permanent_or_hand("Forest", 0, 0, false)
+            .permanent_or_hand("Forest", 0, 0, false)
+            .permanent_or_hand("Dormant Sliver", 0, 0, false)
+            .library_card(first, 0)
+            .library_card(second, 0)
+            .library_card("Island", 0)
+            .library_card("Island", 0)
+            .prepare();
+        let mut config = prepared.config.clone();
+        if reverse {
+            config
+                .initial
+                .libraries
+                .get_mut(&PlayerId(0))
+                .unwrap()
+                .swap(0, 1);
+        }
+        let mut game = Game::new(witness_scenario(catalog.clone(), config));
+        let initial = all_seats(&game);
+        cast(&mut game, 4);
+        let picks = library(&game, 0)
+            .into_iter()
+            .filter(|id| id.0 < 8)
+            .collect::<Vec<_>>();
+        take(&mut game, Reason::ChooseInspected, &picks);
+        let order = next_choice(&mut game);
+        if order.reason == Reason::OrderLibraryBottom {
+            Driver::answer(&mut game, 1, Answer::Order { order: vec![0, 1] });
+        }
+        let order = next_choice(&mut game);
+        assert_eq!(order.reason, Reason::OrderTriggers);
+        assert_eq!(order.player, PlayerId(0));
+        let pending = all_seats(&game);
+        let grantor = game
+            .handle_for(order.player, Driver::object(&game, 5))
+            .unwrap();
+        let labels = &pending[0].decision_context.as_ref().unwrap().candidates;
+        assert_eq!(labels.len(), 2);
+        assert_eq!(labels[0].text, labels[1].text);
+        let bearers = labels
+            .iter()
+            .map(|label| {
+                assert_eq!(
+                    label.source.as_ref().unwrap().object.as_ref(),
+                    Some(&grantor)
+                );
+                let Some(TriggerSourceRef {
+                    object,
+                    gone: false,
+                }) = &label.trigger_source
+                else {
+                    panic!("expected the trigger's bearer");
+                };
+                object.clone()
+            })
+            .collect::<Vec<_>>();
+        assert_ne!(bearers[0], bearers[1]);
+        // Other seats have no pending-trigger observation or alias number
+        // for this order question, even when it is restored cold.
+        let snapshot = game.snapshot().unwrap();
+        let state: serde_json::Value = serde_json::from_str(&snapshot).unwrap();
+        assert_eq!(state["state"]["visibility"][0]["next_trigger_handle"], 2);
+        for viewer in 1..4 {
+            let knowledge = &state["state"]["visibility"][viewer];
+            assert!(knowledge.get("next_trigger_handle").is_none());
+            assert!(knowledge.get("trigger_handles").is_none());
+        }
+        game = restore_snapshot(&game, &snapshot);
+        assert_eq!(all_seats(&game), pending);
+        game.respond(order.player, order.id, Answer::Order { order: vec![0, 1] })
+            .unwrap();
+        let stacked = all_seats(&game);
+        settle(&mut game);
+        (initial, pending, stacked, all_seats(&game))
+    };
+    assert_eq!(play(false), play(true));
 }

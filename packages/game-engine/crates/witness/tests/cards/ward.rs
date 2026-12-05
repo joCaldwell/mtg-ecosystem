@@ -653,5 +653,56 @@ fn cor14_ward_distinguishes_genuine_storm_copies() {
     };
     assert_eq!(copy.handle.as_ref(), Some(&handles[0]));
     settle(&mut g);
-    assert_eq!(g.state.rules.objects[&guard.card].marked_damage, 1.into());
+    assert_eq!(zone(&g, 3), Zone::Graveyard { owner: P1 });
+}
+
+/// An invocation that never reaches publication does not use a seat's
+/// stack-handle counter. Numbering follows disclosures across departures.
+#[test]
+fn cor14_unpublished_stack_ids_leave_no_handle_gap() {
+    use mtg_core::{Budget, QueryResult, QueryValue};
+
+    let play = |skip: bool| {
+        let mut game = game(
+            board(3)
+                .permanent_or_hand("Unsummon", 0, 0, true)
+                .permanent_or_hand("Unsummon", 0, 0, true)
+                .permanent_or_hand("Island", 0, 0, false)
+                .permanent_or_hand("Island", 0, 0, false)
+                .permanent_or_hand("Grizzly Bears", 1, 1, false)
+                .permanent_or_hand("Grizzly Bears", 1, 1, false),
+        );
+        let observations = |game: &Game| {
+            (0..3)
+                .map(
+                    |viewer| match game.observe(PlayerId(viewer), Budget::unlimited()) {
+                        QueryResult::Complete(QueryValue::Observation(observation)) => observation,
+                        other => panic!("expected observation, got {other:?}"),
+                    },
+                )
+                .collect::<Vec<_>>()
+        };
+        cast_on(&mut game, 0, 4, &[2]);
+        assert_eq!(Driver::request(&mut game, 1).reason, Reason::Priority);
+        let first = observations(&game);
+        assert!(next_choice(&mut game).is_none());
+        if skip {
+            // Model a private allocation that was discarded before the
+            // publication boundary, with no live entry or permitted row.
+            game.state.rules.next_stack_id += 1;
+        }
+        cast_on(&mut game, 1, 5, &[3]);
+        assert_eq!(Driver::request(&mut game, 1).reason, Reason::Priority);
+        let second = observations(&game);
+        for (prior, current) in first.iter().zip(&second) {
+            assert!(prior.view.stack[0].handle.is_some());
+            assert!(current.view.stack[0].handle.is_some());
+            assert_ne!(prior.view.stack[0].handle, current.view.stack[0].handle);
+        }
+        (first, second)
+    };
+    assert!(
+        play(false) == play(true),
+        "unpublished stack id affected a view"
+    );
 }

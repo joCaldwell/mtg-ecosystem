@@ -162,7 +162,7 @@ fn described_face_source(
         Some(face) => txn.face_definition(object.card, face).ok()?,
         None => txn.copiable_definition(object).ok()?,
     };
-    let granted = txn.granted_mana_abilities(object).ok()?;
+    let mut granted = txn.granted_mana_abilities(object).ok()?;
     if kind == DecisionSourceKind::ManaAbility
         && !granted.is_empty()
         && (ability.is_none() || definition.mana_abilities.is_empty())
@@ -174,6 +174,9 @@ fn described_face_source(
             .as_ref()
             .map(|labels| labels.text.clone())
             .filter(|text| !text.is_empty());
+        ability_layers::order_grant_offers(txn, &mut granted, |(key, _)| {
+            Some((*key, txn.handle_for(viewer, key.grantor).ok()?))
+        });
         let lines = granted
             .iter()
             .map(|(grant, _)| txn.granted_line(*grant, None))
