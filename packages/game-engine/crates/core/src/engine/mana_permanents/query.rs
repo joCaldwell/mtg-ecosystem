@@ -362,51 +362,102 @@ fn mana_receipt_tap_matches(
         .costs
         .chosen()
         .filter(|cost| cost.action == ChosenCostAction::Tap);
-    match (chosen, receipt.tapped_other) {
-        (None, None) => receipt.tapped_other_before.is_none(),
-        (Some(cost), Some(object)) if object == receipt.source.object => {
+    let Some(cost) = chosen else {
+        return receipt.written_taps.is_empty();
+    };
+    u32::try_from(receipt.written_taps.len()) == Ok(cost.count)
+        && receipt.written_taps.iter().all(|tap| {
+            let before = if tap.object == receipt.source.object {
+                if ability.taps_source() || cost.another || tap.before.is_some() {
+                    return false;
+                }
+                &receipt.source
+            } else {
+                let Some(before) = tap.before.as_deref() else {
+                    return false;
+                };
+                before
+            };
             let facts = super::triggers::Frozen {
-                facts: &receipt.source,
-                token: txn.state.rules.tokens.contains_key(&object.card),
+                facts: before,
+                token: txn.state.rules.tokens.contains_key(&tap.object.card),
                 commander: None,
                 live: true,
             };
-            !ability.taps_source()
-                && !cost.another
-                && receipt.tapped_other_before.is_none()
-                && !receipt.source.tapped
-                && crate::query::is_controlled_permanent(&facts, receipt.player)
+            crate::query::is_controlled_permanent(&facts, receipt.player)
                 && crate::query::matches_battlefield_pred(&facts, receipt.player, &cost.filter)
                     .is_yes()
+        })
+}
+
+fn validate_written_taps(txn: &RulesTxn, receipt: &ManaActivationReceipt) -> Result<(), String> {
+    let Some(first) = receipt.written_taps.first() else {
+        return Ok(());
+    };
+    let [term, 0] = first.event.occurrence.path.as_slice() else {
+        return Err("invalid written mana tap position".into());
+    };
+    let batch = first.event.occurrence.batch;
+    let expected_term = if let Some(own) = &receipt.own_tap {
+        if own.member != 0 || own.occurrence.batch != batch {
+            return Err("invalid own tap beside written mana tap".into());
         }
-        // CR 602.2b: another permanent was untapped, controlled by the
-        // activating player and matched the cost's filter as the
-        // activation began.
-        (Some(cost), Some(object)) => {
-            receipt
-                .tapped_other_before
-                .as_deref()
-                .is_some_and(|before| {
-                    let facts = super::triggers::Frozen {
-                        facts: before,
-                        token: txn.state.rules.tokens.contains_key(&object.card),
-                        commander: None,
-                        live: true,
-                    };
-                    before.object == object
-                        && before.zone == Zone::Battlefield
-                        && !before.tapped
-                        && crate::query::is_controlled_permanent(&facts, receipt.player)
-                        && crate::query::matches_battlefield_pred(
-                            &facts,
-                            receipt.player,
-                            &cost.filter,
-                        )
-                        .is_yes()
-                })
+        match own.occurrence.path.as_slice() {
+            [0] => 1,
+            [1] => 0,
+            _ => return Err("invalid own tap beside written mana tap".into()),
         }
-        _ => false,
+    } else {
+        0
+    };
+    if *term != expected_term
+        || receipt.cost_events.len()
+            != receipt.written_taps.len() + usize::from(receipt.own_tap.is_some())
+        || !receipt
+            .written_taps
+            .windows(2)
+            .all(|taps| taps[0].object.card < taps[1].object.card)
+    {
+        return Err("invalid written mana tap group".into());
     }
+    for (index, tap) in receipt.written_taps.iter().enumerate() {
+        if tap.event.member != 0
+            || tap.event.occurrence.batch != batch
+            || tap.event.occurrence.path
+                != [
+                    *term,
+                    u32::try_from(index).map_err(|_| "written mana tap count")?,
+                ]
+            || !receipt.cost_events.contains(&tap.event)
+        {
+            return Err("invalid written mana tap event".into());
+        }
+        let before = match &tap.before {
+            None if tap.object == receipt.source.object => &receipt.source,
+            Some(before) if tap.object != receipt.source.object => before,
+            _ => return Err("invalid written mana tap evidence".into()),
+        };
+        if before.object != tap.object
+            || before.zone != Zone::Battlefield
+            || before.phased_out.is_some()
+            || before.tapped
+            || before.controller != receipt.player
+            || txn
+                .state
+                .rules
+                .objects
+                .get(&tap.object.card)
+                .is_some_and(|object| object.id.incarnation < tap.object.incarnation)
+        {
+            return Err("invalid written mana tap facts".into());
+        }
+        if txn.definition(tap.object.card).is_ok() {
+            txn.validate_fact_identity(before)?;
+        } else {
+            RulesTxn::validate_fact_counters(before)?;
+        }
+    }
+    Ok(())
 }
 
 fn mana_receipt_can_pay_with_written_tap(txn: &RulesTxn, receipt: &ManaActivationReceipt) -> bool {
@@ -469,7 +520,10 @@ fn validate_mana_condition_receipt(
     {
         return Err("invalid mana receipt counters".into());
     }
-    if receipt.tapped_other == Some(source) && !txn.mana_receipt_can_pay_with_written_tap(receipt) {
+    validate_written_taps(txn, receipt)?;
+    if receipt.written_taps.iter().any(|tap| tap.object == source)
+        && !txn.mana_receipt_can_pay_with_written_tap(receipt)
+    {
         return Err("mana receipt source cannot be its written tap subject".into());
     }
     txn.validate_mana_receipt_ability(receipt)?;
