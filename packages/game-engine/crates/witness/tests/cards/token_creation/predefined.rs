@@ -107,7 +107,9 @@ fn blood_fountain_lends_its_blood_no_card_traits_and_pays_through_exile() {
             .permanent_or_hand("Swamp", 0, 0, false)
             .permanent_or_hand("Island", 0, 0, false)
             .permanent_or_hand("Rest in Peace", 1, 1, false)
-            .permanent_or_hand("Grizzly Bears", 0, 0, true),
+            .permanent_or_hand("Grizzly Bears", 0, 0, true)
+            .permanent_or_hand("Swamp", 1, 1, false)
+            .permanent_or_hand("Grizzly Bears", 1, 1, true),
     );
     Driver::cast(&mut g, CardId(0));
     Driver::pay(&mut g, &[1]);
@@ -137,6 +139,17 @@ fn blood_fountain_lends_its_blood_no_card_traits_and_pays_through_exile() {
         g.respond(P1, decision.id, decision.pick_one(&offered).unwrap())
             .is_err()
     );
+    let mut opponent_priority = g.fork();
+    select(
+        &mut opponent_priority,
+        &decision,
+        &Candidate::Action {
+            action: Action::Pass,
+        },
+    );
+    let opponent = Driver::request(&mut opponent_priority, 1);
+    assert_eq!((opponent.player, opponent.reason), (P1, Reason::Priority));
+    assert!(!opponent.candidates.contains(&offered));
     let mut tapped = g.fork();
     tapped
         .state
@@ -181,6 +194,8 @@ fn blood_fountain_lends_its_blood_no_card_traits_and_pays_through_exile() {
             if appearance.object == Some(blood.id)
     )));
     assert!(hand(&g).is_empty());
+    let settled = g.snapshot().unwrap();
+    Game::restore(g.prepared.as_ref().clone(), &settled).unwrap();
     for (field, forged) in [
         (
             "destination",
@@ -188,7 +203,7 @@ fn blood_fountain_lends_its_blood_no_card_traits_and_pays_through_exile() {
         ),
         ("redirect", serde_json::Value::Null),
     ] {
-        let mut snapshot: Snapshot = serde_json::from_str(&g.snapshot().unwrap()).unwrap();
+        let mut snapshot: Snapshot = serde_json::from_str(&settled).unwrap();
         let mut stack = serde_json::to_value(&*snapshot.state.rules.stack).unwrap();
         let choice = stack[0]["chosen_payment"]
             .as_array_mut()
