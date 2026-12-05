@@ -178,7 +178,7 @@ pub enum ResolvedEffectKind {
     PreventDamage {
         kind: mtg_contracts::kir::DamageKindFilter,
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        to: Option<TargetEntity>,
+        to: Option<Vec<TargetEntity>>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         by: Option<damage_rules::PreventedSources>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -207,6 +207,7 @@ pub struct PreparedDamage {
     pub id: DamageId,
     pub source: ObjectBefore,
     pub controller: PlayerId,
+    pub original_recipient: DamageRecipient,
     pub recipient: DamageRecipient,
     pub original_amount: Quantity,
     pub amount: Quantity,
@@ -222,6 +223,8 @@ pub struct DamageApplication {
     pub before: Quantity,
     pub after: Quantity,
     pub prevented: Quantity,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recipient_after: Option<DamageRecipient>,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

@@ -12,9 +12,9 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
 use mtg_contracts::kir::{
-    Atom, Cmp, Cond, DamageEvent, DamageKindFilter, DamageModification, DamageRecipients, Pred,
-    PreventionAmount, PreventionShield, PreventionSources, Ref, ResolvedPrevention, Scope,
-    StaticRule,
+    Atom, Cmp, Cond, DamageEvent, DamageKindFilter, DamageModification, DamageRecipients, DamageTo,
+    PlayerExpr, Pred, PreventionAmount, PreventionShield, PreventionSources, Ref,
+    ResolvedPrevention, Scope, StaticRule,
 };
 
 /// CR 609.7a, 615.1: the sources whose damage a resolved prevention
@@ -154,8 +154,8 @@ impl RulesTxn {
         damage_unpreventable(self, kind, d)
     }
 
-    /// CR 615.1, 615.10, 614.1a: the amount a live static prevention or
-    /// damage replacement leaves of `d`, and the damage it prevented.
+    /// CR 614.1a, 614.9, 615.1: the new amount, prevented amount, and any
+    /// recipient change from a live static damage rule.
     #[inline]
     pub(super) fn static_damage_application(
         &self,
@@ -163,7 +163,7 @@ impl RulesTxn {
         d: &PreparedDamage,
         source: ObjectId,
         ability: u32,
-    ) -> Result<(Quantity, Quantity), String> {
+    ) -> Result<(Quantity, Quantity, Option<DamageRecipient>), String> {
         static_damage_application(self, kind, d, source, ability)
     }
 
@@ -233,6 +233,7 @@ fn damage_rule(ability: &StaticAbility) -> Option<(&StaticRule, Option<&Cond>)> 
         && matches!(
             rule,
             StaticRule::PreventDamage { .. }
+                | StaticRule::RedirectDamage { .. }
                 | StaticRule::ModifyDamage { .. }
                 | StaticRule::DamageCantBePrevented { .. }
         ))
@@ -288,7 +289,9 @@ fn static_damage_keys(txn: &RulesTxn) -> Result<Vec<EffectKey>, String> {
         .filter(|(.., rule)| {
             matches!(
                 rule,
-                StaticRule::PreventDamage { .. } | StaticRule::ModifyDamage { .. }
+                StaticRule::PreventDamage { .. }
+                    | StaticRule::RedirectDamage { .. }
+                    | StaticRule::ModifyDamage { .. }
             )
         })
         .map(|(source, ability, ..)| EffectKey::StaticAbility { source, ability })
@@ -460,19 +463,50 @@ fn static_damage_application(
     d: &PreparedDamage,
     source: ObjectId,
     ability: u32,
-) -> Result<(Quantity, Quantity), String> {
+) -> Result<(Quantity, Quantity, Option<DamageRecipient>), String> {
     let (holder, rule) = txn
         .live_damage_rule(source, ability)?
         .ok_or("static damage rule no longer applies")?;
     let event = match rule {
-        StaticRule::PreventDamage { event, .. } | StaticRule::ModifyDamage { event, .. } => event,
+        StaticRule::PreventDamage { event, .. }
+        | StaticRule::RedirectDamage { event, .. }
+        | StaticRule::ModifyDamage { event, .. } => event,
         _ => return Err("not a damage candidate".into()),
     };
     if !txn.damage_event_matches(event, holder, kind, d)? {
         return Err("static damage rule does not match".into());
     }
-    RulesTxn::static_rule_amounts(rule, &d.amount)
+    if let StaticRule::RedirectDamage { to, .. } = rule {
+        let recipient = redirect_recipient(to, holder.id, holder.attached_to)
+            .ok_or("redirect has no recipient")?;
+        // CR 614.9: an impossible redirect has no effect and is not offered.
+        if recipient == d.recipient
+            || !txn
+                .recipient_chooser(&recipient)?
+                .is_some_and(|player| txn.is_live(player))
+        {
+            return Err("redirect recipient cannot receive damage".into());
+        }
+        return Ok((d.amount.clone(), Quantity::zero(), Some(recipient)));
+    }
+    let (after, prevented) = RulesTxn::static_rule_amounts(rule, &d.amount)?;
+    Ok((after, prevented, None))
 }
+
+/// CR 301.5f, 303.4m, 614.9: the exact source or attached incarnation.
+pub(super) fn redirect_recipient(
+    to: &Ref,
+    source: ObjectId,
+    attached_to: Option<AttachmentHost>,
+) -> Option<DamageRecipient> {
+    let object = match to {
+        Ref::Source => source,
+        Ref::AttachedTo => attached_to.and_then(AttachmentHost::object)?,
+        _ => return None,
+    };
+    Some(DamageRecipient::Permanent { object })
+}
+
 fn static_rule_amounts(
     rule: &StaticRule,
     before: &Quantity,
@@ -515,7 +549,11 @@ fn resolved_prevention_application(
     else {
         return Err("not a prevention effect".into());
     };
-    if !kind_matches(*kind, tx.kind) || to.as_ref().is_some_and(|to| *to != d.recipient.entity()) {
+    if !kind_matches(*kind, tx.kind)
+        || to
+            .as_ref()
+            .is_some_and(|to| !to.contains(&d.recipient.entity()))
+    {
         return Err("prevention does not match".into());
     }
     let source = match by {
@@ -558,11 +596,28 @@ fn prevention_kind(
     let legal = |slot: u32| frame.legal_targets.get(slot as usize) == Some(&true);
     let to = match &prevention.to {
         None => None,
-        Some(Ref::Target { slot }) => {
+        Some(DamageTo::Ref {
+            who: Ref::Target { slot },
+        }) => {
             if !legal(*slot) {
                 return Ok(None);
             }
-            Some(txn.directed_damage_target(entry, *slot)?)
+            Some(vec![txn.directed_damage_target(entry, *slot)?])
+        }
+        Some(DamageTo::Players { players }) => {
+            let mut seats = match players {
+                PlayerExpr::EachPlayer => txn.live_players(),
+                who if who.is_you() => vec![entry.controller],
+                _ => return Err("unaudited shielded players".into()),
+            };
+            seats.retain(|player| txn.is_live(*player));
+            seats.sort_unstable();
+            Some(
+                seats
+                    .into_iter()
+                    .map(|player| TargetEntity::Player { player })
+                    .collect(),
+            )
         }
         Some(_) => return Err("unaudited shielded recipient".into()),
     };
@@ -598,10 +653,10 @@ fn prevention_kind(
 fn prevention_object(kind: &ResolvedEffectKind) -> Option<ObjectId> {
     match kind {
         ResolvedEffectKind::PreventDamage {
-            to: Some(TargetEntity::Object { object }),
+            to: Some(recipients),
             ..
-        }
-        | ResolvedEffectKind::PreventDamage {
+        } if let [TargetEntity::Object { object }] = recipients.as_slice() => Some(*object),
+        ResolvedEffectKind::PreventDamage {
             by: Some(PreventedSources::One { object }),
             ..
         } => Some(*object),

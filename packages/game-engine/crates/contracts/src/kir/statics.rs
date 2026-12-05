@@ -187,6 +187,11 @@ pub enum StaticRule {
         event: DamageEvent,
         prevent: PreventionAmount,
     },
+    /// CR 614.9: redirect the whole event to the source or its attached host.
+    RedirectDamage {
+        event: DamageEvent,
+        to: Ref,
+    },
     /// CR 614.1a, 120.8: "deals double/that much plus N damage instead" for
     /// each matching nonzero damage event, ordered with prevention under
     /// CR 616.1.
@@ -284,8 +289,8 @@ pub struct DamageEvent {
 }
 
 /// CR 120.1: the recipients a damage rule names. A player matches
-/// `players`; a permanent (only creatures are dealt damage here) matches
-/// `permanents`. At least one is present.
+/// `players`; a creature or planeswalker matches `permanents`.
+/// At least one is present.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DamageRecipients {
@@ -313,7 +318,8 @@ pub enum DamageModification {
 }
 
 /// CR 615.1, 615.7, 611.2a: a prevention effect a resolving spell or
-/// ability creates. `to` names an announced recipient and `by` the damage
+/// ability creates. `to` names an announced recipient or a player set.
+/// `by` names the damage
 /// source; absent parts match every recipient or source. `Next` is the
 /// CR 615.7 shield for exactly one recipient.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -322,7 +328,7 @@ pub struct ResolvedPrevention {
     pub kind: DamageKindFilter,
     pub shield: PreventionShield,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub to: Option<Ref>,
+    pub to: Option<DamageTo>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub by: Option<PreventionSources>,
 }
@@ -352,6 +358,32 @@ pub enum PreventionSources {
 /// Filters read nothing else.
 pub fn damage_source_pred_valid(filter: &Pred) -> bool {
     declaration_pred_valid(filter)
+}
+
+/// CR 120.1: every matching permanent must have a supported damageable type.
+pub fn damage_recipient_types_proved(filter: &Pred) -> bool {
+    let supported = |kind| matches!(kind, CardKind::Creature | CardKind::Planeswalker);
+    filter.0.iter().any(|atom| match atom {
+        Atom::Type { kind } => supported(*kind),
+        Atom::AnyType { kinds } => !kinds.is_empty() && kinds.iter().copied().all(supported),
+        Atom::AnyOf { alternatives } => {
+            !alternatives.is_empty() && alternatives.iter().all(damage_recipient_types_proved)
+        }
+        _ => false,
+    })
+}
+
+fn damage_recipient_scope_valid(event: &DamageEvent) -> bool {
+    event
+        .to
+        .as_ref()
+        .and_then(|to| to.permanents.as_ref())
+        .is_none_or(|scope| {
+            matches!(scope, Scope::Source)
+                || scope
+                    .filter()
+                    .is_some_and(|filter| damage_recipient_types_proved(&filter))
+        })
 }
 
 fn damage_scope_valid(scope: &Scope, d: &crate::Definition) -> bool {
@@ -560,6 +592,7 @@ impl StaticRule {
                 ReplacementRule::Damage { .. } | ReplacementRule::Destruction { .. } => vec![],
             },
             Self::PreventDamage { event, .. }
+            | Self::RedirectDamage { event, .. }
             | Self::ModifyDamage { event, .. }
             | Self::DamageCantBePrevented { event } => event.scopes().collect(),
             Self::RestrictStackActions
@@ -666,7 +699,7 @@ impl StaticEffect {
                 ..
             } => Capability::DamagePreventionV1,
             Self::Rule {
-                rule: StaticRule::ModifyDamage { .. },
+                rule: StaticRule::ModifyDamage { .. } | StaticRule::RedirectDamage { .. },
                 ..
             } => Capability::StaticDamageReplacementV1,
             Self::Rule {
@@ -2112,7 +2145,27 @@ impl crate::StaticAbility {
                                     && !m.as_fixed().is_some_and(Quantity::is_negative)
                             })
                     }
+                    StaticRule::RedirectDamage { event, to } => {
+                        if event.to.is_none() || !damage_recipient_scope_valid(event) {
+                            return invalid("replacement:damage_recipient:battle");
+                        }
+                        on_battlefield
+                            && damage_event_valid(event, definition)
+                            && match to {
+                                Ref::Source => true,
+                                Ref::AttachedTo => {
+                                    host_bound(&Scope::attached(Pred(vec![])), definition)
+                                }
+                                _ => false,
+                            }
+                    }
                     StaticRule::PreventDamage { event, prevent } => {
+                        // Preserve the existing per-event partial prevention
+                        // shapes, including "half" to you and your permanents.
+                        if *prevent == PreventionAmount::All && !damage_recipient_scope_valid(event)
+                        {
+                            return invalid("replacement:damage_recipient:battle");
+                        }
                         on_battlefield
                             && damage_event_valid(event, definition)
                             && match prevent {

@@ -179,6 +179,7 @@ fn prepare_combat_damage(txn: &mut RulesTxn, damage: Vec<DamageOccurrence>) -> R
                 id: DamageId(i as u32),
                 source: txn.object_before(d.source)?,
                 controller: d.controller,
+                original_recipient: d.recipient,
                 recipient: d.recipient,
                 original_amount: d.amount.clone(),
                 amount: d.amount,
@@ -339,6 +340,7 @@ fn damage_application(
         return Err("damage effect no longer applicable".into());
     }
     let mut qualification = None;
+    let mut recipient_after = None;
     let (after, prevented) = match &pair.effect {
         EffectKey::IntrinsicProtectionFromEverything { source } => {
             if d.recipient != (DamageRecipient::Permanent { object: *source })
@@ -396,7 +398,10 @@ fn damage_application(
                 effect_source: txn.object_before(*source)?,
                 damage_source: txn.damage_source_appearance(d)?,
             }));
-            txn.static_damage_application(tx.kind, d, *source, *ability)?
+            let (after, prevented, recipient) =
+                txn.static_damage_application(tx.kind, d, *source, *ability)?;
+            recipient_after = recipient;
+            (after, prevented)
         }
     };
     // CR 615.12: no prevention effect, protection included, prevents
@@ -411,6 +416,7 @@ fn damage_application(
         before: d.amount.clone(),
         after,
         prevented,
+        recipient_after,
     })
 }
 
@@ -424,6 +430,22 @@ fn damage_offer(
         .position(|p| *p == txn.state.rules.turn_owner)
         .ok_or("missing APNAP anchor")?;
     order.rotate_left(anchor);
+    // CR 616.1f, 616.2: finish the choices for the affected recipient
+    // that just applied an effect before selecting another in APNAP order.
+    // A redirect can expose a new shield (CR 615.7) while other simultaneous
+    // hits still need the original recipient's choices. The application
+    // prefix identifies that recipient even after its hit has moved.
+    let continuing = tx.applications.split_last().and_then(|(last, prior)| {
+        let hit = tx.entries.get(last.damage.0 as usize)?;
+        Some(
+            prior
+                .iter()
+                .rev()
+                .filter(|application| application.damage == last.damage)
+                .find_map(|application| application.recipient_after)
+                .unwrap_or(hit.original_recipient),
+        )
+    });
     let mut recipients: Vec<_> = vec![];
     for d in &tx.entries {
         if let Some(p) = txn.recipient_chooser(&d.recipient)? {
@@ -432,6 +454,7 @@ fn damage_offer(
     }
     recipients.sort_by_key(|(p, r)| {
         (
+            continuing != Some(*r),
             order.iter().position(|q| q == p).unwrap_or(4),
             match r {
                 DamageRecipient::Player { player } => (0, u32::from(player.0), 0),

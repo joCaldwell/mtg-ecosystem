@@ -1733,11 +1733,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                 ..
             } => {
                 if let Some(to) = &prevention.to {
-                    self.expect(
-                        to,
-                        &[RefKind::Object, RefKind::Player, RefKind::Entity],
-                        "shielded recipient",
-                    )?;
+                    self.damage_to(to)?;
                 }
                 match &prevention.by {
                     Some(PreventionSources::One { object }) => self

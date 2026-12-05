@@ -34,11 +34,11 @@ use std::collections::BTreeSet;
 
 const OBSERVATION_PIN: (u32, &str) = (
     119,
-    "0e8a483645bc0e5156cc2faeee45c71c8aaeb380626fb6b1108ebe1b563724a1",
+    "838641e4c855292102d8975736edcd1b42b82726b1b8479173776fc1a2c95696",
 );
 const SNAPSHOT_PIN: (u32, &str) = (
     151,
-    "98e9d14b612086bcfbc47844d712bac8cbd14dc6daa83aa9663d3c610cd5fb2e",
+    "895298860fa2e920d75c6fe29c444a0e35602b4cc0a6c329b990eafffd179ed3",
 );
 const WORK_PIN: (u32, &str) = (
     71,
@@ -2451,7 +2451,7 @@ fn snapshot_shape_fingerprint_is_pinned_to_snapshot_version() {
         .chain(library_entry_shapes())
         .chain(kernel_choice_shapes())
         .chain(intervening_comparison_shapes())
-        .chain([settled_action_shapes(), damage_settlement_shape()])
+        .chain([settled_action_shapes(), damage_settlement_shape(false), damage_settlement_shape(true)])
         .chain([
             pending_batch_shape(),
             suspended_random_selection_shape(),
@@ -2966,14 +2966,42 @@ fn batch_shape(game: &Game, receipts: Vec<(ProposedEvent, EventFacts)>) -> Trace
 }
 
 /// The bounded resolving outcome and detailed trace carry the same typed receipts.
-fn damage_settlement_shape() -> String {
+fn damage_settlement_shape(redirected: bool) -> String {
     let game = mid_resolution();
     let object = Driver::object(&game, 0);
     let player = PlayerId(1);
     let recipient = DamageRecipient::Player { player };
+    let final_recipient = if redirected {
+        DamageRecipient::Permanent { object }
+    } else {
+        recipient
+    };
     let transaction = DamageTransactionId(1);
     let damage = DamageId(0);
     let effect = EffectKey::Resolved { id: EffectId(1) };
+    let mut applications = vec![DamageApplication {
+        qualification: None,
+        damage,
+        effect: effect.clone(),
+        before: 4.into(),
+        after: 3.into(),
+        prevented: 1.into(),
+        recipient_after: None,
+    }];
+    if redirected {
+        applications.push(DamageApplication {
+            qualification: None,
+            damage,
+            effect: EffectKey::StaticAbility {
+                source: object,
+                ability: 0,
+            },
+            before: 3.into(),
+            after: 3.into(),
+            prevented: Quantity::zero(),
+            recipient_after: Some(final_recipient),
+        });
+    }
     let receipts = vec![(
         ProposedEvent::Damage {
             group: Box::new(DamageGroup {
@@ -2985,19 +3013,13 @@ fn damage_settlement_shape() -> String {
                     source_appearance: None,
                     source_handles: vec![],
                     controller: PlayerId(0),
-                    recipient,
+                    original_recipient: recipient,
+                    recipient: final_recipient,
                     original_amount: 4.into(),
                     amount: 3.into(),
-                    applied: vec![effect.clone()],
+                    applied: applications.iter().map(|row| row.effect.clone()).collect(),
                 }],
-                applications: vec![DamageApplication {
-                    qualification: None,
-                    damage,
-                    effect: effect.clone(),
-                    before: 4.into(),
-                    after: 3.into(),
-                    prevented: 1.into(),
-                }],
+                applications,
             }),
         },
         EventFacts {
@@ -3007,21 +3029,25 @@ fn damage_settlement_shape() -> String {
                     id: damage,
                     source: game.object_before(object).unwrap(),
                     controller: PlayerId(0),
-                    recipient,
+                    recipient: final_recipient,
                     amount: 3.into(),
                 }],
                 results: vec![DamageResult {
-                    recipient,
-                    previous: 40.into(),
-                    current: 37.into(),
+                    recipient: final_recipient,
+                    previous: if redirected { 0 } else { 40 }.into(),
+                    current: if redirected { 3 } else { 37 }.into(),
                 }],
-                commander_damage: vec![CommanderDamageResult {
-                    commander: object.card,
-                    recipient: player,
-                    amount: 3.into(),
-                    previous: 0.into(),
-                    current: 3.into(),
-                }],
+                commander_damage: if redirected {
+                    vec![]
+                } else {
+                    vec![CommanderDamageResult {
+                        commander: object.card,
+                        recipient: player,
+                        amount: 3.into(),
+                        previous: 0.into(),
+                        current: 3.into(),
+                    }]
+                },
                 cancelled: vec![DamageId(1)],
                 life_gains: vec![],
             }),

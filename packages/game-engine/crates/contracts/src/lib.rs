@@ -338,7 +338,7 @@ pub enum Capability {
     DamagePreventionV1,
     /// CR 615.7: resolved "prevent the next N damage" shields.
     DamageBudgetPreventionV1,
-    /// CR 614.1a: static damage-amount replacement.
+    /// CR 614.1a, 614.9: static replacement of a damage amount or recipient.
     StaticDamageReplacementV1,
     /// CR 614.1a, 614.16, 616.1: static token-creation and counter-placement
     /// quantity replacements.

@@ -342,12 +342,24 @@ fn project_effect<
             handle,
             origin,
             kind: *kind,
-            to_player: match to {
-                Some(TargetEntity::Player { player }) => Some(*player),
+            to_player: match to.as_deref() {
+                Some([TargetEntity::Player { player }]) => Some(*player),
                 _ => None,
             },
-            to_object: match to {
-                Some(TargetEntity::Object { object }) => Some(target_view(*object)?),
+            to_players: to
+                .as_ref()
+                .filter(|targets| targets.len() != 1)
+                .map(|targets| {
+                    targets
+                        .iter()
+                        .filter_map(|target| match target {
+                            TargetEntity::Player { player } => Some(*player),
+                            _ => None,
+                        })
+                        .collect()
+                }),
+            to_object: match to.as_deref() {
+                Some([TargetEntity::Object { object }]) => Some(target_view(*object)?),
                 _ => None,
             },
             by_object: match by {
@@ -425,6 +437,9 @@ fn visible_damage_effect_candidate(
             .1
         {
             mtg_contracts::kir::StaticRule::ModifyDamage { .. } => DamageEffectKind::ModifyDamage,
+            mtg_contracts::kir::StaticRule::RedirectDamage { .. } => {
+                DamageEffectKind::RedirectDamage
+            }
             _ => DamageEffectKind::PreventDamage,
         },
         EffectKey::Resolved { id } => match txn
@@ -507,6 +522,16 @@ fn visible_damage_effect_candidate(
             .clone(),
         amount_before: a.before.clone(),
         amount_after: a.after,
+        recipient_after: match a.recipient_after {
+            Some(DamageRecipient::Permanent { object }) => {
+                let handle = txn.handle_for(viewer, object)?;
+                Some(VisibleTarget {
+                    announced: handle.clone(),
+                    current: Some(handle),
+                })
+            }
+            _ => None,
+        },
     })
 }
 
