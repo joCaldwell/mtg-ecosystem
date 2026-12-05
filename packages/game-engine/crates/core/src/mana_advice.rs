@@ -1,16 +1,18 @@
 //! Finite public-information planner for the v16 mana pool. No native state,
 //! hidden hands, library order, receipts or query recovery data are consulted.
 use crate::query;
-use mtg_contracts::kir::{Amount, Pred, Ref, SetExpr, ZoneExpr};
+use mtg_contracts::kir::{
+    Amount, Atom, Change, Layer, Pred, Ref, Scope, SetExpr, SubtypeFamily, SubtypeOp, ZoneExpr,
+};
 use mtg_contracts::mana_spend::spend;
 use mtg_contracts::{
-    CardKind, Catalog, ChosenCostAction, Color, CostTerm, KeywordAbility, ManaAbility, ManaCost,
-    ManaLandController, ManaProduction, ManaReplacementCondition, ObjectCost, Quantity,
-    StaticEffect, basic_land_color,
+    CardKind, Catalog, ChosenCostAction, Color, CostTerm, Definition, FunctioningZone,
+    KeywordAbility, ManaAbility, ManaCost, ManaLandController, ManaProduction,
+    ManaReplacementCondition, ObjectCost, Quantity, StaticEffect, basic_land_color,
 };
 use mtg_view::{
-    GrantedAbilityId, ManaAbilityIdentity, ObjectHandle, PermittedView, PlayerId, VisibleEffect,
-    VisibleObject, Zone,
+    GrantedAbilityId, ManaAbilityIdentity, ObjectHandle, PermittedView, PlayerId, ResolvedChange,
+    VisibleEffect, VisibleObject, Zone,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -716,6 +718,129 @@ fn names_land(player: PlayerId, lands: ManaLandController, land_controller: Play
     }
 }
 
+#[derive(Default)]
+struct PossibleAbilityLoss<'a> {
+    all: BTreeSet<&'a str>,
+    printed: BTreeSet<&'a str>,
+}
+
+impl PossibleAbilityLoss<'_> {
+    fn intrinsic_is_proved(&self, object: &VisibleObject) -> bool {
+        !self.all.contains(object.handle.0.as_str())
+    }
+
+    fn printed_is_proved(&self, object: &VisibleObject) -> bool {
+        !object.face_down
+            && self.intrinsic_is_proved(object)
+            && !self.printed.contains(object.handle.0.as_str())
+    }
+}
+
+/// CR 613.1f and 305.7: omit printed text when a public ability removal or
+/// land-type setter could reach it. This screen only rules out recipients
+/// using stable public facts. It does not apply continuous effects.
+fn possible_ability_loss<'a>(
+    catalog: &Catalog,
+    view: &'a PermittedView,
+) -> PossibleAbilityLoss<'a> {
+    let mut loss = PossibleAbilityLoss::default();
+    let board = || {
+        view.objects
+            .iter()
+            .filter(|object| object.zone == Zone::Battlefield && !object.phased_out)
+    };
+    for effect in &view.effects {
+        if let VisibleEffect::Continuous {
+            targets, changes, ..
+        } = effect
+            && changes
+                .iter()
+                .any(|change| matches!(change, ResolvedChange::RemoveAllAbilities { .. }))
+        {
+            loss.all.extend(
+                targets
+                    .iter()
+                    .filter_map(|target| target.current.as_ref().map(|handle| handle.0.as_str())),
+            );
+        }
+    }
+    for holder in board().filter(|object| !object.face_down) {
+        let active = live::active_face(catalog, holder);
+        let roots = if active.is_some() {
+            &[][..]
+        } else {
+            catalog
+                .definition_by_oracle_id(&holder.oracle_id)
+                .map_or(catalog.definitions.as_slice(), std::slice::from_ref)
+        };
+        // Without an active-face proof, keep every checked possibility.
+        for definition in active.into_iter().chain(definition_faces(roots)) {
+            for ability in &definition.static_abilities {
+                if ability.functioning_zone != FunctioningZone::Battlefield {
+                    continue;
+                }
+                let StaticEffect::Continuous {
+                    affects, changes, ..
+                } = &ability.effect
+                else {
+                    continue;
+                };
+                let removed = if changes
+                    .iter()
+                    .any(|c| matches!(c, Change::RemoveAllAbilities { .. }))
+                {
+                    &mut loss.all
+                } else if changes.iter().any(|c| {
+                    matches!(
+                        c,
+                        Change::Subtypes {
+                            op: SubtypeOp::Set,
+                            family: SubtypeFamily::Land,
+                            ..
+                        }
+                    )
+                }) {
+                    &mut loss.printed
+                } else {
+                    continue;
+                };
+                let after_types = changes.iter().all(|change| change.layer() > Layer::Type);
+                removed.extend(board().filter_map(|object| {
+                    let possibly_affected = match affects {
+                        Scope::Source => holder.handle == object.handle,
+                        Scope::Matching { filter, .. } => {
+                            let other_host = affects.attachment().is_some()
+                                && holder
+                                    .attached_to
+                                    .as_ref()
+                                    .is_some_and(|host| host != &object.handle);
+                            !other_host
+                                && (!after_types
+                                    || !filter.0.iter().any(|atom| {
+                                        matches!(
+                                            atom,
+                                            Atom::Type { .. }
+                                                | Atom::NotType { .. }
+                                                | Atom::AnyType { .. }
+                                        ) && query::matches_atom(object, holder.controller, atom)
+                                            == query::Tri::No
+                                    }))
+                        }
+                    };
+                    possibly_affected.then_some(object.handle.0.as_str())
+                }));
+            }
+        }
+    }
+    loss
+}
+
+fn definition_faces(roots: &[Definition]) -> impl Iterator<Item = &Definition> {
+    roots
+        .iter()
+        .flat_map(|root| std::iter::once(root).chain(root.back_face.as_deref()))
+}
+
 /// CR 106.7 over the public battlefield, with the engine's semantics: each
 /// land's types seed from its intrinsic and defined productions, relative to
 /// its own controller; "could produce" lands then add the types of the lands
@@ -727,6 +852,7 @@ fn could_produce_table(
 ) -> BTreeMap<usize, (PlayerId, BTreeSet<Color>)> {
     let mut table = BTreeMap::new();
     let mut reads = vec![];
+    let loss = possible_ability_loss(catalog, view);
     for (index, o) in view.objects.iter().enumerate() {
         let Some(d) = catalog.definition_by_oracle_id(&o.oracle_id) else {
             continue;
@@ -735,14 +861,16 @@ fn could_produce_table(
         if o.zone != Zone::Battlefield || o.phased_out || !c.has_type(CardKind::Land) {
             continue;
         }
-        let mut types: BTreeSet<Color> = c
-            .subtypes
+        let intrinsic = loss.intrinsic_is_proved(o).then_some(&c.subtypes);
+        let mut types: BTreeSet<Color> = intrinsic
             .iter()
+            .flat_map(|subtypes| subtypes.iter())
             .filter_map(|s| basic_land_color(s))
             .collect();
         // CR 106.7, 113.10a: granted abilities are abilities the land has.
         let granted = granted_mana(o).map(|(_, a)| a);
-        for ability in d.mana_abilities.iter().chain(granted) {
+        let printed = loss.printed_is_proved(o).then_some(&d.mana_abilities);
+        for ability in printed.into_iter().flatten().chain(granted) {
             match &ability.production {
                 ManaProduction::LandsCouldProduce {
                     controller,
@@ -990,6 +1118,7 @@ fn plan_quote(
         scoped_mana.entry(unit.color).or_default().add(&unit.amount);
     }
     let mut sources = vec![];
+    let loss = possible_ability_loss(catalog, view);
     for (object_index, o) in view.objects.iter().enumerate() {
         if !controlled_permanent(view, o)
             || exclude == Some(&o.handle)
@@ -1017,6 +1146,7 @@ fn plan_quote(
             .unwrap_or_default();
         let printed = d
             .iter()
+            .filter(|_| loss.printed_is_proved(o))
             .flat_map(|d| d.mana_abilities.iter().enumerate())
             .map(|(index, a)| {
                 (
@@ -1112,7 +1242,7 @@ fn plan_quote(
                 }
             }
         }
-        if land && d.is_some() && available_tap(o) {
+        if land && d.is_some() && available_tap(o) && loss.intrinsic_is_proved(o) {
             for color in c
                 .subtypes
                 .iter()

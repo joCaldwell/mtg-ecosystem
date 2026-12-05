@@ -2349,6 +2349,64 @@ fn printed_sacrifice_pays_the_spell_only_when_needed() {
 }
 
 #[test]
+fn printed_mana_requires_a_public_proof_against_ability_loss() {
+    use mtg_core::testkit::{Board, Driver, FixtureCatalog, TurnStep};
+
+    let mut catalog = FixtureCatalog::Witness.get().clone();
+    let mtg_compiler::CompileResult::Lowered { definition } = compile_fixture(
+        mtg_compiler::fixtures::CURRENT_HEADER,
+        entry_record!("c1cbbda0-e02b-4b9c-8669-ea87ca629520"),
+    ) else {
+        panic!("frozen Dress Down fixture must lower");
+    };
+    insert_mana_fixture(&mut catalog, *definition);
+    let green = ManaCost {
+        generic: 0.into(),
+        colored: vec![Color::G],
+    };
+    let two_generic = ManaCost {
+        generic: 2.into(),
+        colored: vec![],
+    };
+    for dress_down in [false, true] {
+        let mut game = Game::new(
+            Board::new(catalog.clone(), "mana-policy-ability-loss")
+                .seats(2)
+                .step(TurnStep::PrecombatMain)
+                .permanent_or_hand("Llanowar Elves", 0, 0, false)
+                .permanent_or_hand("Sol Ring", 0, 0, false)
+                .permanent_or_hand("Dress Down", 1, 1, !dress_down)
+                .libraries("Forest", 4)
+                .prepare(),
+        );
+        Driver::request(&mut game, 1);
+        let QueryResult::Complete(QueryValue::Observation(observation)) =
+            game.observe(PlayerId(0), Budget::unlimited())
+        else {
+            panic!("public battlefield required");
+        };
+        let mut view = observation.view;
+        assert_eq!(
+            mana_policy::plan_for(&catalog, &view, &green, None).is_none(),
+            dress_down
+        );
+
+        let ring_id = mtg_core::testkit::oracle_id(&catalog, "Sol Ring");
+        let ring = view
+            .objects
+            .iter()
+            .position(|object| object.oracle_id == ring_id)
+            .unwrap();
+        let plan = mana_policy::plan_for(&catalog, &view, &two_generic, None).unwrap();
+        assert_eq!(plan[0].source, view.objects[ring].handle);
+        if dress_down {
+            view.objects[ring].characteristics = None;
+            assert!(mana_policy::plan_for(&catalog, &view, &two_generic, None).is_none());
+        }
+    }
+}
+
+#[test]
 fn mana_policy_stops_when_a_replaced_production_pays_the_cost() {
     use mtg_core::testkit::{Board, CardId, Driver, FixtureCatalog, TurnStep};
 

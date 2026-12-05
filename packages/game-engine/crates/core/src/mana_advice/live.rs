@@ -188,7 +188,10 @@ fn advice(catalog: &Catalog, observation: &Observation, limit: usize) -> Option<
 }
 
 /// CR 708.2, 709.3, 712.8, 715.4: only the proved face contributes text.
-fn active_face<'a>(catalog: &'a Catalog, object: &VisibleObject) -> Option<&'a Definition> {
+pub(super) fn active_face<'a>(
+    catalog: &'a Catalog,
+    object: &VisibleObject,
+) -> Option<&'a Definition> {
     if object.face_down {
         return None;
     }
