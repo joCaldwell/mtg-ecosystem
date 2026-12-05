@@ -15,15 +15,17 @@ export interface GameSessionProps {
   readonly requestFetch?: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
   /** Same-origin card image route; without it only public zones show images. */
   readonly cardImages?: string;
+  /** The product account, keying browser-local preferences such as phase stops. */
+  readonly account?: string;
 }
-function OwnedGameSession({ gameId, bootstrapFile, headingLevel = 2, interactive = true, requestFetch, cardImages }: GameSessionProps) {
+function OwnedGameSession({ gameId, bootstrapFile, headingLevel = 2, interactive = true, requestFetch, cardImages, account }: GameSessionProps) {
   const [session] = useState(() => browserCommandSession(protocolSchemaHash, {
     endpoint: `/api/games/${gameId}/native`, ...(requestFetch ? { requestFetch } : {}),
   }));
   const snapshot = useSyncExternalStore(session.subscribe, session.getSnapshot);
   const images = useMemo(() => cardImages ? ownOriginImages(cardImages) : undefined, [cardImages]);
   useEffect(() => { void session.join(bootstrapFile); return () => session.stop(); }, [session, bootstrapFile]);
-  return <LiveSessionTable session={session} snapshot={snapshot} headingLevel={headingLevel} interactive={interactive} {...(images ? { images } : {})} />;
+  return <LiveSessionTable session={session} snapshot={snapshot} headingLevel={headingLevel} interactive={interactive} {...(images ? { images } : {})} {...(account ? { account } : {})} />;
 }
 /** Router-free real session, separate from the captured preview. An imported
  * bootstrap never selects a proxy target; the host explicitly selects gameId. */
