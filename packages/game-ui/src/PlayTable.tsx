@@ -396,7 +396,7 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
             {model.player.zones.map((zone) => <ZoneView key={zone.id} zone={zone} />)}
           </div>}
           <div className={styles.piles} data-dim={board ? '' : undefined}>{model.piles.map((pile) => <PileView key={pile.id} pile={pile}
-            open={Boolean(overlay) && overlayPlacement === 'pile' && overlayAnchor === pile.id} />)}</div>
+            open={Boolean(overlay) && overlayPlacement !== 'dock' && overlayAnchor === pile.id} />)}</div>
         </aside>
         {overlay && overlayPlacement === 'pile' && <div className={styles.scrim} aria-hidden="true" />}
         {overlay && <div ref={overlayRef} className={styles.overlay} data-dock={overlayPlacement === 'dock' || undefined}

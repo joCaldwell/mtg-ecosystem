@@ -6,6 +6,7 @@ import { Banner, Button, Menu, Segmented, Tabs, useHotkeys, useLocalStorage, use
 import { CountPrompt } from "./CountPrompt.tsx";
 import { HotkeySheet } from "./HotkeySheet.tsx";
 import { LibraryLook, type LookPlaces } from "./LibraryLook.tsx";
+import { LIBRARY_VERBS, LibraryPanel, type LibraryVerb } from "./LibraryPanel.tsx";
 import { NewGameDialog } from "./NewGameDialog.tsx";
 import { drawOffer, type DrawOfferDeps } from "./drawOffer.ts";
 import { playtestActions, type DayNight, type Destination } from "./playAdapter.ts";
@@ -24,15 +25,13 @@ import type { PlaytestController } from "./usePlaytest.ts";
 import { ZoneViewer } from "./ZoneViewer.tsx";
 import styles from "./PlaytestTable.module.css";
 
-const COUNT_TITLES = { draw: "Draw cards", mill: "Mill cards", look: "Look at the top" } as const;
-const COUNT_VERBS = { draw: "Draw", mill: "Mill", look: "Look" } as const;
 /** How long a drawn card keeps its arrival mark. */
 const DRAWN_MARK_MS = 3000;
 /** How long a draw's toast offers Undo. */
 const DRAW_UNDO_MS = 3000;
 const DEFAULT_SETTINGS: TableSettings = { textCards: false, activation: "click" };
 type Build = (latest: PlaytestView) => PlaytestAction | null;
-type Dialogs = "restart" | "token" | "draw" | "mill" | "look" | "roll" | "proliferate" | "hotkeys" | null;
+type Dialogs = "restart" | "token" | "library" | "roll" | "proliferate" | "hotkeys" | null;
 const DAY_NIGHT: { value: DayNight; label: string }[] = [
   { value: "neither", label: "Neither" },
   { value: "day", label: "Day" },
@@ -92,10 +91,14 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
   const staged = useRef<LookPlaces | null>(null);
   const setLook = (ids: string[] | null) => { staged.current = null; setLookState(ids); };
   const [settings, setSettings] = useLocalStorage("playtest.table", decodeSettings, (x) => JSON.stringify(x));
-  // How many cards to look at, and to draw or mill, are remembered.
-  const [lookCount, setLookCount] = useLocalStorage("playtest.top", (raw) => raw ?? "3", (value) => value);
-  const [drawCount, setDrawCount] = useLocalStorage("playtest.count", (raw) => raw ?? "3", (value) => value);
-  // Focus returns to whatever opened the count prompt or the look (the library, or the table).
+  // The library panel remembers its last verb and count.
+  const [verb, setVerb] = useLocalStorage<LibraryVerb>("playtest.verb",
+    (raw) => LIBRARY_VERBS.includes(raw as LibraryVerb) ? raw as LibraryVerb : "look", (value) => value);
+  const [count, setCount] = useLocalStorage("playtest.count", (raw) => raw ?? "3", (value) => value);
+  // An open panel works on its own copy, taken when it opens: another tab's
+  // choices are remembered for the next panel, never changed under this one.
+  const [draft, setDraft] = useState<{ verb: LibraryVerb; count: string }>({ verb, count });
+  // Focus returns to whatever opened the library panel or the look (the library, or the table).
   const lookOpener = useRef<HTMLElement | null>(null);
   const hovered = useRef<string | null>(null);
   const { toast, dismiss } = useToast();
@@ -187,12 +190,17 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
     setLook(null);
     setViewer((open) => (open === zone && !search ? null : zone));
   };
-  const askCount = (kind: "draw" | "mill" | "look") => {
-    if (kind === "look" && !library.length) return;
+  /** Opens the library panel on a verb (Shift+D, Shift+M, S). */
+  const askCount = (kind: LibraryVerb) => {
+    setVerb(kind);
+    setDraft({ verb: kind, count });
     setViewer(null);
     lookOpener.current = document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : null;
-    setDialog(kind);
+    setDialog("library");
   };
+  const counting = dialog === "library";
+  const openLibrary = () => (counting ? setDialog(null) : askCount(verb));
+  const closePanel = () => { setDialog(null); returnFocus(); };
   const openToken = (seat: number) => { setTokenSeat(seat); setDialog("token"); };
   const askAttack = (ids: readonly string[], seat: number) => { setDialog(null); setSplitting({ ids, seat, value: String(ids.length) }); };
   const chooseDeck = (seat: number) => setDeckSeat(seat);
@@ -200,7 +208,7 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
   const boardShown = focusSeat > 0 && side === 0 && playing && opponentsOf(v)[focusSeat - 1]?.defeated_turn === null;
   const focusValid = focusSeat > 0 && (side === focusSeat || boardShown);
   useEffect(() => { if (focus !== null && !focusValid) setFocus(null); }, [focus, focusValid]);
-  const play = playtestActions(v, act, { viewing: viewer, openViewer, askCount, openToken, askAttack, chooseDeck }, boardShown ? focusSeat : side, side);
+  const play = playtestActions(v, act, { viewing: viewer, openViewer, openLibrary, openToken, askAttack, chooseDeck }, boardShown ? focusSeat : side, side);
   /** Shows a seat by its number, or yours with 0. */
   const showSeat = (seat: number) => () => {
     if (seat === 0) setFocus(null);
@@ -260,10 +268,11 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
     "=": onTargets((ids) => play.stepCounter(ids, 1)),
     "-": onTargets((ids) => play.stepCounter(ids, -1)),
     d: () => live && act({ type: "draw", count: 1, ...mine }),
-    "shift+d": () => live && askCount("draw"),
+    // The key that opens the panel must not type into its focused field.
+    "shift+d": (e) => { e.preventDefault(); if (live) askCount("draw"); },
     m: () => live && act({ type: "mill", count: 1, ...mine }),
-    "shift+m": () => live && askCount("mill"),
-    s: () => live && askCount("look"),
+    "shift+m": (e) => { e.preventDefault(); if (live) askCount("mill"); },
+    s: (e) => { e.preventDefault(); if (live) askCount("look"); },
     n: () => live && act({ type: "next-turn" }),
     u: () => live && act({ type: "untap-all", ...mine }),
     "mod+s": (e) => {
@@ -277,7 +286,8 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
     "shift+z": redo,
     "mod+z": (e) => { e.preventDefault(); undo(); },
     "mod+shift+z": (e) => { e.preventDefault(); redo(); },
-    escape: () => (viewer ? setViewer(null) : selectedIds.length || focus === null ? setSelection([]) : setFocus(null)),
+    // The panel's opener (the pile) may hold focus: Escape closes the panel first.
+    escape: () => (counting ? closePanel() : viewer ? setViewer(null) : selectedIds.length || focus === null ? setSelection([]) : setFocus(null)),
     0: showSeat(0),
     1: showSeat(1),
     2: showSeat(2),
@@ -319,17 +329,16 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
   );
 
   const closeViewer = useCallback(() => setViewer(null), []);
-  const counting = dialog === "draw" || dialog === "mill" || dialog === "look" ? dialog : null;
-  const countValue = counting === "look" ? lookCount : drawCount;
   function submitCount(n: number) {
     if (!counting || !live || busy) return;
-    (counting === "look" ? setLookCount : setDrawCount)(String(n));
+    setCount(String(n));
     setDialog(null);
-    if (counting === "look") {
+    const verb = draft.verb;
+    if (verb === "look") {
       setViewer(null);
       setLook(library.slice(0, n));
     } else {
-      act({ type: counting, count: n, ...mine });
+      act({ type: verb, count: n, ...mine });
       returnFocus();
     }
   }
@@ -398,8 +407,17 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
               onSubmit={(n) => { setSplitting(null); play.attack(splitting.ids.slice(-n), splitting.seat); }}
               onClose={() => setSplitting(null)} />
           ) : counting ? (
-            <CountPrompt key={counting} title={COUNT_TITLES[counting]} verb={COUNT_VERBS[counting]} value={countValue}
-              disabled={busy || !live} onChange={counting === "look" ? setLookCount : setDrawCount} onSubmit={submitCount}
+            <LibraryPanel verb={draft.verb} value={draft.count} onSubmit={submitCount}
+              onVerb={(next) => { setDraft({ ...draft, verb: next }); setVerb(next); }}
+              onChange={(next) => { setDraft({ ...draft, count: next }); setCount(next); }}
+              disabled={busy || !live || !library.length} actions={play.libraryActions().map((a) => ({
+                ...a, onSelect: () => {
+                  // Search opens the viewer; the top-revealed toggle keeps the panel open; any other command closes it, focus back on its opener.
+                  if (a.id === "search") setDialog(null);
+                  else if (a.id !== "top-revealed") closePanel();
+                  a.onSelect();
+                },
+              }))}
               onClose={(escaped) => { setDialog(null); if (escaped) returnFocus(); else lookOpener.current = null; }} />
           ) : look && !lookStale ? (
             <LibraryLook key={look.join(" ")} looked={look} staged={staged.current} card={card} playing={live} height={lookHeight}
