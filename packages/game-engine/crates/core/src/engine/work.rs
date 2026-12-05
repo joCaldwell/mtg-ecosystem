@@ -432,7 +432,7 @@ fn observation_unit(
     let viewer = b.view.viewer;
     if cursor < 4 {
         b.view.players.push(
-            txn.visible_player_indexed(PlayerId(cursor as u8), cache.projection(txn))
+            txn.visible_player_indexed(viewer, PlayerId(cursor as u8), cache.projection(txn))
                 .map_err(|_| QueryRejection::Invariant)?,
         );
     } else if cursor < 4 + txn.state.rules.objects.len() {

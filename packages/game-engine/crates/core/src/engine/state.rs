@@ -193,6 +193,8 @@ state_layout! {
         #[serde(default, skip_serializing_if = "triggers::is_zero")]
         next_trigger_id: u64,
         libraries: Shared<BTreeMap<PlayerId, Vec<CardId>>>,
+        /// CR 404.1: exact current incarnations, bottom to top for each owner.
+        graveyards: Shared<[Vec<ObjectId>; 4]>,
         combat: Vec<Attacker>,
         combat_declared: bool,
         /// CR 508.6, 702.121a: the players attacked directly by declared

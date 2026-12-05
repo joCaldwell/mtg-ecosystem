@@ -79,6 +79,7 @@ test('live table model uses permitted data, exact totals and keeps private hand 
   if (changed.state.status !== 'available') assert.fail();
   const card = changed.state.observation.view.objects.find(object => object.zone.zone === 'hand')!;
   card.zone = { zone: 'graveyard', owner: 0 };
+  changed.state.observation.view.players[0]!.graveyard = [card.handle];
   changed.state.observation.view.players[0]!.life = '9007199254740993';
   changed.state.observation.view.players[1]!.poison_counters = '9007199254740993';
   changed.state.observation.view.players[0]!.mana = { G: '9007199254740993' };
@@ -115,23 +116,49 @@ test('live table model uses permitted data, exact totals and keeps private hand 
   assert.ok(livePlayModel(changed, null)!.hand.cards.every(value => value.face.name === 'Unidentified card' && !value.face.image));
 });
 
-test('a graveyard shows a top card only when core order cannot matter; face-down shows only core characteristics', async () => {
+test('the graveyard top follows the engine pile order', async () => {
   const { livePlayModel } = await import('../web/src/presentation/live-play.ts');
   const changed = structuredClone(resume);
   if (changed.state.status !== 'available') assert.fail();
   const { view } = changed.state.observation;
-  const [first, second, third] = view.objects.filter(object => object.zone.zone === 'hand');
-  // The view lists objects by handle, not graveyard order.
-  first!.zone = { zone: 'graveyard', owner: 0 }; second!.zone = { zone: 'graveyard', owner: 0 };
-  third!.zone = { zone: 'battlefield' }; third!.face_down = true; third!.characteristics = null;
+  const [first, second, third] = view.objects.filter(object => object.zone.zone === 'hand').slice(0, 3);
+  for (const object of [first!, second!, third!]) object.zone = { zone: 'graveyard', owner: 0 };
+  view.players[0]!.graveyard = [third!.handle, first!.handle, second!.handle];
+  const pile = livePlayModel(changed, metadata)!.piles.find(pile => pile.id === 'graveyard')!;
+  assert.equal(pile.count, 3);
+  assert.equal(pile.top?.id, second!.handle);
+});
+
+test('the empty graveyard has no top card', async () => {
+  const { livePlayModel } = await import('../web/src/presentation/live-play.ts');
+  const pile = livePlayModel(resume, metadata)!.piles.find(pile => pile.id === 'graveyard')!;
+  assert.equal(pile.count, 0);
+  assert.equal(pile.top, null);
+});
+
+test('a graveyard handle missing from the view rejects the model', async () => {
+  const { livePlayModel } = await import('../web/src/presentation/live-play.ts');
+  const changed = structuredClone(resume);
+  if (changed.state.status !== 'available') assert.fail();
+  changed.state.observation.view.players[1]!.graveyard = ['unknown'];
+  assert.throws(() => livePlayModel(changed, metadata), /Graveyard handle/);
+});
+
+test('a face-down card shows only core characteristics', async () => {
+  const { livePlayModel } = await import('../web/src/presentation/live-play.ts');
+  const changed = structuredClone(resume);
+  if (changed.state.status !== 'available') assert.fail();
+  const { view } = changed.state.observation;
+  const downObject = view.objects.find(object => object.zone.zone === 'hand')!;
+  downObject.zone = { zone: 'battlefield' };
+  downObject.face_down = true;
+  downObject.characteristics = null;
   const table = livePlayModel(changed, metadata)!;
-  const graveyard = table.piles.find(pile => pile.id === 'graveyard')!;
-  assert.equal(graveyard.count, 2); assert.equal(graveyard.top, null);
-  const down = table.battlefield.flat().flatMap(lane => lane.cards).find(card => card.id === third!.handle)!;
+  const down = table.battlefield.flat().flatMap(lane => lane.cards).find(card => card.id === downObject.handle)!;
   assert.deepEqual(down.face, { name: 'Face-down', typeLine: null, stats: null });
   assert.equal(down.liveStats, undefined);
   // Without characteristics core does not say it is a creature.
-  assert.ok(!table.battlefield[0]![0]!.cards.some(card => card.id === third!.handle));
+  assert.ok(!table.battlefield[0]![0]!.cards.some(card => card.id === downObject.handle));
 });
 
 test('stack entries state their targets, X and chosen modes for a response', async () => {

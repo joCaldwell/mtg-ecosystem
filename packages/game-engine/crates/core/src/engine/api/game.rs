@@ -165,6 +165,17 @@ impl RulesTxn {
             })
             .collect();
         let opening_library_sizes = prepared.config.initial_library_sizes();
+        let mut graveyards: [Vec<ObjectId>; 4] = Default::default();
+        // A scenario's card list supplies the order of its preloaded piles.
+        for card in &prepared.config.cards {
+            if let Zone::Graveyard { owner } = card.zone {
+                graveyards[usize::from(owner.0)].push(ObjectId {
+                    card: card.id,
+                    incarnation: 0,
+                    face: CardFace::Front,
+                });
+            }
+        }
         let state = State {
             rules: RulesState::new(RulesTables {
                 mana_ability_uses: BTreeSet::new(),
@@ -194,6 +205,7 @@ impl RulesTxn {
                 resolution_triggers: Shared::default(),
                 next_trigger_id: 0,
                 libraries: prepared.config.initial.libraries.clone().into(),
+                graveyards: graveyards.into(),
                 combat: vec![],
                 combat_declared: false,
                 combat_defenders: vec![],

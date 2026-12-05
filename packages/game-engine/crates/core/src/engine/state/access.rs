@@ -59,6 +59,27 @@ impl RulesTxn {
         current(self, id)
     }
 
+    pub(in crate::engine) fn graveyard(&self, owner: PlayerId) -> &[ObjectId] {
+        &self.state.rules.graveyards[usize::from(owner.0)]
+    }
+
+    /// CR 400.7, 404.1: a departure removes only the current incarnation.
+    pub(in crate::engine) fn remove_graveyard_member(
+        &mut self,
+        object: ObjectId,
+        from: Zone,
+    ) -> Result<(), String> {
+        if let Zone::Graveyard { owner } = from {
+            let slot = self
+                .graveyard(owner)
+                .iter()
+                .position(|id| *id == object)
+                .ok_or("missing departing graveyard member")?;
+            self.rules_mut().graveyards[usize::from(owner.0)].remove(slot);
+        }
+        Ok(())
+    }
+
     /// This incarnation is present on the battlefield now (CR 400.7).
     #[inline]
     pub(crate) fn is_battlefield_object(&self, id: ObjectId) -> bool {

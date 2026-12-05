@@ -215,6 +215,7 @@ mod tests {
             players: vec![VisiblePlayer {
                 monarch: false,
                 exile: vec![],
+                graveyard: vec![],
                 library_shuffles: 0,
                 poison_counters: 0.into(),
                 energy_counters: 0.into(),

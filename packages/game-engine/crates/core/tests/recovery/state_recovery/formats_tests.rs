@@ -25,6 +25,7 @@
 //! credit and the frozen occurrence that caused both matches.
 //! The Saga chapter retains a counter placement receipt and its keyed amount.
 //! The delayed death sample retains its watched battlefield incarnation.
+//! A graveyard cast keeps its original slot and a nonempty pile.
 use super::*;
 use mtg_contracts::kir::{Atom, Pred};
 use mtg_contracts::{canonical, sha256};
@@ -34,19 +35,19 @@ use std::collections::BTreeSet;
 
 const OBSERVATION_PIN: (u32, &str) = (
     119,
-    "86d546e94349212eb9432bd456cd5737e59b34a4de7e853fc79e6fd9de936aae",
+    "3212bcf661a8b8f2fb724e2e432d7af8f4c49c273d9dda1c2f446cc0fd98b35a",
 );
 const SNAPSHOT_PIN: (u32, &str) = (
     151,
-    "5a7e616dc7a5321f9dd559657d72f8eb3b75955c3d6a05047f27a8835bb2ad7b",
+    "2a7f8a7006feb18f1723d6ade5a52cae6eaf7dce10fd54fb14c5874412ed8e20",
 );
 const WORK_PIN: (u32, &str) = (
     71,
-    "c4ddf4e8cc1789cc146f0645de6c4d3b7660b4dbbefb8880eeb378bdc697c42d",
+    "63e5d2f00f2a7d8c2af3cfb2219f9d0191d46f0096c9e722a13fbfa7081a7531",
 );
 const CAPTURE_PIN: (u32, &str) = (
     3,
-    "bc3720d79eb68fbed7b2bdbe6417b12fdce12732aed6937cdc62952f73fc7b24",
+    "85179be0f3dee3aa0187aae92b07286a681f80667261c8ed734812fa5cff8c21",
 );
 
 #[test]
@@ -164,6 +165,26 @@ fn observation_schema_fingerprint_is_pinned_to_observation_version() {
         OBSERVATION_PIN,
         &actual,
     );
+}
+
+#[test]
+fn sdk_3_snapshot_rejects_missing_or_malformed_graveyard_membership() {
+    let game = suspended_cast_order();
+    let prepared = game.prepared.as_ref().clone();
+    let mut missing: Value = serde_json::from_str(&game.snapshot().unwrap()).unwrap();
+    missing["state"]
+        .as_object_mut()
+        .unwrap()
+        .remove("graveyards")
+        .unwrap();
+    assert!(Game::restore(prepared.clone(), &canonical(&missing).unwrap()).is_err());
+
+    let member = *game.state.rules.graveyards[0].last().unwrap();
+    for (seat, pile) in [(0, vec![]), (0, vec![member, member]), (1, vec![member])] {
+        let mut state = game.fork();
+        state.state.rules.graveyards[seat] = pile;
+        assert!(Game::restore(prepared.clone(), &state.snapshot().unwrap()).is_err());
+    }
 }
 
 /// A live resolving frame: the Actions scenario's edict has resolved to its
@@ -1329,6 +1350,7 @@ fn suspended_cast_order() -> Game {
         .permanent_or_hand("Island", 0, 0, false)
         .permanent_or_hand("Darksteel Relic", 0, 0, false)
         .permanent_or_hand("Forest", 0, 0, false)
+        .card("Forest", 0, 0, Zone::Graveyard { owner: PlayerId(0) })
         .prepare();
     let mut game = Game::new(prepared);
     let target = Driver::object(&game, 2);

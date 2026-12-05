@@ -329,23 +329,25 @@ impl RulesTxn {
         visible_player(self, player)
     }
 
-    /// `visible_player` for seats 0..4, with an index of this unchanged state.
+    /// Project a seat using the viewing player's handles.
     #[inline]
     pub(in crate::engine) fn visible_player_indexed(
         &self,
+        viewer: PlayerId,
         player: PlayerId,
         index: &ProjectionIndex,
     ) -> Result<VisiblePlayer, String> {
-        visible_player_indexed(self, player, index)
+        self.project_player(viewer, player, Some(index))
     }
 
     #[inline]
-    fn project_player<O>(
+    fn project_player<O: for<'a> From<&'a HandleId<b'o'>>>(
         &self,
+        viewer: PlayerId,
         player: PlayerId,
         index: Option<&ProjectionIndex>,
     ) -> Result<VisiblePlayer<O>, String> {
-        project_player::<O>(self, player, index)
+        project_player::<O>(self, viewer, player, index)
     }
 
     #[inline]
@@ -864,17 +866,11 @@ fn stack_handle_id(
 }
 #[cfg(feature = "testkit")]
 fn visible_player(txn: &RulesTxn, player: PlayerId) -> Result<VisiblePlayer, String> {
-    txn.project_player(player, None)
+    txn.project_player(player, player, None)
 }
-fn visible_player_indexed(
+fn project_player<O: for<'a> From<&'a HandleId<b'o'>>>(
     txn: &RulesTxn,
-    player: PlayerId,
-    index: &ProjectionIndex,
-) -> Result<VisiblePlayer, String> {
-    txn.project_player(player, Some(index))
-}
-fn project_player<O>(
-    txn: &RulesTxn,
+    viewer: PlayerId,
     player: PlayerId,
     index: Option<&ProjectionIndex>,
 ) -> Result<VisiblePlayer<O>, String> {
@@ -913,6 +909,11 @@ fn project_player<O>(
         poison_counters: p.poison_counters.clone(),
         energy_counters: p.energy_counters.clone(),
         exile: vec![],
+        graveyard: txn
+            .graveyard(player)
+            .iter()
+            .map(|&id| txn.object_handle_id(viewer, id).map(O::from))
+            .collect::<Result<_, _>>()?,
         library_shuffles: txn
             .state
             .rules
@@ -1542,7 +1543,7 @@ fn permitted_view(
     view.effects = txn.visible_effects_from(viewer, effects)?;
     for player in 0..4 {
         view.players
-            .push(txn.project_player(PlayerId(player), Some(index))?);
+            .push(txn.project_player(viewer, PlayerId(player), Some(index))?);
     }
     for object in visible {
         let object: VisibleObject =
@@ -1572,7 +1573,7 @@ fn stored_view(
     let effects = txn.visible_effects_from(viewer, effects)?;
     let mut players = Vec::with_capacity(4);
     for player in 0..4 {
-        players.push(txn.project_player(PlayerId(player), Some(index))?);
+        players.push(txn.project_player(viewer, PlayerId(player), Some(index))?);
     }
     let knowledge = txn
         .state

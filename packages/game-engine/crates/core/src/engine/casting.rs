@@ -1137,6 +1137,15 @@ fn begin_spell_announcement(
         .ok_or("stack ID resource limit")?;
     txn.record_event(Event::SpellProposed { card, stack_id: id })?;
     let known_before = txn.known_hand_count(original_object.card);
+    let graveyard_slot = match cast_from {
+        Zone::Graveyard { owner } => Some(
+            txn.graveyard(owner)
+                .iter()
+                .position(|id| *id == original_object)
+                .ok_or("missing graveyard cast source")?,
+        ),
+        _ => None,
+    };
     let source = txn
         .move_object_for(
             original_object,
@@ -1230,6 +1239,7 @@ fn begin_spell_announcement(
         spending_restricted: vec![],
         stack_id: id,
         original_object,
+        graveyard_slot,
         prior_passes: txn.state.rules.passes.clone(),
         mana_activations: vec![],
         undo_mana: false,
@@ -1849,6 +1859,13 @@ fn reverse_cast(
         o.controller = owner;
         o.default_controller = owner;
         o.tapped = false;
+        if let Some(slot) = cast.graveyard_slot {
+            let pile = &mut txn.rules_mut().graveyards[usize::from(owner.0)];
+            if stack.cast_from != (Zone::Graveyard { owner }) || slot > pile.len() {
+                return Err("invalid cast reversal graveyard slot".into());
+            }
+            pile.insert(slot, cast.original_object);
+        }
         // The card returns publicly to the hand it was announced from.
         if cast.revealed_hand_consumed {
             if !matches!(stack.cast_from, Zone::Hand { owner: p } if p == owner) {

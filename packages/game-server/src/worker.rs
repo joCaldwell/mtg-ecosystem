@@ -1728,10 +1728,13 @@ mod tests {
                     .collect::<Vec<_>>();
                 assert_eq!(graveyard.len(), 1);
                 assert_eq!(graveyard[0].oracle_id, oracle_id);
+                let pile = &view.view.players[usize::from(actor.0)].graveyard;
+                assert_eq!(pile.as_slice(), [graveyard[0].handle.clone()]);
                 let stream = worker.stream_page(opponent, before, 32).unwrap();
                 assert!(stream.entries.iter().any(|entry| matches!(
                     &entry.publication, Publication::ViewReplaced { observation }
-                    if observation.view.objects.iter().any(|row| row.handle == graveyard[0].handle)
+                    if observation.view.players[usize::from(actor.0)].graveyard == *pile
+                        && observation.view.objects.iter().any(|row| row.handle == graveyard[0].handle)
                 )));
                 let time = now(&worker);
                 drop(worker);

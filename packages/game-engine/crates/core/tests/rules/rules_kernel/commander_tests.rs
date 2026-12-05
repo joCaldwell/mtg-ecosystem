@@ -324,6 +324,10 @@ fn lethal_combat_enters_graveyard_then_fresh_sba_choice_is_consumed_once() {
             g.state.rules.objects[&CardId(14)].zone,
             Zone::Graveyard { owner: PlayerId(1) }
         );
+        let dead_commander = g.object_id(CardId(0)).unwrap();
+        let dead_blocker = g.object_id(CardId(14)).unwrap();
+        assert_eq!(g.state.rules.graveyards[0], [dead_commander]);
+        assert_eq!(g.state.rules.graveyards[1], [dead_blocker]);
         assert!(g.state.rules.commander_returns.is_empty());
         {
             let selected_answer = g.next_test_decision().select(Candidate::Flag {
@@ -350,6 +354,11 @@ fn lethal_combat_enters_graveyard_then_fresh_sba_choice_is_consumed_once() {
                 Zone::Graveyard { owner: PlayerId(0) }
             }
         );
+        assert_eq!(
+            g.state.rules.graveyards[0].last().copied(),
+            (!to_command).then_some(dead_commander)
+        );
+        assert_eq!(g.state.rules.graveyards[1], [dead_blocker]);
         {
             let selected_answer = Answer::Pick {
                 picks: vec![vec![0]],

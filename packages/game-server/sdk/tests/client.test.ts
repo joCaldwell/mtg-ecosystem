@@ -83,7 +83,7 @@ function observation() {
   return { observation_version: 15, decision: null, view: {
     active: 0, priority: 0, viewer: 0, turn_owner: 0, live_turn_order: [0, 1, 2, 3],
     turn: { number: 1, lands_played: 0, step: 'precombat_main' },
-    players: [{ player: 0, life: '90071992547409931234567890', hand_count: 7, library_count: 92, mana: {}, status: 'live' }],
+    players: [{ player: 0, life: '90071992547409931234567890', hand_count: 7, library_count: 92, mana: {}, status: 'live', graveyard: [] }],
     combat: [], commanders: [], objects: [], stack: [],
   } };
 }
