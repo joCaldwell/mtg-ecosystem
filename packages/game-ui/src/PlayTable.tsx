@@ -17,6 +17,8 @@ const HOVER_DELAY_MS = 150;
 const HOVER_LINGER_MS = 80;
 /** Long enough to reach the preview's attachment chips from the card. */
 const HOVER_REACH_MS = 450;
+/** A preview narrower than this many times its card's shown width only repeats the card. */
+const PREVIEW_GAIN = 1.4;
 
 export interface PlayTableProps {
   model: PlayTableModel;
@@ -293,11 +295,18 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
     // resort use the board's full height on the far half, still clear of the card.
     if (width < PREVIEW_MIN) { width = widthFor(bottom - top); y = top; }
     y = Math.max(top, y);
+    // A card already shown about as large as its preview would be (the
+    // opening hand, a large look) gets none, unless the preview adds
+    // something: counters, marks, facts, attachments or, with Shift, its other face.
+    const adds = Boolean(live.counters?.length || live.marks?.length || live.facts?.length || attachmentTree(live).length
+      || (alternate && live.otherFace));
+    const large = (opening && band?.hasAttribute('data-play-hand')) || width < card.width * PREVIEW_GAIN;
+    if (large && !adds) { setDock(null); return; }
     const left = card.left + card.width / 2 < (start + end) / 2;
     const x = left ? end - width : start;
     const next: PreviewDock = { left: x - outer.left, top: y - outer.top, width };
     setDock((prev) => prev && prev.left === next.left && prev.top === next.top && prev.width === next.width ? prev : next);
-  }, [shown, model, box, cards]);
+  }, [shown, model, box, cards, opening, alternate]);
 
   // A viewer opens beside its pile, growing up and to the left from it.
   const [overlayBox, setOverlayBox] = useState<CSSProperties | null>(null);
@@ -490,7 +499,7 @@ function indexCards(model: PlayTableModel, seats: readonly PlaySeat[]): Map<stri
 /** The battlefield background: a drag-box selects, a plain click clears. */
 function Battlefield({ children, seat }: { children: ReactNode; seat?: PlaySeat | undefined }) {
   const { select } = usePlay();
-  // Dropped between lanes, the host picks the card's row.
+  // Dropped between lanes (in a row gap), the host picks the card's row.
   const drop = useDrop(seat ? { zone: 'battlefield', seat: seat.id } : { zone: 'battlefield' }, false);
   const field = drop.ref;
   const start = useRef<{ x: number; y: number; additive: boolean } | null>(null);
@@ -558,7 +567,8 @@ function LaneView({ lane, zone = 'battlefield', stack = false, gap = FIT.slotGap
       {drop.before === ids[0] && drop.gap}
       <PlayCardView card={card} zone={zone} group={ids} attacks={attacks} />
     </Fragment>)}
-    {drop.before === null && drop.gap}
+    {/* An empty lane needs no caret: the whole lane lights as the target. */}
+    {drop.before === null && groups.length > 0 && drop.gap}
   </div>;
 }
 

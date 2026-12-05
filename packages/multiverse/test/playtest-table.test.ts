@@ -627,3 +627,15 @@ test("a seat playing a deck shows its own side: hand, piles, panel and library a
   assert.equal(line({ kind: "deck", target: 1, on: false }), "Put Opponent 1 back to board only");
   assert.equal(line({ kind: "move", seat: 1, from: "graveyard", to: "hand", cards: ["instant"] }), "Opponent 1 returned Test Instant to their hand from the graveyard");
 });
+
+test("the board always has its three lanes, and a card dragged into another lane moves there", () => {
+  const empty = buildModel(table([], {}), options).battlefield;
+  assert.deepEqual(empty.map((row) => row.map((lane) => [lane.id, lane.cards.length])), [[["creatures", 0]], [["permanents", 0]], [["lands", 0]]]);
+  const view = table([object("c", "creature"), object("a", "aura", { row: "permanents" })], { battlefield: ["c", "a"] });
+  const { play, sent } = recorder(view);
+  assert.ok(play.adapter.canDrop!(["a"], { zone: "battlefield", lane: "lands", before: null }));
+  play.adapter.move(["a"], { zone: "battlefield", lane: "lands", before: null });
+  play.adapter.move(["c"], { zone: "battlefield", lane: "permanents", before: "a" });
+  assert.deepEqual(sent.map((action) => action.type === "move" ? [action.ids, action.zone, action.row] : action.type),
+    [[["a"], "battlefield", "lands"], [["c"], "battlefield", "permanents"]]);
+});

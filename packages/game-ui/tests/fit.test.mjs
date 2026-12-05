@@ -175,3 +175,16 @@ test("at 1280x800 with the drawer open, the board fits under the seat band, wrap
     assert.ok(used <= room, `${seats.length} seats, ${rows.length} rows: ${used} > ${room}`);
   }
 });
+
+test("an empty lane keeps its drop height, and a full board still fits around it", () => {
+  // Tall lanes, so the board's height binds: attachments and tapped cards in two rows, the middle row empty.
+  const rows = [[lane(5, 1, 4)], [lane(0)], [lane(5, 1, 4)]];
+  const fit = fitCards({ ...at1280, rows });
+  const field = at1280.height - FIT.pad - FIT.fieldTop - FIT.inset - FIT.rowGap - fit.hand * RATIO;
+  const tall = FIT.laneBlock + fit.card * RATIO + 4 * peek(fit.card);
+  assert.ok(2 * tall + FIT.emptyRow + 2 * FIT.rowGap <= field, `card ${fit.card}`);
+  // Without the empty row the same lanes would take a larger card: the row's room is reserved.
+  assert.ok(fitCards({ ...at1280, rows: [rows[0], rows[2]] }).card > fit.card);
+  // An empty board has nothing to shrink.
+  assert.equal(fitCards({ ...at1440, rows: [[lane(0)], [lane(0)], [lane(0)]] }).card, baseCard(1440));
+});

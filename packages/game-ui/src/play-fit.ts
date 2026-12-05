@@ -73,6 +73,7 @@ export const FIT = {
   laneGap: 8,
   laneInline: 10, // lane inline padding and border
   laneBlock: 10,
+  emptyRow: 40, // an empty row's height: always there, so each lane stays a drop target
   slotGap: 8,
   tuck: 22, // an attachment's offset up and to the right of its host
   stackEdge: 6, // a stack's offset edges above its top card
@@ -154,11 +155,12 @@ function handLayout(input: FitInput): { hand: number; step: number; scroll: bool
 function fits(rows: FitInput['rows'], width: number, height: number, card: number): boolean {
   let used = 0, count = 0;
   for (const row of rows) {
+    if (!row.length) continue;
     const lanes = row.filter((lane) => lane.slots > 0);
-    if (!lanes.length) continue;
-    const across = lanes.reduce((sum, lane) => sum + laneWidth(lane, card), 0) + FIT.laneGap * (lanes.length - 1);
+    const across = lanes.reduce((sum, lane) => sum + laneWidth(lane, card), 0) + FIT.laneGap * Math.max(0, lanes.length - 1);
     if (across > width) return false;
-    used += FIT.laneBlock + Math.max(...lanes.map((lane) => slotHeight(lane, card))) + (count ? FIT.rowGap : 0);
+    // An empty row keeps FIT.emptyRow (PlayTable.module.css .row) whatever the card size.
+    used += (lanes.length ? FIT.laneBlock + Math.max(...lanes.map((lane) => slotHeight(lane, card))) : FIT.emptyRow) + (count ? FIT.rowGap : 0);
     count++;
   }
   return used <= height;
