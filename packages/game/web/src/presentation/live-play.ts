@@ -205,6 +205,13 @@ export function printedSources(metadata: PresentationArtifact | null, images: Ca
   }));
 }
 
+/** A decision option's image. An object the table shows keeps its own
+ * face's image decision, even none (face-down, token, private zone); the
+ * printed card stands in only when no object resolves. */
+export function decisionImage(card: Pick<PlayCard, 'face'> | undefined, printed: PrintedSource | undefined): string | null {
+  return card ? card.face.image ?? null : printed?.image ?? null;
+}
+
 /** The table card that stands for an object on the stack: a spell's object
  * handle maps to its stack entry's card when the entry has its own handle,
  * so a decision naming the spell's object (an X announcement's source)

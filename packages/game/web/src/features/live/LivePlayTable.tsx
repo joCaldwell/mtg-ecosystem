@@ -2,11 +2,11 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { PlayPrompt, PlayTable, type PlayAdapter, type PlayBadge, type PlayCard, type PlayPromptAction, type PlaySettings, type PlayTableModel } from '@multiverse/game-ui';
 import { bindingKey, type DecisionRequest, type Label, type Option } from '../../decisions/controls.ts';
 import { addYield, autoPass, autoPassStep, expireYields, priorityMoment, toggleStop, yieldHolds, type PriorityStops, type PriorityYield } from '../../decisions/priority-stops.ts';
-import { admitsTablePick, chooseTablePick, draftedTablePicks, emptyTableDraft, offeredPass, promptTableOptions, removeTablePick, seatHandle, tableDraftError, tablePick, targetPrompt, type TableDraft, type TableOption } from '../../decisions/table-choice.ts';
+import { admitsTablePick, chooseTablePick, draftedTablePicks, emptyTableDraft, offeredPass, onTableHandles, promptTableOptions, removeTablePick, seatHandle, tableAnswer, tableDraftError, tablePick, targetPrompt, type TableDraft, type TableOption } from '../../decisions/table-choice.ts';
 import { draftedPairs, pairTablePick, subjectSlots, tablePairing, type PairEnd, type PairSlot, type TablePairing } from '../../decisions/table-pairing.ts';
 import type { CommandSnapshot, DecisionIntent } from '../../session/command.ts';
 import { liveDecisionBinding, originalDecisionIntent, type LiveDecisionDraft } from '../../session/live-decision.ts';
-import { stackAliases, type PrintedSource, type View } from '../../presentation/live-play.ts';
+import { decisionImage, stackAliases, type PrintedSource, type View } from '../../presentation/live-play.ts';
 import { LiveDecision } from './LiveDecision.tsx';
 import { LiveStops } from './LiveStops.tsx';
 import styles from './LivePlayTable.module.css';
@@ -60,7 +60,12 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const current = !!(enabled && draft && binding && request && request.token === draft.request.token && request.player === draft.request.player);
   const asked = draft?.request ?? null;
   const explanation = draft?.explanation ?? null;
-  const pick = useMemo(() => asked ? tablePick(asked, labels, explanation) : null, [asked, labels, explanation]);
+  // A candidate naming a spell's object (an additional cost's source) lights
+  // the stack card that shows that spell.
+  const pick = useMemo(() => {
+    const found = asked ? tablePick(asked, labels, explanation) : null;
+    return found && onTableHandles(found, aliases);
+  }, [asked, labels, explanation, aliases]);
   const pairing = useMemo(() => asked && !pick ? tablePairing(asked, labels, explanation) : null, [asked, pick, labels, explanation]);
   // No current request (or a new one) drops the draft, pairs included.
   const identity = binding && asked && request ? JSON.stringify([bindingKey(binding), asked.candidates, asked.shape]) : '';
@@ -73,7 +78,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
 
   function send(picks: TableDraft) {
     if (!current || !draft || !binding || !asked || tableDraftError(asked, picks)) return;
-    const intent = originalDecisionIntent(draft, { binding: { ...binding }, response: { answer: 'pick', picks: picks.map((slot) => [...slot]) } });
+    const intent = originalDecisionIntent(draft, { binding: { ...binding }, response: tableAnswer(asked, picks) });
     if (intent) onIntent(intent);
   }
 
@@ -128,7 +133,9 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       // No slot can take it and it holds no pick: unlit until a pick is removed.
       if (!pick.single && !picked && !here.some((option) => admitsTablePick(asked!, state.picks, option))) return null;
       const verbs = [...new Set(here.map((option) => option.verb))];
-      return { label: verbs.length === 1 ? verbs[0]! : `${here.length} choices`, picked };
+      // An ordered card shows its place in the order.
+      const places = pick.ordered ? here.flatMap((option) => { const at = state.picks[0]?.indexOf(option.index) ?? -1; return at < 0 ? [] : [at + 1]; }) : [];
+      return { label: places.length ? `Order ${places.join(', ')}` : verbs.length === 1 ? verbs[0]! : `${here.length} choices`, picked };
     },
     choose: (id) => {
       if (current && pairing && asked) {
@@ -138,20 +145,18 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       }
       if (!current || !pick || !asked) return;
       const here = offered(id);
-      if (pick.single) {
-        if (here.length === 1) take(here);
-        else if (here.length > 1) setLocal({ ...state, focus: id });
-        return;
-      }
+      // Several candidates on one card (two costs of one spell, two
+      // triggers of one object) each stay selectable by index from the bar.
+      if (new Set(here.map((option) => option.index)).size > 1) { setLocal({ ...state, focus: id }); return; }
       take(here);
     },
   }), [own, current, pick, pairing, asked, state, draft, binding]);
 
-  const media = (option: Option) => {
-    // The object's own card first; a source named only by its printed card next.
-    const image = (option.object ? cardAt(option.object)?.face.image : null) ?? (option.oracle ? printed.get(option.oracle)?.image : null);
+  const thumb = (object: string | null | undefined, oracle: string | null | undefined) => {
+    const image = decisionImage(object ? cardAt(object) : undefined, oracle ? printed.get(oracle) : undefined);
     return image ? <img className={styles.thumb} src={image} alt="" referrerPolicy="no-referrer" decoding="async" /> : null;
   };
+  const media = (option: Option) => thumb(option.object, option.oracle);
   const prompt = (() => {
     if (!request || !asked) return <PlayPrompt title={waitingTitle(view)} detail={turnLine(view)} status={status} actions={[]} />;
     if (!draft || !binding) return <PlayPrompt title="Checking your choice" detail="Checking the saved choice and table identity before showing controls." status={status} actions={[]} />;
@@ -164,15 +169,16 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     </PlayPrompt>;
     const focused = state.focus ? offered(state.focus) : null;
     const picked = (option: TableOption) => state.picks[option.slot]?.includes(option.index) ?? false;
+    const named = (option: TableOption) => option.sourceName ? `${option.label} — ${option.sourceName}` : option.label;
     const button = (option: TableOption): PlayPromptAction => ({
-      id: String(option.index), label: option.label, disabled: !current,
+      id: String(option.index), label: named(option), disabled: !current, media: thumb(option.object, option.oracle),
       ...(pick.single ? {} : { pressed: picked(option) }), onSelect: () => take([option]),
     });
     const onTable = pick.options.some((option) => option.handle !== null && reachable.has(option.handle));
     // Each drafted pick has its own remove chip, so a click on a card can
     // add it again where core allows repeats.
     const chips = pick.single ? [] : draftedTablePicks(pick, state.picks).map(({ slot, position, option }): PlayPromptAction => ({
-      id: `remove:${slot}:${position}`, label: `Remove: ${option.label}`, disabled: !current, title: 'Remove this choice',
+      id: `remove:${slot}:${position}`, label: `Remove: ${pick.ordered ? `${position + 1}. ` : ''}${named(option)}`, disabled: !current, title: 'Remove this choice',
       onSelect: () => setLocal({ ...state, picks: removeTablePick(state.picks, slot, position) }),
     }));
     const error = pick.single ? null : tableDraftError(asked, state.picks);
@@ -191,7 +197,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     const line = targets && targets.slots.length > 1 ? targets.slots.join(' · ')
       : !pick.single && chosen > 0 ? `${chosen} chosen${error ? ` · ${error}` : ''}` : null;
     const detail = focused?.length ? `Choose what to do with ${cards.get(state.focus!)?.face.name ?? 'this card'}.`
-      : [step === 'player' ? 'The automatic pass was not accepted; choose what to do.' : null, instruction, targets?.next ?? null, onTable ? (pick.single ? 'Click a highlighted card or player.' : 'Click highlighted cards or players to choose them.') : null].filter(Boolean).join(' ');
+      : [step === 'player' ? 'The automatic pass was not accepted; choose what to do.' : null, instruction, targets?.next ?? null, onTable ? (pick.single ? 'Click a highlighted card or player.' : pick.ordered ? 'Click highlighted cards in order.' : 'Click highlighted cards or players to choose them.') : null].filter(Boolean).join(' ');
     const primary = focused?.length ? null : pick.single ? (pick.pass !== null ? String(pick.pass) : null) : error === null ? 'confirm' : null;
     return <PlayPrompt title={title} detail={detail || turnLine(view)} actions={actions} primary={primary} busy={!current}
       status={line || status ? <>{line && <span>{line}</span>}{status}</> : null} />;

@@ -133,8 +133,12 @@ own remove chip. A bare Space with focus in the table passes or confirms; never
 from the page, a modified key or an open dialog. Candidates no click on the
 visible table reaches (pile cards, players' choices) become prompt-bar buttons;
 a candidate with a `source` (trigger, replacement, additional cost, mana
-ability) lights its source object and shows that card's name and image beside
-its text, so identical texts on different objects stay apart. Choices that
+ability) lights its source object (a spell's stack card through its entry
+alias) and shows that card's name and image beside its text, so identical texts
+on different objects stay apart. Several candidates on one card are chosen by
+index from the bar. An `order` (trigger placement) is drafted by clicking the
+sources in order, then confirmed. A resolved table object keeps its own image
+decision, so a face-down source shows no printed art. Choices that
 would still read the same, such as identical texts without a source, use the
 compact form. Target slots are named per spec and labelled from permitted
 `decision_context.source` text. A pick whose every slot has a `subject`
