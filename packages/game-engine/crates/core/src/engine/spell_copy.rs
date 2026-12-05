@@ -178,8 +178,9 @@ impl RulesTxn {
         target: &CopyTarget,
         spec: &TargetSpec,
         upper_stack: StackId,
+        mixed_entities: bool,
     ) -> bool {
-        valid_copy_target(self, target, spec, upper_stack)
+        valid_copy_target(self, target, spec, upper_stack, mixed_entities)
     }
 
     #[inline]
@@ -418,10 +419,14 @@ fn valid_copy_targets(
             let Some(spec) = copy_spec(program, slot) else {
                 return false;
             };
-            txn.valid_copy_target(target, spec, upper_stack)
-                && targets[..slot].iter().enumerate().all(|(other, prior)| {
-                    !distinct_slots(program, slot, other) || target.candidate() != prior.candidate()
-                })
+            txn.valid_copy_target(
+                target,
+                spec,
+                upper_stack,
+                program.uses_mixed_entity_targets(),
+            ) && targets[..slot].iter().enumerate().all(|(other, prior)| {
+                !distinct_slots(program, slot, other) || target.candidate() != prior.candidate()
+            })
         })
 }
 fn valid_copy_target(
@@ -429,7 +434,11 @@ fn valid_copy_target(
     target: &CopyTarget,
     spec: &TargetSpec,
     upper_stack: StackId,
+    mixed_entities: bool,
 ) -> bool {
+    if mixed_entities && !matches!(target, CopyTarget::Entity { .. }) {
+        return false;
+    }
     let known_object = |object: ObjectId| txn.state.rules.cards.contains_key(&object.card);
     match target {
         CopyTarget::Object { object, handles } => {
@@ -452,16 +461,21 @@ fn valid_copy_target(
             ) && player.0 < 4
         }
         CopyTarget::Entity { entity, handles } => {
-            matches!(
+            let damage = matches!(
                 spec.domain,
                 TargetDomain::AnyDamageTarget | TargetDomain::PlayerOrPlaneswalker
-            ) && handles.len() == 4
+            );
+            handles.len() == 4
                 && match *entity {
                     TargetEntity::Player { player } => {
-                        player.0 < 4 && handles.iter().all(Option::is_none)
+                        (damage || mixed_entities && spec.domain.is_player())
+                            && player.0 < 4
+                            && handles.iter().all(Option::is_none)
                     }
                     TargetEntity::Object { object } => {
-                        known_object(object) && handles.iter().all(Option::is_some)
+                        (damage || mixed_entities && spec.domain.is_battlefield_permanent())
+                            && known_object(object)
+                            && handles.iter().all(Option::is_some)
                     }
                 }
         }
@@ -603,7 +617,12 @@ fn validate_copy_choice(
         })
         || progress.selected.iter().enumerate().any(|(index, target)| {
             !copy_spec(program, index % n).is_some_and(|spec| {
-                txn.valid_copy_target(target, spec, StackId(txn.state.rules.next_stack_id))
+                txn.valid_copy_target(
+                    target,
+                    spec,
+                    StackId(txn.state.rules.next_stack_id),
+                    program.uses_mixed_entity_targets(),
+                )
             })
         })
     {
@@ -688,14 +707,14 @@ fn copy_slot_candidates(
     let mut candidates = Vec::new();
     let mixed = spec.domain == TargetDomain::StackOrBattlefield;
     match copy.announcement.targets[slot] {
-        CopyTarget::Player { .. } => {
+        CopyTarget::Player { .. } | CopyTarget::Entity { .. } if spec.domain.is_player() => {
             candidates.extend(
                 txn.eligible_players(&spec.domain, copy.copier)
                     .into_iter()
                     .map(|player| Candidate::Player { player }),
             );
         }
-        CopyTarget::Entity { .. } => {
+        CopyTarget::Entity { .. } if !spec.domain.is_battlefield_permanent() => {
             candidates.extend(
                 txn.live_players()
                     .into_iter()
@@ -713,7 +732,7 @@ fn copy_slot_candidates(
                 }
             }
         }
-        CopyTarget::Object { .. } | CopyTarget::Stack { .. } => {
+        CopyTarget::Object { .. } | CopyTarget::Stack { .. } | CopyTarget::Entity { .. } => {
             if matches!(original, Candidate::Stack { .. }) || mixed {
                 candidates.extend(
                     txn.eligible_stack_targets_for(spec, copy.copier, None)
@@ -740,6 +759,7 @@ fn copy_slot_candidates(
                 }
             }
         }
+        CopyTarget::Player { .. } => return Err("invalid copy player target spec".into()),
     }
     // CR 707.10c: do not require the original target to be legal now.
     candidates.retain(|candidate| *candidate != original);

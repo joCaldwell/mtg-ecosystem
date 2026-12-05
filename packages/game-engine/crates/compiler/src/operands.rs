@@ -544,19 +544,22 @@ pub(crate) fn bind_target(
     }) {
         return Err(operand("target", "cross_zone:multiple_slots"));
     }
-    let battlefield_object_route = |domain: &TargetDomain| {
-        matches!(
-            domain,
-            TargetDomain::BattlefieldPermanent | TargetDomain::ControlledBattlefieldPermanent
-        )
-    };
     // Fight's separate creature slots share the object announcement frame
     // but can use different filters. Definition admission limits that mix
     // to the audited fight program.
     if id.is_empty()
         || program.targets.iter().any(|target| {
-            target.domain != domain
-                && !(battlefield_object_route(&domain) && battlefield_object_route(&target.domain))
+            if target.domain == domain
+                || (domain.is_battlefield_permanent() && target.domain.is_battlefield_permanent())
+            {
+                return false;
+            }
+            // CR 700.2c: append_mode starts a fresh slot map so a target in
+            // a preceding mode can use the other route. The tier checker
+            // restricts mixed programs to modal spells.
+            slots.contains_key(&target.selection_id)
+                || !(domain.is_player() && target.domain.is_battlefield_permanent()
+                    || target.domain.is_player() && domain.is_battlefield_permanent())
         })
     {
         return Err(unsupported(
