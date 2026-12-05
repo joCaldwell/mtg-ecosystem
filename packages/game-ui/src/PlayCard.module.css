@@ -110,11 +110,12 @@
   opacity: 0;
 }
 /* Within the grace period the face is blank; art in time shows at once, art
-   after the text fades in over it, then the text hides. */
-.face[data-art='wait'] > .text, .face[data-art='art'] > .text { visibility: hidden; }
+   after the text fades in over it, then the text hides. Hidden text stays
+   readable to assistive technology: the image has no alt text. */
+.face[data-art='wait'] > .text, .face[data-art='art'] > .text { opacity: 0; }
 .face[data-art='art'] > .image, .face[data-art='fade'] > .image { opacity: 1; }
 .face[data-art='fade'] > .image { transition: opacity 200ms ease-out; }
-.face[data-art='fade'] > .text { visibility: hidden; transition: visibility 0s 200ms; }
+.face[data-art='fade'] > .text { opacity: 0; transition: opacity 0s 200ms; }
 .text {
   position: absolute;
   inset: 0;

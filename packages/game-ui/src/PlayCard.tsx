@@ -37,10 +37,11 @@ function ArtFace({ src, className, children }: { src: string; className: string;
     return () => clearTimeout(timer);
   }, []);
   function loaded() {
-    // Decoded before shown, so the art never paints as a blank frame.
-    const el = img.current;
-    void (el ? el.decode().catch(() => undefined) : Promise.resolve())
-      .then(() => setPhase((p) => p === 'wait' ? 'art' : p === 'text' ? 'fade' : p));
+    // Decoded before shown, so the art never paints as a blank frame; art
+    // that cannot decode falls back to the text.
+    img.current?.decode().then(
+      () => setPhase((p) => p === 'wait' ? 'art' : p === 'text' ? 'fade' : p),
+      () => setPhase('failed'));
   }
   return <span className={className} data-art={phase}>
     {children}
@@ -49,15 +50,19 @@ function ArtFace({ src, className, children }: { src: string; className: string;
   </span>;
 }
 
+/** URLs already requested, oldest first; a failed one may be tried again. */
 const preloaded = new Set<string>();
+const PRELOAD_MEMORY = 512;
 /** Fetch a card's face images ahead of its preview, while the hover delay runs. */
 export function preloadFaces(card: PlayCard) {
   for (const face of [card.face, card.otherFace, card.hiddenFace]) {
     const src = face?.image;
     if (!src || preloaded.has(src)) continue;
     preloaded.add(src);
+    if (preloaded.size > PRELOAD_MEMORY) preloaded.delete(preloaded.values().next().value!);
     const image = new Image();
     image.referrerPolicy = 'no-referrer';
+    image.onerror = () => preloaded.delete(src);
     image.src = src;
   }
 }
