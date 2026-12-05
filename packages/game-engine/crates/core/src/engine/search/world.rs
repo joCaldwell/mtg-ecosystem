@@ -166,6 +166,7 @@ impl SampleBuildWork {
         // battlefield and turn facts that remain live after that boundary.
         game.rules_mut().objects.clear();
         game.rules_mut().libraries.clear();
+        game.rules_mut().graveyards = Shared::default();
         game.rules_mut().monarch = projection.monarch;
         game.rules_mut().timestamps =
             TimestampAllocator::after_projection(projection.timestamp_count);
@@ -475,6 +476,17 @@ impl SampleBuildWork {
                 .libraries
                 .entry(player.player)
                 .or_default();
+            let pile = player
+                .graveyard
+                .iter()
+                .map(|handle| {
+                    self.mapping
+                        .get(&handle.0)
+                        .copied()
+                        .ok_or_else(|| invalid("graveyard handle missing from sample"))
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            self.game.rules_mut().graveyards[usize::from(player.player.0)] = pile;
         }
         self.capture
             .data()
@@ -537,6 +549,11 @@ impl RootHandleMap {
             }
             for granted in &mut object.granted_abilities {
                 granted.id.grantor = rename(&granted.id.grantor)?;
+            }
+        }
+        for player in &mut renamed.view.players {
+            for handle in &mut player.graveyard {
+                *handle = rename(handle)?;
             }
         }
         renamed
