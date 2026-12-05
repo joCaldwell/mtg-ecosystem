@@ -6,7 +6,7 @@ use mtg_contracts::kir::{
 };
 use mtg_contracts::mana_spend::spend;
 use mtg_contracts::{
-    CardKind, Catalog, ChosenCostAction, Color, CostTerm, Definition, FunctioningZone,
+    CardKind, Catalog, ChosenCostAction, Color, CostTerm, Definition, FaceLayout, FunctioningZone,
     KeywordAbility, ManaAbility, ManaCost, ManaLandController, ManaProduction,
     ManaReplacementCondition, ObjectCost, Quantity, StaticEffect, basic_land_color,
 };
@@ -765,7 +765,7 @@ fn possible_ability_loss<'a>(
         }
     }
     for holder in board().filter(|object| !object.face_down) {
-        let active = live::active_face(catalog, holder);
+        let active = active_face(catalog, holder);
         let roots = if active.is_some() {
             &[][..]
         } else {
@@ -833,6 +833,25 @@ fn possible_ability_loss<'a>(
         }
     }
     loss
+}
+
+/// CR 708.2, 709.3, 712.8, 715.4: only the proved face contributes text.
+fn active_face<'a>(catalog: &'a Catalog, object: &VisibleObject) -> Option<&'a Definition> {
+    if object.face_down {
+        return None;
+    }
+    let root = catalog.definition_by_oracle_id(&object.oracle_id)?;
+    match (&object.faces, &root.back_face) {
+        (None, None) if root.layout == FaceLayout::Single => Some(root),
+        (Some(faces), Some(back))
+            if root.layout == faces.layout
+                && root.name == faces.front_name
+                && back.name == faces.back_name =>
+        {
+            root.face(faces.active_face?)
+        }
+        _ => None,
+    }
 }
 
 fn definition_faces(roots: &[Definition]) -> impl Iterator<Item = &Definition> {
