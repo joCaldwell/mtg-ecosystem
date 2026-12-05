@@ -313,9 +313,10 @@ function Settings(p: TableBarProps) {
       { kind: "radio", id: "tap", label: "Tap with", value: p.settings.activation,
         options: [{ value: "click", label: "Click" }, { value: "double", label: "Double-click" }],
         onChange: (value) => p.onSettings({ ...p.settings, activation: value === "double" ? "double" : "click" }) },
-      // Day and night are the game's, not a player's (CR 731.1).
-      { kind: "radio", id: "day", label: "Day / night", value: day, options: DAY_NIGHT, disabled: !started || p.busy,
-        onChange: (value) => p.onDayNight(value as DayNight) },
+      // Day and night are the game's, not a player's (CR 731.1). Like the
+      // rule above, a pending save ignores presses rather than dropping focus.
+      { kind: "radio", id: "day", label: "Day / night", value: day, options: DAY_NIGHT, disabled: !started,
+        onChange: (value) => { if (!p.busy) p.onDayNight(value as DayNight); } },
       { kind: "separator", id: "rule" },
       { kind: "action", id: "hotkeys", label: "Keyboard shortcuts", keys: ["?"], onSelect: () => p.onDialog("hotkeys") },
     ]} />
