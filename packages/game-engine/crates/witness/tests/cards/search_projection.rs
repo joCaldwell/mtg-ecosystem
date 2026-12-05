@@ -101,7 +101,7 @@ fn sampled_mill_roots_preserve_the_public_graveyard_join() {
     let witness = SearchWorldWitness::new(&game);
     let budget = Budget::unlimited();
     let capture = witness.capture(PlayerId(0), budget).unwrap();
-    let mut first = proposal(&capture, &oracle_id(&game.prepared.catalog, "Forest"));
+    let mut first = proposal(&capture, oracle_id(&game.prepared.catalog, "Forest"));
     first.seats[2].ordered_library.push(HypotheticalCard {
         symbol: "island-2".into(),
         oracle_id: oracle_id(&game.prepared.catalog, "Island").into(),
