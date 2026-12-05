@@ -157,6 +157,7 @@ impl Walk<'_, '_> {
                     SetExpr::Matching { .. }
                     | SetExpr::Revealed { .. }
                     | SetExpr::Captured {}
+                    | SetExpr::EventMembers { .. }
                     | SetExpr::Result { .. } => false,
                 };
                 if !admitted {
@@ -627,6 +628,7 @@ impl Walk<'_, '_> {
                 zone: ResultZone::Battlefield,
                 ..
             } => {}
+            SetExpr::EventMembers { role } => self.event_members(*role)?,
             // CR 608.2b, 608.2f: one placement on each legal target of the
             // counted occurrence.
             SetExpr::Targets { slots } => {

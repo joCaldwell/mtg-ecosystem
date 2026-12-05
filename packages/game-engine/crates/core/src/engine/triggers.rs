@@ -1029,6 +1029,32 @@ impl TriggerEventWitness {
         Some(facts.into())
     }
 
+    /// CR 400.7, 702.26b: act on the exact matched incarnations that
+    /// still exist on the battlefield. The hit receipts stay distinct
+    /// when several of them name one object.
+    pub(in crate::engine) fn live_event_members(
+        &self,
+        txn: &RulesTxn,
+        role: EventObjectRole,
+    ) -> Result<Vec<ObjectId>, String> {
+        let Self::Grouped { members, .. } = self else {
+            return Err("missing grouped event witness".into());
+        };
+        let mut seen = BTreeSet::new();
+        let mut objects = Vec::new();
+        for member in members {
+            let evidence = member
+                .witness
+                .object_evidence(role)
+                .filter(|evidence| evidence.zone == Zone::Battlefield)
+                .ok_or("missing battlefield event member")?;
+            if txn.is_battlefield_object(evidence.id) && seen.insert(evidence.id) {
+                objects.push(evidence.id);
+            }
+        }
+        Ok(objects)
+    }
+
     fn bound_facts(&self) -> Option<&ObjectBefore> {
         match self {
             Self::CounterChanged { holder, .. } => Some(holder),

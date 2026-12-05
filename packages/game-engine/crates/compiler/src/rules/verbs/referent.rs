@@ -53,6 +53,19 @@ pub(super) fn target_group(
     Ok(Some(SetExpr::Targets { slots }))
 }
 
+/// CR 603.2c, 608.2c: the members of the grouped event named by the account.
+pub(super) fn event_members(object: &ast::ObjectRef) -> Result<Option<SetExpr>, Failure> {
+    let Some(resolved) = references::object(object) else {
+        return Ok(None);
+    };
+    let Ok(ResolvedRef::EventMembers(row)) = referent(&resolved) else {
+        return Ok(None);
+    };
+    let role = crate::resolution::object_role(&row.role)
+        .ok_or_else(|| operand("object", "event_members:unbound"))?;
+    Ok(Some(SetExpr::EventMembers { role }))
+}
+
 /// CR 608.2c: the object `object` names.
 pub(super) fn resolve(cx: &StepCx<'_>, object: &ast::ObjectRef) -> Result<Ref, Failure> {
     let resolved = convert(cx, object, false)?;
@@ -434,6 +447,7 @@ fn convert(cx: &StepCx<'_>, object: &ast::ObjectRef, acting: bool) -> Result<Ref
         }
         ResolvedRef::StepResult(_) => return Err(operand("object", "step_result")),
         ResolvedRef::Controller(_)
+        | ResolvedRef::EventMembers(_)
         | ResolvedRef::EventPlayer(_)
         | ResolvedRef::BoundVar(_)
         | ResolvedRef::LinkedResult(_)

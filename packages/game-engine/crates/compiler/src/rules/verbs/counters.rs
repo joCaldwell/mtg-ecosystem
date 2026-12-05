@@ -62,6 +62,8 @@ pub(super) fn lower(
         set
     } else if let Some(set) = referent::target_group(cx, on)? {
         set
+    } else if let Some(set) = referent::event_members(on)? {
+        set
     } else if matches!(on, ast::ObjectRef::It(_) | ast::ObjectRef::That(_)) {
         // CR 608.2c: the one permanent the pronoun names.
         match referent::permanent(cx, on)? {

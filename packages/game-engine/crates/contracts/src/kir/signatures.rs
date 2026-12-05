@@ -117,6 +117,7 @@ impl OperandClass {
             SetExpr::Matching { .. } => Some(Self::Measure),
             SetExpr::Pool { pool } => Self::reference(pool),
             SetExpr::Targets { .. } => Some(Self::Target),
+            SetExpr::EventMembers { .. } => Some(Self::EventObject),
             SetExpr::Result { .. } | SetExpr::LiveResult { .. } | SetExpr::Captured {} => {
                 Some(Self::StepResult)
             }

@@ -158,6 +158,64 @@ fn lower_current<'a>(fixture: impl Into<Fixture<'a>>) -> Result<Definition, Fail
     lower(accepted_manifest(CURRENT).unwrap(), fixture)
 }
 
+const GROUPED_MEMBERS_CARDS: [&str; 2] = [
+    include_str!("../../../../tests/fixtures/cards/9f2f12cc-0adb-482d-bbce-05e4ce8850c4.json"),
+    include_str!("../../../../tests/fixtures/cards/c598d97f-fec6-4238-8eed-8051e9541d31.json"),
+];
+
+#[test]
+fn grouped_members_account_pins_the_damage_subject() {
+    for raw in GROUPED_MEMBERS_CARDS {
+        let (account, _) = accounted(raw, 1, None).unwrap();
+        let selected = account
+            .block_refs(1)
+            .unwrap()
+            .iter()
+            .find(|entry| resolution::entry_path(entry) == "/effects/0/steps/0/on")
+            .unwrap();
+        let resolution::RefEntry::Ref(row) = selected else {
+            panic!("expected an accounted reference, got {selected:?}");
+        };
+        let resolution::ResolvedRef::EventMembers(members) = row.r#ref.as_ref() else {
+            panic!("expected event members, got {:?}", row.r#ref);
+        };
+        assert_eq!(members.antecedent, "/trigger/what");
+        assert_eq!(
+            resolution::object_role(&members.role),
+            Some(kir::EventObjectRole::DealtDamage)
+        );
+        let definition = lower_current(raw).unwrap();
+        let trigger = &definition.triggered[0];
+        assert!(matches!(
+            trigger.condition.pattern(),
+            kir::EventPattern::Grouped {
+                by: kir::EventGroupBy::Recipient,
+                ..
+            }
+        ));
+        assert!(trigger.programs().any(kir::reads_event_subject));
+    }
+}
+
+#[test]
+fn grouped_members_prevent_the_once_each_turn_fold() {
+    let capped = edit_source(GROUPED_MEMBERS_CARDS[0], |row| {
+        let printed = format!(
+            "{} This ability triggers only once each turn.",
+            row["source"]["oracle_text"].as_str().unwrap()
+        );
+        row["source"]["oracle_text"] = json!(printed);
+        let result = &mut row["faces"][0]["result"];
+        result["abilities"][1]["limit"] = json!({"maximum": 1, "period": "turn"});
+        result["lines"][1]["ability"] = result["abilities"][1].clone();
+        result["lines"][1]["text"] = json!(printed.lines().last().unwrap());
+    });
+    assert_eq!(
+        lower_current(&capped).unwrap_err().reason,
+        "trigger:grouping:event-reference"
+    );
+}
+
 fn card(kind: CardKind) -> Card<'static> {
     Card {
         kind,
@@ -856,7 +914,7 @@ fn printed_life_and_discard_lower() {
     ));
     assert!(matches!(
         only_verb(&lower(archive, HYMN).unwrap()),
-        Verb::Discard { player: PlayerExpr::Is { who: kir::Ref::Target { slot: 0 } }, amount: Some(amount), random: true }
+        Verb::Discard { player: PlayerExpr::Is { who: kir::Ref::Target { slot: 0 } }, amount: Some(amount), random: true, what: None }
             if *amount == Amount::fixed(2)
     ));
 }
@@ -941,7 +999,7 @@ fn linked_counts_read_the_cards_discarded_this_way() {
     assert!(syphon.spell.as_ref().unwrap().targets.is_empty());
     let [discard, draw] = linked_verbs(&syphon);
     assert!(matches!(discard,
-        Verb::Discard { player: PlayerExpr::Where { .. }, amount: Some(amount), random: false }
+        Verb::Discard { player: PlayerExpr::Where { .. }, amount: Some(amount), random: false, what: None }
             if *amount == Amount::fixed(1)));
     assert!(
         matches!(draw, Verb::Draw { player, amount } if player.is_you() && *amount == result(vec![]))
@@ -950,7 +1008,7 @@ fn linked_counts_read_the_cards_discarded_this_way() {
     let verdict = lower(archive, VERDICT).unwrap();
     let [discard, gain] = linked_verbs(&verdict);
     assert!(matches!(discard,
-        Verb::Discard { player: PlayerExpr::Is { who: kir::Ref::Target { slot: 0 } }, amount: Some(amount), random: false }
+        Verb::Discard { player: PlayerExpr::Is { who: kir::Ref::Target { slot: 0 } }, amount: Some(amount), random: false, what: None }
             if *amount == Amount::fixed(2)));
     let land = vec![kir::Atom::Type {
         kind: CardKind::Land,
