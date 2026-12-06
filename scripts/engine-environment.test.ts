@@ -12,7 +12,8 @@ function fixture(t: { after: (fn: () => void) => void }) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "engine environment "));
   t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
   fs.mkdirSync(path.join(directory, "scripts"));
-  for (const name of [".node-version", "rust-toolchain.toml", "package.json", "package-lock.json", "scripts/engine-env.sh", "scripts/engine-bootstrap.sh", "scripts/engine-bootstrap-install.sh", "scripts/engine-doctor.ts"]) {
+  fs.mkdirSync(path.join(directory, "packages/game-server/sdk"), { recursive: true });
+  for (const name of ["packages/game-server/sdk/package-lock.json", ".node-version", "rust-toolchain.toml", "package.json", "package-lock.json", "scripts/engine-env.sh", "scripts/engine-bootstrap.sh", "scripts/engine-bootstrap-install.sh", "scripts/engine-doctor.ts"]) {
     fs.copyFileSync(path.join(root, name), path.join(directory, name));
   }
   return directory;
@@ -53,6 +54,7 @@ test("missing locked dependencies fail after installation preflight", t => {
   const checks = inspectEngine({ root: fixture(t), run, freeBytes });
   assert.deepEqual(checks.filter(check => check.name.startsWith("dependency ")).map(check => check.status), ["fail", "fail"]);
   assert.equal(checks.find(check => check.name === "workspace oracle-parser")?.status, "fail");
+  assert.deepEqual(checks.filter(check => check.name.startsWith("SDK dependency ")).map(check => check.status), ["fail", "fail", "fail", "fail"]);
 });
 
 test("wrong installed dependency version and foreign workspace links fail", t => {

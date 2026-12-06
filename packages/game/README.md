@@ -26,15 +26,12 @@ sh scripts/engine-env.sh npm --prefix packages/deck-builder ci --workspaces=fals
 sh scripts/engine-env.sh npm --prefix packages/game-ui ci --workspaces=false --ignore-scripts
 sh scripts/engine-env.sh npm --prefix packages/game-server/sdk ci --workspaces=false --ignore-scripts
 sh scripts/engine-env.sh npm --prefix packages/game ci --workspaces=false --ignore-scripts
-MTG_SERVER_SCHEMA=/absolute/protocol.schema.json \
-MTG_SERVER_BOOTSTRAP_SCHEMA=/absolute/bootstrap.schema.json \
-sh scripts/engine-env.sh npm --prefix packages/game-server/sdk run verify --workspaces=false
 sh scripts/engine-env.sh npm --prefix packages/game run check --workspaces=false
 ```
 
-Obtain native exports matching [`sdk-qualification.json`](sdk-qualification.json)
-and keep one SDK through verification and client checks; never substitute
-historical fixture declarations. [Native delivery](../../docs/game-client.md#native-delivery-and-operator-procedure)
+Package commands build the SDK from its tracked schema when stale; it must match
+[`sdk-qualification.json`](sdk-qualification.json). Never substitute historical
+fixture declarations. [Native delivery](../../docs/game-client.md#native-delivery-and-operator-procedure)
 owns export/provision/serve commands and private file boundaries.
 
 For Vite development, explicitly allowlist the upstream:

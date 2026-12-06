@@ -416,19 +416,13 @@
   --text-card-w: 16.5rem;
   --tap-control-size: 28px;
   --playtest-number-w: 64px;
-  /* The playtest bar: neutral light, never blue. The current step is a lifted
-     grey tile; Next turn is the seat chips' white. */
-  --playtest-bar-h: 52px;
-  --playtest-bar-avatar: 32px;
+  /* The playtest bar's look is game-ui's (`TableBar`); its drawers reuse
+     the step height, the pressed tile and Next turn's white. */
   --playtest-step-h: 30px;
-  --playtest-step-tile: rgb(255 255 255 / .12);
   --playtest-press: rgb(255 255 255 / .08);
   --playtest-go: #ececec;
   --playtest-go-ink: #0b0b0b;
-  --playtest-go-key: #333;
-  /* Ink on a seat's colour, and a save that failed. */
-  --playtest-seat-ink: #1a1205;
-  --playtest-seat-key: #3d2a05;
+  /* A save that failed. */
   --playtest-fail: #ffc2c2;
   /* The opening hand: Keep is the felt's green, never the accent; a mulligan
      sets aside a card back like the library's. */
