@@ -233,6 +233,9 @@ test('a mana-only source does not glow but still activates; hover or focus lists
   expect(listed[1]).toMatch(/^Activate mana\b/i);
   await expect(offers.nth(0)).not.toHaveAttribute('data-quiet');
   await expect(offers.nth(1)).toHaveAttribute('data-quiet');
+  // The hover list is hidden from assistive tech; the card's description carries it.
+  await expect(mixed!).toHaveAccessibleDescription(listed.join('; '));
+  await expect(manaOnly!).toHaveAccessibleDescription(/^Activate mana\b/i);
   // Keyboard focus shows the list too.
   await page.mouse.move(2, 2);
   await castable!.focus();

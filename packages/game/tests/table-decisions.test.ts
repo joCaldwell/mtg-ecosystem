@@ -66,7 +66,10 @@ test('a card glows unless every action it offers activates a mana ability; its h
     ],
     shape: { shape: 'pick', slots: [{ role: { role: 'choice' }, subject: null, allowed: [0, 1, 2, 3, 4, 5], min: 1, max: 1, repeat: false }], rules: [] },
   };
-  const ctx = { candidates: [{ text: 'Pass' }, { text: 'Activate mana ability' }, { text: 'Activate mana ability', source: { kind: 'mana_ability', oracle_id: 'o', text: '{T}: Add {C}.' } },
+  // h-a is painland-like: core's one candidate per mana source describes only
+  // its first ability, so that line would hide "{T}: Add {W} or {U}. …".
+  const painland = { text: 'Activate mana ability', source: { kind: 'mana_ability', oracle_id: 'p', text: '{T}: Add {C}.' } };
+  const ctx = { candidates: [{ text: 'Pass' }, painland, { text: 'Activate mana ability', source: { kind: 'mana_ability', oracle_id: 'o', text: '{T}: Add {C}.' } },
     { text: 'Activate ability', source: { kind: 'activated', oracle_id: 'o', text: '{T}, Sacrifice a creature: Scry 1.' } },
     { text: 'Activate ability' }, { text: 'Cast' }] } as never;
   const pick = tablePick(request, labels, ctx)!;
@@ -75,7 +78,9 @@ test('a card glows unless every action it offers activates a mana ability; its h
   assert.deepEqual(on('h-a'), { quiet: true, offers: [{ label: 'Activate mana ability · Card A', mana: true }] });
   // An ability says what it does, in the row and the hover alike.
   assert.equal(optionText(pick.options.find(o => o.index === 3)!), 'Activate ability · Card C: {T}, Sacrifice a creature: Scry 1.');
-  assert.equal(optionText(pick.options.find(o => o.index === 2)!), 'Activate mana ability · Card C: {T}: Add {C}.');
+  // A mana source names no single ability unless two choices would read the same.
+  assert.equal(optionText(pick.options.find(o => o.index === 1)!), 'Activate mana ability · Card A');
+  assert.equal(optionText(pick.options.find(o => o.index === 2)!), 'Activate mana ability · Card C');
   // A mana ability beside another ability: lit, the other listed first, each with the row's text.
   const mixed = on('b-c');
   assert.equal(mixed.quiet, false);

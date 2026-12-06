@@ -92,7 +92,8 @@ function verbFor(c: Candidate, target: boolean): string {
 /** Null when the table cannot offer the pick plainly, including when two
  * choices on one card (or two prompt buttons) would read the same even
  * with core's source text: the compact form then shows each in full. An
- * activated or mana ability always carries its source text.
+ * activated ability always carries its source text; a mana ability only on
+ * a clash, since core describes a whole source there, not one ability.
  * Identical texts on different permitted source objects stay apart. */
 export function tablePick(request: Decision, labels: readonly Label[], context: DecisionContext | null | undefined): TablePick | null {
   const shape = tableShape(request);
@@ -106,7 +107,9 @@ export function tablePick(request: Decision, labels: readonly Label[], context: 
     const verb = ordered ? 'Order' : slot.role.role === 'target' && targets > 1 ? targetName(slot.role.spec) : c ? verbFor(c, slot.role.role === 'target') : 'Choose';
     const backed = option.oracle !== undefined;
     // An ability names what it does: core's line for it, such as "{T}: Draw a card."
-    const ability = c?.candidate === 'action' && (c.action.action === 'activate_ability' || c.action.action === 'activate_mana');
+    // Not a mana source: core offers one candidate per object and describes
+    // only its first ability, or its whole text when granted (decision_context.rs).
+    const ability = c?.candidate === 'action' && c.action.action === 'activate_ability';
     return { index, slot: i, verb, label: option.label, ability,
       handle: candidateHandle(c, context, index), source: context?.candidates?.[index]?.source?.text ?? null,
       sourceName: backed && option.detail ? option.detail : null, object: option.object ?? null, oracle: option.oracle ?? null };

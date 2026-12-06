@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from 'react';
+import { useId, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from 'react';
 import { PLAY_DRAG_TYPE, usePlay } from './play-context.ts';
 import { amountIsZero, attachmentTree, encodeHandles, type PlayAttackCount, type PlayBadge, type PlayCandidate, type PlayCard, type PlayFace } from './play-model.ts';
 import { PlayEffectMarks } from './PlayEffects.tsx';
@@ -141,6 +141,9 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, style
   const lit = play.lit ? ids.map(play.lit).find(Boolean) : undefined;
   // The host's offer for its current choice, such as a legal target.
   const candidate = play.adapter.candidate?.(card.id) ?? null;
+  // What choosing it does, for assistive tech: the hover list is hidden from it.
+  const offersId = useId();
+  const offers = candidate?.offers?.map((offer) => offer.label).join('; ');
   const press = useRef<{ x: number; y: number; timer: ReturnType<typeof setTimeout> } | null>(null);
   const suppressClick = useRef(false);
   const cardRef = useRef<HTMLDivElement>(null);
@@ -259,10 +262,12 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, style
     {tucked.map((attached, index) => <PlayCardView key={attached.id} card={attached} zone={zone} size="tucked"
       style={{ '--game-tuck': tucked.length - index } as CSSProperties} />)}
     {children}
+    {offers && <span id={offersId} hidden>{offers}</span>}
     <div className={styles.card} data-play-card="" data-play-id={card.id} data-selected={selected || undefined} data-text={showText || undefined}
-      data-candidate={candidate && !candidate.quiet ? candidate.picked ? 'picked' : '' : undefined}
+      data-candidate={candidate?.picked ? 'picked' : candidate && !candidate.quiet ? '' : undefined}
       data-counting={counting || undefined} data-lit={lit} ref={cardRef}
       role="button" tabIndex={0} aria-label={cardLabel(card, selected, ids.length, attacks, candidate)}
+      aria-describedby={offers ? offersId : undefined}
       draggable={draggable}
       onClick={click} onDoubleClick={doubleClick} onKeyDown={keyDown}
       onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); openMenu(e.currentTarget, e.clientX, e.clientY); }}
