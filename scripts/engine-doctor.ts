@@ -63,7 +63,7 @@ export function inspectEngine(options: Options): Check[] {
     // The gate builds the SDK from the tracked schema with the SDK's own lock.
     const sdk = path.join(root, "packages/game-server/sdk");
     const sdkLock = JSON.parse(fs.readFileSync(path.join(sdk, "package-lock.json"), "utf8"));
-    for (const name of ["esbuild", "json-schema-to-typescript"]) {
+    for (const name of ["ajv", "esbuild", "json-schema-to-typescript", "typescript"]) {
       const expected = sdkLock.packages[`node_modules/${name}`]?.version;
       let found: string | undefined;
       try { found = JSON.parse(fs.readFileSync(path.join(sdk, "node_modules", name, "package.json"), "utf8")).version; } catch { /* Actionable missing dependency below. */ }

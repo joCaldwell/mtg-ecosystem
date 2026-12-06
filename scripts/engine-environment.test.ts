@@ -54,7 +54,7 @@ test("missing locked dependencies fail after installation preflight", t => {
   const checks = inspectEngine({ root: fixture(t), run, freeBytes });
   assert.deepEqual(checks.filter(check => check.name.startsWith("dependency ")).map(check => check.status), ["fail", "fail"]);
   assert.equal(checks.find(check => check.name === "workspace oracle-parser")?.status, "fail");
-  assert.deepEqual(checks.filter(check => check.name.startsWith("SDK dependency ")).map(check => check.status), ["fail", "fail"]);
+  assert.deepEqual(checks.filter(check => check.name.startsWith("SDK dependency ")).map(check => check.status), ["fail", "fail", "fail", "fail"]);
 });
 
 test("wrong installed dependency version and foreign workspace links fail", t => {
