@@ -53,7 +53,7 @@ impl RulesTxn {
         task: &Task,
         hits: &[DamageHit],
         amounts: &[Quantity],
-    ) -> Result<Vec<(TargetEntity, Quantity)>, String> {
+    ) -> Result<Vec<MergedDamage>, String> {
         merged_damage(self, task, hits, amounts)
     }
 
@@ -84,7 +84,7 @@ impl RulesTxn {
         source: ObjectBefore,
         controller: PlayerId,
         amounts: Vec<Quantity>,
-        merged: Vec<(TargetEntity, Quantity)>,
+        merged: Vec<MergedDamage>,
         block: u32,
     ) -> Result<(), String> {
         propose_evaluated_damage(self, task, source, controller, amounts, merged, block)
@@ -602,24 +602,41 @@ fn evaluated_recipients(
     }
     Ok(out)
 }
+/// One merged recipient: the sum it is dealt and the hits naming it.
+pub(in crate::engine::kir::control) struct MergedDamage {
+    recipient: TargetEntity,
+    sum: Quantity,
+    hits: Vec<u32>,
+}
+
 /// CR 120.4, 615.10, 702.64b: one source's damage to one recipient at one
 /// time is one event. Each distinct recipient is dealt the sum of every
-/// hit naming it, in first-seen order; a hit dealing 0 names no one.
+/// hit naming it, in first-seen order; a hit dealing 0 names no one. The
+/// one author of both the batch entries and the saved rows.
 fn merged_damage(
     txn: &RulesTxn,
     task: &Task,
     hits: &[DamageHit],
     amounts: &[Quantity],
-) -> Result<Vec<(TargetEntity, Quantity)>, String> {
-    let mut out: Vec<(TargetEntity, Quantity)> = Vec::new();
-    for (hit, amount) in hits.iter().zip(amounts) {
+) -> Result<Vec<MergedDamage>, String> {
+    let mut out: Vec<MergedDamage> = Vec::new();
+    for (index, (hit, amount)) in (0u32..).zip(hits.iter().zip(amounts)) {
         if *amount <= Quantity::zero() {
             continue;
         }
         for recipient in txn.evaluated_recipients(task, &hit.to)? {
-            match out.iter_mut().find(|(each, _)| *each == recipient) {
-                Some((_, sum)) => sum.add(amount),
-                None => out.push((recipient, amount.clone())),
+            match out.iter_mut().find(|each| each.recipient == recipient) {
+                Some(each) => {
+                    each.sum.add(amount);
+                    if each.hits.last() != Some(&index) {
+                        each.hits.push(index);
+                    }
+                }
+                None => out.push(MergedDamage {
+                    recipient,
+                    sum: amount.clone(),
+                    hits: vec![index],
+                }),
             }
         }
     }
@@ -751,15 +768,16 @@ fn propose_evaluated_damage(
     source: ObjectBefore,
     controller: PlayerId,
     amounts: Vec<Quantity>,
-    merged: Vec<(TargetEntity, Quantity)>,
+    merged: Vec<MergedDamage>,
     block: u32,
 ) -> Result<(), String> {
     let handles = txn.damage_source_handles(&source)?;
     let entries = merged
         .iter()
         .enumerate()
-        .map(|(n, (recipient, amount))| {
-            let recipient = match *recipient {
+        .map(|(n, each)| {
+            let amount = &each.sum;
+            let recipient = match each.recipient {
                 TargetEntity::Player { player } => DamageRecipient::Player { player },
                 TargetEntity::Object { object } => DamageRecipient::Permanent { object },
             };
@@ -778,7 +796,13 @@ fn propose_evaluated_damage(
         })
         .collect();
     let cause = txn.instruction_cause(txn.kernel_root()?, block)?;
-    let recipients = merged.into_iter().map(|(recipient, _)| recipient).collect();
+    let recipients = merged
+        .into_iter()
+        .map(|each| DamageRow {
+            recipient: each.recipient,
+            hits: each.hits,
+        })
+        .collect();
     task.stage = Stage::Step(StepProgress::Damage {
         amounts,
         recipients,
@@ -872,7 +896,12 @@ fn validate_evaluated_damage(
         || amounts.iter().any(|amount| *amount < Quantity::zero())
         || recipients.is_empty()
         || recipients.len() > txn.damage_limit()
-        || recipients.iter().collect::<BTreeSet<_>>().len() != recipients.len()
+        || recipients
+            .iter()
+            .map(|row| row.recipient)
+            .collect::<BTreeSet<_>>()
+            .len()
+            != recipients.len()
         || tx.entries.len() != recipients.len()
     {
         return Err("invalid kernel damage transaction".into());
@@ -898,20 +927,31 @@ fn validate_evaluated_damage(
             None,
         ),
     };
-    // CR 120.4: each live recipient's entry is the sum of its hits, read
-    // again from the saved per-hit amounts.
+    // CR 120.4: each entry's original amount is the sum of the saved hits
+    // naming its original recipient, whether that recipient is still in the
+    // game or not (CR 800.4a), and compared with the original recipient so
+    // it holds after a redirect moved the entry (CR 615). A live recipient's
+    // hits are read again from the saved per-hit amounts.
     let merged = txn.merged_damage(task, hits, amounts)?;
-    for (n, (entry, recipient)) in tx.entries.iter().zip(recipients).enumerate() {
-        let sum = merged
-            .iter()
-            .find(|(each, _)| each == recipient)
-            .map(|(_, sum)| sum);
+    for (n, (entry, row)) in tx.entries.iter().zip(recipients).enumerate() {
+        let mut sum = Quantity::zero();
+        for (i, hit) in row.hits.iter().enumerate() {
+            let Some(amount) = amounts.get(*hit as usize) else {
+                return Err("kernel damage entry differs from its step".into());
+            };
+            if *amount <= Quantity::zero() || (i > 0 && row.hits[i - 1] >= *hit) {
+                return Err("kernel damage entry differs from its step".into());
+            }
+            sum.add(amount);
+        }
+        let live = merged.iter().find(|each| each.recipient == row.recipient);
         if entry.id != DamageId(n as u32)
             || Some(entry.source.object) != source_id
             || entry.controller != controller.unwrap_or(entry.source.controller)
-            || entry.original_amount <= Quantity::zero()
-            || sum.is_some_and(|sum| entry.original_amount != *sum)
-            || entry.original_recipient.entity() != *recipient
+            || row.hits.is_empty()
+            || entry.original_amount != sum
+            || live.is_some_and(|live| live.hits != row.hits)
+            || entry.original_recipient.entity() != row.recipient
         {
             return Err("kernel damage entry differs from its step".into());
         }
@@ -919,7 +959,7 @@ fn validate_evaluated_damage(
     // CR 800.4a: removed seats and incarnations may still occur in the
     // proposal. The live portion must still agree with the step's scope.
     let mut surviving = vec![];
-    for recipient in recipients.iter().copied() {
+    for recipient in recipients.iter().map(|row| row.recipient) {
         if match recipient {
             TargetEntity::Player { player } => txn.is_live(player),
             TargetEntity::Object { object } => txn.is_permanent_damage_recipient(object)?,
@@ -929,7 +969,7 @@ fn validate_evaluated_damage(
     }
     if !surviving
         .into_iter()
-        .eq(merged.into_iter().map(|(recipient, _)| recipient))
+        .eq(merged.into_iter().map(|each| each.recipient))
     {
         return Err("kernel damage recipient differs from its step".into());
     }

@@ -19,7 +19,8 @@
 //! proliferate on a replacement order, crosses a departure and commits
 //! its lineage; a ninth suspends an evaluated move on a commander owner's
 //! choice. Damage settlement samples retain positive hits, resulting balances,
-//! replacement proofs and cancelled recipients.
+//! replacement proofs and cancelled recipients; a kernel damage step held
+//! at its batch saves each recipient's hits.
 //! A restricted mana pool retains its purchase predicates and spend effect.
 //! A mana child awaiting a color holds the parent credit, an earlier child
 //! credit and the frozen occurrence that caused both matches.
@@ -43,7 +44,7 @@ const OBSERVATION_PIN: (u32, &str) = (
 );
 const SNAPSHOT_PIN: (u32, &str) = (
     151,
-    "df29a1ccf73e2165fa93bee0a090533e6d9b6f695944f60eee0fb2ee3f4229af",
+    "3cdf30c0f7f163ca62865d9fff4f1ff7325ff5c107d4c441e67ce6ac64066004",
 );
 const WORK_PIN: (u32, &str) = (
     71,
@@ -2718,6 +2719,7 @@ fn snapshot_shape_fingerprint_is_pinned_to_snapshot_version() {
             chosen_mana_sacrifice_shape(),
             suspended_attack_payment(),
             source_grouped_damage_shape(),
+            suspended_damage_step(),
             crate::search_work::search::shared_history_tests::block_history_shape(),
         ]))
         .chain(Vec::from(suspended_replacement_order()))
@@ -3697,6 +3699,34 @@ fn saved_work_shape_fingerprint_is_pinned_to_work_version() {
         WORK_PIN,
         &shape_digest(&samples),
     );
+}
+
+/// CR 120.4: a kernel damage step held at its pending damage batch saves,
+/// per recipient, the hits it is dealt.
+fn suspended_damage_step() -> Game {
+    let mut catalog = FixtureCatalog::Witness.get().clone();
+    let bears = catalog
+        .definitions
+        .iter_mut()
+        .find(|d| d.name == "Grizzly Bears")
+        .unwrap();
+    Driver::add_damage_activation(bears, 2.into());
+    let mut g = Game::new(
+        Board::new(catalog, "suspended-damage-step")
+            .card("Grizzly Bears", 0, 0, Zone::Battlefield)
+            .prepare(),
+    );
+    let source = Driver::object(&g, 0);
+    Driver::prepare_damage_activation(
+        &mut g,
+        source,
+        ActivatedAbilityIdentity::Printed { index: 0 },
+        DamageRecipient::Player {
+            player: PlayerId(1),
+        },
+    );
+    assert!(g.snapshot().unwrap().contains(r#""progress":"damage""#));
+    g
 }
 
 /// CR 120.9 and 603.2c: one group retains both kinds of committed recipient
