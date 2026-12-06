@@ -1,7 +1,7 @@
 {
   "format_version": 1,
-  "schema_sha256": "33e6c7261f64ff9c5c7a129262d5f468a3f6acd398a7cd8634882ca4e10afb0f",
-  "generation_sha256": "02540911f37d563785ac3a490d3159be3f32cad4e3e5ee34e92e520348070b5b",
+  "schema_sha256": "237b9fcf08d6796a5c2edc577af6b89448efe453c7846f4f65252c85b7a78164",
+  "generation_sha256": "aa76bf62255478a6733d457d1e940e1bb8d0f27a812f24bfdba88cc990330d7c",
   "node": "v26.11.1",
   "esbuild": "0.28.2",
   "typescript": "5.9.3",
@@ -28,7 +28,7 @@
     },
     {
       "path": "generated/validators.js",
-      "sha256": "e48ba61e608188e68a7e712a78a4c4de0316993e9c3522c066f0e7a408c335ec"
+      "sha256": "a50130d75f51bdffe9f350fd0632fde7a5e28083014062510afdafe18c3a1fb8"
     },
     {
       "path": "package-lock.json",
@@ -127,8 +127,8 @@
     },
     {
       "path": "browser.js",
-      "sha256": "d2f97a8c718c896ed4b24e57657b8155e9fff7db1d35c936efccf403e30088b2",
-      "bytes": 4732688
+      "sha256": "a00084048b5c41cb1685912a4571906cba3672a6aeb3cb91273ab9bcc7b32994",
+      "bytes": 4732890
     },
     {
       "path": "presentation-producer.d.ts",
