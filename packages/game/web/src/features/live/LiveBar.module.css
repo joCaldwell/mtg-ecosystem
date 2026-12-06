@@ -1,0 +1,4 @@
+/* The turn over whose it is, then the steps; a stop is a dot under its step. */
+.turn { display: inline-grid; justify-items: center; gap: 3px; padding-inline-end: 6px; }
+.turn small { color: var(--game-muted); font: 500 11px/1 var(--game-sans); }
+.dot { inline-size: 4px; block-size: 4px; border-radius: 50%; background: var(--game-seat-0); }

@@ -333,7 +333,6 @@
   gap: .3125rem;
   inline-size: var(--game-pile-w);
   border-radius: .375rem;
-  transition: background var(--game-fast), outline-color var(--game-fast);
 }
 .stackHead {
   display: flex;
@@ -349,9 +348,27 @@
 .stackLabel { overflow: hidden; text-overflow: ellipsis; }
 .stackCount { color: var(--game-text); font-weight: 700; font-variant-numeric: tabular-nums; }
 .stack[data-empty] .stackCount { color: var(--game-muted); }
-/* During a drag, places a card could go are faintly ringed; the one under the pointer takes the accent. */
-.stack[data-eligible] { outline: 1px solid rgb(255 255 255 / .18); outline-offset: .25rem; }
-.stack[data-target] { outline: 2px solid var(--game-accent); outline-offset: .25rem; background: var(--game-selection); }
+/* During a drag only the pile under the pointer shows a cue: the hand's dashed
+   accent band, drawn round the label and card with clear space. It sits in
+   the rail's .375rem block padding and its side slack, so nothing clips it
+   and nothing moves. The target isolates, so the fill lies under its cards
+   and over the felt; at rest the stacking is untouched. */
+.stack::before {
+  content: '';
+  position: absolute;
+  inset: -.375rem -.875rem;
+  z-index: -1;
+  border: 1px dashed transparent;
+  border-radius: .625rem;
+  pointer-events: none;
+  transition: background var(--game-fast), border-color var(--game-fast);
+}
+.stack[data-target] { isolation: isolate; }
+.stack[data-target]::before {
+  border-color: color-mix(in srgb, var(--game-accent) 70%, transparent);
+  background: color-mix(in srgb, var(--game-accent) 9%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--game-accent) 25%, transparent);
+}
 .stack[data-target] .stackHead { color: var(--game-text); }
 .cascade { display: flex; flex-direction: column; }
 .cascade > [data-play-slot] + [data-play-slot] { margin-block-start: calc(var(--game-title) - var(--game-pile-w) * 1.396); }

@@ -16,12 +16,12 @@
   align-items: center;
   gap: var(--s-4);
   inline-size: 100%;
-  block-size: var(--playtest-log-row);
+  block-size: var(--game-panel-row);
   margin: 0;
   padding: 0 var(--s-4);
   border: 0;
   border-radius: var(--s-4);
-  background: var(--playtest-log-tile);
+  background: var(--game-panel-tile);
   color: var(--text-soft);
   font: inherit;
   font-size: var(--game-text-body);
@@ -31,7 +31,7 @@ button.check { cursor: pointer; }
 button.check:hover { background: var(--line-hover); }
 button.check:focus-visible { outline: var(--focus-width) solid var(--game-accent); outline-offset: 2px; }
 .checkTitle { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.checkCount { color: var(--faint); font-size: var(--playtest-log-meta); font-variant-numeric: tabular-nums; }
+.checkCount { color: var(--faint); font-size: var(--game-panel-meta); font-variant-numeric: tabular-nums; }
 .chevron { flex: none; color: var(--faint); transform: rotate(-90deg); transition: transform var(--fast); }
 [aria-expanded="true"] > .chevron { transform: none; }
 .findings {
@@ -63,9 +63,9 @@ button.check:focus-visible { outline: var(--focus-width) solid var(--game-accent
   block-size: 1.5rem;
   padding: 0 var(--s-4) 0 var(--s-3);
   border-radius: var(--r-md);
-  background: var(--playtest-log-tile);
+  background: var(--game-panel-tile);
   color: var(--text-soft);
-  font-size: var(--playtest-log-meta);
+  font-size: var(--game-panel-meta);
   font-weight: 500;
 }
 .about svg { color: var(--muted); }

@@ -79,6 +79,9 @@ test('targets draft into slots, honor distinct/repeat/picked_at_most, and prompt
   const after = click(optFirst, optPick, emptyTableDraft(optFirst), 'h-a')!;
   assert.deepEqual(after, [[], [0]]);
   assert.equal(targetPrompt(optFirst, optPick, after)!.next, 'Choose target 1 of 2: up to 1.');
+  // The row's progress and chip names.
+  assert.equal(targetPrompt(optFirst, optPick, after)!.progress, '1 of 2');
+  assert.deepEqual(targetPrompt(optFirst, optPick, after)!.names, { 0: 'Target 1', 1: 'Target 2' });
   const both = click(optFirst, optPick, after, 'h-a')!;
   assert.deepEqual(both, [[0], [0]]);
   assert.deepEqual(draftedTablePicks(optPick, both).map(d => [d.slot, d.position, d.option.label]), [[0, 0, 'Card A'], [1, 0, 'Card A']]);

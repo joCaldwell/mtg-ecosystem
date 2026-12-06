@@ -483,7 +483,7 @@ async function run(name: "chromium" | "firefox", output: string, dist: string, i
         const artifact = await other.request.get(`${ready.origin}${artifactPath}`, { timeout: 5_000 });
         check(artifact.status() === (foreign ? 404 : 401), "artifact_actor_required"); negatives++;
         const otherPage = await other.newPage(); await otherPage.goto(`${ready.origin}/play/games/${gameId}`);
-        await until(() => foreign ? otherPage.getByText(/This game (session is unavailable|is no longer available from your account)/).isVisible() : otherPage.getByRole("main", { name: "Sign in", exact: true }).isVisible(), "foreign_route_denied");
+        await until(() => foreign ? otherPage.getByText(/This game (can’t be opened|is no longer available from your account)/).isVisible() : otherPage.getByRole("main", { name: "Sign in", exact: true }).isVisible(), "foreign_route_denied");
         check(await otherPage.getByRole("heading", { name: "Connected · Seat 1", exact: true }).count() === 0, "no_foreign_session"); negatives++;
       } finally { await other.close(); }
     }
@@ -583,6 +583,9 @@ async function run(name: "chromium" | "firefox", output: string, dist: string, i
     // Inspect terminal/paused controls before releasing the File clears them.
     // Failure or a stalled release still proceeds to independent host cleanup.
     try {
+      // The table keeps Release in its Game menu.
+      const menu = page?.getByRole("button", { name: "Game", exact: true });
+      if (menu && await menu.count()) await menu.click({ timeout: 5_000 });
       const release = page?.getByRole("button", { name: "Release seat and clear view", exact: true });
       if (release && await release.count()) await release.click({ timeout: 5_000 });
     } catch { failure ||= "seat_release_failed"; }

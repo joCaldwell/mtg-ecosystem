@@ -1,6 +1,7 @@
-/** The Effects panel as shown: open while there is an effect and the player
- * has not closed it. It closes itself when the last effect ends and opens
- * again when effects return, unless closed; opened with none, it stays open. */
+/** The Effects panel as shown. `wanted` is the "open Effects when there are
+ * effects" setting: the panel closes itself when the last effect ends and
+ * opens again when effects return if the setting is on. The Effects button
+ * opens or closes it in between; opened with none, it stays open. */
 export interface EffectsPanel { readonly open: boolean; readonly any: boolean }
 export function effectsPanel(wanted: boolean, any: boolean): EffectsPanel {
   return { open: wanted && any, any };
