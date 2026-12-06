@@ -428,16 +428,7 @@
   --playtest-back: #2a2016;
   --playtest-back-stripe: #241b12;
   --playtest-back-edge: #120d08;
-  /* The log panel: fixed rows, one line rhythm a card chip fits inside, and
-     the open turn on a tile like the bar's current step, fainter. */
-  --playtest-log-row: 2.5rem;
-  --playtest-log-line: 1.5rem;
-  --playtest-log-chip: 1.25rem;
-  --playtest-log-label: 3.5rem;
+  /* The log's folded-turn thumbnails; the panel itself is game-ui's (--game-panel-*). */
   --playtest-log-thumb-w: 2rem;
   --playtest-log-thumb-h: 1.5rem;
-  --playtest-log-meta: .78125rem;
-  --playtest-log-tile: rgb(255 255 255 / .06);
-  /* The tile over the #111 table surface, opaque for the stuck turn heading. */
-  --playtest-log-head: #1f1f1f;
 }

@@ -5,7 +5,7 @@ import { SessionStatus } from '../features/table/SessionStatus.tsx';
 import { GameSurface, TableActionNote, TableBar } from '@multiverse/game-ui';
 import { LivePlayTable } from '../features/live/LivePlayTable.tsx';
 import { LiveBackControl, type LiveBack } from '../features/live/LiveBar.tsx';
-import { connectionDetail, connectionLabel } from '../session/status.ts';
+import { connectionDetail, connectionLabel, waitingTitle } from '../session/status.ts';
 import type { LiveDecisionDraft } from '../session/live-decision.ts';
 import { CommandStatus, commandMessage } from '../features/opening/CommandStatus.tsx';
 import { loadStops, saveStops } from '../session/effects/priority-stops.ts';
@@ -64,6 +64,8 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   const connected = interactive && snapshot.connection === 'ready';
   const onRetry = () => { if (interactive) void session.retryCommand(); };
   const outcome = snapshot.read?.outcome;
+  // Before a table shows: still on the way to one, or stopped.
+  const busy = waitingTitle(snapshot).endsWith('…');
   // The row above the hand says what needs saying: a connection that is not
   // ready, the rules outcome and the choice status. The rest sits in ⋯.
   const notes = [
@@ -85,5 +87,8 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
         effectMarks={effectMarks} onEffectMarksChange={(on) => { setEffectMarks(on); saveEffectMarks(account, on); }}
         advise={interactive ? session.paymentAdvice : undefined} back={back} menuNote={menuNote}
         menu={snapshot.connection === 'idle' ? [] : [{ kind: 'action', id: 'release', label: 'Release seat and clear view', onSelect: session.stop }]} /></div>
-    : <>{back && <TableBar start={<LiveBackControl back={back} />} />}<SessionStatus diagnostics={diagnostics} snapshot={snapshot} onStop={session.stop} /><section className={styles.page}><Heading>Live table</Heading><p>{snapshot.connection === 'pending' ? 'Waiting for the first committed observation.' : 'Import a single-seat file to open your permitted view.'}</p><CommandStatus command={snapshot.command} connected={connected} onRetry={onRetry} />{emptyActions}</section></>}</GameSurface>;
+    : diagnostics
+      // The operator's harness keeps the session's own terms.
+      ? <><SessionStatus diagnostics snapshot={snapshot} onStop={session.stop} /><section className={styles.page}><Heading>Live table</Heading><p>{snapshot.connection === 'pending' ? 'Waiting for the first committed observation.' : 'Import a single-seat file to open your permitted view.'}</p><CommandStatus command={snapshot.command} connected={connected} onRetry={onRetry} />{emptyActions}</section></>
+      : <>{back && <TableBar start={<LiveBackControl back={back} />} />}<section className={styles.waiting} role="status" aria-live="polite" data-busy={busy || undefined}><Heading>{waitingTitle(snapshot)}</Heading>{emptyActions}</section></>}</GameSurface>;
 }

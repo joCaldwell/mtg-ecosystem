@@ -58,7 +58,7 @@ export function LiveGamePage({ gameId, host }: { gameId: string; host: GameBrows
     void api.humanGameSeat(gameId, controller.signal).then(result => {
       if (!current || controller.signal.aborted || revoked) return;
       if (!grantAllowed) {
-        setGrant({ gameId, attempt, error: "The game changed while its session was opening. Try again to reconnect." });
+        setGrant({ gameId, attempt, error: "The game changed while it was opening." });
         return;
       }
       if (typeof result.bootstrap_file !== "string" || new TextEncoder().encode(result.bootstrap_file).length > 4096 || !result.bootstrap_file.length) throw new Error("Invalid human grant");
@@ -67,7 +67,7 @@ export function LiveGamePage({ gameId, host }: { gameId: string; host: GameBrows
       const file = new File([result.bootstrap_file], "human-seat.json", { type: "application/json" });
       setGrant({ gameId, attempt, file });
     }).catch(() => {
-      if (current && !revoked) setGrant({ gameId, attempt, error: "This game session is unavailable. Return to saved games to resume it, or try again." });
+      if (current && !revoked) setGrant({ gameId, attempt, error: "This game can’t be opened." });
     }).finally(() => clearTimeout(timer));
     return () => {
       current = false;

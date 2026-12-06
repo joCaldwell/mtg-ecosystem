@@ -78,13 +78,24 @@ test('the Effects tab groups ongoing effects, lights what each touches and shows
   await expect(toggle).toHaveAttribute('aria-expanded', 'true');
   const panel = page.locator(`[id="${await toggle.getAttribute('aria-controls')}"]`);
   await expect(panel).toHaveAttribute('aria-label', 'Effects');
-  await expect(page.getByRole('heading', { level: 3 })).toHaveText(['This turn', 'This combat', 'Until your next turn', 'While Plains is untapped', 'Ongoing']);
+  // A row per group, its count beside it; each folds.
+  const groups = ['This turn', 'This combat', 'Until your next turn', 'While Plains is untapped', 'Ongoing'];
+  await expect(page.getByRole('heading', { level: 3 })).toHaveText(groups.map((group) => new RegExp(`^${group}\\d+ effects?$`)));
   const pump = page.locator('[data-effect-id="fx-pump"]');
   await expect(pump).toContainText('+2/+2, gains flying');
   await expect(pump).toContainText('Yargle and Multani → Isamaru, Hound of Konda');
   await expect(page.locator('[data-effect-id="fx-unpreventable"]')).toContainText('Damage can’t be prevented');
   await expect(page.locator('[data-effect-id="fx-pacify"]')).toContainText('Can’t block');
-  await expect(page.locator('[data-effect-id="fx-life"]')).toContainText('Can’t gain lifeIsamaru, Hound of Konda → Seat 2, Seat 3, Seat 4');
+  await expect(page.locator('[data-effect-id="fx-life"]')).toContainText('Can’t gain life Isamaru, Hound of Konda → Seat 2, Seat 3, Seat 4');
+  // Other players' names take their seat's colour.
+  await expect(page.locator('[data-effect-id="fx-life"] span[style*="--game-panel-seat"]')).toHaveText(['Seat 2', 'Seat 3', 'Seat 4']);
+  // A group folds under its row and opens again.
+  const combat = page.getByRole('button', { name: /^This combat/ });
+  await combat.click();
+  await expect(combat).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.locator(`[id="${await combat.getAttribute('aria-controls')}"]`)).toBeHidden();
+  await combat.click();
+  await expect(combat).toHaveAttribute('aria-expanded', 'true');
   // Settle transitions and art before each review shot.
   const shoot = async (name: string) => { if (shots && info.project.name === 'chromium') { await page.waitForTimeout(400); await page.screenshot({ path: `${shots}/${name}.png` }); } };
   await shoot('effects-tab');
@@ -187,7 +198,9 @@ test('with no effects the panel stays shut until asked for, and opens bare', asy
   await expect(panel).toHaveAttribute('aria-label', 'Effects');
   await expect(panel.locator('[data-effect-id]')).toHaveCount(0);
   await expect(panel).not.toContainText('None');
-  await panel.getByRole('button', { name: 'Close Effects' }).click();
+  // Bare like the playtester's: the bar's control closes it.
+  await expect(panel.getByRole('button', { name: 'Close Effects' })).toHaveCount(0);
+  await toggle.click();
   await expect(toggle).toHaveAttribute('aria-expanded', 'false');
   await expect(panel).toHaveCount(0);
 });
@@ -213,10 +226,10 @@ for (const [width, height] of [[1280, 800], [1440, 900], [1920, 1080]] as const)
       const last = hand.reduce((a, b) => (b.right > a.right ? b : a), hand[0]!);
       const middle = (count.top + count.bottom) / 2;
       const anchored = count.left < last.right && count.right > last.right && middle > (last.top + last.bottom) / 2 && middle < last.bottom;
-      // The drawer's foot meets the felt's.
-      const drawer = box('aside[aria-label="Effects"]'), felt = box('[data-play-felt]');
+      // Bare like the playtester's, the drawer runs past the felt to .5rem above the table's foot.
+      const drawer = box('aside[aria-label="Effects"]');
       return { board: board.every((card) => within(card, field)), prompt: prompt.top >= field.bottom,
-        hand: hand.length > 0 && hand.every((card) => within(card, table)), count: within(count, table) && anchored, foot: Math.round(Math.abs(drawer.bottom - felt.bottom)) };
-    })).toEqual({ board: true, prompt: true, hand: true, count: true, foot: 0 });
+        hand: hand.length > 0 && hand.every((card) => within(card, table)), count: within(count, table) && anchored, foot: Math.round(table.bottom - drawer.bottom) };
+    })).toEqual({ board: true, prompt: true, hand: true, count: true, foot: 8 });
   });
 }

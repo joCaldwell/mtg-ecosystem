@@ -447,8 +447,9 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const settings = useMemo(() => effectMarks ? { ...SETTINGS, effectMarks } : SETTINGS, [effectMarks]);
   // The pointed-at row lights the table, as core now states that effect.
   const lit = hot ? effects.find((effect) => effect.id === hot) ?? null : null;
-  const drawer = { open: effectsOpen, id: effectsId, title: 'Effects', onClose: () => { setEffectsOpen(false); setHot(null); },
-    content: <PlayEffects effects={effects} active={lit?.id} onHover={(effect) => setHot(effect?.id ?? null)}
+  // The playtester's side panel: bare, filled by its feed; the bar's Effects closes it.
+  const drawer = { open: effectsOpen, id: effectsId, title: 'Effects', bare: true, fill: true, onClose: () => { setEffectsOpen(false); setHot(null); },
+    content: <PlayEffects effects={effects} active={lit?.id} seats={shown.opponents} onHover={(effect) => setHot(effect?.id ?? null)}
       onShow={(effect: PlayEffect) => { const board = effectBoard(shown, effect); if (board !== undefined) setFocus(board); }} /> };
   // The table waits on another seat: its chip says so.
   const table = useMemo(() => acting === null || !shown.opponents ? shown

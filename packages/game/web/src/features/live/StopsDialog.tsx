@@ -35,7 +35,6 @@ export function StopsDialog({ stops, current, onToggle, onClose }: {
   return <dialog ref={dialog} className={styles.dialog} aria-labelledby={`${id}-title`} onClose={onClose}
     onCancel={(e) => { e.preventDefault(); onClose(); }}>
     <h2 id={`${id}-title`} className={styles.title}>Stops</h2>
-    <p className={styles.lead}>A lit step keeps priority for you there; the rest pass for you while the stack is empty.</p>
     {row('own', 'Your turn')}
     {row('others', "Others' turns")}
     <div className={styles.actions}><button type="button" className={styles.done} onClick={onClose}>Done</button></div>
