@@ -23,8 +23,16 @@ fn set_shrink(i: &I) -> Option<(&SetExpr, &Quantity)> {
 struct SetDamage<'a> {
     sets: Vec<&'a SetExpr>,
     each_player: bool,
-    selective_players: Option<&'a kir::PlayerExpr>,
+    selective_players: Option<SelectivePlayers<'a>>,
     amount: &'a kir::Amount,
+}
+
+/// The players part of a board-wide clause: a player set, or one player
+/// written as a reference.
+#[derive(Clone, Copy)]
+enum SelectivePlayers<'a> {
+    Group(&'a kir::PlayerExpr),
+    One(&'a kir::Ref),
 }
 
 /// CR 120.2: the damage clauses of a damage instruction, each with its
@@ -59,7 +67,12 @@ fn set_damage_hit(hit: &kir::DamageHit) -> Option<SetDamage<'_>> {
             kir::DamageTo::Players {
                 players: kir::PlayerExpr::EachPlayer,
             } => damage.each_player = true,
-            kir::DamageTo::Players { players } => damage.selective_players = Some(players),
+            kir::DamageTo::Players { players } => {
+                damage.selective_players = Some(SelectivePlayers::Group(players))
+            }
+            kir::DamageTo::Ref {
+                who: who @ (kir::Ref::Controller { .. } | kir::Ref::EventPlayer { .. }),
+            } => damage.selective_players = Some(SelectivePlayers::One(who)),
             _ => return None,
         }
     }
@@ -75,13 +88,13 @@ fn set_damage_hits_player(
     v.live_turn_order.contains(&player)
         && (damage.each_player
             || match damage.selective_players {
-                Some(group) if group.is_opponents_of_you() => player != controller,
-                Some(kir::PlayerExpr::Is {
-                    who: kir::Ref::Controller { .. },
-                }) => player == controller,
-                Some(kir::PlayerExpr::Is {
-                    who: kir::Ref::EventPlayer { .. },
-                }) => event_player == Some(player),
+                Some(SelectivePlayers::Group(group)) if group.is_opponents_of_you() => {
+                    player != controller
+                }
+                Some(SelectivePlayers::One(kir::Ref::Controller { .. })) => player == controller,
+                Some(SelectivePlayers::One(kir::Ref::EventPlayer { .. })) => {
+                    event_player == Some(player)
+                }
                 _ => false,
             })
 }

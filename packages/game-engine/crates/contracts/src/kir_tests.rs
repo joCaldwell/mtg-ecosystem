@@ -1694,8 +1694,8 @@ fn damage_hits_reject_empty_and_same_kind_parts() {
     // CR 115.3, 120.2: each hit names at least one recipient part, and parts
     // of one kind fold into one set or player union, so one hit has one KIR
     // shape.
-    let you = || DamageTo::Players {
-        players: PlayerExpr::you(Context::Spell),
+    let you = || DamageTo::Ref {
+        who: Ref::controller(Context::Spell),
     };
     let each = || DamageTo::Objects {
         set: SetExpr::Matching {
@@ -1724,6 +1724,13 @@ fn damage_hits_reject_empty_and_same_kind_parts() {
         (
             vec![hit(vec![you(), you()])],
             "same-kind damage recipient parts",
+        ),
+        // CR 120.1: one player is one recipient, written as a reference.
+        (
+            vec![hit(vec![DamageTo::Players {
+                players: PlayerExpr::you(Context::Spell),
+            }])],
+            "one damaged player as a player set",
         ),
     ] {
         match check(&damage(hits), &spell(&[])) {
@@ -4298,7 +4305,9 @@ fn performed_reflexive_triggers_read_only_the_adjacent_own_action() {
         },
         Verb::damage(
             Ref::Source,
-            DamageTo::Players { players: you() },
+            DamageTo::Ref {
+                who: Ref::controller(Context::Triggered),
+            },
             Amount::fixed(2),
         ),
         Verb::Move {

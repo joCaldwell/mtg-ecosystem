@@ -389,10 +389,15 @@ impl Walk<'_, '_> {
         );
         match (&prevention.shield, &prevention.to, &prevention.by) {
             (PreventionShield::All, None, None) if any_kind => Ok(()),
-            (PreventionShield::All, Some(DamageTo::Players { players }), None)
-                if any_kind
-                    && (*players == PlayerExpr::EachPlayer
-                        || *players == PlayerExpr::you(self.env.context)) =>
+            (
+                PreventionShield::All,
+                Some(DamageTo::Players {
+                    players: PlayerExpr::EachPlayer,
+                }),
+                None,
+            ) if any_kind => Ok(()),
+            (PreventionShield::All, Some(DamageTo::Ref { who }), None)
+                if any_kind && *who == Ref::controller(self.env.context) =>
             {
                 Ok(())
             }
