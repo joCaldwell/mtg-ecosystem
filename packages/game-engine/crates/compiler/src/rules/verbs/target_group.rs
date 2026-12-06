@@ -287,15 +287,11 @@ pub(super) fn lower(
 fn placement(cx: &StepCx<'_>, members: &[Instruction]) -> Result<Instruction, Failure> {
     let mut shape = None;
     for (index, instruction) in members.iter().enumerate() {
-        let Instruction::Kernel {
-            node:
-                kir::Node::Do(Verb::PutCounters {
-                    on,
-                    counter,
-                    amount,
-                }),
-            ..
-        } = instruction
+        let Some(kir::CounterPart {
+            on,
+            counter,
+            amount,
+        }) = instruction.verb().and_then(Verb::sole_counter_part)
         else {
             return Err(operand("target", "group:counters:leaf"));
         };
@@ -308,13 +304,13 @@ fn placement(cx: &StepCx<'_>, members: &[Instruction]) -> Result<Instruction, Fa
     }
     let (counter, amount) = shape.ok_or_else(|| operand("target", "group:counters:leaf"))?;
     Ok(Instruction::Kernel {
-        node: kir::Node::Do(Verb::PutCounters {
-            on: SetExpr::Targets {
+        node: kir::Node::Do(Verb::put_counters(
+            SetExpr::Targets {
                 slots: (0..members.len() as u32).collect(),
             },
-            counter: counter.clone(),
-            amount: amount.clone(),
-        }),
+            counter.clone(),
+            amount.clone(),
+        )),
         source_block: cx.source_block,
     })
 }

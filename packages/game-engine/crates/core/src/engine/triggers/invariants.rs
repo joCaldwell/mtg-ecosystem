@@ -475,9 +475,11 @@ fn validate_trigger_branch(
                 && !change.previous.is_negative()
                 && !change.current.is_negative()
                 && change.placed_by.is_none_or(|player| player.0 < 4)
+                // A counter stack's timestamp is an object timestamp,
+                // issued by the timestamp clock, not a batch ID.
                 && change
                     .timestamp
-                    .is_none_or(|timestamp| timestamp < txn.state.rules.next_batch_id)
+                    .is_none_or(|timestamp| txn.state.rules.timestamps.contains(timestamp))
                 && change.with_entry.as_ref().is_none_or(|entry| {
                     change.previous == Quantity::zero()
                         && entry.occurrence == member.occurrence

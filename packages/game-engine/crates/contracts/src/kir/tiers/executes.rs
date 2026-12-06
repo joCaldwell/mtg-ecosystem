@@ -454,16 +454,21 @@ fn group_leaf_shape(node: &kir::Node, member: u32) -> Option<Verb> {
                 }),
             ..
         } => target,
-        Verb::PutCounters {
-            on: SetExpr::One { object },
-            amount,
-            ..
-        } => {
-            if !normalize_group_amount(amount) {
-                return None;
+        Verb::PutCounters { parts } => match parts.as_mut_slice() {
+            [
+                kir::CounterPart {
+                    on: SetExpr::One { object },
+                    amount,
+                    ..
+                },
+            ] => {
+                if !normalize_group_amount(amount) {
+                    return None;
+                }
+                object
             }
-            object
-        }
+            _ => return None,
+        },
         Verb::Continuous {
             what: SetExpr::One { object },
             changes,
@@ -655,8 +660,10 @@ fn validate_target_bindings(
         let placement = |node: &kir::Node| {
             battlefield
                 && matches!(node,
-                    kir::Node::Do(kir::Verb::PutCounters { on: kir::SetExpr::Targets { slots }, .. })
-                        if slots.iter().copied().eq(0..count as u32))
+                    kir::Node::Do(verb @ kir::Verb::PutCounters { .. })
+                        if matches!(verb.sole_counter_part(),
+                            Some(kir::CounterPart { on: kir::SetExpr::Targets { slots }, .. })
+                                if slots.iter().copied().eq(0..count as u32)))
         };
         // CR 400.7, 608.2b-c: whole-group instructions in turn ("tap them and
         // put a stun counter on each of them"). Every one before the last
@@ -723,14 +730,16 @@ fn validate_target_bindings(
             || p.instructions.iter().any(|Instruction::Kernel { node, .. }| {
                 let slots = kir::target_slots(node);
                 let slot = optional as u32;
-                slots.contains(&slot) && !p.whole_target_set(node) && (slots.len() != 1
+                slots.contains(&slot) && !p.whole_target_set(node)
+                    && !node.places_without_target(slot) && (slots.len() != 1
                     || !matches!(node, kir::Node::Do(
                         kir::Verb::Destroy { what, .. }
                         | kir::Verb::Tap { what }
                         | kir::Verb::Untap { what }
                         | kir::Verb::Move { what, .. }
-                        | kir::Verb::PutCounters { on: what, .. }
                     ) if *what == kir::SetExpr::target(slot))
+                        && !matches!(node, kir::Node::Do(verb)
+                            if verb.sole_counter_part().is_some_and(|part| part.on == kir::SetExpr::target(slot)))
                         && !matches!(node, kir::Node::Do(verb)
                             if verb.temporary_modification().is_some_and(|(what, _)| *what == kir::SetExpr::target(slot)))
                         && !(optional == 0 && skips_on_absent_target(node))
@@ -3170,10 +3179,12 @@ mod tests {
         assert!(admit_spell(&program(leaf(enter, 2), cards), false).is_err());
         // Order-free leaves need one identical action per member: a follow-up
         // leaf on member zero alone would skip the other member.
-        let counter = |slot| Verb::PutCounters {
-            on: kir::SetExpr::target(slot),
-            counter: kir::CounterKind::PlusOnePlusOne,
-            amount: kir::Amount::fixed(1),
+        let counter = |slot| {
+            Verb::put_counters(
+                kir::SetExpr::target(slot),
+                kir::CounterKind::PlusOnePlusOne,
+                kir::Amount::fixed(1),
+            )
         };
         let both = program(leaf(counter, 2), creatures.clone());
         admit_spell(&both, false).unwrap();
@@ -3188,18 +3199,20 @@ mod tests {
         mismatched.instructions[1] = Instruction::act(destroy(1), 0);
         assert!(admit_spell(&mismatched, false).is_err());
         // Erase the member slot in both the recipient and the nested amount.
-        let measured = |slot, observed| Verb::PutCounters {
-            on: kir::SetExpr::target(slot),
-            counter: kir::CounterKind::PlusOnePlusOne,
-            amount: kir::Amount::Sum {
-                terms: vec![
-                    kir::Amount::fixed(1),
-                    kir::Amount::StatOf {
-                        object: kir::Ref::Target { slot: observed },
-                        stat: kir::Stat::Power,
-                    },
-                ],
-            },
+        let measured = |slot, observed| {
+            Verb::put_counters(
+                kir::SetExpr::target(slot),
+                kir::CounterKind::PlusOnePlusOne,
+                kir::Amount::Sum {
+                    terms: vec![
+                        kir::Amount::fixed(1),
+                        kir::Amount::StatOf {
+                            object: kir::Ref::Target { slot: observed },
+                            stat: kir::Stat::Power,
+                        },
+                    ],
+                },
+            )
         };
         let mut measured_group = program(
             vec![
@@ -3217,15 +3230,17 @@ mod tests {
         );
         // A resolution-time count is never re-read once per member, even
         // when it is nested in an otherwise valid amount.
-        let counted = |slot| Verb::PutCounters {
-            on: kir::SetExpr::target(slot),
-            counter: kir::CounterKind::PlusOnePlusOne,
-            amount: kir::Amount::Half {
-                of: Box::new(kir::Amount::Count {
-                    set: kir::SetExpr::battlefield(kir::Pred::creatures()),
-                }),
-                round_up: false,
-            },
+        let counted = |slot| {
+            Verb::put_counters(
+                kir::SetExpr::target(slot),
+                kir::CounterKind::PlusOnePlusOne,
+                kir::Amount::Half {
+                    of: Box::new(kir::Amount::Count {
+                        set: kir::SetExpr::battlefield(kir::Pred::creatures()),
+                    }),
+                    round_up: false,
+                },
+            )
         };
         assert!(
             admit_spell(&program(leaf(counted, 2), creatures.clone()), false)

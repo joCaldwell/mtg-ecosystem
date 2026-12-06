@@ -127,12 +127,12 @@ impl RulesTxn {
     fn begin_kernel_counters(
         &mut self,
         task: Task,
-        counter: kir::CounterKind,
-        recipients: Vec<ObjectId>,
-        amount: Quantity,
+        amounts: Vec<Quantity>,
+        recipients: Vec<Vec<ObjectId>>,
+        members: Vec<CounterPlacementMember>,
         block: u32,
     ) -> Result<(), String> {
-        begin_kernel_counters(self, task, counter, recipients, amount, block)
+        begin_kernel_counters(self, task, amounts, recipients, members, block)
     }
 
     /// CR 701.34a, 800.4a: of the chosen holders, the permanents still on
@@ -309,12 +309,29 @@ fn perform_step(
             }
             txn.propose_evaluated_damage(task, facts, controller, amounts, merged, block)
         }
-        (Distribution::EachSimultaneous, Evaluated::Counters { on, counter, .. }) => {
-            let recipients = txn.counter_recipients(&task, on)?;
-            if amount == Quantity::zero() || recipients.is_empty() {
+        (Distribution::EachSimultaneous, Evaluated::Counters { parts }) => {
+            // CR 608.2c, 608.2h: each part's amount and recipients are read
+            // once, before the one placement.
+            let quantity = signature
+                .slots
+                .iter()
+                .find(|slot| slot.quantity.is_some())
+                .ok_or("invalid evaluated signature")?;
+            let mut amounts = Vec::with_capacity(parts.len());
+            let mut recipients = Vec::with_capacity(parts.len());
+            for part in parts {
+                let read = txn.evaluated_amount(&task, &part.amount)?;
+                let Some(amount) = RulesTxn::present_operand(quantity, read)? else {
+                    return txn.complete_evaluated(&task, None, [empty]);
+                };
+                amounts.push(amount.max(Quantity::zero()));
+                recipients.push(txn.counter_recipients(&task, &part.on)?);
+            }
+            let members = counter_members(parts, &amounts, &recipients);
+            if members.is_empty() {
                 return txn.complete_evaluated(&task, Some(performed), [empty]);
             }
-            txn.begin_kernel_counters(task, counter.clone(), recipients, amount, block)
+            txn.begin_kernel_counters(task, amounts, recipients, members, block)
         }
         (Distribution::EachSimultaneous, Evaluated::ExistingCounters { on, players, .. }) => {
             let (objects, players) = txn.existing_counter_holders(&task, on, players)?;
@@ -953,26 +970,40 @@ fn counter_recipients(txn: &RulesTxn, task: &Task, on: &SetExpr) -> Result<Vec<O
     }
     Ok(out)
 }
+/// CR 122.6, 608.2c: the folded members of a placement whose parts read
+/// `amounts` and `recipients` (one entry per part, in part order).
+fn counter_members(
+    parts: &[kir::CounterPart],
+    amounts: &[Quantity],
+    recipients: &[Vec<ObjectId>],
+) -> Vec<CounterPlacementMember> {
+    crate::engine::counter_placement::folded_counter_members(
+        parts
+            .iter()
+            .zip(amounts)
+            .zip(recipients)
+            .map(|((part, amount), recipients)| (&part.counter, amount, recipients.as_slice())),
+    )
+}
 fn begin_kernel_counters(
     txn: &mut RulesTxn,
     mut task: Task,
-    counter: kir::CounterKind,
-    recipients: Vec<ObjectId>,
-    amount: Quantity,
+    amounts: Vec<Quantity>,
+    recipients: Vec<Vec<ObjectId>>,
+    members: Vec<CounterPlacementMember>,
     block: u32,
 ) -> Result<(), String> {
     let cause = txn.instruction_cause(txn.kernel_root()?, block)?;
-    let allocations = recipients.iter().map(|o| (*o, amount.clone())).collect();
     task.stage = Stage::Step(StepProgress::Counters {
+        amounts,
         recipients,
-        amount,
         players: vec![],
     });
     let resume = txn.save_frame(Frame::Kernel {
         task: Box::new(task),
     });
     let frame = txn.kernel_root()?.clone();
-    txn.begin_kernel_counter_placements(frame, counter, allocations, cause, resume)
+    txn.begin_kernel_counter_placements(frame, members, cause, resume)
 }
 fn existing_counter_holders(
     txn: &RulesTxn,
@@ -1011,8 +1042,8 @@ fn begin_existing_counters(
 ) -> Result<(), String> {
     let cause = txn.instruction_cause(txn.kernel_root()?, block)?;
     task.stage = Stage::Step(StepProgress::Counters {
-        recipients: objects.clone(),
-        amount: amount.clone(),
+        amounts: vec![amount.clone()],
+        recipients: vec![objects.clone()],
         players: players.clone(),
     });
     let resume = txn.save_frame(Frame::Kernel {
@@ -1092,33 +1123,40 @@ fn validate_kernel_counters(
         return Err("missing kernel counter task".into());
     };
     let Stage::Step(StepProgress::Counters {
+        amounts,
         recipients,
-        amount,
         players,
     }) = &task.stage
     else {
         return Err("kernel counter task is not placing counters".into());
     };
     let (node, block) = txn.node_at(task)?;
-    if tx.cause != txn.instruction_cause(txn.kernel_root()?, block)? || *amount <= Quantity::zero()
+    if tx.cause != txn.instruction_cause(txn.kernel_root()?, block)?
+        || amounts.len() != recipients.len()
+        || amounts.iter().any(|amount| *amount < Quantity::zero())
     {
         return Err("kernel counter placement differs from its step".into());
     }
-    let members = &tx.members;
-    let counter = match node.verb().and_then(Verb::evaluated) {
-        Some((_, Evaluated::Counters { counter, .. })) if players.is_empty() => counter,
+    let parts = match node.verb().and_then(Verb::evaluated) {
+        Some((_, Evaluated::Counters { parts }))
+            if players.is_empty() && parts.len() == amounts.len() =>
+        {
+            parts
+        }
         Some((_, Evaluated::ExistingCounters { .. })) => {
-            return txn.validate_existing_allocation(tx, recipients, players, amount);
+            let ([amount], [objects]) = (amounts.as_slice(), recipients.as_slice()) else {
+                return Err("kernel counter placement differs from its step".into());
+            };
+            if *amount <= Quantity::zero() {
+                return Err("kernel counter placement differs from its step".into());
+            }
+            return txn.validate_existing_allocation(tx, objects, players, amount);
         }
         _ => return Err("kernel counter task does not name counters".into()),
     };
-    if tx.has_players()
-        || members.len() != recipients.len()
-        || members
-            .iter()
-            .zip(recipients)
-            .any(|(m, r)| m.object != *r || m.counter != *counter || m.amount != *amount)
-    {
+    // CR 122.6, 608.2c: the members are exactly the fold of the parts as
+    // read; a holder's same-kind contributions arrive as one member.
+    if tx.has_players() || tx.members != counter_members(parts, amounts, recipients) {
         return Err("kernel counter placement differs from its step".into());
     }
     Ok(())

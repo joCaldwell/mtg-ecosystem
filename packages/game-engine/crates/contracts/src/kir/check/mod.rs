@@ -1877,16 +1877,34 @@ impl<'a, 'e> Walk<'a, 'e> {
                 self.player(players)?;
                 self.amount(amount)
             }
-            Verb::PutCounters {
-                on,
-                counter,
-                amount,
-            } => {
-                if matches!(counter, CounterKind::Named { name } if name.is_empty()) {
-                    return kind("empty counter name");
+            // CR 122.6, 608.2c: each clause is one part; a repeated
+            // (recipients, kind) pair is one clause written twice.
+            Verb::PutCounters { parts } => {
+                if parts.is_empty() {
+                    return kind("empty counter parts");
                 }
-                self.set(on)?;
-                self.amount(amount)
+                for (
+                    index,
+                    CounterPart {
+                        on,
+                        counter,
+                        amount,
+                    },
+                ) in parts.iter().enumerate()
+                {
+                    if matches!(counter, CounterKind::Named { name } if name.is_empty()) {
+                        return kind("empty counter name");
+                    }
+                    if parts[..index]
+                        .iter()
+                        .any(|earlier| earlier.on == *on && earlier.counter == *counter)
+                    {
+                        return kind("repeated counter part");
+                    }
+                    self.set(on)?;
+                    self.amount(amount)?;
+                }
+                Ok(())
             }
             Verb::CreateTokens {
                 controller,
@@ -3558,9 +3576,11 @@ fn verb_capabilities(verb: &Verb, out: &mut BTreeSet<Capability>) {
         }
         Verb::Untap { what } => tap::untap_capabilities(what, out),
         Verb::CreateTokens { token, .. } => tokens::capabilities(token, out),
-        Verb::PutCounters {
-            counter, amount, ..
-        } => counters::capabilities(counter, amount, out),
+        Verb::PutCounters { parts } => {
+            for part in parts {
+                counters::capabilities(&part.counter, &part.amount, out);
+            }
+        }
         Verb::RemoveCounters {
             counter: CounterKind::Lore,
             ..

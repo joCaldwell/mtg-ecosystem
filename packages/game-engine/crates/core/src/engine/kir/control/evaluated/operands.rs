@@ -1533,6 +1533,25 @@ fn evaluated_performable(txn: &RulesTxn, task: &Task, verb: &Verb) -> Result<boo
         }
         return Ok(false);
     }
+    // CR 122.6, 608.2c: the step places counters when every part's amount
+    // is present and some part has a positive amount and a recipient.
+    if let Evaluated::Counters { parts } = operands {
+        let mut positive = vec![];
+        for part in parts {
+            let Resolved::Present(n) = txn.evaluated_amount(task, &part.amount)? else {
+                return Ok(false);
+            };
+            if n > Quantity::zero() {
+                positive.push(part);
+            }
+        }
+        for part in positive {
+            if !txn.counter_recipients(task, &part.on)?.is_empty() {
+                return Ok(true);
+            }
+        }
+        return Ok(false);
+    }
     let amount = match operands.amount() {
         Some(amount) => match txn.evaluated_amount(task, amount)? {
             Resolved::Present(n) if n > Quantity::zero() => Some(n),
@@ -1577,7 +1596,7 @@ fn evaluated_performable(txn: &RulesTxn, task: &Task, verb: &Verb) -> Result<boo
             matches!(txn.evaluated_players(task, player)?, Resolved::Present(players) if !players.is_empty())
         }
         Evaluated::Damage { .. } => unreachable!("damage returns early"),
-        Evaluated::Counters { on, .. } => !txn.counter_recipients(task, on)?.is_empty(),
+        Evaluated::Counters { .. } => unreachable!("counters return early"),
         Evaluated::ExistingCounters { on, players, .. } => {
             let (objects, players) = txn.existing_counter_holders(task, on, players)?;
             !objects.is_empty() || !players.is_empty()

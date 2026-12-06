@@ -279,6 +279,7 @@ fn step_frame(txn: &mut RulesTxn, frame: Frame) -> Result<(), RuleError> {
                             .get(slot as usize)
                             .is_some_and(|spec| spec.announcement.optional)
                             && frame.legal_targets.get(slot as usize) != Some(&true)
+                            && !node.places_without_target(slot)
                     });
                 if skipped_leaf || skipped_optional {
                     txn.finish_instruction(frame, InstructionOutcome::Effect { actual: None })?;

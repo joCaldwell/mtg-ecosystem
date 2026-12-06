@@ -414,11 +414,11 @@ fn the_second_event_read_is_independent_of_a_replaced_counter_count() {
     program.instructions.insert(
         0,
         Instruction::act(
-            Verb::PutCounters {
-                on: SetExpr::source(),
-                counter: CounterKind::PlusOnePlusOne,
-                amount: amount.clone(),
-            },
+            Verb::put_counters(
+                SetExpr::source(),
+                CounterKind::PlusOnePlusOne,
+                amount.clone(),
+            ),
             draw.source_block(),
         ),
     );

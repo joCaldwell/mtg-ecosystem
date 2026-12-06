@@ -68,8 +68,8 @@ fn an_acted_on_target_outranks_the_trigger_subject() {
     assert_eq!(steps[0]["verb"], "tap");
     assert_eq!(steps[0]["what"], target());
     assert_eq!(steps[1]["verb"], "put_counters");
-    assert_eq!(steps[1]["counter"]["counter"], "stun");
-    assert_eq!(steps[1]["on"], target());
+    assert_eq!(steps[1]["parts"][0]["counter"]["counter"], "stun");
+    assert_eq!(steps[1]["parts"][0]["on"], target());
 }
 
 /// A demonstrative names the target, not the spell's own source: the 2

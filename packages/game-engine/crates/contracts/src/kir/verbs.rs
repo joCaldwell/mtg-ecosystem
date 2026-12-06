@@ -33,6 +33,16 @@ pub struct DamageHit {
     pub amount: Amount,
 }
 
+/// CR 122.6: one counter clause, `amount` counters of `counter` on each
+/// object `on` names.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CounterPart {
+    pub on: SetExpr,
+    pub counter: CounterKind,
+    pub amount: Amount,
+}
+
 /// CR 611.2c: a rules restriction can name one exact object or apply to a
 /// live class of creatures. It does not grant or remove an ability.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -421,6 +431,28 @@ impl Verb {
         }
     }
 
+    /// One counter clause (CR 122.6).
+    pub fn put_counters(on: SetExpr, counter: CounterKind, amount: Amount) -> Self {
+        Self::PutCounters {
+            parts: vec![CounterPart {
+                on,
+                counter,
+                amount,
+            }],
+        }
+    }
+
+    /// The one clause of a single-part placement.
+    pub fn sole_counter_part(&self) -> Option<&CounterPart> {
+        match self {
+            Self::PutCounters { parts } => match parts.as_slice() {
+                [part] => Some(part),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
     /// A signed P/T change or a keyword grant, alone, until end of turn
     /// (CR 611.2c, 613.1f, 613.4c, 514.2).
     pub fn temporary_modification(&self) -> Option<(&SetExpr, &Change)> {
@@ -775,10 +807,11 @@ pub enum Verb {
         counter: PlayerCounterKind,
         amount: Amount,
     },
+    /// CR 122.6, 608.2c: each part puts its counters on each object it
+    /// names. The parts are one simultaneous placement; an object two parts
+    /// name gets both, one event per object carrying every kind.
     PutCounters {
-        on: SetExpr,
-        counter: CounterKind,
-        amount: Amount,
+        parts: Vec<CounterPart>,
     },
     /// CR 701.34a: each permanent in `on` and each player `players`
     /// denotes gets `amount` more counters of each kind already there.
