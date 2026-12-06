@@ -310,6 +310,34 @@ pub(crate) fn names_source(node: &ast::ObjectRef) -> bool {
     })
 }
 
+/// CR 113.7a, 400.7: a triggered ability can outlive the spell it was on.
+/// An own-cast body that reads that spell needs an exact stack binding.
+pub(crate) fn effects_read_cast_source() -> bool {
+    BLOCK.with(|block| {
+        block.borrow().as_ref().is_some_and(|table| {
+            table.nodes.values().any(|node| {
+                if !node.path.starts_with("/effects/") {
+                    return false;
+                }
+                let Some(Resolved {
+                    entry: RefEntry::Ref(entry),
+                }) = &node.answer
+                else {
+                    return false;
+                };
+                match entry.r#ref.as_ref() {
+                    ResolvedRef::Source(_) => true,
+                    ResolvedRef::EventObject(object) => {
+                        crate::resolution::object_role(&object.role)
+                            == Some(mtg_contracts::kir::EventObjectRole::CastSpell)
+                    }
+                    _ => false,
+                }
+            })
+        })
+    })
+}
+
 /// CR 301.5, 303.4: the account names this object node the permanent the
 /// source is attached to ("enchanted creature", or "it" after it), outside
 /// any quoted ability. A node the table does not hold is not.
