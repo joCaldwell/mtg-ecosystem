@@ -196,24 +196,34 @@ test('number bounds prevent invalid submission without source labels',async({pag
 
 test('a yield answers only the offered priority pass, and cancelling it is one click', async ({ page }) => {
   const proof = await host(page, 'priority');
-  const stops = page.getByRole('region', { name: 'Priority stops and yields' });
-  const upkeep = stops.getByRole('group', { name: 'Stops on your turn' }).getByRole('button', { name: 'Upkeep', exact: true });
+  const upkeep = page.getByRole('group', { name: 'Steps of your turn: dots are your stops' }).getByRole('button', { name: 'Upkeep', exact: true });
   await expect(upkeep).toHaveAttribute('aria-pressed', 'true');
   await expect(upkeep).toHaveAttribute('aria-current', 'step');
   // Every stop is on: nothing is sent until the player acts.
   await page.waitForTimeout(200);
   expect(proof.commands).toEqual([]);
-  await stops.getByRole('button', { name: 'Yield until end of turn', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Pass', exact: true })).toHaveAttribute('aria-keyshortcuts', 'Space');
+  await page.getByRole('button', { name: 'Pass until', exact: true }).click();
+  await page.getByRole('button', { name: 'Until end of turn', exact: true }).click();
   await expect.poll(() => proof.commands.length).toBe(1);
   expect(proof.commands[0]).toEqual({answer:'pick',picks:[[0]]});
-  await expect(stops.getByRole('button', { name: /Yielding until end of turn/ })).toBeVisible();
-  await stops.getByRole('button', { name: /Yielding until end of turn/ }).click();
-  await expect(stops.getByRole('button', { name: /Yielding/ })).toHaveCount(0);
+  await expect(page.getByText('Passing until end of turn', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Cancel: Passing until end of turn', exact: true }).click();
+  await expect(page.getByText('Passing until end of turn', { exact: true })).toHaveCount(0);
+});
+
+test('Space passes priority from the table, once', async ({ page }) => {
+  const proof = await host(page, 'priority');
+  // Focus on the table itself, not on a control that answers Space.
+  await page.getByRole('region', { name: 'Live table', exact: true }).focus();
+  await page.keyboard.press('Space');
+  await expect.poll(() => proof.commands.length).toBe(1);
+  expect(proof.commands[0]).toEqual({answer:'pick',picks:[[0]]});
 });
 
 test('turning off the current stop passes once, and without an account nothing is stored', async ({ page }) => {
   const proof = await host(page, 'priority');
-  const upkeep = page.getByRole('group', { name: 'Stops on your turn' }).getByRole('button', { name: 'Upkeep', exact: true });
+  const upkeep = page.getByRole('group', { name: 'Steps of your turn: dots are your stops' }).getByRole('button', { name: 'Upkeep', exact: true });
   await upkeep.click();
   await expect(upkeep).toHaveAttribute('aria-pressed', 'false');
   await expect.poll(() => proof.commands.length).toBe(1);
@@ -222,6 +232,19 @@ test('turning off the current stop passes once, and without an account nothing i
   expect(await page.evaluate(() => Object.keys(localStorage).filter((key) => key.startsWith('multiverse.game.stops.v1')))).toEqual([]);
   await page.waitForTimeout(200);
   expect(proof.commands.length, 'one pass per decision token').toBe(1);
+});
+
+test('Settings edits every stop in one dialog', async ({ page }) => {
+  await host(page, 'priority');
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await page.getByRole('button', { name: /^Edit all stops/ }).click();
+  const dialog = page.getByRole('dialog', { name: 'Stops' });
+  const others = dialog.getByRole('group', { name: "Others' turns" }).getByRole('button', { name: 'End step', exact: true });
+  await expect(others).toHaveAttribute('aria-pressed', 'true');
+  await others.click();
+  await expect(others).toHaveAttribute('aria-pressed', 'false');
+  await dialog.getByRole('button', { name: 'Done', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
 });
 
 test('attackers pair by clicking a creature, then the player it attacks', async ({ page }) => {

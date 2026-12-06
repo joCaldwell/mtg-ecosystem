@@ -147,7 +147,7 @@ test('a published lost call queues beside its source or under the seat strip', a
       shape: { shape: 'pick', slots: [{ role: { role: 'choice' }, subject: null, allowed: [0], min: 1, max: 1, repeat: false }], rules: [] },
     };
   });
-  await expect(page.getByText('Your priority', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Pass', exact: true })).toBeVisible();
   await expect(panel.locator('[data-toss]')).toHaveCount(1);
   await expect(page.getByRole('status').filter({ hasText: 'Mana Crypt · Seat 2 · Tails · called heads · Lost' })).toHaveCount(1);
   await expect(panel).toHaveCount(0, { timeout: 2000 });

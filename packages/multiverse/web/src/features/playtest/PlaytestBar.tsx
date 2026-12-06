@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from "react";
 import {
-  TableBar, TableBarBack, TableBarButton, TableBarIcon, TableBarLabel, TableBarPrimary, TableBarRule, TableMenu, TableSteps,
+  TableAction, TableBar, TableBarBack, TableBarButton, TableBarIcon, TableBarLabel, TableBarPrimary, TableBarRule, TableMenu, TableSteps,
   useTableMenu, type TableMenuItem,
 } from "@multiverse/game-ui";
 import type { DeckCard, Mode, PlaytestAction, PlaytestView } from "../../api/client.ts";
@@ -262,7 +262,7 @@ export function RuleMenu({ view, busy, act, className }: {
   const mode = view.session.frame.opening.mode;
   const label = RULES.find((r) => r.value === mode)?.label ?? "Commander";
   return <>
-    <button type="button" className={className} aria-label={`Mulligans: ${label}`} {...m.trigger}>{label}<Chevron /></button>
+    <TableAction tone="plain" className={className} aria-label={`Mulligans: ${label}`} {...m.trigger}>{label}<Chevron /></TableAction>
     <TableMenu label="Mulligans" {...m.menu} align="start" placement="above" narrow
       items={RULES.map((r) => ({ kind: "choice", id: r.value, label: r.label, checked: r.value === mode,
         onSelect: () => chooseRule(view, busy, act, r.value) }))} />

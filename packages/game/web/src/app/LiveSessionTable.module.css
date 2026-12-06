@@ -6,3 +6,7 @@
 .page p { color: var(--game-soft); }
 @media (max-width: 1099px) { .liveSurface { height: auto; min-height: 100%; } }
 .table { min-block-size: 36rem; }
+/* A note in the row above the hand that may run to a sentence. */
+.note { white-space: normal; max-inline-size: 40rem; line-height: 1.35; }
+/* The connection, announced as it changes; the Game menu shows it. */
+.hidden { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }

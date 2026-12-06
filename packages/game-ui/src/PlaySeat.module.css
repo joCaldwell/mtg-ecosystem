@@ -36,6 +36,16 @@
   background: linear-gradient(100deg, color-mix(in srgb, var(--game-seat) 26%, transparent), color-mix(in srgb, var(--game-seat) 5%, transparent) 82%);
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--game-seat) 26%, transparent);
 }
+/* The seat the table waits on: a hairline of its colour and an Acting tag. */
+.seat[data-acting] { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--game-seat) 55%, transparent); }
+.acting {
+  margin-inline-start: .375rem;
+  color: var(--game-seat);
+  font: 650 .625rem/1 var(--game-sans);
+  letter-spacing: .06em;
+  text-transform: uppercase;
+  vertical-align: 1px;
+}
 /* A drag outlines the seats that take the drop and fills the one under the
    pointer; a pointed-at attacker lights the seat it attacks. Never a seat hue. */
 .seat[data-eligible] { box-shadow: inset 0 0 0 1px rgb(255 255 255 / .22); }

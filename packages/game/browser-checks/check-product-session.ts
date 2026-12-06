@@ -583,6 +583,9 @@ async function run(name: "chromium" | "firefox", output: string, dist: string, i
     // Inspect terminal/paused controls before releasing the File clears them.
     // Failure or a stalled release still proceeds to independent host cleanup.
     try {
+      // The table keeps Release in its Game menu.
+      const menu = page?.getByRole("button", { name: "Game", exact: true });
+      if (menu && await menu.count()) await menu.click({ timeout: 5_000 });
       const release = page?.getByRole("button", { name: "Release seat and clear view", exact: true });
       if (release && await release.count()) await release.click({ timeout: 5_000 });
     } catch { failure ||= "seat_release_failed"; }
