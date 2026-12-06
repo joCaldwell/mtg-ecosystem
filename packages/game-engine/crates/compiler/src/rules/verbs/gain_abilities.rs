@@ -76,6 +76,7 @@ pub(super) fn lower(
         if let ast::GainedAbility::Keyword(grant) = ability
             && grant.keyword.keyword == "protection"
             && let Some(from) = &grant.keyword.from
+            && !from.is_empty()
         {
             bare_keyword(ability, Some(from))?;
             keywords.extend(

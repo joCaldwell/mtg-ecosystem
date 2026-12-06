@@ -29,6 +29,7 @@
 //! A written mana tap saves an in-progress choice and the settled member receipts.
 //! A chosen mana sacrifice retains its departure proof and retired handles.
 //! A resolving move replacement retains the announced permanent incarnation.
+//! An original modal cast retains the condition read during announcement.
 use super::*;
 use mtg_contracts::kir::{Atom, Pred};
 use mtg_contracts::{canonical, sha256};
@@ -38,11 +39,11 @@ use std::collections::BTreeSet;
 
 const OBSERVATION_PIN: (u32, &str) = (
     119,
-    "1eaf4697670532e4648da96c78cfb724aa2c977eb86cba43a8963e6f979b7901",
+    "3407f21ee53714e2aede070bba35dc5753e810bad2d7b9344774dc5bd2ce8c4d",
 );
 const SNAPSHOT_PIN: (u32, &str) = (
     151,
-    "0922aa788ac19c3f3775d74e99346f54a3d75aecb5562fdcccdaf9236b320f23",
+    "6b6557e9be924ec05be4c9446ebffba1d70e21316d0e0a8a2e24b23eefabcb78",
 );
 const WORK_PIN: (u32, &str) = (
     71,
@@ -2779,6 +2780,12 @@ fn snapshot_shape_fingerprint_is_pinned_to_snapshot_version() {
                 serde_json::to_value(ConditionEvidence {
                     passed: true,
                     observed: vec![Observed::Value(2.into())],
+                })
+                .unwrap();
+            sample["state"]["stack"][0]["mode_condition"] =
+                serde_json::to_value(ConditionEvidence {
+                    passed: true,
+                    observed: vec![Observed::Value(1.into())],
                 })
                 .unwrap();
             serde_json::to_string(&sample).unwrap()
