@@ -74,7 +74,7 @@ pub(super) fn late_until(
 /// battlefield" is its source incarnation there (CR 400.7). A spell's
 /// source is never on the battlefield, so only a permanent's ability has a
 /// bound.
-fn as_long_as(
+pub(super) fn as_long_as(
     cx: &StepCx<'_>,
     condition: &ast::Condition,
     recipient: Option<&SetExpr>,

@@ -2926,6 +2926,7 @@ fn continuous_kinds_admit_their_own_durations() {
         (K::Grant, [true, true, false, true, false]),
         (K::Setter, [true, true, false, true, true]),
         (K::Retype, [true, true, false, true, false]),
+        (K::Loss, [true, true, false, true, false]),
         (K::PoolSubtypes, [false, false, false, false, true]),
     ];
     let untils = [

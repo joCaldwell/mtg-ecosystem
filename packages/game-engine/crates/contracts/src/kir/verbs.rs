@@ -548,6 +548,9 @@ pub enum ContinuousKind {
     /// addition to its other types"). Unlike a setter it has no end-less
     /// form: CAP-30 leaves that cell refused by name.
     Retype,
+    /// CR 613.1f: a setter that removes all abilities. Unlike other setters
+    /// it has no end-less form until a whole card consumes that cell.
+    Loss,
     /// CR 608.2c, 701.47a: each member of a bound pool (Amass's Army) gains
     /// creature subtypes for as long as it remains.
     PoolSubtypes,
@@ -572,6 +575,12 @@ impl ContinuousKind {
             {
                 Self::Retype
             }
+            _ if changes
+                .iter()
+                .any(|c| matches!(c, Change::RemoveAllAbilities { .. })) =>
+            {
+                Self::Loss
+            }
             _ => Self::Setter,
         }
     }
@@ -585,7 +594,7 @@ impl ContinuousKind {
         match self {
             Self::Control => matches!(until, U::EndOfTurn | U::Indefinite | U::AsLongAs { .. }),
             Self::Pump => matches!(until, U::EndOfTurn | U::ControllerNextTurn),
-            Self::Grant | Self::Retype => matches!(
+            Self::Grant | Self::Retype | Self::Loss => matches!(
                 until,
                 U::EndOfTurn | U::ControllerNextTurn | U::AsLongAs { .. }
             ),
