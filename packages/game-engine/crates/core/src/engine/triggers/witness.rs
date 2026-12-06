@@ -274,11 +274,7 @@ fn collect_trigger_witness_staged(
                                 && (target.is_empty() || observers.present_targets(cast).any(|o| {
                                     holds(target, Some(&observers.object_facts(o)), you, o.id, &identity)
                                 }))
-                                && holds(spell, Some(&Frozen {
-                                    facts: &cast.spell,
-                                    token: false,
-                                    commander: None, live: observers.is_live(cast.caster),
-                                }), you, cast.spell.object, &identity))
+                                && cast_spell_holds(observers, spell, cast, you, observers.is_live(cast.caster), &identity))
                     }
                     EventPattern::AttacksUnblocked { attacker: pred } => {
                         matches!(&witness, TriggerEventWitness::AttackerUnblocked { attacker, .. }

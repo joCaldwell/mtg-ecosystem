@@ -235,7 +235,7 @@ fn controlled_by(object: &impl ObjectFacts, you: PlayerId, player: &PlayerExpr) 
     }
 }
 
-fn compare(actual: Option<&Quantity>, cmp: Cmp, value: &Amount) -> bool {
+pub(crate) fn compare(actual: Option<&Quantity>, cmp: Cmp, value: &Amount) -> bool {
     let (Some(actual), Amount::Fixed { value }) = (actual, value) else {
         return false;
     };
