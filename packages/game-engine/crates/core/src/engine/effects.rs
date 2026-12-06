@@ -16,8 +16,9 @@ mod statics;
 use crate::engine::layers::types::Layer4;
 use mtg_contracts::kir::{
     Allowance, Amount, Atom, Change, Cmp, CombatProhibitionScope, CombatRequirement, Cond,
-    HandSizeChange, Layer, Node, PlayAction, PlayZone, PlayerExpr, Pred, Ref, Scope, SetExpr,
-    SpellCostChange, StaticRule, StepRole, SubtypeFamily, SubtypeOp, Until, Verb, ZoneExpr,
+    Destination, HandSizeChange, Layer, Node, PlayAction, PlayZone, PlayerExpr, Pred, Ref, Scope,
+    SetExpr, SpellCostChange, StaticRule, StepRole, SubtypeFamily, SubtypeOp, Until, Verb,
+    ZoneExpr,
 };
 use std::borrow::Cow;
 
@@ -157,6 +158,13 @@ impl ResolvedEffectKind {
 pub enum ResolvedEffectKind {
     RegenerationShield {
         target: ObjectId,
+    },
+    /// CR 614.1a, 400.7: redirect a move of this captured incarnation.
+    MoveReplacement {
+        target: ObjectId,
+        from: ZoneExpr,
+        to: ZoneExpr,
+        instead: Destination,
     },
     /// CR 611.2a-d, 613.1: one resolved continuous effect. Its changes
     /// apply to the incarnations captured as it began, in the KIR verb's

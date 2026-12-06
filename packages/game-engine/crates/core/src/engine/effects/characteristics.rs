@@ -525,7 +525,29 @@ fn instruction_replacement(
         ReplacementRule::Destruction { what } => Ok(txn
             .regeneration_target(frame, what)?
             .map(|target| ResolvedEffectKind::RegenerationShield { target })),
-        ReplacementRule::Move { .. } => Err("resolving move replacement is unsupported".into()),
+        ReplacementRule::Move {
+            from, to, instead, ..
+        } => {
+            let slot = rule
+                .battlefield_exile_target()
+                .ok_or("unchecked move replacement")? as usize;
+            if frame.legal_targets.get(slot) != Some(&true) {
+                return Ok(None);
+            }
+            let entry = txn.entry(frame.stack_id)?;
+            let target = *txn
+                .bound_object_target(entry, slot)
+                .ok_or("missing move replacement target")?;
+            Ok(txn
+                .current(target)
+                .is_ok_and(Object::present_on_battlefield)
+                .then(|| ResolvedEffectKind::MoveReplacement {
+                    target,
+                    from: from.clone().expect("audited move origin"),
+                    to: to.clone(),
+                    instead: instead.clone(),
+                }))
+        }
     }
 }
 
@@ -592,6 +614,7 @@ fn create_resolved_effect(
             handles
         }
         ResolvedEffectKind::RegenerationShield { target }
+        | ResolvedEffectKind::MoveReplacement { target, .. }
         | ResolvedEffectKind::CombatProhibition {
             affects: CombatProhibitionScope::Target { target },
             ..
