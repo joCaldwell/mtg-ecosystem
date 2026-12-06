@@ -227,10 +227,22 @@ fn chaos_warp_gives_the_owner_their_revealed_permanent_card() {
 /// control with flying enters, you may gain life equal to that creature's
 /// power." Each names the one entering creature: the Avatar itself (5),
 /// then the Archon (toughness 4 for the Avatar, power 3 for the Archon if
-/// taken), then non-flying Grizzly Bears (2, the Avatar only).
-#[test]
-fn union_triggers_read_the_one_entering_creature() {
-    for accept in [true, false] {
+/// taken), then non-flying Grizzly Bears (2, the Avatar only). Each case
+/// builds its own board, so each is its own test.
+mod union_triggers_read_the_one_entering_creature {
+    use super::*;
+
+    #[test]
+    fn accepted() {
+        case(true);
+    }
+
+    #[test]
+    fn declined() {
+        case(false);
+    }
+
+    fn case(accept: bool) {
         let mut board = pinned_board(&[VERDANT_SUNS_AVATAR, ARCHON_OF_REDEMPTION], 2, SEED)
             .permanent_or_hand("Verdant Sun's Avatar", 0, 0, true)
             .permanent_or_hand("Archon of Redemption", 0, 0, true)
