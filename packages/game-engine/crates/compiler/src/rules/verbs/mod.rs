@@ -1142,7 +1142,12 @@ pub(crate) fn append_spell_effects(
                     if !matches!(**who, ast::PlayerRef::You(_)) {
                         return Err(step(verb, "unlowered"));
                     }
-                    Some((verb, kir::ChoiceBy::decision(PlayerExpr::you(context)), domain, chosen))
+                    Some((
+                        verb,
+                        kir::ChoiceBy::decision(PlayerExpr::you(context)),
+                        domain,
+                        chosen,
+                    ))
                 }
                 None => match s {
                     ast::Effect::RollDice(_) => {

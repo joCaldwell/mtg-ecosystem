@@ -3163,7 +3163,10 @@ fn suspended_random_choice_shapes() -> [String; 2] {
             serde_json::json!({ "objects": objects }),
             serde_json::json!([objects[0]]),
         ),
-        shape(serde_json::json!({ "die": { "sides": 20 } }), serde_json::json!([])),
+        shape(
+            serde_json::json!({ "die": { "sides": 20 } }),
+            serde_json::json!([]),
+        ),
     ]
 }
 

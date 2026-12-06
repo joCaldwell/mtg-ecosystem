@@ -298,7 +298,12 @@ RUNTIME_BRIDGES = {
     'observed_object_capture': re.compile(
         r'\b(?:ObservedObject|binds_legacy_observed_object)\b|\.observed_object\('
     ),
-    'random_selection_cursor': re.compile(r'\brandom_discard_step\b|\brandom_search_spec\b|\bframe\.random_discard\b'),
+    # CR 608.2d: one random authority for public pools (`Choose` by
+    # `ChoiceBy::Random`); the retired search-side sampler stays gone.
+    'random_selection_cursor': re.compile(
+        r'\brandom_discard_step\b|\brandom_search_spec\b|\bframe\.random_discard\b'
+        r'|\bSampleCards\b|\bsampled_cards\b'
+    ),
     'scenario_library_fallback': re.compile(r'if let Some\(libraries\) = &self\.initial\.libraries'),
     'synthetic_leaf_program': re.compile(r'\b(?:LeafProgram|begin_kernel_leaf|rebuild_kernel_leaf)\b'),
     'replacement_order_error_text': re.compile(r'\b(?:ORDER_MARK|requested_order)\b'),

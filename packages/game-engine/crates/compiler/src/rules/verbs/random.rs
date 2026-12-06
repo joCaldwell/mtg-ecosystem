@@ -37,7 +37,14 @@ pub(super) fn die(
     let ast::Effect::RollDice(roll) = s else {
         return Err(reject_roll("unlowered"));
     };
-    reads_only(s, if table { &["who", "die", "count", "table"] } else { &["who", "die", "count"] })?;
+    reads_only(
+        s,
+        if table {
+            &["who", "die", "count", "table"]
+        } else {
+            &["who", "die", "count"]
+        },
+    )?;
     if !matches!(roll.count.as_ref(), ast::Amount::Fixed(one) if one.value == 1) {
         return Err(reject_roll("count"));
     }

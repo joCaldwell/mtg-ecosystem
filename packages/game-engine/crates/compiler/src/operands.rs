@@ -889,7 +889,10 @@ pub(crate) fn chosen_value_bound() -> bool {
 /// CR 706.2: "the result" of the die an enclosing roll binds.
 pub(crate) fn read_die_result(result: &ast::AmountDiceResult) -> Result<Amount, Failure> {
     if result.measure != ast::AmountDiceResultMeasure::Result {
-        return Err(operand("amount", format!("dice-result:{}", result.measure.as_str())));
+        return Err(operand(
+            "amount",
+            format!("dice-result:{}", result.measure.as_str()),
+        ));
     }
     let (var, _) = read_chosen(|kind| matches!(kind, Chosen::Die))
         .ok_or_else(|| operand("amount", "dice-result:unbound"))?;
@@ -905,11 +908,16 @@ pub(crate) fn picked_rest(what: &ast::ObjectRef) -> Option<SetExpr> {
     let ast::ObjectRef::Rest(rest) = what else {
         return None;
     };
-    if !matches!(rest.as_ref(), ast::ObjectRefRest { of: None, exclude: None }) {
+    if !matches!(
+        rest.as_ref(),
+        ast::ObjectRefRest {
+            of: None,
+            exclude: None
+        }
+    ) {
         return None;
     }
-    let (var, Chosen::Pool(mut pool)) = read_chosen(|kind| matches!(kind, Chosen::Pool(_)))?
-    else {
+    let (var, Chosen::Pool(mut pool)) = read_chosen(|kind| matches!(kind, Chosen::Pool(_)))? else {
         return None;
     };
     pool.0.push(Atom::IsNot {

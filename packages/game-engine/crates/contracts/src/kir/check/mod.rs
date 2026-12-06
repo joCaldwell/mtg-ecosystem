@@ -2100,7 +2100,12 @@ impl<'a, 'e> Walk<'a, 'e> {
 
     /// [`Self::nested`]; `iterates` when the body may be performed more than
     /// once per performance of its parent.
-    fn nested_with(&mut self, node: &Node, in_control: bool, iterates: bool) -> Result<(), KirError> {
+    fn nested_with(
+        &mut self,
+        node: &Node,
+        in_control: bool,
+        iterates: bool,
+    ) -> Result<(), KirError> {
         let steps = std::mem::take(&mut self.steps);
         let decisions = std::mem::take(&mut self.decisions);
         let iterated = self.iterated;

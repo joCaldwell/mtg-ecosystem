@@ -3898,11 +3898,9 @@ fn printed_dice_range(printed: &str, range: &ast::DiceRange) -> bool {
     let number = |text: &str| text.parse::<i64>().ok();
     match range {
         ast::DiceRange::Exact(exact) => number(printed) == Some(exact.value),
-        ast::DiceRange::Closed(closed) => printed
-            .split_once('—')
-            .is_some_and(|(low, high)| {
-                number(low) == Some(closed.minimum) && number(high) == Some(closed.maximum)
-            }),
+        ast::DiceRange::Closed(closed) => printed.split_once('—').is_some_and(|(low, high)| {
+            number(low) == Some(closed.minimum) && number(high) == Some(closed.maximum)
+        }),
         ast::DiceRange::Variant2(open) => {
             open.range == ast::DiceRangeVariant2Range::AtLeast
                 && printed
