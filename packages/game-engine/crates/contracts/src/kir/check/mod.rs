@@ -615,6 +615,28 @@ impl<'a, 'e> Walk<'a, 'e> {
         }
     }
 
+    fn audit_resolved_move(&self, rule: &ReplacementRule, until: &Until) -> Result<u32, KirError> {
+        if self.env.context != Context::Spell || *until != Until::EndOfTurn {
+            return unaudited("resolving move replacement context or duration");
+        }
+        let Some(slot) = rule.battlefield_exile_target() else {
+            return unaudited("resolving move replacement scope or destination");
+        };
+        let [target] = self.env.targets else {
+            return unaudited("resolving move replacement needs one permanent target");
+        };
+        if target.slot != slot
+            || target.announcement.optional
+            || !matches!(
+                target.domain,
+                TargetDomain::BattlefieldPermanent | TargetDomain::ControlledBattlefieldPermanent
+            )
+        {
+            return unaudited("resolving move replacement needs one required permanent target");
+        }
+        Ok(slot)
+    }
+
     // The permanent filter is checked at both target boundaries (CR 601.2c,
     // 608.2b). A disjunction that includes another type cannot prove creature.
     fn creature_target(&self, slot: u32) -> Result<bool, KirError> {
@@ -1699,9 +1721,17 @@ impl<'a, 'e> Walk<'a, 'e> {
                 ..
             } => self.set(what),
             Verb::InstallReplacement {
-                rule: ReplacementRule::Move { .. },
-                ..
-            } => unaudited("resolving move replacement"),
+                rule: rule @ ReplacementRule::Move { .. },
+                until,
+            } => {
+                let slot = self.audit_resolved_move(rule, until)?;
+                self.expect(
+                    &Ref::Target { slot },
+                    &[RefKind::Object],
+                    "move replacement target",
+                )
+                .map(drop)
+            }
             // CR 701.24c: this is the resolving spell itself, rather than a
             // reference to one of the ordinary object domains.
             Verb::Move {
@@ -3112,7 +3142,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                 ReplacementRule::Destruction { .. } => {
                     unaudited("destruction replacement duration")
                 }
-                ReplacementRule::Move { .. } => unaudited("resolving move replacement"),
+                ReplacementRule::Move { .. } => self.audit_resolved_move(rule, until).map(drop),
             },
             Verb::Attach {
                 what: Ref::Source,
@@ -3431,7 +3461,9 @@ fn verb_capabilities(verb: &Verb, out: &mut BTreeSet<Capability>) {
         Verb::InstallReplacement {
             rule: ReplacementRule::Move { .. },
             ..
-        } => {}
+        } => {
+            out.insert(Capability::ResolvedMoveReplacementV1);
+        }
         Verb::Move { what, to } => move_zone::capabilities(what, to, out),
         Verb::Tap { what } => tap::tap_capabilities(what, out),
         Verb::ChangeFace { .. } => {

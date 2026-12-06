@@ -130,6 +130,20 @@ impl<'a> Paths<'a> {
         }
     }
 
+    /// CR 614.1a: the consequence reads the affected object of this
+    /// checked move, using the same announced reference as its event.
+    pub(crate) fn installed_move_subject(&self, path: &str) -> Option<String> {
+        let step = path.strip_suffix("/replacement/replace/effects/0/steps/0/what")?;
+        let ast::Effect::CreateReplacement(replacement) = self.effect(step)? else {
+            return None;
+        };
+        matches!(
+            crate::rules::move_exile(replacement),
+            Ok(crate::rules::MoveExile::BattlefieldTarget(_))
+        )
+        .then(|| format!("{step}/replacement/event/what"))
+    }
+
     pub(crate) fn effect(&self, path: &str) -> Option<&'a ast::Effect> {
         match self.0.get(path)? {
             ast::AbilityNode::Effect(effect) => Some(effect),
@@ -470,6 +484,16 @@ pub(super) fn verify(
             }
             continue;
         };
+        if let Some(subject) = paths.installed_move_subject(path)
+            && block.refs.iter().any(|entry| {
+                matches!(entry, RefEntry::Ref(event)
+                if event.path == subject && event.scope == reference.scope
+                    && event.r#ref == reference.r#ref)
+            })
+        {
+            // The event's own row is checked independently against its slot.
+            continue;
+        }
         let targets = match (reflexive, reference.scope.as_deref()) {
             (Some(nested), Some("/effects/1/steps/0"))
                 if path.starts_with("/effects/1/steps/0/effects/") =>

@@ -254,6 +254,7 @@ pub fn surface_tiers(capability: Capability) -> Tiers {
         | C::SourceRelativePowerTargetV1
         | C::PlayerCountersV1
         | C::RegenerationShieldV1
+        | C::ResolvedMoveReplacementV1
         | C::ProliferateV1
         | C::MultiTypeCreatureTokensV1
         | C::GraveyardCardTargetV1
