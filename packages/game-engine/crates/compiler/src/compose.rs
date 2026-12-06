@@ -655,6 +655,9 @@ fn trigger_event(
     // ([`events::pattern`]). The rules core keeps one condition read at the
     // event, so a gate never stands beside an intervening "if".
     let (pattern, match_if) = events::pattern(card, trigger)?;
+    if pattern.casts_source() && crate::references::effects_read_cast_source() {
+        return Err(trigger_field("cast", "source_read"));
+    }
     if match_if.is_some() && condition.is_some() {
         return Err(unsupported(
             "compose.block",

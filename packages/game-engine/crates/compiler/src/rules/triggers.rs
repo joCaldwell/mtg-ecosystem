@@ -14,10 +14,18 @@ pub(crate) fn trigger_field(name: &str, field: &str) -> Failure {
 pub(crate) fn cast_operands(cast: &ast::TriggerCast) -> Result<Pred, Failure> {
     let field = |field| trigger_field("cast", field);
     selector(&cast.who).ok_or_else(|| field("who"))?;
-    let ast::TriggerCastWhat::ObjectFilter(what) = cast.what.as_ref() else {
-        return Err(field("what"));
-    };
-    lower_cast_filter(&cast_object(what))
+    match cast.what.as_ref() {
+        ast::TriggerCastWhat::ObjectFilter(what) => lower_cast_filter(&cast_object(what)),
+        // CR 113.6k, 601.2i: this source's own cast, from the stack.
+        ast::TriggerCastWhat::ObjectRef(object)
+            if matches!(object.as_ref(), ast::ObjectRef::This(this) if this.noun == "spell")
+                && matches!(cast.who.as_ref(), ast::PlayerRef::You(_))
+                && crate::references::names_source(object) =>
+        {
+            Ok(Pred::source())
+        }
+        _ => Err(field("what")),
+    }
 }
 
 /// CR 601.2i: the event of a reviewed `cast` trigger.

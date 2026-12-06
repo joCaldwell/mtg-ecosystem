@@ -36,6 +36,7 @@ mod keyword_triggers;
 mod object_events;
 mod object_roles;
 mod observed_events;
+mod own_cast;
 mod pending_death_watches;
 mod pending_step_watches;
 mod performed_reflexives;
