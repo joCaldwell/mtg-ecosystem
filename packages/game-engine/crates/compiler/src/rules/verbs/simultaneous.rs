@@ -49,9 +49,9 @@ impl Action {
 
 /// One canonical set for the members' operands: announced objects are one
 /// `Targets`, filters of one zone are one `Matching` with `AnyOf`, and
-/// only parts of different shapes form a `Union`.
-fn combine(operands: Vec<SetExpr>) -> Result<SetExpr, Failure> {
-    let mixed = || step("simultaneous", "unlowered");
+/// only parts of different shapes form a `Union`. `None` when the parts
+/// have no canonical union (a nested union or repeated announced slots).
+pub(super) fn combine(operands: Vec<SetExpr>) -> Option<SetExpr> {
     let mut slots = Vec::new();
     let mut announced = None;
     let mut parts: Vec<SetExpr> = Vec::new();
@@ -87,12 +87,12 @@ fn combine(operands: Vec<SetExpr>) -> Result<SetExpr, Failure> {
                     parts.push(SetExpr::Matching { zone, filter });
                 }
             }
-            SetExpr::Union { .. } => return Err(mixed()),
+            SetExpr::Union { .. } => return None,
             other => parts.push(other),
         }
     }
     if slots.windows(2).any(|pair| pair[0] >= pair[1]) {
-        return Err(mixed());
+        return None;
     }
     if let Some(at) = announced {
         let set = match slots.as_slice() {
@@ -104,9 +104,9 @@ fn combine(operands: Vec<SetExpr>) -> Result<SetExpr, Failure> {
         parts.insert(at, set);
     }
     match parts.len() {
-        0 => Err(mixed()),
-        1 => Ok(parts.pop().expect("one part")),
-        _ => Ok(SetExpr::Union { parts }),
+        0 => None,
+        1 => parts.pop(),
+        _ => Some(SetExpr::Union { parts }),
     }
 }
 
@@ -117,11 +117,27 @@ pub(super) fn lower(cx: &mut StepCx<'_>, members: &[ast::Effect]) -> Result<Inst
     }
     let mut action = None;
     let mut operands = Vec::with_capacity(members.len());
+    // CR 115.3, 120.2: damage clauses of one source are hits of one event.
+    let mut damage: Option<(Ref, Vec<kir::DamageHit>)> = None;
     for effect in members {
         let Instruction::Kernel { node, .. } = lower_step(cx, effect)?;
         let kir::Node::Do(verb) = node else {
             return Err(step("simultaneous", "unlowered"));
         };
+        if let Verb::Damage { source, hits } = verb {
+            if action.is_some() {
+                return Err(step("simultaneous", "mixed_verbs"));
+            }
+            match &mut damage {
+                None => damage = Some((source, hits)),
+                Some((first, all)) if *first == source => all.extend(hits),
+                Some(_) => return Err(step("simultaneous", "mixed_sources")),
+            }
+            continue;
+        }
+        if damage.is_some() {
+            return Err(step("simultaneous", "mixed_verbs"));
+        }
         let (each, what) = Action::split(verb).ok_or_else(|| step("simultaneous", "unlowered"))?;
         match &action {
             None => action = Some(each),
@@ -130,8 +146,11 @@ pub(super) fn lower(cx: &mut StepCx<'_>, members: &[ast::Effect]) -> Result<Inst
         }
         operands.push(what);
     }
+    if let Some((source, hits)) = damage {
+        return Ok(cx.act(Verb::Damage { source, hits }));
+    }
     let action = action.expect("two members");
-    let what = combine(operands)?;
+    let what = combine(operands).ok_or_else(|| step("simultaneous", "unlowered"))?;
     // CR 701.26: the tap status audit reads one shape; a union of shapes is
     // not admitted there.
     if matches!(what, SetExpr::Union { .. }) && matches!(action, Action::Tap | Action::Untap) {
