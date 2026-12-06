@@ -649,11 +649,9 @@ fn pilot_x_binding(
         Ok(amount) => return Ok(amount),
         Err(failure) => failure,
     };
-    if !sentence
-        .steps
-        .iter()
-        .all(|step| is_evaluated(step) || matches!(step, ast::Effect::Pump(_)))
-    {
+    if !sentence.steps.iter().all(|step| {
+        is_evaluated(step) || matches!(step, ast::Effect::Pump(_) | ast::Effect::Amass(_))
+    }) {
         return Err(original);
     }
     let [binding] = bindings else {
@@ -831,7 +829,12 @@ pub(crate) fn append_spell_effects(
             },
             sentence,
         )?;
-        if let Some(x) = &bound {
+        // CR 107.3, 118.12a: an X only the sentence's "unless pays {X}"
+        // reads goes to that payment.
+        if let Some(x) = &bound
+            && !(x_readers.iter().all(|reads| !reads)
+                && crate::references::defer_x_to_payment(sentence, x))
+        {
             stable_rereads(&sentence.steps, &x_readers, x)?;
         }
         let reads = |range| {
@@ -885,9 +888,15 @@ pub(crate) fn append_spell_effects(
             }
             if let ast::Effect::Amass(amass) = s {
                 reads_only(s, &["subtype", "amount"])?;
-                let amount = fixed_positive_amount(&amass.amount)?
-                    .to_u32()
-                    .ok_or_else(|| step("amass", "fixed-count-range"))?;
+                // CR 701.47a, 608.2h: the shared step reader, so "amass X,
+                // where X is ..." reads the sentence's bound X once.
+                if reads(at..at + 1) {
+                    cx.x = bound.clone();
+                }
+                let amount = pilot_amount(&mut cx, &amass.amount)?;
+                if cx.x.is_some() && !cx.x_consumed {
+                    return Err(unsupported("bindings", "unconsumed count binding"));
+                }
                 let subtype = kir::CreatureType::from_name(&amass.subtype)
                     .ok_or_else(|| step("amass", "creature-subtype"))?;
                 let player = PlayerExpr::you(context);
@@ -953,7 +962,7 @@ pub(crate) fn append_spell_effects(
                                 kir::Node::Do(Verb::PutCounters {
                                     on: chosen.clone(),
                                     counter: kir::CounterKind::PlusOnePlusOne,
-                                    amount: Amount::fixed(i64::from(amount)),
+                                    amount,
                                 }),
                                 kir::Node::Do(continuous::effect(
                                     chosen,

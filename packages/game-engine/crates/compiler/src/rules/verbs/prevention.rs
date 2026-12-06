@@ -52,6 +52,13 @@ pub(super) fn lower(
         {
             PreventionShield::All
         }
+        // CR 615.7, 107.3: a shield of the next X damage needs a budget
+        // fixed when it is created; the shield holds a fixed quantity.
+        ast::DamagePreventionShield::DamageBudget(budget)
+            if matches!(*budget.amount, ast::Amount::X(_)) =>
+        {
+            return Err(reject("shield:x_budget"));
+        }
         ast::DamagePreventionShield::DamageBudget(budget) if budget.allocation.is_none() => {
             PreventionShield::Next {
                 amount: fixed_positive_amount(&budget.amount)?,
