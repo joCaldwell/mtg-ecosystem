@@ -2,25 +2,51 @@ import { lazy, type ReactNode } from "react";
 import { EmptyState, Page } from "../ui/index.ts";
 import { AppShell } from "./AppShell.tsx";
 import { useIsPhone } from "./breakpoints.ts";
-import { href, type Route } from "./routes.ts";
+import { href, parseRoute, type Route } from "./routes.ts";
 
-import { useMediaQuery, PANEL_QUERY } from "./breakpoints.ts";
+import { useMediaQuery, PANEL_QUERY, PHONE_QUERY } from "./breakpoints.ts";
 // Every screen is a route boundary. Visiting Home must not download the editor,
 // review workflow, or phone-only composition before the owner asks for them.
-const DeckPage = lazy(() => import("../features/deck/index.ts").then(m => ({ default: m.DeckPage })));
-const DecksPage = lazy(() => import("../features/decks/index.ts").then(m => ({ default: m.DecksPage })));
-const InboxPage = lazy(() => import("../features/inbox/index.ts").then(m => ({ default: m.InboxPage })));
-const MemoriesPage = lazy(() => import("../features/memories/index.ts").then(m => ({ default: m.MemoriesPage })));
-const ActivityPage = lazy(() => import("../features/activity/index.ts").then(m => ({ default: m.ActivityPage })));
-const ProfilePage = lazy(() => import("../features/profile/index.ts").then(m => ({ default: m.ProfilePage })));
-const PhoneApp = lazy(() => import("../features/phone/index.ts").then(m => ({ default: m.PhoneApp })));
-const PlaytestPage = lazy(() => import("../features/playtest/index.ts").then(m => ({ default: m.PlaytestPage })));
-const SettingsPage = lazy(() => import("../features/settings/index.ts").then(m => ({ default: m.SettingsPage })));
-const StyleguidePage = lazy(() => import("../features/styleguide/index.ts").then(m => ({ default: m.StyleguidePage })));
-const HomePage = lazy(() => import("../features/home/index.ts").then(m => ({ default: m.HomePage })));
-const PlayPage = lazy(() => import("../features/play/index.ts").then(m => ({ default: m.PlayPage })));
-const LiveGamePage = lazy(() => import("../features/live-game/index.ts").then(m => ({ default: m.LiveGamePage })));
+const chunks = {
+  deck: () => import("../features/deck/index.ts"),
+  decks: () => import("../features/decks/index.ts"),
+  inbox: () => import("../features/inbox/index.ts"),
+  memories: () => import("../features/memories/index.ts"),
+  activity: () => import("../features/activity/index.ts"),
+  profile: () => import("../features/profile/index.ts"),
+  phone: () => import("../features/phone/index.ts"),
+  playtest: () => import("../features/playtest/index.ts"),
+  settings: () => import("../features/settings/index.ts"),
+  styleguide: () => import("../features/styleguide/index.ts"),
+  home: () => import("../features/home/index.ts"),
+  play: () => import("../features/play/index.ts"),
+  live_game: () => import("../features/live-game/index.ts"),
+};
+const DeckPage = lazy(() => chunks.deck().then(m => ({ default: m.DeckPage })));
+const DecksPage = lazy(() => chunks.decks().then(m => ({ default: m.DecksPage })));
+const InboxPage = lazy(() => chunks.inbox().then(m => ({ default: m.InboxPage })));
+const MemoriesPage = lazy(() => chunks.memories().then(m => ({ default: m.MemoriesPage })));
+const ActivityPage = lazy(() => chunks.activity().then(m => ({ default: m.ActivityPage })));
+const ProfilePage = lazy(() => chunks.profile().then(m => ({ default: m.ProfilePage })));
+const PhoneApp = lazy(() => chunks.phone().then(m => ({ default: m.PhoneApp })));
+const PlaytestPage = lazy(() => chunks.playtest().then(m => ({ default: m.PlaytestPage })));
+const SettingsPage = lazy(() => chunks.settings().then(m => ({ default: m.SettingsPage })));
+const StyleguidePage = lazy(() => chunks.styleguide().then(m => ({ default: m.StyleguidePage })));
+const HomePage = lazy(() => chunks.home().then(m => ({ default: m.HomePage })));
+const PlayPage = lazy(() => chunks.play().then(m => ({ default: m.PlayPage })));
+const LiveGamePage = lazy(() => chunks.live_game().then(m => ({ default: m.LiveGamePage })));
 const GamePreviewPage = lazy(() => import("../features/game/index.ts").then(m => ({ default: m.GamePreviewPage })));
+
+// App.tsx loads this module while the session is checked; start the first
+// screen's code with it rather than after the shell renders.
+const FIRST_SCREEN: Partial<Record<Route["page"], keyof typeof chunks>> = {
+  home: "home", play: "play", "live-game": "live_game", playtest: "playtest", deck: "deck", decks: "decks",
+  inbox: "inbox", memories: "memories", profile: "profile", activity: "activity", settings: "settings", design: "styleguide",
+};
+if (typeof location !== "undefined") {
+  const first = matchMedia(PHONE_QUERY).matches ? "phone" : FIRST_SCREEN[parseRoute(location.pathname, location.search).page];
+  if (first) void chunks[first]().catch(() => {});
+}
 
 /** The one place a route becomes a screen. A new page is a line here and a
  *  line in routes.ts. */

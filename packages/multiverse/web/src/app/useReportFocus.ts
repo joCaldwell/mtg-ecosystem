@@ -1,12 +1,18 @@
 import { useEffect, useRef } from "react";
 import { api } from "../api/client.ts";
+import { useFocus } from "./Focus.tsx";
 const HEARTBEAT_MS = 60_000;
-// Clicks and keys only renew a lease this tab already holds; one report per few seconds is plenty.
+// While the reported context is already this deck and selection, clicks and
+// keys only renew it: one report per few seconds is plenty. Otherwise (another
+// tab took it, or it went stale) the first click claims it back at once.
 const INTERACTION_MS = 5_000;
 
 export function useReportFocus(deckId: number, _deckName: string | null, selected: string[]): void {
   const current = useRef({ deckId, selected });
   current.current = { deckId, selected };
+  const { focus } = useFocus();
+  const held = useRef(false);
+  held.current = focus?.deckId === deckId && focus.selectedCount === selected.length && !focus.stale;
   const reportCurrent = useRef<(claim: boolean) => void>(() => {});
   const selection = selected.join(",");
   useEffect(() => {
@@ -28,7 +34,7 @@ export function useReportFocus(deckId: number, _deckName: string | null, selecte
     };
     reportCurrent.current = schedule;
     const interact = () => schedule(true);
-    const press = () => { if (performance.now() - sentAt >= INTERACTION_MS) schedule(true); };
+    const press = () => { if (!held.current || performance.now() - sentAt >= INTERACTION_MS) schedule(true); };
     const visible = () => schedule(false);
     const clear = () => {
       if (timer !== undefined) { clearTimeout(timer); timer = undefined; claiming = false; }
