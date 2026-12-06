@@ -2876,13 +2876,13 @@ mod tests {
         }
         // CR 120.1, 400.7: a damage source and recipient, and the source's
         // own incarnation, are read live before the choice is offered.
-        let damage = Node::Do(Verb::Damage {
-            source: kir::Ref::Source,
-            to: kir::DamageTo::Ref {
+        let damage = Node::Do(Verb::damage(
+            kir::Ref::Source,
+            kir::DamageTo::Ref {
                 who: kir::Ref::Target { slot: 0 },
             },
-            amount: kir::Amount::fixed(1),
-        });
+            kir::Amount::fixed(1),
+        ));
         let bounce = Node::Do(Verb::Move {
             what: SetExpr::One {
                 object: kir::Ref::Source,

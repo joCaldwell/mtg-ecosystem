@@ -402,8 +402,12 @@ fn perform_mana_riders(txn: &mut RulesTxn, mut a: ManaActivation) -> Result<(), 
                     a.cause(),
                 )?;
             }
-            Node::Do(Verb::Damage { amount: n, .. }) => {
-                let amount = amount(n)?;
+            // CR 605.1a: the checked rider is one hit to its controller.
+            Node::Do(Verb::Damage { hits, .. }) => {
+                let [hit] = hits.as_slice() else {
+                    return Err("unaudited mana rider".into());
+                };
+                let amount = amount(&hit.amount)?;
                 return txn.begin_mana_rider_damage(a, amount);
             }
             _ => return Err("unaudited mana rider".into()),
@@ -512,7 +516,10 @@ fn validate_mana_rider_damage(
         .rider
         .checked_sub(1)
         .and_then(|i| a.ability.riders.get(i as usize));
-    let Some(Node::Do(Verb::Damage { amount, .. })) = rider else {
+    let Some(Node::Do(Verb::Damage { hits, .. })) = rider else {
+        return Err("unbound mana rider damage".into());
+    };
+    let [mtg_contracts::kir::DamageHit { amount, .. }] = hits.as_slice() else {
         return Err("unbound mana rider damage".into());
     };
     if a.paid.is_none()

@@ -81,11 +81,11 @@ fn a_demonstrative_names_the_target_not_the_spell() {
     assert_eq!(steps[1]["verb"], "damage");
     assert_eq!(steps[1]["source"], json!({"ref": "source"}));
     assert_eq!(
-        steps[1]["to"],
-        json!({"to": "players", "players": {
+        steps[1]["hits"][0]["to"],
+        json!([{"to": "players", "players": {
             "player": "controller_of",
             "object": {"ref": "target", "slot": 0}
-        }})
+        }}])
     );
 }
 

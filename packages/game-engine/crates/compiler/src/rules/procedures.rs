@@ -78,15 +78,15 @@ pub(crate) mod controller_library {
             TargetDomain::OpponentPlayer,
         )?;
         Ok(Some(Instruction::act(
-            Verb::Damage {
-                source: Ref::Source,
-                to: kir::DamageTo::Ref {
+            Verb::damage(
+                Ref::Source,
+                kir::DamageTo::Ref {
                     who: Ref::Target { slot },
                 },
-                amount: kir::Amount::Fixed {
+                kir::Amount::Fixed {
                     value: fixed_positive_amount(amount)?,
                 },
-            },
+            ),
             block,
         )))
     }
