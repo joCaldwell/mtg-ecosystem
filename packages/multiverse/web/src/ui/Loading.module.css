@@ -1,5 +1,39 @@
 .loading {
+  display: flex;
+  justify-content: center;
   padding: var(--s-5) 0;
   color: var(--faint);
-  font-size: var(--text-sm);
+}
+
+.fan {
+  width: 1.75rem;
+  height: auto;
+  overflow: visible;
+  animation: appear calc(var(--fast) * 2) ease-out both;
+}
+
+/* Each card turns about the fan's pivot, 5 by 24 units from its corner. */
+.left, .right {
+  transform-box: fill-box;
+  transform-origin: 5px 24px;
+  animation: 1.8s cubic-bezier(.5, 0, .2, 1) infinite;
+}
+.left { transform: rotate(-16deg); animation-name: fan-left; }
+.right { transform: rotate(16deg); animation-name: fan-right; }
+
+.label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+@keyframes appear { from { opacity: 0; } }
+@keyframes fan-left { 0%, 10%, 100% { transform: rotate(0); } 45%, 70% { transform: rotate(-16deg); } }
+@keyframes fan-right { 0%, 10%, 100% { transform: rotate(0); } 45%, 70% { transform: rotate(16deg); } }
+
+@media (prefers-reduced-motion: reduce) {
+  .fan, .left, .right { animation: none; }
 }
