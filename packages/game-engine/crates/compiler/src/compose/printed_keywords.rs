@@ -44,11 +44,18 @@ use super::*;
 /// Whether `block`'s printed `text` spells its keywords: `Ok(false)` for a
 /// keyword with no form above, which the account declines as unspelled,
 /// and a rejection for a line that differs.
-pub(super) fn proved(block: &ast::AbilityKeywords, text: &str) -> Result<bool, Failure> {
+pub(super) fn proved(block: &ast::AbilityKeywords, line: &SourceLine) -> Result<bool, Failure> {
     let ast::AbilityKeywords {
         ability_word,
         keywords,
     } = block;
+    let text = line.text.as_str();
+    if ability_word.is_none()
+        && let [keyword] = keywords.as_slice()
+        && keywords::mode_cost_instance(keyword, line)?.is_some()
+    {
+        return Ok(true);
+    }
     let text = if ability_word.is_some() {
         if !matches!(keywords.as_slice(), [keyword] if keyword.keyword == "equip") {
             return Ok(false);

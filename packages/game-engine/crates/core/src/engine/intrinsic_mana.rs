@@ -80,7 +80,7 @@ fn intrinsic_choice_colors(
         return Err("a static ability prohibits activating this mana ability".into());
     }
     let colors = txn.intrinsic_mana_colors(source)?;
-    if colors.is_empty() {
+    if colors.is_empty() || !txn.can_reserve_intrinsic_tap(source)? {
         return Err("missing unpaid intrinsic mana colors".into());
     }
     Ok(colors)

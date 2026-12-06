@@ -39,11 +39,11 @@ use std::collections::BTreeSet;
 
 const OBSERVATION_PIN: (u32, &str) = (
     119,
-    "24c8d32146b43951ddb91b8fb1ceb43049712b3b585c69622edcbcc0b64dc4fd",
+    "068b2bba26d6b5695eaabe6ddd25f16dc4b9b3b88a19162e9364e550d61bf081",
 );
 const SNAPSHOT_PIN: (u32, &str) = (
     151,
-    "df29a1ccf73e2165fa93bee0a090533e6d9b6f695944f60eee0fb2ee3f4229af",
+    "6c076e07c8e6de996a2a2b70d48eba5e39ed4c889c4177779c96ac4c50250223",
 );
 const WORK_PIN: (u32, &str) = (
     71,
@@ -2713,7 +2713,8 @@ fn snapshot_shape_fingerprint_is_pinned_to_snapshot_version() {
             registered_death_watch(),
             installed_move_replacement_shape(false),
             restricted_mana_pool(),
-            suspended_copy_targets(),
+            suspended_copy_targets(false),
+            copied_mode_cost_spell(),
             suspended_repeated_mana(),
             chosen_mana_sacrifice_shape(),
             suspended_attack_payment(),
@@ -2814,7 +2815,7 @@ fn snapshot_shape_fingerprint_is_pinned_to_snapshot_version() {
 /// CR 603.7c: created tokens record their producing instruction.
 fn token_identity_shapes() -> String {
     use mtg_core::testkit::tokens::{TokenIdentity, TokenOrigin, TokenTemplate};
-    let game = suspended_copy_targets();
+    let game = suspended_copy_targets(false);
     let original = game.state.rules.stack[0].source.unwrap();
     let mut value: Value = serde_json::from_str(&game.snapshot().unwrap()).unwrap();
     value["state"]["tokens"] = serde_json::json!({
@@ -2855,9 +2856,43 @@ fn spell_capture_shape() -> String {
     canonical(&value).unwrap()
 }
 
+/// CR 707.10: even a copied spell with an unselected mode surcharge carries
+/// the whole copiable definition in its token identity.
+fn copied_mode_cost_spell() -> Game {
+    let mut game = suspended_copy_targets(true);
+    let decision = Driver::request(&mut game, 1);
+    game.respond(
+        decision.player,
+        decision.id,
+        decision
+            .pick_one(&Candidate::Player {
+                player: PlayerId(0),
+            })
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(Driver::request(&mut game, 1).reason, Reason::Priority);
+    let copy = game.state.rules.stack.last().unwrap();
+    let id = copy.source.unwrap();
+    let definition = &game.state.rules.tokens[&id.card].definition;
+    let cost = definition
+        .modal_spell
+        .as_ref()
+        .unwrap()
+        .mode_cost
+        .as_ref()
+        .unwrap();
+    assert!(matches!(cost, mtg_contracts::ModeCost::All { terms }
+        if terms.len() == 1 && terms[0].chosen_object().is_some()));
+    assert_eq!(copy.mode_mask, Some(1));
+    assert!(copy.paid.is_none());
+    assert_restorable(&game);
+    game
+}
+
 /// CR 707.10c: a saved retargeting decision keeps the choices already made
 /// separately from the original spell's frozen cast occurrence.
-fn suspended_copy_targets() -> Game {
+fn suspended_copy_targets(with_mode_cost: bool) -> Game {
     use mtg_contracts::TriggerCondition;
     use mtg_contracts::kir::{Context, EventPattern, Node, PlayerExpr, Pred};
     let mut catalog = FixtureCatalog::Witness.get().clone();
@@ -2867,6 +2902,35 @@ fn suspended_copy_targets() -> Game {
         .find(|d| d.name == "Lightning Bolt")
         .unwrap();
     let mut copy_source = original.clone();
+    if with_mode_cost {
+        use mtg_contracts::{
+            ChosenCostAction, ChosenObjectCost, CostTerm, ModalSpell, ModeCost, ObjectCost,
+        };
+        let mode = copy_source
+            .spell
+            .replace(SpellProgram::instructions(SpellTiming::Instant))
+            .unwrap();
+        copy_source.modal_spell = Some(ModalSpell {
+            source_block: mode.instructions[0].source_block(),
+            min: 1,
+            max: 1,
+            labels: vec!["First mode".into(), "Second mode".into()],
+            repeat: false,
+            mode_cost: Some(ModeCost::All {
+                terms: vec![CostTerm::Object {
+                    cost: ObjectCost::Chosen(ChosenObjectCost {
+                        action: ChosenCostAction::Sacrifice,
+                        filter: Pred::default(),
+                        count: 2,
+                        minimum_power: None,
+                        another: false,
+                    }),
+                }],
+            }),
+            conditional_count: None,
+            selections: BTreeMap::from([(1, mode.clone()), (2, mode.clone()), (3, mode)]),
+        });
+    }
     copy_source.name = "Copy Source".into();
     copy_source.oracle_id = "c6f805c0-7d5a-4b31-a6e8-0a0000000000".into();
     copy_source.source_labels = None;
@@ -2930,6 +2994,20 @@ fn suspended_copy_targets() -> Game {
     );
     for card in 0..3 {
         Driver::cast(&mut game, CardId(card));
+        if with_mode_cost && card == 2 {
+            let decision = Driver::request(&mut game, 1);
+            let selected = decision
+                .candidates
+                .iter()
+                .find(|candidate| matches!(candidate, Candidate::Modes { mask: 1, .. }))
+                .unwrap();
+            game.respond(
+                decision.player,
+                decision.id,
+                decision.pick_one(selected).unwrap(),
+            )
+            .unwrap();
+        }
         let decision = Driver::request(&mut game, 1);
         game.respond(
             decision.player,
