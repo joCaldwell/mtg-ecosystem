@@ -708,7 +708,7 @@ fn repeated_heritage_druid_receipts_restore_and_undo_in_reverse_order() {
     let history = g.state.rules.history.clone();
 
     Driver::cast(&mut g, CardId(7));
-    for (cohort, expected_mana) in members.chunks_exact(3).zip([3, 6]) {
+    for (cohort, expected_mana) in members.as_chunks::<3>().0.iter().zip([3, 6]) {
         begin(&mut g, true);
         select_taps(&mut g, cohort);
         Driver::request(&mut g, u64::MAX);
