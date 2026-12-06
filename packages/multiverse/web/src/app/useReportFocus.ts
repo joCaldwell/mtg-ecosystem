@@ -1,6 +1,8 @@
 import { useEffect, useRef } from "react";
 import { api } from "../api/client.ts";
 const HEARTBEAT_MS = 60_000;
+// Clicks and keys only renew a lease this tab already holds; one report per few seconds is plenty.
+const INTERACTION_MS = 5_000;
 
 export function useReportFocus(deckId: number, _deckName: string | null, selected: string[]): void {
   const current = useRef({ deckId, selected });
@@ -12,8 +14,10 @@ export function useReportFocus(deckId: number, _deckName: string | null, selecte
     let tab = { id: crypto.randomUUID(), sequence: 0 };
     let timer: ReturnType<typeof setTimeout> | undefined;
     let claiming = false;
+    let sentAt = -Infinity;
     const send = (claim: boolean) => {
       if (document.visibilityState !== "visible") return;
+      sentAt = performance.now();
       void api.setFocus(current.current.deckId, current.current.selected,
         { tab_id: tab.id, sequence: ++tab.sequence, claim }).catch(() => {});
     };
@@ -24,6 +28,7 @@ export function useReportFocus(deckId: number, _deckName: string | null, selecte
     };
     reportCurrent.current = schedule;
     const interact = () => schedule(true);
+    const press = () => { if (performance.now() - sentAt >= INTERACTION_MS) schedule(true); };
     const visible = () => schedule(false);
     const clear = () => {
       if (timer !== undefined) { clearTimeout(timer); timer = undefined; claiming = false; }
@@ -35,8 +40,8 @@ export function useReportFocus(deckId: number, _deckName: string | null, selecte
     // Mount and visibility alone may renew this tab or claim an empty lease.
     schedule(false);
     window.addEventListener("focus", interact);
-    window.addEventListener("pointerdown", interact);
-    window.addEventListener("keydown", interact);
+    window.addEventListener("pointerdown", press);
+    window.addEventListener("keydown", press);
     document.addEventListener("visibilitychange", visible);
     window.addEventListener("pagehide", clear);
     window.addEventListener("pageshow", restore);
@@ -46,8 +51,8 @@ export function useReportFocus(deckId: number, _deckName: string | null, selecte
       if (timer !== undefined) clearTimeout(timer);
       window.clearInterval(heartbeat);
       window.removeEventListener("focus", interact);
-      window.removeEventListener("pointerdown", interact);
-      window.removeEventListener("keydown", interact);
+      window.removeEventListener("pointerdown", press);
+      window.removeEventListener("keydown", press);
       document.removeEventListener("visibilitychange", visible);
       window.removeEventListener("pagehide", clear);
       window.removeEventListener("pageshow", restore);
