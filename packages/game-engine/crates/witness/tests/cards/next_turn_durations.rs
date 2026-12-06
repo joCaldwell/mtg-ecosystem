@@ -270,7 +270,13 @@ fn chase_permission_in_three_seats(owner: PlayerId) -> Game {
 fn leave(g: &mut Game, player: PlayerId) {
     g.concede(player).unwrap();
     let _ = Driver::settle(g, u64::MAX);
-    assert!(!g.state.rules.players.iter().all(|p| p.status == PlayerStatus::Live));
+    assert!(
+        !g.state
+            .rules
+            .players
+            .iter()
+            .all(|p| p.status == PlayerStatus::Live)
+    );
     checked(g);
 }
 
