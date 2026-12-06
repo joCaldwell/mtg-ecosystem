@@ -1,7 +1,9 @@
 //! CR 608.2c: "repeat this process" from exact current-cut source on private
 //! boards. Primal Surge repeats while its controller puts each exiled
 //! permanent card onto the battlefield; Zimone and Dina repeats once while
-//! its controller controls eight or more lands. Every board is checked for
+//! its controller controls eight or more lands. Force Away witnesses the
+//! "if you do" read of a decision made inside a condition, which Zimone and
+//! Dina's lowering generalized. Every board is checked for
 //! state validity, an exact snapshot round trip and journal recovery.
 //! Pinned CR: https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use mtg_core::testkit::*;
@@ -13,6 +15,7 @@ macro_rules! record {
 }
 const PRIMAL_SURGE: &str = record!("44b12ccc-81cb-4ec1-891e-4bf706e53aa4");
 const ZIMONE_AND_DINA: &str = record!("5bc66b18-22ac-4138-b527-fa711116e298");
+const FORCE_AWAY: &str = record!("4770ec88-bc7b-457e-8f67-ae46e2cf4caa");
 
 const P0: PlayerId = PlayerId(0);
 const P1: PlayerId = PlayerId(1);
@@ -20,7 +23,7 @@ const P1: PlayerId = PlayerId(1);
 /// The witness catalog with both consumers lowered from pinned source.
 fn board(step: TurnStep) -> Board {
     let mut catalog = FixtureCatalog::Witness.get().clone();
-    for raw in [PRIMAL_SURGE, ZIMONE_AND_DINA] {
+    for raw in [PRIMAL_SURGE, ZIMONE_AND_DINA, FORCE_AWAY] {
         let r = mtg_witness::compile_pinned(raw);
         let mtg_compiler::CompileResult::Lowered { definition } = r else {
             panic!("no lower {r:?}");
@@ -297,5 +300,68 @@ fn zimone_and_dina_reads_the_board_not_the_decision() {
     settle(&mut g, u64::MAX, put_land(false));
     assert_eq!(lands(&g), 8);
     assert_eq!(hand(&g), 4);
+    checked(&g);
+}
+
+/// Force Away (0) in seat 0's hand with Lightning Bolt (1), two Islands
+/// (2, 3), seat 1's Grizzly Bears (4) and, when `ferocious`, seat 0's
+/// Colossal Dreadmaw (5). Cast at the Bears.
+fn force_away(ferocious: bool) -> Game {
+    let mut board = board(TurnStep::PrecombatMain)
+        .permanent_or_hand("Force Away", 0, 0, true)
+        .permanent_or_hand("Lightning Bolt", 0, 0, true)
+        .permanent_or_hand("Island", 0, 0, false)
+        .permanent_or_hand("Island", 0, 0, false)
+        .permanent_or_hand("Grizzly Bears", 1, 1, false);
+    if ferocious {
+        board = board.permanent_or_hand("Colossal Dreadmaw", 0, 0, false);
+    }
+    let mut g = Game::with_trace(board.libraries("Island", 4).prepare(), TraceMode::Detailed);
+    Driver::cast(&mut g, CardId(0));
+    let r = Driver::request(&mut g, u64::MAX);
+    let bears = Driver::object(&g, 4);
+    g.respond(r.player, r.id, r.targets(vec![bears])).unwrap();
+    Driver::pay(&mut g, &[2, 3]);
+    g
+}
+
+/// Accept or decline the draw; discard Lightning Bolt when asked.
+fn ferocious(accept: bool, bolt: ObjectId) -> impl FnMut(&Decision<Rules>) -> Answer {
+    move |d| {
+        assert_eq!(d.player, P0, "{d:?}");
+        if d.reason == Reason::OptionalEffect {
+            let flag = if accept { Flag::Accept } else { Flag::Decline };
+            return d.pick_one(&Candidate::Flag { flag }).unwrap();
+        }
+        d.pick_one(&Candidate::Object { object: bolt }).unwrap()
+    }
+}
+
+/// CR 608.2c: "If you do" reads the decision made inside the Ferocious
+/// condition: accepting draws then discards; declining discards nothing.
+#[test]
+fn force_away_discards_only_after_the_conditional_draw() {
+    for accept in [true, false] {
+        let mut g = force_away(true);
+        let bolt = Driver::object(&g, 1);
+        let asked = settle(&mut g, u64::MAX, ferocious(accept, bolt));
+        assert_eq!(asked.len(), if accept { 2 } else { 1 }, "{asked:?}");
+        assert_eq!(zone(&g, 4), Zone::Hand { owner: P1 });
+        let discarded = zone(&g, 1) == Zone::Graveyard { owner: P0 };
+        assert_eq!(discarded, accept);
+        assert_eq!(hand(&g), 1);
+        checked(&g);
+    }
+}
+
+/// CR 608.2c: without a power-4 creature the draw is never offered, so
+/// "if you do" reads no decision and nothing is discarded.
+#[test]
+fn force_away_without_ferocious_neither_draws_nor_discards() {
+    let mut g = force_away(false);
+    let bolt = Driver::object(&g, 1);
+    assert!(settle(&mut g, u64::MAX, ferocious(true, bolt)).is_empty());
+    assert_eq!(zone(&g, 1), Zone::Hand { owner: P0 });
+    assert_eq!(hand(&g), 1);
     checked(&g);
 }
