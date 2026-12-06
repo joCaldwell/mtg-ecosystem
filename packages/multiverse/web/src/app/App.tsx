@@ -3,10 +3,15 @@ import { Loading, ToastProvider } from "../ui/index.ts";
 import { ErrorBoundary } from "./ErrorBoundary.tsx";
 import { SessionProvider } from "./Session.tsx";
 import { CardProviders } from "./CardProviders.tsx";
-import { isPublicRoute, useRoute } from "./routes.ts";
+import { isPublicRoute, parseRoute, useRoute } from "./routes.ts";
 import { useRouteAccessibility } from "./routeAccessibility.ts";
-const AppProviders = lazy(() => import("./Providers.tsx").then(m => ({ default: m.AppProviders })));
-const SignedIn = lazy(() => import("./SignedIn.tsx").then(m => ({ default: m.SignedIn })));
+const providers = () => import("./Providers.tsx"), signedIn = () => import("./SignedIn.tsx");
+const AppProviders = lazy(() => providers().then(m => ({ default: m.AppProviders })));
+const SignedIn = lazy(() => signedIn().then(m => ({ default: m.SignedIn })));
+// The signed-in app's code downloads while the session is checked, not after.
+if (typeof location !== "undefined" && !isPublicRoute(parseRoute(location.pathname, location.search))) {
+  void providers().catch(() => {}); void signedIn().catch(() => {});
+}
 const PublicDeckPage = lazy(() => import("../features/public/PublicDeckPage.tsx").then(m => ({ default: m.PublicDeckPage })));
 const PublicProfilePage = lazy(() => import("../features/public/PublicProfilePage.tsx").then(m => ({ default: m.PublicProfilePage })));
 export function App() {
