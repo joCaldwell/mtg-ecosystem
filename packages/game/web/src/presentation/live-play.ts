@@ -239,10 +239,10 @@ export interface PrintedSource {
  * multi-face card is left out: which face applies is unknown without its
  * object. With no object the zone is unknown too, so the image follows the
  * private-zone rule. */
-export function printedSources(metadata: PresentationArtifact | null, images: CardImages = publicZoneImages): ReadonlyMap<string, PrintedSource> {
+export function printedSources(metadata: PresentationArtifact | null, images: CardImages = publicZoneImages, zone: ZoneName = 'hand'): ReadonlyMap<string, PrintedSource> {
   return new Map((metadata?.cards ?? []).flatMap((card) => {
     const face = card.faces.length === 1 ? card.faces[0] : undefined;
-    return face ? [[card.oracle_id, { oracle_id: card.oracle_id, name: face.name, image: face.image_url ? images(face.image_url, 'hand') : null }] as const] : [];
+    return face ? [[card.oracle_id, { oracle_id: card.oracle_id, name: face.name, image: face.image_url ? images(face.image_url, zone) : null }] as const] : [];
   }));
 }
 
