@@ -108,6 +108,10 @@ struct Table {
     /// action of the one-step sentence before it, and that action's step
     /// path ([`performed_reflexive`]).
     performed: HashMap<String, String>,
+    /// CR 107.3, 118.12a: each sentence (an archive path) whose "unless
+    /// [player] pays {X}" reads the sentence's bound X, and that X once its
+    /// steps have lowered it ([`payment_reads_x`]).
+    payment_x: HashMap<String, Option<mtg_contracts::kir::Amount>>,
 }
 
 impl Table {
@@ -702,6 +706,58 @@ pub(crate) fn performed_reflexive(reflexive: String, producer: String) {
             table.performed.insert(reflexive, producer);
         }
     });
+}
+
+/// CR 107.3, 118.12a: the "unless pays {X}" printed on `sentence` (an
+/// archive path) reads its bound X, which its steps leave unread.
+pub(crate) fn payment_reads_x(sentence: String) {
+    BLOCK.with(|block| {
+        if let Some(table) = block.borrow_mut().as_mut() {
+            table.payment_x.insert(sentence, None);
+        }
+    });
+}
+
+/// Hand `x`, the bound X of `sentence` lowered with its steps' context
+/// (CR 608.2h), to the payment that reads it; false when no payment of
+/// that sentence reads X.
+pub(crate) fn defer_x_to_payment(sentence: &ast::Sentence, x: &mtg_contracts::kir::Amount) -> bool {
+    let [binding] = sentence.bindings.as_deref().unwrap_or_default() else {
+        return false;
+    };
+    BLOCK.with(|block| {
+        let mut block = block.borrow_mut();
+        let Some(table) = block.as_mut() else {
+            return false;
+        };
+        let Some(path) = table
+            .held(Node::Amount(&binding.value))
+            .and_then(|held| held.path.rsplit_once("/bindings/"))
+            .map(|(sentence, _)| sentence.to_owned())
+        else {
+            return false;
+        };
+        match table.payment_x.get_mut(&path) {
+            Some(slot @ None) => {
+                *slot = Some(x.clone());
+                true
+            }
+            _ => false,
+        }
+    })
+}
+
+/// The bound X [`defer_x_to_payment`] handed to the payment printed on
+/// `sentence` (an archive path), taken once.
+pub(crate) fn payment_x(sentence: &str) -> Option<mtg_contracts::kir::Amount> {
+    BLOCK.with(|block| {
+        block
+            .borrow_mut()
+            .as_mut()?
+            .payment_x
+            .get_mut(sentence)?
+            .take()
+    })
 }
 
 /// The producing step [`performed_reflexive`] recorded for the "When you

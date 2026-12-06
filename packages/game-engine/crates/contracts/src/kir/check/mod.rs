@@ -1501,6 +1501,13 @@ impl<'a, 'e> Walk<'a, 'e> {
             // CR 122.1, 800.4a: a player's counters; one who has left has
             // none, so no last-known read is needed.
             Amount::PlayerCounters { player, .. } if player.is_you() || member(player) => Ok(()),
+            // CR 208.1, 608.2h: the source's stat, read from its current
+            // information or, once it has left, the last-known facts its
+            // stack entry saved; a negative value reads as zero (CR 107.1b).
+            Amount::StatOf {
+                object: Ref::Source,
+                ..
+            } => Ok(()),
             Amount::Sum { terms } if scoped && terms.len() >= 2 => terms
                 .iter()
                 .try_for_each(|term| self.audit_control_amount(term, members)),

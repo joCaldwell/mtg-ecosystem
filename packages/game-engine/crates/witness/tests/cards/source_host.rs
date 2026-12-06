@@ -810,3 +810,135 @@ fn cor10_a_combat_restriction_fixes_a_host_that_is_not_a_creature() {
     assert!(restricted(&g));
     checked(&g);
 }
+
+const MARK_OF_EVICTION: &str = frozen!("d9193641-a7f4-40d3-ac62-15015acece4e");
+const CLOUDSHIFT: &str = frozen!("6879f5ce-7a1b-4606-bad1-885779b0d456");
+
+/// Pass priority until P0's upkeep with a trigger on the stack, never
+/// attacking or blocking.
+fn to_own_upkeep_trigger(g: &mut Game) {
+    for _ in 0..512 {
+        let d = Driver::request(g, u64::MAX);
+        let rules = &g.state.rules;
+        if d.reason == Reason::Priority
+            && rules.turn.step == TurnStep::Upkeep
+            && rules.active == Some(PlayerId(0))
+            && !rules.stack.is_empty()
+        {
+            return;
+        }
+        let answer = match &d.reason {
+            Reason::Priority => mtg_witness::temporary::pass(&d),
+            Reason::Attackers => d.attack(vec![]),
+            Reason::Blockers => d.block(vec![]),
+            other => panic!("unexpected decision {other:?}"),
+        };
+        g.respond(d.player, d.id, answer).unwrap();
+    }
+    panic!("P0's upkeep trigger never arrived");
+}
+
+fn cast_on(g: &mut Game, card: u32, target: ObjectId, lands: &[u32]) {
+    Driver::cast(g, CardId(card));
+    let r = Driver::request(g, u64::MAX);
+    g.respond(r.player, r.id, r.targets(vec![target])).unwrap();
+    Driver::pay(g, lands);
+}
+
+/// COR-16: Mark of Eviction, "At the beginning of your upkeep, return
+/// enchanted creature and all Auras attached to that creature to their
+/// owners' hands." Its trigger is on the stack over a Grizzly Bears that
+/// also wears Armor of Faith (CR 608.2h, 113.7a, 400.7):
+/// - destroyed in response, the Mark's last-known host and that host's
+///   other Aura return;
+/// - moved to a second Bears and then destroyed, its last host returns and
+///   the first Bears keeps its Armor;
+/// - the host flickered in response is a new object, which stays, and the
+///   Auras that fell off it stay in the graveyard.
+#[test]
+fn cor16_mark_of_eviction_reads_its_last_known_host_and_its_auras() {
+    let hand = Zone::Hand { owner: PlayerId(0) };
+    let graveyard = Zone::Graveyard { owner: PlayerId(0) };
+    for case in ["destroyed", "moved", "flickered"] {
+        let mut g = game(
+            &[
+                ("Mark of Eviction", MARK_OF_EVICTION),
+                ("Armor of Faith", ARMOR_OF_FAITH),
+                ("Naturalize", NATURALIZE),
+                ("Cloudshift", CLOUDSHIFT),
+            ],
+            &[
+                ("Mark of Eviction", 0, true),
+                ("Armor of Faith", 0, true),
+                ("Grizzly Bears", 0, false),
+                ("Grizzly Bears", 0, false),
+                ("Naturalize", 0, true),
+                ("Cloudshift", 0, true),
+                ("Island", 0, false),
+                ("Plains", 0, false),
+                ("Forest", 0, false),
+                ("Forest", 0, false),
+                ("Plains", 0, false),
+            ],
+        );
+        let (bears, other) = (Driver::object(&g, 2), Driver::object(&g, 3));
+        cast_on(&mut g, 0, bears, &[6]);
+        resolve_all(&mut g);
+        cast_on(&mut g, 1, bears, &[7]);
+        resolve_all(&mut g);
+        let mark = Driver::object(&g, 0);
+        for aura in [0, 1] {
+            assert_eq!(
+                g.current(Driver::object(&g, aura)).unwrap().attached_to,
+                Some(AttachmentHost::Object(bears))
+            );
+        }
+        to_own_upkeep_trigger(&mut g);
+        assert_eq!(g.state.rules.stack.len(), 1, "the Mark's trigger");
+        checked(&g);
+        match case {
+            "destroyed" => cast_on(&mut g, 4, mark, &[8, 9]),
+            "moved" => {
+                // No admitted card moves an Aura, so the attachment is
+                // forged on a fork (CR 701.3a). A forged state is not
+                // reachable from the scenario's inputs, so it is played on
+                // without a snapshot restore.
+                let mut forged = g.fork();
+                forged
+                    .state
+                    .rules
+                    .objects
+                    .get_mut(&CardId(0))
+                    .unwrap()
+                    .attached_to = Some(AttachmentHost::Object(other));
+                g = forged;
+                cast_on(&mut g, 4, mark, &[8, 9]);
+            }
+            _ => cast_on(&mut g, 5, bears, &[10]),
+        }
+        resolve_all(&mut g);
+        let at = |g: &Game, id: u32| g.state.rules.objects[&CardId(id)].zone;
+        let expected = match case {
+            "destroyed" => [graveyard, hand, hand, Zone::Battlefield],
+            "moved" => [graveyard, Zone::Battlefield, Zone::Battlefield, hand],
+            _ => [graveyard, graveyard, Zone::Battlefield, Zone::Battlefield],
+        };
+        assert_eq!(
+            [0, 1, 2, 3].map(|id| at(&g, id)),
+            expected,
+            "{case}: Mark, Armor, enchanted Bears, other Bears"
+        );
+        if case == "moved" {
+            assert_eq!(
+                g.current(Driver::object(&g, 1)).unwrap().attached_to,
+                Some(AttachmentHost::Object(bears))
+            );
+        }
+        if case == "flickered" {
+            assert_ne!(Driver::object(&g, 2), bears, "a new object (CR 400.7)");
+        }
+        if case != "moved" {
+            assert_restorable(&g);
+        }
+    }
+}
