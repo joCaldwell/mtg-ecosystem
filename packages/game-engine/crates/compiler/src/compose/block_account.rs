@@ -995,6 +995,7 @@ fn admitted_effect(effect: &ast::Effect) -> bool {
                 | E::PutCounters(_)
                 | E::Regenerate(_)
                 | E::RemoveCounters(_)
+                | E::RepeatProcess(_)
                 | E::ReturnToHand(_)
                 | E::Reveal(_)
                 | E::Sacrifice(_)
@@ -1580,8 +1581,9 @@ fn in_scope(at: &str, path: &str) -> bool {
 }
 
 /// CR 608.2c-d: "If you do"/"If you don't" refers to the one optional
-/// instruction of the preceding sentence: a bare sentence of instructions,
-/// exactly one of them optional and none decided by another player. "If
+/// instruction of the preceding sentence: a sentence of instructions, bare or
+/// (for "if you do") under its own "if" condition, exactly one of them
+/// optional and none decided by another player. "If
 /// you do" after a bare mandatory sacrifice ("Sacrifice a creature. If you
 /// do, ...") refers to whether that sacrifice was performed.
 fn decisions_linked(paths: &AbilityPaths<'_>) -> bool {
@@ -1653,12 +1655,19 @@ fn decider_field(
             return optional.next().is_none().then(|| "condition/who".into());
         }
         (None, None) => {}
+        // CR 608.2c: "If C, you may X. If you do, ..." reads X's decision,
+        // which a failed C never offered; only "does" reads through it.
+        (Some(condition), Some(ast::SentenceConditionKind::If))
+            if outcome == ast::PlayerFilterPrecedingAction::Performed
+                && !matches!(condition, ast::Condition::Pays(_))
+                && super::control::decision_read(condition).is_none() => {}
         _ => return None,
     }
     let (index, step) = match (optional.next(), optional.next(), steps.as_slice()) {
         (Some(one), None, _) => one,
         (None, _, [step @ ast::Effect::Sacrifice(sacrifice)])
-            if sacrifice.optional.is_none()
+            if condition.is_none()
+                && sacrifice.optional.is_none()
                 && one_decider(&sacrifice.who)
                 && outcome == ast::PlayerFilterPrecedingAction::Performed =>
         {

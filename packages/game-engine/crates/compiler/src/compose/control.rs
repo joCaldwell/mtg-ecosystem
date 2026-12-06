@@ -109,12 +109,103 @@ pub(super) struct Peeled<'e> {
     /// control. Each step is a registered copy of its printed step.
     pub sentences: crate::references::Copied<Vec<ast::Sentence>>,
     wraps: Vec<Wrap<'e>>,
+    repeat: Option<Repeat<'e>>,
 }
 
 impl Peeled<'_> {
     pub(super) fn is_plain(&self) -> bool {
-        self.wraps.is_empty()
+        self.wraps.is_empty() && self.repeat.is_none()
     }
+}
+
+/// CR 608.2c: a block's closing "[if C,] repeat this process [N times]",
+/// which performs every earlier instruction of the block again.
+struct Repeat<'e> {
+    /// The printed condition's path, the condition, and whether it is
+    /// "unless".
+    condition: Option<(String, &'e ast::Condition, bool)>,
+    /// "once" / "N times": the repeats after the first pass.
+    times: Option<i64>,
+}
+
+/// The closing sentence of `effects` when it is only "repeat this
+/// process", which [`apply`] wraps around the block. "You may repeat
+/// [this process] any number of times" is a chosen repeat
+/// (`compose.control:repeat:chosen`); a repeat for each object, vote or
+/// player, or for a duration, rejects as `repeat:<field>`.
+fn repeat_tail<'e>(
+    effects: &'e [ast::Sentence],
+    root: &str,
+) -> Result<(&'e [ast::Sentence], Option<Repeat<'e>>), Failure> {
+    let Some((last, body)) = effects.split_last() else {
+        return Ok((effects, None));
+    };
+    let [ast::Effect::RepeatProcess(repeat)] = last.steps.as_slice() else {
+        return Ok((effects, None));
+    };
+    let ast::Sentence {
+        condition,
+        condition_kind,
+        condition_position: None,
+        otherwise: None,
+        bindings,
+        after_conditional: None,
+        ..
+    } = last
+    else {
+        return reject("repeat:sentence_shape");
+    };
+    if body.is_empty() || bindings.as_ref().is_some_and(|bound| !bound.is_empty()) {
+        return reject("repeat:sentence_shape");
+    }
+    let ast::EffectRepeatProcess {
+        optional,
+        decided_by,
+        starting_with,
+        for_each,
+        for_each_beyond,
+        for_each_vote,
+        duration,
+        process: _,
+        times,
+    } = &**repeat;
+    if optional.is_some()
+        || decided_by.is_some()
+        || matches!(
+            times.as_deref(),
+            Some(ast::EffectRepeatProcessTimes::AnyNumber)
+        )
+    {
+        return reject("repeat:chosen");
+    }
+    if starting_with.is_some() || for_each.is_some() || for_each_beyond.is_some() {
+        return reject("repeat:for_each");
+    }
+    if for_each_vote.is_some() {
+        return reject("repeat:for_each_vote");
+    }
+    if duration.is_some() {
+        return reject("repeat:duration");
+    }
+    let times = match times.as_deref() {
+        None => None,
+        Some(ast::EffectRepeatProcessTimes::Amount(amount)) => match amount.as_ref() {
+            ast::Amount::Fixed(fixed) if fixed.value >= 1 => Some(i64::from(fixed.value)),
+            _ => return reject("repeat:times"),
+        },
+        Some(_) => return reject("repeat:chosen"),
+    };
+    let condition = match (condition.as_deref(), condition_kind) {
+        (None, None) => None,
+        (Some(ast::Condition::Pays(_)), _) => return reject("repeat:condition"),
+        (Some(condition), Some(kind)) => Some((
+            format!("{root}/effects/{}/condition", body.len()),
+            condition,
+            *kind == ast::SentenceConditionKind::Unless,
+        )),
+        _ => return reject("condition_kind"),
+    };
+    Ok((body, Some(Repeat { condition, times })))
 }
 
 /// Peel every control construct off a block's printed sentences.
@@ -130,11 +221,13 @@ pub(super) fn peel(effects: &[ast::Sentence]) -> Result<Peeled<'_>, Failure> {
 /// [`peel`] for sentences at `root` in the block's tree: a quoted ability's
 /// sentences are read where the static's account certified them.
 pub(super) fn peel_at<'e>(effects: &'e [ast::Sentence], root: &str) -> Result<Peeled<'e>, Failure> {
+    let (effects, repeat) = repeat_tail(effects, root)?;
     if crate::rules::reveal::top_card_pair(effects) {
         direct_sentences(effects)?;
         return Ok(Peeled {
             sentences: crate::references::copied_sentences(effects, effects.to_vec()),
             wraps: vec![],
+            repeat,
         });
     }
     let prefixes = prefix_inspections(effects);
@@ -301,7 +394,11 @@ pub(super) fn peel_at<'e>(effects: &'e [ast::Sentence], root: &str) -> Result<Pe
             |path| path.starts_with("/bindings/"),
         );
     }
-    Ok(Peeled { sentences, wraps })
+    Ok(Peeled {
+        sentences,
+        wraps,
+        repeat,
+    })
 }
 
 /// A sentence that is only "you may choose a <value>", with no condition.
@@ -1355,10 +1452,16 @@ impl Site<'_> {
         siblings: Option<&[Node]>,
         uses_result: &std::cell::Cell<bool>,
     ) -> Result<Cond, Failure> {
-        let step = (path == top)
+        let (step, conditional) = (path == top)
             .then(|| siblings.and_then(decision_step))
             .flatten()
             .ok_or_else(|| unsupported("compose.control", "decision_step"))?;
+        // CR 118.12, 608.2c: a conditional step whose condition failed made
+        // no decision, so only "if [player] does" reads through it: what
+        // "doesn't" or "can't" means when nothing was offered is unsettled.
+        if conditional && outcome != ast::PlayerFilterPrecedingAction::Performed {
+            return reject("decision:conditional_step");
+        }
         let decider = match who {
             Some(_) => self.player(&format!("{path}/who"))?,
             None => PlayerExpr::you(self.context),
@@ -1540,19 +1643,20 @@ fn is_one(amount: &ast::Amount) -> bool {
 }
 
 /// CR 118.12: the sibling immediately before the reader, when it records a
-/// decision: one player's optional action or a resolution payment. An
-/// intervening instruction cannot supply the dependency (as for
-/// [`paid_sentence`]).
-fn decision_step(siblings: &[Node]) -> Option<u32> {
+/// decision: one player's optional action or a resolution payment, possibly
+/// under its own condition (`kir::decided_step`). An intervening instruction
+/// cannot supply the dependency (as for [`paid_sentence`]). The flag says the
+/// decision sits under a condition.
+fn decision_step(siblings: &[Node]) -> Option<(u32, bool)> {
     let (last, _) = siblings.split_last()?;
-    kir::records_decision(last)
-        .then(|| u32::try_from(siblings.len() - 1).ok())
-        .flatten()
+    let (_, below) = kir::decided_step(last)?;
+    Some((u32::try_from(siblings.len() - 1).ok()?, !below.is_empty()))
 }
 
 /// The one player who makes a decision step's decision: its chooser or
 /// payer (CR 118.12, 608.2d).
 fn decider_of(node: &Node) -> Option<&PlayerExpr> {
+    let (node, _) = kir::decided_step(node)?;
     match node {
         Node::Optional { chooser, .. } => Some(chooser),
         Node::IfPays { payer, .. } | Node::UnlessPays { payer, .. } => Some(payer),
@@ -1722,6 +1826,7 @@ pub(super) fn admitted(
                 | Node::IfPays { .. }
                 | Node::If { .. }
                 | Node::Seq(_)
+                | Node::Repeat { .. }
         ) {
             kir::check(node, env).map_err(|e| {
                 unsupported(
@@ -1780,7 +1885,70 @@ pub(super) fn apply(
     count: impl Fn(&[ast::Sentence]) -> Result<Vec<Instruction>, Failure>,
 ) -> Result<(), Failure> {
     wrap(peeled, site, instructions, base, count)?;
-    super::inspection::fold(instructions, base)
+    super::inspection::fold(instructions, base)?;
+    repeat(peeled, site, instructions, base)
+}
+
+/// CR 608.2c: "repeat this process" performs the block's instructions as one
+/// body, then reads the closing sentence's condition over that pass's steps
+/// (its decision or result reads name the body's members). "Once" / "N
+/// times" caps the repeats; the kernel checker proves an uncapped repeat
+/// ends (`kir::check`, `repeat:unbounded`).
+fn repeat(
+    peeled: &Peeled,
+    site: &Site<'_>,
+    instructions: &mut Vec<Instruction>,
+    base: usize,
+) -> Result<(), Failure> {
+    let Some(tail) = &peeled.repeat else {
+        return Ok(());
+    };
+    let block: Vec<Instruction> = instructions.drain(base..).collect();
+    let Some(Instruction::Kernel { source_block, .. }) = block.first() else {
+        return reject("empty_wrapped_range");
+    };
+    let source_block = *source_block;
+    let mut members = Vec::with_capacity(block.len());
+    for Instruction::Kernel {
+        node,
+        source_block: b,
+    } in block
+    {
+        if b != source_block {
+            return reject("mixed_source_blocks");
+        }
+        members.push(node);
+    }
+    if let [Node::Seq(_)] = members.as_slice()
+        && let Some(Node::Seq(only)) = members.pop()
+    {
+        members = only;
+    }
+    let again = match &tail.condition {
+        None => Cond::All { conditions: vec![] },
+        Some((path, printed, unless)) => {
+            let mut used = false;
+            let condition = site.condition(path, printed, Some((&members, &mut used)), None)?;
+            if *unless {
+                Cond::Not {
+                    condition: Box::new(condition),
+                }
+            } else {
+                condition
+            }
+        }
+    };
+    instructions.push(Instruction::Kernel {
+        node: Node::Repeat {
+            body: Box::new(Node::Seq(members)),
+            again,
+            more: tail.times.map(|value| kir::Amount::Fixed {
+                value: Quantity::from(value),
+            }),
+        },
+        source_block,
+    });
+    Ok(())
 }
 
 fn wrap(
@@ -2168,7 +2336,9 @@ fn may_move(node: &Node) -> bool {
                     | ResolutionCost::Loyalty { .. } => false,
                 }
         }
-        Node::ForEach { body, .. } | Node::Inspect { body, .. } => may_move(body),
+        Node::ForEach { body, .. } | Node::Inspect { body, .. } | Node::Repeat { body, .. } => {
+            may_move(body)
+        }
         Node::Choose { domain, body, .. } => {
             may_move(body)
                 || matches!(domain, kir::ChoiceDomain::Instructions { options }
@@ -2304,6 +2474,7 @@ mod tests {
                 depth: 1,
                 kind,
             }],
+            repeat: None,
         };
         let raw: Value = serde_json::from_str(include_str!(
             "../../../../tests/fixtures/cards/1e080c7d-102c-4d28-bcb9-62b36d400d13.json"
