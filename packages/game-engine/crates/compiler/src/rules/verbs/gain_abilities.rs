@@ -79,22 +79,10 @@ pub(super) fn lower(
             && !from.is_empty()
         {
             bare_keyword(ability, Some(from))?;
-            let protection = crate::compose::keywords::fixed_color_grant(from)
-                .map_err(|reason| operand("granted_protection", reason))?;
-            // CR 109.2, 205.3m: a bare subtype can name a kindred permanent.
-            // The shared binder currently adds Creature for this filter.
-            if let ast::EffectGainAbilitiesWhat::ObjectRef(what) = what
-                && let Ok((filter, _, _)) = crate::operands::target_occurrence(what)
-                && filter.types.is_none()
-                && filter
-                    .subtypes
-                    .iter()
-                    .flatten()
-                    .any(|kind| kir::is_creature_subtype(kind))
-            {
-                return Err(operand("granted_protection", "bare_subtype_target"));
-            }
-            keywords.extend(protection);
+            keywords.extend(
+                crate::compose::keywords::fixed_color_grant(from)
+                    .map_err(|reason| operand("granted_protection", reason))?,
+            );
         } else {
             keywords.push(keyword(ability)?);
         }
