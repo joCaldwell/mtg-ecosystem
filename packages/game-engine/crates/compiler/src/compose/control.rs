@@ -1498,13 +1498,10 @@ impl Site<'_> {
             // declared kicker cost.
             C::Kicked(clause)
                 if self.context == Context::Spell
-                    && clause.kicker_cost.is_none()
                     && matches!(clause.what.as_ref(), ast::ObjectRef::This(source) if source.noun == "spell")
-                    && clause.comparison.op == ast::ComparisonOp::Ge
-                    && is_one(&clause.comparison.value) =>
+                    && let Some(check) = turn_facts::kicked_cost(clause) =>
             {
-                kir::HistoryQuery::paid_cost(mtg_contracts::KICKER_COST)
-                    .compare(Cmp::AtLeast, 1.into())
+                check.query.compare(check.cmp, check.value)
             }
             _ => return Ok(None),
         }))
@@ -1533,10 +1530,6 @@ impl Site<'_> {
         pred.0.push(kir::Atom::ControlledBy { player });
         Ok(SetExpr::battlefield(pred))
     }
-}
-
-fn is_one(amount: &ast::Amount) -> bool {
-    matches!(amount, ast::Amount::Fixed(one) if one.value == 1)
 }
 
 /// CR 118.12: the sibling immediately before the reader, when it records a

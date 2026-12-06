@@ -209,7 +209,7 @@ impl Checker<'_> {
                 if !matches!(self.site, CondSite::Resolution { .. })
                     && let Some((query, value)) = committed_cast(left, *cmp, right)
                 {
-                    return self.committed_cast(query, value);
+                    return self.committed_cast(query, value, negated);
                 }
                 for amount in [left, right] {
                     let absent = self.amount(amount)?;
@@ -566,18 +566,31 @@ impl Checker<'_> {
         }
     }
 
-    /// CR 400.7d, 601.2, 603.4: on the source's own entry, read the
-    /// cast that became it, the evoke payment or one spent mana symbol.
-    fn committed_cast(&self, query: &HistoryQuery, value: &Quantity) -> Result<(), KirError> {
+    /// CR 400.7d, 601.2, 603.4: a cast trigger reads its event's cast;
+    /// a self-entry reads the cast that became its source, when present.
+    fn committed_cast(
+        &self,
+        query: &HistoryQuery,
+        value: &Quantity,
+        negated: bool,
+    ) -> Result<(), KirError> {
         let CondSite::Trigger { pattern } = self.site else {
             return Err(unread("committed_cast"));
         };
+        let own_entry = *pattern == EventPattern::self_enters()
+            && (*query == HistoryQuery::own_cast()
+                || (!negated
+                    && *query == HistoryQuery::own_cast_from(super::HistoryZone::OwnHand))
+                || *query == HistoryQuery::paid_cost(crate::EVOKE_COST)
+                || query.entry_mana_test(Cmp::AtLeast, value));
+        let event_paid = matches!(pattern, EventPattern::Cast { .. })
+            && !pattern.casts_source()
+            && !negated
+            && query
+                .paid_identity()
+                .is_some_and(|identity| *query == HistoryQuery::paid_cost(identity));
         require(
-            *pattern == EventPattern::self_enters()
-                && *value == Quantity::from(1)
-                && (*query == HistoryQuery::own_cast()
-                    || *query == HistoryQuery::paid_cost(crate::EVOKE_COST)
-                    || query.entry_mana_test(Cmp::AtLeast, value)),
+            *value == Quantity::from(1) && (own_entry || event_paid),
             "committed_cast",
         )?;
         query.check()

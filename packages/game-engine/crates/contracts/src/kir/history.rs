@@ -212,6 +212,18 @@ impl HistoryQuery {
         )
     }
 
+    /// CR 400.7d, 601.2a: the zone the source's own cast left.
+    pub fn own_cast_from(zone: HistoryZone) -> Self {
+        Self::casts(
+            HistoryWindow::CommittedCast,
+            HistoryPlayer::Controller,
+            HistoryCast {
+                from: Some(zone),
+                ..HistoryCast::default()
+            },
+        )
+    }
+
     /// CR 601.2h, 400.7d: the amount of this type paid on one committed cast.
     pub fn mana_spent(color: Color) -> Self {
         Self {
