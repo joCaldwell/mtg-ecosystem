@@ -398,16 +398,18 @@ impl Walk<'_, '_> {
         until: &Until,
     ) -> Result<(), KirError> {
         use CombatRequirement as R;
-        if *until != Until::EndOfTurn {
+        if !affects.admits_until(until) {
             return unaudited("combat prohibition duration");
         }
         match (affects, restriction) {
+            // CR 608.2b: one announced creature with any printed
+            // qualifier; the filter is rechecked as resolution starts.
             (
                 CombatProhibitionScope::Target {
                     target: Ref::Target { slot },
                 },
                 R::CantAttack | R::CantBlock | R::CantAttackOrBlock | R::CantBeBlocked,
-            ) if self.unqualified_creature_target(*slot)? => Ok(()),
+            ) if self.creature_target(*slot)? => Ok(()),
             // CR 508.1d, 609.4: "attacks this turn if able" and "can attack
             // this turn as though it didn't have defender" on one announced
             // creature or the ability's own source.

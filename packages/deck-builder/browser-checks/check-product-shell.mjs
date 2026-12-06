@@ -40,6 +40,18 @@ try {
   page.on('pageerror', error => errors.push(error.message));
   page.on('request', request => { if (/\/(v1|presentation)\//.test(new URL(request.url()).pathname)) gameRequests.push(request.url()); });
 
+  await check('The splash gives way to the page with one session request', async () => {
+    const sessions = [];
+    const count = request => { if (new URL(request.url()).pathname === '/api/session') sessions.push(request.url()); };
+    page.on('request', count);
+    await page.goto('/');
+    assert.equal(await page.locator('#boot svg').count(), 1, 'the first paint is the splash');
+    await page.locator('#boot').waitFor({ state: 'detached', timeout: 5000 });
+    await heading(page, 'Home');
+    assert.equal(sessions.length, 1, 'the session preload is reused, not fetched twice');
+    page.off('request', count);
+  });
+
   await check('Home and owned deck setup share the existing account', async () => {
     await page.goto('/'); await heading(page, 'Home');
     await page.getByRole('link', { name: 'Start a game', exact: true }).click();
