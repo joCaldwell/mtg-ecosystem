@@ -428,6 +428,23 @@ pub(super) fn lower_ability<A: Clone + PartialEq>(
     }) {
         return Err(unsupported_modal("mode_program_shape"));
     }
+    // CR 603.7c: a delayed or reflexive trigger an ability's mode creates
+    // finds its creating program again by the ability alone, which names no
+    // mode yet; refused until that address carries the chosen modes.
+    if modes.iter().any(|mode| {
+        mode.instructions
+            .iter()
+            .any(|Instruction::Kernel { node, .. }| {
+                node.any_node(&mut |node| {
+                    matches!(
+                        node,
+                        kir::Node::Delayed { .. } | kir::Node::Reflexive { .. }
+                    )
+                })
+            })
+    }) {
+        return Err(unsupported_modal("ability_mode_resolution_trigger"));
+    }
     let modal = declaration(modes, declared, timing, site, None, |_, _| {
         Err(unsupported_modal("multiple_targets_in_ability_selection"))
     })?;
