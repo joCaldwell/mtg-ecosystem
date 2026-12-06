@@ -49,7 +49,7 @@ impl RulesTxn {
         cause: BatchCause,
         kernel: FrameLink,
     ) -> Result<(), String> {
-        self.begin_counter_transaction(frame, members, vec![], cause, Some(kernel))
+        begin_kernel_counter_placements(self, frame, members, cause, kernel)
     }
 
     #[inline]
@@ -273,6 +273,17 @@ impl RulesTxn {
     pub(super) fn counter_placement_charge(&self) -> usize {
         counter_placement_charge(self)
     }
+}
+
+#[inline]
+fn begin_kernel_counter_placements(
+    txn: &mut RulesTxn,
+    frame: Resolving,
+    members: Vec<CounterPlacementMember>,
+    cause: BatchCause,
+    kernel: FrameLink,
+) -> Result<(), String> {
+    txn.begin_counter_transaction(frame, members, vec![], cause, Some(kernel))
 }
 
 /// CR 122.6, 608.2c: the members of one multi-part placement. Each
