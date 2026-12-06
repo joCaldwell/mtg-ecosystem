@@ -1,0 +1,304 @@
+import {
+  Fragment, useCallback, useEffect, useId, useLayoutEffect, useRef, useState,
+  type CSSProperties, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode, type RefObject,
+} from 'react';
+import { TableKeys } from './TableBar.tsx';
+import styles from './TableBar.module.css';
+
+/** One row of a table menu: a command, a toggle, a switch, a one-of-a-set
+ * row, a rule or a settings section heading. */
+export type TableMenuItem =
+  | { kind: 'action'; id: string; label: ReactNode; keys?: readonly string[]; disabled?: boolean;
+    /** Quiet text at the row's end, such as the current value. */
+    detail?: ReactNode; onSelect: () => void }
+  | { kind: 'check'; id: string; label: ReactNode; checked: boolean; onToggle: () => void }
+  /** An on/off setting drawn as a switch at the row's end. */
+  | { kind: 'switch'; id: string; label: ReactNode; checked: boolean; disabled?: boolean; onToggle: () => void }
+  /** One of a set that closes the menu, like a select's option. */
+  | { kind: 'choice'; id: string; label: ReactNode; checked: boolean; onSelect: () => void }
+  | { kind: 'radio'; id: string; label: string; options: readonly { value: string; label: ReactNode }[]; value: string;
+    disabled?: boolean; onChange: (value: string) => void }
+  | { kind: 'separator'; id: string }
+  /** A group's title in a settings menu; the rows keep their own names. */
+  | { kind: 'heading'; id: string; label: ReactNode };
+
+const nativeFocusGroup = () => typeof HTMLElement !== 'undefined' && 'focusGroup' in HTMLElement.prototype;
+const enabledItems = (list: HTMLElement | null) => Array.from(list?.querySelectorAll<HTMLElement>('button:not(:disabled)') ?? []);
+
+/** Open state for a table menu and the props for its trigger: a pointer
+ * open leaves focus on the trigger, a keyboard open (Enter, Space, arrows)
+ * enters the menu. */
+export function useTableMenu() {
+  const [open, setOpen] = useState(false);
+  const [anchor, setAnchor] = useState<HTMLElement | null>(null);
+  const enter = useRef<'first' | 'last' | null>(null);
+  const list = useRef<HTMLDivElement>(null);
+  const trigger = {
+    ref: setAnchor,
+    'aria-haspopup': 'menu' as const,
+    'aria-expanded': open,
+    onClick: (e: MouseEvent<HTMLButtonElement>) => {
+      enter.current = e.detail === 0 ? 'first' : null;
+      setOpen((o) => !o);
+    },
+    onKeyDown: (e: KeyboardEvent<HTMLButtonElement>) => {
+      if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+      e.preventDefault();
+      // Already open from a pointer: focus moves in now, as no open follows.
+      if (open) {
+        const items = enabledItems(list.current);
+        (e.key === 'ArrowUp' ? items.at(-1) : items[0])?.focus({ preventScroll: true });
+        return;
+      }
+      enter.current = e.key === 'ArrowUp' ? 'last' : 'first';
+      setOpen(true);
+    },
+  };
+  const close = useCallback(() => setOpen(false), []);
+  return { open, setOpen, anchor, trigger, menu: { open, anchor, enter, list, onClose: close } };
+}
+
+/** A menu in the top layer by its anchor (native focusgroup, or one legacy
+ * ARIA menu), with toggles, switches and one-of-a-set rows besides
+ * commands. Commands close it; toggles and choices keep it open so the
+ * change shows, except Enter on a toggle (APG). The `settings` variant sets
+ * rows under small-caps headings with each control at the row's end. */
+export function TableMenu({ label, items, open, anchor, enter, list: shared, onClose, align = 'end', placement = 'below',
+  variant, narrow, className, note, restore }: {
+  label: string;
+  items: readonly TableMenuItem[];
+  open: boolean;
+  anchor: HTMLElement | null;
+  /** Set before opening from the keyboard: focus enters the menu. */
+  enter: { current: 'first' | 'last' | null };
+  /** The item list, shared with the trigger so arrows reach an open menu. */
+  list?: RefObject<HTMLDivElement | null> | undefined;
+  onClose: () => void;
+  align?: 'start' | 'end' | undefined;
+  placement?: 'below' | 'above' | undefined;
+  variant?: 'settings' | undefined;
+  /** A short menu of a few choices, with no room for a row label. */
+  narrow?: boolean | undefined;
+  className?: string | undefined;
+  /** A line of plain text above the items, such as why a save failed. */
+  note?: ReactNode;
+  /** Where focus returns on close; the anchor by default. */
+  restore?: (() => HTMLElement | null) | undefined;
+}) {
+  const own = useRef<HTMLDivElement>(null);
+  const list = shared ?? own;
+  const id = useId();
+  const native = nativeFocusGroup();
+  const enabled = () => enabledItems(list.current);
+
+  useEffect(() => {
+    if (!open) return;
+    const to = enter.current;
+    enter.current = null;
+    if (to) (to === 'last' ? enabled().at(-1) : enabled()[0])?.focus({ preventScroll: true });
+  }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  function finish(reason?: 'outside' | 'escape') {
+    onClose();
+    if (reason !== 'outside') (restore?.() ?? anchor)?.focus({ preventScroll: true });
+  }
+
+  function onKeyDown(e: KeyboardEvent<HTMLDivElement>) {
+    if (e.defaultPrevented || e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
+    if (e.key === 'Tab') { (restore?.() ?? anchor)?.focus(); onClose(); return; }
+    if (native && ['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return;
+    const els = enabled(), i = els.indexOf(e.currentTarget.ownerDocument.activeElement as HTMLElement);
+    const next = e.key === 'ArrowDown' ? (i + 1) % els.length : e.key === 'ArrowUp' ? (i - 1 + els.length) % els.length
+      : e.key === 'Home' ? 0 : e.key === 'End' ? els.length - 1 : -1;
+    if (next < 0) return;
+    e.preventDefault();
+    els[next]?.focus();
+  }
+
+  const itemProps = (disabled?: boolean) => ({
+    type: 'button' as const,
+    tabIndex: native ? undefined : -1,
+    disabled,
+    onPointerMove: (e: PointerEvent<HTMLButtonElement>) => { if (!disabled) e.currentTarget.focus({ preventScroll: true }); },
+  });
+  const toggle = (onToggle: () => void) => ({
+    onKeyDown: (e: KeyboardEvent) => { if (e.key === ' ') { e.preventDefault(); onToggle(); } },
+    onClick: (e: MouseEvent) => { onToggle(); if (e.detail === 0) setTimeout(() => finish(), 300); },
+  });
+
+  return (
+    <MenuPopover anchor={anchor} open={open} onClose={finish} align={align} placement={placement}
+      variant={variant} narrow={narrow} className={className}>
+      {note && <p className={styles.menuNote}>{note}</p>}
+      <div ref={list} id={id} {...({ focusgroup: 'menu nomemory' } as Record<string, string>)} role={native ? undefined : 'menu'}
+        aria-label={label} className={styles.menu} onKeyDown={onKeyDown}>
+        {items.map((item) => <Fragment key={item.id}>
+          {item.kind === 'separator' ? <hr className={styles.menuRule} />
+            : item.kind === 'heading' ? <p className={styles.heading} aria-hidden="true">{item.label}</p>
+            : item.kind === 'action' ? (
+              <button {...itemProps(item.disabled)} role={native ? undefined : 'menuitem'} className={styles.menuItem}
+                onClick={() => { finish(); item.onSelect(); }}>
+                {item.label}{item.detail != null && <span className={styles.detail}>{item.detail}</span>}
+                {item.keys && <TableKeys keys={item.keys} />}
+              </button>
+            ) : item.kind === 'choice' ? (
+              <button {...itemProps()} role="menuitemradio" aria-checked={item.checked} className={styles.menuItem}
+                onClick={() => { finish(); item.onSelect(); }}>
+                <span className={styles.slot} />{item.label}
+              </button>
+            ) : item.kind === 'check' ? (
+              <button {...itemProps()} role="menuitemcheckbox" aria-checked={item.checked} className={styles.menuItem} {...toggle(item.onToggle)}>
+                <span className={styles.slot} />{item.label}
+              </button>
+            ) : item.kind === 'switch' ? (
+              <button {...itemProps(item.disabled)} role="menuitemcheckbox" aria-checked={item.checked} className={styles.menuItem}
+                {...toggle(item.onToggle)}>
+                {item.label}<span className={styles.switch} />
+              </button>
+            ) : (
+              <div className={styles.menuRow}>
+                <span id={`${id}-${item.id}`}>{item.label}</span>
+                <span role="group" aria-labelledby={`${id}-${item.id}`} className={styles.seg}>
+                  {item.options.map((o) => (
+                    <button key={o.value} {...itemProps(item.disabled)} role="menuitemradio" aria-checked={o.value === item.value}
+                      className={styles.segOption} onClick={() => item.onChange(o.value)}>{o.label}</button>
+                  ))}
+                </span>
+              </div>
+            )}
+        </Fragment>)}
+      </div>
+    </MenuPopover>
+  );
+}
+
+// Fallback panels share one Escape stack: only the innermost one closes.
+const escapeLayers: (() => void)[] = [];
+
+/** Where a box of `size` goes beside `anchor` in a viewport of `view`: the
+ * preferred side if it fits, else the opposite side if that fits or has
+ * more room, clamped inside the viewport. */
+function placeNear(anchor: DOMRect, size: { width: number; height: number }, view: { width: number; height: number },
+  prefer: 'below' | 'above', align: 'start' | 'end'): { left: number; top: number } {
+  const gap = 4, margin = 8;
+  const below = view.height - margin - (anchor.bottom + gap), above = anchor.top - gap - margin;
+  const side = prefer === 'below'
+    ? below < size.height && (above >= size.height || above > below) ? 'above' : 'below'
+    : above < size.height && (below >= size.height || below > above) ? 'below' : 'above';
+  const top = side === 'below' ? anchor.bottom + gap : anchor.top - gap - size.height;
+  const left = align === 'end' ? anchor.right - size.width : anchor.left;
+  const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(v, Math.max(lo, hi)));
+  return { left: clamp(left, margin, view.width - size.width - margin), top: clamp(top, margin, view.height - size.height - margin) };
+}
+
+/** A panel by its anchor in the top layer: anchor-positioned where CSS
+ * supports it, measured otherwise. Native light dismiss closes it where the
+ * browser knows its source; elsewhere an outside press or Escape does.
+ * `onClose` says `outside` when focus has left both panel and anchor. */
+function MenuPopover({ anchor, open, onClose, placement, align, variant, narrow, className, children }: {
+  anchor: HTMLElement | null;
+  open: boolean;
+  onClose: (reason?: 'outside' | 'escape') => void;
+  placement: 'below' | 'above';
+  align: 'start' | 'end';
+  variant?: 'settings' | undefined;
+  narrow?: boolean | undefined;
+  className?: string | undefined;
+  children: ReactNode;
+}) {
+  const panel = useRef<HTMLDivElement>(null);
+  const anchorName = `--game-menu-${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`;
+  const nativePopover = typeof HTMLElement !== 'undefined' && Object.hasOwn(HTMLElement.prototype, 'popover');
+  // Native light dismiss treats a button's <label> as outside its source;
+  // labelled triggers keep manual dismissal while still in the top layer.
+  const labelledAnchor = typeof HTMLButtonElement !== 'undefined' && anchor instanceof HTMLButtonElement && !!anchor.labels?.length;
+  const nativeDismiss = nativePopover && !labelledAnchor && typeof ToggleEvent !== 'undefined' && 'source' in ToggleEvent.prototype;
+  const anchored = nativePopover && typeof CSS !== 'undefined' && CSS.supports('position-area: block-end');
+  const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
+  const closeRef = useRef(onClose);
+  useLayoutEffect(() => { closeRef.current = onClose; });
+
+  useLayoutEffect(() => {
+    if (!open || !anchor || !panel.current) { setPos(null); return; }
+    const el = panel.current, doc = el.ownerDocument, view = doc.defaultView;
+    const previousAnchor = anchor.style.getPropertyValue('anchor-name');
+    if (anchored) anchor.style.setProperty('anchor-name', [previousAnchor, anchorName].filter(Boolean).join(', '));
+    // beforetoggle keeps controlled state in step before another input can
+    // reopen a natively dismissed panel; toggle is queued too late.
+    const onToggle = (event: Event) => {
+      if ((event as ToggleEvent).newState !== 'closed') return;
+      const focused = doc.activeElement;
+      closeRef.current(focused === anchor || (focused !== null && el.contains(focused)) ? 'escape' : 'outside');
+    };
+    el.addEventListener('beforetoggle', onToggle);
+    if (nativePopover) (el.showPopover as (options: { source: HTMLElement }) => void)({ source: anchor });
+    const place = () => {
+      if (anchored || !view) return;
+      const { width, height } = el.getBoundingClientRect();
+      setPos(placeNear(anchor.getBoundingClientRect(), { width, height }, { width: view.innerWidth, height: view.innerHeight }, placement, align));
+    };
+    place();
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(place);
+    observer?.observe(el);
+    observer?.observe(anchor);
+    view?.addEventListener('resize', place);
+    view?.addEventListener('scroll', place, true);
+    return () => {
+      el.removeEventListener('beforetoggle', onToggle);
+      observer?.disconnect();
+      view?.removeEventListener('resize', place);
+      view?.removeEventListener('scroll', place, true);
+      if (nativePopover && el.matches(':popover-open')) el.hidePopover();
+      if (anchored) {
+        if (previousAnchor) anchor.style.setProperty('anchor-name', previousAnchor);
+        else anchor.style.removeProperty('anchor-name');
+      }
+    };
+  }, [open, anchor, placement, align, anchored, nativePopover, anchorName]);
+
+  useEffect(() => {
+    const el = panel.current;
+    if (!open || nativeDismiss || !el) return;
+    const doc = el.ownerDocument;
+    const onDown = (e: Event) => {
+      const t = e.target as Node;
+      // The anchor toggles the panel itself; closing here would reopen it.
+      if (el.contains(t) || anchor?.contains(t)) return;
+      if (anchor instanceof HTMLButtonElement && Array.from(anchor.labels ?? []).some((l) => l.contains(t))) {
+        e.preventDefault();
+        return;
+      }
+      closeRef.current('outside');
+    };
+    const close = () => closeRef.current('escape');
+    escapeLayers.push(close);
+    const onKey = (e: Event) => {
+      const k = e as Event & { isComposing: boolean; keyCode: number; key: string };
+      if (k.isComposing || k.keyCode === 229 || k.key !== 'Escape' || escapeLayers.at(-1) !== close) return;
+      k.preventDefault(); k.stopImmediatePropagation(); close();
+    };
+    doc.addEventListener('pointerdown', onDown);
+    doc.addEventListener('keydown', onKey, true);
+    return () => {
+      const index = escapeLayers.indexOf(close);
+      if (index >= 0) escapeLayers.splice(index, 1);
+      doc.removeEventListener('pointerdown', onDown);
+      doc.removeEventListener('keydown', onKey, true);
+    };
+  }, [open, anchor, nativeDismiss]);
+
+  if (!open || !anchor) return null;
+  return (
+    <div ref={panel} popover={nativePopover ? (nativeDismiss ? 'auto' : 'manual') : undefined}
+      data-placement={placement} data-align={align} data-anchored={anchored || undefined}
+      data-variant={variant} data-narrow={narrow || undefined}
+      className={`${styles.menuPanel} ${className ?? ''}`}
+      onKeyDown={(event) => {
+        // Keep Escape inside without cancelling the browser's own dismissal.
+        if (event.key === 'Escape' && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229) event.stopPropagation();
+      }}
+      style={anchored ? { positionAnchor: anchorName } as CSSProperties : pos ? { left: pos.left, top: pos.top } : { left: 0, top: 0, opacity: 0 }}>
+      {children}
+    </div>
+  );
+}
