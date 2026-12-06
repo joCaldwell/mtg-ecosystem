@@ -38,6 +38,8 @@
 //     which doctests exist (`#![doc = include_str!(..)]`, `cfg_attr` docs,
 //     indented blocks), and `cargo test --doc -- --list` costs as much as the
 //     run (6.8 s vs 6.3 s warm) while holding the same lock.
+//   - `review-diff`, which reads the `mtg-server` binary the test build made
+//     and counts the base and head trees' guardrails fresh (never stamped).
 //
 // The one scheduling difference from the sequential gate: test binaries run
 // concurrently. The slow tier still runs them one at a time through Cargo.
@@ -198,6 +200,10 @@ export const CLOSED_INPUTS: Readonly<Record<string, ClosedInputSpec>> = {
       "packages/game-server/src",
       "packages/game-engine/tests/fixtures",
     ],
+    tools: ["python3", "git"],
+  },
+  "review-diff-tests": {
+    paths: ["scripts"],
     tools: ["python3", "git"],
   },
   "archive-cut-tests": {
@@ -783,7 +789,8 @@ export async function runFastGate(
     const gatePhases = engineCheckPlans.gate.phases;
     const phase = (label: string) => gatePhases.find(p => p.label === label)!;
     const rustLane = ["clippy", "production-check", "doc-tests"].map(phase);
-    const rustLabels = new Set([cachePreflight.label, "workspace-tests", ...rustLane.map(p => p.label)]);
+    const reviewDiff = phase("review-diff");
+    const rustLabels = new Set([cachePreflight.label, "workspace-tests", reviewDiff.label, ...rustLane.map(p => p.label)]);
     const nonCargoPhases = gatePhases.filter(p => !rustLabels.has(p.label));
     const phaseEnv = (p: CheckPhase) => (p.env ? { ...env, ...p.env } : env);
 
@@ -844,14 +851,23 @@ export async function runFastGate(
       return { code: 0, failed: null };
     };
 
-    const [testResult, checkResult] = await Promise.all([
+    const runReviewDiff = async () => {
+      if (isCancelled()) return cancelledCode();
+      const res = await measuredCommand(reviewDiff.label, reviewDiff.command, [...reviewDiff.args], { ...stage1, env: phaseEnv(reviewDiff) });
+      return res.code ?? 1;
+    };
+
+    const [testResult, checkResult, diffCode] = await Promise.all([
       runTestBinariesParallel(buildResult.binaries, stage1, isCancelled),
       runRustCheckLane(),
+      runReviewDiff(),
     ]);
     if (isCancelled()) return finish(cancelledCode(), "cancelled");
     if (testResult.code !== 0) return finish(testResult.code, testResult.failed);
     completed.push("workspace-tests");
     if (checkResult.code !== 0) return finish(checkResult.code, checkResult.failed);
+    if (diffCode !== 0) return finish(diffCode, reviewDiff.label);
+    completed.push(reviewDiff.label);
     return finish(0, null);
   } finally {
     detachCancel();
