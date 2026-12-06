@@ -686,7 +686,7 @@ fn control_checks_branches_bindings_payments_and_capabilities() {
     };
     let choose = Node::Choose {
         var: 1,
-        chooser: you.clone(),
+        chooser: ChoiceBy::decision(you.clone()),
         domain: ChoiceDomain::Objects {
             set: set.clone(),
             minimum: size.clone(),
@@ -775,7 +775,7 @@ fn control_rejects_unsupported_operands_and_children() {
     let child = || Box::new(gain(you.clone(), Amount::fixed(1)));
     let choice = |minimum, maximum| Node::Choose {
         var: 0,
-        chooser: you.clone(),
+        chooser: ChoiceBy::decision(you.clone()),
         domain: ChoiceDomain::Objects {
             set: SetExpr::battlefield(Pred::creatures()),
             minimum: Amount::fixed(minimum),
@@ -1072,7 +1072,7 @@ fn graveyard_control_sets_reject_battlefield_predicates() {
             Node::Seq(vec![gain(you.clone(), amount.clone())]),
             Node::Choose {
                 var: 0,
-                chooser: you.clone(),
+                chooser: ChoiceBy::decision(you.clone()),
                 domain: ChoiceDomain::Objects {
                     set,
                     minimum: amount.clone(),
@@ -3677,7 +3677,7 @@ fn instruction_choices_need_their_controller_evaluated_options_and_no_body() {
     let option = |amount| gain(you.clone(), Amount::fixed(amount));
     let choice = |chooser: PlayerExpr, options: Vec<Node>, body: Node| Node::Choose {
         var: 0,
-        chooser,
+        chooser: ChoiceBy::decision(chooser),
         domain: ChoiceDomain::Instructions { options },
         body: Box::new(body),
     };
@@ -3738,7 +3738,7 @@ fn object_choices_admit_token_copies_and_live_result_attachments() {
     let you = PlayerExpr::you(Context::Triggered);
     let choose = |set: SetExpr, body: Node| Node::Choose {
         var: 0,
-        chooser: you.clone(),
+        chooser: ChoiceBy::decision(you.clone()),
         domain: ChoiceDomain::Objects {
             set,
             minimum: Amount::fixed(1),
@@ -3828,7 +3828,7 @@ fn object_choices_admit_token_copies_and_live_result_attachments() {
         germ(Context::Spell),
         Node::Choose {
             var: 0,
-            chooser: PlayerExpr::you(Context::Spell),
+            chooser: ChoiceBy::decision(PlayerExpr::you(Context::Spell)),
             domain: ChoiceDomain::Objects {
                 set: live.clone(),
                 minimum: Amount::fixed(1),
@@ -3846,7 +3846,7 @@ fn object_choices_admit_token_copies_and_live_result_attachments() {
         germ(Context::Triggered),
         Node::Choose {
             var: 0,
-            chooser: you.clone(),
+            chooser: ChoiceBy::decision(you.clone()),
             domain: ChoiceDomain::Objects {
                 set: live,
                 minimum: Amount::fixed(0),
@@ -3999,7 +3999,7 @@ fn a_choice_among_a_revealed_hand_names_the_discarded_cards() {
         visibility: InspectVisibility::Public,
         body: Box::new(Node::Choose {
             var: 1,
-            chooser: you.clone(),
+            chooser: ChoiceBy::decision(you.clone()),
             domain: ChoiceDomain::Objects {
                 set: revealed(0),
                 minimum: Amount::fixed(minimum),

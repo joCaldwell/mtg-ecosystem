@@ -36,6 +36,7 @@ pub mod face_down;
 pub mod hideaway;
 pub use hideaway::HideawayLink;
 mod chosen_cost;
+pub mod random_outcomes;
 pub mod removal;
 pub mod sacrifice;
 pub mod seat_sample;

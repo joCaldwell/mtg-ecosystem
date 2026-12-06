@@ -286,6 +286,22 @@ fn validate_step_address(txn: &RulesTxn, task: &Task) -> Result<(), String> {
                 };
                 scope.insert(*var, kind);
             }
+            // CR 705.2: a flip binds a number; a called flip has a winner.
+            Node::Choose {
+                var,
+                domain:
+                    ChoiceDomain::Value {
+                        kind: kir::ValueDomain::Coin { called },
+                    },
+                ..
+            } => {
+                if !matches!(task.bindings.get(var), Some(Binding::Coin(flip))
+                    if flip.call.is_some() == *called && flip.is_consistent())
+                {
+                    return Err("invalid coin flip binding".into());
+                }
+                scope.insert(*var, kir::RefKind::Number);
+            }
             Node::Choose {
                 var,
                 domain: ChoiceDomain::Value { .. },
@@ -347,6 +363,7 @@ fn validate_step_address(txn: &RulesTxn, task: &Task) -> Result<(), String> {
                     && objects.iter().collect::<BTreeSet<_>>().len() == objects.len()
             }
             Some(Binding::Value(_)) => kind == kir::RefKind::ChosenValue,
+            Some(Binding::Coin(_)) => kind == kir::RefKind::Number,
             None => false,
         };
         if !valid {

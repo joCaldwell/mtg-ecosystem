@@ -375,6 +375,16 @@ impl Carriers {
                     // CR 106.6: the rider's if belongs to the spend.
                     clauses.push((format!("{path}/riders"), PrintedClause::Condition));
                 }
+                // CR 705.2: "if you win/lose the flip" ("if it comes up
+                // heads/tails") prints each outcome of a flip.
+                ast::AbilityNode::Effect(ast::Effect::FlipCoin(flip)) => {
+                    for k in 0..flip.outcomes.as_ref().map_or(0, Vec::len) {
+                        clauses.push((
+                            format!("{path}/outcomes/{k}/effects/0"),
+                            PrintedClause::Condition,
+                        ));
+                    }
+                }
                 // CR 608.2d: "you may [Y] instead" is the alternative's
                 // printed choice, folded by the parser into the step.
                 ast::AbilityNode::Effect(ast::Effect::SelfReplacement(step))
@@ -412,7 +422,9 @@ impl Carriers {
                 .any(|quote| contains_path(quote, path) && !contains_path(quote, field))
     }
 
-    fn add(&self, field: &str, separate_rider: Option<&str>, found: &mut Counts) {
+    /// The clauses `field` carries, less those `separate` fields (other
+    /// certified segments nested in it) print themselves.
+    fn add(&self, field: &str, separate: &[&str], found: &mut Counts) {
         found.unbounded_targets += self
             .unbounded
             .iter()
@@ -424,7 +436,7 @@ impl Carriers {
             .filter(|p| self.counts(field, p))
             .count();
         for (path, clause) in &self.clauses {
-            if !self.counts(field, path) || separate_rider == Some(path) {
+            if !self.counts(field, path) || separate.iter().any(|s| contains_path(s, path)) {
                 continue;
             }
             match clause {
@@ -461,7 +473,7 @@ fn quotes_printed(
 ) -> Result<(), Failure> {
     for quote in &carriers.quoted {
         let mut found = Counts::default();
-        carriers.add(quote, None, &mut found);
+        carriers.add(quote, &[], &mut found);
         let Some(text) = starts
             .get(quote)
             .copied()
@@ -561,7 +573,7 @@ pub(super) fn choices_printed(
     let carriers = Carriers::new(ability, &paths);
     quotes_printed(line, &paths, &carriers, segments, starts)?;
     let mut found = Counts::default();
-    carriers.add("", None, &mut found);
+    carriers.add("", &[], &mut found);
     let text = rules_text(line);
     entry_decline_printed(&text, ability)?;
     if own_turn_cast_limit(ability)
@@ -636,12 +648,20 @@ pub(super) fn choices_printed(
                     .any(|(fields, ..)| fields.iter().any(|field| field == path))
             };
             if folded && names(&replacement_path) {
-                carriers.add(&format!("{replacement_path}/original"), None, &mut found);
+                carriers.add(&format!("{replacement_path}/original"), &[], &mut found);
             } else {
-                // R5 assigns the production sentence and its CR 106.6
-                // conditional rider to independent certified ranges.
-                let rider = format!("{replacement_path}/riders");
-                carriers.add(field, names(&rider).then_some(rider.as_str()), &mut found);
+                // A clause counts in the innermost certified field holding
+                // it: R5 assigns the production sentence and its CR 106.6
+                // conditional rider to independent certified ranges, and a
+                // flip's outcome sentences print their own conditions (CR
+                // 705.2).
+                let nested: Vec<&str> = segments
+                    .iter()
+                    .flat_map(|(fields, ..)| fields)
+                    .map(String::as_str)
+                    .filter(|other| *other != field && contains_path(field, other))
+                    .collect();
+                carriers.add(field, &nested, &mut found);
             }
             if matches!(paths.effect(field), Some(ast::Effect::SelfReplacement(_)))
                 && !text

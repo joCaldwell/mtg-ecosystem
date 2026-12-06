@@ -971,6 +971,7 @@ fn admitted_effect(effect: &ast::Effect) -> bool {
                 | E::Exile(_)
                 | E::ExileUntil(_)
                 | E::Fight(_)
+                | E::FlipCoin(_)
                 | E::ForEach(_)
                 | E::GainAbilities(_)
                 | E::GainControl(_)
@@ -4074,6 +4075,35 @@ fn spans(
                     // CR 614.1a, 614.6: "... instead" completes the
                     // self-replacement step of the sentence before it.
                     folded.push((a, b, vec![format!("/effects/{}/steps/{j}", kept.len() - 1)]));
+                } else if let Some((i, j, k)) = kept_len
+                    .checked_sub(1)
+                    .filter(|_| sentence.starts_with("If "))
+                    .and_then(|i| {
+                        let j = one_step(effects.get(i)?, |step| {
+                            matches!(step, ast::Effect::FlipCoin(_))
+                        })?;
+                        let ast::Effect::FlipCoin(flip) = &effects[i].steps[j] else {
+                            return None;
+                        };
+                        let outcomes = format!("/effects/{i}/steps/{j}/outcomes/");
+                        let k = folded
+                            .iter()
+                            .filter(|(_, _, owners)| {
+                                owners.iter().any(|o| o.starts_with(&outcomes))
+                            })
+                            .count();
+                        // One printed sentence for each outcome's one sentence.
+                        (flip.outcomes.as_ref()?.get(k)?.effects.len() == 1).then_some((i, j, k))
+                    })
+                {
+                    // CR 705.2: each "If you win/lose the flip, ..." prints
+                    // the next outcome of the flip the sentence before it
+                    // prints.
+                    folded.push((
+                        a,
+                        b,
+                        vec![format!("/effects/{i}/steps/{j}/outcomes/{k}/effects/0")],
+                    ));
                 } else {
                     kept.push((a, b));
                 }

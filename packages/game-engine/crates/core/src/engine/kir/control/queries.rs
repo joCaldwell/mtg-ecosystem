@@ -567,6 +567,13 @@ fn control_amount(txn: &RulesTxn, task: &Task, amount: &Amount) -> Result<Quanti
         };
     }
     match amount {
+        // CR 705.2: a coin flip an enclosing choice bound.
+        Amount::Var {
+            of: Ref::BoundVar { id },
+        } => match task.bindings.get(id) {
+            Some(Binding::Coin(flip)) => Ok(flip.reading()),
+            _ => Err("amount variable has no number binding".into()),
+        },
         Amount::Count { set } => Ok(Quantity::from(txn.control_objects(task, set)?.len() as i64)),
         // CR 608.2c: the players the control expression denotes now, as the
         // choice over them reads them.
@@ -719,7 +726,11 @@ fn kernel_request(txn: &RulesTxn, task: &Task) -> Result<Option<Decision<Rules>>
                     .map(|index| Candidate::Instruction { index })
                     .collect(),
             ),
-            ChoiceDomain::Objects { .. } | ChoiceDomain::Players { .. } => {
+            ChoiceDomain::Objects { .. }
+            | ChoiceDomain::Players { .. }
+            | ChoiceDomain::Value {
+                kind: ValueDomain::Coin { .. },
+            } => {
                 return Err("missing value choice node".into());
             }
         };
