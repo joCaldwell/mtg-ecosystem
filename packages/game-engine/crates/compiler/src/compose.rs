@@ -771,6 +771,8 @@ fn control_env<'a>(
     event: Option<&'a TriggerCondition>,
 ) -> kir::Env<'a> {
     kir::Env {
+        // Definition admission decides it, as for X.
+        in_combat: true,
         context,
         source_zone,
         targets,

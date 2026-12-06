@@ -67,7 +67,7 @@ pub(super) fn lower(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction,
     Ok(Instruction::Kernel {
         node: kir::Node::Choose {
             var,
-            chooser: PlayerExpr::you(cx.context),
+            chooser: kir::ChoiceBy::decision(PlayerExpr::you(cx.context)),
             domain: kir::ChoiceDomain::Objects {
                 set: SetExpr::Revealed {
                     var: pool,

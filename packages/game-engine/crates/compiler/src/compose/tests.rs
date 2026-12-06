@@ -487,6 +487,27 @@ fn simultaneous_damage_from_two_sources_rejects() {
     );
 }
 
+/// CR 122.6, 608.2c: counter clauses join only other counter clauses; a
+/// counter clause beside a destruction is two actions, not one placement.
+#[test]
+fn simultaneous_counters_beside_another_verb_reject() {
+    let raw =
+        include_str!("../../../../tests/fixtures/cards/682eb224-cab4-4829-810b-72e63a9ceb5d.json");
+    lower_current(raw).unwrap();
+    let edited = edit_source(raw, |row| {
+        let result = &mut row["faces"][0]["result"];
+        let members = &mut result["abilities"][0]["effects"][0]["steps"][0]["steps"];
+        assert_eq!(members[1]["effect"], "put-counters");
+        let what = members[1]["on"].clone();
+        members[1] = json!({"effect": "destroy", "what": what});
+        result["lines"][0]["ability"] = result["abilities"][0].clone();
+    });
+    assert_eq!(
+        lower_current(&edited).unwrap_err().reason,
+        "verb:simultaneous:mixed_verbs"
+    );
+}
+
 #[test]
 fn lane_d_observed_triggers_require_complete_alternatives_and_intervening_operands() {
     let creature = card(CardKind::Creature);
@@ -2955,9 +2976,12 @@ fn combat_keywords_lower_their_defining_triggers() {
     );
     assert!(target.requires_source_power());
     assert!(
-        matches!(sole_node(mentor).verb(), Some(kir::Verb::PutCounters {
-        on, counter: kir::CounterKind::PlusOnePlusOne, amount,
-    }) if *on == kir::SetExpr::target(target.slot) && *amount == kir::Amount::fixed(1))
+        sole_node(mentor).verb()
+            == Some(&kir::Verb::put_counters(
+                kir::SetExpr::target(target.slot),
+                kir::CounterKind::PlusOnePlusOne,
+                kir::Amount::fixed(1),
+            ))
     );
     let you = kir::Atom::ControlledBy {
         player: kir::PlayerExpr::you(kir::Context::Triggered),
@@ -3073,10 +3097,12 @@ fn unlowered_mirror_shapes_reject_at_their_owner() {
     };
     let archive = accepted_manifest(CURRENT).unwrap();
     for (raw, expected) in [
-        // Archangel Elspeth: "becomes an artifact in addition to its other types".
+        // Archangel Elspeth: "becomes an artifact in addition to its other
+        // types" with no end. The end-less duration is read (CAP-30); the
+        // artifact-only type addition is not.
         (
             card_fixture!("0b2481d6-97a0-4f92-b7e5-3451863fd7fb"),
-            "verb:become:duration",
+            "verb:become:type_operation",
         ),
         // Counterlash: the free cast's "shares a card type with it" relation.
         (
@@ -5480,20 +5506,20 @@ fn keleth_commander_attack_clause_lowers_with_event_time_control() {
     assert!(attacker.0.contains(&Atom::ControlledBy {
         player: PlayerExpr::you(Context::Triggered),
     }));
+    let [instruction] = ability.program.instructions.as_slice() else {
+        panic!("one instruction");
+    };
     assert!(matches!(
-        ability.program.instructions.as_slice(),
-        [Instruction::Kernel {
-            node: kir::Node::Do(Verb::PutCounters {
-                on: SetExpr::One {
-                    object: Ref::EventObject {
-                        role: kir::EventObjectRole::Attacked
-                    }
-                },
-                counter: kir::CounterKind::PlusOnePlusOne,
-                ..
-            }),
+        instruction.verb().and_then(Verb::sole_counter_part),
+        Some(kir::CounterPart {
+            on: SetExpr::One {
+                object: Ref::EventObject {
+                    role: kir::EventObjectRole::Attacked
+                }
+            },
+            counter: kir::CounterKind::PlusOnePlusOne,
             ..
-        }]
+        })
     ));
 }
 
@@ -5575,7 +5601,7 @@ fn value_choice_binds_exactly_the_reader_of_the_chosen_type() {
                 },
             body,
         } => {
-            assert!(chooser.is_you());
+            assert!(chooser.decider().is_some_and(PlayerExpr::is_you));
             assert_eq!(offered.as_slice(), among);
             // The body reads this choice's value and no other (CR 608.2c).
             serde_json::to_string(body)
@@ -6020,4 +6046,47 @@ fn an_installed_move_cannot_choose_among_multiple_antecedents_or_slots() {
     };
     assert_eq!(failure.path, "account");
     assert_eq!(failure.reason, "account:ref:ambiguous");
+}
+
+/// CR 705.1-705.2: Boompile's flip lowers; one coin, flipped by its
+/// controller, with outcomes all called or all uncalled and none repeated,
+/// is the whole of the supported flip. Each other shape rejects at its field.
+#[test]
+fn coin_flips_reject_every_unsupported_shape() {
+    let raw =
+        include_str!("../../../../tests/fixtures/cards/85b8902f-2515-4ded-b28a-a83334f089f1.json");
+    lower_current(raw).unwrap();
+    let flip = |edit: fn(&mut serde_json::Value)| {
+        let edited = edit_source(raw, |row| {
+            let result = &mut row["faces"][0]["result"];
+            let step = &mut result["abilities"][0]["effects"][0]["steps"][0];
+            assert_eq!(step["effect"], "flip-coin");
+            edit(step);
+            result["lines"][0]["ability"] = result["abilities"][0].clone();
+        });
+        lower_current(&edited).unwrap_err().reason
+    };
+    assert_eq!(
+        flip(|step| step["count"]["value"] = json!(2)),
+        "verb:flip-coin:count"
+    );
+    assert_eq!(
+        flip(|step| step["who"] = json!({"player": "each-opponent"})),
+        "verb:flip-coin:flipper"
+    );
+    assert_eq!(
+        flip(|step| {
+            let mut other = step["outcomes"][0].clone();
+            other["result"] = json!("heads");
+            step["outcomes"].as_array_mut().unwrap().push(other);
+        }),
+        "verb:flip-coin:mixed_outcomes"
+    );
+    assert_eq!(
+        flip(|step| {
+            let other = step["outcomes"][0].clone();
+            step["outcomes"].as_array_mut().unwrap().push(other);
+        }),
+        "verb:flip-coin:repeated_outcome"
+    );
 }

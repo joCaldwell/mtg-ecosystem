@@ -198,6 +198,8 @@ impl RulesTxn {
                 pending_effects: vec![],
                 next_effect_id: 0,
                 next_damage_transaction_id: 0,
+                random_outcomes: vec![],
+                next_random_outcome: 0,
                 pending_triggers: vec![],
                 linked_exile: vec![],
                 linked_returns: vec![],

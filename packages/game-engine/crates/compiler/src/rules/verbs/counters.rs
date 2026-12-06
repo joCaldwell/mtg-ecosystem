@@ -79,11 +79,7 @@ pub(super) fn lower(
             TargetRequirement::Permanent,
         )?)
     };
-    Ok(cx.act(Verb::PutCounters {
-        on,
-        counter,
-        amount,
-    }))
+    Ok(cx.act(Verb::put_counters(on, counter, amount)))
 }
 
 /// CR 107.14, 122.1f, 704.5c: a fixed award to you or to each opponent.

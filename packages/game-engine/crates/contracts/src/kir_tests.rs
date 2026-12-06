@@ -85,6 +85,7 @@ fn attack_destinations_check_selectors_and_expose_only_their_occurrence_roles() 
 
 fn spell<'a>(targets: &'a [TargetSpec]) -> Env<'a> {
     Env {
+        in_combat: false,
         granted: false,
         context: Context::Spell,
         source_zone: crate::FunctioningZone::Stack,
@@ -255,6 +256,7 @@ fn event_players_exist_only_for_events_that_supply_the_role() {
     });
     let self_dies = TriggerCondition::on(EventPattern::self_dies());
     let triggered = |event| Env {
+        in_combat: false,
         granted: false,
         context: Context::Triggered,
         source_zone: crate::FunctioningZone::Battlefield,
@@ -684,7 +686,7 @@ fn control_checks_branches_bindings_payments_and_capabilities() {
     };
     let choose = Node::Choose {
         var: 1,
-        chooser: you.clone(),
+        chooser: ChoiceBy::decision(you.clone()),
         domain: ChoiceDomain::Objects {
             set: set.clone(),
             minimum: size.clone(),
@@ -773,7 +775,7 @@ fn control_rejects_unsupported_operands_and_children() {
     let child = || Box::new(gain(you.clone(), Amount::fixed(1)));
     let choice = |minimum, maximum| Node::Choose {
         var: 0,
-        chooser: you.clone(),
+        chooser: ChoiceBy::decision(you.clone()),
         domain: ChoiceDomain::Objects {
             set: SetExpr::battlefield(Pred::creatures()),
             minimum: Amount::fixed(minimum),
@@ -1070,7 +1072,7 @@ fn graveyard_control_sets_reject_battlefield_predicates() {
             Node::Seq(vec![gain(you.clone(), amount.clone())]),
             Node::Choose {
                 var: 0,
-                chooser: you.clone(),
+                chooser: ChoiceBy::decision(you.clone()),
                 domain: ChoiceDomain::Objects {
                     set,
                     minimum: amount.clone(),
@@ -1653,6 +1655,41 @@ fn damage_recipients_read_only_a_step_results_player() {
 }
 
 #[test]
+fn counter_parts_reject_empty_and_repeated_parts() {
+    // CR 122.6, 608.2c: a placement has at least one part, and one clause
+    // written twice is not two parts.
+    let part = |counter| CounterPart {
+        on: SetExpr::battlefield(Pred::creatures()),
+        counter,
+        amount: Amount::fixed(1),
+    };
+    let put = |parts| Node::Do(Verb::PutCounters { parts });
+    check(
+        &put(vec![
+            part(CounterKind::PlusOnePlusOne),
+            part(CounterKind::Lore),
+        ]),
+        &spell(&[]),
+    )
+    .unwrap();
+    for (parts, detail) in [
+        (vec![], "empty counter parts"),
+        (
+            vec![
+                part(CounterKind::PlusOnePlusOne),
+                part(CounterKind::PlusOnePlusOne),
+            ],
+            "repeated counter part",
+        ),
+    ] {
+        match check(&put(parts), &spell(&[])) {
+            Err(KirError::Type(found)) => assert_eq!(found, detail),
+            other => panic!("{detail}: {other:?}"),
+        }
+    }
+}
+
+#[test]
 fn damage_hits_reject_empty_and_same_kind_parts() {
     // CR 115.3, 120.2: each hit names at least one recipient part, and parts
     // of one kind fold into one set or player union, so one hit has one KIR
@@ -1934,7 +1971,6 @@ fn search(player: PlayerExpr, filter: Pred, maximum: i64, to: Destination) -> No
             reveal: false,
             from: crate::kir::SelectionZone::Library,
             optional: false,
-            random: false,
         },
     })
 }
@@ -2798,6 +2834,233 @@ fn duration_bounds_read_the_source_and_the_battlefield() {
     check(&steal(Context::Triggered), &ability).unwrap();
 }
 
+/// CR 611.2a-b: each continuous kind admits its own durations. A keyword
+/// grant's "as long as" bound may read the source or its controller; one
+/// that reads only the captured recipient is refused by name. A pump lasts
+/// until end of turn or until its controller's next turn, never "as long
+/// as".
+#[test]
+fn continuous_kinds_admit_their_own_durations() {
+    let targets = vec![TargetSpec::new(
+        0,
+        "line:0:1",
+        TargetDomain::BattlefieldPermanent,
+    )];
+    let ability = Env {
+        context: Context::Triggered,
+        source_zone: crate::FunctioningZone::Battlefield,
+        ..spell(&targets)
+    };
+    let yours = Atom::ControlledBy {
+        player: PlayerExpr::you(Context::Triggered),
+    };
+    let reads = |object| Cond::Satisfies {
+        object,
+        filter: Pred(vec![yours.clone()]),
+    };
+    let grant = |until| {
+        Node::Do(Verb::Continuous {
+            what: SetExpr::target(0),
+            changes: vec![Change::AddKeywords {
+                keywords: vec![KeywordAbility::Indestructible],
+            }],
+            until,
+        })
+    };
+    // Aegis Angel: "for as long as you control this creature".
+    check(
+        &grant(Until::AsLongAs {
+            cond: reads(Ref::Source),
+        }),
+        &ability,
+    )
+    .unwrap();
+    check(&grant(Until::ControllerNextTurn), &ability).unwrap();
+    // "for as long as this Aura remains attached to it": the bound reads
+    // the captured recipient (CR 611.2c).
+    let attached = Cond::Exists {
+        set: SetExpr::battlefield(Pred(vec![
+            Atom::Is {
+                object: Ref::Source,
+            },
+            Atom::AttachedTo {
+                host: Ref::Target { slot: 0 },
+            },
+        ])),
+    };
+    assert_eq!(
+        check(&grant(Until::AsLongAs { cond: attached }), &ability),
+        Err(KirError::Unaudited(
+            "keyword grant bound reads its recipient".into()
+        ))
+    );
+    assert_eq!(
+        check(&grant(Until::EndOfCombat), &ability),
+        Err(KirError::Unaudited("keyword grant duration".into()))
+    );
+
+    let pump = |until| {
+        Node::Do(Verb::Continuous {
+            what: SetExpr::target(0),
+            changes: vec![Change::PowerToughness {
+                power: Amount::fixed(-5),
+                toughness: Amount::fixed(0),
+            }],
+            until,
+        })
+    };
+    check(&pump(Until::ControllerNextTurn), &ability).unwrap();
+    assert_eq!(
+        check(
+            &pump(Until::AsLongAs {
+                cond: reads(Ref::Source),
+            }),
+            &ability,
+        ),
+        Err(KirError::Unaudited("pump duration".into()))
+    );
+    // CR 500.5a, 511.2: "until end of combat" (Murk Dwellers) is admitted
+    // only from a program that runs inside a combat phase (CR 506.1).
+    assert_eq!(
+        check(&pump(Until::EndOfCombat), &ability),
+        Err(KirError::Unaudited(
+            "end of combat outside a combat phase".into()
+        ))
+    );
+    let attacks = TriggerCondition::on(EventPattern::AttacksUnblocked {
+        attacker: Pred::source(),
+    });
+    let in_combat = Env {
+        event: Some(&attacks),
+        in_combat: attacks.only_in_combat(),
+        ..ability
+    };
+    check(&pump(Until::EndOfCombat), &in_combat).unwrap();
+    assert_eq!(
+        check(&grant(Until::EndOfCombat), &in_combat),
+        Err(KirError::Unaudited("keyword grant duration".into()))
+    );
+
+    use ContinuousKind as K;
+    let table = [
+        (K::Control, [true, false, false, true, true]),
+        (K::Pump, [true, true, true, false, false]),
+        (K::Grant, [true, true, false, true, false]),
+        (K::Setter, [true, true, true, true, true]),
+        (K::PoolSubtypes, [false, false, false, false, true]),
+    ];
+    let untils = [
+        Until::EndOfTurn,
+        Until::ControllerNextTurn,
+        Until::EndOfCombat,
+        Until::AsLongAs {
+            cond: reads(Ref::Source),
+        },
+        Until::Indefinite,
+    ];
+    for (kind, admitted) in table {
+        for (until, admitted) in untils.iter().zip(admitted) {
+            assert_eq!(kind.admits_until(until), admitted, "{kind:?} {until:?}");
+        }
+        assert!(
+            !kind.admits_until(&Until::EndOfControllerNextTurn),
+            "{kind:?}"
+        );
+    }
+
+    // CR 611.2a, 400.7: an animation lasts indefinitely; creature subtypes
+    // alone and the loss of all abilities keep their named refusals.
+    let refusal = |changes: Vec<Change>| {
+        ContinuousKind::duration_refusal(&SetExpr::target(0), &changes, &Until::Indefinite)
+    };
+    let animate = vec![
+        Change::AddTypes {
+            kinds: vec![CardKind::Creature],
+        },
+        Change::SetPowerToughness {
+            power: Some(Amount::fixed(2)),
+            toughness: Some(Amount::fixed(2)),
+        },
+    ];
+    assert_eq!(refusal(animate.clone()), None);
+    let vampire = Change::Subtypes {
+        op: SubtypeOp::Add,
+        family: SubtypeFamily::Creature,
+        subtypes: vec!["Vampire".into()],
+    };
+    assert_eq!(
+        refusal(vec![vampire.clone()]),
+        Some("creature subtypes duration")
+    );
+    assert_eq!(
+        refusal(vec![Change::AllCreatureTypes]),
+        Some("creature subtypes duration")
+    );
+    let mut vampire_animation = animate.clone();
+    vampire_animation.push(vampire);
+    assert_eq!(refusal(vampire_animation), None);
+    let loses = Change::RemoveAllAbilities {
+        except_own_grants: false,
+    };
+    assert_eq!(refusal(vec![loses.clone()]), Some("ability loss duration"));
+    let mut lossy_animation = animate;
+    lossy_animation.push(loses.clone());
+    assert_eq!(refusal(lossy_animation), Some("ability loss duration"));
+    assert_eq!(
+        ContinuousKind::duration_refusal(&SetExpr::target(0), &[loses], &Until::EndOfTurn),
+        None
+    );
+}
+
+/// CR 506.1: combat declarations, combat damage and the combat steps
+/// happen only in a combat phase, as do the combat activation windows.
+#[test]
+fn combat_events_and_windows_prove_a_combat_phase() {
+    let you = PlayerExpr::you(Context::Triggered);
+    let attacks = EventPattern::Attacks {
+        attacker: Pred::source(),
+        defender: None,
+    };
+    let step = |step| EventPattern::StepBegins {
+        step,
+        active: you.clone(),
+    };
+    let damage = |combat| EventPattern::DealsDamage {
+        source: Pred::source(),
+        combat,
+        recipient: None,
+        permanent_recipient: None,
+    };
+    let either = |first: &EventPattern, second: &EventPattern| EventPattern::AnyOf {
+        first: Box::new(first.clone()),
+        second: Box::new(second.clone()),
+    };
+    let blocks = EventPattern::Blocks {
+        blocker: Pred::source(),
+    };
+    for event in [
+        &attacks,
+        &step(BeginningStep::BeginningOfCombat),
+        &step(BeginningStep::EndOfCombat),
+        &damage(true),
+        &either(&attacks, &blocks),
+    ] {
+        assert!(event.only_in_combat(), "{event:?}");
+    }
+    for event in [
+        &step(BeginningStep::End),
+        &step(BeginningStep::PostcombatMain),
+        &damage(false),
+        &EventPattern::self_enters(),
+        &either(&attacks, &EventPattern::self_enters()),
+    ] {
+        assert!(!event.only_in_combat(), "{event:?}");
+    }
+    assert!(crate::ActivationWindow::Combat.only_in_combat());
+    assert!(crate::ActivationWindow::EndOfCombat.only_in_combat());
+    assert!(!crate::ActivationWindow::YourTurnBeforeAttackers.only_in_combat());
+}
+
 /// CR 122.1, 601.2f: a cost change or static condition counting counters of
 /// all kinds on its source is rejected with its own reason; one named kind
 /// (other than loyalty) is still read.
@@ -3197,11 +3460,11 @@ fn grouped_members_require_a_battlefield_role_in_the_checked_event() {
         pattern: Box::new(pattern),
     };
     let counters = |on| {
-        Node::Do(Verb::PutCounters {
+        Node::Do(Verb::put_counters(
             on,
-            counter: CounterKind::PlusOnePlusOne,
-            amount: Amount::fixed(1),
-        })
+            CounterKind::PlusOnePlusOne,
+            Amount::fixed(1),
+        ))
     };
     let dealt = EventObjectRole::DealtDamage;
     let entries = grouped(EventGroupBy::Event, EventPattern::self_enters());
@@ -3413,7 +3676,7 @@ fn instruction_choices_need_their_controller_evaluated_options_and_no_body() {
     let option = |amount| gain(you.clone(), Amount::fixed(amount));
     let choice = |chooser: PlayerExpr, options: Vec<Node>, body: Node| Node::Choose {
         var: 0,
-        chooser,
+        chooser: ChoiceBy::decision(chooser),
         domain: ChoiceDomain::Instructions { options },
         body: Box::new(body),
     };
@@ -3474,7 +3737,7 @@ fn object_choices_admit_token_copies_and_live_result_attachments() {
     let you = PlayerExpr::you(Context::Triggered);
     let choose = |set: SetExpr, body: Node| Node::Choose {
         var: 0,
-        chooser: you.clone(),
+        chooser: ChoiceBy::decision(you.clone()),
         domain: ChoiceDomain::Objects {
             set,
             minimum: Amount::fixed(1),
@@ -3564,7 +3827,7 @@ fn object_choices_admit_token_copies_and_live_result_attachments() {
         germ(Context::Spell),
         Node::Choose {
             var: 0,
-            chooser: PlayerExpr::you(Context::Spell),
+            chooser: ChoiceBy::decision(PlayerExpr::you(Context::Spell)),
             domain: ChoiceDomain::Objects {
                 set: live.clone(),
                 minimum: Amount::fixed(1),
@@ -3582,7 +3845,7 @@ fn object_choices_admit_token_copies_and_live_result_attachments() {
         germ(Context::Triggered),
         Node::Choose {
             var: 0,
-            chooser: you.clone(),
+            chooser: ChoiceBy::decision(you.clone()),
             domain: ChoiceDomain::Objects {
                 set: live,
                 minimum: Amount::fixed(0),
@@ -3735,7 +3998,7 @@ fn a_choice_among_a_revealed_hand_names_the_discarded_cards() {
         visibility: InspectVisibility::Public,
         body: Box::new(Node::Choose {
             var: 1,
-            chooser: you.clone(),
+            chooser: ChoiceBy::decision(you.clone()),
             domain: ChoiceDomain::Objects {
                 set: revealed(0),
                 minimum: Amount::fixed(minimum),
@@ -3965,6 +4228,7 @@ fn performed_reflexive_triggers_read_only_the_adjacent_own_action() {
 
     let enters = TriggerCondition::on(EventPattern::self_enters());
     let env = Env {
+        in_combat: false,
         granted: false,
         context: Context::Triggered,
         source_zone: crate::FunctioningZone::Battlefield,
@@ -4065,4 +4329,48 @@ fn performed_reflexive_triggers_read_only_the_adjacent_own_action() {
             other => panic!("{label}: {other:?}"),
         }
     }
+}
+
+/// CR 400.2, 608.2d: a random pick chooses among public objects only, a
+/// fixed number of them. A hand, library or exile set is a hidden pool and
+/// is rejected by name; the battlefield and the controller's graveyard are
+/// admitted.
+#[test]
+fn random_picks_take_a_fixed_count_from_a_public_zone() {
+    let you = PlayerExpr::you(Context::Spell);
+    let pick = |zone: ZoneExpr, count: i64| Node::Choose {
+        var: 0,
+        chooser: ChoiceBy::Random {
+            player: you.clone(),
+        },
+        domain: ChoiceDomain::Objects {
+            set: SetExpr::Matching {
+                zone,
+                filter: Pred::creatures(),
+            },
+            minimum: Amount::fixed(count),
+            maximum: Amount::fixed(count),
+        },
+        body: Box::new(gain(you.clone(), Amount::fixed(1))),
+    };
+    for zone in [
+        ZoneExpr::Battlefield,
+        ZoneExpr::Graveyard { of: you.clone() },
+    ] {
+        assert!(check(&pick(zone, 1), &spell(&[])).is_ok());
+    }
+    for zone in [
+        ZoneExpr::Hand { of: you.clone() },
+        ZoneExpr::Library { of: you.clone() },
+        ZoneExpr::Exile,
+    ] {
+        assert_eq!(
+            check(&pick(zone, 1), &spell(&[])).unwrap_err(),
+            KirError::Unaudited("random pick from a hidden zone".into())
+        );
+    }
+    assert_eq!(
+        check(&pick(ZoneExpr::Battlefield, 0), &spell(&[])).unwrap_err(),
+        KirError::Unaudited("random pick needs a fixed count".into())
+    );
 }

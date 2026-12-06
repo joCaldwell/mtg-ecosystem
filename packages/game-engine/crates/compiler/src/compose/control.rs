@@ -1078,7 +1078,6 @@ impl Site<'_> {
         // tell other seats whether a hidden card matched.
         if let Node::Do(Verb::Search { player, search }) = &*node
             && search.from != kir::SelectionZone::Library
-            && !search.random
             && chooser == *player
         {
             let mut search = search.clone();
@@ -2846,7 +2845,6 @@ mod tests {
             reveal: false,
             from: kir::SelectionZone::Library,
             optional: false,
-            random: false,
         };
         let choice_body = |search| {
             Node::Seq(vec![

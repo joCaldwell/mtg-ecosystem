@@ -116,11 +116,13 @@ impl ResolvedEffect {
 
     /// CR 514.2: "until end of turn" effects end in this cleanup step. One
     /// lasting until the end of its controller's next turn ends in the
-    /// cleanup step of a later turn that player takes.
-    fn survives_cleanup(&self, active: Option<PlayerId>, turn: u64) -> bool {
+    /// cleanup step of a later turn that player takes. CR 800.4j: a turn
+    /// whose player left continues to completion, so `turn_owner` (not the
+    /// active player, who is then none) names whose turn's end this is.
+    fn survives_cleanup(&self, turn_owner: PlayerId, turn: u64) -> bool {
         match self.duration.until {
             Until::EndOfControllerNextTurn => {
-                active != Some(self.origin.controller) || turn <= self.duration.turn
+                turn_owner != self.origin.controller || turn <= self.duration.turn
             }
             _ => self.extends_beyond_creation_turn(),
         }
@@ -205,6 +207,13 @@ pub enum ResolvedEffectKind {
     /// (`Verb::InstallRule`; the checker admits no source or recipient).
     DamageCantBePrevented {
         kind: mtg_contracts::kir::DamageKindFilter,
+    },
+    /// CR 602.5, 701.35a, 400.7: the activated abilities `abilities` names
+    /// of this captured incarnation can't be activated, whoever controls it
+    /// (`Verb::InstallRule`).
+    ActivationProhibition {
+        target: ObjectId,
+        abilities: mtg_contracts::kir::ActivationBan,
     },
     /// CR 611.2c, 400.7: a named card is incarnation-bound. A
     /// characteristic-defined permission reads the current matching cards.

@@ -21,7 +21,9 @@ renamed when complete, `ensure` rechecks its recorded digests, and the oldest
 baselines beyond --keep (and abandoned partial builds) are pruned. The source
 export gets fresh mtimes, because Cargo judges workspace crates fresh by mtime
 and the shared target may hold a later commit's build. Their shared Cargo target is
-generated/sweep-baselines/.target."""
+generated/sweep-baselines/.target.
+`ensure` also records the commit's Rust schema export for review_diff.py, which
+reads it when that commit is a merge base."""
 import argparse
 import contextlib
 import fcntl
@@ -37,6 +39,7 @@ import time
 
 sys.dont_write_bytecode = True
 from inputs import current_archive
+import review_diff
 
 ROOT = Path(__file__).resolve().parents[1]
 BINARIES = {'mtg-sim': 'mtg-sim', 'tier-scan': 'examples/compare-archive-tiers'}
@@ -66,8 +69,8 @@ def locked(path):
         yield
 
 
-def build(source, out, profile, target=None, log=None):
-    """Build both binaries from `source` with its own launcher; copy them to `out`."""
+def cargo_build(source, profile, targets, log, target=None):
+    """Build `targets` from `source` with its own launcher; return the profile's output directory."""
     env = {**os.environ}
     if target:
         env['CARGO_TARGET_DIR'] = str(target)
@@ -77,18 +80,29 @@ def build(source, out, profile, target=None, log=None):
     admit = '' if target else 'MTG_ENGINE_LOCK_FD=9 python3 -B scripts/engine-cache.py check >&2; '
     command = ('lock=$(python3 -B scripts/engine-cache.py lock); mkdir -p "$(dirname -- "$lock")"; '
                f'exec 9>>"$lock"; flock 9; {admit}'
-               f'cargo build --locked --profile {profile} -p mtg-sim --bin mtg-sim '
-               '-p mtg-compiler --example compare-archive-tiers; printenv CARGO_TARGET_DIR')
-    started = time.monotonic()
-    with open(log or out / 'build.log', 'w') as stream:
+               f'cargo build --locked --profile {profile} {targets}; printenv CARGO_TARGET_DIR')
+    with open(log, 'w') as stream:
         result = subprocess.run(['sh', 'scripts/engine-env.sh', 'sh', '-ec', command], cwd=source, env=env,
                                 stdout=subprocess.PIPE, stderr=stream, text=True)
     if result.returncode:
-        raise SystemExit(f'build failed; see {log or out / "build.log"}')
-    built = Path(result.stdout.strip().splitlines()[-1]) / ('debug' if profile == 'dev' else profile)
+        raise SystemExit(f'build failed; see {log}')
+    return Path(result.stdout.strip().splitlines()[-1]) / ('debug' if profile == 'dev' else profile)
+
+
+SIM_TARGETS = '-p mtg-sim --bin mtg-sim -p mtg-compiler --example compare-archive-tiers'
+SERVER_TARGETS = '-p mtg-server --bin mtg-server'
+
+
+def build(source, out, profile, target=None, log=None, server=False):
+    """Build both binaries from `source`; copy them to `out`. With `server`, also
+    build `mtg-server` and return its path in the target as well."""
+    started = time.monotonic()
+    built = cargo_build(source, profile, SIM_TARGETS + (f' {SERVER_TARGETS}' if server else ''),
+                        log or out / 'build.log', target)
     for name, relative in BINARIES.items():
         shutil.copy2(built / relative, out / name)
-    return round(time.monotonic() - started, 1)
+    seconds = round(time.monotonic() - started, 1)
+    return (seconds, built / 'mtg-server') if server else seconds
 
 
 def run(command, stdout):
@@ -112,7 +126,8 @@ def create(head, archive, profile, base, key):
         if exported.wait():
             raise SystemExit(f'git archive {head} failed')
         with locked(base / '.target.lock'):
-            seconds = build(source, work, profile, target=base / '.target')
+            seconds, server = build(source, work, profile, target=base / '.target', server=True)
+            store_sdk_export(head, server)
         sim = work / 'mtg-sim'
         run([sim, 'catalog', 'coverage', archive, '--out', work / 'coverage'], work / 'coverage.json')
         run([sim, 'catalog', 'build-ir', archive, '--out', work / 'bulk'], work / 'bulk-build.json')
@@ -124,6 +139,11 @@ def create(head, archive, profile, base, key):
     except BaseException:
         shutil.rmtree(work, ignore_errors=True)
         raise
+
+
+def store_sdk_export(head, server):
+    """Record the commit's Rust schema export, which review_diff.py reads as a merge base's."""
+    review_diff.store_export(review_diff.sdk_key(head), review_diff.export_schema(server))
 
 
 def prune(base, keep):
@@ -154,6 +174,16 @@ def ensure(args):
             if digests(directory) != record['sha256']:
                 raise SystemExit(f'{directory} no longer matches its complete.json digests; remove it to rebuild')
             os.utime(directory)
+            if not review_diff.cached_sdk_export(head):
+                # A baseline made before the export was recorded: build only the server.
+                # Fresh mtimes, as in `create`: the shared target may hold a later commit's build.
+                now = time.time()
+                for path in (directory / 'source').rglob('*'):
+                    os.utime(path, (now, now), follow_symlinks=False)
+                with locked(base / '.target.lock'):
+                    built = cargo_build(directory / 'source', args.profile, SERVER_TARGETS,
+                                        directory / 'source/server-build.log', base / '.target')
+                    store_sdk_export(head, built / 'mtg-server')
         else:
             create(head, archive, args.profile, base, key)
     prune(base, args.keep)

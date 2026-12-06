@@ -116,6 +116,35 @@ export function sourceName(labels: readonly Label[], source: DecisionSource): st
   const shown = source.object ? labels.find((l) => l.handle === source.object)?.name : null;
   return shown || (labels.find((l) => l.oracle_id === source.oracle_id)?.name ?? null);
 }
+type CandidateLabel = NonNullable<DecisionContext['candidates']>[number];
+type EventRead = NonNullable<CandidateLabel['event_reads']>[number];
+type ObjectRole = Extract<EventRead, { kind: 'object' }>['role'];
+/** CR 603.2: the event an object read names, as "saw X <verb>". */
+const SAW: Partial<Record<ObjectRole, (name: string) => string>> = {
+  entered: (n) => `saw ${n} enter`,
+  died: (n) => `saw ${n} die`,
+  dealt_damage: (n) => `saw ${n} deal damage`,
+  damaged: (n) => `saw damage to ${n}`,
+  cast_spell: (n) => `saw ${n} cast`,
+  attacked: (n) => `saw ${n} attack`,
+  sacrificed: (n) => `saw ${n} sacrificed`,
+  left_battlefield: (n) => `saw ${n} leave the battlefield`,
+  mana_producer: (n) => `saw ${n} tapped for mana`,
+};
+/** What a pending trigger saw, from the event objects core permits its
+ * chooser (CR 603.3b): "saw Forest enter". Player and amount reads are not
+ * said; an object the table cannot name is "a card". */
+export function triggerSaw(label: CandidateLabel | undefined, nameOf: (handle: string) => string | null): string | null {
+  const said = (label?.event_reads ?? []).flatMap((read) => {
+    if (read.kind === 'object') {
+      const name = nameOf(read.object) ?? 'a card';
+      return [SAW[read.role]?.(name) ?? `saw ${name}`];
+    }
+    if (read.kind === 'stack') { const name = nameOf(read.stack); return name ? [`saw ${name}`] : []; }
+    return [];
+  });
+  return said.length ? [...new Set(said)].join(', ') : null;
+}
 type Candidate = Decision['candidates'][number];
 const flagLabels = {
   keep: 'Keep hand',
@@ -203,7 +232,11 @@ export function candidateOption(
   const source = label?.source;
   if (c && c.candidate !== 'action' && source) {
     const object = source.object ?? identity;
-    return { id, label: label.text || candidateFallback(c), detail: sourceName(labels, source) ?? '',
+    // A granted trigger names the object it is on, beside its source.
+    const named = sourceName(labels, source);
+    const bearer = label.trigger_source ? nameOf(label.trigger_source.object) : null;
+    const from = [named, bearer && bearer !== named ? `on ${bearer}` : null, triggerSaw(label, nameOf)].filter(Boolean).join(' · ');
+    return { id, label: label.text || candidateFallback(c), detail: from,
       ...(object ? { object } : {}), oracle: source.oracle_id };
   }
   const name = identity ? nameOf(identity) : null;

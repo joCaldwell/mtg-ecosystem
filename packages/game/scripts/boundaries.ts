@@ -2,8 +2,8 @@ import ts from 'typescript';
 
 const layers: Record<string, readonly string[]> = {
   hosted: ['hosted', 'app'],
-  app: ['app', 'preview', 'features', 'session', 'presentation', 'design', 'ui'],
-  preview: ['preview', 'features', 'presentation', 'decisions'],
+  app: ['app', 'fixtures', 'features', 'session', 'presentation', 'design', 'ui'],
+  fixtures: ['fixtures', 'presentation'],
   features: ['features', 'cards', 'decisions', 'presentation', 'ui', 'session'],
   cards: ['cards', 'presentation', 'ui'],
   presentation: ['presentation'],
@@ -23,9 +23,9 @@ export function boundaryViolations(file: string, source: string): string[] {
   const parsed = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, file.endsWith('tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
   function checkImport(specifier: string, typeOnly: boolean) {
     if (layer === 'hosted' && typeOnly && specifier === '../../../shared/contracts.ts') return;
-    if (typeOnly && ['app', 'preview', 'presentation', 'session'].includes(layer) && specifier === '../../../generated/presentation.d.ts') return;
+    if (typeOnly && ['app', 'fixtures', 'presentation', 'session'].includes(layer) && specifier === '../../../generated/presentation.d.ts') return;
     if (layer === 'app' && specifier === '../../../generated/sdk-identity.ts') return;
-    if (layer === 'preview' && /^\.\.\/\.\.\/\.\.\/fixtures\/foundations-opening\/(opening-seat0|presentation)\.json$/.test(specifier)) return;
+    if (layer === 'fixtures' && /^\.\.\/\.\.\/\.\.\/fixtures\/foundations-opening\/(opening-seat0|presentation)\.json$/.test(specifier)) return;
     if (specifier.startsWith('.')) {
       const path = file.split('/').slice(0, -1);
       for (const part of specifier.split('/')) {
@@ -40,12 +40,12 @@ export function boundaryViolations(file: string, source: string): string[] {
       return;
     }
     if (specifier === '@multiverse/game-ui') {
-      if (!['app', 'preview', 'features', 'presentation'].includes(layer) || (layer === 'presentation' && !typeOnly)) issues.push('Shared presentation runtime belongs in UI composition');
+      if (!['app', 'features', 'presentation'].includes(layer) || (layer === 'presentation' && !typeOnly)) issues.push('Shared presentation runtime belongs in UI composition');
       return;
     }
     if (specifier.startsWith('@multiverse/game-server-sdk')) {
       if (!['@multiverse/game-server-sdk', '@multiverse/game-server-sdk/browser'].includes(specifier)) issues.push('Only public SDK entrypoints are permitted');
-      if (!['app', 'preview', 'session', 'presentation', 'decisions'].includes(layer) || (!typeOnly && !canEffect)) issues.push('SDK runtime belongs only in session/effects');
+      if (!['app', 'fixtures', 'session', 'presentation', 'decisions'].includes(layer) || (!typeOnly && !canEffect)) issues.push('SDK runtime belongs only in session/effects');
       return;
     }
     if (pure || !['react', 'react-dom/client', 'react-router'].includes(specifier)) issues.push(`Forbidden external import: ${specifier}`);

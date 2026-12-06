@@ -273,6 +273,35 @@ pub(super) fn chosen(
     if from == kir::SelectionZone::Hand && !matches!(to, Destination::Battlefield { .. }) {
         return Err(operand("chosen_cards", "hand_destination"));
     }
+    // CR 608.2d: cards chosen at random from your graveyard, a public pool,
+    // are picked by the one random choice and then moved together.
+    if random {
+        let you = PlayerExpr::you(cx.context);
+        let chosen = cx.vars.bind();
+        return Ok(Some(Instruction::Kernel {
+            node: kir::Node::Choose {
+                var: chosen.id(),
+                chooser: kir::ChoiceBy::Random {
+                    player: you.clone(),
+                },
+                domain: kir::ChoiceDomain::Objects {
+                    set: SetExpr::Matching {
+                        zone: kir::ZoneExpr::Graveyard { of: you },
+                        filter,
+                    },
+                    minimum: Amount::fixed(i64::from(count)),
+                    maximum: Amount::fixed(i64::from(count)),
+                },
+                body: Box::new(kir::Node::Do(Verb::Move {
+                    what: SetExpr::Pool {
+                        pool: kir::Ref::BoundVar { id: chosen.id() },
+                    },
+                    to,
+                })),
+            },
+            source_block: cx.source_block,
+        }));
+    }
     Ok(Some(cx.act(Verb::Search {
         player: PlayerExpr::you(cx.context),
         search: kir::SearchSpec {
@@ -283,7 +312,6 @@ pub(super) fn chosen(
             reveal: false,
             from,
             optional: up_to,
-            random,
         },
     })))
 }

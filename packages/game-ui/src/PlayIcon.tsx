@@ -1,7 +1,7 @@
 import type { PlayIconName as Name } from './play-model.ts';
 
 // Simple decorative glyphs; every badge also carries its name in text.
-const PATHS: Record<Name, string> = {
+const PATHS: Record<Name, string | { readonly d: string; readonly evenodd: true }> = {
   poison: 'M12 2.5c-2.9 4.1-6 7.6-6 11.2a6 6 0 0 0 12 0c0-3.6-3.1-7.1-6-11.2Zm-2 12.3a1.6 1.6 0 1 1 0-3.2 1.6 1.6 0 0 1 0 3.2Zm4 0a1.6 1.6 0 1 1 0-3.2 1.6 1.6 0 0 1 0 3.2Zm-3.2 2.4h2.4v1.4h-2.4z',
   energy: 'M13.5 2 5 13.5h5.8L9.8 22 19 9.8h-6z',
   experience: 'm12 2.8 2.7 5.9 6.4.6-4.8 4.3 1.4 6.3L12 16.6l-5.7 3.3 1.4-6.3-4.8-4.3 6.4-.6z',
@@ -26,8 +26,21 @@ const PATHS: Record<Name, string> = {
   // A card outline with a plus: put a card or token here.
   token: 'M7 2h10a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2Zm0 2v16h10V4zm4 4h2v3h3v2h-3v3h-2v-3H8v-2h3z',
   link: 'M11 17H7q-2.075 0-3.537-1.463T2 12t1.463-3.537T7 7h4v2H7q-1.25 0-2.125.875T4 12t.875 2.125T7 15h4zm-3-4v-2h8v2zm5 4v-2h4q1.25 0 2.125-.875T20 12t-.875-2.125T17 9h-4V7h4q2.075 0 3.538 1.463T22 12t-1.463 3.538T17 17z',
+  // Ongoing effects: helps, hinders, locked abilities, a combat ban, no life
+  // gain, a damage rule, a play permission and a changed object or move.
+  up: 'M11 20V7.8l-5.6 5.6L4 12l8-8 8 8-1.4 1.4L13 7.8V20z',
+  down: 'M13 4v12.2l5.6-5.6L20 12l-8 8-8-8 1.4-1.4 5.6 5.6V4z',
+  lock: 'M7 10V8a5 5 0 0 1 10 0v2h1a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1Zm2 0h6V8a3 3 0 0 0-6 0z',
+  ban: 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm0 2a8 8 0 0 1 6.3 12.9L7.1 5.7A8 8 0 0 1 12 4ZM4 12a8 8 0 0 1 1.7-4.9l11.2 11.2A8 8 0 0 1 4 12Z',
+  nolife: { d: 'M12 21 10.6 19.7C5.4 15 2 11.9 2 8.1 2 5 4.4 2.6 7.5 2.6c1.7 0 3.4.8 4.5 2.1 1.1-1.3 2.8-2.1 4.5-2.1C19.6 2.6 22 5 22 8.1c0 3.8-3.4 6.9-8.6 11.6ZM3.4 2 22 20.6 20.6 22 2 3.4Z', evenodd: true },
+  bolt: 'M13.5 2 5 13.5h5.8L9.8 22 19 9.8h-6z',
+  play: 'M7 4.5v15l12-7.5z',
+  shift: 'M16 3l5 5-5 5V9H4V7h12zM8 11v4h12v2H8v4l-5-5z',
 };
 
 export function PlayIcon({ name, className }: { name: Name; className?: string | undefined }) {
-  return <svg className={className} viewBox="0 0 24 24" width="1em" height="1em" aria-hidden="true" focusable="false"><path fill="currentColor" d={PATHS[name]} /></svg>;
+  const path = PATHS[name];
+  return <svg className={className} viewBox="0 0 24 24" width="1em" height="1em" aria-hidden="true" focusable="false">{typeof path === 'string'
+    ? <path fill="currentColor" d={path} />
+    : <path fill="currentColor" fillRule="evenodd" d={path.d} />}</svg>;
 }

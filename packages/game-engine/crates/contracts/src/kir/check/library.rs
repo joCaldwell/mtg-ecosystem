@@ -58,7 +58,11 @@ impl Walk<'_, '_> {
     /// `maximum` cards with the stated qualities, may reveal them, and puts
     /// them into one destination. CR 701.23b, d: with no stated quality
     /// ("a card") the player must find as many as possible; with one they
-    /// may find fewer. The shuffle that follows is its own verb.
+    /// may find fewer. A counted maximum ("up to X basic land cards, where X
+    /// is ...") is read once when the search begins (CR 608.2h); it is
+    /// admitted for one ungrouped search for a stated quality, so finding
+    /// fewer stays the searcher's choice. The shuffle that follows is its
+    /// own verb.
     pub(super) fn audit_search(
         &self,
         player: &PlayerExpr,
@@ -67,12 +71,16 @@ impl Walk<'_, '_> {
         if search.from != SelectionZone::Library {
             return self.audit_selection(player, search);
         }
-        if search.optional || search.random {
-            return unaudited("optional or random library search");
+        if search.optional {
+            return unaudited("optional library search");
         }
         let target_controller = self.library_player(player)?;
         Self::library_card_filter(&search.filter)?;
-        Self::fixed_at_least(&search.maximum, 1, "search maximum")?;
+        if search.maximum.as_fixed().is_some() {
+            Self::fixed_at_least(&search.maximum, 1, "search maximum")?;
+        } else if search.group.is_some() || search.filter.0.is_empty() {
+            return unaudited("computed search maximum");
+        }
         if search
             .maximum
             .as_fixed()
@@ -152,20 +160,6 @@ impl Walk<'_, '_> {
     fn audit_selection(&self, player: &PlayerExpr, search: &SearchSpec) -> Result<(), KirError> {
         if self.library_player(player)? || search.reveal || search.group.is_some() {
             return unaudited("resolution card choice player");
-        }
-        // CR 608.2d: a random selection takes as many as it can from a
-        // public graveyard; nobody chooses.
-        if search.random {
-            if search.from != SelectionZone::Graveyard || search.optional {
-                return unaudited("random card selection");
-            }
-            Self::library_card_filter(&search.filter)?;
-            Self::fixed_at_least(&search.maximum, 1, "random selection maximum")?;
-            return match &search.to {
-                Destination::OwnerHand => Ok(()),
-                Destination::Battlefield { controller, .. } if controller == player => Ok(()),
-                _ => unaudited("random card selection destination"),
-            };
         }
         Self::library_card_filter(&search.filter)?;
         Self::fixed_at_least(&search.maximum, 1, "card choice maximum")?;

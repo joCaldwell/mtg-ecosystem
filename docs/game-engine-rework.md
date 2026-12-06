@@ -31,7 +31,7 @@ deck-distance ordering are historical.
   and mechanic-named variants of `Verb`, `DelayedEvent`, `ProposedEvent`,
   `Reason` and interpreter stages. Only declared, non-decomposable
   rules-defined primitives become `BuiltinId` permits, each with its CR citation.
-  A PR that raises a guardrail count is a review blocker. Coverage never
+  A guardrail count above the merge base fails the gate. Coverage never
   justifies a shim: a family that cannot migrate cleanly rejects explicitly and
   re-earns support through the one path.
 - **Rust is the sole semantic authority.** TypeScript owns the printed language:

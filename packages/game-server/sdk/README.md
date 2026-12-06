@@ -11,27 +11,19 @@ Production App composition is a separate
 
 ## Build and verify
 
-From repository root, with pinned Node; the native owner builds the executable
-separately ([manual](AGENTS.md)):
+From repository root, with pinned Node and no Rust:
 
 ```sh
 sh scripts/engine-env.sh npm --prefix packages/game-server/sdk ci --workspaces=false --ignore-scripts
-MTG_SERVER_BIN=/absolute/mtg-server \
+sh scripts/engine-env.sh npm --prefix packages/game-server/sdk run build --workspaces=false
 sh scripts/engine-env.sh npm --prefix packages/game-server/sdk run verify --workspaces=false
 ```
 
-Alternatively supply both `MTG_SERVER_SCHEMA` and `MTG_SERVER_BOOTSTRAP_SCHEMA`
-as source-qualified exports. Executable mode calls `schema` and `bootstrap-schema`
-(default `../../../target/debug/mtg-server` relative to this package).
-`MTG_SERVER_OUTPUT` is a generator-test override; `verify` uses the ignored
-`generated/` so all checks consume one output.
-
-`build:browser` generates declarations, route data and standalone Ajv validators
-(no runtime schema compilation, Node globals or unsafe-eval) and publishes only
-complete output. `verify` repeats the build, strict types and transport/generator
-tests and writes `generated/verification.{json,log}`;
-`generated/generation.json` and `dist/build.json` pin inputs and bytes. Changed
-native exports or SDK source need explicit regeneration.
+`schema/` tracks exact `mtg-server schema`/`bootstrap-schema` output (a Rust host
+test catches drift). `build` writes ignored `generated/` (declarations, routes,
+standalone Ajv validators; no runtime compilation or unsafe-eval) and `dist/` when
+any digest is stale; `generation.json` and `build.json` pin inputs and bytes.
+`verify` adds strict types and tests, writing `generated/verification.{json,log}`.
 
 ## Use
 
@@ -61,16 +53,16 @@ The Node-only `./presentation-producer` export checks pinned source identities v
 
 ## Browser proofs
 
-After an explicit build, use the locked browsers (downloads are separate setup):
+Use the locked browsers (downloads are separate setup):
 
 ```sh
 sh scripts/engine-env.sh node packages/game-server/sdk/node_modules/playwright/cli.js install chromium firefox
 sh scripts/engine-env.sh npm --prefix packages/game-server/sdk run test:browser --workspaces=false
 ```
 
-The synthetic loopback harness exercises production ESM under restrictive CSP with
-no inline scripts or unsafe-eval, writing versions/hashes to create-new
-`generated/browser-proof-*.json`; it proves no Rust hosting or seat isolation.
+The synthetic loopback harness exercises production ESM under restrictive CSP,
+writing create-new `generated/browser-proof-*.json`; it proves no Rust hosting or
+seat isolation.
 
 Read-only real-host proof requires an independently running compatible host kept
 at opening. Pass only individual private seat files, never issued registry files:

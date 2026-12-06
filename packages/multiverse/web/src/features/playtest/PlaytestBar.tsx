@@ -1,9 +1,12 @@
 import { useEffect, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from "react";
+import {
+  TableBar, TableBarBack, TableBarButton, TableBarIcon, TableBarLabel, TableBarPrimary, TableBarRule, TableMenu, TableSteps,
+  useTableMenu, type TableMenuItem,
+} from "@multiverse/game-ui";
 import type { DeckCard, Mode, PlaytestAction, PlaytestView } from "../../api/client.ts";
 import { href } from "../../app/routes.ts";
 import { artCredit, creditedArt } from "../../domain/art.ts";
 import { Chevron } from "../../ui/index.ts";
-import { BarMenu, Keys, useBarMenu, type BarItem } from "./BarMenu.tsx";
 import { STEPS, nextTurn, passed, stepBack, stepForward, stepTo, type TrackToggles } from "./phaseTrack.ts";
 import type { DayNight } from "./playAdapter.ts";
 import { allKept, openingOf, opponentsOf, ownedIds, seatName } from "./playModel.ts";
@@ -19,59 +22,17 @@ const SAVING_AFTER_MS = 600;
 const SETTLED_FOR_MS = 6000;
 const SEAT_COUNTS = ["0", "1", "2", "3", "4", "5"] as const;
 
-const ICONS = {
-  left: <path d="M9.5 4 5.5 8l4 4" />,
-  undo: <path d="M5.5 4 2.5 7l3 3M2.5 7h7a3.25 3.25 0 0 1 0 6.5H7" />,
-  redo: <path d="M10.5 4l3 3-3 3M13.5 7h-7a3.25 3.25 0 0 0 0 6.5H9" />,
-  dice: <><rect x="2.5" y="2.5" width="11" height="11" rx="2.5" />{[[5.6, 5.6], [10.4, 5.6], [8, 8], [5.6, 10.4], [10.4, 10.4]]
-    .map(([cx, cy]) => <circle key={`${cx} ${cy}`} cx={cx} cy={cy} r=".95" fill="currentColor" />)}</>,
-  notes: <path d="M4.5 2.5h7v11L8 11l-3.5 2.5z" />,
-  log: <><path d="M6 4.5h7.5M6 8h7.5M6 11.5h7.5" />{[4.5, 8, 11.5].map((cy) => <circle key={cy} cx="3" cy={cy} r=".8" fill="currentColor" />)}</>,
-  more: <>{[3.5, 8, 12.5].map((cx) => <circle key={cx} cx={cx} cy="8" r=".9" fill="currentColor" />)}</>,
-  gear: <><circle cx="8" cy="8" r="2.2" /><path d="M8 1.8v1.7M8 12.5v1.7M14.2 8h-1.7M3.5 8H1.8M12.4 3.6l-1.2 1.2M4.8 11.2l-1.2 1.2M12.4 12.4l-1.2-1.2M4.8 4.8 3.6 3.6" /><circle cx="8" cy="8" r="4.6" /></>,
-  sun: <><circle cx="8" cy="8" r="2.7" /><path d="M8 1.8v1.6M8 12.6v1.6M1.8 8h1.6M12.6 8h1.6M3.6 3.6l1.1 1.1M11.3 11.3l1.1 1.1M3.6 12.4l1.1-1.1M11.3 4.7l1.1-1.1" /></>,
-  moon: <path d="M12.9 9.7A5.2 5.2 0 1 1 6.3 3.1a4.1 4.1 0 0 0 6.6 6.6z" />,
-  trophy: <path d="M5 2.5h6v3.5a3 3 0 0 1-6 0zM5 4H2.8a2 2 0 0 0 2.4 2.6M11 4h2.2a2 2 0 0 1-2.4 2.6M8 9v2.5M5.5 13.5h5" />,
-};
-type BarIconName = keyof typeof ICONS;
-
-function BarIcon({ name, className }: { name: BarIconName; className?: string }) {
-  return <svg className={`${styles.icon} ${className ?? ""}`} viewBox="0 0 16 16" aria-hidden="true">{ICONS[name]}</svg>;
-}
-
 /** The way back: chevron, commander art and deck name are one link to the
  * deck. Partners overlap; a deck without credited art shows its initial. */
 export function Identity({ deckId, name, commanders }: { deckId: number; name: string; commanders: readonly DeckCard[] }) {
-  const art = creditedArt(commanders);
-  const [failed, setFailed] = useState<string[]>([]);
-  const shown = art.filter((a) => !failed.includes(a.oracle_id));
-  return (
-    <a className={styles.identity} href={href({ page: "deck", deckId })} aria-label={`Back to ${name}`}>
-      <BarIcon name="left" className={styles.back} />
-      <span className={styles.avatars}>
-        {shown.length ? shown.map((a) => (
-          <span key={a.oracle_id} className={styles.avatar} title={artCredit(a, false)}>
-            <img src={a.image_art_crop} alt="" decoding="async" width="626" height="457"
-              onError={() => setFailed((f) => [...f, a.oracle_id])} />
-          </span>
-        )) : <span className={styles.avatar} data-empty="">{[...name.trim()][0]?.toUpperCase() ?? ""}</span>}
-      </span>
-      <span className={styles.title}>{name}</span>
-    </a>
-  );
+  const art = creditedArt(commanders).map((a) => ({ key: a.oracle_id, src: a.image_art_crop, title: artCredit(a, false) }));
+  return <TableBarBack href={href({ page: "deck", deckId })} label={`Back to ${name}`} name={name} art={art} />;
 }
 
 /** The playtest bar: the way back, the turn in the middle, the table's
  * controls at the end. */
 export function BarShell({ identity, center, end, seat }: { identity: ReactNode; center?: ReactNode; end?: ReactNode; seat?: number }) {
-  return (
-    <header className={styles.bar} data-seat={seat || undefined}
-      style={seat ? { "--seat": `var(--game-seat-${seat})` } as CSSProperties : undefined}>
-      <div className={styles.start}>{identity}</div>
-      <div className={styles.center}>{center}</div>
-      <div className={styles.end}>{end}</div>
-    </header>
-  );
+  return <TableBar seat={seat} start={identity} center={center} end={end} />;
 }
 
 export interface TableBarProps {
@@ -109,7 +70,7 @@ export interface TableBarProps {
   onDayNight: (value: DayNight) => void;
 }
 
-export function TableBar(p: TableBarProps) {
+export function PlaytestBar(p: TableBarProps) {
   const v = p.view, s = v.session, f = s.frame;
   const mine = p.side ? { seat: p.side } : {};
   const library = ownedIds(v, "library", p.side).length;
@@ -120,9 +81,9 @@ export function TableBar(p: TableBarProps) {
   const seat = p.live && p.won === null && active > 0 ? active : 0;
 
   const center = p.won !== null ? <>
-    <span className={styles.won}><BarIcon name="trophy" />Won on turn {p.won}</span>
-    <span className={styles.rule} />
-    <button type="button" className={styles.go} disabled={p.busy} onClick={p.onNewGame}>New game<Keys keys={["⇧", "N"]} /></button>
+    <span className={styles.won}><TableBarIcon name="trophy" />Won on turn {p.won}</span>
+    <TableBarRule />
+    <TableBarPrimary keys={["⇧", "N"]} disabled={p.busy} onClick={p.onNewGame}>New game</TableBarPrimary>
   </> : p.live ? <Track {...p} seat={seat} attacking={seated ? attacking : null} />
     : <Opening view={v} side={p.side} />;
 
@@ -131,18 +92,17 @@ export function TableBar(p: TableBarProps) {
       <SaveState busy={p.busy} status={p.status} error={p.error} failure={p.failure} landed={p.landed}
         onRetry={p.onRetrySave} onReload={p.onReload} />
       <StaleDeck stale={p.deckRevision !== s.deck_revision} revision={p.deckRevision} onNewGame={p.onNewGame} />
-      <button type="button" className={styles.icon32} aria-label="Undo" title="Undo (Z)" disabled={p.busy || !v.computed.can_undo}
-        onClick={() => p.act({ type: "undo" })}><BarIcon name="undo" /></button>
-      <button type="button" className={styles.icon32} aria-label="Redo" title="Redo (Shift+Z)" disabled={p.busy || !v.computed.can_redo}
-        onClick={() => p.act({ type: "redo" })}><BarIcon name="redo" /></button>
-      <span className={styles.rule} />
-      <button type="button" className={styles.icon32} aria-label="Roll dice" title="Roll dice (R)" onClick={() => p.onDialog("roll")}>
-        <BarIcon name="dice" /></button>
-      <button type="button" className={styles.icon32} aria-label="Notes" title="Notes" aria-pressed={p.drawer === "notes"}
-        onClick={() => p.onDrawer(p.drawer === "notes" ? null : "notes")}><BarIcon name="notes" /></button>
-      <button type="button" className={styles.icon32} aria-label="Log" title="Log" aria-pressed={p.drawer === "log"}
-        onClick={() => p.onDrawer(p.drawer === "log" ? null : "log")}><BarIcon name="log" /></button>
-      <span className={styles.rule} />
+      <TableBarButton icon="undo" label="Undo" title="Undo (Z)" disabled={p.busy || !v.computed.can_undo}
+        onClick={() => p.act({ type: "undo" })} />
+      <TableBarButton icon="redo" label="Redo" title="Redo (Shift+Z)" disabled={p.busy || !v.computed.can_redo}
+        onClick={() => p.act({ type: "redo" })} />
+      <TableBarRule />
+      <TableBarButton icon="dice" label="Roll dice" title="Roll dice (R)" onClick={() => p.onDialog("roll")} />
+      <TableBarButton icon="notes" label="Notes" aria-pressed={p.drawer === "notes"}
+        onClick={() => p.onDrawer(p.drawer === "notes" ? null : "notes")} />
+      <TableBarButton icon="log" label="Log" aria-pressed={p.drawer === "log"}
+        onClick={() => p.onDrawer(p.drawer === "log" ? null : "log")} />
+      <TableBarRule />
       <Settings {...p} />
       <GameMenu {...p} disabled={!p.live || p.busy} mine={mine} library={library} />
     </>} />;
@@ -165,7 +125,7 @@ function Track(p: TableBarProps & { seat: number; attacking: boolean | null }) {
     setAt({ x: e.clientX, y: e.clientY });
   }
   const step = (to: typeof phase) => { const action = stepTo(phase, to, t); if (action) p.act(action); };
-  const items: BarItem[] = [
+  const items: TableMenuItem[] = [
     { kind: "action", id: "next", label: "Next step", keys: ["Space"], disabled: p.busy, onSelect: () => p.act(stepForward(phase, t)) },
     { kind: "action", id: "previous", label: "Previous step", keys: ["⇧", "Space"], disabled: p.busy || !stepBack(phase, t),
       onSelect: () => { const back = stepBack(phase, t); if (back) p.act(back); } },
@@ -176,23 +136,15 @@ function Track(p: TableBarProps & { seat: number; attacking: boolean | null }) {
   ];
   return (
     <div className={styles.turnRow} onContextMenu={openMenu}>
-      {p.seat > 0 && <><span className={styles.who}>{seatName(p.view, p.seat)}</span><span className={styles.rule} /></>}
-      <span className={styles.turn}>Turn <b>{f.turn}</b></span>
+      {p.seat > 0 && <><span className={styles.who}>{seatName(p.view, p.seat)}</span><TableBarRule className={styles.narrowHidden} /></>}
+      <TableBarLabel>Turn <b>{f.turn}</b></TableBarLabel>
       <DayNightMark value={(f.day_night ?? "neither") as DayNight} />
-      <div className={styles.track} role="group" aria-label="Steps of the turn">
-        {STEPS.map((x) => (
-          <button key={x.id} type="button" className={styles.step} disabled={p.busy && x.id !== phase}
-            aria-current={x.id === phase ? "step" : undefined} data-passed={passed(x.id, phase) || undefined}
-            data-skipped={(t.skip && (x.id === "upkeep" || x.id === "end")) || undefined}
-            onClick={() => step(x.id)}>
-            {x.label}{x.key && <Keys keys={[x.key]} />}
-          </button>
-        ))}
-      </div>
-      <span className={styles.rule} />
-      <button type="button" className={styles.go} disabled={p.busy} onClick={() => p.act(nextTurn(t))}>
-        Next turn<Keys keys={["N"]} />
-      </button>
+      <TableSteps label="Steps of the turn" onStep={(id) => step(id as typeof phase)} steps={STEPS.map((x) => ({
+        id: x.id, label: x.label, key: x.key, current: x.id === phase, passed: passed(x.id, phase),
+        skipped: t.skip && (x.id === "upkeep" || x.id === "end"), disabled: p.busy && x.id !== phase,
+      }))} />
+      <TableBarRule className={styles.narrowHidden} />
+      <TableBarPrimary keys={["N"]} disabled={p.busy} onClick={() => p.act(nextTurn(t))}>Next turn</TableBarPrimary>
       {/* With opponents at the table, Combat damage keeps its place after
           Next turn, so nothing moves when attackers appear. */}
       {p.attacking !== null && <span className={styles.combat} data-idle={!p.attacking || undefined} inert={!p.attacking}>
@@ -200,7 +152,7 @@ function Track(p: TableBarProps & { seat: number; attacking: boolean | null }) {
           onClick={() => p.act({ type: "combat-damage" })}>Combat damage</button>
       </span>}
       <span ref={point} className={styles.point} style={at ? { left: at.x, top: at.y } : undefined} />
-      <BarMenu label="Steps" items={items} open={at !== null} anchor={at ? point.current : null} enter={enter} align="start"
+      <TableMenu label="Steps" items={items} open={at !== null} anchor={at ? point.current : null} enter={enter} align="start"
         onClose={() => setAt(null)} restore={() => opener.current} />
     </div>
   );
@@ -209,7 +161,7 @@ function Track(p: TableBarProps & { seat: number; attacking: boolean | null }) {
 /** The game's day or night (CR 731.1), named beside the turn once set. */
 function DayNightMark({ value }: { value: DayNight }) {
   if (value === "neither") return null;
-  return <span className={styles.dayNight} data-state={value}><BarIcon name={value === "day" ? "sun" : "moon"} />{value === "day" ? "Day" : "Night"}</span>;
+  return <span className={styles.dayNight} data-state={value}><TableBarIcon name={value === "day" ? "sun" : "moon"} />{value === "day" ? "Day" : "Night"}</span>;
 }
 
 /** Before the table is played: the shown side's opening hand, or how many
@@ -220,14 +172,14 @@ function Opening({ view, side }: { view: PlaytestView; side: number }) {
     const seats = [0, ...opponentsOf(view).map((_, i) => i + 1)].filter((seat) => openingOf(view, seat));
     const kept = seats.filter((seat) => openingOf(view, seat)?.stage === "playing").length;
     return <div className={styles.opening}>
-      <span className={styles.turn}><b>Opening hands</b></span><span className={styles.rule} />
-      <span className={styles.turn}><b>{kept}</b> of {seats.length} kept</span>
+      <TableBarLabel><b>Opening hands</b></TableBarLabel><TableBarRule />
+      <TableBarLabel><b>{kept}</b> of {seats.length} kept</TableBarLabel>
     </div>;
   }
   // The mulligans and any bottom choice sit under the hand.
   return <div className={styles.opening}>
     {side > 0 && <span className={styles.who} style={{ "--seat": `var(--game-seat-${side})` } as CSSProperties}>{seatName(view, side)}</span>}
-    <span className={styles.turn}><b>Opening hand</b></span>
+    <TableBarLabel><b>Opening hand</b></TableBarLabel>
   </div>;
 }
 
@@ -255,14 +207,14 @@ function SaveState({ busy, status, error, failure, landed, onRetry, onReload }: 
     return () => clearTimeout(timer);
   }, [landed]);
   const failed = !saving && (status === "failed" || !!error);
-  const m = useBarMenu();
+  const m = useTableMenu();
   const line = saving ? (slow ? "Saving…" : "")
     : failed || landed === null || settled ? "" : landed ? "Last action saved" : "Last action not saved";
   return <>
     <span className={styles.saving} role="status">{line}</span>
     {failed && <>
       <button type="button" className={styles.fail} {...m.trigger}>Not saved<Chevron /></button>
-      <BarMenu label="Not saved" {...m.menu} note={error ?? undefined} items={[
+      <TableMenu label="Not saved" {...m.menu} note={error ?? undefined} items={[
         ...(failure === "ui" ? [{ kind: "action" as const, id: "retry", label: "Retry save", onSelect: onRetry }] : []),
         { kind: "action", id: "reload", label: "Reload saved table", onSelect: onReload },
       ]} />
@@ -273,11 +225,11 @@ function SaveState({ busy, status, error, failure, landed, onRetry, onReload }: 
 /** The saved deck changed after this test began: continue, or start over with it. */
 function StaleDeck({ stale, revision, onNewGame }: { stale: boolean; revision: number; onNewGame: () => void }) {
   const [continued, setContinued] = useState<number | null>(null);
-  const m = useBarMenu();
+  const m = useTableMenu();
   if (!stale || continued === revision) return null;
   return <>
     <button type="button" className={styles.stale} {...m.trigger}>Deck changed<Chevron /></button>
-    <BarMenu label="Deck changed" {...m.menu} items={[
+    <TableMenu label="Deck changed" {...m.menu} items={[
       { kind: "action", id: "continue", label: "Continue this test", onSelect: () => setContinued(revision) },
       { kind: "action", id: "restart", label: "New game with the saved deck", onSelect: onNewGame },
     ]} />
@@ -286,8 +238,8 @@ function StaleDeck({ stale, revision, onNewGame }: { stale: boolean; revision: n
 
 const DAY_NIGHT: { value: DayNight; label: ReactNode }[] = [
   { value: "neither", label: "Neither" },
-  { value: "day", label: <><BarIcon name="sun" />Day</> },
-  { value: "night", label: <><BarIcon name="moon" />Night</> },
+  { value: "day", label: <><TableBarIcon name="sun" />Day</> },
+  { value: "night", label: <><TableBarIcon name="moon" />Night</> },
 ];
 
 const RULES: readonly { value: Mode; label: string }[] = [{ value: "commander", label: "Commander" }, { value: "practice", label: "Practice" }];
@@ -306,28 +258,30 @@ function chooseRule(view: PlaytestView, busy: boolean, act: (action: PlaytestAct
 export function RuleMenu({ view, busy, act, className }: {
   view: PlaytestView; busy: boolean; act: (action: PlaytestAction) => void; className: string;
 }) {
-  const m = useBarMenu();
+  const m = useTableMenu();
   const mode = view.session.frame.opening.mode;
   const label = RULES.find((r) => r.value === mode)?.label ?? "Commander";
   return <>
     <button type="button" className={className} aria-label={`Mulligans: ${label}`} {...m.trigger}>{label}<Chevron /></button>
-    <BarMenu label="Mulligans" {...m.menu} align="start" placement="above" className={styles.menuNarrow}
+    <TableMenu label="Mulligans" {...m.menu} align="start" placement="above" narrow
       items={RULES.map((r) => ({ kind: "choice", id: r.value, label: r.label, checked: r.value === mode,
         onSelect: () => chooseRule(view, busy, act, r.value) }))} />
   </>;
 }
 
 function Settings(p: TableBarProps) {
-  const m = useBarMenu();
+  const m = useTableMenu();
   const day = (p.view.session.frame.day_night ?? "neither") as DayNight;
   const started = p.view.session.frame.opening.stage === "playing";
   const mode = p.view.session.frame.opening.mode;
   return <>
-    <button type="button" className={styles.icon32} aria-label="Settings" title="Settings" {...m.trigger}><BarIcon name="gear" /></button>
-    <BarMenu label="Settings" {...m.menu} items={[
+    <TableBarButton icon="gear" label="Settings" {...m.trigger} />
+    <TableMenu label="Settings" {...m.menu} variant="settings" items={[
+      { kind: "heading", id: "game", label: "Game" },
       { kind: "radio", id: "mulligans", label: "Mulligans", value: mode, disabled: started, options: RULES,
         onChange: (value) => chooseRule(p.view, p.busy, p.act, value) },
       { kind: "separator", id: "rule-mulligans" },
+      { kind: "heading", id: "table", label: "Table" },
       { kind: "radio", id: "cards", label: "Cards", value: p.settings.textCards ? "text" : "images",
         options: [{ value: "images", label: "Images" }, { value: "text", label: "Text" }],
         onChange: (value) => p.onSettings({ ...p.settings, textCards: value === "text" }) },
@@ -345,11 +299,11 @@ function Settings(p: TableBarProps) {
 }
 
 function GameMenu(p: TableBarProps & { disabled: boolean; mine: { seat?: number }; library: number }) {
-  const m = useBarMenu();
+  const m = useTableMenu();
   const count = String(p.view.session.frame.opponents?.length ?? 0);
   return <>
-    <button type="button" className={styles.icon32} aria-label="Game" title="Game" {...m.trigger}><BarIcon name="more" /></button>
-    <BarMenu label="Game" {...m.menu} items={[
+    <TableBarButton icon="more" label="Game" {...m.trigger} />
+    <TableMenu label="Game" {...m.menu} items={[
       { kind: "action", id: "restart", label: "New game", keys: ["⇧", "N"], disabled: p.busy, onSelect: p.onNewGame },
       { kind: "radio", id: "opponents", label: "Opponents", value: count, disabled: p.busy,
         options: SEAT_COUNTS.map((n) => ({ value: n, label: n })), onChange: (n) => p.onOpponents(Number(n)) },

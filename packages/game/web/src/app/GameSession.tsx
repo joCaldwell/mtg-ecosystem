@@ -27,7 +27,7 @@ function OwnedGameSession({ gameId, bootstrapFile, headingLevel = 2, interactive
   useEffect(() => { void session.join(bootstrapFile); return () => session.stop(); }, [session, bootstrapFile]);
   return <LiveSessionTable session={session} snapshot={snapshot} headingLevel={headingLevel} interactive={interactive} {...(images ? { images } : {})} {...(account ? { account } : {})} />;
 }
-/** Router-free real session, separate from the captured preview. An imported
+/** Router-free real session, separate from the harness fixtures. An imported
  * bootstrap never selects a proxy target; the host explicitly selects gameId. */
 export function GameSession(props: GameSessionProps) {
   return /^[a-f0-9]{1,64}$/.test(props.gameId) ? <OwnedGameSession key={props.gameId} {...props} /> : <p role="alert">Game session is unavailable.</p>;

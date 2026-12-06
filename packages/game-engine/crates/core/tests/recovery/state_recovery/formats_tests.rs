@@ -38,11 +38,11 @@ use std::collections::BTreeSet;
 
 const OBSERVATION_PIN: (u32, &str) = (
     119,
-    "1eaf4697670532e4648da96c78cfb724aa2c977eb86cba43a8963e6f979b7901",
+    "7c263592a41bf3d018e0277490190c39c0d6cc951c7db348bcfd255a006adbcf",
 );
 const SNAPSHOT_PIN: (u32, &str) = (
     151,
-    "0922aa788ac19c3f3775d74e99346f54a3d75aecb5562fdcccdaf9236b320f23",
+    "f66dd9ce92d6eef48f1d9a0d4f6fe09f3b0f2da71b5cfd9e5b69db2f4cc09b97",
 );
 const WORK_PIN: (u32, &str) = (
     71,
@@ -571,7 +571,7 @@ fn library_entry_shapes() -> Vec<String> {
             "search",
             "search",
             serde_json::json!({
-                "chooser": PlayerId(0), "from": "library", "phase": phase,
+                "chooser": PlayerId(0), "from": "library", "maximum": 1, "phase": phase,
             }),
         )
     };
@@ -1076,7 +1076,7 @@ fn proliferate() -> Instruction {
         source_block: 0,
         node: Node::Choose {
             var: 0,
-            chooser: you.clone(),
+            chooser: mtg_contracts::kir::ChoiceBy::decision(you.clone()),
             domain: ChoiceDomain::Objects {
                 set: holders.clone(),
                 minimum: Amount::fixed(0),
@@ -1084,7 +1084,7 @@ fn proliferate() -> Instruction {
             },
             body: Box::new(Node::Choose {
                 var: 1,
-                chooser: you,
+                chooser: mtg_contracts::kir::ChoiceBy::decision(you),
                 domain: ChoiceDomain::Players {
                     players: holding.clone(),
                     minimum: Amount::fixed(0),
@@ -2737,10 +2737,10 @@ fn snapshot_shape_fingerprint_is_pinned_to_snapshot_version() {
         .chain([settled_action_shapes(), damage_settlement_shape(false), damage_settlement_shape(true)])
         .chain([
             pending_batch_shape(),
-            suspended_random_selection_shape(),
             suspended_evaluated_procedure_shape(),
             trigger_event_binding_shape(),
         ])
+        .chain(suspended_random_choice_shapes())
         .chain(new_trigger_evidence_shapes())
         .chain(retarget_shapes())
         .chain(linked_return_shapes())
@@ -3138,24 +3138,36 @@ fn linked_return_shapes() -> [String; 2] {
     [retained, serde_json::to_string(&sample).unwrap()]
 }
 
-// Cover the captured evaluator step even for a catalog without a
-// random-search fixture in this fingerprint suite.
-fn suspended_random_selection_shape() -> String {
+// Cover both suspended random-choice pools (a captured public pick and a
+// die roll) even for a catalog without a random fixture in this suite.
+fn suspended_random_choice_shapes() -> [String; 2] {
     let game = mid_resolution();
-    let mut sample: Value = serde_json::from_str(&game.snapshot().unwrap()).unwrap();
     let objects = [0, 1, 2].map(|card| Driver::object(&game, card));
-    let mut frame = serde_json::to_value(&game.state.rules.frame).unwrap();
-    frame["task"]["stage"] = serde_json::json!({
-        "stage": "step",
-        "progress": "sample_cards",
-        "player": PlayerId(0),
-        "pool": objects,
-        "sampling": { "stream": 5, "selected": [objects[0]] },
-    });
-    let decoded: Frame = serde_json::from_value(frame.clone()).unwrap();
-    assert_eq!(frame, serde_json::to_value(decoded).unwrap());
-    sample["state"]["frame"] = frame;
-    serde_json::to_string(&sample).unwrap()
+    let shape = |pool: Value, selected: Value| {
+        let mut sample: Value = serde_json::from_str(&game.snapshot().unwrap()).unwrap();
+        let mut frame = serde_json::to_value(&game.state.rules.frame).unwrap();
+        frame["task"]["stage"] = serde_json::json!({
+            "stage": "step",
+            "progress": "random_choice",
+            "player": PlayerId(0),
+            "pool": pool,
+            "sampling": { "stream": 5, "selected": selected },
+        });
+        let decoded: Frame = serde_json::from_value(frame.clone()).unwrap();
+        assert_eq!(frame, serde_json::to_value(decoded).unwrap());
+        sample["state"]["frame"] = frame;
+        serde_json::to_string(&sample).unwrap()
+    };
+    [
+        shape(
+            serde_json::json!({ "objects": objects }),
+            serde_json::json!([objects[0]]),
+        ),
+        shape(
+            serde_json::json!({ "die": { "sides": 20 } }),
+            serde_json::json!([]),
+        ),
+    ]
 }
 
 /// A native procedure continues the checked step in its parent frame.

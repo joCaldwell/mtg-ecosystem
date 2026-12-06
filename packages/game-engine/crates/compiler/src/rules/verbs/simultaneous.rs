@@ -119,11 +119,33 @@ pub(super) fn lower(cx: &mut StepCx<'_>, members: &[ast::Effect]) -> Result<Inst
     let mut operands = Vec::with_capacity(members.len());
     // CR 115.3, 120.2: damage clauses of one source are hits of one event.
     let mut damage: Option<(Ref, Vec<kir::DamageHit>)> = None;
+    // CR 122.6, 608.2c: counter clauses are parts of one placement.
+    let mut counters: Option<Vec<kir::CounterPart>> = None;
     for effect in members {
         let Instruction::Kernel { node, .. } = lower_step(cx, effect)?;
         let kir::Node::Do(verb) = node else {
             return Err(step("simultaneous", "unlowered"));
         };
+        if let Verb::PutCounters { parts } = verb {
+            if action.is_some() || damage.is_some() {
+                return Err(step("simultaneous", "mixed_verbs"));
+            }
+            let all = counters.get_or_insert_with(Vec::new);
+            for part in parts {
+                // One clause written twice is not two parts.
+                if all
+                    .iter()
+                    .any(|earlier| earlier.on == part.on && earlier.counter == part.counter)
+                {
+                    return Err(step("simultaneous", "repeated_counter_part"));
+                }
+                all.push(part);
+            }
+            continue;
+        }
+        if counters.is_some() {
+            return Err(step("simultaneous", "mixed_verbs"));
+        }
         if let Verb::Damage { source, hits } = verb {
             if action.is_some() {
                 return Err(step("simultaneous", "mixed_verbs"));
@@ -148,6 +170,9 @@ pub(super) fn lower(cx: &mut StepCx<'_>, members: &[ast::Effect]) -> Result<Inst
     }
     if let Some((source, hits)) = damage {
         return Ok(cx.act(Verb::Damage { source, hits }));
+    }
+    if let Some(parts) = counters {
+        return Ok(cx.act(Verb::PutCounters { parts }));
     }
     let action = action.expect("two members");
     let what = combine(operands).ok_or_else(|| step("simultaneous", "unlowered"))?;

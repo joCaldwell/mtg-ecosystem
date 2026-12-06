@@ -404,17 +404,13 @@ impl Strategy<'_> {
         }
         p.instructions.iter().any(|i| match i {
             // CR 122.1a: a -1/-1 counter shrinks its recipient.
-            kernel!(PutCounters {
-                on: target_object!(target_slot),
-                counter,
-                ..
-            }) if !matches!(
-                counter,
-                kir::CounterKind::MinusOneMinusOne | kir::CounterKind::Stun
-            ) =>
-            {
-                *target_slot == slot
-            }
+            kernel!(PutCounters { parts }) => parts.iter().any(|part| {
+                matches!(part.on, target_object!(target_slot) if target_slot == slot)
+                    && !matches!(
+                        part.counter,
+                        kir::CounterKind::MinusOneMinusOne | kir::CounterKind::Stun
+                    )
+            }),
             kernel!(InstallReplacement {
                 rule: kir::ReplacementRule::Destruction {
                     what: target_object!(target_slot)
@@ -1978,11 +1974,13 @@ impl Strategy<'_> {
                 block == Some(*source_block)
                     && matches!(node, kir::Node::Optional { node, .. } if matches!(
                         node.as_ref(),
-                        kir::Node::Do(kir::Verb::CreateTokens { .. }
-                            | kir::Verb::PutCounters {
-                                on: kir::SetExpr::Matching { zone: kir::ZoneExpr::Battlefield, .. },
-                                ..
-                            })
+                        kir::Node::Do(kir::Verb::CreateTokens { .. })
+                    ) || matches!(
+                        node.as_ref(),
+                        kir::Node::Do(kir::Verb::PutCounters { parts }) if parts.iter().any(|part| matches!(
+                            part.on,
+                            kir::SetExpr::Matching { zone: kir::ZoneExpr::Battlefield, .. }
+                        ))
                     ))
             })
         {
