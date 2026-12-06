@@ -8,6 +8,7 @@ import { admitsTablePick, chooseTablePick, draftedTablePicks, emptyTableDraft, o
 import { draftedPairs, pairTablePick, subjectSlots, tablePairing, type PairEnd, type PairSlot, type TablePairing } from '../../decisions/table-pairing.ts';
 import type { CommandSnapshot, DecisionIntent } from '../../session/command.ts';
 import { liveDecisionBinding, originalDecisionIntent, type LiveDecisionDraft } from '../../session/live-decision.ts';
+import { effectsPanel, effectsPanelAfter } from './effects-panel.ts';
 import { decisionImage, stackAliases, type PrintedSource, type View } from '../../presentation/live-play.ts';
 import { LiveDecision } from './LiveDecision.tsx';
 import { LiveStops } from './LiveStops.tsx';
@@ -28,7 +29,7 @@ const NONE: ReadonlySet<string> = new Set();
  * Nothing here decides legality. */
 const NO_PRINTED: ReadonlyMap<string, PrintedSource> = new Map();
 
-export function LivePlayTable({ model, view, draft, request, enabled, onIntent, status, command, stops, onStopsChange, effectsOpen: initiallyOpen = true, onEffectsOpenChange, effectMarks = false, onEffectMarksChange, printed = NO_PRINTED, coin, coinSources, onCoinDone, advise }: {
+export function LivePlayTable({ model, view, draft, request, enabled, onIntent, status, command, stops, onStopsChange, effectsOpen: wantedAtFirst = true, onEffectsOpenChange, effectMarks = false, onEffectMarksChange, printed = NO_PRINTED, coin, coinSources, onCoinDone, advise }: {
   readonly model: PlayTableModel;
   readonly view: View;
   /** The decision captured with its command context; see LiveDecisionDraft. */
@@ -45,8 +46,8 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   /** The viewer's phase stops, kept by the host in this browser only. */
   readonly stops: PriorityStops;
   readonly onStopsChange: (stops: PriorityStops) => void;
-  /** Whether the Effects panel starts open (it does unless the host says
-   * otherwise); the host keeps each open or close. */
+  /** Whether the Effects panel opens while there are effects (it does
+   * unless the host says the player closed it); the host keeps each open or close. */
   readonly effectsOpen?: boolean;
   readonly onEffectsOpenChange?: ((open: boolean) => void) | undefined;
   /** Ongoing effects show as marks on the table; the host keeps the choice. */
@@ -62,8 +63,14 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
 }) {
   const own = seatHandle(view.viewer);
   const cards = useMemo(() => tableCards(model), [model]);
-  const [effectsOpen, setOpen] = useState(initiallyOpen);
-  const setEffectsOpen = (open: boolean) => { setOpen(open); onEffectsOpenChange?.(open); };
+  // Open while there are effects, unless the player closed it; see effectsPanel.
+  const anyEffects = (model.effects?.length ?? 0) > 0;
+  const [wanted, setWanted] = useState(wantedAtFirst);
+  const [panel, setPanel] = useState(() => effectsPanel(wantedAtFirst, anyEffects));
+  const nextPanel = effectsPanelAfter(panel, wanted, anyEffects);
+  if (nextPanel !== panel) setPanel(nextPanel);
+  const effectsOpen = nextPanel.open;
+  const setEffectsOpen = (open: boolean) => { setWanted(open); setPanel({ open, any: anyEffects }); onEffectsOpenChange?.(open); };
   const effectsId = useId();
   const [hot, setHot] = useState<string | null>(null);
   const [focus, setFocus] = useState<string | null>(null);

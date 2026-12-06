@@ -59,7 +59,10 @@ pub enum VisibleDuration {
     /// ended as that turn began. This holds while no extra turns exist.
     UntilTurnOf { player: PlayerId },
     /// `turn` is the turn the effect was made in. It ends in the cleanup
-    /// step of `player`'s first turn numbered after `turn` (CR 514.2).
+    /// step of `player`'s first turn numbered after `turn` (CR 514.2). If
+    /// `player` leaves during that turn, the turn continues and its cleanup
+    /// step still ends it (CR 800.4j); if `player` leaves before that turn
+    /// begins, it ends as that turn would have begun (CR 800.4m).
     ThroughTurnOf { player: PlayerId, turn: u64 },
     /// CR 611.2b: lasts while `cond` holds, read with the effect's source
     /// and controller. A `pending` effect was created during the current

@@ -128,6 +128,8 @@ export interface PlayPlayer {
    * `{ zone: id }`, such as another player's creature attacking. */
   readonly id?: string;
   readonly name: string;
+  /** The player's commander or commanders, after the name on their chip. */
+  readonly commander?: string;
   readonly life: PlayAmount;
   readonly counters: readonly PlayBadge[];
   /** Commander damage the viewer has taken, one badge per commander. */
@@ -154,6 +156,8 @@ export interface PlaySeat {
   /** The seat's handle: drops on the seat arrive as `{ zone: id }`. */
   readonly id: string;
   readonly name: string;
+  /** The player's commander or commanders, after the name on their chip. */
+  readonly commander?: string;
   readonly life: PlayAmount;
   readonly counters: readonly PlayBadge[];
   /** Commander damage taken, one badge per commander. */
@@ -320,8 +324,8 @@ export interface PlaySettings {
   readonly textCards: boolean;
   /** Which click performs a card's primary action. */
   readonly activation: 'click' | 'double';
-  /** Ongoing effects show as marks on their cards, beside their players'
-   * life and, for table-wide rules, on the board. Off unless the host sets it. */
+  /** Ongoing effects show as marks on their cards and beside their players'
+   * life. Off unless the host sets it. */
   readonly effectMarks?: boolean;
 }
 
@@ -650,6 +654,6 @@ function playerSeat(player: PlayPlayer, cards: readonly PlayCard[]): PlaySeat {
     id: player.id ?? 'player', name: player.name, life: player.life, counters: player.counters, damage: player.damage ?? [],
     designations: player.designations, cards, attackers: player.attackers ?? 0, incoming: player.incoming ?? null,
     ...(player.hint ? { hint: player.hint } : {}), ...(player.tone !== undefined ? { tone: player.tone } : {}),
-    ...(player.active ? { active: true } : {}),
+    ...(player.active ? { active: true } : {}), ...(player.commander ? { commander: player.commander } : {}),
   };
 }

@@ -1,5 +1,4 @@
 .list { display: grid; gap: .5rem; }
-.empty { margin: 0; color: var(--game-muted); }
 .group { display: grid; gap: .125rem; }
 .heading { margin: 0 0 .125rem; color: var(--game-muted); font-size: var(--game-text-small); font-weight: 600; }
 .rows, .lines { display: grid; gap: .125rem; margin: 0; padding: 0; list-style: none; }
@@ -39,7 +38,9 @@
 }
 .body { display: grid; min-inline-size: 0; }
 .text { color: var(--game-text); line-height: 1.3; }
-.sub { overflow: hidden; color: var(--game-muted); font-size: var(--game-text-small); white-space: nowrap; text-overflow: ellipsis; }
+.sub { color: var(--game-muted); font-size: var(--game-text-small); overflow-wrap: anywhere; }
+/* In the panel a subline takes at most two lines; its full text is its title. */
+.row .sub { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
 .pending {
   margin-inline-start: .375rem;
   padding: 0 .3125rem;
@@ -60,10 +61,9 @@
 }
 .line:first-child { border-block-start: 0; }
 .line .art { inline-size: 1.75rem; margin-block-start: .125rem; }
-.line .sub { white-space: normal; }
 
-/* Effect marks: an icon pill per glyph in a card's badge column or on a
-   player's life ring, a floating pill per table-wide effect, and their tip. */
+/* Effect marks: an icon pill per glyph in a card's badge column or beside a
+   player's life ring, and their tip. */
 .mark {
   display: inline-flex;
   align-items: center;
@@ -78,33 +78,15 @@
   pointer-events: auto;
   cursor: default;
 }
-.mark[data-place='seat'] { justify-content: center; min-inline-size: 1.25rem; block-size: 1.25rem; min-block-size: 0; padding: 0 .1875rem; font-size: .75rem; }
-.mark[data-tone='good'], .rule[data-tone='good'] { border-color: var(--game-good); }
-.mark[data-tone='good'] > svg, .rule[data-tone='good'] > svg { color: var(--game-good); }
-.mark[data-tone='bad'], .rule[data-tone='bad'] { border-color: var(--game-bad); }
-.mark[data-tone='bad'] > svg, .rule[data-tone='bad'] > svg { color: var(--game-bad); }
-.mark[data-tone='accent'], .rule[data-tone='accent'] { border-color: var(--game-accent); }
-.mark[data-tone='accent'] > svg, .rule[data-tone='accent'] > svg { color: var(--game-accent); }
+.mark[data-place='seat'] { justify-content: center; min-inline-size: 1.125rem; block-size: 1.125rem; min-block-size: 0; padding: 0 .1875rem; font-size: .6875rem; }
+.mark[data-tone='good'] { border-color: var(--game-good); }
+.mark[data-tone='good'] > svg { color: var(--game-good); }
+.mark[data-tone='bad'] { border-color: var(--game-bad); }
+.mark[data-tone='bad'] > svg { color: var(--game-bad); }
+.mark[data-tone='accent'] { border-color: var(--game-accent); }
+.mark[data-tone='accent'] > svg { color: var(--game-accent); }
 .markCount { font: 700 .625rem/1 var(--game-sans); font-variant-numeric: tabular-nums; }
-.rule {
-  display: inline-flex;
-  align-items: center;
-  gap: .3125rem;
-  block-size: 1.5rem;
-  padding: 0 .625rem;
-  border-radius: 999px;
-  background: rgb(12 12 12 / .94);
-  border: 1px solid rgb(255 255 255 / .2);
-  color: var(--game-soft);
-  font-size: .75rem;
-  white-space: nowrap;
-  pointer-events: auto;
-  cursor: default;
-}
-.rule { flex: none; }
-.rule > svg { flex: none; font-size: .8125rem; }
-.mark:focus-visible, .rule:focus-visible { outline: 2px solid var(--game-accent); outline-offset: 1px; }
-.ruleEnds { color: var(--game-muted); }
+.mark:focus-visible { outline: 2px solid var(--game-accent); outline-offset: 1px; }
 .tip {
   inline-size: max-content;
   max-inline-size: 15rem;

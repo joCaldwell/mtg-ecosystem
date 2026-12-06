@@ -222,13 +222,38 @@ test("the shelf under the rim comes out of the felt, never the hand, and fits at
   }
 });
 
-test("the table-wide effects' band costs the board only its own row", () => {
+test("the prompt's row costs the board only its own height", () => {
   const seats = [live, live, live, live];
-  const without = fitCards({ ...at1280, rows: crowded, seats });
-  const banded = fitCards({ ...at1280, rows: crowded, seats, rules: true });
-  assert.ok(banded.card < without.card);
-  // Exactly the band: the same board fits in a box FIT.rules taller.
-  assert.equal(fitCards({ ...at1280, height: at1280.height + FIT.rules, rows: crowded, seats, rules: true }).card, without.card);
-  assert.deepEqual(banded.seatWidths, without.seatWidths);
-  assert.equal(banded.hand, without.hand);
+  const busy = [[lane(4)], [lane(2)], [lane(5)]];
+  // A two-line waiting prompt, as measured.
+  const without = fitCards({ ...at1280, rows: busy, seats });
+  const prompted = fitCards({ ...at1280, rows: busy, seats, prompt: 96 });
+  assert.ok(prompted.card < without.card && prompted.card > FIT.min, `${prompted.card}`);
+  // Exactly the row and its gap: the same board fits in a box that much taller.
+  assert.equal(fitCards({ ...at1280, height: at1280.height + 96 + FIT.rowGap, rows: busy, seats, prompt: 96 }).card, without.card);
+  assert.deepEqual(prompted.seatWidths, without.seatWidths);
+  assert.equal(prompted.hand, without.hand);
+  // A tall choice the board at FIT.min cannot make room for takes the rest
+  // from the hand, as far as FIT.handMin; a shorter one takes less.
+  const squeezed = fitCards({ ...at1280, rows: busy, seats, prompt: 130 });
+  assert.equal(squeezed.card, FIT.min);
+  assert.ok(squeezed.hand < without.hand && squeezed.hand > FIT.handMin, `${squeezed.hand}`);
+  assert.ok(fitCards({ ...at1280, rows: busy, seats, prompt: 112 }).hand > squeezed.hand);
+  assert.equal(fitCards({ ...at1280, rows: busy, seats, prompt: 400 }).hand, FIT.handMin);
+  // No prompt, no row.
+  assert.equal(fitCards({ ...at1440, rows: small, prompt: 0 }).card, fitCards({ ...at1440, rows: small }).card);
+});
+
+test("a prompt over a board that already overflows takes no more hand than its own height", () => {
+  const seats = [live, live, live, live];
+  const over = [[lane(10, 2, 3)], [lane(8, 0, 3, 4)], [lane(12, 3, 2)], [lane(6, 0, 2)]];
+  for (const box of [at1440, { ...at1920, height: 1000 }]) {
+    const without = fitCards({ ...box, rows: over, seats });
+    assert.equal(without.card, FIT.min);
+    for (const prompt of [8, 60]) {
+      const fit = fitCards({ ...box, rows: over, seats, prompt });
+      assert.equal(fit.hand, Math.max(FIT.handMin, without.hand - Math.ceil((prompt + FIT.rowGap) / RATIO)), `${box.width}x${box.height} ${prompt}: ${fit.hand}`);
+    }
+  }
+  assert.equal(fitCards({ ...at1440, rows: over, seats, prompt: 400 }).hand, FIT.handMin);
 });

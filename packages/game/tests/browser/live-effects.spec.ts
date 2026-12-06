@@ -18,7 +18,7 @@ const presentationSha = createHash('sha256').update(presentation).digest('hex');
 // EFFECTS_SHOTS=<dir> saves review screenshots (and lets card art load).
 const shots = process.env.EFFECTS_SHOTS;
 
-async function host(page: Page) {
+async function host(page: Page, effects = true) {
   const read = structuredClone(opening.resume) as SeatResume;
   if (read.state.status !== 'available') throw Error('fixture');
   const view = read.state.observation.view;
@@ -46,6 +46,7 @@ async function host(page: Page) {
       duration: { duration: 'as_long_as', pending: false, cond: { cond: 'satisfies', object: { ref: 'source' }, filter: [{ atom: 'untapped' }] } } },
     { effect: 'player_restriction', handle: 'fx-life', origin: by(mine), players: [1, 2, 3], action: 'gain_life', duration: { duration: 'indefinite' } },
   ];
+  if (!effects) view.effects = [];
   await page.route('**/client-config.json', route => route.fulfill({ json: { client_config_version: 1, server_origin: 'http://127.0.0.1:18741' } }));
   await page.route(`**/presentation/${presentationSha}.json`, route => route.fulfill({ body: presentation, contentType: 'application/json' }));
   if (!shots) await page.route('https://cards.scryfall.io/**', route => route.fulfill({ status: 503 }));
@@ -120,7 +121,7 @@ test('the inspector lists a card\'s effects with source and duration', async ({ 
   if (shots && info.project.name === 'chromium') { await page.waitForTimeout(400); await page.screenshot({ path: `${shots}/inspector.png` }); }
 });
 
-test('effect marks are off until turned on, then mark cards, players and the board with a tip', async ({ page }, info) => {
+test('effect marks are off until turned on, then mark cards and players with a tip', async ({ page }, info) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await host(page);
   const shoot = async (name: string) => { if (shots && info.project.name === 'chromium') { await page.waitForTimeout(400); await page.screenshot({ path: `${shots}/${name}.png` }); } };
@@ -136,19 +137,18 @@ test('effect marks are off until turned on, then mark cards, players and the boa
   await expect(isamaru.locator('[data-effect-mark]')).toHaveCount(2);
   for (const seat of ['seat:1', 'seat:2', 'seat:3']) await expect(page.locator(`[data-play-seat="${seat}"] [data-effect-mark="fx-life"]`)).toHaveCount(1);
   await expect(page.locator('[data-play-seat="seat:0"] [data-effect-mark]')).toHaveCount(0);
-  // Table-wide effects sit in a band of their own over the battlefield
-  // instead of marking every card, and cover no card.
-  const rules = page.locator('[data-play-rules] [data-effect-mark]');
-  await expect(rules).toHaveText(['Damage can’t be prevented· this turn', 'Prevent all combat damage· this combat']);
-  // Measured in one pass, retried while the drawer's slide-in reflows the table.
+  // Table-wide effects have no mark: the Effects panel lists them.
+  await expect(page.locator('[data-effect-mark="fx-unpreventable"], [data-effect-mark="fx-fog"]')).toHaveCount(0);
+  await expect(page.locator('[data-effect-id="fx-unpreventable"]')).toBeVisible();
+  await shoot('marks-on');
+  // The prompt has a row of its own: it covers no card, on the board or in the hand.
   await expect.poll(() => page.evaluate(() => {
-    const band = document.querySelector('[data-play-rules]')!.getBoundingClientRect();
+    const prompt = document.querySelector('[data-play-prompt] section')!.getBoundingClientRect();
     const field = document.querySelector('[data-play-field]')!.getBoundingClientRect();
     const covered = [...document.querySelectorAll('[data-play-card]')].map((card) => card.getBoundingClientRect())
-      .filter((box) => box.top < band.bottom && box.bottom > band.top && box.left < band.right && box.right > band.left).length;
-    return { below: band.bottom <= field.top, covered };
+      .filter((box) => box.top < prompt.bottom && box.bottom > prompt.top && box.left < prompt.right && box.right > prompt.left).length;
+    return { below: prompt.top >= field.bottom, covered };
   })).toEqual({ below: true, covered: 0 });
-  await shoot('marks-on');
 
   await isamaru.locator('[data-effect-mark="fx-pump"]').hover();
   const tip = page.getByRole('tooltip');
@@ -158,12 +158,7 @@ test('effect marks are off until turned on, then mark cards, players and the boa
   await page.mouse.move(0, 0);
   await expect(tip).toHaveCount(0);
 
-  // Every pill takes focus and shows its tip while focused.
-  await rules.first().focus();
-  await expect(tip).toContainText('Damage can’t be prevented');
-  await shoot('marks-tooltip');
-  await rules.first().blur();
-  await expect(tip).toHaveCount(0);
+  // Every mark takes focus and shows its tip while focused.
   await page.locator('[data-play-seat="seat:1"] [data-effect-mark="fx-life"]').focus();
   await expect(tip).toContainText('Can’t gain life');
   await page.locator('[data-play-seat="seat:1"] [data-effect-mark="fx-life"]').blur();
@@ -172,3 +167,48 @@ test('effect marks are off until turned on, then mark cards, players and the boa
   await toggle.click();
   await expect(page.locator('[data-effect-mark]')).toHaveCount(0);
 });
+
+test('with no effects the panel stays shut until asked for, and opens bare', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await host(page, false);
+  const toggle = page.getByRole('button', { name: 'Effects: 0', exact: true });
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  await expect(toggle).not.toHaveAttribute('aria-controls');
+  await expect(page.getByRole('complementary', { name: 'Effects' })).toHaveCount(0);
+  await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  const panel = page.locator(`[id="${await toggle.getAttribute('aria-controls')}"]`);
+  await expect(panel).toHaveAttribute('aria-label', 'Effects');
+  await expect(panel.locator('[data-effect-id]')).toHaveCount(0);
+  await expect(panel).not.toContainText('None');
+  await panel.getByRole('button', { name: 'Close Effects' }).click();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  await expect(panel).toHaveCount(0);
+});
+
+for (const [width, height] of [[1280, 800], [1440, 900], [1920, 1080]] as const) {
+  test(`at ${width}×${height} the board, prompt and hand share the table without overlap`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await host(page);
+    await page.getByRole('button', { name: 'Marks', exact: true }).click();
+    await page.mouse.move(0, 0);
+    // Measured in one pass, retried while the drawer's slide-in reflows the table.
+    await expect.poll(() => page.evaluate(() => {
+      const box = (selector: string) => document.querySelector(selector)!.getBoundingClientRect();
+      const within = (inner: DOMRect, outer: DOMRect) => inner.top >= outer.top - .5 && inner.bottom <= outer.bottom + .5
+        && inner.left >= outer.left - .5 && inner.right <= outer.right + .5;
+      const field = box('[data-play-field]'), prompt = box('[data-play-prompt]'), table = box('[data-play-table]');
+      const board = [...document.querySelectorAll('[data-play-field] [data-play-card]')].map((card) => card.getBoundingClientRect());
+      const hand = [...document.querySelectorAll('[data-play-hand] [data-play-card]')].map((card) => card.getBoundingClientRect());
+      const count = document.querySelector('[data-play-hand] > [title$=" in hand"]')!.getBoundingClientRect();
+      // The count straddles the last card's outer edge, centred on its lower half.
+      const last = hand.reduce((a, b) => (b.right > a.right ? b : a), hand[0]!);
+      const middle = (count.top + count.bottom) / 2;
+      const anchored = count.left < last.right && count.right > last.right && middle > (last.top + last.bottom) / 2 && middle < last.bottom;
+      // The drawer's foot meets the felt's.
+      const drawer = box('aside[aria-label="Effects"]'), felt = box('[data-play-felt]');
+      return { board: board.every((card) => within(card, field)), prompt: prompt.top >= field.bottom,
+        hand: hand.length > 0 && hand.every((card) => within(card, table)), count: within(count, table) && anchored, foot: Math.round(Math.abs(drawer.bottom - felt.bottom)) };
+    })).toEqual({ board: true, prompt: true, hand: true, count: true, foot: 0 });
+  });
+}

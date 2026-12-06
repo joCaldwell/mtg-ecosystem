@@ -6,7 +6,7 @@ import { PlayCoinNotice, type PlayCoinOutcome } from './PlayCoinNotice.tsx';
 import { PlayCounterPanel } from './PlayCounters.tsx';
 import { PlayCardView, PlayFaceView, preloadFaces } from './PlayCard.tsx';
 import { PlaySeatView } from './PlaySeat.tsx';
-import { PlayEffectRule, PlayEffectTip } from './PlayEffects.tsx';
+import { PlayEffectTip } from './PlayEffects.tsx';
 import { PlayIcon } from './PlayIcon.tsx';
 import { PlayMenu } from './PlayMenu.tsx';
 import { useOverlayDismiss } from './play-dismiss.ts';
@@ -36,7 +36,8 @@ export interface PlayTableProps {
   alternate?: boolean;
   renderText?: ((face: PlayFace) => ReactNode) | undefined;
   label?: string;
-  /** A short prompt over the bottom of the battlefield, such as the opening hand. */
+  /** A short prompt: under the opening hand, or in play in its own row
+   * between the battlefield and the hand, so it never covers a card. */
   prompt?: ReactNode;
   /** A host panel over the table, such as a zone viewer. */
   overlay?: ReactNode;
@@ -248,8 +249,8 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
     if (highlight.source.id) roles.set(highlight.source.id, 'source');
     return (id: string) => roles.get(id);
   }, [highlight]);
-  // Effect marks, while the host shows them: per card and per seat, and the
-  // table-wide effects in a band over the board instead.
+  // Effect marks, while the host shows them: per card and per seat. A
+  // table-wide effect has no mark; the host's list shows it.
   const marked = settings.effectMarks ? model.effects ?? NO_EFFECTS : NO_EFFECTS;
   const marks = useMemo(() => {
     if (!marked.length) return undefined;
@@ -262,7 +263,6 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
     }
     return { card: (id: string) => cards.get(id) ?? NO_EFFECTS, seat: (id: string) => seats.get(id) ?? NO_EFFECTS };
   }, [marked]);
-  const rules = useMemo(() => marked.filter((effect) => effect.table), [marked]);
   // The tip keeps where it points, never the effects: they are found again
   // from the current marks on every render, and a mark that is gone (or an
   // element that left the page) drops the tip.
@@ -272,14 +272,10 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
   const tipEffects = useMemo(() => {
     if (!tip) return null;
     const { at } = tip;
-    if ('rule' in at) {
-      const rule = rules.find((effect) => effect.id === at.rule);
-      return rule ? [rule] : null;
-    }
     if (!marks) return null;
     const effects = 'seat' in at ? marks.seat(at.seat) : [...new Set(at.cards.flatMap(marks.card))];
     return markGroups(effects).find((group) => group.key === at.group)?.effects ?? null;
-  }, [tip, marks, rules]);
+  }, [tip, marks]);
   const context = useMemo<PlayContextValue>(() => ({
     adapter, settings, selected, select, hover, openMenu, openPileMenu, dragging, draggingStack, setDragging, over, setOver, openCounters,
     counting: counters?.id ?? null, renderText, actable, lit: effectLit, marks, tip: showTip,
@@ -315,7 +311,20 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
     return () => observer.disconnect();
   }, []);
   const opening = model.handReveal === 'full';
-  const banded = rules.length > 0 && !opening;
+  // In play the prompt takes a row of its own; the cards are fitted to what
+  // it leaves, as measured, so none sits under it.
+  const prompted = Boolean(prompt) && !opening;
+  const promptRef = useRef<HTMLDivElement>(null);
+  const [promptHeight, setPromptHeight] = useState(0);
+  useLayoutEffect(() => {
+    const element = promptRef.current;
+    if (!prompted || !element) { setPromptHeight(0); return; }
+    const measure = () => setPromptHeight(Math.ceil(element.getBoundingClientRect().height));
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [prompted]);
   // Every player has a chip in the band, the viewer's among them, in an order
   // that never changes: showing another seat's board only marks its chip.
   const shownSeat = opening ? undefined : access.find(({ seat }) => seat.id === focusId && seat.battlefield && !seat.out);
@@ -347,8 +356,9 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
     if (!box) return null;
     const rows = (shownSeat?.seat.battlefield ?? model.battlefield).map((row) => row.map((lane) => fitLane(lane.cards)));
     if (model.stack?.cards.length) rows[0] = [...(rows[0] ?? []), fitLane(model.stack.cards)];
-    return fitCards({ ...box, rows, hand: model.hand.cards.length, opening, seats: seats.map(({ seat }) => ({ out: Boolean(seat.out) })), rules: banded });
-  }, [box, model, opening, seats, shownSeat, banded]);
+    return fitCards({ ...box, rows, hand: model.hand.cards.length, opening, seats: seats.map(({ seat }) => ({ out: Boolean(seat.out) })),
+      prompt: prompted ? promptHeight : 0 });
+  }, [box, model, opening, seats, shownSeat, prompted, promptHeight]);
   const sizing = (fit ? {
     '--game-card-w': `${fit.card}px`, '--game-hand-w': `${fit.hand}px`, '--game-hand-step': `${fit.handStep}px`,
   } : {}) as CSSProperties;
@@ -476,21 +486,15 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
         }
         else if (!e.defaultPrevented && moveFocus(e.currentTarget, e.target as HTMLElement, e.key)) e.preventDefault();
       }}>
-      <div ref={layout} className={styles.layout} style={sizing} data-reveal={model.handReveal ?? 'peek'} data-seats={seats.length > 0 || undefined}
-        data-rules={banded || undefined}>
+      <div ref={layout} className={styles.layout} style={sizing} data-reveal={model.handReveal ?? 'peek'} data-seats={seats.length > 0 || undefined} data-prompt={prompted || undefined}>
         {/* The last shown seat's colour stays while the felt fades back. */}
-        <div className={styles.felt} aria-hidden="true" data-seat={board ? '' : undefined}
+        <div className={styles.felt} aria-hidden="true" data-play-felt="" data-seat={board ? '' : undefined}
           style={{ '--game-seat': `var(--game-seat-${matTone.current})` } as CSSProperties} />
         {seats.length > 0 && <div className={styles.seats} role="group" aria-label="Players" data-play-seats="" data-scroll={fit?.seatScroll || undefined}>
           {seats.map(({ seat, shown, readOnly, self, player, handle }, i) => <PlaySeatView key={seat.id} seat={seat}
             width={fit?.seatWidths[i]} lit={lit === seat.id || Boolean(litSeats?.has(seat.id)) || (!coinAnchor && coinSeat === seat.id)} self={self} shown={shown} readOnly={readOnly} handle={handle}
             // The viewer's chip returns to their own board; another shown board's chip unshows it.
             onShow={shown && (self || player) ? undefined : self || shown ? () => setFocus(null) : seat.battlefield && !seat.out ? () => setFocus(seat.id) : undefined} />)}
-        </div>}
-        {/* Table-wide effects sit in their own band over the board, never on a card. */}
-        {banded && <div className={styles.rules} role="group" aria-label="Table-wide effects" data-play-rules="">
-          {rules.map((effect) => <PlayEffectRule key={effect.id} effect={effect}
-            onTip={(id, element) => showTip(id ? { rule: id } : null, element)} />)}
         </div>}
         {opening ? <div className={styles.opening}>
           {hand}
@@ -502,7 +506,7 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
             ...rest.map((row, r) => row.map((lane, i) => <LaneView key={lane.id} lane={lane} seat={board?.id} gap={fit?.gaps[r + 1]?.[i]} />))]
               .map((row, index) => <div key={index} className={styles.row} data-play-row="">{row}</div>)}
           </Battlefield>
-          {prompt && <div className={styles.prompt}>{prompt}</div>}
+          {prompted && <div ref={promptRef} className={styles.prompt} data-play-prompt="">{prompt}</div>}
           <div className={styles.handRow}>{hand}</div>
         </>}
         <aside className={styles.rail} aria-label={`${model.player.name}: command zone and piles`} data-play-rail=""
@@ -524,7 +528,9 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
         {overlay && <div ref={overlayRef} className={styles.overlay} data-dock={overlayPlacement === 'dock' || undefined}
           style={overlayBox ?? { opacity: 0 }}>{overlay}</div>}
       </div>
-      {drawer?.open && <aside id={drawer.id} className={styles.drawer} aria-label={drawer.title} data-bare={drawer.bare || undefined}>
+      {drawer?.open && <aside id={drawer.id} className={styles.drawer} aria-label={drawer.title} data-bare={drawer.bare || undefined}
+        // In play it ends with the felt, over the hand's shelf (as .handRow sizes it).
+        style={fit && !opening ? { '--game-felt-end': `calc(${fit.hand}px * 1.396 + 1.75rem)` } as CSSProperties : undefined}>
         {!drawer.bare && <header className={styles.drawerHead}>
           <h2>{drawer.title}</h2>
           <button type="button" className={styles.close} aria-label={`Close ${drawer.title}`} onClick={drawer.onClose}><PlayIcon name="close" /></button>

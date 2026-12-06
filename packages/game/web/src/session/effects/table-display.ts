@@ -1,8 +1,9 @@
 /** How one account likes the live table shown, in this browser only and
- * keyed like phase stops (priority-stops.ts): whether the Effects panel is
- * open (open by default) and whether ongoing effects are marked on cards,
- * players and the board (off by default). Without an account, or with unreadable or blocked
- * storage, a choice lasts for this page only. */
+ * keyed like phase stops (priority-stops.ts): whether the Effects panel
+ * opens while there are effects (it does until closed) and whether ongoing
+ * effects are marked on cards and players (off by default). Without an
+ * account, or with unreadable or blocked storage, a choice lasts for this
+ * page only. */
 type DisplayStorage = Pick<Storage, 'getItem' | 'setItem'>;
 const PANEL_KEY = 'multiverse.game.effects-panel.v1';
 const MARKS_KEY = 'multiverse.game.effect-marks.v1';
