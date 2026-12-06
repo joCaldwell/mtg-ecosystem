@@ -68,6 +68,7 @@ test("native plans admit the cache under their lock; gate and tooling retain eve
     ["check-cached-tests", "python3", ["-B", "scripts/test-check-cached.py"]],
     ["deck-harness-tests", "python3", ["-B", "scripts/test-engine-decks.py"]],
     ["rework-sweep-tests", "python3", ["-B", "scripts/test-rework-sweep.py"]],
+    ["review-diff-tests", "python3", ["-B", "scripts/test-review-diff.py"]],
     ["archive-cut-tests", "python3", ["-B", "scripts/test-archive-cut.py"]],
     ["stage-deck-tests", "python3", ["-B", "scripts/test-stage-deck.py"]],
     ["blocker-probe-tests", "python3", ["-B", "scripts/test-blocker-probe.py"]],
@@ -93,7 +94,7 @@ test("native plans admit the cache under their lock; gate and tooling retain eve
   const guards = ["structure-guard", "documentation-guard", "generated-ast-guard",
     "generated-step-visitor-guard", "generated-field-inventory-guard", "sdk-qualification-guard"];
   assert.deepEqual(labels("check"), ["cache-preflight", ...guards, "format", "rust-check", "production-check"]);
-  assert.deepEqual(labels("gate"), ["cache-preflight", ...guards, "parser-typecheck", "archive-parser", "format", "clippy", "production-check", "workspace-tests", "doc-tests", ...suites.map(([label]) => label)]);
+  assert.deepEqual(labels("gate"), ["cache-preflight", ...guards, "parser-typecheck", "archive-parser", "format", "clippy", "production-check", "workspace-tests", "review-diff", "doc-tests", ...suites.map(([label]) => label)]);
   assert.deepEqual(labels("slow"), ["cache-preflight", ...guards, "slow-sim-tests", "full-recovery-tests"]);
   assert.deepEqual(labels("tooling"), [...suites.map(([label]) => label), ...guards]);
   const scripts = JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url), "utf8")).scripts;
@@ -101,7 +102,8 @@ test("native plans admit the cache under their lock; gate and tooling retain eve
   assert.equal(scripts["check:engine:gate"], "sh scripts/engine-env.sh node scripts/check-engine.ts --gate");
   assert.equal(scripts["check:engine:slow"], "sh scripts/engine-env.sh node scripts/check-engine.ts --slow");
   assert.equal(scripts["check:engine:tooling"], "sh scripts/engine-env.sh node scripts/check-engine.ts --tooling");
-  assert.deepEqual(Object.keys(scripts).filter(name => name.startsWith("check:engine")).sort(), ["check:engine", "check:engine:gate", "check:engine:slow", "check:engine:tooling"]);
+  assert.equal(scripts["check:engine:review-diff"], "sh scripts/engine-env.sh python3 -B scripts/review_diff.py --build");
+  assert.deepEqual(Object.keys(scripts).filter(name => name.startsWith("check:engine")).sort(), ["check:engine", "check:engine:gate", "check:engine:review-diff", "check:engine:slow", "check:engine:tooling"]);
 });
 
 // Run the real CLI/driver/measurement wrapper inside a tiny Git repository.
@@ -493,7 +495,7 @@ test("Cargo must execute each named harness and both authority doctests", async 
 
 test("closed-input stamps key inputs, tools, installed packages, ambient env and worktree; null on doubt", () => {
   const gate = engineCheckPlans.gate.phases;
-  const rustLabels = new Set(["cache-preflight", "clippy", "production-check", "workspace-tests", "doc-tests"]);
+  const rustLabels = new Set(["cache-preflight", "clippy", "production-check", "workspace-tests", "review-diff", "doc-tests"]);
   const liveAlways = new Set(["structure-guard", "format", "documentation-guard", "sdk-qualification-guard"]);
   assert.deepEqual(Object.keys(CLOSED_INPUTS).sort(), gate.filter(p => !rustLabels.has(p.label) && !liveAlways.has(p.label)).map(p => p.label).sort());
 
@@ -730,6 +732,7 @@ process.exit(0);
     assert.deepEqual(cold.committed.stale, []);
     assert.equal(cold.records.find(r => r.label === "storage-safety").driver_command_concurrency, "overlapped:stage0");
     assert.equal(cold.records.find(r => r.label === "doc-tests").driver_command_concurrency, "overlapped:stage1");
+    assert.equal(cold.records.find(r => r.label === "review-diff").driver_command_concurrency, "overlapped:stage1");
 
     // 3. Warm rerun: every stampable phase hits; live guards and full doc tests still run.
     const warm = await runOnce();
@@ -740,6 +743,12 @@ process.exit(0);
     for (const script of ["scripts/engine-structure-check.py", "scripts/check-docs.py"]) {
       assert.equal(warm.calls.filter(c => c.cmd === "python3" && c.args.includes(script)).length, 1, script);
     }
+
+    // The merge-base comparison is never stamped: it runs on every gate, and its failure fails the gate.
+    assert.equal(warm.calls.filter(c => c.cmd === "python3" && c.args.join(" ") === "-B scripts/review_diff.py --built").length, 1);
+    const diffFail = await runOnce({ TEST_FAIL_ARG: "scripts/review_diff.py" });
+    assert.equal(diffFail.res.code, 9);
+    assert.equal(diffFail.res.failed, "review-diff");
 
     // 4. Regression: a doctest that no hand scanner sees still runs, and fails the gate.
     const docFail = await runOnce({ TEST_DOC_FAIL: "1" });

@@ -1,0 +1,338 @@
+"""Compare this checkout with its merge base on origin/main: guardrails, KIR variants, SDK names.
+
+`check:engine:gate` runs this after the test build; `npm run check:engine:review-diff`
+builds first and runs it alone, for the PR body before review.
+
+- Guardrails: HEAD's `rework_sweep_guardrails.guardrails()` counts the head tree and
+  the base tree (`git archive` of the engine crates and fixtures), both fresh on
+  every run. Any row above base fails, naming the row, both counts and the head
+  sites missing from base. `single_producer_kir_variants` leaves out the variants
+  in `accepted-single-producer-variants.json`, each named with the queue item that
+  accepted it. An entry fails when its variant is declared at head but is not
+  single-producer there, or was declared at base and is gone; an entry declared in
+  neither tree is pending and is printed.
+- KIR variants added and removed, from the counter's `all_variants` per KIR enum.
+- SDK names added and removed (report only), from the Rust schema export: head from
+  the built `mtg-server`, base from a cache keyed by the Rust source trees. A run on
+  a clean tree writes its own export; `rework-baseline.py ensure` writes the base's.
+
+Usage: sh scripts/engine-env.sh python3 -B scripts/review_diff.py --build|--built
+"""
+import argparse
+from concurrent.futures import ProcessPoolExecutor
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+
+sys.dont_write_bytecode = True
+from inputs import current_archive
+from rework_sweep_guardrails import KIR_VARIANT_ENUMS, binder_guardrails, guardrails
+
+ROOT = Path(__file__).resolve().parents[1]
+ACCEPTED = Path(__file__).with_name('accepted-single-producer-variants.json')
+SINGLE = 'single_producer_kir_variants'
+GROUPED = 'mechanic_named_variants'
+# Rust build inputs of the schema export: a commit's export is keyed by these trees.
+SDK_KEY_PATHS = ('Cargo.toml', 'Cargo.lock', 'packages/game-engine/crates', 'packages/game-server/src',
+                 'packages/game-server/Cargo.toml', 'packages/game-server/build.rs')
+PRESENTATION = 'packages/game-server/tools/presentation.schema.json'
+SDK_CACHE_KEEP = 32
+
+
+class Failure(Exception):
+    pass
+
+
+def git(*args, cwd=ROOT, check=True):
+    result = subprocess.run(['git', '-C', str(cwd), *args], capture_output=True, text=True)
+    if check and result.returncode:
+        raise Failure(f'git {" ".join(args)}: {result.stderr.strip()}')
+    return result.stdout.strip() if result.returncode == 0 else None
+
+
+def merge_base(cwd=ROOT):
+    if git('rev-parse', '--verify', '--quiet', 'refs/remotes/origin/main^{commit}', cwd=cwd, check=False) is None:
+        raise Failure('origin/main is missing; run `git fetch origin main` and rerun')
+    base = git('merge-base', 'HEAD', 'origin/main', cwd=cwd, check=False)
+    if not base:
+        raise Failure('HEAD has no merge base with origin/main; run `git fetch origin main`, merge it and rerun')
+    return base
+
+
+# ---- guardrails -------------------------------------------------------------
+
+def rows(counts):
+    """Each count row: top-level rows and one row per mechanic-named group."""
+    out = {}
+    for name, value in counts.items():
+        if name == 'source_sha256':
+            continue
+        if name == GROUPED:
+            out.update({f'{GROUPED}.{group}': data for group, data in value.items()})
+        elif isinstance(value, dict) and isinstance(value.get('count'), int):
+            out[name] = value
+        else:
+            raise Failure(f'guardrail row {name} has no integer count')
+    return out
+
+
+def entries(row):
+    """The row's named sites, as strings."""
+    found = set()
+    for key, value in row.items():
+        if key in ('count', 'all_variants'):
+            continue
+        if isinstance(value, dict):
+            found.update(f'{name}: {site}' for name, site in value.items())
+        elif isinstance(value, list):
+            found.update(item if isinstance(item, str) else json.dumps(item, sort_keys=True) for item in value)
+    return found
+
+
+def declared(counts, variant):
+    enum, _, name = variant.partition('::')
+    return name in counts[GROUPED].get(enum, {}).get('all_variants', ())
+
+
+def load_accepted(path=ACCEPTED):
+    try:
+        listed = json.loads(path.read_text())
+    except (OSError, json.JSONDecodeError) as error:
+        raise Failure(f'{path.name}: {error}') from None
+    shape = re.compile(r'(' + '|'.join(KIR_VARIANT_ENUMS) + r')::[A-Z]\w*')
+    seen = {}
+    for entry in listed if isinstance(listed, list) else [listed]:
+        if (not isinstance(entry, dict) or set(entry) != {'variant', 'item'}
+                or not isinstance(entry['variant'], str) or not shape.fullmatch(entry['variant'])
+                or not isinstance(entry['item'], str) or not re.fullmatch(r'[A-Z]+-\d+', entry['item'])
+                or entry['variant'] in seen):
+            raise Failure(f'{path.name}: malformed or duplicate entry {json.dumps(entry)}; '
+                          'each entry is {"variant": "<KIR enum>::<Variant>", "item": "<QUEUE-ID>"}')
+        seen[entry['variant']] = entry['item']
+    return seen
+
+
+def check_accepted(accepted, base, head):
+    """Failures and printed lines for the accepted single-producer list."""
+    failures, lines = [], []
+    head_single = set(head[SINGLE]['sites'])
+    for variant, item in sorted(accepted.items()):
+        if declared(head, variant):
+            if variant in head_single:
+                lines.append(f'  {variant} ({item}): single-producer at {head[SINGLE]["sites"][variant]}')
+            else:
+                failures.append(f'accepted {variant} ({item}) is no longer single-producer at head; '
+                                f'remove its entry from {ACCEPTED.name}')
+        elif declared(base, variant):
+            failures.append(f'accepted {variant} ({item}) was removed at head; remove its entry from {ACCEPTED.name}')
+        else:
+            lines.append(f'  {variant} ({item}): pending, not declared yet')
+    return failures, lines
+
+
+def compare_guardrails(base, head, accepted):
+    """Failures (one per risen row, with its new sites) and the number of rows compared."""
+    before, after = rows(base), rows(head)
+    if set(before) != set(after):
+        raise Failure(f'guardrail rows differ between trees: {sorted(set(before) ^ set(after))}')
+    failures = []
+    for name in sorted(after):
+        old, new = before[name]['count'], after[name]['count']
+        added = entries(after[name]) - entries(before[name])
+        if name == SINGLE:
+            old -= len(set(before[name]['sites']) & set(accepted))
+            new -= len(set(after[name]['sites']) & set(accepted))
+            added = {site for site in added if site.split(': ', 1)[0] not in accepted}
+        if new > old:
+            failures.append('\n'.join([f'{name}: base {old} -> head {new}',
+                                       *(f'    + {site}' for site in sorted(added))]))
+    return failures, len(after)
+
+
+def kir_variant_changes(base, head):
+    added, removed = [], []
+    for enum in KIR_VARIANT_ENUMS:
+        old = set(base[GROUPED].get(enum, {}).get('all_variants', ()))
+        new = set(head[GROUPED].get(enum, {}).get('all_variants', ()))
+        added += [f'{enum}::{name}' for name in sorted(new - old)]
+        removed += [f'{enum}::{name}' for name in sorted(old - new)]
+    return added, removed
+
+
+def count_tree(crates):
+    return guardrails(Path(crates))
+
+
+def count_both(base):
+    """Count the base and head trees in parallel; both are counted fresh."""
+    with tempfile.TemporaryDirectory(prefix='review-diff-') as scratch:
+        tree = Path(scratch)
+        paths = ['packages/game-engine/crates', 'packages/game-engine/tests/fixtures']
+        archive = subprocess.Popen(['git', '-C', str(ROOT), 'archive', base, *paths], stdout=subprocess.PIPE)
+        subprocess.run(['tar', '-x', '-C', str(tree)], stdin=archive.stdout, check=True)
+        if archive.wait():
+            raise Failure(f'git archive {base} failed')
+        head_cut = current_archive()
+        base_cut = current_archive(tree / 'packages/game-engine/tests/fixtures')
+        with ProcessPoolExecutor(max_workers=4) as pool:
+            head_rows = pool.submit(count_tree, ROOT / 'packages/game-engine/crates')
+            base_rows = pool.submit(count_tree, tree / 'packages/game-engine/crates')
+            binders = {cut: pool.submit(binder_guardrails, cut) for cut in {head_cut, base_cut}}
+            head = {**head_rows.result(), **binders[head_cut].result()}
+            base_counts = {**base_rows.result(), **binders[base_cut].result()}
+    return base_counts, head
+
+
+# ---- SDK names --------------------------------------------------------------
+
+def schema_names(node, path, out):
+    if isinstance(node, list):
+        for item in node:
+            schema_names(item, path, out)
+        return
+    if not isinstance(node, dict):
+        return
+    for name, child in (node.get('properties') or {}).items():
+        out.add(f'{path}.{name}')
+        schema_names(child, f'{path}.{name}', out)
+    values = ([node['const']] if 'const' in node else []) + list(node.get('enum') or ())
+    out.update(f'{path}={value}' for value in values if isinstance(value, str))
+    for key in ('oneOf', 'anyOf', 'allOf', 'items', 'additionalProperties'):
+        schema_names(node.get(key), path, out)
+
+
+def sdk_names(export, presentation):
+    """`Type`, `Type.field[.field]` and `Type.field=tag`; a root's own body is `root:<name>`.
+    Definitions are Rust type names, shared across roots, so they carry no root."""
+    names = set()
+    roots = {name: value for name, value in export['schema'].items() if isinstance(value, dict)}
+    roots.update(bootstrap=export['bootstrap'], presentation=presentation)
+    for root, schema in sorted(roots.items()):
+        names.add(f'root:{root}')
+        schema_names({key: value for key, value in schema.items() if key != 'definitions'}, f'root:{root}', names)
+        for name, definition in (schema.get('definitions') or {}).items():
+            names.add(name)
+            schema_names(definition, name, names)
+    return names
+
+
+def sdk_key(commit, cwd=ROOT):
+    trees = [f'{path}={git("rev-parse", f"{commit}:{path}", cwd=cwd, check=False) or "missing"}'
+             for path in SDK_KEY_PATHS]
+    return hashlib.sha256('\n'.join(trees).encode()).hexdigest()[:24]
+
+
+def sdk_cache(cwd=ROOT):
+    common = Path(git('rev-parse', '--path-format=absolute', '--git-common-dir', cwd=cwd))
+    return common.parent / 'generated/sdk-schema-exports'
+
+
+def export_schema(server):
+    export = {}
+    for name, operation in (('schema', 'schema'), ('bootstrap', 'bootstrap-schema')):
+        result = subprocess.run([str(server), operation], capture_output=True, text=True)
+        if result.returncode:
+            raise Failure(f'{server} {operation} failed: {result.stderr.strip()[-400:]}')
+        export[name] = json.loads(result.stdout)
+    return export
+
+
+def store_export(key, export, cwd=ROOT):
+    cache = sdk_cache(cwd)
+    cache.mkdir(parents=True, exist_ok=True)
+    target = cache / f'{key}.json'
+    if not target.exists():
+        handle, partial = tempfile.mkstemp(dir=cache, prefix=f'{key}.partial-')
+        with os.fdopen(handle, 'w') as stream:
+            json.dump(export, stream, sort_keys=True)
+        os.replace(partial, target)
+    for old in sorted(cache.glob('*.json'), key=lambda path: path.stat().st_mtime, reverse=True)[SDK_CACHE_KEEP:]:
+        old.unlink(missing_ok=True)
+
+
+def cached_sdk_export(commit):
+    return (sdk_cache() / f'{sdk_key(commit)}.json').is_file()
+
+
+def cached_export(base_key, head_key, head_export, cache):
+    """The base's export: the head's own when the Rust trees match, else the cache's, else None."""
+    if base_key == head_key:
+        return head_export
+    cached = cache / f'{base_key}.json'
+    return json.loads(cached.read_text()) if cached.is_file() else None
+
+
+def sdk_changes(base, server):
+    """(added, removed) or a notice string when the base export is not cached."""
+    head_export = export_schema(server)
+    head = sdk_names(head_export, json.loads((ROOT / PRESENTATION).read_text()))
+    head_key = sdk_key('HEAD')
+    clean = not git('status', '--porcelain', '--untracked-files=all', '--', *SDK_KEY_PATHS)
+    if clean:
+        store_export(head_key, head_export)
+    base_export = cached_export(sdk_key(base), head_key if clean else None, head_export, sdk_cache())
+    if base_export is None:
+        return (f'no cached schema export for base {base[:12]}; to list SDK names, run '
+                f'`sh scripts/engine-env.sh python3 -B scripts/rework-baseline.py ensure --ref {base}` and rerun')
+    presentation = git('show', f'{base}:{PRESENTATION}', check=False)
+    names = sdk_names(base_export, json.loads(presentation) if presentation else {})
+    return sorted(head - names), sorted(names - head)
+
+
+def build_server():
+    """The gate's own test build, which also builds the `mtg-server` binary."""
+    command = ('lock=$(python3 -B scripts/engine-cache.py lock); mkdir -p "$(dirname -- "$lock")"; '
+               'exec 9>>"$lock"; flock 9; MTG_ENGINE_LOCK_FD=9 python3 -B scripts/engine-cache.py check >&2; '
+               'cargo test --locked --workspace --features mtg-core/testkit --tests --no-run --quiet >&2')
+    if subprocess.run(['sh', '-ec', command], cwd=ROOT).returncode:
+        raise Failure('test build failed')
+
+
+def listing(title, names):
+    return [f'{title}: {len(names)}', *(f'  {name}' for name in names)] if names else [f'{title}: none']
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    # The head export is cached under HEAD's key, so the binary must be this tree's build.
+    fresh = parser.add_mutually_exclusive_group(required=True)
+    fresh.add_argument('--build', action='store_true', help='run the gate\'s test build first (standalone use)')
+    fresh.add_argument('--built', action='store_true', help='the gate\'s test build has just run')
+    args = parser.parse_args()
+    try:
+        base = merge_base()
+        accepted = load_accepted()
+        base_counts, head_counts = count_both(base)
+        failures, compared = compare_guardrails(base_counts, head_counts, accepted)
+        entry_failures, entry_lines = check_accepted(accepted, base_counts, head_counts)
+        failures += entry_failures
+        lines = [f'review-diff: base {base} (merge base of HEAD and origin/main)']
+        lines += [f'Guardrails: {compared} rows; ' + (f'{len(failures)} FAILED' if failures else 'none above base')]
+        lines += [f'  FAIL {failure}' for failure in failures]
+        lines += [f'Accepted single-producer variants ({ACCEPTED.name}):', *entry_lines] if accepted else []
+        added, removed = kir_variant_changes(base_counts, head_counts)
+        lines += listing('KIR variants added', added) + listing('KIR variants removed', removed)
+        if args.build:
+            build_server()
+        server = Path(os.environ.get('CARGO_TARGET_DIR', ROOT / 'target')) / 'debug/mtg-server'
+        if not server.is_file():
+            raise Failure(f'{server} is missing; rerun with --build')
+        sdk = sdk_changes(base, server)
+        if isinstance(sdk, str):
+            lines.append(f'SDK names: {sdk}')
+        else:
+            lines += listing('SDK names added', sdk[0]) + listing('SDK names removed', sdk[1])
+    except Failure as error:
+        print(f'review-diff: FAILED: {error}', file=sys.stderr)
+        return 1
+    print('\n'.join(lines))
+    return 1 if failures else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())
