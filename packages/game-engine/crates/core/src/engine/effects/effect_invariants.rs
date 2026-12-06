@@ -536,7 +536,7 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
 /// and `by` (`to_object` or `by_object`), the one object whose 4 handles
 /// `prevention_object` captures. It holds for every row, independently of
 /// the provenance match below; the checker admits no other shape
-/// (`kir::check::modify`, `audit_prevention`).
+/// (`kir::check::modify`, `audit_resolved_prevention`).
 ///
 /// A PR that admits a multi-object, mixed or recipient-plus-named-source
 /// shield replaces this check and owes, together: saved handles for each
