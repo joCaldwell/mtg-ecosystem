@@ -57,13 +57,13 @@ defaults, older sessions are migrated or explicitly restarted, never misread.
    actions, a click casts or targets, and an action row
    above the hand holds the rest with a contextual Space action; attackers and
    blockers pair by clicking, and mana is paid by clicking sources or a
-   confirmed auto-pay of core's advice. One top bar, as the playtester's: Back;
-   the turn and its steps (combat opens into its parts; a dot marks a stop for
-   whose turn it is and a click toggles it); one primary (Pass with a ▾ of
-   yields, the yield in force with Cancel, or the acting seat in its colour);
-   then Log, Effects, Settings (effect marks, auto-open Effects, every stop) and ⋯
-   (release seat, leave). Stops stay in the browser; Log (`PlayLog`) diffs
-   seen views. Remaining: graveyard order (SDK-3), event list; Dice and
+   confirmed auto-pay of core's advice. One top bar: Back; steps (dots are
+   stops, a click toggles one; Combat ▾); one primary (Resolve the top object
+   or Pass, ▾ for yields, Always pass and Full control; a held yield with
+   Cancel; or the acting seat); a ↷ chip of auto-passes; Log, Effects,
+   Settings and ⋯. Stops (Standard; Ctrl held is full control) and trigger
+   rules stay in the browser; the host sees plain passes. Log (`PlayLog`)
+   diffs seen views. Remaining: graveyard order (SDK-3), event list; Dice and
    Concede await client support.
 4. **Engine on/off (future goal).** Build a board by hand, then let the engine
    resolve from it. Needs an engine entry point that loads a manual state (an

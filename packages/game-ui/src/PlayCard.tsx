@@ -150,8 +150,11 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, style
   const draggable = play.adapter.canDrag(card.id, zone);
   const showText = play.settings.textCards || !card.face.image;
   const menuIds = () => (play.selected.has(card.id) ? [...play.selected] : [card.id]);
+  // The host's own menu on a stack object replaces the card menu there.
+  const stackMenu = zone === play.stackZone && (play.adapter.stackMenu?.has(card.id) ?? false);
   function openMenu(element: HTMLElement, x: number, y: number) {
     play.hover(null, null);
+    if (stackMenu) { play.adapter.stackMenu!.open(card.id, element); return; }
     play.openMenu({ id: card.id, ids: menuIds(), group: ids, zone }, x, y, element);
   }
   function click(e: MouseEvent<HTMLElement>) {
@@ -205,7 +208,7 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, style
   // Attachments tuck under their host on the battlefield, peeking out above
   // it; a chain (A on B on C) tucks every link so each keeps its handle.
   const tucked = size === 'field' ? attachmentTree(card) : [];
-  const counterButton = size === 'field' && play.adapter.counterKinds !== undefined && play.actable(card.id);
+  const counterButton = size === 'field' && !stackMenu && play.adapter.counterKinds !== undefined && play.actable(card.id);
   const counting = play.counting === card.id;
   function editCounters() {
     play.hover(null, null);
@@ -265,7 +268,7 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, style
     {offers && <span id={offersId} hidden>{offers}</span>}
     <div className={styles.card} data-play-card="" data-play-id={card.id} data-selected={selected || undefined} data-text={showText || undefined}
       data-candidate={candidate?.picked ? 'picked' : candidate && !candidate.quiet ? '' : undefined}
-      data-counting={counting || undefined} data-lit={lit} ref={cardRef}
+      data-counting={counting || undefined} data-lit={lit} data-current={card.current || undefined} ref={cardRef}
       role="button" tabIndex={0} aria-label={cardLabel(card, selected, ids.length, attacks, candidate)}
       aria-describedby={offers ? offersId : undefined}
       draggable={draggable}
@@ -293,6 +296,10 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, style
     {counterButton && <button type="button" className={styles.corner} aria-label={`Counters on ${card.face.name}`} aria-haspopup="dialog"
       aria-expanded={counting} onClick={(e) => { e.stopPropagation(); editCounters(); }}>
       <PlayIcon name="plus" />
+    </button>}
+    {stackMenu && <button type="button" className={styles.corner} data-more="" aria-label={`Options for ${card.face.name}`} aria-haspopup="menu"
+      onClick={(e) => { e.stopPropagation(); play.hover(null, null); play.adapter.stackMenu!.open(card.id, e.currentTarget); }}>
+      <PlayIcon name="more" />
     </button>}
     {/* What is attached, counted in the host's top-right corner. */}
     {tucked.length > 0 && <span className={styles.chain} title={`${tucked.length} attached`} aria-hidden="true">
