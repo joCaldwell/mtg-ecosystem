@@ -1265,11 +1265,11 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
         }
         E::LoseAbilities(e) => {
             reads_only(s, &["what", "removal", "duration"])?;
-            continuous::lose_abilities(cx, &e.what, &e.removal, required(name, &e.duration)?)
+            continuous::lose_abilities(cx, &e.what, &e.removal, e.duration.as_deref())
         }
         E::Become(e) => {
             reads_only(s, &["what", "spec", "duration"])?;
-            continuous::lower_become(cx, &e.what, &e.spec, required(name, &e.duration)?)
+            continuous::lower_become(cx, &e.what, &e.spec, e.duration.as_deref())
         }
         E::ModifyCharacteristics(e) => {
             reads_only(
@@ -1282,7 +1282,7 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
                 &e.what,
                 &e.modifiers,
                 e.stated_as,
-                required(name, &e.duration)?,
+                e.duration.as_deref(),
             )
         }
         // CR 701.35a: detain is two instructions; the block lowers it
