@@ -28,6 +28,12 @@ impl Frame {
                 reason: Reason::Priority,
             }));
         }
+        if matches!(self, Frame::TriggerOrder { .. }) {
+            return Ok(game.trigger_order_player().map(|player| Decider {
+                player,
+                reason: Reason::OrderTriggers,
+            }));
+        }
         Ok(game.frame_decision()?.map(|decision| Decider {
             player: decision.player,
             reason: decision.reason,

@@ -547,9 +547,27 @@ impl RootHandleMap {
             for attachment in &mut object.attachments {
                 *attachment = rename(attachment)?;
             }
-            for granted in &mut object.granted_abilities {
-                granted.id.grantor = rename(&granted.id.grantor)?;
-            }
+            // The same rules timestamp can have a different handle order
+            // in the sampled namespace. Compare in the captured namespace.
+            let mut grants = std::mem::take(&mut object.granted_abilities)
+                .into_iter()
+                .map(|mut offered| {
+                    let grantor = game
+                        .resolve_handle(viewer, &offered.id.grantor)
+                        .map_err(invariant)?;
+                    offered.id.grantor = rename(&offered.id.grantor)?;
+                    let grant = ability_layers::GrantKey {
+                        grantor,
+                        static_ability: offered.id.static_ability,
+                        change: offered.id.change,
+                    };
+                    Ok((grant, offered))
+                })
+                .collect::<Result<Vec<_>, SearchRejection>>()?;
+            ability_layers::order_grant_offers(game, &mut grants, |(grant, offered)| {
+                Some((*grant, offered.id.grantor.clone()))
+            });
+            object.granted_abilities = grants.into_iter().map(|(_, offered)| offered).collect();
         }
         for player in &mut renamed.view.players {
             for handle in &mut player.graveyard {
