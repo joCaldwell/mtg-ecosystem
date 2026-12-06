@@ -7,6 +7,8 @@ const DROWN: &str =
     include_str!("../../../../../tests/fixtures/cards/d3cec4b5-bc93-44a2-a29d-3478f0a5dac6.json");
 const WILL: &str =
     include_str!("../../../../../tests/fixtures/cards/fd949f82-fc10-4e37-8aa9-6c7569fe3c55.json");
+const KLAUTH: &str =
+    include_str!("../../../../../tests/fixtures/cards/639926c1-c4b4-4a49-b125-0e1b584c5bb8.json");
 const ISAMARU: &str =
     include_str!("../../../../../tests/fixtures/cards/cfb756dd-6fe1-430a-8f04-8b10cac62a86.json");
 const TWINCAST: &str =
@@ -144,6 +146,88 @@ fn drown_resolves_one_or_both_modes_with_independent_player_targets() {
         settle(&mut game);
         assert_eq!(hand_size(&game, 0), draws);
         assert_eq!([graveyard_size(&game, 0), graveyard_size(&game, 1)], mill);
+    }
+}
+
+#[test]
+fn klauths_will_uses_announced_x_for_both_modes() {
+    let ornithopter = include_str!(
+        "../../../../../tests/fixtures/cards/a3a98bc9-caa0-49b7-951c-fe4e4f54e4ba.json"
+    );
+    let propaganda = include_str!(
+        "../../../../../tests/fixtures/cards/ea9709b6-4c37-4d5a-b04d-cd4c42e4f9dd.json"
+    );
+    let board = spell_board(KLAUTH, "Klauth's Will", &[ornithopter, propaganda])
+        .permanent_or_hand("Isamaru, Hound of Konda", 0, 0, false)
+        .commander(CardId(1))
+        .permanent_or_hand("Glorious Anthem", 0, 0, false)
+        .permanent_or_hand("Grizzly Bears", 1, 1, false)
+        .permanent_or_hand("Ornithopter", 1, 1, false)
+        .permanent_or_hand("Sol Ring", 1, 1, false)
+        .permanent_or_hand("Propaganda", 1, 1, false);
+    let mut game = Game::new(
+        lands(lands(board, "Mountain", 0, 4), "Forest", 0, 1)
+            .libraries("Forest", 6)
+            .prepare(),
+    );
+    Driver::cast(&mut game, CardId(0));
+    choose(&mut game, 3, true);
+    let announce = Driver::request(&mut game, 1);
+    assert_eq!(announce.reason, Reason::AnnounceX);
+    game.respond(
+        announce.player,
+        announce.id,
+        Answer::Number { value: 2.into() },
+    )
+    .unwrap();
+
+    let targets = Driver::request(&mut game, 1);
+    assert!(
+        matches!(targets.reason, Reason::Targets { .. }),
+        "{targets:?}"
+    );
+    assert!(
+        matches!(&targets.shape, Shape::Pick { slots, .. } if slots.len() == 1 && slots[0].min == 0 && slots[0].max == 2),
+        "{targets:?}"
+    );
+    let candidate = |card| Candidate::Object {
+        object: Driver::object(&game, card),
+    };
+    assert!(targets.index(&candidate(4)).is_some());
+    assert!(targets.index(&candidate(3)).is_none());
+    let picks = [5, 6]
+        .into_iter()
+        .map(|card| targets.index(&candidate(card)).unwrap())
+        .collect();
+    checked(&game);
+    assert_recoverable((&game).into());
+    game.respond(
+        targets.player,
+        targets.id,
+        Answer::Pick { picks: vec![picks] },
+    )
+    .unwrap();
+    Driver::pay(&mut game, &[7, 8, 9, 10, 11]);
+    settle(&mut game);
+
+    assert_eq!(
+        game.current(Driver::object(&game, 1))
+            .unwrap()
+            .marked_damage,
+        2.into()
+    );
+    assert_eq!(
+        game.current(Driver::object(&game, 4))
+            .unwrap()
+            .marked_damage,
+        0.into()
+    );
+    assert_eq!(zone(&game, 4), Some(Zone::Battlefield));
+    for card in [3, 5, 6] {
+        assert_eq!(
+            zone(&game, card),
+            Some(Zone::Graveyard { owner: PlayerId(1) })
+        );
     }
 }
 
