@@ -37,11 +37,11 @@ use std::collections::BTreeSet;
 
 const OBSERVATION_PIN: (u32, &str) = (
     119,
-    "0c74d346b16e21209acebbc172e3e6875181bb22bc25d5a5043c69c492b15e84",
+    "7f7dd6c48f91a0d7f53aadc07629ffbac36de3a7390a947a5e3061fef5eef196",
 );
 const SNAPSHOT_PIN: (u32, &str) = (
     151,
-    "1ca7581e8b3800966774cc5c00e3fa72669826fe30522ce07e7b3a99aef817b9",
+    "1995cd4a89933c4499178f174e22192935c8e73025c8c59323b9fe188bf44525",
 );
 const WORK_PIN: (u32, &str) = (
     71,
@@ -3702,5 +3702,9 @@ fn source_grouped_damage_shape() -> Game {
     assert!(
         matches!(&trigger.witness, TriggerEventWitness::Grouped { player: None, members } if members.len() == 2)
     );
+    let sample: Value = serde_json::from_str(&g.snapshot().unwrap()).unwrap();
+    let amount = &sample["state"]["pending_triggers"][0]["order_reads"]["amount"];
+    assert_eq!(amount["value"], "2");
+    assert_eq!(amount["objects"].as_array().unwrap().len(), 1);
     g
 }

@@ -1355,3 +1355,58 @@ fn a_double_faced_permanent_spell_copy_keeps_both_faces_and_its_back_up() {
         (Zone::Battlefield, CardFace::Back)
     );
 }
+
+/// CR 702.40a: storm reads the original cast invocation. A neighboring
+/// cast trigger that does not use that invocation has no stack read.
+#[test]
+fn cor14_storm_option_names_the_original_cast_entry() {
+    use mtg_core::{Budget, QueryResult, QueryValue, TriggerEventRead};
+
+    const GUTTERSNIPE: &str = r7!("c6bdaf76-6a03-4695-9c4b-f040e73435af");
+    let mut game = game(
+        fixture(&[GRAPE, GUTTERSNIPE])
+            .seats(3)
+            .permanent_or_hand("Grapeshot", 0, 0, true)
+            .permanent_or_hand("Guttersnipe", 0, 0, false)
+            .permanent_or_hand("Mountain", 0, 0, false)
+            .permanent_or_hand("Mountain", 0, 0, false),
+    );
+    cast_to(&mut game, 0, 1);
+    Driver::pay(&mut game, &[2, 3]);
+    let order = pass_until(&mut game, Reason::OrderTriggers);
+    let observe = |g: &Game| {
+        let QueryResult::Complete(QueryValue::Observation(obs)) =
+            g.observe(order.player, Budget::unlimited())
+        else {
+            panic!("expected the cast-trigger options");
+        };
+        obs
+    };
+    let obs = observe(&game);
+    let [entry] = obs.view.stack.as_slice() else {
+        panic!("expected the original spell");
+    };
+    assert!(entry.spell.is_some());
+    assert!(!entry.spell_copy);
+    let handle = entry.handle.as_ref().unwrap();
+    let candidates = &obs.decision_context.as_ref().unwrap().candidates;
+    assert_eq!(candidates.len(), 2);
+    let storm = candidates
+        .iter()
+        .find(|label| label.text.contains("Storm"))
+        .expect("the printed storm line");
+    let reads = candidates
+        .iter()
+        .flat_map(|label| &label.event_reads)
+        .filter(|read| matches!(read, TriggerEventRead::Stack { .. }))
+        .collect::<Vec<_>>();
+    let expected = TriggerEventRead::Stack {
+        stack: handle.clone(),
+        gone: false,
+    };
+    assert_eq!(reads, [&expected]);
+    assert!(storm.event_reads.contains(&expected));
+    let restored = restore_snapshot(&game, &game.snapshot().unwrap());
+    assert_eq!(observe(&restored), obs);
+    assert_recoverable((&game).into());
+}

@@ -282,20 +282,46 @@ fn project_effect<
         })
     };
     let set_views = |targets: &[ObjectId]| -> Result<Vec<VisibleTarget<O>>, String> {
-        targets
+        let mut members = targets
             .iter()
             .enumerate()
-            .map(|(i, o)| {
-                Ok(VisibleTarget {
-                    announced: e
-                        .target_handles
-                        .get(i * 4 + viewer.0 as usize)
-                        .ok_or("missing set historical handle")?
-                        .into(),
-                    current: txn.object_handle_id(viewer, *o).map(O::from).ok(),
-                })
+            .map(|(i, &object)| {
+                let announced = e
+                    .target_handles
+                    .get(i * 4 + viewer.0 as usize)
+                    .ok_or("missing set historical handle")?;
+                Ok((announced, object))
             })
-            .collect()
+            .collect::<Result<Vec<_>, String>>()?;
+        // CR 115.1d, 608.2b: the direct executor visits announced slots in
+        // order and drops illegal targets in place. An unordered capture has
+        // no such order. Its historical handle keeps each member in place
+        // for this seat even after its current incarnation leaves.
+        let in_slot_order = matches!(&e.kind, ResolvedEffectKind::Continuous { .. })
+            && e.origin.path.is_empty()
+            && members.len() > 1
+            && txn.origin_programs(&e.origin)?.iter().any(|program| {
+                matches!(
+                    program.instructions.get(e.origin.cursor as usize),
+                    Some(Instruction::Kernel {
+                        source_block,
+                        node: Node::Do(Verb::Continuous {
+                            what: SetExpr::Targets { slots },
+                            ..
+                        }),
+                    }) if *source_block == e.origin.source_block && slots.len() > 1
+                )
+            });
+        if !in_slot_order {
+            members.sort_unstable_by_key(|(announced, _)| *announced);
+        }
+        Ok(members
+            .into_iter()
+            .map(|(announced, object)| VisibleTarget {
+                announced: announced.into(),
+                current: txn.object_handle_id(viewer, object).map(O::from).ok(),
+            })
+            .collect())
     };
     Ok(match &e.kind {
         ResolvedEffectKind::Continuous {

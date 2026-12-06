@@ -15,6 +15,15 @@ impl RulesTxn {
     }
 
     #[inline]
+    pub(in crate::engine) fn trigger_order_source_label(
+        &self,
+        viewer: PlayerId,
+        trigger: &PendingTrigger,
+    ) -> CandidateLabel {
+        trigger_order_source_label(self, viewer, trigger)
+    }
+
+    #[inline]
     pub(super) fn described_source(
         &self,
         viewer: PlayerId,
@@ -71,6 +80,23 @@ impl RulesTxn {
     #[inline]
     fn frame_context(&self, viewer: PlayerId, reason: &Reason<Viewer>) -> Option<DecisionContext> {
         frame_context(self, viewer, reason)
+    }
+}
+
+fn trigger_order_source_label(
+    txn: &RulesTxn,
+    viewer: PlayerId,
+    trigger: &PendingTrigger,
+) -> CandidateLabel {
+    let source = trigger_candidate_source(txn, viewer, trigger);
+    let fallback = match trigger.ability {
+        EffectiveTriggerAbility::Rule { ability } => ability.label(),
+        _ => "Triggered ability",
+    };
+    CandidateLabel {
+        text: source_text(&source, fallback),
+        source,
+        ..CandidateLabel::default()
     }
 }
 
@@ -145,7 +171,7 @@ fn described_face_source(
         Some(face) => txn.face_definition(object.card, face).ok()?,
         None => txn.copiable_definition(object).ok()?,
     };
-    let granted = txn.granted_mana_abilities(object).ok()?;
+    let mut granted = txn.granted_mana_abilities(object).ok()?;
     if kind == DecisionSourceKind::ManaAbility
         && !granted.is_empty()
         && (ability.is_none() || definition.mana_abilities.is_empty())
@@ -157,6 +183,9 @@ fn described_face_source(
             .as_ref()
             .map(|labels| labels.text.clone())
             .filter(|text| !text.is_empty());
+        ability_layers::order_grant_offers(txn, &mut granted, |(key, _)| {
+            Some((*key, txn.handle_for(viewer, key.grantor).ok()?))
+        });
         let lines = granted
             .iter()
             .map(|(grant, _)| txn.granted_line(*grant, None))
@@ -438,7 +467,7 @@ fn trigger_candidate_source(
     let public_permanent = |facts: &ObjectBefore| {
         facts.zone == Zone::Battlefield && !facts.face_down && facts.hideaway.is_none()
     };
-    let visible = txn.visible_pending_trigger(viewer, trigger.id).ok()?;
+    let source = trigger.source?;
     let (oracle_id, object, ability) = match trigger.ability {
         EffectiveTriggerAbility::Rule { .. } => return None,
         EffectiveTriggerAbility::Granted { grant, face } => {
@@ -447,26 +476,25 @@ fn trigger_candidate_source(
                 identified_candidate_object(txn, viewer, grant.grantor)?;
             }
             let definition = txn.face_definition(record.facts.object.card, face).ok()?;
-            let VisibleTriggerAbility::Granted { grant } = visible.ability else {
-                return None;
-            };
-            (definition.oracle_id.clone(), grant.grantor, None)
+            let object = record.handles.get(usize::from(viewer.0))?.into();
+            (definition.oracle_id.clone(), object, None)
         }
         ability => {
-            let source = trigger.source?;
-            let label_object = visible.source?;
-            let object = if identified_candidate_object(txn, viewer, source).is_some() {
-                label_object.current?
-            } else if trigger.source_facts.as_ref().is_some_and(public_permanent) {
-                label_object.announced
-            } else {
-                return None;
-            };
+            if !trigger.source_facts.as_ref().is_some_and(public_permanent) {
+                identified_candidate_object(txn, viewer, source)?;
+            }
+            let object = trigger.source_handles.get(usize::from(viewer.0))?.into();
             let index = match ability {
                 EffectiveTriggerAbility::Intrinsic { index } => Some(index),
                 _ => None,
             };
-            (visible.oracle_id?, object, index)
+            let d = txn.face_definition(source.card, trigger.source_face).ok()?;
+            let oracle_id = if d.oracle_id.starts_with("token:") {
+                txn.visible_ability_oracle_id(source).ok()?.into()
+            } else {
+                d.oracle_id.clone()
+            };
+            (oracle_id, object, index)
         }
     };
     Some(DecisionSource {
@@ -474,7 +502,9 @@ fn trigger_candidate_source(
         oracle_id,
         object: Some(object),
         ability,
-        text: visible.label?,
+        text: txn
+            .trigger_source_label(source, trigger.source_face, trigger.ability)?
+            .into_owned(),
     })
 }
 
@@ -511,11 +541,16 @@ fn stack_candidate_label(
             return CandidateLabel {
                 text: ability.label().into(),
                 source: None,
+                ..CandidateLabel::default()
             };
         }
         _ => source_text(&source, "Ability on the stack"),
     };
-    CandidateLabel { text, source }
+    CandidateLabel {
+        text,
+        source,
+        ..CandidateLabel::default()
+    }
 }
 
 fn additional_cost_source(
@@ -698,15 +733,9 @@ fn candidate_label(
                         .find(|row| row.id == id)
                 })
             {
-                if let EffectiveTriggerAbility::Rule { ability } = row.ability {
-                    return CandidateLabel {
-                        text: ability.label().into(),
-                        source: None,
-                    };
-                }
-                source = trigger_candidate_source(txn, viewer, row);
+                return txn.trigger_option_label(viewer, row);
             }
-            source_text(&source, "Triggered ability")
+            "Triggered ability".into()
         }
         Candidate::Replacement {
             choice: ReplacementOption::Damage { effect, damage },
@@ -836,7 +865,11 @@ fn candidate_label(
         }
         .into(),
     };
-    CandidateLabel { text, source }
+    CandidateLabel {
+        text,
+        source,
+        ..CandidateLabel::default()
+    }
 }
 fn frame_context(
     txn: &RulesTxn,

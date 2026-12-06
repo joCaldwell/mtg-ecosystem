@@ -46,17 +46,17 @@ fresh fixture for every script that mutates data.
 
 ## Focused regressions
 
-Each `check-*.mjs` header states its contract. Common flags: `--origin
-http://127.0.0.1:8830` (a disposable loopback fixture), `--baseline ORIGIN` (a
-separate immutable baseline fixture), `--browser chromium|firefox` and
-`--out DIR`/`--report FILE` for ignored reports; read the source for others.
+Run all checks with one build, shared read-only servers per seed, and isolated
+parallel mutating servers (`--real-images` disables image stubs):
 
 ```sh
-node check-product-shell.mjs --origin http://127.0.0.1:8830 --out ../.dev/product-shell-check
+node run.mjs [--only REGEX] [--dist DIR] [--concurrency N]
 ```
 
-Hosted native game sessions use `../../game/browser-checks/check-product-session.ts --help`.
-The backend's `scripts/check-deck-editor*.mjs` also consume this fixture.
+Each `check-*.mjs` states its contract. Flags: `--origin`, `--browser`, and
+opt-in `--out`/`--report`. Hosted native checks live in
+`../../game/browser-checks/check-product-session.ts`; backend
+`scripts/check-deck-editor*.mjs` also use this fixture.
 
 ## Header scroll timing
 
