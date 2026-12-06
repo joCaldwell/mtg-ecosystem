@@ -8,9 +8,10 @@ import { LiveBackControl, type LiveBack } from '../features/live/LiveBar.tsx';
 import { connectionDetail, connectionLabel, waitingTitle } from '../session/status.ts';
 import type { LiveDecisionDraft } from '../session/live-decision.ts';
 import { CommandStatus, commandMessage } from '../features/opening/CommandStatus.tsx';
-import { loadStops, saveStops } from '../session/effects/priority-stops.ts';
-import { loadEffectMarks, loadEffectsPanel, saveEffectMarks, saveEffectsPanel } from '../session/effects/table-display.ts';
+import { loadRules, loadStops, saveRules, saveStops, type PassRules } from '../session/effects/priority-stops.ts';
+import { loadEffectMarks, loadEffectsPanel, loadMoveSound, saveEffectMarks, saveEffectsPanel, saveMoveSound } from '../session/effects/table-display.ts';
 import { observeCoins, type CoinFeed } from '../presentation/coin-feed.ts';
+import { liveLogPanel, observeLog, type LiveLog } from '../presentation/live-log.ts';
 import styles from './LiveSessionTable.module.css';
 
 /** Shared standalone/product composition. Host owns routing; one session owns
@@ -41,6 +42,12 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
       : feed?.queue.length ? { ...feed, queue: [] } : feed);
   }, [observation, coinScope, coinPrompt]);
   const coin = coinFeed?.scope === coinScope ? coinFeed.queue[0] : undefined;
+  // The log reads every committed view since this page opened the table.
+  const [log, setLog] = useState<LiveLog | null>(null);
+  useEffect(() => { if (coinScope) setLog((was) => observeLog(was, coinScope, snapshot.trail)); }, [snapshot.trail, coinScope]);
+  const view = observation?.view;
+  const logPanel = useMemo(() => view ? liveLogPanel(log?.scope === coinScope ? log : null, view, snapshot.metadata, images) : null,
+    [log, coinScope, view, snapshot.metadata, images]);
   function dismissCoin(id: number) {
     setCoinFeed((feed) => feed?.queue[0]?.outcome.id === id ? { ...feed, queue: feed.queue.slice(1) } : feed);
   }
@@ -48,6 +55,14 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   const [stops, setStops] = useState(() => loadStops(account));
   const [effectsAuto, setEffectsAuto] = useState(() => loadEffectsPanel(account));
   const [effectMarks, setEffectMarks] = useState(() => loadEffectMarks(account));
+  const [moveSound, setMoveSound] = useState(() => loadMoveSound(account));
+  // Always pass rules: every game's, and this game's by its match id. A
+  // game that has an outcome drops its own rules from storage.
+  const game = snapshot.read?.match_id ?? null;
+  const ended = !!snapshot.read?.outcome;
+  const [rules, setRules] = useState<{ readonly game: string | null; readonly rules: PassRules }>(() => ({ game, rules: loadRules(account, game) }));
+  if (rules.game !== game) setRules({ game, rules: loadRules(account, game) });
+  useEffect(() => { if (ended) saveRules(account, game, rules.rules, true); }, [ended, account, game]);
   // Capture on draft creation, including build/catalog/schema and incarnation.
   // Never reconstruct context in a completion callback. Keep the disabled draft
   // across transient reads; identity changes reset DecisionPanel synchronously.
@@ -78,13 +93,15 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
     {diagnostics && snapshot.read?.lifecycle && <> · Host status: {snapshot.read.lifecycle.status.replaceAll('_', ' ')}</>}
     {snapshot.metadataMissing && <> · Printed card details unavailable</>}
   </>;
-  return <GameSurface className={styles.liveSurface}>{model && observation
+  return <GameSurface className={styles.liveSurface}>{model && observation && logPanel
     ? <div className={styles.table}><div className={styles.hidden} role="status" aria-live="polite"><h2>{connectionLabel(snapshot)}</h2></div><LivePlayTable model={model} view={observation.view} draft={draft} request={request} enabled={openingEnabled}
         status={notes.length ? notes : null} command={snapshot.command} printed={printed}
         coin={coin} coinSources={coinSources} onCoinDone={dismissCoin} onIntent={intent => { void session.submitIntent(intent); }}
         stops={stops} onStopsChange={(next) => { setStops(next); saveStops(account, next); }}
+        rules={rules.rules} onRulesChange={(next) => { setRules({ game, rules: next }); saveRules(account, game, next, ended); }}
+        moveSound={moveSound} onMoveSoundChange={(on) => { setMoveSound(on); saveMoveSound(account, on); }}
         effectsAuto={effectsAuto} onEffectsAutoChange={(on) => { setEffectsAuto(on); saveEffectsPanel(account, on); }}
-        effectMarks={effectMarks} onEffectMarksChange={(on) => { setEffectMarks(on); saveEffectMarks(account, on); }}
+        effectMarks={effectMarks} onEffectMarksChange={(on) => { setEffectMarks(on); saveEffectMarks(account, on); }} log={logPanel}
         advise={interactive ? session.paymentAdvice : undefined} back={back} menuNote={menuNote}
         menu={snapshot.connection === 'idle' ? [] : [{ kind: 'action', id: 'release', label: 'Release seat and clear view', onSelect: session.stop }]} /></div>
     : diagnostics

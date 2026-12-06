@@ -54,6 +54,7 @@ mod moved_conditions;
 mod moved_reads;
 mod names;
 mod nested_results;
+mod next_step_permissions;
 mod next_turn_durations;
 mod noncreature_counters;
 mod payment_advice;

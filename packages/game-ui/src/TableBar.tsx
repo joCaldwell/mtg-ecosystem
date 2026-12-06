@@ -1,4 +1,4 @@
-import { useState, type ComponentPropsWithoutRef, type CSSProperties, type ReactNode } from 'react';
+import { useState, type ComponentPropsWithoutRef, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
 import styles from './TableBar.module.css';
 
 /** A callback ref, such as `useTableMenu().trigger.ref`. */
@@ -132,6 +132,20 @@ export interface TableStep {
   readonly parts?: readonly TableStep[] | undefined;
   /** The parts' group name; the label when it is a string. */
   readonly partsLabel?: string | undefined;
+  /** A menu on the step, such as its stops: the step (or, while its parts
+   * show, a ▾ after them) opens it instead of pressing. Spread
+   * `useTableMenu().trigger` here with the trigger's name. */
+  readonly menu?: TableStepMenu | undefined;
+}
+
+/** A step's menu trigger: `useTableMenu().trigger` and its name. */
+export interface TableStepMenu {
+  readonly label: string;
+  readonly ref: ButtonRef;
+  readonly 'aria-haspopup': 'menu';
+  readonly 'aria-expanded': boolean;
+  readonly onClick: (e: MouseEvent<HTMLButtonElement>) => void;
+  readonly onKeyDown: (e: KeyboardEvent<HTMLButtonElement>) => void;
 }
 
 /** The steps of the turn as buttons, the current one lifted. What a press
@@ -142,52 +156,85 @@ export function TableSteps({ label, steps, onStep }: {
   steps: readonly TableStep[];
   onStep: (id: string) => void;
 }) {
-  const button = (x: TableStep) => (
-    <button key={x.id} type="button" className={styles.step} disabled={x.disabled} title={x.title} aria-label={x.name}
-      aria-current={x.current ? 'step' : undefined} aria-pressed={x.pressed} data-passed={x.passed || undefined} data-skipped={x.skipped || undefined}
-      onClick={() => onStep(x.id)}>
-      {x.label}{x.key && <TableKeys keys={[x.key]} />}
-      {x.marker != null && <span className={styles.marker} aria-hidden="true">{x.marker}</span>}
-    </button>
-  );
+  const button = (x: TableStep) => {
+    const { label: menuLabel, ...menu } = x.menu ?? { label: undefined };
+    return (
+      <button key={x.id} type="button" className={styles.step} disabled={x.disabled} title={x.title ?? menuLabel} aria-label={menuLabel ?? x.name}
+        aria-current={x.current ? 'step' : undefined} aria-pressed={x.menu ? undefined : x.pressed} data-passed={x.passed || undefined}
+        data-skipped={x.skipped || undefined} onClick={() => onStep(x.id)} {...menu}>
+        {x.label}{x.menu && <TableBarIcon name="down" className={styles.stepChevron} />}{x.key && <TableKeys keys={[x.key]} />}
+        {x.marker != null && <span className={styles.marker} aria-hidden="true">{x.marker}</span>}
+      </button>
+    );
+  };
+  const more = (x: TableStep) => {
+    if (!x.menu) return null;
+    const { label: menuLabel, ...menu } = x.menu;
+    return <button type="button" className={`${styles.step} ${styles.stepMore}`} aria-label={menuLabel} title={menuLabel} {...menu}>
+      <TableBarIcon name="down" className={styles.stepChevron} />
+    </button>;
+  };
   return (
     <div className={styles.track} role="group" aria-label={label}>
       {steps.map((x) => x.parts?.length
         ? <span key={x.id} className={styles.substeps} role="group"
-          aria-label={x.partsLabel ?? (typeof x.label === 'string' ? x.label : undefined)}>{x.parts.map(button)}</span>
+          aria-label={x.partsLabel ?? (typeof x.label === 'string' ? x.label : undefined)}>{x.parts.map(button)}{more(x)}</span>
         : button(x))}
     </div>
   );
 }
 
-/** The bar's one primary command, such as Next turn or Pass, with its keys. */
-export function TableBarPrimary({ keys, children, className, ...props }: ComponentPropsWithoutRef<'button'> & { keys?: readonly string[] | undefined; ref?: ButtonRef }) {
-  return <button type="button" className={`${styles.go} ${className ?? ''}`} {...props}>
-    {children}{keys && <TableKeys keys={keys} />}
+/** The bar's one primary command, such as Next turn or Pass, with its keys.
+ * `cue` pulses it once as it becomes the viewer's move (a colour change
+ * under reduced motion); remount it to cue again. `tone` `warn` rings it,
+ * such as while every stop holds. */
+export function TableBarPrimary({ keys, cue, tone, children, className, ...props }: ComponentPropsWithoutRef<'button'> & {
+  keys?: readonly string[] | undefined; ref?: ButtonRef; cue?: boolean | undefined; tone?: 'warn' | undefined;
+}) {
+  return <button type="button" className={`${styles.go} ${className ?? ''}`} data-cue={cue || undefined} data-tone={tone} {...props}>
+    <span className={styles.goText}>{children}</span>{keys && <TableKeys keys={keys} />}
   </button>;
 }
 
 /** The ▾ joined to the primary command's end, opening its options, such as
  * Pass's yields; menu triggers spread `useTableMenu().trigger` into it. */
-export function TableBarPrimaryMore({ label, title, className, ...props }: Omit<ComponentPropsWithoutRef<'button'>, 'children'> & { label: string; ref?: ButtonRef }) {
-  return <button type="button" className={`${styles.go} ${styles.goMore} ${className ?? ''}`} aria-label={label} title={title ?? label} {...props}>
+export function TableBarPrimaryMore({ label, title, tone, className, ...props }: Omit<ComponentPropsWithoutRef<'button'>, 'children'> & {
+  label: string; ref?: ButtonRef; tone?: 'warn' | undefined;
+}) {
+  return <button type="button" className={`${styles.go} ${styles.goMore} ${className ?? ''}`} data-tone={tone} aria-label={label} title={title ?? label} {...props}>
     <TableBarIcon name="down" />
   </button>;
+}
+
+/** A small chip in the bar: a note on what the table did, with an optional
+ * image, such as what was passed for the viewer. With `onClick` (or a menu
+ * trigger spread in) it is a button; `warn` draws it amber. */
+export function TableBarChip({ tone, media, children, className, ...props }: ComponentPropsWithoutRef<'button'> & {
+  ref?: ButtonRef; tone?: 'warn' | undefined; media?: ReactNode;
+}) {
+  const content = <>{media != null && <span className={styles.chipMedia} aria-hidden="true">{media}</span>}{children}</>;
+  return props.onClick
+    ? <button type="button" className={`${styles.chip} ${className ?? ''}`} data-tone={tone} {...props}>{content}</button>
+    : <span className={`${styles.chip} ${className ?? ''}`} data-tone={tone} role="status" title={props.title}
+      aria-label={props['aria-label']}>{content}</span>;
 }
 
 /** In the primary command's place when there is nothing to press: what the
  * table waits on (`seat`: another seat, in its colour), or a state that
  * holds (`good`, such as passing until end of turn) with its own `action`.
  * `busy` adds a quiet ellipsis while it lasts. */
-export function TableBarStatus({ tone, seat, busy, title, action, children }: {
+export function TableBarStatus({ tone, seat, busy, cue, title, action, children }: {
   tone?: 'good' | undefined;
   seat?: boolean | undefined;
   busy?: boolean | undefined;
+  /** The viewer's move just began here: one pulse, as on the primary command. */
+  cue?: boolean | undefined;
   title?: string | undefined;
   action?: ReactNode;
   children: ReactNode;
 }) {
-  return <span className={styles.status} role="status" title={title} data-tone={tone} data-seat={seat || undefined} data-busy={busy || undefined}>
+  return <span className={styles.status} role="status" title={title} data-tone={tone} data-seat={seat || undefined} data-busy={busy || undefined}
+    data-cue={cue || undefined}>
     <span className={styles.statusText}>{children}</span>{action}
   </span>;
 }

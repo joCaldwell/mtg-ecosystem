@@ -18,7 +18,6 @@ const ABBOT: &str = r7!("09be0f69-9c7f-491f-964d-bfbbc2d4251f");
 const INSPIRED_SPHINX: &str = r7!("61cceb14-9568-4a5e-9b56-07afa6407df2");
 const CHITTERING_WITCH: &str = r7!("8b1aa532-4f19-407e-83a5-13b3160ad8c2");
 const SCROLLSMITH: &str = r7!("a02f9f42-4c3a-4a97-8667-68ba4617f193");
-const WICCAN: &str = r7!("a317d5f4-a998-4f72-b080-5345bc7cc668");
 const RUNDVELT_HORDEMASTER: &str = r7!("1e080c7d-102c-4d28-bcb9-62b36d400d13");
 const GOBLIN_DARK_DWELLERS: &str = r7!("bab0ab8d-74d2-49a3-b258-b93d19925d99");
 
@@ -374,25 +373,14 @@ fn opponent_count_reads_the_live_opponents() {
     }
 }
 
-/// Negative neighbours: a permission over a card exiled from elsewhere, and
-/// an end-step duration, reject at a located boundary.
+/// Negative neighbour: a permission over a card exiled from elsewhere
+/// rejects at a located boundary.
 #[test]
-fn other_exiles_and_durations_reject() {
-    for (raw, why) in [
-        (
-            SCROLLSMITH,
-            "operand:play_permission_subject:not_own_library",
-        ),
-        (
-            WICCAN,
-            "operand:play_permission_duration:your_next_end_step",
-        ),
-    ] {
-        let mtg_compiler::CompileResult::Unsupported { reason, .. } =
-            mtg_witness::compile_pinned(raw)
-        else {
-            panic!("{why}: must reject");
-        };
-        assert_eq!(reason, why);
-    }
+fn a_permission_over_another_exile_rejects() {
+    let mtg_compiler::CompileResult::Unsupported { reason, .. } =
+        mtg_witness::compile_pinned(SCROLLSMITH)
+    else {
+        panic!("Scrollsmith must reject");
+    };
+    assert_eq!(reason, "operand:play_permission_subject:not_own_library");
 }

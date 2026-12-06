@@ -276,10 +276,11 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
     const effects = 'seat' in at ? marks.seat(at.seat) : [...new Set(at.cards.flatMap(marks.card))];
     return markGroups(effects).find((group) => group.key === at.group)?.effects ?? null;
   }, [tip, marks]);
+  const stackZone = model.stack?.id ?? null;
   const context = useMemo<PlayContextValue>(() => ({
-    adapter, settings, selected, select, hover, openMenu, openPileMenu, dragging, draggingStack, setDragging, over, setOver, openCounters,
+    adapter, settings, selected, select, hover, openMenu, openPileMenu, stackZone, dragging, draggingStack, setDragging, over, setOver, openCounters,
     counting: counters?.id ?? null, renderText, actable, lit: effectLit, marks, tip: showTip,
-  }), [adapter, settings, selected, select, hover, openMenu, openPileMenu, dragging, draggingStack, setDragging, over, openCounters, counters, renderText, actable, effectLit, marks, showTip]);
+  }), [adapter, settings, selected, select, hover, openMenu, openPileMenu, stackZone, dragging, draggingStack, setDragging, over, openCounters, counters, renderText, actable, effectLit, marks, showTip]);
   // The tip sits above its mark (below, without room), inside the table.
   const tipRef = useRef<HTMLDivElement>(null);
   const [tipBox, setTipBox] = useState<CSSProperties | null>(null);
@@ -539,7 +540,7 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
       </aside>}
       {tip && tipEffects && <div ref={tipRef} className={styles.tip} style={tipBox ?? { opacity: 0 }}><PlayEffectTip effects={tipEffects} /></div>}
       {live && dock && !dragging && !menu && !counters && <PlayPreview key={live.id} card={live} dock={dock} alternate={alternate}
-        textOnly={settings.textCards} effects={model.effects} onHold={hold}
+        textOnly={settings.textCards} effects={model.effects} offers={adapter.candidate?.(live.id)?.offers} onHold={hold}
         onMeasure={(height) => setFrameHeight((prev) => prev?.id === live.id && prev.height === height ? prev : { id: live.id, height })} />}
       {menu && menuItems.length > 0 && <PlayMenu key={`${menu.target.id}:${menu.x}:${menu.y}`} label={menuLabel}
         items={withPanels(menuItems, () => { pendingCounters.current = menu.target; })}

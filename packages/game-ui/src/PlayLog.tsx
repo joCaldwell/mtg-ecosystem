@@ -1,0 +1,155 @@
+import { useState, type PointerEvent } from 'react';
+import { usePlay } from './play-context.ts';
+import type { PlayCard } from './play-model.ts';
+import {
+  PlayPanel, PlayPanelCard, PlayPanelCount, PlayPanelCounts, PlayPanelFeed, PlayPanelGroup, PlayPanelRow, PlayPanelRun, PlayPanelSeat,
+  PlayPanelSummary, PlayPanelWords, seatTone, type PlayPanelNames,
+} from './PlayPanel.tsx';
+import styles from './PlayLog.module.css';
+
+/** A card in a log line or a folded turn's strip. */
+export interface PlayLogCard {
+  /** The card's identity: a card the line before showed reads as its bare name. */
+  readonly key: string;
+  readonly name: string;
+  readonly image?: string | null | undefined;
+  /** `image` is a whole card, shown by its art box; otherwise it is an art crop. */
+  readonly whole?: boolean | undefined;
+  /** The card the table's preview shows while it is pointed at. */
+  readonly preview?: (() => PlayCard | null | undefined) | undefined;
+}
+export type PlayLogPart = string | PlayLogCard;
+export interface PlayLogLine { readonly key: string; readonly parts: readonly PlayLogPart[] }
+/** One player's consecutive lines: seat 0 is yours, unnamed; another seat's
+ * run is named once, on its colour. */
+export interface PlayLogRun { readonly seat: number; readonly name: string; readonly lines: readonly PlayLogLine[] }
+export interface PlayLogCounts { readonly drawn: number; readonly lands: number; readonly spells: number }
+export interface PlayLogTurn {
+  /** Stable while the turn grows, so a group the reader folded stays folded. */
+  readonly key: string;
+  readonly label: string;
+  /** An opening's one phrase, in place of counts. */
+  readonly summary?: string | undefined;
+  readonly counts: PlayLogCounts;
+  /** The lands and spells the turn put on the table, in order, by seat. */
+  readonly played: readonly { readonly card: PlayLogCard; readonly seat: number }[];
+  /** The turn's lines by run, built when the group opens. */
+  readonly runs: () => readonly PlayLogRun[];
+}
+
+/** Thumbnails a folded turn shows before "+N". */
+const SHOWN = 4;
+
+const COUNTS = [['drawn', 'drawn'], ['lands', 'land', 'lands'], ['spells', 'spell', 'spells']] as const;
+const countWords = (counts: PlayLogCounts, all = false) => COUNTS.filter(([key]) => all || counts[key] > 0)
+  .map(([key, one, many = one]) => [key, counts[key], counts[key] === 1 ? one : many] as const);
+function Counts({ counts, label, all }: { counts: PlayLogCounts; label?: string; all?: boolean }) {
+  const parts = countWords(counts, all);
+  if (!parts.length) return <span />;
+  return <PlayPanelCounts aria-label={`${label ? `${label}: ` : ''}${parts.map(([, n, word]) => `${n} ${word}`).join(', ')}`}>
+    {parts.map(([key, n, word]) => <PlayPanelCount key={key} count={n} word={word} />)}
+  </PlayPanelCounts>;
+}
+
+/** Pointing at a card shows it in the table's preview. */
+function useTablePreview(card: PlayLogCard) {
+  const play = usePlay();
+  return {
+    onPointerEnter: (e: PointerEvent<HTMLElement>) => {
+      const shown = card.preview?.();
+      if (shown && e.pointerType !== 'touch') play.hover(shown, e.currentTarget, true);
+    },
+    onPointerLeave: () => play.hover(null, null),
+  };
+}
+
+/** A whole card's art box. */
+function Art({ image }: { image: string }) {
+  return <img className={styles.artImage} src={image} alt="" decoding="async" loading="lazy" />;
+}
+
+function Card({ card, bare }: { card: PlayLogCard; bare: boolean }) {
+  const hover = useTablePreview(card);
+  const art = card.whole ? <span className={styles.chipArt}>{card.image && <Art image={card.image} />}</span> : undefined;
+  return <PlayPanelCard name={card.name} image={card.image} art={art} bare={bare} {...hover} />;
+}
+
+function Thumb({ card, seat }: { card: PlayLogCard; seat: number }) {
+  const hover = useTablePreview(card);
+  const props = { 'data-seat': seat ? '' : undefined, style: seat ? seatTone(seat) : undefined, ...hover };
+  if (card.whole) return <span className={`${styles.thumb} ${styles.thumbArt}`} {...props}>{card.image && <Art image={card.image} />}</span>;
+  return card.image ? <img src={card.image} alt="" decoding="async" loading="lazy" className={styles.thumb} {...props} /> : <span className={styles.thumb} {...props} />;
+}
+
+/** A card the line before already showed as a chip reads as its bare name. */
+function Line({ line, before, names }: { line: PlayLogLine; before: PlayLogLine | undefined; names: PlayPanelNames | null }) {
+  const shown = new Set(before?.parts.flatMap((part) => (typeof part === 'string' ? [] : [part.key])));
+  return <li>{line.parts.map((part, i) => (typeof part === 'string'
+    ? <PlayPanelWords key={i} text={part} names={names} />
+    : <Card key={i} card={part} bare={shown.has(part.key)} />))}</li>;
+}
+
+/** A turn is one row: folded, its label and what it played; open, its counts
+ * and lines on a tile, each other player's run on their colour. */
+function Turn({ turn, open, onToggle, names }: { turn: PlayLogTurn; open: boolean; onToggle: () => void; names: PlayPanelNames | null }) {
+  const played = turn.played.length > SHOWN ? turn.played.slice(0, SHOWN) : turn.played;
+  const more = turn.played.length - played.length;
+  const runs = open ? turn.runs() : [];
+  return (
+    <PlayPanelGroup label={turn.label} open={open} onToggle={onToggle}
+      summary={turn.summary !== undefined ? <PlayPanelSummary>{turn.summary}</PlayPanelSummary>
+        : open || !played.length ? <Counts counts={turn.counts} />
+        : <span className={styles.strip}>
+          {played.map((p, i) => <Thumb key={i} card={p.card} seat={p.seat} />)}
+          {more > 0 && <span className={styles.more}>+{more}</span>}
+          <span className={styles.hidden}>{countWords(turn.counts).map(([, n, word]) => `${n} ${word}`).join(', ')}</span>
+        </span>}>
+      {runs.map((run) => {
+        const items = run.lines.map((line, i) => <Line key={line.key} line={line} before={run.lines[i - 1]} names={names} />);
+        if (!run.seat) return <ol key={run.lines[0]!.key}>{items}</ol>;
+        return <PlayPanelRun key={run.lines[0]!.key} seat={run.seat} name={run.name}><ol>{items}</ol></PlayPanelRun>;
+      })}
+    </PlayPanelGroup>
+  );
+}
+
+/** The table's log on its side panel, shared by the playtester and the live
+ * game: turns oldest first, past turns folded to a row each and the newest
+ * open; the players out of the game and the totals stay pinned below. A turn
+ * the reader opened or closed keeps that. Hosts shape every word. */
+export function PlayLog({ turns, names, follow, empty, out, totals }: {
+  readonly turns: readonly PlayLogTurn[];
+  /** Players' names to colour in the lines' text. */
+  readonly names: PlayPanelNames | null;
+  /** Changes whenever lines are added: the feed keeps to the newest. */
+  readonly follow: unknown;
+  /** A short label while there are no turns. */
+  readonly empty?: string | undefined;
+  readonly out?: { readonly label: string; readonly 'aria-label': string; readonly seats: readonly { readonly seat: number; readonly name: string; readonly turn: number }[] } | undefined;
+  readonly totals: { readonly label: string; readonly 'aria-label': string; readonly counts: PlayLogCounts };
+}) {
+  const [toggled, setToggled] = useState<Record<string, boolean>>({});
+  return (
+    <PlayPanel>
+      {/* Newest last: the log opens on the newest entry and follows it as entries arrive. */}
+      <PlayPanelFeed label="Action log" follow={follow}>
+        {!turns.length && empty && <p className={styles.empty}>{empty}</p>}
+        {turns.map((turn, i) => {
+          const open = toggled[turn.key] ?? i === turns.length - 1;
+          return <Turn key={turn.key} turn={turn} open={open} names={names}
+            onToggle={() => setToggled((t) => ({ ...t, [turn.key]: !open }))} />;
+        })}
+      </PlayPanelFeed>
+      {out && out.seats.length > 0 && (
+        <PlayPanelRow label={out.label} aria-label={out['aria-label']}>
+          <PlayPanelCounts>
+            {out.seats.map((o) => <PlayPanelSeat key={o.seat} seat={o.seat}>{o.name} <b>T{o.turn}</b></PlayPanelSeat>)}
+          </PlayPanelCounts>
+        </PlayPanelRow>
+      )}
+      <PlayPanelRow label={totals.label} aria-label={totals['aria-label']}>
+        <Counts counts={totals.counts} label="Game" all />
+      </PlayPanelRow>
+    </PlayPanel>
+  );
+}

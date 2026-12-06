@@ -75,6 +75,9 @@ export interface PlayCard {
   /** The seat this card attacks: the card shows `short` (such as "→ 2") in
    * the seat's colour, and pointing at the card lights the seat. */
   readonly attack?: PlayAttack | null;
+  /** What the viewer is responding to, such as the top of the stack while
+   * they hold priority: an accent ring. */
+  readonly current?: boolean;
 }
 
 export interface PlayAttack {
@@ -275,6 +278,13 @@ export interface PlayCandidate {
   /** How many of the host's choices this handle holds, such as two triggers
    * of one permanent; 1 when absent. */
   readonly count?: number;
+  /** Offered but not advertised, such as a land that only taps for mana:
+   * it does not glow and a board's chip does not count it; a click still
+   * chooses it. */
+  readonly quiet?: boolean;
+  /** Each action choosing it can take, as the host words it; the hover
+   * preview lists them, `quiet` ones last and dimmer. */
+  readonly offers?: readonly { readonly label: string; readonly quiet?: boolean }[];
 }
 
 /** The host's meaning for each gesture. The table never decides what is allowed. */
@@ -315,6 +325,13 @@ export interface PlayAdapter {
   addingTo?: string | null;
   /** A pile's menu, such as library actions, opened by right-click or the menu key. */
   pileMenu?(id: string): readonly PlayMenuItem[];
+  /** The host's own menu for an object on the stack, whoever controls it:
+   * such a card shows a ⋯ button, and its right-click or menu key opens
+   * this menu by the card instead of the card menu. */
+  readonly stackMenu?: {
+    has(id: string): boolean;
+    open(id: string, anchor: HTMLElement): void;
+  } | undefined;
   /** Whether a card, seat or the viewer's own handle is offered for the
    * host's current choice. A candidate is lit and its click goes to
    * `choose` before anything else, even on a card or seat the viewer may not
@@ -626,14 +643,14 @@ export function bandSeats(model: PlayTableModel, shown: string | undefined, open
 }
 
 /** How many choices the host offers among these cards, attachments
- * included (a card holding several counts each): a chip whose board is not
- * shown counts its own. */
+ * included (a card holding several counts each), quiet ones aside: a chip
+ * whose board is not shown counts its own. */
 export function candidateCount(cards: readonly PlayCard[], adapter: Pick<PlayAdapter, 'candidate'>): number {
   const offer = adapter.candidate?.bind(adapter);
   if (!offer) return 0;
   return cards.reduce((sum, card) => sum + [card, ...attachmentTree(card)].reduce((n, { id }) => {
     const candidate = offer(id);
-    return n + (candidate ? Math.max(1, candidate.count ?? 1) : 0);
+    return n + (candidate && !candidate.quiet ? Math.max(1, candidate.count ?? 1) : 0);
   }, 0), 0);
 }
 

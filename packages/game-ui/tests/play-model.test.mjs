@@ -26,6 +26,9 @@ test("a chip counts the host's candidates on its board, attachments included", (
   // A card holding two of the host's choices, such as two triggers of one permanent, counts both.
   const two = { candidate(id) { return id === "E" ? { label: "2 choices", count: 2 } : null; } };
   assert.equal(candidateCount(cards, two), 2);
+  // A quiet offer, such as a land that only taps for mana, is not counted.
+  const quiet = { candidate(id) { return id === "E" ? { label: "Activate mana ability", quiet: true } : id === "D" ? { label: "Activate" } : null; } };
+  assert.equal(candidateCount(cards, quiet), 1);
 });
 
 test("every chip carries its board's permanents, the viewer's own too, so each can count its candidates", () => {

@@ -206,6 +206,9 @@ function effectDuration(effect: VisibleEffect, names: EffectNames, source: strin
       // turn, one made earlier ends this turn; one made now, next turn.
       return d.player === names.active && d.turn < names.turn
         ? at('turn', 'This turn') : at('until', `Through ${possessive(d.player, names)} next turn`);
+    case 'until_step_of':
+      // CR 500.4: it ends as that step next begins in a turn of `d.player`.
+      return at('until', `Until ${possessive(d.player, names)} next ${stepName(d.step)}`);
     case 'as_long_as': {
       const recipient = recipientOf(effect);
       const said = condition(d.cond, { names, source, controller: effect.origin.controller, recipient });
@@ -213,6 +216,20 @@ function effectDuration(effect: VisibleEffect, names: EffectNames, source: strin
     }
     case 'indefinite':
       return at('ongoing', 'Ongoing');
+    default: {
+      const unknown: never = d;
+      return unknown;
+    }
+  }
+}
+
+/** The step a bound names: upkeep and end step as cards print them, any
+ * other step in plain words. */
+function stepName(step: Extract<Duration, { duration: 'until_step_of' }>['step']): string {
+  switch (step) {
+    case 'upkeep': return 'upkeep';
+    case 'end': return 'end step';
+    default: return step.replaceAll('_', ' ');
   }
 }
 

@@ -8,6 +8,7 @@
 type DisplayStorage = Pick<Storage, 'getItem' | 'setItem'>;
 const PANEL_KEY = 'multiverse.game.effects-panel.v1';
 const MARKS_KEY = 'multiverse.game.effect-marks.v1';
+const SOUND_KEY = 'multiverse.game.move-sound.v1';
 export function effectsPanelKey(account: string): string {
   return `${PANEL_KEY}:${account}`;
 }
@@ -36,4 +37,11 @@ export function loadEffectMarks(account: string | undefined, storage: DisplaySto
 }
 export function saveEffectMarks(account: string | undefined, on: boolean, storage: DisplayStorage | undefined = browserStorage()): void {
   save(account && effectMarksKey(account), on ? 'on' : 'off', storage);
+}
+/** A short tone when it becomes the viewer's move: off by default. */
+export function loadMoveSound(account: string | undefined, storage: DisplayStorage | undefined = browserStorage()): boolean {
+  return load(account && `${SOUND_KEY}:${account}`, storage) === 'on';
+}
+export function saveMoveSound(account: string | undefined, on: boolean, storage: DisplayStorage | undefined = browserStorage()): void {
+  save(account && `${SOUND_KEY}:${account}`, on ? 'on' : 'off', storage);
 }

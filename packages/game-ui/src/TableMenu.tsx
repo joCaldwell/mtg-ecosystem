@@ -9,11 +9,20 @@ import styles from './TableBar.module.css';
  * row, a rule or a settings section heading. */
 export type TableMenuItem =
   | { kind: 'action'; id: string; label: ReactNode; keys?: readonly string[]; disabled?: boolean;
-    /** Quiet text at the row's end, such as the current value. */
-    detail?: ReactNode; onSelect: () => void }
+    /** Quiet text at the row's end, such as the current value; `link` draws
+     * it as the row's command, such as Remove. */
+    detail?: ReactNode; detailTone?: 'link' | undefined;
+    /** A small image before the label. */
+    media?: ReactNode;
+    /** A quiet second line under the label. */
+    sub?: ReactNode; onSelect: () => void }
   | { kind: 'check'; id: string; label: ReactNode; checked: boolean; onToggle: () => void }
   /** An on/off setting drawn as a switch at the row's end. */
-  | { kind: 'switch'; id: string; label: ReactNode; checked: boolean; disabled?: boolean; onToggle: () => void }
+  | { kind: 'switch'; id: string; label: ReactNode; checked: boolean; disabled?: boolean; sub?: ReactNode; onToggle: () => void }
+  /** A row that only says something, such as what a menu acts on. */
+  | { kind: 'text'; id: string; label: ReactNode; media?: ReactNode; sub?: ReactNode }
+  /** A menu's closing command, drawn as a button at the end. */
+  | { kind: 'button'; id: string; label: ReactNode; disabled?: boolean; onSelect: () => void }
   /** One of a set that closes the menu, like a select's option. */
   | { kind: 'choice'; id: string; label: ReactNode; checked: boolean; onSelect: () => void }
   | { kind: 'radio'; id: string; label: string; options: readonly { value: string; label: ReactNode }[]; value: string;
@@ -103,9 +112,29 @@ export function TableMenu({ label, items, open, anchor, enter, list: shared, onC
     if (reason !== 'outside') (restore?.() ?? anchor)?.focus({ preventScroll: true });
   }
 
+  /** A command whose one key cap is a letter or digit takes that key. */
+  function keyed(e: Pick<KeyboardEvent<HTMLElement>['nativeEvent'], 'key' | 'ctrlKey' | 'metaKey' | 'altKey' | 'preventDefault'>): boolean {
+    const letter = !e.ctrlKey && !e.metaKey && !e.altKey && e.key.length === 1 ? e.key.toLowerCase() : null;
+    const item = letter && items.find((item): item is Extract<TableMenuItem, { kind: 'action' }> =>
+      item.kind === 'action' && !item.disabled && item.keys?.length === 1 && item.keys[0]!.toLowerCase() === letter);
+    if (!item) return false;
+    e.preventDefault(); finish(); item.onSelect();
+    return true;
+  }
+  // Opened by pointer, focus stays on the anchor: its keys still choose.
+  const keyedRef = useRef(keyed);
+  keyedRef.current = keyed;
+  useEffect(() => {
+    if (!open || !anchor) return;
+    const down = (e: KeyboardEvent<HTMLElement>['nativeEvent']) => { if (!e.defaultPrevented && !e.isComposing) keyedRef.current(e); };
+    anchor.addEventListener('keydown', down);
+    return () => anchor.removeEventListener('keydown', down);
+  }, [open, anchor]);
+
   function onKeyDown(e: KeyboardEvent<HTMLDivElement>) {
     if (e.defaultPrevented || e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
     if (e.key === 'Tab') { (restore?.() ?? anchor)?.focus(); onClose(); return; }
+    if (keyed(e)) return;
     if (native && ['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return;
     const els = enabled(), i = els.indexOf(e.currentTarget.ownerDocument.activeElement as HTMLElement);
     const next = e.key === 'ArrowDown' ? (i + 1) % els.length : e.key === 'ArrowUp' ? (i - 1 + els.length) % els.length
@@ -149,10 +178,22 @@ export function TableMenu({ label, items, open, anchor, enter, list: shared, onC
             : item.kind === 'heading' ? null
             : item.kind === 'action' ? (
               <button {...itemProps(item.disabled)} role={native ? undefined : 'menuitem'} className={styles.menuItem}
-                onClick={() => { finish(); item.onSelect(); }}>
-                {item.label}{item.detail != null && <span className={styles.detail}>{item.detail}</span>}
+                data-tall={item.sub != null || undefined} onClick={() => { finish(); item.onSelect(); }}>
+                {item.media != null && <span className={styles.media}>{item.media}</span>}
+                {lines(item.label, item.sub)}
+                {item.detail != null && <span className={styles.detail} data-tone={item.detailTone}>{item.detail}</span>}
                 {item.keys && <TableKeys keys={item.keys} />}
               </button>
+            ) : item.kind === 'text' ? (
+              <div className={styles.menuRow} data-text="">
+                {item.media != null && <span className={styles.media}>{item.media}</span>}
+                {lines(item.label, item.sub)}
+              </div>
+            ) : item.kind === 'button' ? (
+              <div className={styles.menuEnd}>
+                <button {...itemProps(item.disabled)} role={native ? undefined : 'menuitem'} className={styles.menuButton}
+                  onClick={() => { finish(); item.onSelect(); }}>{item.label}</button>
+              </div>
             ) : item.kind === 'choice' ? (
               <button {...itemProps()} role="menuitemradio" aria-checked={item.checked} className={styles.menuItem}
                 onClick={() => { finish(); item.onSelect(); }}>
@@ -164,8 +205,8 @@ export function TableMenu({ label, items, open, anchor, enter, list: shared, onC
               </button>
             ) : item.kind === 'switch' ? (
               <button {...itemProps(item.disabled)} role="menuitemcheckbox" aria-checked={item.checked} className={styles.menuItem}
-                {...toggle(item.onToggle)}>
-                {item.label}<span className={styles.switch} />
+                data-tall={item.sub != null || undefined} {...toggle(item.onToggle)}>
+                {lines(item.label, item.sub)}<span className={styles.switch} />
               </button>
             ) : (
               <div className={styles.menuRow}>
@@ -180,6 +221,11 @@ export function TableMenu({ label, items, open, anchor, enter, list: shared, onC
             )}
         </Fragment>;
   }
+}
+
+/** A row's label, with its quiet second line when it has one. */
+function lines(label: ReactNode, sub: ReactNode) {
+  return sub == null ? label : <span className={styles.lines}><span>{label}</span><span className={styles.sub}>{sub}</span></span>;
 }
 
 type Heading = Extract<TableMenuItem, { kind: 'heading' }>;
