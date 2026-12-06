@@ -50,7 +50,7 @@ pub(crate) fn lower_damage_subject(
                     "unsupported damage source controller",
                 ));
             }
-            let mut pred = lower_type_predicate(filter, None, true, 0)?;
+            let mut pred = lower_type_predicate(filter)?;
             pred.0.push(Atom::ControlledBy {
                 player: PlayerExpr::you(Context::Triggered),
             });
@@ -65,13 +65,11 @@ pub(crate) fn lower_damage_subject(
 
 /// The type tree of a printed event filter before it becomes a [`Pred`]:
 /// fields conjunctive, `allOf` conjunctive and `anyOf` disjunctive
-/// (packages/oracle-parser/src/ast.ts ObjectFilter; CR 205.2b, 601.2i).
+/// (packages/oracle-parser/src/ast.ts ObjectFilter; CR 205.2b).
 enum TypeTerm {
     /// The empty conjunction: any object.
     Any,
-    Color(Color),
     Type(CardKind),
-    Subtype(String),
     NotType(CardKind),
     All(Vec<TypeTerm>),
     AnyOf(Vec<TypeTerm>),
@@ -79,28 +77,25 @@ enum TypeTerm {
 
 impl TypeTerm {
     /// The structural bound of a printed type predicate: depth 8 and 32
-    /// terms in all; a color stands alone at the root.
+    /// terms in all.
     fn bounded(&self) -> bool {
-        fn visit(t: &TypeTerm, depth: usize, remaining: &mut usize, root: bool) -> bool {
+        fn visit(t: &TypeTerm, depth: usize, remaining: &mut usize) -> bool {
             if depth > 8 || *remaining == 0 {
                 return false;
             }
             *remaining -= 1;
             match t {
-                TypeTerm::Color(_) => root,
                 TypeTerm::All(terms) | TypeTerm::AnyOf(terms) => {
-                    !terms.is_empty() && terms.iter().all(|t| visit(t, depth + 1, remaining, false))
+                    !terms.is_empty() && terms.iter().all(|t| visit(t, depth + 1, remaining))
                 }
                 _ => true,
             }
         }
-        visit(self, 0, &mut 32, true)
+        visit(self, 0, &mut 32)
     }
     fn atoms(self, out: &mut Vec<Atom>) {
         match self {
             Self::Any => {}
-            Self::Color(color) => out.push(Atom::Color { color }),
-            Self::Subtype(subtype) => out.push(Atom::Subtype { subtype }),
             Self::Type(kind) => out.push(Atom::Type { kind }),
             Self::NotType(kind) => out.push(Atom::NotType { kind }),
             Self::All(terms) => terms.into_iter().for_each(|t| t.atoms(out)),
@@ -118,16 +113,9 @@ impl TypeTerm {
     }
 }
 
-/// CR 205.2b, 601.2i: the type and color terms of an event's filtered
-/// object as one predicate, its fields conjunctive and `anyOf` an
-/// alternative.
-pub(crate) fn lower_type_predicate(
-    f: &ast::ObjectFilter,
-    class: Option<ast::ObjectFilterCls>,
-    root: bool,
-    depth: usize,
-) -> Result<Pred, Failure> {
-    let term = type_term(f, class, root, depth)?;
+/// CR 205.2b: the type terms of an attack or damage subject.
+fn lower_type_predicate(f: &ast::ObjectFilter) -> Result<Pred, Failure> {
+    let term = type_term(f, 0)?;
     if !term.bounded() {
         return Err(unsupported(
             "trigger.what",
@@ -140,39 +128,15 @@ pub(crate) fn lower_type_predicate(
 }
 
 /// The type tree of one filter.
-fn type_term(
-    f: &ast::ObjectFilter,
-    class: Option<ast::ObjectFilterCls>,
-    root: bool,
-    depth: usize,
-) -> Result<TypeTerm, Failure> {
-    let spell = class == Some(ast::ObjectFilterCls::Spell);
-    if depth > 8 || (root && f.cls != class) || (f.cls.is_some() && f.cls != class) {
+fn type_term(f: &ast::ObjectFilter, depth: usize) -> Result<TypeTerm, Failure> {
+    if depth > 8 || f.cls.is_some() {
         return Err(unsupported("trigger.what", "unsupported spell class/depth"));
     }
-    if let Some(colors) = &f.colors {
-        if !root
-            || !spell
-            || colors.len() != 1
-            || f.subtypes.is_some()
-            || f.types.is_some()
-            || f.non_types.is_some()
-            || f.all_of.is_some()
-            || f.any_of.is_some()
-        {
-            return Err(unsupported(
-                "trigger.what.colors",
-                "expected one standalone spell color",
-            ));
-        }
-        let color = match colors[0] {
-            ast::Color::White => Color::W,
-            ast::Color::Blue => Color::U,
-            ast::Color::Black => Color::B,
-            ast::Color::Red => Color::R,
-            ast::Color::Green => Color::G,
-        };
-        return Ok(TypeTerm::Color(color));
+    if f.colors.is_some() {
+        return Err(unsupported(
+            "trigger.what.colors",
+            "expected one standalone spell color",
+        ));
     }
     let kind = |s: &str| match s {
         "creature" => Ok(CardKind::Creature),
@@ -184,14 +148,11 @@ fn type_term(
         _ => Err(unsupported("trigger.what.types", "unsupported spell type")),
     };
     let mut terms = vec![];
-    if let Some(subtypes) = &f.subtypes {
-        if !spell || subtypes.is_empty() {
-            return Err(unsupported(
-                "trigger.what.subtypes",
-                "unsupported spell subtype",
-            ));
-        }
-        terms.extend(subtypes.iter().cloned().map(TypeTerm::Subtype));
+    if f.subtypes.is_some() {
+        return Err(unsupported(
+            "trigger.what.subtypes",
+            "unsupported spell subtype",
+        ));
     }
     for (values, negative) in [(&f.types, false), (&f.non_types, true)] {
         if let Some(values) = values {
@@ -215,7 +176,7 @@ fn type_term(
             }
             let children = children
                 .iter()
-                .map(|c| type_term(c, class, false, depth + 1))
+                .map(|c| type_term(c, depth + 1))
                 .collect::<Result<Vec<_>, _>>()?;
             terms.push(if disjunction {
                 TypeTerm::AnyOf(children)
@@ -254,7 +215,7 @@ pub(crate) fn lower_attack_subject(
                     ));
                 }
             };
-            let mut pred = lower_type_predicate(filter, None, true, 0)?;
+            let mut pred = lower_type_predicate(filter)?;
             if let Some(player) = controller {
                 pred.0.push(Atom::ControlledBy { player });
             }
@@ -437,8 +398,8 @@ pub(crate) fn cast_object(what: &ast::TriggerCastWhatObjectFilter) -> ast::Objec
 }
 
 /// A filter of class, type, subtype and color terms only, nested to any
-/// depth, as a cast trigger's spell prints (CR 601.2i).
-pub(crate) fn type_terms_only(filter: &ast::ObjectFilter) -> bool {
+/// depth (CR 205.2b).
+fn type_terms_only(filter: &ast::ObjectFilter) -> bool {
     const TERMS: [&str; 7] = [
         "subtypes",
         "colors",
@@ -1386,12 +1347,57 @@ fn lower_counter_constraints(
 /// comparisons, their conjunctions ("all of") and alternatives ("any of").
 /// A card has no controller, status or permanent keywords in a library.
 pub(crate) fn lower_card_filter(filter: &ast::ObjectFilter) -> Result<Pred, Failure> {
+    lower_printed_filter(filter, None)
+}
+
+/// CR 601.2i: the cast pattern supplies the stack zone. Its spell filter
+/// reads only frozen characteristics and fixed stack mana value comparisons.
+pub(crate) fn lower_cast_filter(filter: &ast::ObjectFilter) -> Result<Pred, Failure> {
+    lower_printed_filter(filter, Some(0))
+}
+
+fn lower_printed_filter(
+    filter: &ast::ObjectFilter,
+    spell_depth: Option<usize>,
+) -> Result<Pred, Failure> {
+    if let Some(depth) = spell_depth {
+        let error = || unsupported("abilities.trigger", "trigger:cast:what");
+        if depth > 8
+            || (depth == 0 && filter.cls != Some(ast::ObjectFilterCls::Spell))
+            || filter
+                .cls
+                .is_some_and(|class| class != ast::ObjectFilterCls::Spell)
+            || filter
+                .properties
+                .iter()
+                .flatten()
+                .any(|property| property.property != ast::PropertyConstraintProperty::ManaValue)
+            || present_fields(filter).into_iter().any(|field| {
+                !matches!(
+                    field,
+                    "cls"
+                        | "types"
+                        | "non_types"
+                        | "subtypes"
+                        | "supertypes"
+                        | "colors"
+                        | "colorless"
+                        | "properties"
+                        | "all_of"
+                        | "any_of"
+                )
+            })
+        {
+            return Err(error());
+        }
+    }
     let mut plain = filter.clone();
     let each = plain.all_of.take();
     let any = plain.any_of.take();
     let permanent = plain.permanent.take().map(|_| Atom::permanent_card());
     match plain.cls.take() {
         None | Some(ast::ObjectFilterCls::Card) => {}
+        Some(ast::ObjectFilterCls::Spell) if spell_depth.is_some() => {}
         Some(other) => return Err(operand("filter", format!("cls:{}", variant(&other)))),
     }
     if let Some(field) = present_fields(&plain).into_iter().find(|field| {
@@ -1405,22 +1411,26 @@ pub(crate) fn lower_card_filter(filter: &ast::ObjectFilter) -> Result<Pred, Fail
     // Context only names "you" for a control atom, which is rejected above.
     let mut pred = lower_filter_for(&plain, PlayerExpr::you(Context::Spell), false)?;
     pred.0.extend(permanent);
+    if spell_depth.is_some() {
+        // Keep the established cast predicate order for existing definitions.
+        pred.0
+            .sort_by_key(|atom| !matches!(atom, Atom::Subtype { .. }));
+    }
+    let nested =
+        |child: &ast::ObjectFilter| lower_printed_filter(child, spell_depth.map(|depth| depth + 1));
     if let Some(children) = each {
         if children.is_empty() {
             return Err(operand("filter", "all_of:empty"));
         }
         for child in &children {
-            pred.0.extend(lower_card_filter(child)?.0);
+            pred.0.extend(nested(child)?.0);
         }
     }
     if let Some(children) = any {
         if children.is_empty() {
             return Err(operand("filter", "any_of:empty"));
         }
-        let alternatives = children
-            .iter()
-            .map(lower_card_filter)
-            .collect::<Result<_, _>>()?;
+        let alternatives = children.iter().map(nested).collect::<Result<_, _>>()?;
         pred.0.push(Atom::AnyOf { alternatives });
     }
     Ok(pred)
