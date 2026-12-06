@@ -240,6 +240,9 @@ pub(super) fn peel_at<'e>(effects: &'e [ast::Sentence], root: &str) -> Result<Pe
     let mut printed = effects.iter().enumerate().peekable();
     // The printed optional payment an "if you do/don't" sentence reads.
     let mut payment = None;
+    // CR 701.38a: after a vote, every sentence reads its tally and lowers
+    // inside it (`rules::verbs::vote`), keeping its own condition.
+    let mut voted = false;
     while let Some((index, sentence)) = printed.next() {
         if let Some((step, unless, named)) =
             paid_sentence(sentence, printed.peek().map(|(_, next)| *next))
@@ -266,6 +269,7 @@ pub(super) fn peel_at<'e>(effects: &'e [ast::Sentence], root: &str) -> Result<Pe
             return reject("sentence_shape");
         };
         let mut steps = Vec::with_capacity(sentence_steps.len());
+        let peeled_wraps = wraps.len();
         for (j, step) in sentence_steps.iter().enumerate() {
             peel_step(
                 step,
@@ -325,6 +329,30 @@ pub(super) fn peel_at<'e>(effects: &'e [ast::Sentence], root: &str) -> Result<Pe
                 format!("{root}/effects/{before}/steps/0"),
             );
         }
+        if voted {
+            if wraps.len() != peeled_wraps || payment.is_some() {
+                return reject("vote:reader_control");
+            }
+            if condition.is_some()
+                && !matches!(condition.as_deref(), Some(ast::Condition::VoteResult(_)))
+            {
+                return reject("vote:reader_condition");
+            }
+            let (steps, printed): (Vec<_>, Vec<_>) = steps.into_iter().unzip();
+            printed_steps.extend(
+                printed
+                    .into_iter()
+                    .enumerate()
+                    .map(|(j, step)| (core_index, j, step)),
+            );
+            printed_sentences.push(sentence);
+            let mut core = core_sentence(steps, bindings.clone())?;
+            core.condition = condition.clone();
+            core.condition_kind = *condition_kind;
+            sentences.push(core);
+            continue;
+        }
+        voted = condition.is_none() && matches!(sentence_steps.last(), Some(ast::Effect::Vote(_)));
         // CR 608.2c: where the condition is printed does not change it.
         if let Some(kind) = payment.take() {
             wraps.push(Wrap {

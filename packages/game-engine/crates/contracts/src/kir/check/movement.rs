@@ -145,6 +145,9 @@ fn amount_names(amount: &Amount, named: Ref) -> bool {
         Amount::UpkeepsInControl { object, player } => {
             *object == named || player_names(player, named)
         }
-        Amount::Fixed { .. } | Amount::History { .. } | Amount::CountPlayers { .. } => false,
+        Amount::Fixed { .. }
+        | Amount::History { .. }
+        | Amount::CountPlayers { .. }
+        | Amount::Votes { .. } => false,
     }
 }

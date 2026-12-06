@@ -413,6 +413,9 @@ pub enum Capability {
     /// CR 608.2d: objects of a public zone selected at random as the
     /// instruction resolves, by the match's seeded sampler.
     RandomChoiceV1,
+    /// CR 701.38a-b: a resolving vote over two named words, cast in turn
+    /// order and read by its tally.
+    VoteV1,
 
     ControlledCreatureSpellCopyV1,
     TapSourceCostV1,

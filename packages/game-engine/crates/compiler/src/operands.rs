@@ -823,6 +823,9 @@ pub(crate) enum Chosen {
     Type,
     /// CR 706.2: a rolled die's result, read by "the result".
     Die,
+    /// CR 701.38a-b: a finished vote between these words, read by "for each
+    /// <word> vote" and "if <word> gets more votes".
+    Vote(Vec<String>),
     /// CR 608.2c-d: objects picked at random from the battlefield objects
     /// `pool` matches, read by "the rest" (the pool without them).
     Pool(Pred),
@@ -898,6 +901,22 @@ pub(crate) fn read_die_result(result: &ast::AmountDiceResult) -> Result<Amount, 
         .ok_or_else(|| operand("amount", "dice-result:unbound"))?;
     Ok(Amount::Var {
         of: Ref::BoundVar { id: var },
+    })
+}
+
+/// CR 701.38a-b: the votes for `word` in the enclosing vote, marked read.
+pub(crate) fn read_vote_count(word: &str) -> Result<Amount, Failure> {
+    let Some((var, Chosen::Vote(words))) = read_chosen(|kind| matches!(kind, Chosen::Vote(_)))
+    else {
+        return Err(operand("amount", "vote-count:unbound"));
+    };
+    let word = words
+        .iter()
+        .position(|named| named == word)
+        .ok_or_else(|| unsupported("effects.steps", "verb:vote:unknown_word"))?;
+    Ok(Amount::Votes {
+        var,
+        word: u32::try_from(word).map_err(|_| operand("amount", "vote-count:word"))?,
     })
 }
 

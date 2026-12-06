@@ -1325,6 +1325,8 @@ fn evaluated_amount(
         Amount::Var {
             of: Ref::BoundVar { id },
         } => super::super::bound_number(task, *id)?,
+        // CR 701.38a: the votes a finished vote's word received.
+        Amount::Votes { var, word } => super::super::bound_votes(task, *var, *word)?,
         Amount::Var {
             of: Ref::EventAmount,
         } => match txn

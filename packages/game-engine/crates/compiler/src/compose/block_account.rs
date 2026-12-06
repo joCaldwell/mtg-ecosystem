@@ -1008,6 +1008,7 @@ fn admitted_effect(effect: &ast::Effect) -> bool {
                 | E::Simultaneous(_)
                 | E::Variant52(_)
                 | E::Variant99(_)
+                | E::Vote(_)
                 | E::Variant105(_)
                 | E::Variant111(_)
         ),
@@ -1153,6 +1154,7 @@ fn admitted_condition(condition: &ast::Condition) -> bool {
             | C::Remains(_)
             | C::Status(_)
             | C::TurnOf(_)
+            | C::VoteResult(_)
             | C::WasCast(_)
             | C::YouDo(_)
             | C::YouDont(_)
@@ -1205,6 +1207,7 @@ fn admitted_amount(amount: &ast::Amount) -> bool {
             | A::ThatMuch(_)
             | A::Twice(_)
             | A::Variant(_)
+            | A::VoteCount(_)
             | A::X(_)
     )
 }

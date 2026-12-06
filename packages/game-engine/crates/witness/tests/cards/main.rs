@@ -91,6 +91,7 @@ mod token_creation;
 mod transform_adventure;
 mod triggers;
 mod verb_operands;
+mod votes;
 mod ward;
 
 fn checked_decision_labels(

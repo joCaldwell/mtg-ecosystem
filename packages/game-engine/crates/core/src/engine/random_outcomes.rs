@@ -37,7 +37,7 @@ enum RecordedOutcome {
 /// handle each seat then knew it by.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct CapturedSource {
+pub(super) struct CapturedSource {
     kind: DecisionSourceKind,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     oracle_id: Option<String>,
@@ -98,19 +98,15 @@ fn record_die_roll(txn: &mut RulesTxn, player: PlayerId, die: RolledDie) -> Resu
     record_random_outcome(txn, player, RecordedOutcome::Dice { dice: vec![die] })
 }
 
-fn record_random_outcome(
-    txn: &mut RulesTxn,
-    player: PlayerId,
-    outcome: RecordedOutcome,
-) -> Result<(), String> {
+/// The resolving instruction's source as each seat is permitted to know it
+/// now (DecisionSource's rule); its kind, ability and identity do not
+/// depend on the viewer, its handle does.
+pub(super) fn capture_source(txn: &RulesTxn) -> Result<CapturedSource, String> {
     let entry = txn.entry(txn.kernel_root()?.stack_id)?;
-    // The permitted description each seat would get of the resolving
-    // instruction now (DecisionSource's rule); its kind, ability and
-    // identity do not depend on the viewer, its handle does.
     let described: [Option<mtg_view::DecisionSource>; 4] =
         std::array::from_fn(|seat| txn.stack_description(PlayerId(seat as u8), entry));
     let any = described.iter().flatten().next();
-    let source = CapturedSource {
+    Ok(CapturedSource {
         kind: match any {
             Some(described) => described.kind.clone(),
             None if entry.kind.is_spell() => DecisionSourceKind::Spell,
@@ -129,7 +125,15 @@ fn record_random_outcome(
                 .and_then(|described| described.object)
                 .map(|object| StoredObjectHandle::from(&object))
         }),
-    };
+    })
+}
+
+fn record_random_outcome(
+    txn: &mut RulesTxn,
+    player: PlayerId,
+    outcome: RecordedOutcome,
+) -> Result<(), String> {
+    let source = capture_source(txn)?;
     let rules = txn.rules_mut();
     let id = rules.next_random_outcome;
     rules.next_random_outcome = id.checked_add(1).ok_or("random outcome id limit")?;
@@ -164,22 +168,7 @@ fn random_outcomes(txn: &RulesTxn, viewer: PlayerId) -> Result<Vec<RandomOutcome
         .random_outcomes
         .iter()
         .map(|entry| {
-            let handle = entry.source.handles[usize::from(viewer.0)].as_ref();
-            let object = handle.map(mtg_view::ObjectHandle::from);
-            // TriggerSourceRef's rule: gone once the handle names no
-            // current object this viewer sees under that handle.
-            let gone = object.as_ref().is_some_and(|object| {
-                txn.resolve_handle(viewer, object)
-                    .ok()
-                    .is_none_or(|id| txn.object_handle_id(viewer, id).ok() != handle)
-            });
-            let source = RandomOutcomeSource {
-                kind: entry.source.kind.clone(),
-                oracle_id: entry.source.oracle_id.clone(),
-                object,
-                ability: entry.source.ability,
-                gone,
-            };
+            let source = public_source(txn, &entry.source, viewer);
             let (id, turn, player) = (entry.id, entry.turn, entry.player);
             Ok(match &entry.outcome {
                 RecordedOutcome::Coin { coins } => RandomOutcome::Coin {
@@ -199,6 +188,30 @@ fn random_outcomes(txn: &RulesTxn, viewer: PlayerId) -> Result<Vec<RandomOutcome
             })
         })
         .collect()
+}
+
+/// A captured source as `viewer` sees it now.
+pub(super) fn public_source(
+    txn: &RulesTxn,
+    source: &CapturedSource,
+    viewer: PlayerId,
+) -> RandomOutcomeSource {
+    let handle = source.handles[usize::from(viewer.0)].as_ref();
+    let object = handle.map(mtg_view::ObjectHandle::from);
+    // TriggerSourceRef's rule: gone once the handle names no current
+    // object this viewer sees under that handle.
+    let gone = object.as_ref().is_some_and(|object| {
+        txn.resolve_handle(viewer, object)
+            .ok()
+            .is_none_or(|id| txn.object_handle_id(viewer, id).ok() != handle)
+    });
+    RandomOutcomeSource {
+        kind: source.kind.clone(),
+        oracle_id: source.oracle_id.clone(),
+        object,
+        ability: source.ability,
+        gone,
+    }
 }
 
 fn validate_random_outcomes(txn: &RulesTxn) -> Result<(), String> {

@@ -170,6 +170,11 @@ pub enum ChoiceBy {
     /// random); nobody is asked, and the result comes from the match's
     /// seeded sampler.
     Random { player: PlayerExpr },
+    /// CR 701.38a, 800.4a: each player still in the game votes once, in
+    /// turn order starting with `starting`. Every ballot is public as it is
+    /// cast (CR 101.4b). A player who has left casts nothing and their vote
+    /// is not reassigned; a ballot cast before its voter left still counts.
+    Vote { starting: PlayerExpr },
 }
 
 impl ChoiceBy {
@@ -177,18 +182,11 @@ impl ChoiceBy {
         Self::Decision { player }
     }
 
-    /// The deciding player; a random outcome has none.
+    /// The one deciding player; a random outcome and a vote have none.
     pub fn decider(&self) -> Option<&PlayerExpr> {
         match self {
             Self::Decision { player } => Some(player),
-            Self::Random { .. } => None,
-        }
-    }
-
-    /// The player who decides or performs the random action.
-    pub fn player(&self) -> &PlayerExpr {
-        match self {
-            Self::Decision { player } | Self::Random { player } => player,
+            Self::Random { .. } | Self::Vote { .. } => None,
         }
     }
 }
@@ -217,6 +215,10 @@ pub enum ChoiceDomain {
     /// none is, the choice does nothing. The chosen option is performed;
     /// nothing is bound, so the enclosing `Choose`'s body is empty.
     Instructions { options: Vec<Node> },
+    /// CR 701.38b: one of two named words, cast as a ballot by each voter
+    /// of a [`ChoiceBy::Vote`]. The tally is bound as `var` and read only
+    /// through [`super::Amount::Votes`].
+    Words { words: Vec<String> },
 }
 
 /// The kinds of value a resolution choice names.
@@ -261,6 +263,8 @@ pub enum ValueKind {
     CardType,
     /// CR 608.2d: one instruction of a [`ChoiceDomain::Instructions`].
     Instruction,
+    /// CR 701.38a-b: one voter's ballot over a [`ChoiceDomain::Words`].
+    Vote,
 }
 
 /// CR 205.2a: the card types a Commander object can have, including those
@@ -682,6 +686,11 @@ impl Node {
                 Self::Choose {
                     chooser: ChoiceBy::Random { .. },
                     domain: ChoiceDomain::Value { .. },
+                    ..
+                } => true,
+                // CR 701.38a: one vote performs its body once.
+                Self::Choose {
+                    chooser: ChoiceBy::Vote { .. },
                     ..
                 } => true,
                 Self::ForEach {

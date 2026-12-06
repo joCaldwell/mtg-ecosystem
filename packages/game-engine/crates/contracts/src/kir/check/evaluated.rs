@@ -209,6 +209,8 @@ impl Walk<'_, '_> {
         match amount {
             Amount::Fixed { value } if value.is_negative() => kind("negative quantity"),
             Amount::Fixed { .. } | Amount::Var { .. } => Ok(()),
+            // CR 701.38b: a word's tally, bound and ranged by `amount`.
+            Amount::Votes { .. } => Ok(()),
             Amount::Count {
                 set: SetExpr::Result { .. },
             } => Ok(()),
