@@ -183,6 +183,14 @@ fn until(
     match duration {
         D::ThisTurn(_) | D::EndOfTurn(_) => Ok(kir::Until::EndOfTurn),
         D::EndOfYourNextTurn(_) => Ok(kir::Until::EndOfControllerNextTurn),
+        // CR 500.4: "until your next end step", "until the beginning of your
+        // next upkeep".
+        D::YourNextEndStep(_) => Ok(kir::Until::ControllerNextStep {
+            step: mtg_contracts::BeginningStep::End,
+        }),
+        D::YourNextUpkeep(_) => Ok(kir::Until::ControllerNextStep {
+            step: mtg_contracts::BeginningStep::Upkeep,
+        }),
         // CR 400.7: a new object in another zone has no permission.
         D::AsLongAs(condition) => match &*condition.condition {
             ast::Condition::Remains(remains)

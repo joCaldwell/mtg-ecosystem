@@ -38,22 +38,28 @@ impl RulesTxn {
         damage_source_appearance(self, damage)
     }
 
-    // CR 800.4m: if the controller left before their next turn began, an
-    // effect lasting until that turn, or until the end of it, ends at the
-    // boundary where their seat would have taken a turn. One whose
-    // controller leaves during that turn ends in its cleanup step instead
-    // (CR 800.4j, 514.2; `survives_cleanup`).
+    // CR 500.4: as a step begins, every effect "until your next <step>"
+    // whose controller owns this turn ends; the ended effects, in creation
+    // order. CR 800.4j: the turn is its owner's even after they leave, so a
+    // departed controller's step still begins and ends it.
+    // CR 800.4m: at a turn change, if the controller left before their next
+    // turn began, an effect lasting until that turn, until the end of it,
+    // or until a step in it, ends at the boundary where their seat would
+    // have taken a turn. One whose controller leaves during that turn ends
+    // at its step or in its cleanup step instead (CR 800.4j, 514.2;
+    // `survives_cleanup`).
     // Seat distance assumes turns pass only in seat order (`next_turn_state`
-    // via `next_live`). Extra turns (CR 500.7) would end every player's
-    // effect here; supporting them must first track, per controller, whether
-    // their next turn has begun.
+    // via `next_live`). Extra turns (CR 500.7) would end every departed
+    // player's effect here; supporting them must first track, per
+    // controller, whether their next turn has begun. The live controller's
+    // step test does not use the distance and stays exact with extra turns.
     #[inline]
-    pub(in crate::engine) fn expire_characteristics_at_turn_start(
+    pub(in crate::engine) fn expire_at_step_start(
         &mut self,
-        previous: PlayerId,
-        next: PlayerId,
-    ) {
-        expire_characteristics_at_turn_start(self, previous, next)
+        previous: &TurnState,
+        previous_owner: PlayerId,
+    ) -> Vec<EffectId> {
+        expire_at_step_start(self, previous, previous_owner)
     }
 
     /// CR 500.5a, 511.2, 724.2d: as the combat phase ends, every effect
@@ -257,23 +263,50 @@ fn expire_end_of_combat(txn: &mut RulesTxn) -> Vec<EffectId> {
     ended
 }
 
-fn expire_characteristics_at_turn_start(txn: &mut RulesTxn, previous: PlayerId, next: PlayerId) {
+/// Reads the turn state after the transition: `txn.state.rules.turn` and
+/// `turn_owner` are the step that begins.
+fn expire_at_step_start(
+    txn: &mut RulesTxn,
+    previous: &TurnState,
+    previous_owner: PlayerId,
+) -> Vec<EffectId> {
+    let (next, owner) = (&txn.state.rules.turn, txn.state.rules.turn_owner);
+    let new_turn = next.number != previous.number;
+    // CR 514.3a: another cleanup step does begin, but no bound names
+    // cleanup (`BeginningStep` has none), so a repeated cleanup never ends
+    // one here.
+    let step = next.step;
     let seats = txn.state.rules.players.len() as u8;
-    let distance = |p: PlayerId| (p.0 + seats - previous.0 + seats - 1) % seats;
-    let boundary = distance(next);
+    let distance = |p: PlayerId| (p.0 + seats - previous_owner.0 + seats - 1) % seats;
+    let boundary = distance(owner);
     let live: [bool; 4] = std::array::from_fn(|p| txn.is_live(PlayerId(p as u8)));
+    let mut ended = vec![];
     txn.rules_mut().effects.retain(|effect| {
         let controller = effect.origin.controller;
-        let ends_here = match effect.duration.until {
+        // CR 500.4, 800.4j: the step begins in a turn its controller owns.
+        if let Until::ControllerNextStep { step: bound } = effect.duration.until
+            && owner == controller
+            && step == crate::engine::triggers::beginning_step(bound)
+        {
+            ended.push(effect.id);
+            return false;
+        }
+        if !new_turn {
+            return true;
+        }
+        let passed_over = match effect.duration.until {
             Until::ControllerNextTurn => true,
             // A live controller is never passed over: they take that turn,
-            // and its cleanup step ends the effect, even if they leave
-            // during it (CR 800.4j, 514.2; `survives_cleanup`).
-            Until::EndOfControllerNextTurn => !live[controller.0 as usize],
+            // and its step or its cleanup step ends the effect, even if they
+            // leave during it (CR 800.4j, 514.2; `survives_cleanup`).
+            Until::EndOfControllerNextTurn | Until::ControllerNextStep { .. } => {
+                !live[controller.0 as usize]
+            }
             _ => false,
         };
-        !ends_here || distance(controller) > boundary
+        !passed_over || distance(controller) > boundary
     });
+    ended
 }
 
 fn end_durations(txn: &mut RulesTxn) -> Result<bool, String> {
