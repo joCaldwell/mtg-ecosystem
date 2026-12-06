@@ -16,6 +16,13 @@ function run(label, cmd, args) {
   });
 }
 
+// The game SDK is built from its tracked Rust export (no-op when current by digest).
+const sdk = await run("sdk:build", process.execPath, [join(pkgDir, "..", "game-server", "sdk", "scripts", "build.mjs")]);
+if (sdk.code !== 0) {
+  process.stderr.write(sdk.out + sdk.err);
+  process.exit(sdk.code);
+}
+
 const results = await Promise.all([
   run("tsc:server", process.execPath, [tsc, "--noEmit"]),
   run("tsc:web", process.execPath, [tsc, "-p", "web", "--noEmit"]),

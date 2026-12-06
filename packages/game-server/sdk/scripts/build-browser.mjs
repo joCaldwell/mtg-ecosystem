@@ -15,6 +15,13 @@ for (const file of [...generation.files, { path: 'protocol.schema.json', sha256:
 for (const file of generation.standalone.sources) {
   if (sha(fs.readFileSync(path.join(sdk, file.path))) !== file.sha256) throw new Error(`Regenerate after source change: ${file.path}`);
 }
+const sourceTree = directory => fs.readdirSync(path.join(sdk, directory), { withFileTypes: true })
+  .sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0).flatMap(entry => {
+    const file = `${directory}/${entry.name}`;
+    if (entry.isDirectory()) return sourceTree(file);
+    if (!entry.isFile()) throw new Error(`Unexpected SDK source symlink or special file: ${file}`);
+    return [file];
+  });
 const pending = fs.mkdtempSync(path.join(generated, '.browser-'));
 try {
   const result = await build({
@@ -65,11 +72,16 @@ try {
   const sourcePaths = [...new Set([...Object.keys(result.metafile.inputs), ...producerInputs, '../tools/presentation.schema.json', 'src/presentation-producer.d.ts']), 'scripts/build-browser.mjs', 'package.json', 'package-lock.json', 'tsconfig.json'];
   const manifest = { format_version: 1, schema_sha256: generation.schema_sha256,
     generation_sha256: sha(fs.readFileSync(path.join(generated, 'generation.json'))),
-    node: process.version, esbuild: '0.28.2', typescript: ts.version,
+    // Node's version is not recorded: it does not change these bytes, and the
+    // image (node:26-slim) and the workstation pin different patch releases.
+    esbuild: '0.28.2', typescript: ts.version,
     sources: sourcePaths.sort().map(file => ({ path: file, sha256: sha(fs.readFileSync(path.join(sdk, file))) })),
     node_runtime_inputs: producerInputs.sort(), node_runtime_exports: Object.values(producer.metafile.outputs)[0].exports.sort(),
     runtime_inputs: Object.keys(result.metafile.inputs).sort(), runtime_exports: outputs[0].exports.sort(),
     files: inventory(pending),
+    // Every shipped source file, including src/policies.ts that `./policies`
+    // exports unbundled; check-sdk-runtime requires exactly this set.
+    package_sources: ['package.json', ...sourceTree('src')].map(file => ({ path: file, sha256: sha(fs.readFileSync(path.join(sdk, file))) })),
   };
   fs.writeFileSync(path.join(pending, 'build.json'), JSON.stringify(manifest, null, 2) + '\n');
   // Replace only this build's disposable SDK dist, after all checks succeed.
