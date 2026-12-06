@@ -14,21 +14,13 @@ impl RulesTxn {
         trigger_source_label(self, source, face, ability)
     }
 
+    #[inline]
     pub(in crate::engine) fn trigger_order_source_label(
         &self,
         viewer: PlayerId,
         trigger: &PendingTrigger,
     ) -> CandidateLabel {
-        let source = trigger_candidate_source(self, viewer, trigger);
-        let fallback = match trigger.ability {
-            EffectiveTriggerAbility::Rule { ability } => ability.label(),
-            _ => "Triggered ability",
-        };
-        CandidateLabel {
-            text: source_text(&source, fallback),
-            source,
-            ..CandidateLabel::default()
-        }
+        trigger_order_source_label(self, viewer, trigger)
     }
 
     #[inline]
@@ -88,6 +80,23 @@ impl RulesTxn {
     #[inline]
     fn frame_context(&self, viewer: PlayerId, reason: &Reason<Viewer>) -> Option<DecisionContext> {
         frame_context(self, viewer, reason)
+    }
+}
+
+fn trigger_order_source_label(
+    txn: &RulesTxn,
+    viewer: PlayerId,
+    trigger: &PendingTrigger,
+) -> CandidateLabel {
+    let source = trigger_candidate_source(txn, viewer, trigger);
+    let fallback = match trigger.ability {
+        EffectiveTriggerAbility::Rule { ability } => ability.label(),
+        _ => "Triggered ability",
+    };
+    CandidateLabel {
+        text: source_text(&source, fallback),
+        source,
+        ..CandidateLabel::default()
     }
 }
 

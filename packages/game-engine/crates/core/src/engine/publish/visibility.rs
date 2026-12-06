@@ -270,55 +270,39 @@ impl RulesTxn {
         resolve_trigger_handle(self, viewer, handle)
     }
 
+    #[inline]
     pub(in crate::engine) fn trigger_handle(
         &self,
         viewer: PlayerId,
         id: TriggerId,
     ) -> Option<&TriggerHandle> {
-        self.state.knowledge.visibility[usize::from(viewer.0)]
-            .trigger_handles
-            .get(&id)
+        trigger_handle(self, viewer, id)
     }
 
+    #[inline]
     pub(in crate::engine) fn disclosed_trigger_object(
         &self,
         viewer: PlayerId,
         object: ObjectId,
     ) -> Option<&StoredObjectHandle> {
-        let knowledge = &self.state.knowledge.visibility[usize::from(viewer.0)];
-        let handle = knowledge.handles.handle_for(object)?;
-        let live = self
-            .current(object)
-            .is_ok_and(|object| self.visible_to(viewer, object));
-        let was_sent = || {
-            knowledge
-                .history
-                .last()
-                .is_some_and(|view| view.objects.iter().any(|row| row.handle == *handle))
-        };
-        // CR 400.7: an alias reserved for a never-disclosed object is
-        // not a permitted former reference.
-        (live || was_sent()).then_some(handle)
+        disclosed_trigger_object(self, viewer, object)
     }
 
+    #[inline]
     pub(in crate::engine) fn published_trigger_stack(
         &self,
         viewer: PlayerId,
         id: StackId,
     ) -> Option<&HandleId<b's'>> {
-        // The map is populated only when the publisher sends an invocation.
-        // Until the next publish it can retain a departed invocation's alias.
-        self.state.knowledge.visibility[usize::from(viewer.0)]
-            .ability_handles
-            .get(&id)
+        published_trigger_stack(self, viewer, id)
     }
 
+    #[inline]
     pub(super) fn publish_trigger_options(
         &mut self,
         decider: Option<&Decider>,
     ) -> Result<(), String> {
-        self.fill_trigger_order_reads();
-        reserve_trigger_options(self, decider)
+        publish_trigger_options(self, decider)
     }
 
     #[cfg(feature = "testkit")]
@@ -460,15 +444,7 @@ impl RulesTxn {
     where
         H: Clone + Ord + for<'a> From<&'a HandleId<b'o'>>,
     {
-        project_visible_object(
-            self,
-            viewer,
-            object,
-            index,
-            cores,
-            |id| self.object_handle_id(viewer, id).map(H::from),
-            |handle| H::from(handle),
-        )
+        project_visible_object_with_handles(self, viewer, object, index, cores)
     }
 
     #[inline]
@@ -588,6 +564,50 @@ impl RulesTxn {
     ) -> Result<(), String> {
         validate_player_token(self, viewer, token)
     }
+}
+
+fn trigger_handle(txn: &RulesTxn, viewer: PlayerId, id: TriggerId) -> Option<&TriggerHandle> {
+    txn.state.knowledge.visibility[usize::from(viewer.0)]
+        .trigger_handles
+        .get(&id)
+}
+
+fn disclosed_trigger_object(
+    txn: &RulesTxn,
+    viewer: PlayerId,
+    object: ObjectId,
+) -> Option<&StoredObjectHandle> {
+    let knowledge = &txn.state.knowledge.visibility[usize::from(viewer.0)];
+    let handle = knowledge.handles.handle_for(object)?;
+    let live = txn
+        .current(object)
+        .is_ok_and(|object| txn.visible_to(viewer, object));
+    let was_sent = || {
+        knowledge
+            .history
+            .last()
+            .is_some_and(|view| view.objects.iter().any(|row| row.handle == *handle))
+    };
+    // CR 400.7: an alias reserved for a never-disclosed object is
+    // not a permitted former reference.
+    (live || was_sent()).then_some(handle)
+}
+
+fn published_trigger_stack(
+    txn: &RulesTxn,
+    viewer: PlayerId,
+    id: StackId,
+) -> Option<&HandleId<b's'>> {
+    // The map is populated only when the publisher sends an invocation.
+    // Until the next publish it can retain a departed invocation's alias.
+    txn.state.knowledge.visibility[usize::from(viewer.0)]
+        .ability_handles
+        .get(&id)
+}
+
+fn publish_trigger_options(txn: &mut RulesTxn, decider: Option<&Decider>) -> Result<(), String> {
+    txn.fill_trigger_order_reads();
+    reserve_trigger_options(txn, decider)
 }
 
 fn indexed_static_source(txn: &RulesTxn, object: &Object) -> bool {
@@ -1128,6 +1148,27 @@ pub(in crate::engine) fn reserve_battlefield_arrivals(
         }
     }
     Ok(())
+}
+
+fn project_visible_object_with_handles<H>(
+    txn: &RulesTxn,
+    viewer: PlayerId,
+    object: &Object,
+    index: Option<&ProjectionIndex>,
+    cores: Option<&ObjectCores>,
+) -> Result<VisibleObject<H>, String>
+where
+    H: Clone + Ord + for<'a> From<&'a HandleId<b'o'>>,
+{
+    project_visible_object(
+        txn,
+        viewer,
+        object,
+        index,
+        cores,
+        |id| txn.object_handle_id(viewer, id).map(H::from),
+        |handle| H::from(handle),
+    )
 }
 
 fn project_visible_object<H: Clone + Ord>(

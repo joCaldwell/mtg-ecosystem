@@ -336,38 +336,52 @@ fn amount_objects(witness: &TriggerEventWitness, objects: &mut BTreeSet<ObjectId
 }
 
 impl RulesTxn {
+    #[inline]
     pub(in crate::engine) fn fill_trigger_order_reads(&mut self) {
-        let updates: Vec<_> = self
-            .state
-            .rules
-            .pending_triggers
-            .iter()
-            .enumerate()
-            .filter(|(_, trigger)| !trigger.order_reads.is_empty())
-            .filter_map(|(i, trigger)| {
-                let mut reads = trigger.order_reads.clone();
-                for viewer in (0..4).map(PlayerId) {
-                    // The meaning of an offered index stays fixed until the
-                    // decision is answered. Joining a saved handle is display.
-                    if self.trigger_handle(viewer, trigger.id).is_none() {
-                        reads.fill(self, viewer);
-                    }
-                }
-                (reads != trigger.order_reads).then_some((i, reads))
-            })
-            .collect();
-        for (i, reads) in updates {
-            self.rules_mut().pending_triggers[i].order_reads = reads;
-        }
+        fill_trigger_order_reads(self)
     }
 
+    #[inline]
     pub(in crate::engine) fn trigger_option_label(
         &self,
         viewer: PlayerId,
         trigger: &PendingTrigger,
     ) -> CandidateLabel {
-        let mut label = self.trigger_order_source_label(viewer, trigger);
-        trigger.order_reads.project(self, viewer, &mut label);
-        label
+        trigger_option_label(self, viewer, trigger)
     }
+}
+
+fn fill_trigger_order_reads(txn: &mut RulesTxn) {
+    let updates: Vec<_> = txn
+        .state
+        .rules
+        .pending_triggers
+        .iter()
+        .enumerate()
+        .filter(|(_, trigger)| !trigger.order_reads.is_empty())
+        .filter_map(|(i, trigger)| {
+            let mut reads = trigger.order_reads.clone();
+            for viewer in (0..4).map(PlayerId) {
+                // The meaning of an offered index stays fixed until the
+                // decision is answered. Joining a saved handle is display.
+                if txn.trigger_handle(viewer, trigger.id).is_none() {
+                    reads.fill(txn, viewer);
+                }
+            }
+            (reads != trigger.order_reads).then_some((i, reads))
+        })
+        .collect();
+    for (i, reads) in updates {
+        txn.rules_mut().pending_triggers[i].order_reads = reads;
+    }
+}
+
+fn trigger_option_label(
+    txn: &RulesTxn,
+    viewer: PlayerId,
+    trigger: &PendingTrigger,
+) -> CandidateLabel {
+    let mut label = txn.trigger_order_source_label(viewer, trigger);
+    trigger.order_reads.project(txn, viewer, &mut label);
+    label
 }

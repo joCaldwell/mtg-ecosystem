@@ -104,65 +104,21 @@ impl RulesTxn {
     }
 
     #[cfg(feature = "testkit")]
+    #[inline]
     pub(crate) fn trigger_order_ids(&self) -> Vec<TriggerId> {
-        self.trigger_order_player()
-            .map(|player| self.trigger_order_options(player))
-            .unwrap_or_default()
+        trigger_order_ids(self)
     }
 
     /// Discover the chooser before the publication assigns the aliases
     /// that order the request.
+    #[inline]
     pub(in crate::engine) fn trigger_order_player(&self) -> Option<PlayerId> {
-        let Frame::TriggerOrder { placement } = &self.state.rules.frame else {
-            return None;
-        };
-        let &player = placement.remaining.first()?;
-        if !placement.order.is_empty() {
-            return None;
-        }
-        self.state
-            .rules
-            .pending_triggers
-            .iter()
-            .filter(|t| t.id.0 < placement.before && t.controller == player)
-            .nth(1)
-            .map(|_| player)
+        trigger_order_player(self)
     }
 
+    #[inline]
     pub(in crate::engine) fn trigger_order_options(&self, player: PlayerId) -> Vec<TriggerId> {
-        let Frame::TriggerOrder { placement } = &self.state.rules.frame else {
-            return Vec::new();
-        };
-        let mut options = self
-            .state
-            .rules
-            .pending_triggers
-            .iter()
-            .filter(|t| t.id.0 < placement.before && t.controller == player)
-            .map(|trigger| {
-                let mut label = self.trigger_option_label(player, trigger);
-                // A departure changes a join, not the bound identity or the
-                // meaning of an index (CR 400.7, 603.3b).
-                for read in &mut label.event_reads {
-                    match read {
-                        TriggerEventRead::Object { gone, .. }
-                        | TriggerEventRead::Stack { gone, .. } => *gone = false,
-                        TriggerEventRead::Player { .. } | TriggerEventRead::Amount { .. } => {}
-                    }
-                }
-                if let Some(bearer) = &mut label.trigger_source {
-                    bearer.gone = false;
-                }
-                let printed_place = label
-                    .source
-                    .as_ref()
-                    .and_then(|_| trigger.ability.granted())
-                    .map(|grant| (grant.static_ability, grant.change));
-                ((label, printed_place), trigger.id)
-            })
-            .collect::<Vec<_>>();
-        options.sort_by(|(a, _), (b, _)| a.cmp(b));
-        options.into_iter().map(|(_, id)| id).collect()
+        trigger_order_options(self, player)
     }
 
     #[inline]
@@ -186,6 +142,66 @@ impl RulesTxn {
     pub(in crate::engine) fn trigger_step(&mut self, frame: Frame) -> Result<(), String> {
         trigger_step(self, frame)
     }
+}
+
+#[cfg(feature = "testkit")]
+fn trigger_order_ids(txn: &RulesTxn) -> Vec<TriggerId> {
+    txn.trigger_order_player()
+        .map(|player| txn.trigger_order_options(player))
+        .unwrap_or_default()
+}
+
+fn trigger_order_player(txn: &RulesTxn) -> Option<PlayerId> {
+    let Frame::TriggerOrder { placement } = &txn.state.rules.frame else {
+        return None;
+    };
+    let &player = placement.remaining.first()?;
+    if !placement.order.is_empty() {
+        return None;
+    }
+    txn.state
+        .rules
+        .pending_triggers
+        .iter()
+        .filter(|t| t.id.0 < placement.before && t.controller == player)
+        .nth(1)
+        .map(|_| player)
+}
+
+fn trigger_order_options(txn: &RulesTxn, player: PlayerId) -> Vec<TriggerId> {
+    let Frame::TriggerOrder { placement } = &txn.state.rules.frame else {
+        return Vec::new();
+    };
+    let mut options = txn
+        .state
+        .rules
+        .pending_triggers
+        .iter()
+        .filter(|t| t.id.0 < placement.before && t.controller == player)
+        .map(|trigger| {
+            let mut label = txn.trigger_option_label(player, trigger);
+            // A departure changes a join, not the bound identity or the
+            // meaning of an index (CR 400.7, 603.3b).
+            for read in &mut label.event_reads {
+                match read {
+                    TriggerEventRead::Object { gone, .. }
+                    | TriggerEventRead::Stack { gone, .. } => *gone = false,
+                    TriggerEventRead::Player { .. } | TriggerEventRead::Amount { .. } => {}
+                }
+            }
+            if let Some(bearer) = &mut label.trigger_source {
+                bearer.gone = false;
+            }
+            let printed_place = label
+                .source
+                .as_ref()
+                .and_then(|_| trigger.ability.granted())
+                .map(|grant| (grant.static_ability, grant.change));
+            ((label, printed_place), trigger.id)
+        })
+        .collect::<Vec<_>>();
+    options.sort_by(|(a, _), (b, _)| a.cmp(b));
+    options.into_iter().map(|(_, id)| id).collect()
 }
 
 fn trigger_use(trigger: &PendingTrigger) -> Option<TriggerUse> {
