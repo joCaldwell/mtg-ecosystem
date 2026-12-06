@@ -421,15 +421,11 @@ impl Verb {
         }
     }
 
-    /// A signed P/T change or a keyword grant, alone, until end of turn
-    /// (CR 611.2c, 613.1f, 613.4c, 514.2).
+    /// A signed P/T change or a keyword grant, alone, for a duration its
+    /// [`ContinuousKind`] admits (CR 611.2a-c, 613.1f, 613.4c, 514.2).
     pub fn temporary_modification(&self) -> Option<(&SetExpr, &Change)> {
         match self {
-            Self::Continuous {
-                what,
-                changes,
-                until: Until::EndOfTurn,
-            } => match changes.as_slice() {
+            Self::Continuous { what, changes, .. } => match changes.as_slice() {
                 [change @ (Change::PowerToughness { .. } | Change::AddKeywords { .. })] => {
                     Some((what, change))
                 }
