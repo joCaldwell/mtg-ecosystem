@@ -4,17 +4,11 @@ import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { resolve, join } from 'node:path';
 import { chromium } from 'playwright-core';
+import { opt, originArg, stubExternal } from './lib/browser.mjs';
 
-function argument(name, fallback) {
-  const index = process.argv.indexOf(`--${name}`);
-  return index < 0 ? fallback : process.argv[index + 1];
-}
-const origin = argument('origin', 'http://127.0.0.1:8862');
-const url = new URL(origin);
-assert.equal(url.protocol, 'http:');
-assert.ok(['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname), 'Disposable loopback fixture only');
-const out = resolve(argument('out', '.dev/product-shell-check'));
-mkdirSync(out, { recursive: true });
+const origin = originArg('http://127.0.0.1:8862');
+const out = opt('out') ? resolve(opt('out')) : null;
+if (out) mkdirSync(out, { recursive: true });
 const browser = await chromium.launch({ headless: true });
 const checks = [];
 async function check(name, run) {
@@ -25,6 +19,7 @@ async function check(name, run) {
 async function actor(id, viewport = { width: 1440, height: 900 }) {
   const context = await browser.newContext({ baseURL: origin, viewport, reducedMotion: 'reduce' });
   if (id !== null) await context.addCookies([{ name: 'checks_user', value: String(id), url: origin }]);
+  await stubExternal(context, origin, { realImages: !!out });
   return context;
 }
 async function heading(page, name) { await page.getByRole('heading', { name, exact: true }).waitFor(); }
@@ -55,7 +50,7 @@ try {
     await page.getByRole('link', { name: 'Edit deck', exact: true }).waitFor();
     assert.ok((await page.locator('main').innerText()).includes(deck.name));
     assert.ok(await page.getByRole('button', { name: 'Start game', exact: true }).isDisabled());
-    await page.screenshot({ path: join(out, 'setup-1440.png'), fullPage: true });
+    if (out) await page.screenshot({ path: join(out, 'setup-1440.png'), fullPage: true });
   });
 
   await check('Qualified in-app preview preserves choice and return deck context', async () => {
@@ -71,7 +66,7 @@ try {
     await page.keyboard.press('Escape');
     assert.ok(await card.evaluate(element => element === document.activeElement));
     assert.ok(await keep.isChecked());
-    await page.screenshot({ path: join(out, 'preview-1440.png'), fullPage: true });
+    if (out) await page.screenshot({ path: join(out, 'preview-1440.png'), fullPage: true });
     await page.reload(); await heading(page, 'Table preview');
     assert.equal(await keep.isChecked(), false);
     await page.getByRole('link', { name: 'Back to setup', exact: true }).click();
@@ -93,7 +88,7 @@ try {
     await page.goto(`/play?deck=${deck.id}`); await heading(page, 'New game');
     assert.ok((await page.getByRole('combobox', { name: 'Your deck', exact: true }).innerText()).includes(deck.name));
     await page.goto('/'); await heading(page, 'Home');
-    await page.screenshot({ path: join(out, 'home-1440.png'), fullPage: true });
+    if (out) await page.screenshot({ path: join(out, 'home-1440.png'), fullPage: true });
   });
 
   await check('A delayed prior deck read cannot replace the current selection', async () => {
@@ -153,11 +148,11 @@ try {
     for (const width of [1280, 768, 375]) {
       await page.setViewportSize({ width, height: 800 });
       await page.goto('/'); await heading(page, 'Home'); await noOverflow(page);
-      await page.screenshot({ path: join(out, `home-${width}.png`), fullPage: true });
+      if (out) await page.screenshot({ path: join(out, `home-${width}.png`), fullPage: true });
       await page.goto(`/play?deck=${deck.id}`);
       await page.getByRole('heading', { name: /New game|Open on a larger screen/ }).waitFor();
       await noOverflow(page);
-      await page.screenshot({ path: join(out, `setup-${width}.png`), fullPage: true });
+      if (out) await page.screenshot({ path: join(out, `setup-${width}.png`), fullPage: true });
     }
   });
   await check('Tablet table uses the viewport and keeps decisions after inspection', async () => {
@@ -184,9 +179,9 @@ try {
   });
   assert.deepEqual(errors, []);
   await owner.close();
-  writeFileSync(join(out, 'report.json'), JSON.stringify({ status: 'passed', checks, browser: browser.version(), omissions: ['Real native host', 'Live match creation', 'Full-game play', 'Dense-board usability'] }, null, 2) + '\n');
+  if (out) writeFileSync(join(out, 'report.json'), JSON.stringify({ status: 'passed', checks, browser: browser.version(), omissions: ['Real native host', 'Live match creation', 'Full-game play', 'Dense-board usability'] }, null, 2) + '\n');
 } catch (error) {
-  writeFileSync(join(out, 'report.json'), JSON.stringify({ status: 'failed', checks, error: String(error) }, null, 2) + '\n');
+  if (out) writeFileSync(join(out, 'report.json'), JSON.stringify({ status: 'failed', checks, error: String(error) }, null, 2) + '\n');
   throw error;
 } finally {
   await browser.close();

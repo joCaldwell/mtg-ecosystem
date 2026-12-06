@@ -1734,6 +1734,7 @@ fn validate_trigger_state(txn: &RulesTxn) -> Result<(), String> {
             }
             txn.validate_match_condition(&trigger.instance(), trigger.match_condition.as_ref())?;
         }
+        order_reads::OrderReads::validate(txn, trigger)?;
         validate_trigger_occurrence(
             txn,
             trigger.source,
@@ -1959,6 +1960,9 @@ fn trigger_payload_charge(txn: &RulesTxn) -> usize {
     // Cascade/owned-child frames already charge their complete payload.
     for t in &txn.state.rules.pending_triggers {
         charge = charge.saturating_add(stored_history::payload_charge(&t.binding));
+        if !t.order_reads.is_empty() {
+            charge = charge.saturating_add(stored_history::payload_charge(&t.order_reads));
+        }
     }
     let rules = &txn.state.rules;
     for s in rules.stack.iter().chain(rules.detached.values()) {

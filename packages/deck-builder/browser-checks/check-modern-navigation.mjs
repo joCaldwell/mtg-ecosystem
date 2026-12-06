@@ -4,18 +4,21 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { resolve, join } from 'node:path';
 import { chromium, firefox } from 'playwright-core';
 import { consentHtml, consentScript } from '../src/consent.ts';
+import { opt, originArg, stubExternal } from './lib/browser.mjs';
 
-const argument = (name, fallback) => { const at = process.argv.indexOf(`--${name}`); return at < 0 ? fallback : process.argv[at + 1]; };
-const origin = argument('origin', 'http://127.0.0.1:8871');
-assert.ok(['127.0.0.1', 'localhost', '[::1]'].includes(new URL(origin).hostname), 'Disposable loopback fixture only');
-const out = resolve(argument('out', '.dev/modern-navigation'));
-mkdirSync(out, { recursive: true });
+const origin = originArg('http://127.0.0.1:8871');
+const out = opt('out') ? resolve(opt('out')) : null;
+if (out) mkdirSync(out, { recursive: true });
+const browserArg = opt('browser', 'chromium');
+const browsers = browserArg === 'both' ? [['chromium', chromium], ['firefox', firefox]]
+  : browserArg === 'firefox' ? [['firefox', firefox]] : [['chromium', chromium]];
 const results = [];
-for (const [name, engine] of [['chromium', chromium], ['firefox', firefox]]) {
+for (const [name, engine] of browsers) {
   const browser = await engine.launch({ headless: true });
   try {
     const context = await browser.newContext({ baseURL: origin, viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' });
     await context.addCookies([{ name: 'checks_user', value: '1', url: origin }]);
+    await stubExternal(context, origin);
     const page = await context.newPage();
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
@@ -132,4 +135,4 @@ for (const [name, engine] of [['chromium', chromium], ['firefox', firefox]]) {
     results.push({ browser: name, version: browser.version() });
   } finally { await browser.close(); }
 }
-writeFileSync(join(out, 'report.json'), JSON.stringify({ origin, results }, null, 2) + '\n');
+if (out) writeFileSync(join(out, 'report.json'), JSON.stringify({ origin, results }, null, 2) + '\n');

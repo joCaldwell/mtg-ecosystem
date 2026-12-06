@@ -3,9 +3,9 @@
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright-core';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
+import { originArg, stubExternal } from './lib/browser.mjs';
 
-const base = process.env.CHECKS_URL ?? 'http://127.0.0.1:8879';
-assert.equal(new URL(base).hostname, '127.0.0.1');
+const base = originArg('http://127.0.0.1:8879');
 const browser = await chromium.launch({ headless: true });
 const client = new Client({ name: 'audit-reader', version: '1' });
 let credential;
@@ -18,6 +18,7 @@ try {
   await api("/api/settings", "PUT", { sidebar_collapsed: false });
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   await context.addCookies([{ name: 'checks_user', value: '3', url: base }]);
+  await stubExternal(context, base, { realImages: !!process.env.CHECKS_SCREENSHOT });
   const page = await context.newPage();
   await page.clock.install({ time: new Date('2026-10-20T17:00:00Z') });
   const requests = [];

@@ -441,3 +441,268 @@ fn each_ward_instance_triggers_separately() {
         }
     }
 }
+
+/// CR 702.21a, 800.4a: Ward reads the exact activation. Its former alias
+/// survives a concession while the ordering decision is still pending.
+#[test]
+fn cor14_ward_reads_the_activated_invocation_after_concession() {
+    use mtg_core::TriggerEventRead;
+
+    const AUGUR: &str = record!("e68d1b86-3996-4bbf-9086-a76a7f9ce2a4");
+    let mut catalog = FixtureCatalog::Witness.get().clone();
+    catalog
+        .definitions
+        .extend([TOMAKUL_HONOR_GUARD, AUGUR].map(lowered));
+    catalog
+        .definitions
+        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
+    catalog.validate().unwrap();
+    let mut g = game(
+        Board::new(catalog, "ward-stack-operand")
+            .step(TurnStep::Upkeep)
+            .seats(3)
+            .permanent_or_hand("Aven Augur", 0, 0, false)
+            .permanent_or_hand("Tomakul Honor Guard", 1, 1, false)
+            .permanent_or_hand("Tomakul Honor Guard", 1, 1, false),
+    );
+    let source = Driver::object(&g, 0);
+    let guards = [1, 2].map(|card| Driver::object(&g, card));
+    Driver::action(
+        &mut g,
+        Action::ActivateAbility {
+            object: source,
+            ability: ActivatedAbilityIdentity::Printed { index: 0 },
+        },
+    );
+    let target = Driver::request(&mut g, 1);
+    g.respond(
+        target.player,
+        target.id,
+        target.pick_objects(guards.to_vec()),
+    )
+    .unwrap();
+    let request = Driver::request(&mut g, 1);
+    assert_eq!(
+        (request.player, &request.reason),
+        (P1, &Reason::OrderTriggers)
+    );
+    assert_eq!(zone(&g, 0), Zone::Graveyard { owner: P0 });
+    let observe = |game: &Game| {
+        let QueryResult::Complete(QueryValue::Observation(obs)) =
+            game.observe(P1, Budget::unlimited())
+        else {
+            panic!("missing chooser observation");
+        };
+        obs
+    };
+    let live = observe(&g);
+    let [activation] = live.view.stack.as_slice() else {
+        panic!("one activation");
+    };
+    assert!(activation.spell.is_none());
+    let stack = activation.handle.clone().unwrap();
+    let order = live.decision_context.as_ref().unwrap();
+    assert_eq!(order.candidates.len(), 2);
+    for label in &order.candidates {
+        assert_eq!(
+            label.event_reads,
+            [TriggerEventRead::Stack {
+                stack: stack.clone(),
+                gone: false
+            }]
+        );
+    }
+    let restored = restore_snapshot(&g, &g.snapshot().unwrap());
+    assert_eq!(observe(&restored), live);
+    g.concede(P0).unwrap();
+    let request = Driver::request(&mut g, 1);
+    assert_eq!(
+        (request.player, &request.reason),
+        (P1, &Reason::OrderTriggers)
+    );
+    let gone = observe(&g);
+    assert!(
+        gone.view
+            .stack
+            .iter()
+            .all(|entry| entry.handle.as_ref() != Some(&stack))
+    );
+    let labels = &gone.decision_context.as_ref().unwrap().candidates;
+    for (label, prior) in labels.iter().zip(&order.candidates) {
+        assert_eq!(label.source, prior.source);
+        assert_eq!(
+            label.event_reads,
+            [TriggerEventRead::Stack {
+                stack: stack.clone(),
+                gone: true
+            }]
+        );
+    }
+    assert_eq!(observe(&restore_snapshot(&g, &g.snapshot().unwrap())), gone);
+    assert_recoverable_pending(&g);
+    g.respond(
+        request.player,
+        request.id,
+        Answer::Order { order: vec![0, 1] },
+    )
+    .unwrap();
+    settle(&mut g);
+}
+
+/// Two retargeted copies of one Grapeshot each provoke the same printed
+/// Ward ability. Identify the copy from the option and answer by index.
+#[test]
+fn cor14_ward_distinguishes_genuine_storm_copies() {
+    use mtg_core::{Budget, QueryResult, QueryValue, TriggerEventRead};
+
+    let mut catalog = FixtureCatalog::Witness.get().clone();
+    for raw in [
+        TOMAKUL_HONOR_GUARD,
+        record!("4457ed35-7c10-48c8-9776-456485fdf070"),
+        record!("ebd2d760-5ad8-4027-b124-171822f3edfe"),
+    ] {
+        let definition = lowered(raw);
+        catalog
+            .definitions
+            .retain(|d| d.oracle_id != definition.oracle_id);
+        catalog.definitions.push(definition);
+    }
+    catalog
+        .definitions
+        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
+    let mut g = game(
+        Board::new(catalog, "cor14-ward-storm")
+            .seats(3)
+            .step(TurnStep::PrecombatMain)
+            .permanent_or_hand("Lightning Bolt", 0, 0, true)
+            .permanent_or_hand("Lightning Bolt", 0, 0, true)
+            .permanent_or_hand("Grapeshot", 0, 0, true)
+            .permanent_or_hand("Tomakul Honor Guard", 1, 1, false)
+            .permanent_or_hand("Mountain", 0, 0, false)
+            .permanent_or_hand("Mountain", 0, 0, false)
+            .permanent_or_hand("Mountain", 0, 0, false)
+            .permanent_or_hand("Mountain", 0, 0, false)
+            .permanent_or_hand("Mountain", 0, 0, false)
+            .permanent_or_hand("Mountain", 0, 0, false),
+    );
+    for (card, lands) in [(0, &[4][..]), (1, &[5][..]), (2, &[6, 7][..])] {
+        Driver::cast(&mut g, CardId(card));
+        pick(&mut g, Candidate::Player { player: P2 });
+        Driver::pay(&mut g, lands);
+        if card < 2 {
+            settle(&mut g);
+        }
+    }
+    let guard = Driver::object(&g, 3);
+    for _ in 0..2 {
+        let target = next_choice(&mut g).unwrap();
+        assert_eq!(target.reason, Reason::ResolveEntityChoice);
+        let answer = target
+            .pick_one(&Candidate::Object { object: guard })
+            .unwrap();
+        g.respond(target.player, target.id, answer).unwrap();
+    }
+    let d = next_choice(&mut g).unwrap();
+    assert_eq!((d.player, d.reason), (P1, Reason::OrderTriggers));
+    let QueryResult::Complete(QueryValue::Observation(obs)) = g.observe(P1, Budget::unlimited())
+    else {
+        panic!("expected ward options");
+    };
+    let handles = obs
+        .decision_context
+        .unwrap()
+        .candidates
+        .into_iter()
+        .map(|label| {
+            let [TriggerEventRead::Stack { stack, gone: false }] = label.event_reads.as_slice()
+            else {
+                panic!("expected only a live invocation: {label:?}");
+            };
+            assert_eq!(
+                obs.view
+                    .stack
+                    .iter()
+                    .filter(|row| row.handle.as_ref() == Some(stack))
+                    .count(),
+                1
+            );
+            stack.clone()
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(handles.len(), 2);
+    assert_ne!(handles[0], handles[1]);
+    assert_recoverable((&g).into());
+    g.respond(d.player, d.id, Answer::Order { order: vec![0, 1] })
+        .unwrap();
+    answer_ward(&mut g, P0, None);
+    answer_ward(&mut g, P0, Some(&[8, 9]));
+    assert_eq!(Driver::request(&mut g, 1).reason, Reason::Priority);
+    let QueryResult::Complete(QueryValue::Observation(surviving)) =
+        g.observe(P1, Budget::unlimited())
+    else {
+        panic!("expected the surviving copy");
+    };
+    let copies = surviving
+        .view
+        .stack
+        .iter()
+        .filter(|row| row.spell_copy)
+        .collect::<Vec<_>>();
+    let [copy] = copies.as_slice() else {
+        panic!("expected one copy");
+    };
+    assert_eq!(copy.handle.as_ref(), Some(&handles[0]));
+    settle(&mut g);
+    assert_eq!(zone(&g, 3), Zone::Graveyard { owner: P1 });
+}
+
+/// An invocation that never reaches publication does not use a seat's
+/// stack-handle counter. Numbering follows disclosures across departures.
+#[test]
+fn cor14_unpublished_stack_ids_leave_no_handle_gap() {
+    use mtg_core::{Budget, QueryResult, QueryValue};
+
+    let play = |skip: bool| {
+        let mut game = game(
+            board(3)
+                .permanent_or_hand("Unsummon", 0, 0, true)
+                .permanent_or_hand("Unsummon", 0, 0, true)
+                .permanent_or_hand("Island", 0, 0, false)
+                .permanent_or_hand("Island", 0, 0, false)
+                .permanent_or_hand("Grizzly Bears", 1, 1, false)
+                .permanent_or_hand("Grizzly Bears", 1, 1, false),
+        );
+        let observations = |game: &Game| {
+            (0..3)
+                .map(
+                    |viewer| match game.observe(PlayerId(viewer), Budget::unlimited()) {
+                        QueryResult::Complete(QueryValue::Observation(observation)) => observation,
+                        _ => panic!("expected observation"),
+                    },
+                )
+                .collect::<Vec<_>>()
+        };
+        cast_on(&mut game, 0, 4, &[2]);
+        assert_eq!(Driver::request(&mut game, 1).reason, Reason::Priority);
+        let first = observations(&game);
+        assert!(next_choice(&mut game).is_none());
+        if skip {
+            // Model a private allocation that was discarded before the
+            // publication boundary, with no live entry or permitted row.
+            game.state.rules.next_stack_id += 1;
+        }
+        cast_on(&mut game, 1, 5, &[3]);
+        assert_eq!(Driver::request(&mut game, 1).reason, Reason::Priority);
+        let second = observations(&game);
+        for (prior, current) in first.iter().zip(&second) {
+            assert!(prior.view.stack[0].handle.is_some());
+            assert!(current.view.stack[0].handle.is_some());
+            assert_ne!(prior.view.stack[0].handle, current.view.stack[0].handle);
+        }
+        (first, second)
+    };
+    assert!(
+        play(false) == play(true),
+        "unpublished stack id affected a view"
+    );
+}

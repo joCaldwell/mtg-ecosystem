@@ -1,0 +1,210 @@
+#!/usr/bin/env node
+// Runs the Multiverse browser regression suite against disposable serve.ts
+// fixtures: one web build, shared servers per seed for read-only checks, and
+// isolated parallel servers for mutating checks.
+//
+//   node run.mjs [--dist <dir>] [--concurrency 6] [--only <regex>] [--real-images]
+import { spawn, spawnSync } from "node:child_process";
+import { existsSync, readdirSync, rmSync } from "node:fs";
+import { availableParallelism } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { CHECKS_ROOT } from "./lib/paths.mjs";
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const arg = (name, fallback) => {
+  const i = process.argv.indexOf(`--${name}`);
+  return i >= 0 && process.argv[i + 1] && !process.argv[i + 1].startsWith("--") ? process.argv[i + 1] : fallback;
+};
+const flag = (name) => process.argv.includes(`--${name}`);
+
+const SEEDS = {
+  default: join(CHECKS_ROOT, "seed", "seed.db"),
+  tokens: join(CHECKS_ROOT, "seed-tokens", "seed.db"),
+  longNotes: join(CHECKS_ROOT, "long-note-fixture-v1", "seed.db"),
+};
+
+/** @type {Array<{ file: string; seed: keyof typeof SEEDS; mode: "shared" | "isolated"; args?: (ctx: { origin: string; seedPath: string }) => string[] }>} */
+const SUITE = [
+  // Longest checks first to minimize tail latency across the worker pool.
+  { file: "check-selects.mjs", seed: "default", mode: "isolated" },
+  { file: "check-copies.mjs", seed: "default", mode: "isolated" },
+  { file: "check-panel-inspection.mjs", seed: "default", mode: "shared" },
+  { file: "check-product-shell.mjs", seed: "default", mode: "shared" },
+  { file: "check-modern-navigation.mjs", seed: "default", mode: "shared" },
+  { file: "check-long-maybe.mjs", seed: "longNotes", mode: "shared" },
+  { file: "check-playtest-table.mjs", seed: "default", mode: "isolated" },
+  { file: "check-review-clarity.mjs", seed: "default", mode: "isolated" },
+  { file: "check-deck-workspace.mjs", seed: "default", mode: "isolated" },
+  { file: "check-feature-modernization.mjs", seed: "default", mode: "isolated" },
+  { file: "check-agent-workflows.mjs", seed: "default", mode: "isolated" },
+  { file: "check-modern-primitives.mjs", seed: "default", mode: "shared" },
+  {
+    file: "check-header-scroll.mjs",
+    seed: "tokens",
+    mode: "shared",
+    args: ({ origin, seedPath }) => ["--regressions-only", "--seed", seedPath, "--origin", origin],
+  },
+  { file: "check-playtest-new-game.mjs", seed: "default", mode: "isolated" },
+  { file: "check-playtest-log.mjs", seed: "default", mode: "isolated" },
+  { file: "check-deck-dialog-workflows.mjs", seed: "default", mode: "isolated" },
+  { file: "check-playtest-token.mjs", seed: "tokens", mode: "isolated" },
+  { file: "check-card-controls.mjs", seed: "default", mode: "isolated" },
+  { file: "check-playtest-optimistic.mjs", seed: "default", mode: "isolated" },
+  { file: "check-agent-contact.mjs", seed: "default", mode: "isolated" },
+];
+
+// Verify every check-*.mjs on disk is registered so nothing is silently skipped.
+const onDisk = readdirSync(HERE).filter((f) => /^check-.*\.mjs$/.test(f)).sort();
+const registered = SUITE.map((entry) => entry.file).sort();
+if (JSON.stringify(onDisk) !== JSON.stringify(registered)) {
+  const missing = onDisk.filter((f) => !registered.includes(f));
+  const extra = registered.filter((f) => !onDisk.includes(f));
+  throw new Error(`Browser-check registry mismatch: missing=[${missing.join(", ")}] extra=[${extra.join(", ")}]`);
+}
+
+const only = arg("only") ? new RegExp(arg("only")) : null;
+const selected = SUITE.filter((entry) => !only || only.test(entry.file));
+if (selected.length === 0) throw new Error(`No browser checks matched --only ${arg("only")}`);
+for (const key of new Set(selected.map((e) => e.seed))) {
+  if (!existsSync(SEEDS[key])) throw new Error(`Missing required seed (${key}): ${SEEDS[key]}`);
+}
+
+const concurrency = Math.max(1, Number(arg("concurrency", String(Math.min(4, availableParallelism())))));
+const checkTimeoutMs = Math.max(10_000, Number(arg("timeout-ms", "120000")));
+const stubImages = !flag("real-images");
+const totalStart = performance.now();
+
+let dist = arg("dist") ? resolve(arg("dist")) : null;
+let tempBuildRoot = null;
+let buildMs = 0;
+if (!dist) {
+  const buildStart = performance.now();
+  tempBuildRoot = join(CHECKS_ROOT, "build", `suite-${process.pid}`);
+  const built = spawnSync(process.execPath, [join(HERE, "serve.ts"), "--build-only", "--build-dir", tempBuildRoot], {
+    cwd: HERE,
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "inherit"],
+  });
+  if (built.status !== 0) throw new Error(`web build failed (${built.status})`);
+  dist = built.stdout.trim();
+  buildMs = Math.round(performance.now() - buildStart);
+  console.log(`Built ${dist} in ${buildMs}ms`);
+}
+
+const activeServers = new Set();
+let nextPort = 18830 + (process.pid % 4000) * 10;
+async function startServer(seedPath) {
+  const port = nextPort++;
+  const origin = `http://127.0.0.1:${port}`;
+  const proc = spawn(process.execPath, [join(HERE, "serve.ts"), "--port", String(port), "--seed", seedPath, "--dist", dist], {
+    cwd: HERE,
+    stdio: ["ignore", "ignore", "pipe"],
+  });
+  activeServers.add(proc);
+  await new Promise((done, reject) => {
+    let err = "";
+    const timer = setTimeout(() => { proc.kill("SIGKILL"); reject(new Error(`serve.ts (${port}) timed out: ${err}`)); }, 30_000);
+    proc.stderr.on("data", (d) => {
+      err += String(d);
+      if (err.includes("CHECKS READY")) { clearTimeout(timer); done(); }
+    });
+    proc.once("error", (e) => { clearTimeout(timer); reject(e); });
+    proc.once("exit", (code) => { clearTimeout(timer); reject(new Error(`serve.ts (${port}) exited ${code}: ${err}`)); });
+  });
+  return {
+    origin,
+    stop: async () => {
+      activeServers.delete(proc);
+      if (proc.exitCode === null) {
+        proc.kill("SIGTERM");
+        await new Promise((done) => {
+          const killer = setTimeout(() => { if (proc.exitCode === null) proc.kill("SIGKILL"); }, 3000);
+          proc.once("close", () => { clearTimeout(killer); done(); });
+        });
+      }
+    },
+  };
+}
+
+function runCheck(entry, origin) {
+  const seedPath = SEEDS[entry.seed];
+  const cliArgs = entry.args ? entry.args({ origin, seedPath }) : ["--origin", origin];
+  const env = { ...process.env, CHECKS_URL: origin, ...(stubImages ? { CHECKS_STUB_IMAGES: "1" } : {}) };
+  const start = performance.now();
+  return new Promise((done) => {
+    const child = spawn(process.execPath, [join(HERE, entry.file), ...cliArgs], {
+      cwd: HERE,
+      env,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let out = "", err = "", timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      child.kill("SIGTERM");
+      setTimeout(() => { if (child.exitCode === null) child.kill("SIGKILL"); }, 3000);
+    }, checkTimeoutMs);
+    child.stdout.on("data", (d) => { out += String(d); });
+    child.stderr.on("data", (d) => { err += String(d); });
+    child.once("error", (e) => {
+      clearTimeout(timer);
+      done({ file: entry.file, ok: false, ms: Math.round(performance.now() - start), out, err: `${err}${e.message}\n` });
+    });
+    child.once("close", (code) => {
+      clearTimeout(timer);
+      const suffix = timedOut ? `\nTimed out after ${checkTimeoutMs}ms` : "";
+      done({ file: entry.file, ok: !timedOut && code === 0, ms: Math.round(performance.now() - start), out, err: `${err}${suffix}` });
+    });
+  });
+}
+
+const cleanup = () => {
+  for (const proc of activeServers) proc.kill("SIGTERM");
+  if (tempBuildRoot) rmSync(tempBuildRoot, { recursive: true, force: true });
+};
+process.on("SIGINT", () => { cleanup(); process.exit(130); });
+process.on("SIGTERM", () => { cleanup(); process.exit(143); });
+
+const checksStart = performance.now();
+const sharedServers = new Map();
+const results = [];
+try {
+  // Start one shared server per seed needed by shared checks.
+  const sharedSeeds = [...new Set(selected.filter((e) => e.mode === "shared").map((e) => e.seed))];
+  await Promise.all(sharedSeeds.map(async (key) => {
+    sharedServers.set(key, await startServer(SEEDS[key]));
+  }));
+
+  const queue = [...selected];
+  const workers = Array.from({ length: Math.min(concurrency, queue.length) }, async () => {
+    while (queue.length) {
+      const entry = queue.shift();
+      let isolated = null;
+      try {
+        const origin = entry.mode === "shared"
+          ? sharedServers.get(entry.seed).origin
+          : (isolated = await startServer(SEEDS[entry.seed])).origin;
+        const result = await runCheck(entry, origin);
+        results.push(result);
+        const status = result.ok ? "PASS" : "FAIL";
+        const detail = result.ok ? "" : ` :: ${(result.err || result.out).trim().split("\n").slice(-5).join(" | ")}`;
+        console.log(`${status} ${entry.file.padEnd(36)} ${String(result.ms).padStart(5)}ms${detail}`);
+      } finally {
+        if (isolated) await isolated.stop();
+      }
+    }
+  });
+  await Promise.all(workers);
+} finally {
+  await Promise.all([...sharedServers.values()].map((s) => s.stop()));
+  cleanup();
+}
+
+const checksMs = Math.round(performance.now() - checksStart);
+const totalMs = Math.round(performance.now() - totalStart);
+const failed = results.filter((r) => !r.ok);
+console.log(`\nSUMMARY: files=${results.length} pass=${results.length - failed.length} fail=${failed.length} build=${buildMs}ms checks=${checksMs}ms total=${totalMs}ms`);
+for (const item of failed) {
+  console.error(`\n--- FAIL: ${item.file} ---\n${item.err || item.out}`);
+}
+process.exit(failed.length ? 1 : 0);

@@ -500,7 +500,11 @@ fn beginning_candidates(
         }
         // CR 113.10a, 602.1: abilities a static grants this permanent.
         if priority && controlled {
-            for (grant, _) in txn.granted_activated_abilities(id)? {
+            let mut grants = txn.granted_activated_abilities(id)?;
+            ability_layers::order_grant_offers(txn, &mut grants, |(grant, _)| {
+                Some((*grant, txn.object_handle_id(player, grant.grantor).ok()))
+            });
+            for (grant, _) in grants {
                 let ability = ActivatedAbilityIdentity::Granted { grant };
                 if txn.validate_activation(player, id, ability).is_ok() {
                     actions.push(Action::ActivateAbility {

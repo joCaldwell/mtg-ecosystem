@@ -1,15 +1,13 @@
 // Runs only against a disposable loopback browser-checks fixture.
 import assert from "node:assert/strict";
 import { chromium } from "playwright-core";
+import { originArg, stubExternal } from "./lib/browser.mjs";
 
-const index = process.argv.indexOf("--origin");
-const origin = index < 0 ? "http://127.0.0.1:8873" : process.argv[index + 1];
-const url = new URL(origin);
-assert.equal(url.protocol, "http:");
-assert.ok(["127.0.0.1", "localhost", "[::1]"].includes(url.hostname));
+const origin = originArg("http://127.0.0.1:8873");
 const browser = await chromium.launch({ headless: true });
 const context = await browser.newContext({ baseURL: origin, viewport: { width: 1440, height: 900 }, reducedMotion: "reduce" });
 await context.addCookies([{ name: "checks_user", value: "1", url: origin }]);
+await stubExternal(context, origin);
 const page = await context.newPage();
 const pageErrors = [];
 page.on("pageerror", error => pageErrors.push(error.message));

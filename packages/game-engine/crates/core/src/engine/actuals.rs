@@ -1612,8 +1612,16 @@ fn publish_actuals(
     // Reserve at the settlement boundary, before a trigger can capture a
     // successor and before general visibility walks the physical table.
     let public_order = unordered_visibility_order(txn, hidden_departures.map(|object| object.id));
+    let battlefield = public_order
+        .iter()
+        .copied()
+        .filter(|id| txn.zone(*id) == Some(Zone::Battlefield))
+        .collect::<Vec<_>>();
+    let reserve_per_seat = battlefield.len() > 1;
     for &object in &public_order {
-        txn.capture_trigger_source_handles(object)?;
+        if !reserve_per_seat || txn.zone(object) != Some(Zone::Battlefield) {
+            txn.capture_trigger_source_handles(object)?;
+        }
     }
     // CR 404.1–3: append once per settled wave. Only actual graveyard
     // arrivals enter the pile, and simultaneous arrivals use public facts.
@@ -1758,6 +1766,9 @@ fn publish_actuals(
     let durations = txn.end_durations()?;
     if reconcile || durations {
         txn.reconcile_controllers()?;
+    }
+    if reserve_per_seat {
+        publish::visibility::reserve_battlefield_arrivals(txn, &battlefield)?;
     }
     // 4. Trigger matching and delayed watchers read the facets.
     for actual in actuals.iter().flatten() {

@@ -1,8 +1,8 @@
-import { test } from "node:test";
+import { afterEach, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
 import type { AddressInfo } from "node:net";
 import { createApp } from "../src/app.ts";
-import { expandView } from "../src/playtest/change.ts";
+import { expandView, predict } from "../src/playtest/change.ts";
 import { framedView } from "../src/playtest/history.ts";
 import type { LeanPlaytest } from "../src/playtest/lean.ts";
 import { changePlaytest, getPlaytest, readPlaytest, savePlaytestUi, startPlaytest } from "../src/playtest/service.ts";
@@ -10,21 +10,33 @@ import type { PlaytestAction, PlaytestView } from "../src/playtest/service.ts";
 import { OWNER } from "./actors.ts";
 import { add, newDeck, testDb } from "./helpers.ts";
 
+const sharedDb = testDb();
+beforeEach(() => sharedDb.exec("SAVEPOINT playtest_lean_case"));
+afterEach(() => {
+  sharedDb.exec("ROLLBACK TO playtest_lean_case");
+  sharedDb.exec("RELEASE playtest_lean_case");
+});
+
 /** What the browser holds: the JSON the server sent. */
 const wire = (v: PlaytestView): PlaytestView => JSON.parse(JSON.stringify(v));
+const wireNoTime = (v: PlaytestView) => {
+  const copy = wire(v);
+  delete (copy.session as { updated_at?: string }).updated_at;
+  return copy;
+};
 /** JSON with sorted keys: a reread orders keys as the stored format does,
  * which a write's own reply need not. */
 const canonical = (v: unknown): string => JSON.stringify(v, (_k, x) =>
   x && typeof x === "object" && !Array.isArray(x) ? Object.fromEntries(Object.keys(x).sort().map((k) => [k, x[k]])) : x);
 
-function table() {
-  const db = testDb(), deck = newDeck(db), other = newDeck(db, "paper", "Opponent");
+function table(mode: "commander" | "practice" = "commander") {
+  const db = sharedDb, deck = newDeck(db), other = newDeck(db, "paper", "Opponent");
   add(db, deck, "id-atraxa", { role: "commander" });
   add(db, deck, "id-forest", { quantity: 20 });
   add(db, deck, "id-solring");
   add(db, other, "id-forest", { quantity: 10 });
   add(db, other, "id-teferi", { role: "commander" });
-  return { db, deck, other, view: startPlaytest(db, OWNER, deck, { mode: "commander" }) };
+  return { db, deck, other, view: startPlaytest(db, OWNER, deck, { mode }) };
 }
 
 for (const asSteps of [true, false]) test(`a lean reply expands to exactly the table a full reply sends, through every kind of change (${asSteps ? "history steps" : "whole frames, as tabs before steps hold"})`, () => {
@@ -33,7 +45,7 @@ for (const asSteps of [true, false]) test(`a lean reply expands to exactly the t
   const shown = (v: PlaytestView) => (asSteps ? v : framedView(v) as unknown as PlaytestView);
   let view = wire(shown(t.view));
   const f = () => view.session.frame;
-  const steps: ((v: PlaytestView) => PlaytestAction | { ui: object })[] = [
+  const distinctSteps: ((v: PlaytestView) => PlaytestAction | { ui: object })[] = [
     () => ({ type: "opponents", count: 2 }),
     () => ({ type: "seat-deck", seat: 1, deck_id: t.other }),
     () => ({ type: "mulligan" }),
@@ -60,31 +72,44 @@ for (const asSteps of [true, false]) test(`a lean reply expands to exactly the t
     () => ({ type: "move", ids: [f().zones.hand[0]!], zone: "battlefield" }),
     () => ({ type: "next-turn" }),
   ];
-  // Enough tapping to trim the history past its hundred frames.
-  for (let i = 0; i < 105; i++) steps.push((v) => ({ type: "tap", ids: [v.session.frame.zones.battlefield[0]!], tapped: i % 2 === 0 }));
-  steps.push(() => ({ type: "new-game" }), () => ({ type: "undo" }));
-  let leanBytes = 0, fullBytes = 0;
-  for (const step of steps) {
+  const steps: Array<{ step: (v: PlaytestView) => PlaytestAction | { ui: object }; verifyFull: boolean }> =
+    distinctSteps.map((step) => ({ step, verifyFull: true }));
+  // Enough tapping to trim the history past its hundred frames; verify full canonical
+  // equivalence before and across the 100-frame trim boundary.
+  for (let i = 0; i < 105; i++) {
+    steps.push({
+      step: (v) => ({ type: "tap", ids: [v.session.frame.zones.battlefield[0]!], tapped: i % 2 === 0 }),
+      verifyFull: i < 2 || i >= 80,
+    });
+  }
+  steps.push({ step: () => ({ type: "new-game" }), verifyFull: true }, { step: () => ({ type: "undo" }), verifyFull: true });
+
+  let leanBytes = 0, fullBytes = 0, pastAtCap = 0;
+  for (const { step, verifyFull } of steps) {
     const change = step(view), input = { session_id: view.session.id, expected_version: view.session.version };
     const reply = "ui" in change
       ? savePlaytestUi(t.db, OWNER, t.deck, { ...input, ui: change.ui }, { steps: asSteps, lean: true })
       : changePlaytest(t.db, OWNER, t.deck, { ...input, action: change }, { steps: asSteps, lean: true });
-    const full = canonical(shown(getPlaytest(t.db, OWNER, t.deck)!));
     const label = "ui" in change ? "ui" : change.type;
     assert.ok("playtest_lean" in reply, `${label} answers lean`);
     const sent = JSON.parse(JSON.stringify(reply.playtest_lean)) as LeanPlaytest;
-    const before = JSON.stringify(view);
+    const before = verifyFull ? JSON.stringify(view) : "";
     const expanded = expandView(view, sent);
-    assert.equal(canonical(expanded), full, `${label} expands to the saved table`);
-    assert.equal(JSON.stringify(view), before, `${label} leaves the held table alone`);
-    leanBytes += JSON.stringify(sent).length;
-    fullBytes += full.length;
+    if (expanded.session.past.length === 100) pastAtCap++;
+    if (verifyFull) {
+      const full = canonical(shown(getPlaytest(t.db, OWNER, t.deck)!));
+      assert.equal(canonical(expanded), full, `${label} expands to the saved table`);
+      assert.equal(JSON.stringify(view), before, `${label} leaves the held table alone`);
+      leanBytes += JSON.stringify(sent).length;
+      fullBytes += full.length;
+    }
     view = wire(expanded);
   }
+  assert.ok(pastAtCap >= 5, `history must reach and shift across the 100-frame cap (saw ${pastAtCap} steps at cap)`);
   assert.ok(leanBytes * (asSteps ? 3 : 20) < fullBytes, `lean replies are a small part of whole tables (${leanBytes} of ${fullBytes})`);
 });
 
-test("a lean reply for another table refuses to expand, and a full reply needs no flag", () => {
+test("lean reply guards, old-client full reply compatibility, and held reread", () => {
   const t = table();
   const held = wire(t.view);
   const reply = changePlaytest(t.db, OWNER, t.deck, { session_id: held.session.id, expected_version: held.session.version, action: { type: "keep" } }, { steps: true, lean: true });
@@ -98,20 +123,59 @@ test("a lean reply for another table refuses to expand, and a full reply needs n
   const full = changePlaytest(t.db, OWNER, t.deck, { session_id: later.session.id, expected_version: later.session.version, action: { type: "draw", count: 1 } });
   assert.equal(full.session.version, later.session.version + 1);
   assert.ok(Array.isArray(full.session.past));
-});
-
-test("a reread naming the saved table is told it holds it; any other gets the table", () => {
-  const t = table();
-  const s = t.view.session;
+  // Reread naming the saved table returns playtest_held; any other gets the full table (both step and whole-frame shapes).
+  const s = full.session;
   assert.deepEqual(readPlaytest(t.db, OWNER, t.deck, `${s.id}:${s.version}`), { playtest_held: { id: s.id, version: s.version } });
-  for (const held of [`${s.id}:${s.version + 1}`, `other:${s.version}`, "nonsense", null, undefined])
+  for (const tag of [`${s.id}:${s.version + 1}`, `other:${s.version}`, "nonsense", null, undefined])
     for (const steps of [true, false]) {
       const saved = getPlaytest(t.db, OWNER, t.deck)!;
-      assert.equal(JSON.stringify(readPlaytest(t.db, OWNER, t.deck, held, { steps })), JSON.stringify({ playtest: steps ? saved : framedView(saved) }));
+      assert.equal(JSON.stringify(readPlaytest(t.db, OWNER, t.deck, tag, { steps })), JSON.stringify({ playtest: steps ? saved : framedView(saved) }));
     }
 });
 
-test("over HTTP: history steps, lean and held are opt-in, and playtest answers are compressed for clients that accept it", async () => {
+test("the browser's prediction is the table the server saves, and never touches the held table", () => {
+  const t = table("practice");
+  let view = t.view;
+  const hand = () => view.session.frame.zones.hand;
+  const landInHand = () => hand().find((id) => view.session.frame.objects[id]!.oracle_id === "id-forest")!;
+  const steps: ((v: PlaytestView) => PlaytestAction)[] = [
+    () => ({ type: "keep" }),
+    () => ({ type: "move", ids: [landInHand()], zone: "battlefield", row: "lands", intent: "land" }),
+    () => ({ type: "move", ids: [hand()[1]!, hand()[0]!], zone: "hand", index: 0 }),
+    (v) => ({ type: "tap", ids: v.session.frame.zones.battlefield, tapped: true }),
+    (v) => ({ type: "move", ids: v.session.frame.zones.battlefield, zone: "graveyard" }),
+    () => ({ type: "undo" }),
+    () => ({ type: "redo" }),
+    () => ({ type: "draw", count: 2 }),
+    (v) => ({ type: "counter", ids: [v.session.frame.zones.command[0]!], name: "+1/+1", delta: 2 }),
+    () => ({ type: "opponents", count: 0 }),
+    () => ({ type: "opponents", count: 2 }),
+    () => ({ type: "next-turn" }),
+  ];
+  for (const step of steps) {
+    const held = wire(view), action = step(held), snapshot = JSON.stringify(held);
+    const predicted = predict(held, action);
+    assert.ok(predicted, `${action.type} is predicted`);
+    view = changePlaytest(t.db, OWNER, t.deck, { session_id: view.session.id, expected_version: view.session.version, action });
+    assert.deepEqual(wireNoTime(predicted), wireNoTime(view), `${action.type} predicts the saved table`);
+    assert.equal(JSON.stringify(held), snapshot, "the held table is unchanged");
+  }
+  // Chance, server data and refusals wait for the server.
+  const held = wire(view);
+  const before = JSON.stringify(held);
+  for (const action of [
+    { type: "shuffle" },
+    { type: "new-game" },
+    { type: "token", oracle_id: "id-solring" },
+    { type: "token", copy_id: held.session.frame.zones.command[0] },
+    { type: "move", ids: ["no-such-card"], zone: "graveyard" },
+    { type: "move", ids: [], zone: "graveyard" },
+  ] as PlaytestAction[])
+    assert.equal(predict(held, action), null, `${action.type} is not predicted`);
+  assert.equal(JSON.stringify(held), before);
+});
+
+test("over HTTP: history steps, lean and held are opt-in, old-client full reply works, and answers compress", async () => {
   const t = table();
   const app = createApp(t.db, {});
   await new Promise<void>((resolve) => app.server.listen(0, "127.0.0.1", resolve));
