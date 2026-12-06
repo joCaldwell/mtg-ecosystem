@@ -60,10 +60,7 @@ impl RulesTxn {
         player: PlayerId,
         progress: &SeatSampleProgress,
     ) -> Result<(), String> {
-        if !progress.selected.is_empty() || !open_seat_stream(self, player, progress) {
-            return Err("invalid die roll progress".into());
-        }
-        Ok(())
+        validate_die_roll(self, player, progress)
     }
 
     /// CR 705.1-705.2: flip one coin for `player`: the face that landed
@@ -77,6 +74,18 @@ impl RulesTxn {
     ) -> Result<(bool, Option<mtg_view::CoinFace>), String> {
         flip_coin(self, player, called)
     }
+}
+
+#[inline]
+fn validate_die_roll(
+    txn: &RulesTxn,
+    player: PlayerId,
+    progress: &SeatSampleProgress,
+) -> Result<(), String> {
+    if !progress.selected.is_empty() || !open_seat_stream(txn, player, progress) {
+        return Err("invalid die roll progress".into());
+    }
+    Ok(())
 }
 
 fn flip_coin(

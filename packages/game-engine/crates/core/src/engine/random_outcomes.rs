@@ -54,7 +54,7 @@ impl RulesTxn {
         player: PlayerId,
         coin: FlippedCoin,
     ) -> Result<(), String> {
-        record_random_outcome(self, player, RecordedOutcome::Coin { coins: vec![coin] })
+        record_coin_flip(self, player, coin)
     }
 
     /// Records the die `player` rolled for the resolving instruction.
@@ -64,7 +64,7 @@ impl RulesTxn {
         player: PlayerId,
         die: RolledDie,
     ) -> Result<(), String> {
-        record_random_outcome(self, player, RecordedOutcome::Dice { dice: vec![die] })
+        record_die_roll(self, player, die)
     }
 
     /// As turn `number` begins, keeps only this turn's and the previous
@@ -86,6 +86,16 @@ impl RulesTxn {
     pub(in crate::engine) fn validate_random_outcomes(&self) -> Result<(), String> {
         validate_random_outcomes(self)
     }
+}
+
+#[inline]
+fn record_coin_flip(txn: &mut RulesTxn, player: PlayerId, coin: FlippedCoin) -> Result<(), String> {
+    record_random_outcome(txn, player, RecordedOutcome::Coin { coins: vec![coin] })
+}
+
+#[inline]
+fn record_die_roll(txn: &mut RulesTxn, player: PlayerId, die: RolledDie) -> Result<(), String> {
+    record_random_outcome(txn, player, RecordedOutcome::Dice { dice: vec![die] })
 }
 
 fn record_random_outcome(
