@@ -166,10 +166,12 @@ impl ChosenSacrifice {
         receipt: &ManaActivationReceipt,
     ) -> Result<(), String> {
         let before = self.before(receipt);
-        if self.before.is_some() == (self.object == receipt.source.object) {
+        if self.before.is_some() == (self.object == receipt.source.object)
+            || before.controller != receipt.player
+        {
             return Err("invalid chosen sacrifice member facts".into());
         }
-        query::validate_mana_member(txn, receipt.player, self.object, before)?;
+        query::validate_mana_member(txn, self.object, before)?;
         let own_tap = receipt.own_tap.as_ref();
         let [position, 0] = self.event.occurrence.path.as_slice() else {
             return Err("invalid chosen sacrifice cost position".into());

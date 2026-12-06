@@ -443,8 +443,8 @@ fn validate_written_taps(txn: &RulesTxn, receipt: &ManaActivationReceipt) -> Res
             Some(before) if tap.object != receipt.source.object => before,
             _ => return Err("invalid written mana tap evidence".into()),
         };
-        validate_mana_member(txn, receipt.player, tap.object, before)?;
-        if before.tapped {
+        validate_mana_member(txn, tap.object, before)?;
+        if before.tapped || before.controller != receipt.player {
             return Err("invalid written mana tap facts".into());
         }
     }
@@ -461,13 +461,11 @@ fn mana_receipt_can_pay_with_written_tap(txn: &RulesTxn, receipt: &ManaActivatio
 /// The frozen battlefield facts that both selected-member costs restore.
 pub(super) fn validate_mana_member(
     txn: &RulesTxn,
-    player: PlayerId,
     object: ObjectId,
     row: &ObjectBefore,
 ) -> Result<(), String> {
     if row.object != object
         || row.zone != Zone::Battlefield
-        || row.controller != player
         || row.phased_out.is_some()
         || row.hideaway.is_some()
         || row.adventure_player.is_some()
@@ -517,7 +515,7 @@ fn validate_mana_condition_receipt(
     if !restricted_mana::valid_buckets(&receipt.spent_restricted) {
         return Err("invalid restricted mana receipt".into());
     }
-    validate_mana_member(txn, player, source, &receipt.source)?;
+    validate_mana_member(txn, source, &receipt.source)?;
     if let Some(paid) = &receipt.chosen_sacrifice {
         paid.check(txn, receipt)?;
     }
