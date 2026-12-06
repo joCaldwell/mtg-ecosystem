@@ -605,6 +605,90 @@ fn step_and_decision_reads_pass_through_single_child_control_bodies() {
     );
 }
 
+/// CR 118.12, 608.2c: a decision an `If` guards was never offered when its
+/// condition did not hold, and no rule says what "doesn't" or "can't" means
+/// then. Only a positive read passes through it; every negative read of it
+/// is refused by name, while an unguarded decision keeps all of them.
+#[test]
+fn a_guarded_decision_admits_only_a_positive_read() {
+    let you = PlayerExpr::you(Context::Spell);
+    let first = gain(you.clone(), Amount::fixed(1));
+    let kicked = HistoryQuery::paid_cost("kicker").compare(Cmp::AtLeast, 1.into());
+    let optional = Node::Optional {
+        chooser: you.clone(),
+        node: Box::new(first.clone()),
+    };
+    let guarded = Node::If {
+        condition: kicked.clone(),
+        then: Box::new(optional.clone()),
+        otherwise: None,
+    };
+    let read = |is| Cond::Decision { step: 0, is };
+    let reader = |decision: Node, condition: Cond| {
+        Node::Seq(vec![
+            decision,
+            Node::If {
+                condition,
+                then: Box::new(first.clone()),
+                otherwise: None,
+            },
+        ])
+    };
+    let not = |condition| Cond::Not {
+        condition: Box::new(condition),
+    };
+    let negative = [
+        not(read(StepDecision::Accepted)),
+        not(Cond::All {
+            conditions: vec![read(StepDecision::Accepted), kicked.clone()],
+        }),
+        read(StepDecision::Declined),
+        read(StepDecision::Unable),
+    ];
+    let refused = Err(KirError::Unaudited(
+        "condition:guarded_decision_negative".into(),
+    ));
+    for condition in &negative {
+        let node = reader(guarded.clone(), condition.clone());
+        assert_eq!(check(&node, &spell(&[])).map(|_| ()), refused, "{node:?}");
+        // The same read of an unguarded decision stays admitted.
+        let node = reader(optional.clone(), condition.clone());
+        assert!(check(&node, &spell(&[])).is_ok(), "{node:?}");
+    }
+    let node = reader(guarded, read(StepDecision::Accepted));
+    assert!(check(&node, &spell(&[])).is_ok(), "{node:?}");
+}
+
+/// CR 608.2c, 107.1b: a capped repeat's count is a printed count of at
+/// least one; zero, a negative count and a computed one are refused.
+#[test]
+fn a_capped_repeat_admits_only_a_fixed_count_of_at_least_one() {
+    let you = PlayerExpr::you(Context::Spell);
+    let repeat = |more| Node::Repeat {
+        body: Box::new(Node::Seq(vec![gain(you.clone(), Amount::fixed(1))])),
+        again: HistoryQuery::paid_cost("kicker").compare(Cmp::AtLeast, 1.into()),
+        more: Some(more),
+    };
+    for admitted in [Amount::fixed(1), Amount::fixed(3)] {
+        let node = repeat(admitted);
+        assert!(check(&node, &spell(&[])).is_ok(), "{node:?}");
+    }
+    for refused in [
+        Amount::fixed(-1),
+        Amount::fixed(0),
+        HistoryQuery::paid_cost("kicker").amount(),
+    ] {
+        let node = repeat(refused);
+        assert_eq!(
+            check(&node, &spell(&[])).map(|_| ()),
+            Err(KirError::Unaudited(
+                "repeat count is not a fixed count of at least one".into()
+            )),
+            "{node:?}"
+        );
+    }
+}
+
 /// CR 608.2h, 701.21a: an amount measures an earlier step's object only
 /// when that step is one player's sacrifice of one permanent; the spell's
 /// cost object only when its cost records exactly one (CR 601.2h, 118.8).
@@ -3156,8 +3240,8 @@ fn designation_reads_admit_their_players_per_site() {
         fn object(&self, _: &Ref, _: &Pred) -> Result<(), KirError> {
             Ok(())
         }
-        fn decision(&self, _: u32) -> Result<(), KirError> {
-            Ok(())
+        fn decision(&self, _: u32) -> Result<bool, KirError> {
+            Ok(false)
         }
     }
     let held = |players: PlayerExpr| Cond::Designated {
@@ -3230,8 +3314,8 @@ fn resolution_site_admits_through_its_scope() {
                 Err(KirError::Unaudited("object".into()))
             }
         }
-        fn decision(&self, _: u32) -> Result<(), KirError> {
-            self.object(&Ref::Source, &Pred::default())
+        fn decision(&self, _: u32) -> Result<bool, KirError> {
+            self.object(&Ref::Source, &Pred::default()).map(|()| false)
         }
     }
     let (open, closed) = (Scope(true), Scope(false));
