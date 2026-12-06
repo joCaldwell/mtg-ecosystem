@@ -1006,9 +1006,7 @@ fn validate_trigger_branch(
                                     && holds(target, Some(&frozen(f)), controller, f.object,
                                         &identity(f.object))
                             }))
-                            && holds(spell, Some(&Frozen { facts: &cast.spell, token: false,
-                                commander: None, live: true }), controller,
-                                cast.spell.object, &identity(cast.spell.object)))
+                            && cast_spell_holds(txn, spell, cast, controller, true, &identity(cast.spell.object)))
                     }
                 }
                 && death_controller.is_none()
