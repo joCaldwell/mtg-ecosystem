@@ -239,12 +239,15 @@ test('unrenderable shapes read as a generic phrase naming the source', () => {
   assert.equal(say(effect('play_permission', { targets: [], action: 'cast', filter: [{ atom: 'is', object: { ref: 'source' } }] })).text, 'Permission from Source Card');
 });
 
-test('review cases: unsure durations, spent permissions and object-only prevention read generically', () => {
-  // CR 611.2a: during the named player's own turn the effect may end this
-  // turn or next; this label does not read the turn it was made in.
-  const through = (active: number) => liveEffect(effect('regeneration_shield', { target: target('a') }, { duration: 'through_turn_of', player: 1, turn: 4 }), { ...names, active });
-  assert.deepEqual([through(0).endsLabel, through(0).ends], ['Through Seat 2’s next turn', 'until']);
-  assert.deepEqual([through(1).endsLabel, through(1).duration, through(1).ends], ['Until a turn ends', 'until a turn ends', 'until']);
+test('review cases: next-turn durations, spent permissions and object-only prevention read generically', () => {
+  // CR 611.2a, 514.2: during the named player's own turn 5, one made in an
+  // earlier turn ends this turn and one made in turn 5 ends next turn.
+  const through = (active: number, turn: number) =>
+    liveEffect(effect('regeneration_shield', { target: target('a') }, { duration: 'through_turn_of', player: 1, turn }), { ...names, active });
+  assert.deepEqual([through(0, 4).endsLabel, through(0, 4).ends], ['Through Seat 2’s next turn', 'until']);
+  assert.deepEqual([through(1, 4).endsLabel, through(1, 4).duration, through(1, 4).ends], ['This turn', 'this turn', 'turn']);
+  assert.deepEqual([through(1, 5).endsLabel, through(1, 5).duration, through(1, 5).ends],
+    ['Through Seat 2’s next turn', 'through Seat 2’s next turn', 'until']);
 
   // Only cards still where the permission finds them count.
   assert.equal(say(effect('play_permission', { targets: [target('a'), target(null)], action: 'play' })).text, 'You may play an exiled card');

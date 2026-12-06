@@ -201,10 +201,11 @@ function effectDuration(effect: VisibleEffect, names: EffectNames, source: strin
     case 'until_turn_of':
       return at('until', `Until ${possessive(d.player, names)} next turn`);
     case 'through_turn_of':
-      // CR 611.2a: during that player's own turn the effect may end at this
-      // turn's cleanup or the next one's; `d.turn` (the turn it was made
-      // in) says which, and this label does not read it yet.
-      return d.player === names.active ? at('until', 'Until a turn ends') : at('until', `Through ${possessive(d.player, names)} next turn`);
+      // CR 611.2a, 514.2: it ends in the cleanup of that player's first turn
+      // numbered after `d.turn`, the turn it was made in. During their own
+      // turn, one made earlier ends this turn; one made now, next turn.
+      return d.player === names.active && d.turn < names.turn
+        ? at('turn', 'This turn') : at('until', `Through ${possessive(d.player, names)} next turn`);
     case 'as_long_as': {
       const recipient = recipientOf(effect);
       const said = condition(d.cond, { names, source, controller: effect.origin.controller, recipient });
