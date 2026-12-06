@@ -4257,3 +4257,47 @@ fn performed_reflexive_triggers_read_only_the_adjacent_own_action() {
         }
     }
 }
+
+/// CR 400.2, 608.2d: a random pick chooses among public objects only, a
+/// fixed number of them. A hand, library or exile set is a hidden pool and
+/// is rejected by name; the battlefield and the controller's graveyard are
+/// admitted.
+#[test]
+fn random_picks_take_a_fixed_count_from_a_public_zone() {
+    let you = PlayerExpr::you(Context::Spell);
+    let pick = |zone: ZoneExpr, count: i64| Node::Choose {
+        var: 0,
+        chooser: ChoiceBy::Random {
+            player: you.clone(),
+        },
+        domain: ChoiceDomain::Objects {
+            set: SetExpr::Matching {
+                zone,
+                filter: Pred::creatures(),
+            },
+            minimum: Amount::fixed(count),
+            maximum: Amount::fixed(count),
+        },
+        body: Box::new(gain(you.clone(), Amount::fixed(1))),
+    };
+    for zone in [
+        ZoneExpr::Battlefield,
+        ZoneExpr::Graveyard { of: you.clone() },
+    ] {
+        assert!(check(&pick(zone, 1), &spell(&[])).is_ok());
+    }
+    for zone in [
+        ZoneExpr::Hand { of: you.clone() },
+        ZoneExpr::Library { of: you.clone() },
+        ZoneExpr::Exile,
+    ] {
+        assert_eq!(
+            check(&pick(zone, 1), &spell(&[])).unwrap_err(),
+            KirError::Unaudited("random pick from a hidden zone".into())
+        );
+    }
+    assert_eq!(
+        check(&pick(ZoneExpr::Battlefield, 0), &spell(&[])).unwrap_err(),
+        KirError::Unaudited("random pick needs a fixed count".into())
+    );
+}

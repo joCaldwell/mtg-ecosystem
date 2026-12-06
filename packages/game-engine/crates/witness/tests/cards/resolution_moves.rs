@@ -667,19 +667,33 @@ fn make_a_wish_returns_two_cards_at_random() {
             checked(&g);
             assert_recoverable((&g).into());
 
-            let mut forged: serde_json::Value = strict_read(&g.snapshot().unwrap()).unwrap();
-            let step = &mut forged["state"]["frame"]["task"]["stage"];
-            assert_eq!(step["progress"], "random_choice");
-            let pool = step["pool"]["objects"].as_array_mut().unwrap();
-            assert_eq!(pool.len(), 3);
-            pool.swap(0, 1);
-            let forged: Snapshot = serde_json::from_value(forged).unwrap();
-            let mut branch = g.fork();
-            branch.state = forged.state;
+            // CR 400.2: a captured pool is ordered and public. Swapping two
+            // ids, or putting a library card (8) in place of the last
+            // graveyard card, is refused.
+            let library = serde_json::to_value(Driver::object(&g, 8)).unwrap();
             assert_eq!(
-                branch.validate_state().unwrap_err(),
-                "snapshot random pick pool"
+                g.zone(Driver::object(&g, 8)),
+                Some(Zone::Library { owner: PlayerId(0) })
             );
+            for forge in [0, 1] {
+                let mut forged: serde_json::Value = strict_read(&g.snapshot().unwrap()).unwrap();
+                let step = &mut forged["state"]["frame"]["task"]["stage"];
+                assert_eq!(step["progress"], "random_choice");
+                let pool = step["pool"]["objects"].as_array_mut().unwrap();
+                assert_eq!(pool.len(), 3);
+                if forge == 0 {
+                    pool.swap(0, 1);
+                } else {
+                    pool[2] = library.clone();
+                }
+                let forged: Snapshot = serde_json::from_value(forged).unwrap();
+                let mut branch = g.fork();
+                branch.state = forged.state;
+                assert_eq!(
+                    branch.validate_state().unwrap_err(),
+                    "snapshot random pick pool"
+                );
+            }
 
             let mut departed = g.fork();
             departed.concede(PlayerId(0)).unwrap();
