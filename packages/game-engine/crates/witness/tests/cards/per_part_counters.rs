@@ -38,6 +38,10 @@ const MERFOLK_OBSERVER: &str = record!("0b5d49ce-7e02-4de6-8a65-bfc88ac0cf72");
 /// many 1/1 black Insect creature tokens." Its trigger is re-aimed at the
 /// kinds a test watches.
 const NEST_OF_SCARABS: &str = record!("1f21cf59-6390-44b4-ab2e-ef290dfd8c85");
+/// An enchantment: "Landfall — Whenever a land you control enters, put a
+/// +1/+1 counter on target creature you control and a plan counter on this
+/// enchantment."
+const CLAIM_THE_KINGDOM: &str = record!("3cd15225-e9b6-4998-b545-76536c72e948");
 
 fn lowered(raw: &str) -> Definition {
     let result = mtg_witness::compile_pinned(raw);
@@ -77,7 +81,12 @@ fn counter_parts(definition: &Definition) -> Vec<CounterPart> {
 /// in board-id order after Sol Ring (board id 0).
 fn watched(kinds: &[CounterKind], cards: &[(&str, Zone)]) -> Game {
     let mut catalog = FixtureCatalog::Witness.get().clone();
-    for raw in [RIVER_HERALDS_BOON, SAGU_PUMMELER, MERFOLK_OBSERVER] {
+    for raw in [
+        RIVER_HERALDS_BOON,
+        SAGU_PUMMELER,
+        MERFOLK_OBSERVER,
+        CLAIM_THE_KINGDOM,
+    ] {
         let definition = lowered(raw);
         if catalog
             .definition_by_oracle_id(&definition.oracle_id)
@@ -368,4 +377,59 @@ fn per_part_counters_place_every_kind_in_one_event() {
     );
     assert_eq!(g.current(observer).unwrap().plus_one_counters, 2.into());
     assert_eq!(token_counts(&g), [1, 2]);
+}
+
+/// CR 122.6, 603.2c: a part may name a noncreature permanent. Claim the
+/// Kingdom's landfall places a +1/+1 counter on the targeted creature and a
+/// plan counter on the enchantment itself, one change on each holder.
+#[test]
+fn per_part_counters_place_on_a_noncreature_holder() {
+    let plan = CounterKind::Named {
+        name: "plan".into(),
+    };
+    // Its landfall trigger alone: the fourth-plan-counter trigger places
+    // its own indestructible counter.
+    let mut landfall = lowered(CLAIM_THE_KINGDOM);
+    landfall.triggered.truncate(1);
+    assert_eq!(
+        counter_parts(&landfall),
+        [
+            CounterPart {
+                on: SetExpr::target(0),
+                counter: CounterKind::PlusOnePlusOne,
+                amount: kir::Amount::fixed(1),
+            },
+            CounterPart {
+                on: SetExpr::source(),
+                counter: plan.clone(),
+                amount: kir::Amount::fixed(1),
+            },
+        ]
+    );
+    let mut g = watched(
+        &[CounterKind::PlusOnePlusOne, plan.clone()],
+        &[
+            ("Claim the Kingdom", bf()),
+            ("Grizzly Bears", bf()),
+            ("Forest", Zone::Hand { owner: PlayerId(0) }),
+        ],
+    );
+    let (kingdom, bears, forest) = (
+        Driver::object(&g, 1),
+        Driver::object(&g, 2),
+        Driver::object(&g, 3),
+    );
+    Driver::action(&mut g, Action::PlayLand { object: forest });
+    let d = Driver::request(&mut g, u64::MAX);
+    assert!(matches!(d.reason, Reason::Targets { .. }), "{d:?}");
+    g.respond(d.player, d.id, d.targets(vec![bears])).unwrap();
+    pending_watchers(&mut g, 2);
+    settle(&mut g);
+    assert_eq!(
+        placements(&g, bears),
+        [(CounterKind::PlusOnePlusOne, 1.into())]
+    );
+    assert_eq!(placements(&g, kingdom), [(plan, 1.into())]);
+    assert_eq!(g.current(bears).unwrap().plus_one_counters, 1.into());
+    assert_eq!(token_counts(&g), [1, 1]);
 }
