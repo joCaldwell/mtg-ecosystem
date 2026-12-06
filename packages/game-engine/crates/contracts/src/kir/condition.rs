@@ -13,6 +13,7 @@
 //! | [`CondSite::Static`] | type-layer static reader | counts, counters, devotion, active player, member life totals, designation holders, command-zone casts |
 //! | [`CondSite::Trigger`] | current-state reader over derived facts | board, graveyard and hand-size counts, life, total power, greatest mana value, card types, designation holders, the source's facts and control interval, turn history, the committed cast on a self-entry |
 //! | [`CondSite::Activation`] | the same reader | the same, plus the activation measures |
+//! | [`CondSite::SpellAnnouncement`] | current-state reader for the caster | the existence of a commander they control |
 //! | [`CondSite::Entry`] | the pre-entry static reader | battlefield counts, the number of opponents and member life totals |
 //! | [`CondSite::Resolution`] | the resolving frame (`control_amount` / `control_objects`) | what its [`ResolutionScope`] admits: amounts, counted sets and bound objects; designation holders for "you" or a domain; an earlier sibling's decision (CR 118.12) |
 //! | [`CondSite::Duration`] | the current-state reader over layered facts, in the effect's context | the source's facts and battlefield sets, with the effect's controller as "you" |
@@ -80,6 +81,8 @@ pub enum CondSite<'a> {
     /// where the condition can't read the ability's source (a mana
     /// replacement, CR 614.15).
     Activation { source: bool },
+    /// CR 601.2b, 903.3d: a mode range may depend on a commander the caster controls.
+    SpellAnnouncement,
     /// CR 614.12: read against the battlefield before the entrant enters.
     Entry,
     /// CR 608.2c: a resolving instruction's "if", read in its scope.
@@ -93,6 +96,17 @@ pub enum CondSite<'a> {
 
 /// Whether the site reads `cond`; see the module table.
 pub fn check_cond(site: CondSite<'_>, cond: &Cond) -> Result<(), KirError> {
+    if matches!(site, CondSite::SpellAnnouncement) {
+        return require(
+            matches!(cond, Cond::Exists {
+                set: SetExpr::Matching { zone: ZoneExpr::Battlefield, filter }
+            } if matches!(filter.0.as_slice(), [
+                Atom::ControlledBy { player: controller },
+                Atom::CommanderOf { player: owners },
+            ] if *controller == PlayerExpr::you(super::Context::Spell) && *owners == PlayerExpr::EachPlayer)),
+            "commander_at_announcement",
+        );
+    }
     if let CondSite::Trigger { pattern } = site
         && pattern
             .alternatives()
@@ -249,9 +263,10 @@ impl Checker<'_> {
                     players.is_you() || designation_domain(players),
                     "designation",
                 ),
-                CondSite::Activation { .. } | CondSite::Entry | CondSite::Duration { .. } => {
-                    Err(unread("designation"))
-                }
+                CondSite::Activation { .. }
+                | CondSite::Entry
+                | CondSite::Duration { .. }
+                | CondSite::SpellAnnouncement => Err(unread("designation")),
             },
             Cond::Satisfies { object, filter } => {
                 let absent = self.satisfies(object, filter)?;
@@ -316,6 +331,7 @@ impl Checker<'_> {
         match self.site {
             CondSite::Resolution { scope } => scope.amount(amount, &self.vars),
             CondSite::Duration { .. } => Err(unread("duration_amount")),
+            CondSite::SpellAnnouncement => Err(unread("announcement_amount")),
             // CR 119.1, 614.12: each existential member is a live seat
             // with a public life total, including before the entrant moves.
             CondSite::Static | CondSite::Entry
@@ -400,6 +416,7 @@ impl Checker<'_> {
     fn set(&self, set: &SetExpr) -> Result<(), KirError> {
         match self.site {
             CondSite::Resolution { scope } => scope.set(set),
+            CondSite::SpellAnnouncement => Err(unread("announcement_set")),
             CondSite::Static => {
                 if let SetExpr::Matching { filter, .. } = set {
                     attachment_hosts(filter, Subject::Board)?;
@@ -528,9 +545,10 @@ impl Checker<'_> {
     fn history(&self, query: &HistoryQuery) -> Result<(), KirError> {
         match self.site {
             CondSite::Static => require(query.command_zone_casts(), "history"),
-            CondSite::Entry | CondSite::Resolution { .. } | CondSite::Duration { .. } => {
-                Err(unread("history"))
-            }
+            CondSite::Entry
+            | CondSite::Resolution { .. }
+            | CondSite::Duration { .. }
+            | CondSite::SpellAnnouncement => Err(unread("history")),
             CondSite::Trigger { .. } | CondSite::Activation { .. } => {
                 require(
                     matches!(

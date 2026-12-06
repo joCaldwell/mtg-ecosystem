@@ -593,6 +593,30 @@ fn protection_colors(from: &[ast::ProtectionScope]) -> Option<Vec<&'static str>>
         .collect()
 }
 
+/// CR 702.16a, 702.16h: expand independent fixed-colour protection
+/// qualities for static and resolving grants.
+pub(crate) fn fixed_color_grant(
+    from: &[ast::ProtectionScope],
+) -> Result<Vec<KeywordAbility>, String> {
+    use ast::ProtectionScope as P;
+    use mtg_contracts::fixed_color_protection::{KEYWORDS, keyword_for_name};
+    if matches!(from, [P::AllColors(_)]) {
+        return Ok(KEYWORDS.to_vec());
+    }
+    let mut keywords = Vec::new();
+    for scope in from {
+        let P::Color(color) = scope else {
+            return Err(variant(scope));
+        };
+        let keyword = keyword_for_name(color.color.as_str()).ok_or("color")?;
+        if keywords.contains(&keyword) {
+            return Err("repeated".into());
+        }
+        keywords.push(keyword);
+    }
+    Ok(keywords)
+}
+
 // CR 702.16a,g,h: each printed color is an independent protection ability.
 fn fixed_color_protection(
     kind: CardKind,

@@ -93,13 +93,53 @@ fn modal_has_selection(
     source: &Characteristics,
     source_object: Option<ObjectId>,
 ) -> Result<bool, String> {
-    for program in modal.selections.values() {
-        if txn.has_target_domain(program, player, source, source_object)? {
-            return Ok(true);
-        }
-    }
-    Ok(false)
+    let evidence = mode_condition(txn, modal, player)?;
+    legal_selections(txn, modal, evidence.as_ref(), player, source, source_object)
+        .next()
+        .transpose()
+        .map(|first| first.is_some())
 }
+
+fn announcement_context(player: PlayerId) -> CondCtx<'static> {
+    CondCtx::Activation {
+        player,
+        source: None,
+    }
+}
+
+fn mode_condition(
+    txn: &RulesTxn,
+    modal: &ModalSpell,
+    player: PlayerId,
+) -> Result<Option<ConditionEvidence>, String> {
+    modal
+        .conditional_count
+        .as_ref()
+        .map(|range| txn.condition_evidence(&announcement_context(player), &range.condition))
+        .transpose()
+}
+
+fn legal_selections<'a>(
+    txn: &'a RulesTxn,
+    modal: &'a ModalSpell,
+    evidence: Option<&ConditionEvidence>,
+    player: PlayerId,
+    source: &'a Characteristics,
+    source_object: Option<ObjectId>,
+) -> impl Iterator<Item = Result<u8, String>> + 'a {
+    let condition_holds = evidence.is_some_and(|e| e.passed);
+    modal.selections.iter().filter_map(move |(&key, program)| {
+        if !modal.allows_selection(key, condition_holds) {
+            return None;
+        }
+        match txn.has_target_domain(program, player, source, source_object) {
+            Ok(true) => Some(Ok(key)),
+            Ok(false) => None,
+            Err(error) => Some(Err(error)),
+        }
+    })
+}
+
 fn modal_declaration<'txn>(
     txn: &'txn RulesTxn,
     entry: &StackInstance,
@@ -156,18 +196,19 @@ fn mode_decision(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
         .ok_or("missing modal declaration")?;
     let source = txn.targeting_characteristics(entry)?;
     let choices = modal.announced_choices();
-    let mut legal = BTreeMap::new();
-    for (mask, program) in &modal.selections {
-        legal.insert(
-            *mask,
-            txn.has_target_domain(program, entry.controller, &source, Some(entry.source_id()?))?,
-        );
-    }
-    let candidates: Vec<_> = modal
-        .selections
-        .iter()
-        .filter(|(mask, _)| legal[*mask])
-        .map(|(&mask, _)| Candidate::Modes {
+    let evidence = mode_condition(txn, modal, entry.controller)?;
+    let legal = legal_selections(
+        txn,
+        modal,
+        evidence.as_ref(),
+        entry.controller,
+        &source,
+        Some(entry.source_id()?),
+    )
+    .collect::<Result<Vec<_>, _>>()?;
+    let candidates: Vec<_> = legal
+        .into_iter()
+        .map(|mask| Candidate::Modes {
             mask,
             chosen_modes: choices[&mask].iter().map(|&index| index as u8).collect(),
             labels: if mask == 0 {
@@ -220,10 +261,25 @@ fn bind_mode_answer(txn: &mut RulesTxn, stack_id: StackId) -> Result<u64, String
     };
     let mask = *mask;
     let entry = txn.top()?;
+    let modal = txn
+        .modal_declaration(entry)?
+        .ok_or("missing modal declaration")?;
+    let evidence = mode_condition(txn, modal, entry.controller)?;
+    let source = txn.targeting_characteristics(entry)?;
     if entry.id != stack_id
-        || !txn
-            .modal_declaration(entry)?
-            .is_some_and(|modal| modal.selections.contains_key(&mask))
+        || entry.mode_mask.is_some()
+        || entry.mode_condition.is_some()
+        || !legal_selections(
+            txn,
+            modal,
+            evidence.as_ref(),
+            entry.controller,
+            &source,
+            Some(entry.source_id()?),
+        )
+        .try_fold(false, |found, key| -> Result<_, String> {
+            Ok((key? == mask) || found)
+        })?
     {
         return Err("modal announcement binding invariant".into());
     }
@@ -232,9 +288,8 @@ fn bind_mode_answer(txn: &mut RulesTxn, stack_id: StackId) -> Result<u64, String
         .stack
         .last_mut()
         .ok_or("missing modal occurrence")?;
-    if entry.mode_mask.replace(mask).is_some() {
-        return Err("modal announcement binding invariant".into());
-    }
+    entry.mode_mask = Some(mask);
+    entry.mode_condition = evidence;
     Ok(input.decision_id)
 }
 fn bind_modes(txn: &mut RulesTxn, cast: Casting) -> Result<(), String> {
@@ -326,9 +381,50 @@ fn validate_modes(txn: &RulesTxn, entry: &StackInstance) -> Result<(), String> {
         return Err("modal trigger placement binding invariant".into());
     }
     match (modal, entry.mode_mask) {
-        (None, None) if !announcing => Ok(()),
-        (Some(_), None) if choosing || stopped => Ok(()),
-        (Some(modal), Some(mask)) if modal.selections.contains_key(&mask) && !announcing => Ok(()),
-        _ => Err("modal announcement binding invariant".into()),
+        (None, None) if !announcing => {}
+        (Some(_), None) if choosing || stopped => {}
+        (Some(modal), Some(mask)) if modal.selections.contains_key(&mask) && !announcing => {}
+        _ => return Err("modal announcement binding invariant".into()),
+    }
+    let conditional = modal
+        .zip(entry.mode_mask)
+        .and_then(|(modal, mask)| {
+            modal
+                .conditional_count
+                .as_ref()
+                .map(|range| (modal, mask, range))
+        })
+        .filter(|_| entry.kind.is_spell() && !txn.is_spell_copy(entry));
+    match (conditional, entry.mode_condition.as_ref()) {
+        (None, None) => Ok(()),
+        (Some((modal, mask, range)), Some(evidence)) => {
+            let context = announcement_context(entry.controller);
+            txn.validate_condition_evidence(&context, &range.condition, evidence)?;
+            if !modal.allows_selection(mask, evidence.passed) {
+                return Err("mode selection outside its announced condition range".into());
+            }
+            // After a mana activation changes the board, a standalone restore
+            // checks only the receipt's bounds and consistency. Replay is
+            // what proves the historical announcement. A child mana procedure
+            // may already have paid before it supplies its parent's receipt.
+            let before_mana = match &txn.state.rules.frame {
+                Frame::AnnounceX { cast }
+                | Frame::HybridCost { cast }
+                | Frame::EntityTargets { cast }
+                | Frame::Targets { cast }
+                | Frame::StackTargets { cast }
+                | Frame::PlayerTargets { cast }
+                | Frame::Mana { cast }
+                | Frame::SpendMana { cast } => {
+                    cast.stack_id == entry.id && cast.mana_activations.is_empty()
+                }
+                _ => false,
+            };
+            if before_mana && txn.condition_evidence(&context, &range.condition)? != *evidence {
+                return Err("mode condition differs from the announcement board".into());
+            }
+            Ok(())
+        }
+        _ => Err("mode condition receipt presence invariant".into()),
     }
 }

@@ -37,6 +37,8 @@ pub(crate) enum ReadAt {
     /// CR 608.2c: a resolving condition reads the block's operands,
     /// life gained this turn, and the supported origin of casts and activations.
     Resolution,
+    /// CR 601.2b: a spell's mode count is chosen before its targets or payment.
+    SpellAnnouncement,
     /// CR 611.2b: a duration condition reads the live game state.
     Duration,
 }
@@ -84,7 +86,7 @@ pub(crate) fn lower(site: &Site<'_>, path: &str, clause: &ast::Condition) -> Res
                 .map(|player| player.is_you())
                 .ok_or_else(|| unsupported("compose.control", "unbound_player"))
         })?,
-        ReadAt::Duration => None,
+        ReadAt::Duration | ReadAt::SpellAnnouncement => None,
     };
     if let Some(turn_facts::Check { query, cmp, value }) = history {
         if site.at == ReadAt::Source
@@ -416,6 +418,11 @@ fn control_one(
     what: &ast::ObjectRef,
 ) -> Result<Cond, Failure> {
     let reject = || (site.reject)("control");
+    if site.at == ReadAt::SpellAnnouncement
+        && !matches!(what, ast::ObjectRef::Filter(what) if what.filter.commander.is_some())
+    {
+        return Err((site.reject)("commander_at_announcement"));
+    }
     match what {
         ast::ObjectRef::Filter(what) => {
             let ast::ObjectRefFilter {
@@ -430,6 +437,32 @@ fn control_one(
             };
             if fixed(count) != Some(1) {
                 return Err(reject());
+            }
+            if filter.commander.is_some() {
+                if site.at != ReadAt::SpellAnnouncement {
+                    return Err((site.reject)("commander_at_announcement"));
+                }
+                // CR 903.3, 903.3d: the permanent's controller and its
+                // designation as a commander are independent.
+                let designation = crate::operands::lower_event_filter(filter)?;
+                if !matches!(who, ast::PlayerRef::You(_))
+                    || designation.0
+                        != [Atom::CommanderOf {
+                            player: PlayerExpr::EachPlayer,
+                        }]
+                {
+                    return Err((site.reject)("commander_at_announcement"));
+                }
+                return Ok(Cond::Exists {
+                    set: kir::SetExpr::battlefield(kir::Pred(vec![
+                        Atom::ControlledBy {
+                            player: player(site, &format!("{path}/who"), who)?,
+                        },
+                        Atom::CommanderOf {
+                            player: PlayerExpr::EachPlayer,
+                        },
+                    ])),
+                });
             }
             // CR 102.2-102.3: one opponent's permanents.
             if matches!(who, ast::PlayerRef::AnOpponent(_)) {

@@ -1972,7 +1972,6 @@ fn granted_keywords(
     grant: &ast::GainedAbility,
     what: &ast::ObjectRef,
 ) -> Result<Option<Vec<KeywordAbility>>, Failure> {
-    use mtg_contracts::fixed_color_protection::{KEYWORDS, keyword_for_name};
     let ast::GainedAbility::Keyword(g) = grant else {
         return keyword(grant).map(|k| Some(vec![k]));
     };
@@ -2002,7 +2001,6 @@ fn granted_keywords(
     }
     use ast::ProtectionScope as P;
     match from {
-        [P::AllColors(_)] => Ok(Some(KEYWORDS.to_vec())),
         [P::ColorsOf(of)] => {
             let Some(crate::references::Resolved {
                 entry: crate::resolution::RefEntry::Ref(entry),
@@ -2019,21 +2017,9 @@ fn granted_keywords(
                 _ => Err(gap("modifier:protection:colors-of")),
             }
         }
-        scopes => {
-            let mut out = Vec::new();
-            for scope in scopes {
-                let P::Color(c) = scope else {
-                    return Err(gap(&format!("modifier:protection:{}", variant(scope))));
-                };
-                let keyword = keyword_for_name(c.color.as_str())
-                    .ok_or_else(|| gap("modifier:protection:color"))?;
-                if out.contains(&keyword) {
-                    return Err(gap("modifier:protection:repeated"));
-                }
-                out.push(keyword);
-            }
-            Ok(Some(out))
-        }
+        scopes => crate::compose::keywords::fixed_color_grant(scopes)
+            .map(Some)
+            .map_err(|reason| gap(&format!("modifier:protection:{reason}"))),
     }
 }
 
