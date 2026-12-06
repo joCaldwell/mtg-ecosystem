@@ -43,11 +43,10 @@ export interface PlayContextValue {
 }
 
 /** What a tip points at: one mark group (markGroups' key) on a card's stack
- * or a seat, or one table-wide effect. */
+ * or a seat. */
 export type PlayTipAt =
   | { readonly cards: readonly string[]; readonly group: string }
-  | { readonly seat: string; readonly group: string }
-  | { readonly rule: string };
+  | { readonly seat: string; readonly group: string };
 
 export const PlayContext = createContext<PlayContextValue | null>(null);
 

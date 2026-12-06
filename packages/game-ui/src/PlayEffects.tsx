@@ -26,25 +26,35 @@ export function PlayEffects({ effects, active, onHover, onShow }: {
   onHover?: ((effect: PlayEffect | null) => void) | undefined;
   onShow?: ((effect: PlayEffect) => void) | undefined;
 }) {
-  if (effects.length === 0) return <p className={styles.empty}>None</p>;
+  // With none the panel stays bare: the count beside its control says so.
+  if (effects.length === 0) return null;
   return <div className={styles.list} onPointerLeave={() => onHover?.(null)}>
     {groupEffects(effects).map((group) => <section key={group.label} className={styles.group} aria-label={group.label}>
       <h3 className={styles.heading}>{group.label}</h3>
       <ul className={styles.rows}>
         {group.effects.map((effect) => <li key={effect.id}>
           <button type="button" className={styles.row} data-active={active === effect.id || undefined} data-effect-id={effect.id}
-            onPointerEnter={() => onHover?.(effect)} onFocus={() => onHover?.(effect)} onBlur={() => onHover?.(null)}
+            onPointerEnter={(e) => { titleIfCut(e.currentTarget); onHover?.(effect); }} onFocus={() => onHover?.(effect)} onBlur={() => onHover?.(null)}
             onClick={() => onShow?.(effect)}>
             <PlayEffectArt image={effect.source.image} />
             <span className={styles.body}>
               <span className={styles.text}>{effect.text}{effect.pending && <span className={styles.pending}>Pending</span>}</span>
-              <span className={styles.sub}>{effectSubline(effect)}</span>
+              <span className={styles.sub} data-effect-sub="">{effectSubline(effect)}</span>
             </span>
           </button>
         </li>)}
       </ul>
     </section>)}
   </div>;
+}
+
+/** A subline cut at two lines carries its full text as its title, measured
+ * as the pointer arrives (before any title shows). */
+function titleIfCut(row: HTMLElement) {
+  const sub = row.querySelector<HTMLElement>('[data-effect-sub]');
+  if (!sub) return;
+  if (sub.scrollHeight > sub.clientHeight + 1) sub.title = sub.textContent ?? '';
+  else sub.removeAttribute('title');
 }
 
 /** A card's effects, for its preview: art, text, then source and duration. */
@@ -75,16 +85,6 @@ export function PlayEffectMarks({ effects, place, onTip }: { effects: readonly P
     <PlayIcon name={group.mark.icon} />
     {group.effects.length > 1 && <span className={styles.markCount} aria-hidden="true">{group.effects.length}</span>}
   </span>)}</>;
-}
-
-/** A table-wide effect in the band over the board: its glyph, text and when it ends. */
-export function PlayEffectRule({ effect, onTip }: { effect: PlayEffect; onTip: Tip }) {
-  const mark = effect.mark ?? { icon: 'more', tone: 'neutral' };
-  return <span className={styles.rule} data-tone={mark.tone} data-effect-mark={effect.id} tabIndex={0}
-    onPointerEnter={(e) => onTip(effect.id, e.currentTarget)} onPointerLeave={() => onTip(null)}
-    onFocus={(e) => onTip(effect.id, e.currentTarget)} onBlur={() => onTip(null)}>
-    <PlayIcon name={mark.icon} />{effect.text}<span className={styles.ruleEnds}>· {effect.duration}</span>
-  </span>;
 }
 
 /** The tip for a pointed-at mark: each source's art and name over its

@@ -52,6 +52,12 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
   const ordered = others.map((player, i) => ({ player, i })).sort((a, b) => rank(a.player.player) - rank(b.player.player) || a.i - b.i)
     .map(({ player }) => player);
   const name = (player: number) => player === view.viewer ? 'You' : `Seat ${player + 1}`;
+  // Each player's commanders by their printed front face; the wire names no player.
+  const commander = (player: number) => {
+    const names = view.commanders.filter((c) => c.history.owner === player).map((c) => printed.get(c.oracle_id)?.faces[0]?.name)
+      .filter((n): n is string => Boolean(n));
+    return names.length ? { commander: names.join(' & ') } : {};
+  };
   const byHandle = new Map(view.objects.map((object) => [object.handle, object]));
   const unlistedGraveyard = new Set(view.objects.filter((object) => object.zone.zone === 'graveyard').map((object) => object.handle));
   const graveyardJoinError = 'Graveyard handles do not match the visible objects in their owners’ piles';
@@ -126,7 +132,7 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
   const seats: PlaySeat[] = ordered.map((player) => {
     const rows = lanes(player.player);
     return {
-      id: seatHandle(player.player), name: name(player.player), life: player.life, counters: badges(player), damage: [],
+      id: seatHandle(player.player), name: name(player.player), ...commander(player.player), life: player.life, counters: badges(player), damage: [],
       designations: designations(player), cards: rows.flat().flatMap((lane) => lane.cards), battlefield: rows,
       tone: tones.get(player.player)!, active: view.active === player.player,
       attackers: view.combat.filter((attack) => attack.defender === player.player).length,
@@ -173,7 +179,7 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
   });
   return {
     player: {
-      id: seatHandle(view.viewer), name: name(view.viewer), life: viewer?.life ?? '0', counters: viewer ? badges(viewer) : [],
+      id: seatHandle(view.viewer), name: name(view.viewer), ...commander(view.viewer), life: viewer?.life ?? '0', counters: viewer ? badges(viewer) : [],
       designations: viewer ? designations(viewer) : [], zones: [zone('command', 'Command', inZone('command', view.viewer))],
       attackers: view.combat.filter((attack) => attack.defender === view.viewer).length, active: view.active === view.viewer,
     },

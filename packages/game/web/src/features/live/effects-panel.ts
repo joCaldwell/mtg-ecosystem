@@ -1,0 +1,11 @@
+/** The Effects panel as shown: open while there is an effect and the player
+ * has not closed it. It closes itself when the last effect ends and opens
+ * again when effects return, unless closed; opened with none, it stays open. */
+export interface EffectsPanel { readonly open: boolean; readonly any: boolean }
+export function effectsPanel(wanted: boolean, any: boolean): EffectsPanel {
+  return { open: wanted && any, any };
+}
+/** The panel once the effects change: only a change between none and some moves it. */
+export function effectsPanelAfter(panel: EffectsPanel, wanted: boolean, any: boolean): EffectsPanel {
+  return panel.any === any ? panel : effectsPanel(wanted, any);
+}

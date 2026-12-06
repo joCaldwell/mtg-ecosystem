@@ -12,7 +12,7 @@ export type { PlayTableProps } from './PlayTable.tsx';
 export { PlayBadgeView, PlayCardView, PlayFaceView } from './PlayCard.tsx';
 export type { PlayCardSize } from './PlayCard.tsx';
 export { PlayIcon } from './PlayIcon.tsx';
-export { PlayEffectArt, PlayEffectLines, PlayEffectMarks, PlayEffectRule, PlayEffectTip, PlayEffects, effectSubline } from './PlayEffects.tsx';
+export { PlayEffectArt, PlayEffectLines, PlayEffectMarks, PlayEffectTip, PlayEffects, effectSubline } from './PlayEffects.tsx';
 export { PlayPrompt } from './PlayPrompt.tsx';
 export type { PlayPromptAction } from './PlayPrompt.tsx';
 export { PLAY_DRAG_TYPE, usePlay } from './play-context.ts';
