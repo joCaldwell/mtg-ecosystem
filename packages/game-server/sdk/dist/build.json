@@ -1,7 +1,7 @@
 {
   "format_version": 1,
-  "schema_sha256": "94b1047bc4e892ef778ba3350fca895c3bc2526879d437c92e053423c707888d",
-  "generation_sha256": "0fe18968ac8bf59492c6bc3b637ba66e37b97ba8c820637038bfef2fef9d5223",
+  "schema_sha256": "a97d50a3bfccfb4ece4a997095fc041ca75446a8eeb4b32f1cbf27ce890e47e7",
+  "generation_sha256": "5a90cf937d7cb4194c115790f1e75bc489a2910eca95d49d69124f748f2b8aa3",
   "node": "v26.11.1",
   "esbuild": "0.28.2",
   "typescript": "5.9.3",
@@ -28,7 +28,7 @@
     },
     {
       "path": "generated/validators.js",
-      "sha256": "1741514b0ee02818bdb357119208c7510efe80b2f7e58092f46466bf3618e586"
+      "sha256": "f27342a27dc49346ccc31fdc12dc0e8ab651236fcd25cc8b2f2c0315a209c6dd"
     },
     {
       "path": "package-lock.json",
@@ -127,8 +127,8 @@
     },
     {
       "path": "browser.js",
-      "sha256": "7dece84daf1863ac34690143511bf84d13983aebca7575dc6d4ddcd96dff3cf6",
-      "bytes": 4623641
+      "sha256": "2d8662381896f238ffdf947cfd9989abfb3cabe8831ce41babded433a0641696",
+      "bytes": 4659562
     },
     {
       "path": "presentation-producer.d.ts",
@@ -137,7 +137,7 @@
     },
     {
       "path": "presentation-producer.js",
-      "sha256": "4ac717d8a4410bd91a9eca4b43eff2ba6d63b258693a63923c1031e52c8a584e",
+      "sha256": "442b1fcc346e8f5e65db82091b0644275c28897a75840d5dd20ffebba6d0412d",
       "bytes": 3071229
     },
     {
@@ -202,8 +202,8 @@
     },
     {
       "path": "types/generated/resume.d.ts",
-      "sha256": "aed31a80456154a17987d3d96e5ef9864e6bb733ba5ab6084e117a7215d9c8b7",
-      "bytes": 99924
+      "sha256": "3f87f36c3eb39b19dd13f2a20a3ad5ca2403b7a0a27fd030d7f688767b75552b",
+      "bytes": 100868
     },
     {
       "path": "types/generated/routes.d.ts",
@@ -212,8 +212,8 @@
     },
     {
       "path": "types/generated/stream.d.ts",
-      "sha256": "e9dd21b64f34ca84f7c9bd70195e2635985f4c8361fd3f4a272471848568dd98",
-      "bytes": 99799
+      "sha256": "24a1c070a0161df42a3a8766169578c1366606e52765d1c476575e0d1907a923",
+      "bytes": 100743
     },
     {
       "path": "types/generated/submission.d.ts",
