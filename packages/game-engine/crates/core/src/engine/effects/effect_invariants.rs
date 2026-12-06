@@ -371,7 +371,7 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
                                         TargetEntity::Object { object } => known(object),
                                     }
                                 }
-                                (Some(DamageTo::Players { players }), Some(seats)) if players.is_you() => {
+                                (Some(DamageTo::Ref { who: Ref::Controller { .. } }), Some(seats)) => {
                                     seats == [TargetEntity::Player { player: e.origin.controller }]
                                 }
                                 (Some(DamageTo::Players { players: PlayerExpr::EachPlayer }), Some(seats)) => {

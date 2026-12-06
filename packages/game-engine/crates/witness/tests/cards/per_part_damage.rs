@@ -3,7 +3,11 @@
 //! hit with its own amount; each distinct recipient is dealt the sum of
 //! its hits as one damage event (CR 615.10, 616.1, 702.64b).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
-use mtg_contracts::kir::{self, DamageHit, DamageTo, SetExpr, Tiers, Verb, definition_tiers};
+use mtg_contracts::kir::{
+    self, Amount, Context, DamageHit, DamageTo, PlayerExpr, Pred, SetExpr, Tiers, Verb, ZoneExpr,
+    definition_tiers,
+};
+use mtg_contracts::{Instruction, SpellProgram, TargetDomain, TargetSpec};
 use mtg_core::testkit::*;
 
 macro_rules! record {
@@ -29,9 +33,18 @@ const FOG_BANK: &str = record!("3a2bb47d-228d-499e-a34b-9e10d99e9b2c");
 const JACE_BELEREN: &str = record!("cc2b6e58-2d6f-495e-95f3-9496105c4cba");
 const ARGIVIAN_BLACKSMITH: &str = record!("80240b6b-d20d-4dfb-a2c5-c272c3b43a70");
 const JUGGERNAUT: &str = record!("4ac9116f-36bc-4d71-b696-d6ee064e1d58");
+/// "{T}: This creature deals 1 damage to any target and 1 damage to you."
+const FIRESLINGER: &str = record!("0e5a5cee-d068-42cf-bf58-8e1360720be0");
+/// "{X}, {T}: This creature deals half X damage, rounded down, to any
+/// target, and half X damage, rounded up, to you."
+const BANSHEE: &str = record!("438546b8-0b67-4bec-a43b-f2fc7449c90e");
+/// "Enchant creature / All damage that would be dealt to you is dealt to
+/// enchanted creature instead."
+const PARIAH: &str = record!("2c5c8250-1860-42a1-a335-071f54830d37");
 
 const P0: PlayerId = PlayerId(0);
 const P1: PlayerId = PlayerId(1);
+const P2: PlayerId = PlayerId(2);
 
 fn lowered(raw: &str) -> Definition {
     let result = mtg_witness::compile_pinned(raw);
@@ -39,8 +52,76 @@ fn lowered(raw: &str) -> Definition {
         panic!("frozen per-part damage witness failed: {result:?}");
     };
     definition.validate().unwrap();
-    assert_eq!(definition_tiers(&definition).unwrap(), Tiers::EXECUTES);
     *definition
+}
+
+/// The KIR check of `program`'s kernel instructions, with the verb tagged
+/// `verb` rewritten by `edit` (on its JSON form) and the targets replaced.
+pub(crate) fn check_edited(
+    program: &SpellProgram,
+    context: Context,
+    announced_x: bool,
+    targets: &[TargetSpec],
+    verb: &str,
+    edit: impl Fn(&mut serde_json::Value),
+) -> Result<(), kir::KirError> {
+    fn find<'a>(value: &'a mut serde_json::Value, verb: &str) -> Option<&'a mut serde_json::Value> {
+        if value.get("verb").and_then(|v| v.as_str()) == Some(verb) {
+            return Some(value);
+        }
+        match value {
+            serde_json::Value::Object(map) => map.values_mut().find_map(|v| find(v, verb)),
+            serde_json::Value::Array(items) => items.iter_mut().find_map(|v| find(v, verb)),
+            _ => None,
+        }
+    }
+    let env = kir::Env {
+        in_combat: false,
+        context,
+        source_zone: program.functioning_zone,
+        targets,
+        event: None,
+        single_cost_object: false,
+        announced_x,
+        granted: false,
+    };
+    let mut edited = 0;
+    for instruction in &program.instructions {
+        let Instruction::Kernel { node, .. } = instruction;
+        let mut json = serde_json::to_value(node).unwrap();
+        if let Some(found) = find(&mut json, verb) {
+            edit(found);
+            edited += 1;
+        }
+        kir::check(&serde_json::from_value(json).unwrap(), &env)?;
+    }
+    assert_eq!(edited, 1, "one {verb} verb");
+    Ok(())
+}
+
+/// The amount "the number of cards in `slot`'s hand", a read of that
+/// target player.
+pub(crate) fn hand_of(slot: u32) -> serde_json::Value {
+    serde_json::to_value(Amount::Count {
+        set: SetExpr::Matching {
+            zone: ZoneExpr::Hand {
+                of: PlayerExpr::target(slot),
+            },
+            filter: Pred::default(),
+        },
+    })
+    .unwrap()
+}
+
+/// The refusal of part amounts that differ in a read that can be absent.
+pub(crate) fn refused_parts(result: Result<(), kir::KirError>) {
+    match result {
+        Err(kir::KirError::Type(found)) => assert_eq!(
+            found,
+            "part amounts that differ in a read that can be absent (CR 608.2b)"
+        ),
+        other => panic!("{other:?}"),
+    }
 }
 
 /// Seat 0's first main phase; `cards` are (name, seat, zone) in board-id
@@ -59,6 +140,8 @@ fn seated(seats: u8, cards: &[(&str, u8, Zone)]) -> Game {
         JACE_BELEREN,
         ARGIVIAN_BLACKSMITH,
         JUGGERNAUT,
+        FIRESLINGER,
+        PARIAH,
     ] {
         let definition = lowered(raw);
         if !catalog
@@ -229,7 +312,7 @@ fn per_part_damage_self_target_is_one_event_of_the_sum() {
             who: kir::Ref::Target { slot: 0 }
         }]
     );
-    assert!(matches!(hits[1].to.as_slice(), [DamageTo::Players { .. }]));
+    assert_eq!(hits[1].to, [you()]);
 
     let mut g = seated(2, &[("Goblin Artillery", 0, bf())]);
     activate(&mut g, 0, 0, vec![player(P0)], no_choice);
@@ -240,6 +323,107 @@ fn per_part_damage_self_target_is_one_event_of_the_sum() {
     activate(&mut g, 0, 0, vec![player(P0)], no_choice);
     assert_eq!(life(&g, P0), 38.into());
     assert_eq!(dealt(&mut g), [to_player(P0, 2)]);
+}
+
+/// CR 120.1: "to you" is the controller as one recipient, the same
+/// reference form as a target, so a fixed "N to any target and M to you"
+/// reaches the reviewed tiers of a target hit (no Headless: that needs the
+/// parity corpus).
+fn you() -> DamageTo {
+    DamageTo::Ref {
+        who: kir::Ref::controller(Context::Activated),
+    }
+}
+
+/// CR 120.1, 120.4: Fireslinger and Goblin Artillery deal both hits; their
+/// "to you" is one reference recipient. CR 608.2b: with the only target
+/// gone before resolution (its player conceded), the ability does not
+/// resolve, so its controller is dealt nothing.
+#[test]
+fn per_part_damage_to_you_is_one_reference_recipient() {
+    for (raw, name, amounts) in [
+        (FIRESLINGER, "Fireslinger", (1, 1)),
+        (GOBLIN_ARTILLERY, "Goblin Artillery", (2, 3)),
+    ] {
+        let card = lowered(raw);
+        assert_eq!(
+            definition_tiers(&card).unwrap(),
+            Tiers::SEARCH_HOSTING,
+            "{name}"
+        );
+        let (_, hits) = damage_verb(&card);
+        assert_eq!(hits[1].to, [you()], "{name}");
+
+        let mut g = seated(3, &[(name, 0, bf())]);
+        activate(&mut g, 0, 0, vec![player(P1)], no_choice);
+        assert_eq!(life(&g, P1), (40 - amounts.0).into());
+        assert_eq!(life(&g, P0), (40 - amounts.1).into());
+        assert_eq!(
+            dealt(&mut g),
+            [to_player(P1, amounts.0), to_player(P0, amounts.1)]
+        );
+
+        let mut g = seated(3, &[(name, 0, bf())]);
+        let source = object(&g, 0);
+        Driver::action(
+            &mut g,
+            Action::ActivateAbility {
+                object: source,
+                ability: ActivatedAbilityIdentity::Printed { index: 0 },
+            },
+        );
+        mtg_witness::equipped::pay_to_priority(&mut g, u64::MAX, vec![player(P1)]);
+        g.concede(P1).unwrap();
+        resolve(&mut g, no_choice);
+        assert_eq!(life(&g, P0), 40.into(), "{name}");
+        assert_eq!(dealt(&mut g), [], "{name}");
+    }
+}
+
+/// CR 608.2b: these are checker neighbours built by editing lowered KIR,
+/// not card witnesses. A part amount may read a target only when every part
+/// reads it or it is the program's only, mandatory target; otherwise the
+/// part reading an illegal target would have to drop alone. Banshee (two
+/// halves of the announced X) and Fireslinger as lowered are admitted.
+#[test]
+fn per_part_damage_checker_compares_part_amount_reads() {
+    let banshee = lowered(BANSHEE);
+    let ability = &banshee.activated[0];
+    check_edited(
+        &ability.program,
+        Context::Activated,
+        true,
+        &ability.program.targets,
+        "damage",
+        |_| {},
+    )
+    .unwrap();
+
+    let fireslinger = lowered(FIRESLINGER);
+    let program = &fireslinger.activated[0].program;
+    let check = |targets: &[TargetSpec], edit: &dyn Fn(&mut serde_json::Value)| {
+        check_edited(program, Context::Activated, false, targets, "damage", edit)
+    };
+    check(&program.targets, &|_| {}).unwrap();
+
+    // The only target, mandatory: its being illegal stops the program.
+    let mut only = program.targets.clone();
+    only[0].domain = TargetDomain::AnyPlayer;
+    check(&only, &|verb| verb["hits"][1]["amount"] = hand_of(0)).unwrap();
+    // "Up to one": with nothing chosen the program still resolves.
+    only[0].announcement.optional = true;
+    refused_parts(check(&only, &|verb| verb["hits"][1]["amount"] = hand_of(0)));
+
+    // A second target read by one part's amount only.
+    let mut two = program.targets.clone();
+    two.push(TargetSpec::new(1, "line:0:99", TargetDomain::AnyPlayer));
+    refused_parts(check(&two, &|verb| verb["hits"][1]["amount"] = hand_of(1)));
+    // Read by every part: without it no part has its amount.
+    check(&two, &|verb| {
+        verb["hits"][0]["amount"] = hand_of(1);
+        verb["hits"][1]["amount"] = hand_of(1);
+    })
+    .unwrap();
 }
 
 /// CR 615.10: Urza's Armor ("If a source would deal damage to you, prevent
@@ -454,4 +638,137 @@ fn per_part_damage_pending_order_choice_survives_concession() {
     assert_eq!(choices, 1);
     assert_eq!(life(&g, P0), 39.into());
     assert_eq!(dealt(&mut g), [to_player(P0, 1)]);
+}
+
+/// Pass priority until `seat` has priority in its own first main phase.
+fn pass_to_main(g: &mut Game, seat: PlayerId) {
+    for _ in 0..100 {
+        let decision = Driver::request(g, u64::MAX);
+        if decision.reason == Reason::Priority
+            && decision.player == seat
+            && g.state.rules.turn_owner == seat
+            && g.state.rules.turn.step == TurnStep::PrecombatMain
+        {
+            return;
+        }
+        let answer = match decision.reason {
+            Reason::Priority => mtg_witness::temporary::pass(&decision),
+            Reason::Attackers => decision.attack(vec![]),
+            Reason::Blockers => decision.block(vec![]),
+            other => panic!("unexpected turn decision: {other:?}"),
+        };
+        g.respond(decision.player, decision.id, answer).unwrap();
+    }
+    panic!("main phase did not arrive");
+}
+
+/// CR 120.4, 615.7, 800.4a: the save of a step in parts names, for each
+/// recipient, the hits it is dealt. In a 4-seat game, in P1's turn P0's Goblin Artillery deals
+/// 2 to P1 and 3 to P0. P1's Pariah moves P1's 2 to P2's Fog Bank, then P0
+/// orders its two Urza's Armors; P1 concedes there. The save round-trips
+/// and deals Fog Bank 2 and P0 1. Departed P1's row still has to account
+/// for its entry's original amount, and a live row's hits must be the ones
+/// the step deals, so forged saves are refused, and a save without the
+/// hits does not decode.
+#[test]
+fn per_part_damage_saved_rows_hold_across_redirect_and_concession() {
+    let mut g = seated(
+        4,
+        &[
+            ("Goblin Artillery", 0, bf()),
+            ("Urza's Armor", 0, bf()),
+            ("Urza's Armor", 0, bf()),
+            ("Pariah", 1, hand(P1)),
+            ("Plains", 1, bf()),
+            ("Plains", 1, bf()),
+            ("Plains", 1, bf()),
+            ("Fog Bank", 2, bf()),
+        ],
+    );
+    pass_to_main(&mut g, P1);
+    let host = target(&g, 7);
+    cast(&mut g, 3, vec![host]);
+    // P1, P2 and P3 pass; P0 activates in P1's main phase.
+    for seat in [P1, P2, PlayerId(3)] {
+        let r = Driver::request(&mut g, u64::MAX);
+        assert_eq!((&r.reason, r.player), (&Reason::Priority, seat));
+        g.respond(r.player, r.id, mtg_witness::temporary::pass(&r))
+            .unwrap();
+    }
+    let fog_bank = DamageRecipient::Permanent {
+        object: object(&g, 7),
+    };
+    let mut conceded = false;
+    activate(&mut g, 0, 0, vec![player(P1)], |g, r| {
+        assert_eq!((r.player, r.candidates.len()), (P0, 2));
+        if conceded {
+            return Some(r.select(r.candidates[0].clone()));
+        }
+        conceded = true;
+        let entries = &g.pending_damage().unwrap().entries;
+        assert_eq!(entries[0].recipient, fog_bank);
+        assert_eq!(
+            entries[0].original_recipient,
+            DamageRecipient::Player { player: P1 }
+        );
+        g.concede(P1).unwrap();
+
+        let saved: serde_json::Value = serde_json::from_str(&g.snapshot().unwrap()).unwrap();
+        for lie in ["departed_amount", "live_hits", "no_hits"] {
+            let mut json = saved.clone();
+            match lie {
+                "departed_amount" => {
+                    assert_eq!(saved_rows(&mut json)[0]["recipient"]["player"], 1);
+                    // The entry and Pariah's application agree; only the
+                    // saved hits still name 2.
+                    let group = &mut json["state"]["frame"]["batch"]["occurrences"][0]["group"];
+                    let entry = &mut group["entries"][0];
+                    entry["original_amount"] = "4".into();
+                    entry["amount"] = "4".into();
+                    let redirect = &mut group["applications"][0];
+                    assert_eq!(redirect["damage"], 0);
+                    redirect["before"] = "4".into();
+                    redirect["after"] = "4".into();
+                }
+                "live_hits" => saved_rows(&mut json)[1]["hits"] = serde_json::json!([0, 1]),
+                "no_hits" => {
+                    saved_rows(&mut json)[1]
+                        .as_object_mut()
+                        .unwrap()
+                        .remove("hits");
+                    assert!(serde_json::from_value::<Snapshot>(json).is_err());
+                    continue;
+                }
+                _ => unreachable!(),
+            }
+            let forged: Snapshot = serde_json::from_value(json).unwrap();
+            let mut branch = g.fork();
+            branch.state = forged.state;
+            assert_eq!(
+                branch.validate_state(),
+                Err("kernel damage entry differs from its step".into()),
+                "{lie}"
+            );
+        }
+        // The rest of the step runs from the round-tripped save.
+        let restored: Snapshot = serde_json::from_value(saved).unwrap();
+        g.state = restored.state;
+        checked(g);
+        None
+    });
+    assert!(conceded && !g.is_live(P1));
+    assert_eq!(life(&g, P0), 39.into());
+    assert_eq!(dealt(&mut g), [(fog_bank, 2.into()), to_player(P0, 1)]);
+}
+
+/// The saved recipient rows of the resolving step in parts.
+fn saved_rows(json: &mut serde_json::Value) -> &mut serde_json::Value {
+    let stage = json["state"]["frames"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .filter_map(|frame| frame.get_mut("task")?.get_mut("stage"))
+        .find(|stage| stage["progress"] == "damage")
+        .expect("a step in parts");
+    &mut stage["recipients"]
 }

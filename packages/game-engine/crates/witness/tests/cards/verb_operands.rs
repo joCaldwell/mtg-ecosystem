@@ -256,7 +256,7 @@ fn verb_operands_guttersnipe_damages_every_opponent_and_concentrate_draws_three(
         panic!("saved damage task");
     };
     let mut facts = serde_json::to_value(&**task).unwrap();
-    facts["stage"]["recipients"][0] = serde_json::to_value(TargetEntity::Player {
+    facts["stage"]["recipients"][0]["recipient"] = serde_json::to_value(TargetEntity::Player {
         player: PlayerId(0),
     })
     .unwrap();

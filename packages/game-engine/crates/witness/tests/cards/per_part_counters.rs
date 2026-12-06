@@ -433,3 +433,56 @@ fn per_part_counters_place_on_a_noncreature_holder() {
     assert_eq!(g.current(bears).unwrap().plus_one_counters, 1.into());
     assert_eq!(token_counts(&g), [1, 1]);
 }
+
+/// CR 608.2b: checker neighbours built by editing lowered KIR, not card
+/// witnesses. A part amount may read a target only when every part reads it
+/// or it is the program's only, mandatory target. The Boon's second slot is
+/// "up to one", so a part reading it alone is refused; Sagu Pummeler's
+/// parts may read its only target.
+#[test]
+fn per_part_counters_checker_compares_part_amount_reads() {
+    use super::per_part_damage::{check_edited, refused_parts};
+    let power = |slot| {
+        serde_json::to_value(kir::Amount::StatOf {
+            object: kir::Ref::Target { slot },
+            stat: kir::Stat::Power,
+        })
+        .unwrap()
+    };
+
+    let boon = lowered(RIVER_HERALDS_BOON);
+    let spell = boon.spell.as_ref().unwrap();
+    let check = |edit: &dyn Fn(&mut serde_json::Value)| {
+        check_edited(
+            spell,
+            Context::Spell,
+            false,
+            &spell.targets,
+            "put_counters",
+            edit,
+        )
+    };
+    check(&|_| {}).unwrap();
+    refused_parts(check(&|verb| verb["parts"][0]["amount"] = power(1)));
+
+    let pummeler = lowered(SAGU_PUMMELER);
+    let renew = pummeler
+        .activated
+        .iter()
+        .find(|ability| {
+            serde_json::to_string(ability)
+                .unwrap()
+                .contains("put_counters")
+        })
+        .unwrap();
+    let program = &renew.program;
+    check_edited(
+        program,
+        Context::Activated,
+        false,
+        &program.targets,
+        "put_counters",
+        |verb| verb["parts"][1]["amount"] = power(0),
+    )
+    .unwrap();
+}

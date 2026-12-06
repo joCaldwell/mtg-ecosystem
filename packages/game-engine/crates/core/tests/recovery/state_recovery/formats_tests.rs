@@ -19,7 +19,8 @@
 //! proliferate on a replacement order, crosses a departure and commits
 //! its lineage; a ninth suspends an evaluated move on a commander owner's
 //! choice. Damage settlement samples retain positive hits, resulting balances,
-//! replacement proofs and cancelled recipients.
+//! replacement proofs and cancelled recipients; a kernel damage step held
+//! at its batch saves each recipient's hits.
 //! A restricted mana pool retains its purchase predicates and spend effect.
 //! A mana child awaiting a color holds the parent credit, an earlier child
 //! credit and the frozen occurrence that caused both matches.
@@ -42,7 +43,7 @@ const OBSERVATION_PIN: (u32, &str) = (
 );
 const SNAPSHOT_PIN: (u32, &str) = (
     151,
-    "f66dd9ce92d6eef48f1d9a0d4f6fe09f3b0f2da71b5cfd9e5b69db2f4cc09b97",
+    "b494a9fc4ce071ea6a19c78c01c2ad2553ea49275e052fa591d9db1a4cf6ef76",
 );
 const WORK_PIN: (u32, &str) = (
     71,
@@ -2717,6 +2718,7 @@ fn snapshot_shape_fingerprint_is_pinned_to_snapshot_version() {
             chosen_mana_sacrifice_shape(),
             suspended_attack_payment(),
             source_grouped_damage_shape(),
+            suspended_damage_step(),
             crate::search_work::search::shared_history_tests::block_history_shape(),
         ]))
         .chain(Vec::from(suspended_replacement_order()))
@@ -3694,6 +3696,34 @@ fn saved_work_shape_fingerprint_is_pinned_to_work_version() {
 
 /// CR 120.9 and 603.2c: one group retains both kinds of committed recipient
 /// alongside the quantity bound for the resolving trigger.
+/// CR 120.4: a kernel damage step held at its pending damage batch saves,
+/// per recipient, the hits it is dealt.
+fn suspended_damage_step() -> Game {
+    let mut catalog = FixtureCatalog::Witness.get().clone();
+    let bears = catalog
+        .definitions
+        .iter_mut()
+        .find(|d| d.name == "Grizzly Bears")
+        .unwrap();
+    Driver::add_damage_activation(bears, 2.into());
+    let mut g = Game::new(
+        Board::new(catalog, "suspended-damage-step")
+            .card("Grizzly Bears", 0, 0, Zone::Battlefield)
+            .prepare(),
+    );
+    let source = Driver::object(&g, 0);
+    Driver::prepare_damage_activation(
+        &mut g,
+        source,
+        ActivatedAbilityIdentity::Printed { index: 0 },
+        DamageRecipient::Player {
+            player: PlayerId(1),
+        },
+    );
+    assert!(g.snapshot().unwrap().contains(r#""progress":"damage""#));
+    g
+}
+
 fn source_grouped_damage_shape() -> Game {
     use mtg_contracts::kir::{EventGroupBy, EventPattern};
     let mut catalog = FixtureCatalog::Witness.get().clone();
