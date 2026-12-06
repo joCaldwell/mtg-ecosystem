@@ -61,3 +61,63 @@
 .line:first-child { border-block-start: 0; }
 .line .art { inline-size: 1.75rem; margin-block-start: .125rem; }
 .line .sub { white-space: normal; }
+
+/* Effect marks: an icon pill per glyph in a card's badge column or on a
+   player's life ring, a floating pill per table-wide effect, and their tip. */
+.mark {
+  display: inline-flex;
+  align-items: center;
+  gap: .125rem;
+  min-block-size: 1.125rem;
+  padding: .125rem .3125rem;
+  border-radius: 999px;
+  background: rgb(10 10 10 / .88);
+  border: 1px solid rgb(255 255 255 / .22);
+  color: var(--game-soft);
+  font-size: .75rem;
+  pointer-events: auto;
+  cursor: default;
+}
+.mark[data-place='seat'] { justify-content: center; min-inline-size: 1.25rem; block-size: 1.25rem; min-block-size: 0; padding: 0 .1875rem; font-size: .75rem; }
+.mark[data-tone='good'], .rule[data-tone='good'] { border-color: var(--game-good); }
+.mark[data-tone='good'] > svg, .rule[data-tone='good'] > svg { color: var(--game-good); }
+.mark[data-tone='bad'], .rule[data-tone='bad'] { border-color: var(--game-bad); }
+.mark[data-tone='bad'] > svg, .rule[data-tone='bad'] > svg { color: var(--game-bad); }
+.mark[data-tone='accent'], .rule[data-tone='accent'] { border-color: var(--game-accent); }
+.mark[data-tone='accent'] > svg, .rule[data-tone='accent'] > svg { color: var(--game-accent); }
+.markCount { font: 700 .625rem/1 var(--game-sans); font-variant-numeric: tabular-nums; }
+.rule {
+  display: inline-flex;
+  align-items: center;
+  gap: .3125rem;
+  block-size: 1.5rem;
+  padding: 0 .625rem;
+  border-radius: 999px;
+  background: rgb(12 12 12 / .94);
+  border: 1px solid rgb(255 255 255 / .2);
+  color: var(--game-soft);
+  font-size: .75rem;
+  white-space: nowrap;
+  pointer-events: auto;
+  cursor: default;
+}
+.rule { flex: none; }
+.rule > svg { flex: none; font-size: .8125rem; }
+.mark:focus-visible, .rule:focus-visible { outline: 2px solid var(--game-accent); outline-offset: 1px; }
+.ruleEnds { color: var(--game-muted); }
+.tip {
+  inline-size: max-content;
+  max-inline-size: 15rem;
+  padding: .5rem .625rem;
+  border-radius: .5rem;
+  background: #141414;
+  border: 1px solid rgb(255 255 255 / .14);
+  box-shadow: 0 .75rem 1.875rem rgb(0 0 0 / .6);
+  font-size: .75rem;
+  pointer-events: none;
+}
+.tipGroup + .tipGroup { margin-block-start: .5rem; padding-block-start: .5rem; border-block-start: 1px solid rgb(255 255 255 / .08); }
+.tipHead { display: flex; align-items: center; gap: .5rem; margin-block-end: .375rem; color: var(--game-text); font-weight: 600; }
+.tipHead > .art { inline-size: 1.875rem; flex: none; }
+.tipLines { margin: 0; padding-inline-start: .875rem; color: var(--game-soft); }
+.tipEnds { margin: .375rem 0 0; color: var(--game-muted); font-size: .6875rem; }

@@ -5,6 +5,7 @@ import { amountIsZero, candidateCount, readOnlyAdapter, type PlayMenuItem, type 
 import { PlayBadgeView } from './PlayCard.tsx';
 import { PlayCounterPanel } from './PlayCounters.tsx';
 import { FIT } from './play-fit.ts';
+import { PlayEffectMarks } from './PlayEffects.tsx';
 import { PlayIcon } from './PlayIcon.tsx';
 import { PlayMenu } from './PlayMenu.tsx';
 import styles from './PlaySeat.module.css';
@@ -40,7 +41,8 @@ export function PlaySeatView({ seat, width, lit = false, self = false, shown: sh
   /** A card attacking this seat is pointed at or focused. */
   lit?: boolean;
 }) {
-  const { adapter: host } = usePlay();
+  const { adapter: host, marks: effectMarks, tip } = usePlay();
+  const effects = effectMarks?.seat(seat.id) ?? [];
   // Drops (attacks) are the viewer's own act; edits are the seat's.
   const drop = useDrop({ zone: seat.id }, false, true);
   const adapter = readOnly ? readOnlyAdapter(host) : host;
@@ -120,6 +122,8 @@ export function PlaySeatView({ seat, width, lit = false, self = false, shown: sh
         }} />
         : <button ref={lifeButton} type="button" className={styles.lifeValue} aria-label={`${seat.name} life ${seat.life}. Set life`} disabled={!setLife}
           onClick={() => setEditing(true)}>{seat.life}</button>}
+      {effects.length > 0 && <span className={styles.lifeMarks}><PlayEffectMarks effects={effects} place="seat"
+        onTip={(group, element) => tip(group ? { seat: seat.id, group } : null, element)} /></span>}
     </LifeRing>
     {step(1)}
     <div className={styles.id}>

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { attachmentTree, bandSeats, effectBoard, groupEffects, candidateCount, decodeHandles, encodeHandles, groupCards, guardAdapter, liveSelection, readOnlyAdapter, viewerModel } from "../src/play-model.ts";
+import { attachmentTree, bandSeats, effectBoard, groupEffects, markGroups, candidateCount, decodeHandles, encodeHandles, groupCards, guardAdapter, liveSelection, readOnlyAdapter, viewerModel } from "../src/play-model.ts";
 
 const card = (id, attachments = []) => ({ id, face: { name: id }, attachments });
 
@@ -243,4 +243,11 @@ test("effects group by when they end, in a fixed order, and find the board that 
   assert.equal(effectBoard(model, fx("x", "turn", "This turn", { seats: ["seat:2", "seat:1"] })), "seat:1");
   assert.equal(effectBoard(model, fx("x", "turn", "This turn", { seats: ["seat:0"] })), null);
   assert.equal(effectBoard(model, fx("x", "turn", "This turn", { seats: ["seat:3"] })), undefined);
+});
+
+test("effect marks group by glyph and tone in first-seen order", () => {
+  const fx = (id, mark) => ({ id, text: id, source: { name: "S" }, ends: "turn", endsLabel: "This turn", duration: "this turn", ...(mark ? { mark } : {}) });
+  const up = { icon: "up", tone: "good" }, lock = { icon: "lock", tone: "bad" };
+  const groups = markGroups([fx("a", up), fx("b", lock), fx("c", up), fx("d")]);
+  assert.deepEqual(groups.map((g) => [g.key, g.effects.map((e) => e.id)]), [["up:good", ["a", "c"]], ["lock:bad", ["b"]], ["more:neutral", ["d"]]]);
 });

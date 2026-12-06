@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from 'react';
 import { PLAY_DRAG_TYPE, usePlay } from './play-context.ts';
 import { amountIsZero, attachmentTree, encodeHandles, type PlayAttackCount, type PlayBadge, type PlayCandidate, type PlayCard, type PlayFace } from './play-model.ts';
+import { PlayEffectMarks } from './PlayEffects.tsx';
 import { PlayIcon } from './PlayIcon.tsx';
 import styles from './PlayCard.module.css';
 
@@ -195,6 +196,8 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, style
     press.current = null;
   }
   const counters = card.counters ?? [], marks = card.marks ?? [];
+  // Effect marks for every card in the stack, each effect once.
+  const effects = play.marks ? [...new Set(ids.flatMap(play.marks.card))] : [];
   const stats = card.liveStats ?? card.manualStats;
   // Attachments tuck under their host on the battlefield, peeking out above
   // it; a chain (A on B on C) tucks every link so each keeps its handle.
@@ -231,11 +234,13 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, style
       </span>
       : attack && <span className={styles.attack} title={attack.label}><span aria-hidden="true">{attack.short}</span></span>}
     {card.token && <span className={styles.token} title="Token" aria-hidden="true" />}
-    {(ids.length > 1 || marks.length > 0 || counters.length > 0) && <div className={styles.badges} data-above={stats ? '' : undefined}>
+    {(ids.length > 1 || marks.length > 0 || effects.length > 0 || counters.length > 0) && <div className={styles.badges} data-above={stats ? '' : undefined}>
       {ids.length > 1 && <span className={styles.mark} data-identity="">
         <span className={styles.count} aria-hidden="true">×{ids.length}</span>
       </span>}
       {marks.map((badge) => <PlayBadgeView key={badge.key} badge={badge} className={styles.mark} />)}
+      {effects.length > 0 && <PlayEffectMarks effects={effects} place="card"
+        onTip={(group, element) => play.tip(group ? { cards: ids, group } : null, element)} />}
       {counters.length > 0 && (counterButton
         ? <button type="button" className={styles.counters} aria-haspopup="dialog" aria-expanded={counting} tabIndex={-1}
           aria-label={`Counters on ${card.face.name}: ${counters.map((c) => `${c.value ?? ''} ${c.label}`.trim()).join(', ')}`}

@@ -27,7 +27,7 @@ const NONE: ReadonlySet<string> = new Set();
  * Nothing here decides legality. */
 const NO_PRINTED: ReadonlyMap<string, PrintedSource> = new Map();
 
-export function LivePlayTable({ model, view, draft, request, enabled, onIntent, status, command, stops, onStopsChange, effectsOpen: initiallyOpen = true, onEffectsOpenChange, printed = NO_PRINTED, advise }: {
+export function LivePlayTable({ model, view, draft, request, enabled, onIntent, status, command, stops, onStopsChange, effectsOpen: initiallyOpen = true, onEffectsOpenChange, effectMarks = false, onEffectMarksChange, printed = NO_PRINTED, advise }: {
   readonly model: PlayTableModel;
   readonly view: View;
   /** The decision captured with its command context; see LiveDecisionDraft. */
@@ -48,6 +48,9 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
    * otherwise); the host keeps each open or close. */
   readonly effectsOpen?: boolean;
   readonly onEffectsOpenChange?: ((open: boolean) => void) | undefined;
+  /** Ongoing effects show as marks on the table; the host keeps the choice. */
+  readonly effectMarks?: boolean;
+  readonly onEffectMarksChange?: ((on: boolean) => void) | undefined;
   /** Printed cards by oracle id, naming a decision source without an object. */
   readonly printed?: ReadonlyMap<string, PrintedSource>;
   /** Core's payment advice for the current decision; none means manual payment only. */
@@ -364,6 +367,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   // Pairs are drawn only while their decision is current.
   const shown = useMemo(() => current && pairing && asked ? withPairs(model, pairing, asked, state.picks) : model, [current, model, pairing, asked, state.picks]);
   const effects = model.effects ?? [];
+  const settings = useMemo(() => effectMarks ? { ...SETTINGS, effectMarks } : SETTINGS, [effectMarks]);
   // The pointed-at row lights the table, as core now states that effect.
   const lit = hot ? effects.find((effect) => effect.id === hot) ?? null : null;
   const drawer = { open: effectsOpen, id: effectsId, title: 'Effects', onClose: () => { setEffectsOpen(false); setHot(null); },
@@ -378,9 +382,11 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
         onClick={() => { setEffectsOpen(!effectsOpen); setHot(null); }}>
         Effects<span className={stopStyles.count}>{effects.length}</span>
       </button>
+      {onEffectMarksChange && <button type="button" className={stopStyles.tool} aria-pressed={effectMarks}
+        onClick={() => onEffectMarksChange(!effectMarks)}>Marks</button>}
     </LiveStops>
     <div className={styles.field}>
-      <PlayTable model={shown} adapter={adapter} settings={SETTINGS} label="Live table" prompt={prompt}
+      <PlayTable model={shown} adapter={adapter} settings={settings} label="Live table" prompt={prompt}
         selected={NONE} onSelectionChange={() => {}} drawer={drawer} highlight={effectsOpen ? lit : null}
         focus={focus} onFocusChange={setFocus} />
     </div>

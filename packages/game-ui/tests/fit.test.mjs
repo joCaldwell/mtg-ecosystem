@@ -221,3 +221,14 @@ test("the shelf under the rim comes out of the felt, never the hand, and fits at
     assert.ok(used <= box.height, `${width}: ${used}`);
   }
 });
+
+test("the table-wide effects' band costs the board only its own row", () => {
+  const seats = [live, live, live, live];
+  const without = fitCards({ ...at1280, rows: crowded, seats });
+  const banded = fitCards({ ...at1280, rows: crowded, seats, rules: true });
+  assert.ok(banded.card < without.card);
+  // Exactly the band: the same board fits in a box FIT.rules taller.
+  assert.equal(fitCards({ ...at1280, height: at1280.height + FIT.rules, rows: crowded, seats, rules: true }).card, without.card);
+  assert.deepEqual(banded.seatWidths, without.seatWidths);
+  assert.equal(banded.hand, without.hand);
+});

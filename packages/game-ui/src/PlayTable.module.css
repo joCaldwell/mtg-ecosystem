@@ -40,6 +40,16 @@
   grid-template-rows: auto minmax(0, 1fr) auto;
   grid-template-areas: 'seats seats' 'field rail' 'hand hand';
 }
+/* Table-wide effects take a row of their own over the battlefield, beside
+   the rail and under any seats: FIT.rules tall with its row gap. */
+.layout[data-rules] {
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  grid-template-areas: 'rules rail' 'field rail' 'hand hand';
+}
+.layout[data-seats][data-rules] {
+  grid-template-rows: auto auto minmax(0, 1fr) auto;
+  grid-template-areas: 'seats seats' 'rules rail' 'field rail' 'hand hand';
+}
 /* The table is felt: the seats, board and rail sit on it, and it ends in a
    lit rim over a bare shelf, where the hand is held off the table. */
 .felt {
@@ -496,3 +506,19 @@
   .lane, .pileCard, .layout, .drawer, .felt, .hand[data-fan] > [data-play-slot] > [data-play-card],
   .hand[data-fan] > [data-play-slot] > [data-play-card]::before { transition: none; }
 }
+
+/* One row of table-wide effects from the board's start; more than fit
+   scroll sideways (a focused pill scrolls into view). The marks' tip sits
+   over everything but menus. */
+.rules {
+  grid-area: rules;
+  display: flex;
+  gap: .375rem;
+  min-inline-size: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+  /* Room for a focused pill's ring inside the band's own clip. */
+  padding: 2px;
+  margin: -2px;
+}
+.tip { position: absolute; z-index: 40; pointer-events: none; }

@@ -239,3 +239,5 @@ button.designation:disabled { cursor: default; }
 @media (prefers-reduced-motion: reduce) {
   .seat, .step, .more, .add, .arc { transition: none; }
 }
+/* Effect marks on a player sit on the ring's lower-right edge. */
+.lifeMarks { position: absolute; inset-block-end: -.25rem; inset-inline-start: 62%; display: flex; gap: .125rem; z-index: 1; }
