@@ -47,6 +47,11 @@ pub struct Env<'a> {
     /// CR 113.10a, 201.5a: the program is an activated ability a static
     /// grants in quotes, so `Ref::Grantor` names the granting object.
     pub granted: bool,
+    /// CR 506.1, 500.2: the program runs only inside a combat phase: its
+    /// trigger event or activation window says so
+    /// ([`crate::kir::EventPattern::only_in_combat`],
+    /// [`crate::ActivationWindow::only_in_combat`]).
+    pub in_combat: bool,
 }
 
 /// What a reference denotes.
@@ -377,6 +382,7 @@ pub fn references_moved_object(instructions: &[Instruction], named: Ref) -> bool
 
 fn scan_env() -> Env<'static> {
     Env {
+        in_combat: false,
         granted: false,
         context: Context::Spell,
         source_zone: FunctioningZone::Stack,
@@ -2923,6 +2929,7 @@ impl<'a, 'e> Walk<'a, 'e> {
     ) -> Result<(), KirError> {
         super::tiers::validate_resolution_targets(program).map_err(KirError::Unaudited)?;
         let env = Env {
+            in_combat: event.is_some_and(TriggerCondition::only_in_combat),
             granted: false,
             context: Context::Triggered,
             source_zone: self.env.source_zone,
