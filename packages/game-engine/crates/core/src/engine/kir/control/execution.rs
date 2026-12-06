@@ -187,6 +187,12 @@ fn validate_kernel_task(txn: &RulesTxn, task: &Task, depth: usize) -> Result<(),
             Ok(())
         }
         (Stage::Run, _) => Ok(()),
+        // CR 608.2c: between passes; a capped repeat keeps its remaining count.
+        (Stage::Repeat { iteration, more }, Node::Repeat { more: capped, .. })
+            if *iteration < REPEAT_LIMIT && more.is_some() == capped.is_some() =>
+        {
+            Ok(())
+        }
         // The saved chooser is the one the admitted node names.
         (Stage::Ask(AskKind::Optional { chooser }), Node::Optional { chooser: named, .. }) => {
             if txn.control_players(task, named)? != [*chooser] {
@@ -455,6 +461,9 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
         Stage::Step(StepProgress::Moves { .. }) => return txn.step_moves(task),
         Stage::Step(StepProgress::Plays { .. }) => return txn.step_plays(task),
         Stage::Step(_) => return Err("a specialist transaction resumes this step".into()),
+        &Stage::Repeat { iteration, more } => {
+            return repeat_after(txn, task, &node, iteration, more);
+        }
         _ => {}
     }
     if let Stage::Ask(AskKind::ObjectPayment { payer }) = task.stage {
@@ -709,6 +718,7 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
             Stage::Run
             | Stage::AwaitProcedure
             | Stage::Step(_)
+            | Stage::Repeat { .. }
             | Stage::Complete { .. }
             | Stage::Ask(AskKind::Value { .. })
             | Stage::Ask(AskKind::PickPlayers { .. })
@@ -722,6 +732,18 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
     match &node {
         Node::Seq(nodes) => {
             txn.schedule(task.resume, (0..nodes.len() as u32).map(|i| task.child(i)))?
+        }
+        // CR 608.2c: a capped repeat fixes its count as it begins.
+        Node::Repeat { more, .. } => {
+            let more = match more {
+                Some(more) => Some(
+                    txn.control_amount(&task, more)?
+                        .to_u32()
+                        .unwrap_or(u32::MAX),
+                ),
+                None => None,
+            };
+            return repeat_pass(txn, task, 0, more);
         }
         Node::If {
             condition,
@@ -1123,22 +1145,76 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
     Ok(())
 }
 
+/// CR 608.2c: performs pass `iteration` of a repeat's body, then returns to
+/// the repeat between passes.
+fn repeat_pass(
+    txn: &mut RulesTxn,
+    task: Task,
+    iteration: u32,
+    more: Option<u32>,
+) -> Result<(), String> {
+    let mut pass = task.child(0);
+    pass.iterations.push(iteration);
+    let mut between = task;
+    between.stage = Stage::Repeat { iteration, more };
+    let resume = between.resume;
+    txn.schedule(resume, [pass, between].into_iter())
+}
+
+/// CR 608.2c: after a pass, the repeat reads `again` as a condition printed
+/// after the body's last step of that pass. A capped repeat stops once its
+/// repeats are used; an uncapped one is bounded by its checked progress, so
+/// reaching [`REPEAT_LIMIT`] is a rules fault, never a silent stop.
+fn repeat_after(
+    txn: &mut RulesTxn,
+    task: Task,
+    node: &Node,
+    iteration: u32,
+    more: Option<u32>,
+) -> Result<(), String> {
+    let Node::Repeat { body, again, .. } = node else {
+        return Err("missing repeat node".into());
+    };
+    let Node::Seq(steps) = body.as_ref() else {
+        return Err("repeat body is not a sequence".into());
+    };
+    let mut reader = task.child(0);
+    reader.iterations.push(iteration);
+    reader.path.push(steps.len() as u32);
+    if more == Some(0) || !txn.condition(&reader, again)? {
+        return txn.return_kernel(task.resume);
+    }
+    let next = iteration + 1;
+    if next >= REPEAT_LIMIT {
+        return Err(txn.capacity_error(RuleFault::RepeatCapacityExceeded {
+            capacity: REPEAT_LIMIT,
+            requested: next + 1,
+        }));
+    }
+    repeat_pass(txn, task, next, more.map(|more| more - 1))
+}
+
 fn performable(txn: &RulesTxn, task: &Task, node: &Node) -> Result<bool, String> {
     Ok(match node {
         Node::Seq(nodes) => {
             for node in nodes {
+                // A local dependent move can only become possible once the
+                // earlier step of this optional sequence has been performed.
+                if matches!(
+                    node,
+                    Node::Do(Verb::Move {
+                        what: SetExpr::LiveResult { .. },
+                        ..
+                    })
+                ) {
+                    continue;
+                }
                 if txn.performable(task, node)? {
                     return Ok(true);
                 }
             }
             false
         }
-        // A local dependent move can only become possible once the
-        // earlier step of this optional sequence has been performed.
-        Node::Do(Verb::Move {
-            what: SetExpr::LiveResult { .. },
-            ..
-        }) => false,
         Node::Do(Verb::CopySpell { what, copier, .. }) => {
             txn.control_players(task, copier)?
                 .into_iter()

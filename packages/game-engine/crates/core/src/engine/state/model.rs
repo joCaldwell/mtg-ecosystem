@@ -335,6 +335,9 @@ pub struct StackInstance {
     /// Private program key. Repeat declarations use an ordinal.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mode_mask: Option<u8>,
+    /// CR 601.2b, 700.2g: only an original cast reads the condition.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(in crate::engine) mode_condition: Option<ConditionEvidence>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cost_lock: Option<costs::CostLock>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

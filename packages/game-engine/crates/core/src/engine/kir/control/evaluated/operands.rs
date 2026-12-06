@@ -46,14 +46,15 @@ impl RulesTxn {
         record_decision(self, task, decision)
     }
 
-    /// CR 118.12: an earlier sibling decision step's record. A reader that
-    /// runs before its decision settled is an invariant error.
+    /// CR 118.12: an earlier sibling decision step's record, `None` when a
+    /// conditional step decided nothing. A reader that runs before its
+    /// decision settled is an invariant error.
     #[inline]
     pub(in crate::engine) fn read_decision(
         &self,
         task: &Task,
         step: u32,
-    ) -> Result<StepDecision, String> {
+    ) -> Result<Option<StepDecision>, String> {
         read_decision(self, task, step)
     }
 
@@ -406,7 +407,10 @@ fn record_decision(txn: &mut RulesTxn, task: &Task, decision: StepDecision) -> R
     Ok(())
 }
 
-fn read_decision(txn: &RulesTxn, task: &Task, step: u32) -> Result<StepDecision, String> {
+/// CR 118.12: the decision step `step` of the reader's sequence recorded.
+/// `None` when that step is conditional and its condition did not hold, so
+/// nothing was decided (`kir::decided_step`).
+fn read_decision(txn: &RulesTxn, task: &Task, step: u32) -> Result<Option<StepDecision>, String> {
     let (mut parent, current) = txn.enclosing_seq(task).ok_or("decision outside sequence")?;
     let (Node::Seq(nodes), _) = txn.node_at(&parent)? else {
         return Err("decision outside sequence".into());
@@ -414,21 +418,22 @@ fn read_decision(txn: &RulesTxn, task: &Task, step: u32) -> Result<StepDecision,
     if step >= current {
         return Err("decision does not precede its reader".into());
     }
-    if !nodes.get(step as usize).is_some_and(kir::records_decision) {
+    let Some((_, below)) = nodes.get(step as usize).and_then(kir::decided_step) else {
         return Err("missing decision step".into());
-    }
+    };
     parent.path.push(step);
+    parent.path.extend_from_slice(below);
     let Some(Frame::Kernel { task: root }) = txn.state.rules.frames.get(1) else {
         return Err("missing step collector".into());
     };
     let Stage::Complete { decisions, .. } = &root.stage else {
         return Err("invalid step collector".into());
     };
-    decisions
-        .0
-        .get(&(parent.path, parent.iterations))
-        .copied()
-        .ok_or_else(|| "decision step was not decided".into())
+    match decisions.0.get(&(parent.path, parent.iterations)) {
+        Some(decision) => Ok(Some(*decision)),
+        None if !below.is_empty() => Ok(None),
+        None => Err("decision step was not decided".into()),
+    }
 }
 
 fn enclosing_seq(txn: &RulesTxn, task: &Task) -> Option<(Task, u32)> {

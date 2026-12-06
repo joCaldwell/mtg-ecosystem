@@ -2199,6 +2199,160 @@ impl<'a, 'e> Walk<'a, 'e> {
         result
     }
 
+    /// A `Seq`'s members, each reading the steps and decisions completed
+    /// before it; `again`, a repeat's condition, reads them all.
+    fn sequence(
+        &mut self,
+        nodes: &[Node],
+        in_control: bool,
+        again: Option<&Cond>,
+    ) -> Result<(), KirError> {
+        let steps = std::mem::take(&mut self.steps);
+        let decisions = std::mem::take(&mut self.decisions);
+        let direct = self.direct_sequence_member;
+        let mut own_until: Option<&Until> = None;
+        let result = nodes.iter().enumerate().try_for_each(|(index, node)| {
+            let final_followup = !in_control
+                && index + 1 == nodes.len()
+                && (matches!(
+                    node,
+                    Node::Reflexive {
+                        when: ReflexiveWhen::Performed { .. },
+                        ..
+                    }
+                ) || matches!(node, Node::IfPays { .. }) && node.reflexive_payment().is_some());
+            // CR 608.2c, 611.2c: a direct sequence's first member
+            // may be a continuous instruction over a battlefield
+            // query; later members read the set it captured.
+            let own_effect = !in_control
+                && index == 0
+                && matches!(
+                    node,
+                    Node::Do(Verb::Continuous {
+                        what: SetExpr::Matching {
+                            zone: ZoneExpr::Battlefield,
+                            ..
+                        },
+                        ..
+                    })
+                );
+            if own_effect && let Node::Do(Verb::Continuous { until, .. }) = node {
+                own_until = Some(until);
+            }
+            // CR 608.2c, 611.2c: a later member may be a continuous
+            // instruction over the set that first member captured
+            // ("... Untap them. They gain haste ..."), lasting as
+            // long. Core proves it at restore by that sibling effect.
+            let reads_own_effect = !in_control
+                && index > 0
+                && matches!(
+                    node,
+                    Node::Do(Verb::Continuous {
+                        what: SetExpr::Pool {
+                            pool: Ref::StepResult {
+                                step: 0,
+                                role: StepRole::Objects,
+                            },
+                        },
+                        until,
+                        ..
+                    }) if own_until == Some(until)
+                );
+            // CR 608.2c: a member reads earlier steps directly or
+            // through single-child control bodies (`control_body`);
+            // an object choice reads them in its domain only (its
+            // body is walked `nested`, without them).
+            self.direct_sequence_member = final_followup
+                || matches!(
+                    node,
+                    Node::Do(_)
+                        | Node::If { .. }
+                        | Node::Optional { .. }
+                        | Node::IfPays { .. }
+                        | Node::UnlessPays { .. }
+                        | Node::Choose {
+                            domain: ChoiceDomain::Objects { .. },
+                            ..
+                        }
+                );
+            self.node(node, !(final_followup || own_effect || reads_own_effect))?;
+            self.steps.push(StepProducer::of(node));
+            self.decisions.push(super::decided_step(node).is_some());
+            Ok(())
+        });
+        // CR 608.2c: a repeat's `again` is read after the body's
+        // last step, over this pass's steps and decisions.
+        let result = result.and_then(|()| match again {
+            Some(again) => {
+                self.direct_sequence_member = true;
+                self.condition(again)
+            }
+            None => Ok(()),
+        });
+        self.steps = steps;
+        self.decisions = decisions;
+        self.direct_sequence_member = direct;
+        result
+    }
+
+    /// CR 104.4b, 608.2c: an uncapped repeat must end. It continues only
+    /// on its body's accepted decision whose action acts on what the
+    /// body's first step moved off the top of a library, and no step of
+    /// the body puts a card into a library, so every continuing pass
+    /// leaves one library a card smaller.
+    /// Any other uncapped repeat rejects as `repeat:unbounded`.
+    fn repeat_terminates(nodes: &[Node], again: &Cond) -> Result<(), KirError> {
+        let library = |to: &Destination| {
+            matches!(
+                to,
+                Destination::OwnerLibraryTop
+                    | Destination::OwnerLibraryBottom
+                    | Destination::OwnerLibraryBottomRandom
+                    | Destination::OwnerLibraryShuffled
+            )
+        };
+        let takes_top = matches!(
+            nodes.first(),
+            Some(Node::Do(
+                Verb::ExileLibraryTop { until: None, .. } | Verb::Mill { .. }
+            ))
+        );
+        // CR 400.7: the accepted action moves the very cards the first step
+        // took, so it was performed only if that step moved one.
+        let acts_on_taken = |node: &Node| match node {
+            Node::Optional { node, .. } => matches!(node.as_ref(), Node::Do(Verb::Move {
+                what: SetExpr::LiveResult { step: 0, .. },
+                to,
+            }) if !library(to)),
+            _ => false,
+        };
+        let continues_on_taken = matches!(again, Cond::Decision { step, is: StepDecision::Accepted }
+            if nodes.get(*step as usize).and_then(super::decided_step)
+                .is_some_and(|(decided, _)| acts_on_taken(decided)));
+        // Only these steps run in the body, and none of them puts a card
+        // into a library.
+        let keeps_libraries = |node: &Node| match node {
+            Node::Seq(_) | Node::If { .. } | Node::Optional { .. } => true,
+            Node::Do(Verb::Move { to, .. }) => !library(to),
+            Node::Do(
+                Verb::ExileLibraryTop { .. }
+                | Verb::Mill { .. }
+                | Verb::Draw { .. }
+                | Verb::GainLife { .. }
+                | Verb::LoseLife { .. },
+            ) => true,
+            _ => false,
+        };
+        let fills = nodes
+            .iter()
+            .any(|node| node.any_node(&mut |node| !keeps_libraries(node)));
+        if takes_top && continues_on_taken && !fills {
+            Ok(())
+        } else {
+            unaudited("repeat:unbounded")
+        }
+    }
+
     fn node(&mut self, node: &Node, in_control: bool) -> Result<(), KirError> {
         match node {
             Node::Do(verb) => {
@@ -2220,84 +2374,34 @@ impl<'a, 'e> Walk<'a, 'e> {
                 }
                 Ok(())
             }
-            Node::Seq(nodes) => {
-                let steps = std::mem::take(&mut self.steps);
-                let decisions = std::mem::take(&mut self.decisions);
-                let direct = self.direct_sequence_member;
-                let mut own_until: Option<&Until> = None;
-                let result = nodes.iter().enumerate().try_for_each(|(index, node)| {
-                    let final_followup = !in_control
-                        && index + 1 == nodes.len()
-                        && (matches!(
-                            node,
-                            Node::Reflexive {
-                                when: ReflexiveWhen::Performed { .. },
-                                ..
-                            }
-                        ) || matches!(node, Node::IfPays { .. })
-                            && node.reflexive_payment().is_some());
-                    // CR 608.2c, 611.2c: a direct sequence's first member
-                    // may be a continuous instruction over a battlefield
-                    // query; later members read the set it captured.
-                    let own_effect = !in_control
-                        && index == 0
-                        && matches!(
-                            node,
-                            Node::Do(Verb::Continuous {
-                                what: SetExpr::Matching {
-                                    zone: ZoneExpr::Battlefield,
-                                    ..
-                                },
-                                ..
-                            })
-                        );
-                    if own_effect && let Node::Do(Verb::Continuous { until, .. }) = node {
-                        own_until = Some(until);
-                    }
-                    // CR 608.2c, 611.2c: a later member may be a continuous
-                    // instruction over the set that first member captured
-                    // ("... Untap them. They gain haste ..."), lasting as
-                    // long. Core proves it at restore by that sibling effect.
-                    let reads_own_effect = !in_control
-                        && index > 0
-                        && matches!(
-                            node,
-                            Node::Do(Verb::Continuous {
-                                what: SetExpr::Pool {
-                                    pool: Ref::StepResult {
-                                        step: 0,
-                                        role: StepRole::Objects,
-                                    },
-                                },
-                                until,
-                                ..
-                            }) if own_until == Some(until)
-                        );
-                    // CR 608.2c: a member reads earlier steps directly or
-                    // through single-child control bodies (`control_body`);
-                    // an object choice reads them in its domain only (its
-                    // body is walked `nested`, without them).
-                    self.direct_sequence_member = final_followup
-                        || matches!(
-                            node,
-                            Node::Do(_)
-                                | Node::If { .. }
-                                | Node::Optional { .. }
-                                | Node::IfPays { .. }
-                                | Node::UnlessPays { .. }
-                                | Node::Choose {
-                                    domain: ChoiceDomain::Objects { .. },
-                                    ..
-                                }
-                        );
-                    self.node(node, !(final_followup || own_effect || reads_own_effect))?;
-                    self.steps.push(StepProducer::of(node));
-                    self.decisions.push(super::records_decision(node));
-                    Ok(())
-                });
-                self.steps = steps;
-                self.decisions = decisions;
-                self.direct_sequence_member = direct;
+            Node::Seq(nodes) => self.sequence(nodes, in_control, None),
+            // CR 608.2c: "repeat this process" is a whole instruction, never
+            // inside another iteration, choice or control body, and its
+            // passes create no trigger (CR 603.7, 603.12 read one
+            // performance). Each pass is an iteration of `body`.
+            Node::Repeat { body, again, more } => {
+                if in_control || self.iterated || self.random_value {
+                    return unaudited("repeat inside another body");
+                }
+                let Node::Seq(nodes) = body.as_ref() else {
+                    return unaudited("repeat body is not a sequence");
+                };
+                if body.any_node(&mut |node| {
+                    matches!(
+                        node,
+                        Node::Delayed { .. } | Node::Reflexive { .. } | Node::Repeat { .. }
+                    )
+                }) {
+                    return unaudited("repeat body creates a trigger or repeats");
+                }
+                match more {
+                    Some(more) => self.amount(more)?,
+                    None if !self.scan => Self::repeat_terminates(nodes, again)?,
+                    None => {}
+                }
+                let iterated = std::mem::replace(&mut self.iterated, true);
+                let result = self.sequence(nodes, true, Some(again));
+                self.iterated = iterated;
                 result
             }
             Node::If {
@@ -4019,9 +4123,10 @@ fn visit_verbs_in<'a>(node: &'a Node, enter_triggers: bool, visit: &mut impl FnM
             }
             visit_verbs_in(body, enter_triggers, visit)
         }
-        Node::ForEach { body, .. } | Node::Choose { body, .. } | Node::Inspect { body, .. } => {
-            visit_verbs_in(body, enter_triggers, visit)
-        }
+        Node::ForEach { body, .. }
+        | Node::Choose { body, .. }
+        | Node::Inspect { body, .. }
+        | Node::Repeat { body, .. } => visit_verbs_in(body, enter_triggers, visit),
         Node::Delayed { program, .. } | Node::Reflexive { program, .. } if enter_triggers => {
             for Instruction::Kernel { node, .. } in &program.instructions {
                 visit_verbs_in(node, enter_triggers, visit);

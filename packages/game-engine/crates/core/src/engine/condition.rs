@@ -614,7 +614,7 @@ impl Walk<'_, '_, '_> {
             }
             // CR 118.12: an earlier sibling's does / doesn't / can't.
             (CondCtx::Resolution { task }, Cond::Decision { step, is }) => {
-                Some(txn.read_decision(task, *step)? == *is)
+                Some(txn.read_decision(task, *step)? == Some(*is))
             }
             (_, Cond::Decision { .. }) => return Err("decision has no reader at this site".into()),
             (_, Cond::Among { player, players }) => {
@@ -748,7 +748,12 @@ impl Walk<'_, '_, '_> {
     fn current_history(&self, query: &HistoryQuery) -> Result<Quantity, String> {
         let cast = match self.ctx {
             CondCtx::Trigger(read) if query.window == HistoryWindow::CommittedCast => {
-                entry_cast(self.txn, read.source, read.witness)
+                match read.witness {
+                    // CR 603.4: follow the triggering cast even after its
+                    // spell has left the stack.
+                    TriggerEventWitness::SpellCast { cast } => Some(cast.stack_id),
+                    witness => entry_cast(self.txn, read.source, witness),
+                }
             }
             _ => None,
         };

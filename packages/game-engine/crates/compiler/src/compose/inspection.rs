@@ -165,7 +165,8 @@ pub(super) fn fold_node(node: &mut Node) -> Result<(), Failure> {
         | Node::Inspect { body, .. }
         | Node::Optional { node: body, .. }
         | Node::UnlessPays { node: body, .. }
-        | Node::IfPays { node: body, .. } => fold_node(body),
+        | Node::IfPays { node: body, .. }
+        | Node::Repeat { body, .. } => fold_node(body),
         Node::Do(_) | Node::Delayed { .. } | Node::Reflexive { .. } => Ok(()),
     }
 }
@@ -233,7 +234,9 @@ fn decides(node: &Node) -> bool {
         Node::If {
             then, otherwise, ..
         } => decides(then) || otherwise.as_deref().is_some_and(decides),
-        Node::ForEach { body, .. } | Node::Inspect { body, .. } => decides(body),
+        Node::ForEach { body, .. } | Node::Inspect { body, .. } | Node::Repeat { body, .. } => {
+            decides(body)
+        }
         Node::Do(_) | Node::Delayed { .. } | Node::Reflexive { .. } => false,
     }
 }
@@ -297,7 +300,8 @@ fn hidden_match_decides(var: u32, node: &Node) -> Result<(), Failure> {
         | Node::Inspect { body, .. }
         | Node::Optional { node: body, .. }
         | Node::UnlessPays { node: body, .. }
-        | Node::IfPays { node: body, .. } => hidden_match_decides(var, body),
+        | Node::IfPays { node: body, .. }
+        | Node::Repeat { body, .. } => hidden_match_decides(var, body),
         Node::Do(_) | Node::Delayed { .. } | Node::Reflexive { .. } => Ok(()),
     }
 }
@@ -360,7 +364,8 @@ fn private_choices(var: u32, own_prefix: bool, node: &Node) -> Result<(), Failur
         | Node::Inspect { body, .. }
         | Node::Optional { node: body, .. }
         | Node::UnlessPays { node: body, .. }
-        | Node::IfPays { node: body, .. } => private_choices(var, own_prefix, body),
+        | Node::IfPays { node: body, .. }
+        | Node::Repeat { body, .. } => private_choices(var, own_prefix, body),
         Node::Do(_) | Node::Delayed { .. } | Node::Reflexive { .. } => Ok(()),
     }
 }
@@ -407,7 +412,8 @@ fn library_moves(pool: u32, chosen: u32, node: &Node, moved: &mut (bool, bool)) 
         | Node::Inspect { body, .. }
         | Node::Optional { node: body, .. }
         | Node::UnlessPays { node: body, .. }
-        | Node::IfPays { node: body, .. } => library_moves(pool, chosen, body, moved),
+        | Node::IfPays { node: body, .. }
+        | Node::Repeat { body, .. } => library_moves(pool, chosen, body, moved),
     }
 }
 
@@ -437,6 +443,7 @@ fn hides(chosen: u32, node: &Node) -> bool {
         | Node::Inspect { body, .. }
         | Node::Optional { node: body, .. }
         | Node::UnlessPays { node: body, .. }
-        | Node::IfPays { node: body, .. } => hides(chosen, body),
+        | Node::IfPays { node: body, .. }
+        | Node::Repeat { body, .. } => hides(chosen, body),
     }
 }

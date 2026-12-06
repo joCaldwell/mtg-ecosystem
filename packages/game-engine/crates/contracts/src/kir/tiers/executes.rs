@@ -168,6 +168,12 @@ fn cost_conditions<'a>(node: &'a kir::Node, out: &mut Vec<&'a str>) -> Result<()
         kir::Node::ForEach { body, .. }
         | kir::Node::Choose { body, .. }
         | kir::Node::Inspect { body, .. } => cost_conditions(body, out),
+        // Later passes run only while `again` holds, so a paid-cost read in it
+        // gates the body like an If condition does.
+        kir::Node::Repeat { body, again, .. } => {
+            cond(again, out);
+            cost_conditions(body, out)
+        }
         kir::Node::Delayed { .. } | kir::Node::Reflexive { .. } => Ok(()),
     }
 }
@@ -2136,9 +2142,9 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
         .triggered
         .iter()
         .filter(|t| {
-            matches!(
+            *t.condition.pattern() == kir::EventPattern::self_enters() && matches!(
                 t.condition.intervening_if(),
-                Some(condition) if kir::HistoryQuery::compared(condition).is_some_and(|(query, _, _)| query.paid_identity().is_some())
+                Some(condition) if kir::HistoryQuery::compared(condition).is_some_and(|(query, _, _)| query.paid_identity() == Some(crate::EVOKE_COST))
             )
         })
         .collect::<Vec<_>>();
@@ -2412,6 +2418,21 @@ fn mana_spent_triggers(d: &Definition) -> Result<(), String> {
 /// Fixed spell selections can also announce independent player and permanent slots.
 fn modal_shape(base: &SpellProgram, modal: &ModalSpell, ability: bool) -> Result<(), String> {
     let count = modal.labels.len();
+    if let Some(range) = &modal.conditional_count {
+        if ability {
+            return cell("modal", "conditional-count-context");
+        }
+        if modal.repeat
+            || modal.mode_cost.is_some()
+            || range.min > range.max
+            || range.max as usize > count
+            || (range.min, range.max) == (modal.min, modal.max)
+        {
+            return cell("modal", "conditional-count-shape");
+        }
+        kir::check_cond(kir::CondSite::SpellAnnouncement, &range.condition)
+            .map_err(|error| format!("cell:modal:conditional-count-condition:{error}"))?;
+    }
     let choices = modal.announced_choices();
     if !(2..=ModalSpell::MAX_MODES).contains(&count)
         || modal.labels.iter().any(|label| label.trim().is_empty())

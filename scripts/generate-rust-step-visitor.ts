@@ -176,10 +176,8 @@ function renderSteps(structs: Map<string, StepField[]>, unions: Map<string, Step
       if (key === "upTo" && trueFlag !== undefined) onlyIf(trueFlag, "Limit");
       if (key === "allowRepeat" || key === "permission") onlyIf(present, "May");
       if (key === "countered") onlyIf(present, "Condition");
-      if (key === "conditionalCount") {
-        onlyIf(present, "May");
-        onlyIf(present, "Condition");
-      }
+      // The nested condition already carries the printed "if".
+      if (key === "conditionalCount") onlyIf(present, "May");
       if (key === "conditionKind") {
         if (type === "Option<LitIf>") {
           onlyIf(present, "Condition");
