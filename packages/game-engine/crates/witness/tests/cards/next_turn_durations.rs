@@ -1,7 +1,10 @@
 //! CR 611.2a, 514.2: what a seat sees of an effect bounded by its
 //! controller's next turn. "Until the end of your next turn" names the turn
 //! it was made in, so a seat tells this turn's cleanup from the next one;
-//! "until your next turn" ends as that turn begins.
+//! "until your next turn" ends as that turn begins. CR 800.4m, 800.4j: if
+//! the controller leaves before the named turn begins, the effect ends where
+//! that turn would have begun; if they leave during it, that turn continues
+//! and its cleanup step still ends the effect.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use mtg_contracts::Definition;
 use mtg_contracts::kir::{Until, definition_tiers};
@@ -18,6 +21,7 @@ const NEW_PRAHV_GUILDMAGE: &str = record!("5912d4b7-d18d-4619-a96b-d2615200971f"
 
 const P0: PlayerId = PlayerId(0);
 const P1: PlayerId = PlayerId(1);
+const P2: PlayerId = PlayerId(2);
 
 fn lowered(raw: &str) -> Definition {
     let result = mtg_witness::compile_pinned(raw);
@@ -44,12 +48,12 @@ fn catalog() -> Catalog {
     catalog
 }
 
-/// Seat 0's precombat main phase of turn 1 with two seats. Each entry is
+/// Seat 0's precombat main phase of turn 1 with `seats` seats. Each entry is
 /// (name, controller, in hand); object ids follow the order.
-fn game(cards: &[(&str, u8, bool)]) -> Game {
+fn game(seats: u8, cards: &[(&str, u8, bool)]) -> Game {
     let mut board = Board::new(catalog(), "sdk5-next-turn-durations")
         .step(TurnStep::PrecombatMain)
-        .seats(2);
+        .seats(seats);
     for &(name, seat, hand) in cards {
         board = board.permanent_or_hand(name, seat, seat, hand);
     }
@@ -63,13 +67,14 @@ fn checked(g: &Game) {
 }
 
 /// Pass priority, answering no decision but priority, until `holder`
-/// holds priority on an empty stack in `active`'s `step`.
-fn at(g: &mut Game, holder: PlayerId, active: PlayerId, step: TurnStep) {
+/// holds priority on an empty stack in `owner`'s `step`. The turn's owner may
+/// have left the game (CR 800.4j).
+fn at(g: &mut Game, holder: PlayerId, owner: PlayerId, step: TurnStep) {
     for _ in 0..512 {
         let d = Driver::request(g, u64::MAX);
         if d.reason == Reason::Priority
             && d.player == holder
-            && g.state.rules.active == Some(active)
+            && g.state.rules.turn_owner == owner
             && g.state.rules.turn.step == step
             && g.state.rules.stack.is_empty()
         {
@@ -83,7 +88,7 @@ fn at(g: &mut Game, holder: PlayerId, active: PlayerId, step: TurnStep) {
         };
         g.respond(d.player, d.id, answer).unwrap();
     }
-    panic!("never reached {active:?} {step:?}");
+    panic!("never reached {owner:?} {step:?}");
 }
 
 /// Pass priority until the stack is empty again.
@@ -148,7 +153,7 @@ fn chase_steins_permissions_name_the_turn_each_was_made_in() {
         ("Island", 0, true),
         ("Island", 0, true),
     ];
-    let mut g = game(&cards);
+    let mut g = game(2, &cards);
     let chase = Driver::object(&g, 0);
 
     at(&mut g, P0, P1, TurnStep::PrecombatMain);
@@ -200,7 +205,7 @@ fn a_detain_ends_as_its_controllers_next_turn_begins() {
         ("Plains", 0, false),
         ("Grizzly Bears", 1, false),
     ];
-    let mut g = game(&cards);
+    let mut g = game(2, &cards);
     let guildmage = Driver::object(&g, 0);
     let bears = Driver::object(&g, 6);
     let detain = |g: &mut Game| {
@@ -238,5 +243,96 @@ fn a_detain_ends_as_its_controllers_next_turn_begins() {
     assert!(!seen(&g, P1).is_empty());
     at(&mut g, P0, P0, TurnStep::Upkeep);
     assert!(seen(&g, P0).is_empty());
+    assert!(g.state.rules.effects.is_empty());
+}
+
+/// Three seats: seat 0 has Chase Stein and two Islands in hand. Seat 0
+/// activates Chase Stein, discarding the first Island, and the stack settles.
+fn chase_permission_in_three_seats(owner: PlayerId) -> Game {
+    let cards = [
+        ("Chase Stein, Runaway", 0, false),
+        ("Island", 0, true),
+        ("Island", 0, true),
+    ];
+    let mut g = game(3, &cards);
+    let chase = Driver::object(&g, 0);
+    at(&mut g, P0, owner, TurnStep::PrecombatMain);
+    activate(&mut g, chase, 0);
+    let island = Driver::object(&g, 1);
+    Driver::pick_object(&mut g, island);
+    settle(&mut g);
+    assert_eq!(seen(&g, P1), vec![through(turn(&g))]);
+    g
+}
+
+/// `player` concedes and the game settles; the state stays restorable and
+/// recoverable.
+fn leave(g: &mut Game, player: PlayerId) {
+    g.concede(player).unwrap();
+    let _ = Driver::settle(g, u64::MAX);
+    assert!(!g.state.rules.players.iter().all(|p| p.status == PlayerStatus::Live));
+    checked(g);
+}
+
+/// CR 800.4m: seat 0 makes the permission in seat 1's turn and leaves in
+/// that turn, before its own next turn begins. The permission lasts through
+/// seat 2's turn and ends at the turn change that passes over seat 0's seat,
+/// where its turn would have begun. A restore between the departure and that
+/// boundary keeps the row, and it ends at the same boundary.
+#[test]
+fn a_departed_controllers_permission_ends_where_its_turn_would_have_begun() {
+    let mut g = chase_permission_in_three_seats(P1);
+    let made_in = turn(&g);
+    leave(&mut g, P0);
+    assert_eq!(seen(&g, P1), vec![through(made_in)]);
+    let restored = restore_snapshot(&g, &g.snapshot().unwrap());
+    for mut g in [g, restored] {
+        at(&mut g, P1, P2, TurnStep::End);
+        assert_eq!(seen(&g, P1), vec![through(made_in)]);
+        assert_eq!(seen(&g, P2), vec![through(made_in)]);
+        at(&mut g, P1, P1, TurnStep::Upkeep);
+        assert!(seen(&g, P1).is_empty());
+        assert!(g.state.rules.effects.is_empty());
+    }
+}
+
+/// CR 800.4m, 800.4j: seat 0 makes the permission in its own turn N and
+/// leaves in N. Turn N continues and its cleanup keeps the permission, which
+/// names a later turn; it lasts through seats 1 and 2's turns and ends one
+/// lap later, where seat 0's next turn would have begun.
+#[test]
+fn a_permission_made_in_the_turn_its_controller_leaves_lasts_one_more_lap() {
+    let mut g = chase_permission_in_three_seats(P0);
+    let made_in = turn(&g);
+    leave(&mut g, P0);
+    at(&mut g, P1, P0, TurnStep::End);
+    assert_eq!(seen(&g, P1), vec![through(made_in)]);
+    at(&mut g, P1, P1, TurnStep::Upkeep);
+    assert_eq!(seen(&g, P1), vec![through(made_in)]);
+    at(&mut g, P1, P2, TurnStep::End);
+    assert_eq!(seen(&g, P2), vec![through(made_in)]);
+    at(&mut g, P1, P1, TurnStep::Upkeep);
+    assert!(seen(&g, P1).is_empty());
+    assert!(g.state.rules.effects.is_empty());
+}
+
+/// CR 800.4j, 514.2: seat 0 makes the permission in seat 1's turn M and
+/// leaves during its own next turn N. Turn N continues to completion without
+/// an active player, so the permission lasts through N's end step and N's
+/// cleanup step ends it; the turn change out of N passes over no seat, so
+/// nothing else could have ended it there.
+#[test]
+fn a_controller_who_leaves_during_the_named_turn_ends_it_in_that_cleanup() {
+    let mut g = chase_permission_in_three_seats(P1);
+    let made_in = turn(&g);
+    at(&mut g, P0, P0, TurnStep::PrecombatMain);
+    assert!(turn(&g) > made_in);
+    leave(&mut g, P0);
+    assert_eq!(g.state.rules.active, None);
+    at(&mut g, P1, P0, TurnStep::End);
+    assert_eq!(seen(&g, P1), vec![through(made_in)]);
+    assert_eq!(seen(&g, P2), vec![through(made_in)]);
+    at(&mut g, P1, P1, TurnStep::Upkeep);
+    assert!(seen(&g, P1).is_empty());
     assert!(g.state.rules.effects.is_empty());
 }
