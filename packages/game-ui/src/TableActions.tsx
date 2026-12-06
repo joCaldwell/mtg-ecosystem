@@ -48,6 +48,23 @@ export function TableActionNote({ alert, divided, id, className, children }: {
   return <span id={id} className={`${styles.note} ${divided ? styles.divided : ''} ${className ?? ''}`} data-alert={alert || undefined}>{children}</span>;
 }
 
+/** A drafted choice as a small chip, such as a chosen target; a click
+ * removes it. `label` names it for assistive technology, as `Remove target
+ * 2: Seat 3`. */
+export function TableActionChip({ label, media, disabled, title, onRemove, children }: {
+  label: string;
+  media?: ReactNode;
+  disabled?: boolean | undefined;
+  title?: string | undefined;
+  onRemove: () => void;
+  children: ReactNode;
+}) {
+  return <button type="button" className={styles.chip} aria-label={label} title={title ?? label} disabled={disabled} onClick={onRemove}>
+    {media}<span>{children}</span>
+    <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m5 5 6 6M11 5l-6 6" /></svg>
+  </button>;
+}
+
 /** Several parts of the row kept together, such as a menu and its panel or
  * a pile with its count; `divided` draws a hairline after them. Buttons
  * inside are styled by their own `TableAction`. */

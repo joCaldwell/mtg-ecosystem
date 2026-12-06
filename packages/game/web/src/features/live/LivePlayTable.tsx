@@ -1,9 +1,9 @@
 import { coinPromptInterrupts, type QueuedCoin } from '../../presentation/coin-feed.ts';
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
-import { effectBoard, PlayEffects, PlayTable, TableAction, TableActionNote, TableActions, useSpaceAction, type PlayAdapter, type PlayBadge, type PlayCard, type PlayEffect, type PlaySettings, type PlayTableModel, type TableMenuItem } from '@multiverse/game-ui';
+import { effectBoard, PlayEffects, PlayTable, TableAction, TableActionChip, TableActionNote, TableActions, useSpaceAction, type PlayAdapter, type PlayBadge, type PlayCard, type PlayEffect, type PlaySettings, type PlayTableModel, type TableMenuItem } from '@multiverse/game-ui';
 import { bindingKey, type DecisionCompletion, type DecisionRequest, type Label, type Option } from '../../decisions/controls.ts';
 import { activateAnswer, adviceAt, answerText, autoPayMove, costText, finishAnswer, loadAdvice, paymentSources, paymentStack, poolText, startAutoPay, type AdviceRead, type Advise, type AutoPayRun, type PaymentSource } from '../../decisions/payment.ts';
-import { addYield, autoPass, autoPassStep, expireYields, priorityMoment, yieldHolds, type PriorityStops, type PriorityYield } from '../../decisions/priority-stops.ts';
+import { addYield, autoPass, autoPassStep, expireYields, priorityMoment, yieldHolds, yieldLabel, type PriorityStops, type PriorityYield } from '../../decisions/priority-stops.ts';
 import { admitsTablePick, chooseTablePick, draftedTablePicks, emptyTableDraft, offeredPass, onTableHandles, promptTableOptions, removeTablePick, seatHandle, tableAnswer, tableDraftError, tablePick, targetPrompt, type TableDraft, type TableOption } from '../../decisions/table-choice.ts';
 import { draftedPairs, pairTablePick, subjectSlots, tablePairing, type PairEnd, type PairSlot, type TablePairing } from '../../decisions/table-pairing.ts';
 import type { CommandSnapshot, DecisionIntent } from '../../session/command.ts';
@@ -272,15 +272,15 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     return image ? <img className={styles.thumb} src={image} alt="" referrerPolicy="no-referrer" decoding="async" /> : null;
   };
   const media = (option: Option) => thumb(option.object, option.oracle);
-  const stepNote = step === 'player' ? 'The automatic pass was not accepted; choose what to do.' : null;
+  const stepNote = step === 'player' ? 'Auto-pass not accepted' : null;
   const row: Row | null = (() => {
     if (!request || !asked || !draft || !binding || passing) return null;
     const title = reasonTitle(asked);
-    const instruction = explanation?.instruction?.text ?? explanation?.source?.text ?? null;
+    const instruction = explanation?.instruction?.text ?? null;
     if (run) return runRow(run);
     if (pairing) return pairRow();
     if (sources || payStack) return payRow(title, instruction);
-    if (!pick) return { title, detail: instruction, actions: [], busy: !current,
+    if (!pick) return { title, note: instruction, actions: [], busy: !current,
       form: <LiveDecision draft={draft} request={request} labels={labels} enabled={enabled} media={media} onIntent={onIntent} /> };
     const focused = state.focus ? offered(state.focus) : null;
     const picked = (option: TableOption) => state.picks[option.slot]?.includes(option.index) ?? false;
@@ -289,36 +289,37 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       id: String(option.index), label: named(option), disabled: !current, media: thumb(option.object, option.oracle),
       ...(pick.single ? {} : { pressed: picked(option) }), onSelect: () => take([option]),
     });
-    const onTable = pick.options.some((option) => option.handle !== null && reachable.has(option.handle));
-    // Each drafted pick has its own remove chip, so a click on a card can
-    // add it again where core allows repeats.
-    const chips = pick.single ? [] : draftedTablePicks(pick, state.picks).map(({ slot, position, option }): RowAction => ({
-      id: `remove:${slot}:${position}`, label: `Remove: ${pick.ordered ? `${position + 1}. ` : ''}${named(option)}`, disabled: !current, title: 'Remove this choice',
-      onSelect: () => setLocal({ ...state, picks: removeTablePick(state.picks, slot, position) }),
-    }));
     const error = pick.single ? null : tableDraftError(asked, state.picks);
     const targets = pick.single ? null : targetPrompt(asked, pick, state.picks);
+    // Each drafted pick has its own remove chip, so a click on a card can
+    // add it again where core allows repeats.
+    const chips = pick.single ? [] : draftedTablePicks(pick, state.picks).map(({ slot, position, option }): RowChip => {
+      const text = `${pick.ordered ? `${position + 1}. ` : ''}${named(option)}`;
+      const of = targets?.names[slot];
+      return { id: `remove:${slot}:${position}`, text, label: `Remove ${of ? `${of.toLowerCase()}: ` : ''}${text}`, title: of ? `${of}: ${text}` : text,
+        disabled: !current,
+        onRemove: () => setLocal({ ...state, picks: removeTablePick(state.picks, slot, position) }) };
+    });
     // The bar's Pass answers a priority decision; the row keeps the rest.
     const barPass = passIndex !== null && pick.pass === passIndex;
     const actions: RowAction[] = focused?.length
       ? [...focused.map(button), { id: 'back', label: 'Back', onSelect: () => setLocal({ ...state, focus: null }) }]
       : [
         ...promptTableOptions(pick, (handle) => reachable.has(handle)).filter((option) => !barPass || option.index !== passIndex).map(button),
-        ...chips,
         ...(pick.single ? [] : [
           { id: 'clear', label: 'Clear', disabled: !current || state.picks.every((slot) => !slot.length), onSelect: () => setLocal({ ...state, picks: emptyTableDraft(asked) }) },
           { id: 'confirm', label: 'Confirm', disabled: !current || error !== null, ...(error ? { title: error } : {}), onSelect: () => send(state.picks) },
         ]),
       ];
     const chosen = state.picks.reduce((n, slot) => n + slot.length, 0);
-    const line = targets && targets.slots.length > 1 ? targets.slots.join(' · ')
-      : !pick.single && chosen > 0 ? `${chosen} chosen${error ? ` · ${error}` : ''}` : null;
-    const detail = focused?.length ? `Choose what to do with ${cards.get(state.focus!)?.face.name ?? 'this card'}.`
-      : [stepNote, instruction, targets?.next ?? null, onTable ? (pick.single ? 'Click a highlighted card or player.' : pick.ordered ? 'Click highlighted cards in order.' : 'Click highlighted cards or players to choose them.') : null].filter(Boolean).join(' ');
+    const progress = focused?.length ? cards.get(state.focus!)?.face.name ?? null
+      : targets && targets.total > 1 ? targets.progress : !pick.single && chosen > 0 ? `${chosen} chosen` : null;
     // A priority decision answered from the table and the bar needs no row.
     if (barPass && !actions.length && !stepNote) return null;
     const primary = focused?.length ? null : pick.single ? (pick.pass !== null && !barPass ? String(pick.pass) : null) : error === null ? 'confirm' : null;
-    return { title, detail: detail || null, line, actions, primary, busy: !current };
+    return { title, note: progress ?? instruction, about: instruction && progress ? instruction : null,
+      // Targets show their progress; other picks say why Confirm waits.
+      alert: stepNote ?? (chosen > 0 && !targets ? error : null), chips: focused?.length ? [] : chips, actions, primary, busy: !current };
   })();
 
   /** Declaring attackers or blockers: click a creature, then what it attacks
@@ -345,10 +346,9 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       { id: 'clear', label: 'Clear', disabled: !current || !pairs.length, onSelect: () => setLocal({ ...state, picks: emptyTableDraft(asked), armed: null }) },
       { id: 'confirm', label: pairs.length ? 'Confirm' : words.none, disabled: !current || error !== null, ...(error ? { title: error } : {}), onSelect: () => send(state.picks) },
     ];
-    const detail = armed ? `${words.subject} with ${armed.subject.label}: click ${words.what}.`
-      : [instruction(), `Click a creature, then ${words.what}.`].filter(Boolean).join(' ');
-    const line = pairs.length ? `${pairs.length} ${pairs.length === 1 ? words.one : words.many}${error ? ` · ${error}` : ''}` : error;
-    return { title: reasonTitle(asked), detail, line, actions, primary: error === null ? 'confirm' : null, busy: !current };
+    const count = pairs.length ? `${pairs.length} ${pairs.length === 1 ? words.one : words.many}` : null;
+    return { title: reasonTitle(asked), note: armed ? `${words.subject} with ${armed.subject.label}` : count ?? instruction(),
+      about: instruction(), alert: pairs.length ? error : null, actions, primary: error === null ? 'confirm' : null, busy: !current };
   }
   /** Paying mana: the cost and pool, core's auto-pay preview when it gives
    * one, the sources the table cannot show and the finishing answers. */
@@ -357,17 +357,17 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     const shape = asked.shape;
     const nameOf = (handle: string) => cardAt(handle)?.face.name ?? 'a source';
     const plan = offeredAdvice?.kind === 'plan' ? offeredAdvice.activations : null;
-    const auto: RowAction[] = offeredAdvice && offeredAdvice.kind !== 'none' ? [{ id: 'auto', label: 'Auto-pay', disabled: !current,
-      onSelect: () => { const next = startAutoPay(offeredAdvice, asked, view, revision); if (next) { setNote(null); setRun(next); } } }] : [];
     // pool_after is the pool once the plan has produced, before any is spent.
-    const preview = plan ? `Auto-pay: ${plan.map((step) => `${nameOf(step.source)}${step.color ? ` (${step.color})` : ''}`).join(' → ')}; pool before spending ${poolText(plan.at(-1)!.pool_after)}.`
-      : offeredAdvice?.kind === 'answer' ? `Auto-pay: ${answerText(offeredAdvice.answer)}.` : null;
+    const preview = plan ? `${plan.map((step) => `${nameOf(step.source)}${step.color ? ` (${step.color})` : ''}`).join(' → ')}; pool before spending ${poolText(plan.at(-1)!.pool_after)}`
+      : offeredAdvice?.kind === 'answer' ? answerText(offeredAdvice.answer) : null;
+    const auto: RowAction[] = offeredAdvice && offeredAdvice.kind !== 'none' ? [{ id: 'auto', label: 'Auto-pay', disabled: !current,
+      ...(preview ? { title: `Auto-pay: ${preview}` } : {}),
+      onSelect: () => { const next = startAutoPay(offeredAdvice, asked, view, revision); if (next) { setNote(null); setRun(next); } } }] : [];
     const stopped = note && note.stack === payStack ? note.text : null;
-    const line = `Cost ${costText(shape.cost)} · pool ${poolText(shape.pool)}`;
-    if (!sources) return { title, detail: [stopped, instruction, preview].filter(Boolean).join(' ') || null, line, actions: auto,
+    const line = `${costText(shape.cost)} · pool ${poolText(shape.pool)}`;
+    if (!sources) return { title, note: line, about: instruction, alert: stopped, actions: auto,
       primary: auto.length ? 'auto' : null, busy: false,
       form: <LiveDecision draft={draft} request={request} labels={labels} enabled={enabled} media={media} onIntent={onIntent} /> };
-    const onTable = sources.some((source) => source.handle !== null && reachable.has(source.handle));
     const actions: RowAction[] = [
       ...auto,
       ...sources.filter((source) => source.handle === null || !reachable.has(source.handle)).map((source): RowAction => ({
@@ -376,16 +376,15 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       { id: 'finish-undo', label: 'Finish payment and undo mana if it fails', disabled: !current, onSelect: () => respond(finishAnswer(true)) },
       { id: 'finish', label: 'Finish payment and keep mana if it fails', disabled: !current, onSelect: () => respond(finishAnswer(false)) },
     ];
-    const detail = [stopped, instruction, preview, onTable ? 'Click a highlighted source to activate it.' : null].filter(Boolean).join(' ');
-    return { title, detail: detail || null, line, actions, primary: auto.length ? 'auto' : null, busy: !current };
+    return { title, note: line, about: instruction, alert: stopped, actions, primary: auto.length ? 'auto' : null, busy: !current };
   }
   /** A running auto-pay, over every decision it answers (sources, mana
    * abilities, colors, finishing and spending): only Stop is offered. */
   function runRow(running: AutoPayRun): Row {
     const nameOf = (handle: string) => cardAt(handle)?.face.name ?? 'a source';
     const at = running.plan[running.done];
-    const detail = at ? `Step ${running.done + 1} of ${running.plan.length}: ${nameOf(at.source)}${at.color ? ` for ${at.color}` : ''}.` : 'Finishing the payment.';
-    return { title: 'Auto-paying', detail, actions: [{ id: 'stop', label: 'Stop auto-pay', onSelect: () => stopRun(running, 'Auto-pay stopped.') }], busy: false };
+    const note = at ? `${running.done + 1} of ${running.plan.length} · ${nameOf(at.source)}${at.color ? ` (${at.color})` : ''}` : 'Finishing';
+    return { title: 'Auto-paying', note, actions: [{ id: 'stop', label: 'Stop auto-pay', onSelect: () => stopRun(running, 'Auto-pay stopped.') }], busy: false };
   }
   function instruction(): string | null {
     return explanation?.instruction?.text ?? explanation?.source?.text ?? null;
@@ -415,17 +414,24 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     : !draft || !binding ? { kind: 'status', busy: true, text: 'Checking your choice', title: 'Checking the saved choice and table identity before showing controls.' }
     : run ? { kind: 'status', busy: true, text: 'Auto-paying' }
     : passing ? { kind: 'status', busy: true, text: 'Passing', title: auto?.why ?? undefined }
-    : passIndex !== null ? { kind: 'pass', disabled: !current, onPass: () => send([[passIndex]]), offers,
+    : passIndex !== null ? { kind: 'pass', id: identity, disabled: !current, onPass: () => send([[passIndex]]), offers,
       onYield: (y) => setYields(addYield(yields, y)) }
     : { kind: 'status', busy: !current, text: reasonTitle(asked) };
   const rowPrimary = row?.primary ? row.actions.find((action) => action.id === row.primary && !action.disabled) : undefined;
-  useSpaceAction(scope, row && !row.busy && rowPrimary ? rowPrimary.onSelect
+  // A card with several choices is open in the row: Space waits for one.
+  useSpaceAction(scope, state.focus !== null ? null : row && !row.busy && rowPrimary ? rowPrimary.onSelect
     : primary.kind === 'pass' && !primary.disabled ? primary.onPass : null);
-  const notes = status ?? null;
+  // A yield the bar does not show, as another decision is open: its Cancel stays in reach.
+  const yieldNote = yieldPrimary && !holding && <TableActionNote key="yield">{yieldLabel(yieldPrimary.held)}
+    <TableAction tone="plain" aria-label={`Cancel: ${yieldLabel(yieldPrimary.held)}`} onClick={yieldPrimary.onCancel}>Cancel</TableAction></TableActionNote>;
+  const notes = yieldNote || status ? <>{yieldNote}{status}</> : null;
   const prompt = row ? <TableActions className={styles.row} label={row.title} busy={row.busy}>
-    <TableActionNote className={styles.say} divided={row.actions.length > 0}>
-      <b>{row.title}</b>{row.detail && <span>{row.detail}</span>}{row.line && <span className={styles.line}>{row.line}</span>}
+    <TableActionNote className={styles.say} divided={row.actions.length > 0 || !!row.chips?.length}>
+      <b title={row.about ?? undefined}>{row.title}</b>{row.note && <span className={styles.line} title={row.note} role="status">{row.note}</span>}
     </TableActionNote>
+    {row.alert && <TableActionNote alert><b role="status">{row.alert}</b></TableActionNote>}
+    {row.chips?.map((chip) => <TableActionChip key={chip.id} label={chip.label} title={chip.title}
+      disabled={row.busy || chip.disabled} onRemove={chip.onRemove}>{chip.text}</TableActionChip>)}
     {row.form && <div className={styles.form}>{row.form}</div>}
     {row.actions.map((action) => {
       const main = action === rowPrimary;
@@ -480,13 +486,27 @@ interface RowAction {
   readonly media?: ReactNode;
   readonly onSelect: () => void;
 }
-/** What the row above the hand asks now: its title, what to do, a short
- * count line, the choices (the primary one is Space) and the compact form a
- * shape needs. `busy` while an answer is on its way. */
+/** A drafted pick as a removable chip. */
+interface RowChip {
+  readonly id: string;
+  readonly text: string;
+  /** Its accessible name, such as "Remove target 2: Seat 3". */
+  readonly label: string;
+  readonly title: string;
+  readonly disabled: boolean;
+  readonly onRemove: () => void;
+}
+/** What the row above the hand asks now, kept short (no help prose): a
+ * title, a quiet note (progress, cost, the step), an alert (why Confirm
+ * waits), the drafted chips, the choices (the primary one is Space) and the
+ * compact form a shape needs. `about` is core's instruction, as the title's
+ * tooltip. `busy` while an answer is on its way. */
 interface Row {
   readonly title: string;
-  readonly detail?: string | null;
-  readonly line?: string | null;
+  readonly note?: string | null;
+  readonly about?: string | null;
+  readonly alert?: string | null;
+  readonly chips?: readonly RowChip[];
   readonly actions: readonly RowAction[];
   readonly primary?: string | null;
   readonly busy: boolean;

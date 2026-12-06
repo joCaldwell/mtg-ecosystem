@@ -228,8 +228,9 @@ button.designation:disabled { cursor: default; }
   font-variant-numeric: tabular-nums;
   cursor: pointer;
 }
+/* The tag keeps its word; the seat's name gives way first. */
 .choose {
-  flex: 0 1 auto;
+  flex: none;
   display: block;
   min-inline-size: 0;
   max-inline-size: 100%;

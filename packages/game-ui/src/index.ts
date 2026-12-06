@@ -21,6 +21,6 @@ export { coinSummary, type CoinFace, type CoinResult } from './coin-result.ts';
 export type { PlayCoinOutcome } from './PlayCoinNotice.tsx';
 export { TableBar, TableBarBack, TableBarButton, TableBarIcon, TableBarLabel, TableBarPrimary, TableBarPrimaryMore, TableBarRule, TableBarStatus, TableKeys, TableSteps } from './TableBar.tsx';
 export type { TableBarArt, TableBarIconName, TableStep } from './TableBar.tsx';
-export { TableAction, TableActionGroup, TableActionNote, TableActions, useSpaceAction } from './TableActions.tsx';
+export { TableAction, TableActionChip, TableActionGroup, TableActionNote, TableActions, useSpaceAction } from './TableActions.tsx';
 export { TableMenu, useTableMenu } from './TableMenu.tsx';
 export type { TableMenuItem } from './TableMenu.tsx';

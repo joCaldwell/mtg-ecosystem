@@ -125,7 +125,7 @@ test('mana payment lights its offered sources, and auto-pay previews and starts 
   // The advice read is bound to this decision's token and revision.
   await expect.poll(() => proof.advised.length).toBe(1);
   expect(proof.advised[0]).toMatchObject({ protocol_version: 2, token: 'synthetic-current-decision' });
-  await expect(page.getByText(/^Auto-pay: .+ pool before spending 1 G · 1 C\. Click a highlighted source/)).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Auto-pay', exact: true })).toHaveAttribute('title', /^Auto-pay: .+ pool before spending 1 G · 1 C$/);
   // Planned sources light in plan order.
   const lit = page.getByRole('button', { name: /^\w+: Auto-pay \d/ });
   await expect(lit).toHaveCount(2);

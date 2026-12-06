@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import {
   TableBar, TableBarBack, TableBarButton, TableBarLabel, TableBarPrimary, TableBarPrimaryMore, TableBarRule, TableBarStatus,
   TableMenu, TableSteps, useTableMenu, type TableMenuItem, type TableStep,
@@ -18,7 +18,7 @@ export interface LiveBack {
 /** What the bar's middle offers now: Pass (Space) with the yields it can
  * take, a yield in force with its Cancel, or what the table waits on. */
 export type LivePrimary =
-  | { readonly kind: 'pass'; readonly onPass: () => void; readonly disabled: boolean;
+  | { readonly kind: 'pass'; /** The decision it answers: a new one starts closed. */ readonly id: string; readonly onPass: () => void; readonly disabled: boolean;
     readonly offers: readonly PriorityYield[]; readonly onYield: (y: PriorityYield) => void }
   | { readonly kind: 'yield'; readonly held: PriorityYield; readonly onCancel: () => void }
   | { readonly kind: 'status'; readonly text: ReactNode; readonly title?: string | undefined;
@@ -73,21 +73,22 @@ export function LiveBar({ turn, owner, step, own, setup, firstStrike, stops, onS
   const dot = (on: boolean) => on ? <span className={styles.dot} /> : null;
   const item = (s: StopStep): TableStep => {
     const on = stops[side].includes(s);
-    return { id: s, label: LABELS[s], current: TURN.indexOf(s) === at, passed: TURN.indexOf(s) < at, marker: dot(on), pressed: on,
+    return { id: s, label: LABELS[s], name: stepName(s), current: TURN.indexOf(s) === at, passed: TURN.indexOf(s) < at, marker: dot(on), pressed: on,
       title: `${stepName(s)}: ${on ? 'stop here' : 'pass with an empty stack'} on ${own ? 'your turn' : "others' turns"}. Click to change.` };
   };
-  const combatOn = COMBAT.some((s) => stops[side].includes(s));
+  const combatSome = COMBAT.some((s) => stops[side].includes(s));
+  const combatAll = COMBAT.every((s) => stops[side].includes(s));
   const steps: TableStep[] = [
     ...STOP_STEPS.filter((s) => !COMBAT.includes(s) && TURN.indexOf(s) < TURN.indexOf('beginning_combat')).map(item),
     combat
       ? { id: 'combat', label: 'Combat', partsLabel: 'Combat', parts: COMBAT.filter((s) => s !== 'first_strike_damage' || firstStrike).map(item) }
-      : { id: 'combat', label: 'Combat', passed: at > TURN.indexOf('end_combat'), marker: dot(combatOn), pressed: combatOn,
-        title: `Combat: ${combatOn ? 'stops at some combat steps' : 'passes with an empty stack'} on ${own ? 'your turn' : "others' turns"}. Click to ${combatOn ? 'clear them' : 'stop at each'}.` },
+      : { id: 'combat', label: 'Combat', passed: at > TURN.indexOf('end_combat'), marker: dot(combatSome), pressed: combatAll || (combatSome && 'mixed'),
+        title: `Combat: ${combatAll ? 'stops at each step' : combatSome ? 'stops at some steps' : 'passes with an empty stack'} on ${own ? 'your turn' : "others' turns"}. Click to ${combatAll ? 'clear them' : 'stop at each'}.` },
     ...STOP_STEPS.filter((s) => TURN.indexOf(s) > TURN.indexOf('end_combat')).map(item),
   ];
   function onStep(id: string) {
     if (id !== 'combat') { onStopsChange(toggleStop(stops, side, id as StopStep)); return; }
-    onStopsChange({ ...stops, [side]: STOP_STEPS.filter((s) => COMBAT.includes(s) ? !combatOn : stops[side].includes(s)) });
+    onStopsChange({ ...stops, [side]: STOP_STEPS.filter((s) => COMBAT.includes(s) ? !combatAll : stops[side].includes(s)) });
   }
   const summary = (list: readonly StopStep[]) => {
     if (!list.length) return 'None';
@@ -99,7 +100,7 @@ export function LiveBar({ turn, owner, step, own, setup, firstStrike, stops, onS
   const more = useTableMenu();
   return <>
     <TableBar seat={primary.kind === 'status' ? primary.seat : undefined}
-      start={back && (back.href !== undefined ? <TableBarBack label={back.label} href={back.href} /> : <TableBarBack label={back.label} onClick={back.go} />)}
+      start={back && <LiveBackControl back={back} />}
       center={<>
         <TableBarLabel><span className={styles.turn}><span>Turn <b>{turn}</b></span><small>{owner}</small></span></TableBarLabel>
         <TableSteps label={own ? 'Steps of your turn: dots are your stops' : "Steps of this turn: dots are your stops on others' turns"} steps={steps} onStep={onStep} />
@@ -107,7 +108,7 @@ export function LiveBar({ turn, owner, step, own, setup, firstStrike, stops, onS
         <Primary primary={primary} />
       </>}
       end={<>
-        <TableBarButton icon="star" label={`Effects: ${effects.count}`} title="Effects" badge={effects.count || undefined}
+        <TableBarButton icon="sparkle" label={`Effects: ${effects.count}`} title="Effects" badge={effects.count || undefined}
           aria-expanded={effects.open} aria-controls={effects.open ? effects.id : undefined} onClick={effects.onToggle} />
         <TableBarRule />
         <TableBarButton icon="gear" label="Settings" {...settings.trigger} />
@@ -133,6 +134,11 @@ export function LiveBar({ turn, owner, step, own, setup, firstStrike, stops, onS
   </>;
 }
 
+/** The way back as the bar's start; also the whole bar before a table shows. */
+export function LiveBackControl({ back }: { readonly back: LiveBack }) {
+  return back.href !== undefined ? <TableBarBack label={back.label} href={back.href} /> : <TableBarBack label={back.label} onClick={back.go} />;
+}
+
 const OFFER: Record<PriorityYield['kind'], (y: PriorityYield) => string> = {
   turn: () => 'Until end of turn',
   stack: () => 'Until the stack is empty',
@@ -140,12 +146,21 @@ const OFFER: Record<PriorityYield['kind'], (y: PriorityYield) => string> = {
 };
 
 function Primary({ primary }: { primary: LivePrimary }) {
-  const yields = useTableMenu();
   if (primary.kind === 'status') return <TableBarStatus busy={primary.busy} title={primary.title} seat={primary.seat !== undefined}>{primary.text}</TableBarStatus>;
   if (primary.kind === 'yield') return <TableBarStatus tone="good"
     action={<button type="button" onClick={primary.onCancel} aria-label={`Cancel: ${yieldLabel(primary.held)}`}>Cancel</button>}>
     {yieldLabel(primary.held)}
   </TableBarStatus>;
+  return <PassPrimary key={primary.id} primary={primary} />;
+}
+
+/** Pass and its yields menu. Its own component, so the menu's open state
+ * ends whenever Pass gives way to a status or a yield. */
+function PassPrimary({ primary }: { primary: Extract<LivePrimary, { kind: 'pass' }> }) {
+  const yields = useTableMenu();
+  const { open, setOpen } = yields;
+  const offered = primary.offers.length > 0 && !primary.disabled;
+  useEffect(() => { if (open && !offered) setOpen(false); }, [open, offered, setOpen]);
   return <>
     <TableBarPrimary keys={['Space']} aria-keyshortcuts="Space" disabled={primary.disabled} onClick={primary.onPass}>Pass</TableBarPrimary>
     {primary.offers.length > 0 && <>

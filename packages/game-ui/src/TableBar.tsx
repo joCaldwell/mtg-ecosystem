@@ -19,6 +19,7 @@ const ICONS = {
   moon: <path d="M12.9 9.7A5.2 5.2 0 1 1 6.3 3.1a4.1 4.1 0 0 0 6.6 6.6z" />,
   trophy: <path d="M5 2.5h6v3.5a3 3 0 0 1-6 0zM5 4H2.8a2 2 0 0 0 2.4 2.6M11 4h2.2a2 2 0 0 1-2.4 2.6M8 9v2.5M5.5 13.5h5" />,
   star: <path d="m8 2.2 1.8 3.7 4 .6-2.9 2.8.7 4L8 11.4l-3.6 1.9.7-4L2.2 6.5l4-.6z" />,
+  sparkle: <path d="M7 2c.5 3 1.5 4 4.5 4.5C8.5 7 7.5 8 7 11c-.5-3-1.5-4-4.5-4.5C5.5 6 6.5 5 7 2zM12 9.5c.2 1.3.7 1.8 2 2-1.3.2-1.8.7-2 2-.2-1.3-.7-1.8-2-2 1.3-.2 1.8-.7 2-2z" />,
   exit: <path d="M6.5 2.5h-3v11h3M10.5 5l3 3-3 3M13.5 8H6.5" />,
 };
 export type TableBarIconName = keyof typeof ICONS;
@@ -122,8 +123,11 @@ export interface TableStep {
   readonly title?: string | undefined;
   /** Drawn under the label, such as a stop's dot. */
   readonly marker?: ReactNode;
-  /** A step that toggles, such as a stop: its state for assistive tech. */
-  readonly pressed?: boolean | undefined;
+  /** A step that toggles, such as a stop: its state for assistive tech;
+   * `mixed` when only some of its parts are on. */
+  readonly pressed?: boolean | 'mixed' | undefined;
+  /** Its full name where the label is short, such as "End of combat". */
+  readonly name?: string | undefined;
   /** The step's parts, shown in its place as one tray, such as combat's. */
   readonly parts?: readonly TableStep[] | undefined;
   /** The parts' group name; the label when it is a string. */
@@ -139,7 +143,7 @@ export function TableSteps({ label, steps, onStep }: {
   onStep: (id: string) => void;
 }) {
   const button = (x: TableStep) => (
-    <button key={x.id} type="button" className={styles.step} disabled={x.disabled} title={x.title}
+    <button key={x.id} type="button" className={styles.step} disabled={x.disabled} title={x.title} aria-label={x.name}
       aria-current={x.current ? 'step' : undefined} aria-pressed={x.pressed} data-passed={x.passed || undefined} data-skipped={x.skipped || undefined}
       onClick={() => onStep(x.id)}>
       {x.label}{x.key && <TableKeys keys={[x.key]} />}

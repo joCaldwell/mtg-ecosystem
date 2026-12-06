@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useId, useRef } from 'react';
 import { STOP_STEPS, stepName, type PriorityStops, type StopStep, type TurnStep } from '../../decisions/priority-stops.ts';
 import styles from './StopsDialog.module.css';
 
@@ -13,14 +13,15 @@ export function StopsDialog({ stops, current, onToggle, onClose }: {
   readonly onClose: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const id = useId();
   useEffect(() => {
     const el = dialog.current;
     if (el && !el.open) el.showModal();
   }, []);
   const row = (side: keyof PriorityStops, name: string) => {
     const here = current?.side === side ? current.step : null;
-    return <div className={styles.row} role="group" aria-labelledby={`stops-${side}`}>
-      <span id={`stops-${side}`} className={styles.side}>{name}</span>
+    return <div className={styles.row} role="group" aria-labelledby={`${id}-${side}`}>
+      <span id={`${id}-${side}`} className={styles.side}>{name}</span>
       <span className={styles.steps}>
         {STOP_STEPS.map((step) => {
           const on = stops[side].includes(step);
@@ -31,9 +32,9 @@ export function StopsDialog({ stops, current, onToggle, onClose }: {
       </span>
     </div>;
   };
-  return <dialog ref={dialog} className={styles.dialog} aria-labelledby="stops-title" onClose={onClose}
+  return <dialog ref={dialog} className={styles.dialog} aria-labelledby={`${id}-title`} onClose={onClose}
     onCancel={(e) => { e.preventDefault(); onClose(); }}>
-    <h2 id="stops-title" className={styles.title}>Stops</h2>
+    <h2 id={`${id}-title`} className={styles.title}>Stops</h2>
     <p className={styles.lead}>A lit step keeps priority for you there; the rest pass for you while the stack is empty.</p>
     {row('own', 'Your turn')}
     {row('others', "Others' turns")}

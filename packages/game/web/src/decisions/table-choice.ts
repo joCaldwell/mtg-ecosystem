@@ -237,10 +237,12 @@ function targetName(spec: number): string {
   return `Target ${spec + 1}`;
 }
 
-/** A target pick's per-slot prompt: what to choose next and what each slot
- * holds. Core's source text, where the viewer is permitted it, says what the
- * targets are for; without it the prompt is generic per slot. */
-export function targetPrompt(request: Decision, pick: TablePick, draft: TableDraft): { next: string | null; slots: string[] } | null {
+/** A target pick's per-slot prompt: what to choose next, what each slot
+ * holds, how many slots hold a target (`progress`, as "1 of 2") and each
+ * target slot's name by slot index. */
+export function targetPrompt(request: Decision, pick: TablePick, draft: TableDraft): {
+  next: string | null; slots: string[]; progress: string; total: number; names: Record<number, string>;
+} | null {
   const shape = tableShape(request);
   if (!shape) return null;
   const slots = shape.slots.flatMap((slot, i) => slot.role.role === 'target' ? [{ slot, i, spec: slot.role.spec }] : []);
@@ -256,5 +258,7 @@ export function targetPrompt(request: Decision, pick: TablePick, draft: TableDra
   const nextSlot = tableSlotOrder(request, draft).find((i) => shape.slots[i]?.role.role === 'target');
   const open = held.find((h) => h.i === nextSlot);
   const next = open ? `${many ? `Choose ${name(open.spec).toLowerCase()} of ${slots.length}` : 'Choose a target'}: ${count(open.slot.min, open.slot.max)}.` : null;
-  return { next, slots: held.map(({ spec, picks }) => `${name(spec)}: ${picks.length ? picks.join(', ') : 'none yet'}`) };
+  return { next, slots: held.map(({ spec, picks }) => `${name(spec)}: ${picks.length ? picks.join(', ') : 'none yet'}`),
+    progress: `${held.filter((h) => h.picks.length).length} of ${slots.length}`, total: slots.length,
+    names: Object.fromEntries(held.map(({ i, spec }) => [i, name(spec)])) };
 }

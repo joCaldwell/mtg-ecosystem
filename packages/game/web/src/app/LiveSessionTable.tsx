@@ -2,9 +2,9 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import type { ReadSession, ReadSnapshot } from '../session/controller.ts';
 import { livePlayModel, printedSources, publicZoneImages, type CardImages } from '../presentation/live-play.ts';
 import { SessionStatus } from '../features/table/SessionStatus.tsx';
-import { GameSurface, TableActionNote } from '@multiverse/game-ui';
+import { GameSurface, TableActionNote, TableBar } from '@multiverse/game-ui';
 import { LivePlayTable } from '../features/live/LivePlayTable.tsx';
-import type { LiveBack } from '../features/live/LiveBar.tsx';
+import { LiveBackControl, type LiveBack } from '../features/live/LiveBar.tsx';
 import { connectionDetail, connectionLabel } from '../session/status.ts';
 import type { LiveDecisionDraft } from '../session/live-decision.ts';
 import { CommandStatus, commandMessage } from '../features/opening/CommandStatus.tsx';
@@ -67,7 +67,7 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   // The row above the hand says what needs saying: a connection that is not
   // ready, the rules outcome and the choice status. The rest sits in ⋯.
   const notes = [
-    snapshot.connection !== 'ready' && <TableActionNote key="connection" className={styles.note}><span role="status"><b>{connectionLabel(snapshot)}</b> · {connectionDetail(snapshot)}</span></TableActionNote>,
+    snapshot.connection !== 'ready' && <TableActionNote key="connection" className={styles.note}><b>{connectionLabel(snapshot)}</b> · {connectionDetail(snapshot)}</TableActionNote>,
     outcome && <TableActionNote key="outcome">Rules outcome: <b>{outcome.outcome === 'draw' ? 'Draw' : `Seat ${outcome.player + 1} wins`}</b></TableActionNote>,
     commandMessage(snapshot.command, connected, true) !== null && <CommandStatus key="command" table command={snapshot.command} connected={connected} onRetry={onRetry} />,
   ].filter(Boolean);
@@ -85,5 +85,5 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
         effectMarks={effectMarks} onEffectMarksChange={(on) => { setEffectMarks(on); saveEffectMarks(account, on); }}
         advise={interactive ? session.paymentAdvice : undefined} back={back} menuNote={menuNote}
         menu={snapshot.connection === 'idle' ? [] : [{ kind: 'action', id: 'release', label: 'Release seat and clear view', onSelect: session.stop }]} /></div>
-    : <><SessionStatus diagnostics={diagnostics} snapshot={snapshot} onStop={session.stop} /><section className={styles.page}><Heading>Live table</Heading><p>{snapshot.connection === 'pending' ? 'Waiting for the first committed observation.' : 'Import a single-seat file to open your permitted view.'}</p><CommandStatus command={snapshot.command} connected={connected} onRetry={onRetry} />{emptyActions}</section></>}</GameSurface>;
+    : <>{back && <TableBar start={<LiveBackControl back={back} />} />}<SessionStatus diagnostics={diagnostics} snapshot={snapshot} onStop={session.stop} /><section className={styles.page}><Heading>Live table</Heading><p>{snapshot.connection === 'pending' ? 'Waiting for the first committed observation.' : 'Import a single-seat file to open your permitted view.'}</p><CommandStatus command={snapshot.command} connected={connected} onRetry={onRetry} />{emptyActions}</section></>}</GameSurface>;
 }
