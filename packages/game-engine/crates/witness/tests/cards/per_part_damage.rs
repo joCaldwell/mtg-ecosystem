@@ -22,6 +22,7 @@ const GRANGER_GUILDMAGE: &str = record!("0230fdda-d916-457e-9dfd-61783fcf4652");
 const CHANDRAS_OUTRAGE: &str = record!("47437865-0032-4f47-b0ab-034cc841bb84");
 const BASILISK_COLLAR: &str = record!("f5f4dd28-f4ae-4d39-b9b8-6ebfd63c93fe");
 const STAR_OF_EXTINCTION: &str = record!("48220e6c-5752-46e0-9b7f-f0eef274d929");
+const STORMS_WRATH: &str = record!("eeb6f5eb-0e16-468e-9dfe-6ec8d8172f86");
 const VOLCANIC_SPITE: &str = record!("10426070-2e6f-47a5-bc8d-16dcfb058b26");
 const URZAS_ARMOR: &str = record!("e5fa232a-c8f2-4532-88bf-60d1223181b0");
 const FOG_BANK: &str = record!("3a2bb47d-228d-499e-a34b-9e10d99e9b2c");
@@ -52,6 +53,7 @@ fn seated(seats: u8, cards: &[(&str, u8, Zone)]) -> Game {
         CHANDRAS_OUTRAGE,
         BASILISK_COLLAR,
         STAR_OF_EXTINCTION,
+        STORMS_WRATH,
         URZAS_ARMOR,
         FOG_BANK,
         JACE_BELEREN,
@@ -381,6 +383,26 @@ fn per_part_damage_each_parts_fold_into_one_set() {
         [
             (DamageRecipient::Permanent { object: bears }, 20.into()),
             (DamageRecipient::Permanent { object: jace }, 20.into()),
+        ]
+    );
+}
+
+/// Printed place orders a folded set: Storm's Wrath ("… deals 4 damage to
+/// each creature and each planeswalker.") deals to the creature before a
+/// planeswalker that entered the battlefield earlier.
+#[test]
+fn per_part_damage_fold_keeps_printed_order() {
+    let mut cards = vec![("Storm's Wrath", 0, hand(P0))];
+    cards.extend(std::iter::repeat_n(("Mountain", 0, bf()), 4));
+    cards.extend([("Jace Beleren", 1, bf()), ("Grizzly Bears", 1, bf())]);
+    let mut g = seated(2, &cards);
+    let (jace, bears) = (object(&g, 5), object(&g, 6));
+    cast(&mut g, 0, vec![]);
+    assert_eq!(
+        dealt(&mut g),
+        [
+            (DamageRecipient::Permanent { object: bears }, 4.into()),
+            (DamageRecipient::Permanent { object: jace }, 4.into()),
         ]
     );
 }

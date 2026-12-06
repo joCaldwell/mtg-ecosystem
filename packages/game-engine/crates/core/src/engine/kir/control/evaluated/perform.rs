@@ -682,10 +682,26 @@ fn collect_recipients(
             }
         }
         DamageTo::Objects { set } => {
-            if let Resolved::Present(objects) = txn.evaluated_objects(task, set)? {
-                for object in objects {
-                    if txn.current(object).is_ok_and(|o| o.id == object) {
-                        push(TargetEntity::Object { object }, out)?;
+            // "each A and each B" folds into one filter whose whole predicate
+            // is the printed alternatives. Recipients follow printed place:
+            // each alternative's members in battlefield order, an object
+            // both name where it is first named.
+            let parts: Vec<Resolved<Vec<ObjectId>>> = match set {
+                SetExpr::Matching { zone, filter } => match filter.0.as_slice() {
+                    [Atom::AnyOf { alternatives }] => alternatives
+                        .iter()
+                        .map(|alternative| txn.evaluated_set(task, zone, alternative))
+                        .collect::<Result<_, _>>()?,
+                    _ => vec![txn.evaluated_objects(task, set)?],
+                },
+                _ => vec![txn.evaluated_objects(task, set)?],
+            };
+            for part in parts {
+                if let Resolved::Present(objects) = part {
+                    for object in objects {
+                        if txn.current(object).is_ok_and(|o| o.id == object) {
+                            push(TargetEntity::Object { object }, out)?;
+                        }
                     }
                 }
             }
