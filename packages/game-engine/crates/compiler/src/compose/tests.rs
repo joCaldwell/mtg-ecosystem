@@ -465,6 +465,28 @@ fn battle_defenders_reject_at_their_printed_field() {
     }
 }
 
+/// CR 115.3, 120.2: clauses of one simultaneous instruction become hits of
+/// one damage event only when one source deals them all. Chandra's Outrage
+/// with its second clause dealt by the target creature instead has two
+/// sources and rejects.
+#[test]
+fn simultaneous_damage_from_two_sources_rejects() {
+    let raw =
+        include_str!("../../../../tests/fixtures/cards/47437865-0032-4f47-b0ab-034cc841bb84.json");
+    lower_current(raw).unwrap();
+    let edited = edit_source(raw, |row| {
+        let result = &mut row["faces"][0]["result"];
+        let members = &mut result["abilities"][0]["effects"][0]["steps"][0]["steps"];
+        assert_eq!(members[1]["effect"], "damage");
+        members[1]["source"] = json!({"ref": "that", "filter": {"types": ["creature"]}});
+        result["lines"][0]["ability"] = result["abilities"][0].clone();
+    });
+    assert_eq!(
+        lower_current(&edited).unwrap_err().reason,
+        "verb:simultaneous:mixed_sources"
+    );
+}
+
 #[test]
 fn lane_d_observed_triggers_require_complete_alternatives_and_intervening_operands() {
     let creature = card(CardKind::Creature);

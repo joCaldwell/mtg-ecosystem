@@ -20,10 +20,17 @@ pub enum DamageTo {
     Objects {
         set: SetExpr,
     },
-    /// CR 120.2: every listed recipient is dealt the damage simultaneously.
-    All {
-        parts: Vec<DamageTo>,
-    },
+}
+
+/// CR 115.3, 120.2: one damage clause. Each listed recipient part is dealt
+/// `amount` once; parts are of different kinds (one any-target `Ref`, one
+/// player expression, one object set), so a recipient in two parts is still
+/// dealt the clause's damage once.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DamageHit {
+    pub to: Vec<DamageTo>,
+    pub amount: Amount,
 }
 
 /// CR 611.2c: a rules restriction can name one exact object or apply to a
@@ -403,6 +410,17 @@ impl Change {
 }
 
 impl Verb {
+    /// CR 120.2: one damage clause naming one recipient part.
+    pub fn damage(source: Ref, to: DamageTo, amount: Amount) -> Self {
+        Self::Damage {
+            source,
+            hits: vec![DamageHit {
+                to: vec![to],
+                amount,
+            }],
+        }
+    }
+
     /// A signed P/T change or a keyword grant, alone, until end of turn
     /// (CR 611.2c, 613.1f, 613.4c, 514.2).
     pub fn temporary_modification(&self) -> Option<(&SetExpr, &Change)> {
@@ -721,15 +739,15 @@ pub enum Verb {
         player: PlayerExpr,
         amount: Amount,
     },
-    /// CR 120: `source` deals `amount` damage to each recipient.
     Fight {
         first: Ref,
         second: Ref,
     },
+    /// CR 120.2, 120.4: `source` deals each hit's damage at once; a
+    /// recipient named by several hits is dealt their sum as one event.
     Damage {
         source: Ref,
-        to: DamageTo,
-        amount: Amount,
+        hits: Vec<DamageHit>,
     },
     /// CR 701.8.
     Destroy {

@@ -1042,9 +1042,8 @@ export type Verb =
       verb: "fight";
     }
   | {
-      amount: Amount;
+      hits: DamageHit[];
       source: Ref;
-      to: DamageTo;
       verb: "damage";
     }
   | {
@@ -1242,10 +1241,6 @@ export type DamageTo =
   | {
       set: SetExpr;
       to: "objects";
-    }
-  | {
-      parts: DamageTo[];
-      to: "all";
     };
 /**
  * This interface was referenced by `PublicManifest`'s JSON-Schema
@@ -3018,6 +3013,19 @@ export interface SpellProgram {
    * Its one target specification applies to every distinct chosen member.
    */
   variable_target_count?: VariableTargetCount | null;
+}
+/**
+ * CR 115.3, 120.2: one damage clause. Each listed recipient part is dealt
+ * `amount` once; parts are of different kinds (one any-target `Ref`, one
+ * player expression, one object set), so a recipient in two parts is still
+ * dealt the clause's damage once.
+ *
+ * This interface was referenced by `PublicManifest`'s JSON-Schema
+ * via the `definition` "DamageHit".
+ */
+export interface DamageHit {
+  amount: Amount;
+  to: DamageTo[];
 }
 /**
  * CR 111.3–4: precisely defined creature tokens, never copied card definitions.

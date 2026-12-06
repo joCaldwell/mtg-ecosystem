@@ -29,9 +29,13 @@ pub fn mana_rider(node: &Node) -> Result<(), KirError> {
     match node {
         Node::Do(Verb::Damage {
             source: Ref::Source,
-            to: DamageTo::Ref { who },
-            amount,
-        }) if controller(who) && positive(amount) => Ok(()),
+            hits,
+        }) if matches!(hits.as_slice(), [DamageHit { to, amount }]
+            if matches!(to.as_slice(), [DamageTo::Ref { who }] if controller(who))
+                && positive(amount)) =>
+        {
+            Ok(())
+        }
         Node::Do(Verb::GainLife {
             player: PlayerExpr::Is { who },
             amount,

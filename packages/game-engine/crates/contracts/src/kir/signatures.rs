@@ -131,13 +131,12 @@ impl OperandClass {
         set.parts().iter().map(Self::set).collect()
     }
 
-    /// Every recipient part of a damage step (CR 120.2).
-    pub fn recipients(to: &DamageTo) -> Vec<Option<Self>> {
+    /// One recipient part of a damage step (CR 120.2).
+    pub fn recipient(to: &DamageTo) -> Option<Self> {
         match to {
-            DamageTo::Ref { who } => vec![Self::reference(who)],
-            DamageTo::Players { players } => vec![Self::player(players)],
-            DamageTo::Objects { set } => vec![Self::set(set)],
-            DamageTo::All { parts } => parts.iter().flat_map(Self::recipients).collect(),
+            DamageTo::Ref { who } => Self::reference(who),
+            DamageTo::Players { players } => Self::player(players),
+            DamageTo::Objects { set } => Self::set(set),
         }
     }
 }
@@ -641,10 +640,10 @@ pub enum Evaluated<'a> {
         player: &'a PlayerExpr,
         amount: &'a Amount,
     },
+    /// CR 120.2, 120.4: each hit has its own amount.
     Damage {
         source: &'a Ref,
-        to: &'a DamageTo,
-        amount: &'a Amount,
+        hits: &'a [DamageHit],
     },
     Counters {
         on: &'a SetExpr,
@@ -720,11 +719,11 @@ pub enum Evaluated<'a> {
 }
 
 impl<'a> Evaluated<'a> {
-    /// The quantity read at step start, when the verb names one.
+    /// The quantity read at step start, when the verb names one. Damage
+    /// names one per hit (`Damage::hits`), so it has none here.
     pub fn amount(&self) -> Option<&'a Amount> {
         match *self {
             Self::PlayerAmount { amount, .. }
-            | Self::Damage { amount, .. }
             | Self::Counters { amount, .. }
             | Self::ExistingCounters { amount, .. }
             | Self::Tokens { count: amount, .. }
@@ -738,6 +737,7 @@ impl<'a> Evaluated<'a> {
             | Self::Counter { .. }
             | Self::Shuffle { .. }
             | Self::GrantPlay { .. }
+            | Self::Damage { .. }
             | Self::Play { .. } => None,
         }
     }
@@ -790,14 +790,16 @@ impl<'a> Evaluated<'a> {
                 }
                 out
             }
-            Self::Damage { source, to, amount } => {
+            Self::Damage { source, hits } => {
                 let mut out = vec![(slot(0), OperandClass::reference(source))];
-                out.extend(
-                    OperandClass::recipients(to)
-                        .into_iter()
-                        .map(|c| (slot(1), c)),
-                );
-                out.push((slot(2), OperandClass::amount(amount)));
+                for hit in hits {
+                    out.extend(
+                        hit.to
+                            .iter()
+                            .map(|to| (slot(1), OperandClass::recipient(to))),
+                    );
+                    out.push((slot(2), OperandClass::amount(&hit.amount)));
+                }
                 out
             }
             Self::Counters { on, amount, .. } => vec![
@@ -960,9 +962,7 @@ impl Verb {
             Self::LoseLife { player, amount } => {
                 Some((&LOSS, Evaluated::PlayerAmount { player, amount }))
             }
-            Self::Damage { source, to, amount } => {
-                Some((&DAMAGE, Evaluated::Damage { source, to, amount }))
-            }
+            Self::Damage { source, hits } => Some((&DAMAGE, Evaluated::Damage { source, hits })),
             Self::PutCounters {
                 on,
                 counter,
@@ -1089,7 +1089,7 @@ pub fn distributes_player_actions(var: u32, body: &Node) -> bool {
                             .as_ref()
                             .is_none_or(|amount| amount.as_fixed().is_some())
                 }
-                Verb::Damage { amount, .. } => amount.as_fixed().is_some(),
+                Verb::Damage { hits, .. } => hits.iter().all(|hit| hit.amount.as_fixed().is_some()),
                 Verb::GainLife { player, amount }
                 | Verb::LoseLife { player, amount }
                 | Verb::Mill { player, amount, .. } => {

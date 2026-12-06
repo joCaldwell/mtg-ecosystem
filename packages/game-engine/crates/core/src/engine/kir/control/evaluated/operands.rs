@@ -1511,6 +1511,28 @@ fn evaluated_performable(txn: &RulesTxn, task: &Task, verb: &Verb) -> Result<boo
     if let Evaluated::Move { what, to } = operands {
         return txn.move_performable(task, what, to);
     }
+    // CR 120.4: the step deals damage when every hit's amount is present
+    // and some hit has a positive amount and a live recipient.
+    if let Evaluated::Damage { source, hits } = operands {
+        let mut positive = vec![];
+        for hit in hits {
+            let Resolved::Present(n) = txn.evaluated_amount(task, &hit.amount)? else {
+                return Ok(false);
+            };
+            if n > Quantity::zero() {
+                positive.push(hit);
+            }
+        }
+        if txn.damage_source_facts(task, source)?.is_none() {
+            return Ok(false);
+        }
+        for hit in positive {
+            if !txn.evaluated_recipients(task, &hit.to)?.is_empty() {
+                return Ok(true);
+            }
+        }
+        return Ok(false);
+    }
     let amount = match operands.amount() {
         Some(amount) => match txn.evaluated_amount(task, amount)? {
             Resolved::Present(n) if n > Quantity::zero() => Some(n),
@@ -1554,10 +1576,7 @@ fn evaluated_performable(txn: &RulesTxn, task: &Task, verb: &Verb) -> Result<boo
         } => {
             matches!(txn.evaluated_players(task, player)?, Resolved::Present(players) if !players.is_empty())
         }
-        Evaluated::Damage { source, to, .. } => {
-            txn.damage_source_facts(task, source)?.is_some()
-                && !txn.evaluated_recipients(task, to)?.is_empty()
-        }
+        Evaluated::Damage { .. } => unreachable!("damage returns early"),
         Evaluated::Counters { on, .. } => !txn.counter_recipients(task, on)?.is_empty(),
         Evaluated::ExistingCounters { on, players, .. } => {
             let (objects, players) = txn.existing_counter_holders(task, on, players)?;
