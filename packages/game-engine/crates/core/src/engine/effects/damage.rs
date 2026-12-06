@@ -590,6 +590,7 @@ fn apply_effect_event(
                 (
                     kernel!(InstallReplacement { rule, until: Until::EndOfTurn } @ source_block),
                     kind @ (ResolvedEffectKind::RegenerationShield { .. }
+                    | ResolvedEffectKind::MoveReplacement { .. }
                     | ResolvedEffectKind::PreventDamage { .. }),
                 ) => {
                     *source_block == effect.origin.source_block
@@ -680,6 +681,7 @@ fn apply_effect_event(
                         })
                 }
                 ResolvedEffectKind::RegenerationShield { target }
+                | ResolvedEffectKind::MoveReplacement { target, .. }
                 | ResolvedEffectKind::CombatProhibition {
                     affects: CombatProhibitionScope::Target { target },
                     ..

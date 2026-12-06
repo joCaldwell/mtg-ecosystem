@@ -1524,6 +1524,16 @@ export type VisibleEffect =
       target: VisibleTarget;
     }
   | {
+      duration: VisibleDuration;
+      effect: "move_replacement";
+      from: ZoneExpr;
+      handle: string;
+      instead: Destination;
+      origin: VisibleEffectSource;
+      target: VisibleTarget;
+      to: ZoneExpr;
+    }
+  | {
       affects: CombatProhibitionScope;
       duration: VisibleDuration;
       effect: "combat_prohibition";
@@ -1614,6 +1624,51 @@ export type VisibleDuration =
     }
   | {
       duration: "indefinite";
+    };
+/**
+ * This interface was referenced by `SeatResume`'s JSON-Schema
+ * via the `definition` "Destination".
+ */
+export type Destination =
+  | {
+      to: "exile";
+    }
+  | {
+      to: "exile_until_source_leaves";
+    }
+  | {
+      to: "exile_linked_to_source";
+    }
+  | {
+      to: "owner_hand";
+    }
+  | {
+      to: "owner_library_top";
+    }
+  | {
+      to: "owner_library_bottom";
+    }
+  | {
+      to: "owner_library_bottom_random";
+    }
+  | {
+      to: "owner_library_shuffled";
+    }
+  | {
+      to: "one_tapped_rest_owner_hand";
+    }
+  | {
+      to: "owner_graveyard";
+    }
+  | {
+      controller: PlayerExpr;
+      tapped?: boolean;
+      to: "battlefield";
+    }
+  | {
+      exile_on_leave: boolean;
+      haste: boolean;
+      to: "battlefield_with_effects";
     };
 /**
  * CR 611.2c: a rules restriction can name one exact object or apply to a
@@ -2264,51 +2319,6 @@ export type DamageTo =
   | {
       parts: DamageTo[];
       to: "all";
-    };
-/**
- * This interface was referenced by `SeatResume`'s JSON-Schema
- * via the `definition` "Destination".
- */
-export type Destination =
-  | {
-      to: "exile";
-    }
-  | {
-      to: "exile_until_source_leaves";
-    }
-  | {
-      to: "exile_linked_to_source";
-    }
-  | {
-      to: "owner_hand";
-    }
-  | {
-      to: "owner_library_top";
-    }
-  | {
-      to: "owner_library_bottom";
-    }
-  | {
-      to: "owner_library_bottom_random";
-    }
-  | {
-      to: "owner_library_shuffled";
-    }
-  | {
-      to: "one_tapped_rest_owner_hand";
-    }
-  | {
-      to: "owner_graveyard";
-    }
-  | {
-      controller: PlayerExpr;
-      tapped?: boolean;
-      to: "battlefield";
-    }
-  | {
-      exile_on_leave: boolean;
-      haste: boolean;
-      to: "battlefield_with_effects";
     };
 /**
  * This interface was referenced by `SeatResume`'s JSON-Schema

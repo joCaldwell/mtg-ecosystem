@@ -35,6 +35,7 @@ mod granted_triggered;
 mod history_operand;
 mod host_events;
 mod impulse_draw;
+mod installed_move_replacement;
 mod installed_rules;
 mod keywords;
 mod library;

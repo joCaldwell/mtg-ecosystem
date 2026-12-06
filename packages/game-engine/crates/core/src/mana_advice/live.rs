@@ -426,6 +426,7 @@ fn stable_production(
             // state a tap changes; each life payment it forbids is already
             // unoffered.
             VisibleEffect::RegenerationShield { .. }
+            | VisibleEffect::MoveReplacement { .. }
             | VisibleEffect::CombatProhibition { .. }
             | VisibleEffect::PreventDamage { .. }
             | VisibleEffect::AdditionalLandPlays { .. }

@@ -2289,6 +2289,7 @@ export type Capability =
       | "counter_stack_object_v1"
       | "retarget_spell_v1"
       | "regeneration_shield_v1"
+      | "resolved_move_replacement_v1"
       | "controlled_creature_spell_copy_v1"
       | "tap_source_cost_v1"
       | "pay_life_cost_v1"
