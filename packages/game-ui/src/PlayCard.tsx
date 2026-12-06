@@ -260,7 +260,7 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, style
       style={{ '--game-tuck': tucked.length - index } as CSSProperties} />)}
     {children}
     <div className={styles.card} data-play-card="" data-play-id={card.id} data-selected={selected || undefined} data-text={showText || undefined}
-      data-candidate={candidate ? candidate.picked ? 'picked' : '' : undefined}
+      data-candidate={candidate && !candidate.quiet ? candidate.picked ? 'picked' : '' : undefined}
       data-counting={counting || undefined} data-lit={lit} ref={cardRef}
       role="button" tabIndex={0} aria-label={cardLabel(card, selected, ids.length, attacks, candidate)}
       draggable={draggable}

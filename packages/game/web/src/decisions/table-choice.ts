@@ -91,7 +91,8 @@ function verbFor(c: Candidate, target: boolean): string {
 
 /** Null when the table cannot offer the pick plainly, including when two
  * choices on one card (or two prompt buttons) would read the same even
- * with core's source text: the compact form then shows each in full.
+ * with core's source text: the compact form then shows each in full. An
+ * activated or mana ability always carries its source text.
  * Identical texts on different permitted source objects stay apart. */
 export function tablePick(request: Decision, labels: readonly Label[], context: DecisionContext | null | undefined): TablePick | null {
   const shape = tableShape(request);
@@ -104,7 +105,9 @@ export function tablePick(request: Decision, labels: readonly Label[], context: 
     // Several target slots: each names its spec's slot (CR 601.2c), "Target 2".
     const verb = ordered ? 'Order' : slot.role.role === 'target' && targets > 1 ? targetName(slot.role.spec) : c ? verbFor(c, slot.role.role === 'target') : 'Choose';
     const backed = option.oracle !== undefined;
-    return { index, slot: i, verb, label: option.label,
+    // An ability names what it does: core's line for it, such as "{T}: Draw a card."
+    const ability = c?.candidate === 'action' && (c.action.action === 'activate_ability' || c.action.action === 'activate_mana');
+    return { index, slot: i, verb, label: option.label, ability,
       handle: candidateHandle(c, context, index), source: context?.candidates?.[index]?.source?.text ?? null,
       sourceName: backed && option.detail ? option.detail : null, object: option.object ?? null, oracle: option.oracle ?? null };
   }));
@@ -119,8 +122,8 @@ export function tablePick(request: Decision, labels: readonly Label[], context: 
     }).map((o) => JSON.stringify([o.handle, o.label])));
   };
   const first = clash(drafted);
-  const options: TableOption[] = drafted.map(({ source, ...o }) =>
-    first.has(JSON.stringify([o.handle, o.label])) && source ? { ...o, label: `${o.label}: ${source}` } : o);
+  const options: TableOption[] = drafted.map(({ source, ability, ...o }) =>
+    (ability || first.has(JSON.stringify([o.handle, o.label]))) && source ? { ...o, label: `${o.label}: ${source}` } : o);
   if (clash(options).size) return null;
   const only = shape.slots.length === 1 ? shape.slots[0]! : null;
   const pass = options.find((option) => request.candidates[option.index]?.candidate === 'action'
@@ -146,6 +149,42 @@ export function offeredPass(request: Decision): number | null {
  * for it: a spell's object handle to its stack entry's card. */
 export function onTableHandles(pick: TablePick, aliases: ReadonlyMap<string, string>): TablePick {
   return { ...pick, options: pick.options.map((o) => o.handle && aliases.has(o.handle) ? { ...o, handle: aliases.get(o.handle)! } : o) };
+}
+
+/** An option's text in the row above the hand and in a card's hover list:
+ * a source-backed candidate names its source card. */
+export function optionText(option: Pick<TableOption, 'label' | 'sourceName'>): string {
+  return option.sourceName ? `${option.label} — ${option.sourceName}` : option.label;
+}
+
+/** One action a card offers, as its hover list shows it. */
+export interface CardOffer {
+  readonly label: string;
+  /** Activating a mana ability: listed last, quieter. */
+  readonly mana: boolean;
+}
+
+/** What a card's options say before it is clicked. `quiet` when, while
+ * holding priority, every option on it activates a mana ability: core
+ * offers those as their own `activate_mana` action (CR 605.1a, 605.3a),
+ * apart from `activate_ability`, so a land that only taps for mana does
+ * not glow, while one with any other action does. A click still activates
+ * it. `offers` lists each distinct action candidate (a cast, a play, an
+ * ability), mana abilities last; a target or other choice lists none. */
+export function cardOffers(request: Decision, options: readonly TableOption[]): { quiet: boolean; offers: CardOffer[] } {
+  const action = (option: TableOption) => {
+    const c = request.candidates[option.index];
+    return c?.candidate === 'action' ? c.action.action : null;
+  };
+  const seen = new Set<number>();
+  const offers = options.flatMap((option) => {
+    const kind = action(option);
+    if (kind === null || seen.has(option.index)) return [];
+    seen.add(option.index);
+    return [{ label: optionText(option), mana: kind === 'activate_mana' }];
+  });
+  return { quiet: request.reason.reason === 'priority' && options.length > 0 && options.every((option) => action(option) === 'activate_mana'),
+    offers: [...offers.filter((offer) => !offer.mana), ...offers.filter((offer) => offer.mana)] };
 }
 
 /** Picks drafted on the table, one list per slot. */
