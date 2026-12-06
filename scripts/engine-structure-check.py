@@ -342,12 +342,11 @@ def topology_errors(root):
 
 def artifact_reason(path, size, prefix):
     parts = Path(path).parts
-    sdk_output = (
-        path.startswith(('packages/game-server/sdk/dist/', 'packages/game-server/sdk/generated/'))
-        or path == 'packages/game/generated/sdk-identity.ts'
-    )
+    # The SDK's dist/ and generated/ are built from the tracked schema export
+    # (packages/game-server/sdk/AGENTS.md); only the product's schema identity
+    # pin, rewritten by prepare-fixtures, is tracked generated output.
     blocked_parts = {'target', 'node_modules', '.scryfall-cache', '__pycache__'}
-    if not sdk_output:
+    if path != 'packages/game/generated/sdk-identity.ts':
         blocked_parts.update(('dist', 'generated'))
     if blocked_parts.intersection(parts):
         return 'generated/cache directory'

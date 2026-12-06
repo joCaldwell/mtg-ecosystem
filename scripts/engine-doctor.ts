@@ -60,6 +60,16 @@ export function inspectEngine(options: Options): Check[] {
       try { good = fs.realpathSync(path.join(root, "node_modules/@mtg-ecosystem", name)) === fs.realpathSync(path.join(root, "packages", name)); } catch { /* Missing workspace. */ }
       add(`workspace ${name}`, good ? "ok" : "fail", good ? "linked to this worktree" : "missing or points outside this worktree", good ? undefined : "Run sh scripts/engine-bootstrap.sh.");
     }
+    // The gate builds the SDK from the tracked schema with the SDK's own lock.
+    const sdk = path.join(root, "packages/game-server/sdk");
+    const sdkLock = JSON.parse(fs.readFileSync(path.join(sdk, "package-lock.json"), "utf8"));
+    for (const name of ["ajv", "esbuild", "json-schema-to-typescript", "typescript"]) {
+      const expected = sdkLock.packages[`node_modules/${name}`]?.version;
+      let found: string | undefined;
+      try { found = JSON.parse(fs.readFileSync(path.join(sdk, "node_modules", name, "package.json"), "utf8")).version; } catch { /* Actionable missing dependency below. */ }
+      const good = !!expected && found === expected;
+      add(`SDK dependency ${name}`, good ? "ok" : "fail", `locked ${expected ?? "missing"}; found ${found ?? "missing"}`, good ? undefined : "Run sh scripts/engine-bootstrap.sh.");
+    }
   }
 
   const freeBytes = options.freeBytes ?? ((directory: string) => {
