@@ -67,6 +67,8 @@ fn credit(game: &mut Game, source: ObjectId) -> ManaActivationReceipt {
         spent: Default::default(),
         spent_restricted: vec![],
         sacrificed: false,
+        sacrifice_handles: None,
+        chosen_sacrifice: None,
         written_taps: vec![],
         ability: ManaAbilityIdentity::Intrinsic { color: Color::U },
         cost_events: vec![tap],

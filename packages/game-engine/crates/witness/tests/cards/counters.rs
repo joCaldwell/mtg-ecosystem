@@ -1073,9 +1073,15 @@ fn mana_undo_receipt_counter_kinds_are_admitted() {
         p.source.object.incarnation += 1;
     }
     let err = forged.validate_state().unwrap_err();
-    assert!(err.contains("mana receipt source mismatch"), "{err}");
+    assert!(
+        err.contains("invalid mana receipt permanent facts"),
+        "{err}"
+    );
     let err = restore_rejection(&forged, |_| {});
-    assert!(err.contains("mana receipt source mismatch"), "{err}");
+    assert!(
+        err.contains("invalid mana receipt permanent facts"),
+        "{err}"
+    );
     // Matching stale incarnation on a retained physical definition still validates identity.
     let mut forged = g.fork();
     if let Frame::Mana { cast } | Frame::Payment { cast, .. } = &mut forged.state.rules.frame {
