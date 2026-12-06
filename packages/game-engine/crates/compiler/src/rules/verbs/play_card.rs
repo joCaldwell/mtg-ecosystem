@@ -224,9 +224,15 @@ fn bare_spell(filter: &ast::ObjectFilter) -> bool {
     ) && crate::operands::present_fields(filter) == ["cls"]
 }
 
-/// CR 614.1a: "If that spell would be put into [your/a] graveyard, exile it
-/// instead." following a resolution cast names the spell that cast made.
-pub(crate) fn spell_graveyard_exile(effect: &ast::EffectCreateReplacement) -> bool {
+/// The two subjects proved for an exile-on-move replacement (CR 614.1a).
+pub(crate) enum MoveExile<'a> {
+    CastSpell,
+    BattlefieldTarget(&'a ast::ObjectRef),
+}
+
+pub(crate) fn move_exile(
+    effect: &ast::EffectCreateReplacement,
+) -> Result<MoveExile<'_>, &'static str> {
     use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
     let ast::EffectCreateReplacement {
         optional,
@@ -244,9 +250,8 @@ pub(crate) fn spell_graveyard_exile(effect: &ast::EffectCreateReplacement) -> bo
         || for_each.is_some()
         || for_each_beyond.is_some()
         || for_each_vote.is_some()
-        || duration.is_some()
     {
-        return false;
+        return Err("replacement");
     }
     let ast::ReplacementInstruction {
         event,
@@ -256,7 +261,7 @@ pub(crate) fn spell_graveyard_exile(effect: &ast::EffectCreateReplacement) -> bo
         replace,
     } = &**replacement;
     let ast::ReplacementEvent::MoveZone(event) = &**event else {
-        return false;
+        return Err("replacement");
     };
     let ast::ReplacementEventMoveZone {
         what,
@@ -265,18 +270,8 @@ pub(crate) fn spell_graveyard_exile(effect: &ast::EffectCreateReplacement) -> bo
         not_controlled_by_before,
         resolving,
     } = &**event;
-    let that_spell = matches!(&**what, ast::ObjectRef::That(that)
-        if that.plural.is_none()
-            && that.filter.cls == Some(ast::ObjectFilterCls::Spell)
-            && crate::operands::present_fields(&that.filter) == ["cls"]);
-    let to_graveyard = to.as_deref().is_some_and(|to| {
-        to.zone == ast::Zone::Graveyard
-            && to.position.is_none()
-            && to.depth.is_none()
-            && matches!(to.owner.as_deref(), None | Some(Owner::Your))
-    });
     let ast::ReplacementInstructionReplace::Effects(replace) = &**replace else {
-        return false;
+        return Err("replacement");
     };
     let exile_it = matches!(replace.effects.as_slice(), [sentence]
         if sentence.condition.is_none()
@@ -295,30 +290,107 @@ pub(crate) fn spell_graveyard_exile(effect: &ast::EffectCreateReplacement) -> bo
                     && exile.who.is_none()
                     && matches!(&*exile.what, ast::ObjectRef::ReplacementEventObject(object)
                         if object.role == ast::ObjectRefReplacementEventObjectRole::Affected)));
-    *occurrence == ast::EffectCreateDelayedTriggerOccurrence::Each
-        && condition.is_none()
-        && optional.is_none()
-        && from.is_none()
-        && not_controlled_by_before.is_none()
-        && resolving.is_none()
-        && that_spell
-        && to_graveyard
-        && exile_it
+    if *occurrence != ast::EffectCreateDelayedTriggerOccurrence::Each
+        || condition.is_some()
+        || optional.is_some()
+        || not_controlled_by_before.is_some()
+        || resolving.is_some()
+        || !exile_it
+    {
+        return Err("replacement");
+    }
+    let to = to.as_deref().ok_or("move_destination:missing")?;
+    if to.zone != ast::Zone::Graveyard || to.position.is_some() || to.depth.is_some() {
+        return Err("move_destination");
+    }
+    if from.is_none()
+        && duration.is_none()
+        && matches!(to.owner.as_deref(), None | Some(Owner::Your))
+        && matches!(&**what, ast::ObjectRef::That(that)
+            if that.plural.is_none()
+                && that.filter.cls == Some(ast::ObjectFilterCls::Spell)
+                && crate::operands::present_fields(&that.filter) == ["cls"])
+    {
+        return Ok(MoveExile::CastSpell);
+    }
+    if !matches!(from.as_deref(), Some(ast::ObjectFilterZoneChangeHistoryFrom::ZoneRef(zone))
+        if zone.zone == ast::Zone::Battlefield
+            && zone.position.is_none() && zone.depth.is_none() && zone.owner.is_none())
+        || to.owner.is_some()
+    {
+        return Err("move_zones");
+    }
+    if !matches!(
+        duration.as_deref(),
+        Some(ast::Duration::ThisTurn(_) | ast::Duration::EndOfTurn(_))
+    ) {
+        return Err("move_duration");
+    }
+    match what.as_ref() {
+        ast::ObjectRef::That(that) if that.plural.is_none() => {
+            Ok(MoveExile::BattlefieldTarget(what))
+        }
+        ast::ObjectRef::Filter(filter) if filter.filter.damage_history.is_some() => {
+            Err("move_subject:damage_result")
+        }
+        ast::ObjectRef::Filter(_) => Err("move_subject:characteristics"),
+        ast::ObjectRef::It(_) => Err("move_subject:conditional"),
+        _ => Err("move_subject"),
+    }
+}
+
+pub(super) fn lower_move_exile(
+    cx: &mut StepCx<'_>,
+    effect: &ast::EffectCreateReplacement,
+) -> Result<Instruction, Failure> {
+    let what = match move_exile(effect).map_err(|code| step("create-replacement", code))? {
+        MoveExile::CastSpell => return lower_graveyard_exile(cx),
+        MoveExile::BattlefieldTarget(what) => what,
+    };
+    uncounted(cx)?;
+    if cx.context != Context::Spell {
+        return Err(step("create-replacement", "move_context"));
+    }
+    let [spec] = cx.program.targets.as_slice() else {
+        return Err(step("create-replacement", "move_subject:multiple_slots"));
+    };
+    if spec.announcement.optional
+        || !matches!(
+            spec.domain,
+            TargetDomain::BattlefieldPermanent | TargetDomain::ControlledBattlefieldPermanent
+        )
+    {
+        return Err(step("create-replacement", "move_subject:target"));
+    }
+    let object = referent::permanent(cx, what)
+        .map_err(|_| step("create-replacement", "move_subject:ambiguous"))?;
+    if object != (Ref::Target { slot: spec.slot }) {
+        return Err(step("create-replacement", "move_subject:target"));
+    }
+    Ok(cx.act(Verb::InstallReplacement {
+        rule: kir::ReplacementRule::Move {
+            affects: kir::Scope::Matching {
+                filter: Pred(vec![Atom::Is { object }]),
+                member: None,
+            },
+            from: Some(kir::ZoneExpr::Battlefield),
+            to: kir::ZoneExpr::Graveyards,
+            instead: Destination::Exile,
+        },
+        until: kir::Until::EndOfTurn,
+    }))
 }
 
 /// The replacement sentence folds into the immediately preceding cast:
 /// each spell cast this way is exiled instead of going to a graveyard.
-pub(super) fn lower_graveyard_exile(
-    cx: &mut StepCx<'_>,
-    effect: &ast::EffectCreateReplacement,
-) -> Result<Instruction, Failure> {
+fn lower_graveyard_exile(cx: &mut StepCx<'_>) -> Result<Instruction, Failure> {
     let previous = cx
         .program
         .instructions
         .get(cx.floor.instructions..)
         .and_then(<[Instruction]>::last)
         .and_then(Instruction::verb);
-    if !spell_graveyard_exile(effect) || !matches!(previous, Some(Verb::Play { .. })) {
+    if !matches!(previous, Some(Verb::Play { .. })) {
         return Err(step("create-replacement", "replacement"));
     }
     let Instruction::Kernel { node, .. } = cx.program.instructions.pop().expect("checked cast");

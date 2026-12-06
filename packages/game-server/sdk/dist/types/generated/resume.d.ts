@@ -1507,33 +1507,6 @@ export type PayStep =
       step: "spend";
     };
 /**
- * An event operand read by a trigger, as permitted for the chooser.
- *
- * This interface was referenced by `SeatResume`'s JSON-Schema
- * via the `definition` "TriggerEventRead".
- */
-export type TriggerEventRead =
-  | {
-      gone?: true;
-      kind: "object";
-      object: string;
-      role: EventObjectRole;
-    }
-  | {
-      kind: "player";
-      player: number;
-      role: EventPlayerRole;
-    }
-  | {
-      amount: ExactQuantity;
-      kind: "amount";
-    }
-  | {
-      gone?: true;
-      kind: "stack";
-      stack: string;
-    };
-/**
  * This interface was referenced by `SeatResume`'s JSON-Schema
  * via the `definition` "DecisionSourceKind".
  */
@@ -1549,6 +1522,16 @@ export type VisibleEffect =
       handle: string;
       origin: VisibleEffectSource;
       target: VisibleTarget;
+    }
+  | {
+      duration: VisibleDuration;
+      effect: "move_replacement";
+      from: ZoneExpr;
+      handle: string;
+      instead: Destination;
+      origin: VisibleEffectSource;
+      target: VisibleTarget;
+      to: ZoneExpr;
     }
   | {
       affects: CombatProhibitionScope;
@@ -1641,6 +1624,51 @@ export type VisibleDuration =
     }
   | {
       duration: "indefinite";
+    };
+/**
+ * This interface was referenced by `SeatResume`'s JSON-Schema
+ * via the `definition` "Destination".
+ */
+export type Destination =
+  | {
+      to: "exile";
+    }
+  | {
+      to: "exile_until_source_leaves";
+    }
+  | {
+      to: "exile_linked_to_source";
+    }
+  | {
+      to: "owner_hand";
+    }
+  | {
+      to: "owner_library_top";
+    }
+  | {
+      to: "owner_library_bottom";
+    }
+  | {
+      to: "owner_library_bottom_random";
+    }
+  | {
+      to: "owner_library_shuffled";
+    }
+  | {
+      to: "one_tapped_rest_owner_hand";
+    }
+  | {
+      to: "owner_graveyard";
+    }
+  | {
+      controller: PlayerExpr;
+      tapped?: boolean;
+      to: "battlefield";
+    }
+  | {
+      exile_on_leave: boolean;
+      haste: boolean;
+      to: "battlefield_with_effects";
     };
 /**
  * CR 611.2c: a rules restriction can name one exact object or apply to a
@@ -2291,51 +2319,6 @@ export type DamageTo =
   | {
       parts: DamageTo[];
       to: "all";
-    };
-/**
- * This interface was referenced by `SeatResume`'s JSON-Schema
- * via the `definition` "Destination".
- */
-export type Destination =
-  | {
-      to: "exile";
-    }
-  | {
-      to: "exile_until_source_leaves";
-    }
-  | {
-      to: "exile_linked_to_source";
-    }
-  | {
-      to: "owner_hand";
-    }
-  | {
-      to: "owner_library_top";
-    }
-  | {
-      to: "owner_library_bottom";
-    }
-  | {
-      to: "owner_library_bottom_random";
-    }
-  | {
-      to: "owner_library_shuffled";
-    }
-  | {
-      to: "one_tapped_rest_owner_hand";
-    }
-  | {
-      to: "owner_graveyard";
-    }
-  | {
-      controller: PlayerExpr;
-      tapped?: boolean;
-      to: "battlefield";
-    }
-  | {
-      exile_on_leave: boolean;
-      haste: boolean;
-      to: "battlefield_with_effects";
     };
 /**
  * This interface was referenced by `SeatResume`'s JSON-Schema
@@ -3351,10 +3334,8 @@ export interface DecisionContext {
  * via the `definition` "CandidateLabel".
  */
 export interface CandidateLabel {
-  event_reads?: TriggerEventRead[];
   source?: DecisionSource | null;
   text: string;
-  trigger_source?: TriggerSourceRef;
 }
 /**
  * This interface was referenced by `SeatResume`'s JSON-Schema
@@ -3366,19 +3347,6 @@ export interface DecisionSource {
   object?: string | null;
   oracle_id: string;
   text: string;
-}
-/**
- * The exact object publicly bound to a granted trigger.
- *
- * This interface was referenced by `SeatResume`'s JSON-Schema
- * via the `definition` "TriggerSourceRef".
- */
-export interface TriggerSourceRef {
-  /**
-   * Present exactly when the former handle has no row in this view.
-   */
-  gone?: true;
-  object: string;
 }
 /**
  * This interface was referenced by `SeatResume`'s JSON-Schema

@@ -27,6 +27,7 @@
 //! The delayed death sample retains its watched battlefield incarnation.
 //! A graveyard cast keeps its original slot and a nonempty pile.
 //! A written mana tap saves an in-progress choice and the settled member receipts.
+//! A resolving move replacement retains the announced permanent incarnation.
 use super::*;
 use mtg_contracts::kir::{Atom, Pred};
 use mtg_contracts::{canonical, sha256};
@@ -36,11 +37,11 @@ use std::collections::BTreeSet;
 
 const OBSERVATION_PIN: (u32, &str) = (
     119,
-    "b9dd6b0fecf5a8cae9332d48e5bf95d79c7b18a3c1b0fefc0d36d20043354d84",
+    "7f7dd6c48f91a0d7f53aadc07629ffbac36de3a7390a947a5e3061fef5eef196",
 );
 const SNAPSHOT_PIN: (u32, &str) = (
     151,
-    "83c848cdf83291c1a10b225ab89652fe6cf44ee71a31e26ad9389d12b945395d",
+    "1995cd4a89933c4499178f174e22192935c8e73025c8c59323b9fe188bf44525",
 );
 const WORK_PIN: (u32, &str) = (
     71,
@@ -2552,6 +2553,92 @@ fn retarget_shapes() -> [String; 2] {
     [pending, g.snapshot().unwrap()]
 }
 
+fn installed_move_replacement_shape(nested: bool) -> Game {
+    use mtg_contracts::Instruction;
+    use mtg_contracts::kir::{
+        Cond, Destination, Node, Ref, ReplacementRule, Scope, Until, Verb, ZoneExpr,
+    };
+
+    let mut catalog = FixtureCatalog::Witness.get().clone();
+    let spell = catalog
+        .definitions
+        .iter_mut()
+        .find(|definition| definition.name == "Unsummon")
+        .unwrap();
+    spell.source_labels = None;
+    let program = spell.spell.as_mut().unwrap();
+    program.targets[0].filter = Some(PermanentFilter::any());
+    let install = Node::Do(Verb::InstallReplacement {
+        rule: ReplacementRule::Move {
+            affects: Scope::Matching {
+                filter: Pred(vec![Atom::Is {
+                    object: Ref::Target { slot: 0 },
+                }]),
+                member: None,
+            },
+            from: Some(ZoneExpr::Battlefield),
+            to: ZoneExpr::Graveyards,
+            instead: Destination::Exile,
+        },
+        until: Until::EndOfTurn,
+    });
+    let node = if nested {
+        Node::If {
+            condition: Cond::Satisfies {
+                object: Ref::Target { slot: 0 },
+                filter: Pred(vec![Atom::Type {
+                    kind: CardKind::Artifact,
+                }]),
+            },
+            then: Box::new(install),
+            otherwise: None,
+        }
+    } else {
+        install
+    };
+    program.instructions = vec![Instruction::Kernel {
+        node,
+        source_block: 0,
+    }];
+    spell.capabilities = spell.requirements();
+    let mut game = Game::new(
+        Board::new(catalog, "snapshot-installed-move-replacement")
+            .seats(2)
+            .step(TurnStep::PrecombatMain)
+            .permanent_or_hand("Unsummon", 0, 0, true)
+            .permanent_or_hand("Sol Ring", 1, 1, false)
+            .permanent_or_hand("Island", 0, 0, false)
+            .libraries("Island", 4)
+            .prepare(),
+    );
+    Driver::cast(&mut game, CardId(0));
+    let target = Driver::object(&game, 1);
+    Driver::pick_object(&mut game, target);
+    Driver::pay(&mut game, &[2]);
+    for _ in 0..game.live_players().len() {
+        Driver::pass(&mut game);
+    }
+    Driver::request(&mut game, u64::MAX);
+    let value: Value = serde_json::from_str(&game.snapshot().unwrap()).unwrap();
+    let [effect] = value["state"]["effects"].as_array().unwrap().as_slice() else {
+        panic!("expected one installed replacement");
+    };
+    assert_eq!(
+        effect["kind"]["target"],
+        serde_json::to_value(target).unwrap()
+    );
+    if nested {
+        assert_eq!(effect["origin"]["path"], serde_json::json!([0]));
+    }
+    assert_restorable(&game);
+    game
+}
+
+#[test]
+fn nested_installed_move_replacement_restores() {
+    installed_move_replacement_shape(true);
+}
+
 #[test]
 fn snapshot_shape_fingerprint_is_pinned_to_snapshot_version() {
     // Games are chained as heap `Vec`s, never inline arrays: an inline array
@@ -2578,6 +2665,7 @@ fn snapshot_shape_fingerprint_is_pinned_to_snapshot_version() {
             registered_move_capture(),
             registered_exile_capture(),
             registered_death_watch(),
+            installed_move_replacement_shape(false),
             restricted_mana_pool(),
             suspended_copy_targets(),
             suspended_repeated_mana(),

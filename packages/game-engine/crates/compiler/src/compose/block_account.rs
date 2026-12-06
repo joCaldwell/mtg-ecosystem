@@ -940,7 +940,7 @@ fn admitted_effect(effect: &ast::Effect) -> bool {
     use ast::Effect as E;
     match effect {
         E::Variant25(change) => matches!(change.effect, ast::EffectVariant25Effect::Transform),
-        E::CreateReplacement(replacement) => crate::rules::spell_graveyard_exile(replacement),
+        E::CreateReplacement(replacement) => crate::rules::move_exile(replacement).is_ok(),
         E::Variant53(status) => matches!(status.effect, ast::EffectVariant53Effect::BecomeMonarch),
         _ => matches!(
             effect,
@@ -3326,6 +3326,11 @@ impl<'a> Walker<'a> {
                 {
                     self.refer(path.to_owned(), step_result(cast, StepResultRole::Objects));
                 }
+                Reference::Object(ObjectRef::ReplacementEventObject(_))
+                    if let Some(affected) = self.installed_move_target(path) =>
+                {
+                    self.refer(path.to_owned(), affected);
+                }
                 _ => return Err(Decline(format!("ref:{}", printed_ref.unwrap_or("object")))),
             }
         } else if let Some(printed) = printed_ref {
@@ -3769,6 +3774,19 @@ impl<'a> Walker<'a> {
         Ok(())
     }
 
+    /// CR 614.1a: the consequence refers to the exact subject of the proposed move.
+    fn installed_move_target(&self, path: &str) -> Option<ResolvedRef> {
+        let subject = self.paths.installed_move_subject(path)?;
+        self.out.iter().find_map(|entry| match entry {
+            RefEntry::Ref(row)
+                if row.path == subject && matches!(row.r#ref.as_ref(), ResolvedRef::Target(_)) =>
+            {
+                Some(row.r#ref.as_ref().clone())
+            }
+            _ => None,
+        })
+    }
+
     /// CR 608.2g, 614.1a: in "If that spell would be put into a graveyard,
     /// exile it instead." right after a sentence that casts a card while
     /// resolving, "that spell" is the spell that cast made.
@@ -3784,8 +3802,10 @@ impl<'a> Walker<'a> {
             .map(|k| format!("{previous}/steps/{k}"))
             .take_while(|step| self.paths.effect(step).is_some())
             .last()?;
-        (crate::rules::spell_graveyard_exile(replacement)
-            && matches!(self.paths.effect(&last), Some(ast::Effect::PlayCard(_))))
+        (matches!(
+            crate::rules::move_exile(replacement),
+            Ok(crate::rules::MoveExile::CastSpell)
+        ) && matches!(self.paths.effect(&last), Some(ast::Effect::PlayCard(_))))
         .then_some(last)
     }
 }

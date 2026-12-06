@@ -1,7 +1,7 @@
 use super::*;
 use mtg_contracts::kir::{
-    CombatProhibitionScope, CombatRequirement, Cond, DamageKindFilter, PlayAction, PlayZone,
-    PlayerAction, Pred, SubtypeFamily, SubtypeOp,
+    CombatProhibitionScope, CombatRequirement, Cond, DamageKindFilter, Destination, PlayAction,
+    PlayZone, PlayerAction, Pred, SubtypeFamily, SubtypeOp, ZoneExpr,
 };
 /// CR 611.2c-d, 608.2h: one change of a resolved continuous effect, as the
 /// KIR `Change` it came from with each amount read once at resolution and
@@ -168,6 +168,15 @@ visible_effects! {
     RegenerationShield(handle) {
         origin: VisibleEffectSource<O> => nested,
         target: VisibleTarget<O> => nested,
+        duration: VisibleDuration,
+    },
+    // CR 614.1a, 400.7: a move of the announced incarnation is redirected.
+    MoveReplacement(handle) {
+        origin: VisibleEffectSource<O> => nested,
+        target: VisibleTarget<O> => nested,
+        from: ZoneExpr,
+        to: ZoneExpr,
+        instead: Destination,
         duration: VisibleDuration,
     },
     CombatProhibition(handle) {
