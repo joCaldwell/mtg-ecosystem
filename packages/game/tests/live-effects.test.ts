@@ -124,7 +124,7 @@ test('every duration is said, with the current turn as "this"', () => {
   assert.deepEqual(ends({ duration: 'end_of_combat', turn: 4 }), ['combat', 'Until end of combat, turn 4', 'until end of combat, turn 4', false]);
   assert.deepEqual(ends({ duration: 'until_turn_of', player: 0 }), ['until', 'Until your next turn', 'until your next turn', false]);
   assert.deepEqual(ends({ duration: 'until_turn_of', player: 2 }), ['until', 'Until Seat 3’s next turn', 'until Seat 3’s next turn', false]);
-  assert.deepEqual(ends({ duration: 'through_turn_of', player: 1 }), ['until', 'Through Seat 2’s next turn', 'through Seat 2’s next turn', false]);
+  assert.deepEqual(ends({ duration: 'through_turn_of', player: 1, turn: 4 }), ['until', 'Through Seat 2’s next turn', 'through Seat 2’s next turn', false]);
   assert.deepEqual(ends({ duration: 'as_long_as', pending: false, cond: { cond: 'satisfies', object: { ref: 'source' }, filter: [{ atom: 'tapped' }] } }),
     ['while', 'While Source Card is tapped', 'while Source Card is tapped', false]);
   assert.deepEqual(ends({ duration: 'as_long_as', pending: true, cond: { cond: 'satisfies', object: { ref: 'source' }, filter: [{ atom: 'untapped' }] } }),
@@ -241,8 +241,8 @@ test('unrenderable shapes read as a generic phrase naming the source', () => {
 
 test('review cases: unsure durations, spent permissions and object-only prevention read generically', () => {
   // CR 611.2a: during the named player's own turn the effect may end this
-  // turn or next; the view does not carry the turn it began.
-  const through = (active: number) => liveEffect(effect('regeneration_shield', { target: target('a') }, { duration: 'through_turn_of', player: 1 }), { ...names, active });
+  // turn or next; this label does not read the turn it was made in.
+  const through = (active: number) => liveEffect(effect('regeneration_shield', { target: target('a') }, { duration: 'through_turn_of', player: 1, turn: 4 }), { ...names, active });
   assert.deepEqual([through(0).endsLabel, through(0).ends], ['Through Seat 2’s next turn', 'until']);
   assert.deepEqual([through(1).endsLabel, through(1).duration, through(1).ends], ['Until a turn ends', 'until a turn ends', 'until']);
 
