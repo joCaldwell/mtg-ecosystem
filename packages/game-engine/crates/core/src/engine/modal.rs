@@ -403,10 +403,10 @@ fn validate_modes(txn: &RulesTxn, entry: &StackInstance) -> Result<(), String> {
             if !modal.allows_selection(mask, evidence.passed) {
                 return Err("mode selection outside its announced condition range".into());
             }
-            // After a mana activation changes the board, a standalone restore
-            // checks only the receipt's bounds and consistency. Replay is
-            // what proves the historical announcement. A child mana procedure
-            // may already have paid before it supplies its parent's receipt.
+            // Mana activations and player departures (CR 800.4a) can change
+            // the board after the mode was chosen. A child mana procedure
+            // can also have paid before it supplies its parent's receipt.
+            // In those cases replay authenticates the historical read.
             let before_mana = match &txn.state.rules.frame {
                 Frame::AnnounceX { cast }
                 | Frame::HybridCost { cast }
@@ -420,7 +420,16 @@ fn validate_modes(txn: &RulesTxn, entry: &StackInstance) -> Result<(), String> {
                 }
                 _ => false,
             };
-            if before_mana && txn.condition_evidence(&context, &range.condition)? != *evidence {
+            let has_departure = txn
+                .state
+                .rules
+                .players
+                .iter()
+                .any(|p| p.status == PlayerStatus::Left);
+            if before_mana
+                && !has_departure
+                && txn.condition_evidence(&context, &range.condition)? != *evidence
+            {
                 return Err("mode condition differs from the announcement board".into());
             }
             Ok(())
