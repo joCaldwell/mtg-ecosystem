@@ -1935,7 +1935,8 @@ export type Scope =
 /**
  * CR 611.2a-c: a rule a resolving instruction installs for a duration.
  * Each arm carries the payload of the static rule it shares readers with
- * (`StaticRule::PlayerRestriction`, `DamageCantBePrevented`). The affected
+ * (`StaticRule::PlayerRestriction`, `DamageCantBePrevented`,
+ * `ActivationProhibition`). The affected
  * players are read once, as the rule is installed (CR 608.2h); the compiler
  * admits only player sets no game event can grow, since a rules-changing
  * effect is not locked to its first players (CR 611.2c).
@@ -1952,6 +1953,11 @@ export type InstallableRule =
   | {
       event: DamageEvent;
       rule: "damage_cant_be_prevented";
+    }
+  | {
+      abilities: ActivationBan;
+      affects: Ref;
+      rule: "activation";
     };
 /**
  * CR 101.2: an action a player rule says a player can't take. Each is
@@ -1961,6 +1967,14 @@ export type InstallableRule =
  * via the `definition` "PlayerAction".
  */
 export type PlayerAction = "gain_life" | "lose_life" | "lose_game" | "win_game";
+/**
+ * CR 602.5, 605.1a: the activated abilities a prohibition forbids. The
+ * wider ban orders greater, so several prohibitions combine by `max`.
+ *
+ * This interface was referenced by `PublicManifest`'s JSON-Schema
+ * via the `definition` "ActivationBan".
+ */
+export type ActivationBan = "non_mana" | "all";
 /**
  * This interface was referenced by `PublicManifest`'s JSON-Schema
  * via the `definition` "FaceChange".
@@ -2757,14 +2771,6 @@ export type ReplacementOrigin = "effect" | "any";
  * via the `definition` "CounterRecipients".
  */
 export type CounterRecipients = "permanents" | "creatures";
-/**
- * CR 602.5, 605.1a: the activated abilities a prohibition forbids. The
- * wider ban orders greater, so several prohibitions combine by `max`.
- *
- * This interface was referenced by `PublicManifest`'s JSON-Schema
- * via the `definition` "ActivationBan".
- */
-export type ActivationBan = "non_mana" | "all";
 
 /**
  * Only public open-decklist facts. No seed, private profile digest or state ID.
