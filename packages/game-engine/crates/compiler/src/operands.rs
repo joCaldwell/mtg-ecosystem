@@ -2203,9 +2203,10 @@ pub(crate) fn lower_target_filter(
 
 /// CR 205.2b, 608.2b: the `allOf` groups of a target filter. One group of
 /// single card types gives the type alternatives; every other group of
-/// alternatives is one `AnyOf` conjunct. Planeswalker and battle faces are
-/// not admitted card types (see mechanics), so beside an admitted type
-/// those alternatives name no object (CR 115.1, 306, 310).
+/// alternatives is one `AnyOf` conjunct. Battle cards are not admitted
+/// (`Atom::permanent_card`), so beside an admitted type a battle
+/// alternative names no object (CR 115.1, 310); a damage recipient that
+/// names a battle rejects in `bind_printed_target` instead.
 fn target_alternative_groups(
     groups: &[ast::ObjectFilter],
     types: &mut Vec<CardKind>,
