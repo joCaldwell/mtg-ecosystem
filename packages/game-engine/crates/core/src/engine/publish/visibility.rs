@@ -1747,6 +1747,7 @@ fn view_header<O: for<'a> From<&'a HandleId<b'o'>>>(
         },
         setup: txn.visible_setup(),
         effects: vec![],
+        random_outcomes: txn.random_outcomes(viewer)?,
         combat: txn
             .state
             .rules

@@ -5569,7 +5569,7 @@ fn value_choice_binds_exactly_the_reader_of_the_chosen_type() {
                 },
             body,
         } => {
-            assert!(chooser.is_you());
+            assert!(chooser.decider().is_some_and(PlayerExpr::is_you));
             assert_eq!(offered.as_slice(), among);
             // The body reads this choice's value and no other (CR 608.2c).
             serde_json::to_string(body)
@@ -6014,4 +6014,47 @@ fn an_installed_move_cannot_choose_among_multiple_antecedents_or_slots() {
     };
     assert_eq!(failure.path, "account");
     assert_eq!(failure.reason, "account:ref:ambiguous");
+}
+
+/// CR 705.1-705.2: Boompile's flip lowers; one coin, flipped by its
+/// controller, with outcomes all called or all uncalled and none repeated,
+/// is the whole of the supported flip. Each other shape rejects at its field.
+#[test]
+fn coin_flips_reject_every_unsupported_shape() {
+    let raw =
+        include_str!("../../../../tests/fixtures/cards/85b8902f-2515-4ded-b28a-a83334f089f1.json");
+    lower_current(raw).unwrap();
+    let flip = |edit: fn(&mut serde_json::Value)| {
+        let edited = edit_source(raw, |row| {
+            let result = &mut row["faces"][0]["result"];
+            let step = &mut result["abilities"][0]["effects"][0]["steps"][0];
+            assert_eq!(step["effect"], "flip-coin");
+            edit(step);
+            result["lines"][0]["ability"] = result["abilities"][0].clone();
+        });
+        lower_current(&edited).unwrap_err().reason
+    };
+    assert_eq!(
+        flip(|step| step["count"]["value"] = json!(2)),
+        "verb:flip-coin:count"
+    );
+    assert_eq!(
+        flip(|step| step["who"] = json!({"player": "each-opponent"})),
+        "verb:flip-coin:flipper"
+    );
+    assert_eq!(
+        flip(|step| {
+            let mut other = step["outcomes"][0].clone();
+            other["result"] = json!("heads");
+            step["outcomes"].as_array_mut().unwrap().push(other);
+        }),
+        "verb:flip-coin:mixed_outcomes"
+    );
+    assert_eq!(
+        flip(|step| {
+            let other = step["outcomes"][0].clone();
+            step["outcomes"].as_array_mut().unwrap().push(other);
+        }),
+        "verb:flip-coin:repeated_outcome"
+    );
 }

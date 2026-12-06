@@ -65,7 +65,7 @@ fn private_choice(viewer: PlayerExpr, hand: PlayerExpr, minimum: i64, maximum: i
         visibility: InspectVisibility::Private,
         body: Box::new(Node::Choose {
             var: 1,
-            chooser: viewer,
+            chooser: mtg_contracts::kir::ChoiceBy::decision(viewer),
             domain: ChoiceDomain::Objects {
                 set: SetExpr::Revealed {
                     var: 0,

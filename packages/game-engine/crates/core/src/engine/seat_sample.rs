@@ -35,6 +35,50 @@ impl RulesTxn {
     ) -> Result<Option<Vec<ObjectId>>, String> {
         advance_seat_sample(self, player, pool, count, saved)
     }
+
+    /// CR 705.1-705.2: flip one coin for `player`: the face that landed
+    /// (true for heads) and, when `called`, the flipper's call. One word of
+    /// the player's seeded stream settles both in this step.
+    #[inline]
+    pub(super) fn flip_coin(
+        &mut self,
+        player: PlayerId,
+        called: bool,
+    ) -> Result<(bool, Option<mtg_view::CoinFace>), String> {
+        flip_coin(self, player, called)
+    }
+}
+
+fn flip_coin(
+    txn: &mut RulesTxn,
+    player: PlayerId,
+    called: bool,
+) -> Result<(bool, Option<mtg_view::CoinFace>), String> {
+    let random = &mut txn
+        .rules_mut()
+        .match_state
+        .as_mut()
+        .ok_or("a coin flip requires a seeded match")?
+        .random;
+    if random.open.is_some() {
+        return Err("coin flip inside an open random stream".into());
+    }
+    let ordinal = &mut random.seat_random[player.0 as usize];
+    let stream = setup::stream_id(setup::SEAT_RANDOM, player, *ordinal)?;
+    *ordinal += 1;
+    let word = random.word(stream)?;
+    random.open = None;
+    // Four faces never reject (4 divides 2^32): the low bit is the face that
+    // landed, the high bit the call. CR 705.2: the flipper calls; with a
+    // fair coin every call wins half the time, so the engine samples the
+    // call instead of asking, and publishes it.
+    let face = setup::sample_bounded_word(word, 4).ok_or("invalid coin sample")?;
+    let call = called.then_some(if face & 2 == 2 {
+        mtg_view::CoinFace::Heads
+    } else {
+        mtg_view::CoinFace::Tails
+    });
+    Ok((face & 1 == 1, call))
 }
 
 fn validate_seat_sample(

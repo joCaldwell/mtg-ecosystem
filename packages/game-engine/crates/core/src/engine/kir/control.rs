@@ -14,8 +14,8 @@ mod execution;
 mod inspect;
 mod queries;
 use mtg_contracts::kir::{
-    ChoiceDomain, ChosenValue, Cond, CreatureType, Domain, ManaRequirement, ResolutionCost,
-    Resolved, StepDecision, ValueDomain, ValueKind,
+    ChoiceBy, ChoiceDomain, ChosenValue, Cond, CreatureType, Domain, ManaRequirement,
+    ResolutionCost, Resolved, StepDecision, ValueDomain, ValueKind,
 };
 mod evaluated;
 pub(super) use evaluated::denoted_players_in_frame;
@@ -36,6 +36,49 @@ enum Binding {
     },
     /// CR 608.2d: a named value, not an object.
     Value(ChosenValue),
+    /// CR 705.1-705.2: a coin flip's result, read as a number.
+    Coin(CoinFlip),
+}
+
+/// CR 705.2: how a flipped coin came up and, for a called flip, the call
+/// and whether the flipper won. The seeded sampler settles all three; the
+/// call is sampled rather than asked, since a fair coin makes winning
+/// independent of it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(in crate::engine) struct CoinFlip {
+    pub heads: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub call: Option<mtg_view::CoinFace>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub won: Option<bool>,
+}
+
+impl CoinFlip {
+    /// The number the flip reads as: 1 for a won flip, or for heads when
+    /// nobody called it; otherwise 0.
+    fn reading(self) -> Quantity {
+        Quantity::from(i64::from(self.won.unwrap_or(self.heads)))
+    }
+
+    /// CR 705.2: a called flip is won exactly when it lands on the call;
+    /// an uncalled one has no winner (no CR 705.3 consumer yet).
+    pub(in crate::engine) fn is_consistent(self) -> bool {
+        let landed = if self.heads {
+            mtg_view::CoinFace::Heads
+        } else {
+            mtg_view::CoinFace::Tails
+        };
+        self.won == self.call.map(|call| call == landed)
+    }
+
+    pub(in crate::engine) fn public(self) -> mtg_view::FlippedCoin {
+        mtg_view::FlippedCoin {
+            heads: self.heads,
+            call: self.call,
+            won: self.won,
+        }
+    }
 }
 
 /// CR 701.20a, 701.20e: who sees an inspection's cards while its body is

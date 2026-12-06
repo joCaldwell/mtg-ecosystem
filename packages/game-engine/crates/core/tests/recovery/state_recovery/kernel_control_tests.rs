@@ -32,7 +32,7 @@ fn scenario() -> Prepared {
     let candidates = SetExpr::battlefield(Pred::creatures());
     let choose = Node::Choose {
         var: 3,
-        chooser: controller(),
+        chooser: mtg_contracts::kir::ChoiceBy::decision(controller()),
         domain: ChoiceDomain::Objects {
             set: candidates.clone(),
             minimum: Amount::fixed(1),
@@ -239,7 +239,7 @@ fn a_nested_verb_keeps_its_own_player_choice_and_returns_to_the_sequence() {
         node.clone(),
         Node::Choose {
             var: 3,
-            chooser: controller(),
+            chooser: mtg_contracts::kir::ChoiceBy::decision(controller()),
             domain: ChoiceDomain::Objects {
                 set: candidates,
                 minimum: size.clone(),
@@ -691,7 +691,7 @@ fn a_forced_graveyard_choice_iterates_only_matching_cards() {
     let size = Amount::Count { set: from.clone() };
     let node = Node::Choose {
         var: 0,
-        chooser: controller(),
+        chooser: mtg_contracts::kir::ChoiceBy::decision(controller()),
         domain: ChoiceDomain::Objects {
             set: from,
             minimum: size.clone(),
@@ -1683,7 +1683,7 @@ fn chosen_type_player_count(bound: bool) -> Prepared {
     let node = if bound {
         Node::Choose {
             var: 4,
-            chooser: controller(),
+            chooser: mtg_contracts::kir::ChoiceBy::decision(controller()),
             domain: ChoiceDomain::Value {
                 kind: ValueDomain::CardType {
                     among: CardTypeName::ALL.to_vec(),

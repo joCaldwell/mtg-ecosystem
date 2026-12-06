@@ -406,6 +406,8 @@ pub enum Capability {
     RetargetSpellV1,
     RegenerationShieldV1,
     ResolvedMoveReplacementV1,
+    /// CR 705: a resolving coin flip settled by the match's seeded sampler.
+    CoinFlipV1,
 
     ControlledCreatureSpellCopyV1,
     TapSourceCostV1,

@@ -1076,7 +1076,7 @@ fn proliferate() -> Instruction {
         source_block: 0,
         node: Node::Choose {
             var: 0,
-            chooser: you.clone(),
+            chooser: mtg_contracts::kir::ChoiceBy::decision(you.clone()),
             domain: ChoiceDomain::Objects {
                 set: holders.clone(),
                 minimum: Amount::fixed(0),
@@ -1084,7 +1084,7 @@ fn proliferate() -> Instruction {
             },
             body: Box::new(Node::Choose {
                 var: 1,
-                chooser: you,
+                chooser: mtg_contracts::kir::ChoiceBy::decision(you),
                 domain: ChoiceDomain::Players {
                     players: holding.clone(),
                     minimum: Amount::fixed(0),

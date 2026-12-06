@@ -138,6 +138,9 @@ impl Published {
             pending_effects,
             next_effect_id,
             next_damage_transaction_id,
+            random_outcomes,
+            // Read only when an outcome is recorded, which changes the list.
+            next_random_outcome: _,
             pending_triggers,
             mana_origin_facts,
             resolution_triggers: _,
@@ -209,6 +212,7 @@ impl Published {
             && *players == was.players
             && *pending_triggers == was.pending_triggers
             && *mana_origin_facts == was.mana_origin_facts
+            && *random_outcomes == was.random_outcomes
             && *combat == was.combat
             && *combat_declared == was.combat_declared
             && *combat_defenders == was.combat_defenders
