@@ -20,6 +20,7 @@ use mtg_contracts::kir::{
 mod evaluated;
 pub(super) use evaluated::denoted_players_in_frame;
 mod procedure;
+use super::capacities::REPEAT_LIMIT;
 use evaluated::{StepDecisions, StepProgress, StepResults};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -177,6 +178,13 @@ enum Stage {
         first_batch: u64,
     },
     Step(StepProgress),
+    /// CR 608.2c: a repeat between passes. Pass `iteration` of its body
+    /// was just performed; `more` repeats are left when it is capped.
+    Repeat {
+        iteration: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        more: Option<u32>,
+    },
     #[serde(untagged)]
     Ask(AskKind),
 }
@@ -398,7 +406,11 @@ impl Task {
             Stage::Step(StepProgress::Collect { ref remaining, .. }) => remaining.first().copied(),
             Stage::Step(StepProgress::Plays { ref play }) => Some(play.chooser),
             Stage::Step(StepProgress::Moves { controller, .. }) => controller,
-            Stage::Run | Stage::AwaitProcedure | Stage::Complete { .. } | Stage::Step(_) => None,
+            Stage::Run
+            | Stage::AwaitProcedure
+            | Stage::Complete { .. }
+            | Stage::Step(_)
+            | Stage::Repeat { .. } => None,
             Stage::Ask(AskKind::Optional { chooser })
             | Stage::Ask(AskKind::Value { chooser })
             | Stage::Ask(AskKind::Pick { chooser, .. })
