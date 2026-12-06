@@ -685,7 +685,7 @@ fn finish_departure(txn: &mut RulesTxn, player: PlayerId) -> Result<(), String> 
     {
         txn.begin_resolution()?;
     }
-    txn.revalidate_sampled_search_departure(player)?;
+    txn.revalidate_random_choice_departure(player)?;
     txn.revalidate_commander_departure()?;
     txn.revalidate_actions_departure()?;
     txn.revalidate_replacement_departure()?;

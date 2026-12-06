@@ -302,6 +302,22 @@ fn validate_step_address(txn: &RulesTxn, task: &Task) -> Result<(), String> {
                 }
                 scope.insert(*var, kir::RefKind::Number);
             }
+            // CR 706.1a: a roll binds a number among its die's sides.
+            Node::Choose {
+                var,
+                domain:
+                    ChoiceDomain::Value {
+                        kind: kir::ValueDomain::Die { sides },
+                    },
+                ..
+            } => {
+                if !matches!(task.bindings.get(var), Some(Binding::Die { sides: held, value })
+                    if held == sides && (1..=*sides).contains(value))
+                {
+                    return Err("invalid die roll binding".into());
+                }
+                scope.insert(*var, kir::RefKind::Number);
+            }
             Node::Choose {
                 var,
                 domain: ChoiceDomain::Value { .. },
@@ -311,9 +327,20 @@ fn validate_step_address(txn: &RulesTxn, task: &Task) -> Result<(), String> {
             }
             Node::Choose {
                 var,
-                domain: ChoiceDomain::Objects { set: from, .. },
+                chooser,
+                domain:
+                    ChoiceDomain::Objects {
+                        set: from, maximum, ..
+                    },
                 ..
             } => {
+                // CR 608.2d: a random pick takes at most its fixed count.
+                if matches!(chooser, kir::ChoiceBy::Random { .. })
+                    && !matches!(task.bindings.get(var), Some(Binding::Objects(objects))
+                        if maximum.as_fixed().is_some_and(|count| Quantity::from(objects.len() as i64) <= *count))
+                {
+                    return Err("invalid random pick binding".into());
+                }
                 let kind = if matches!(from, SetExpr::Revealed { .. }) {
                     kir::RefKind::Inspected
                 } else {
@@ -363,7 +390,7 @@ fn validate_step_address(txn: &RulesTxn, task: &Task) -> Result<(), String> {
                     && objects.iter().collect::<BTreeSet<_>>().len() == objects.len()
             }
             Some(Binding::Value(_)) => kind == kir::RefKind::ChosenValue,
-            Some(Binding::Coin(_)) => kind == kir::RefKind::Number,
+            Some(Binding::Coin(_) | Binding::Die { .. }) => kind == kir::RefKind::Number,
             None => false,
         };
         if !valid {

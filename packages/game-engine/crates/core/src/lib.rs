@@ -62,7 +62,7 @@ pub use engine::{
     PreEventFacts, Prepared, PreparedDamage, ProfileError, ProposedEvent, PublicSearchProfile,
     QueryRejection, QueryResult, QueryValue, RandomOutcome, RandomOutcomeSource, Reason,
     RememberedCard, ReplacementKey, ReplacementOption, ReplayJournal, ResolvedEffect,
-    ResolvedEffectKind, Root, RootHandleMap, RuleFault, Rules, SEARCH_INFORMATION,
+    ResolvedEffectKind, RolledDie, Root, RootHandleMap, RuleFault, Rules, SEARCH_INFORMATION,
     SEARCH_RECONSTRUCTION, SEARCH_SAMPLER, SampleBuildOutcome, SampleBuildWork,
     SampleRestoreOutcome, SampleRestoreWork, SampledGame, SampledWorldProjection, ScenarioConfig,
     ScenarioInitial, SearchCapture, SearchCaptureData, SearchContext, SearchRejection,

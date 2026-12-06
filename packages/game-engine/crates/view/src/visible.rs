@@ -579,8 +579,8 @@ pub struct PermittedView<O = ObjectHandle> {
     pub setup: Option<VisibleSetup>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub effects: Vec<VisibleEffect>,
-    /// CR 705: the coins flipped this turn and the previous one, oldest
-    /// first, for every seat alike.
+    /// CR 705, 706: the coins flipped and dice rolled this turn and the
+    /// previous one, oldest first, for every seat alike.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub random_outcomes: Vec<RandomOutcome>,
     pub combat: Vec<VisibleAttacker<O>>,
@@ -759,6 +759,17 @@ pub struct FlippedCoin {
     pub won: Option<bool>,
 }
 
+/// One die of a roll instruction (CR 706.1-706.2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RolledDie {
+    /// CR 706.1a: the die has `sides` equally likely faces, 1 to `sides`.
+    pub sides: u32,
+    /// CR 706.2: the natural result, the face that landed. A later modifier
+    /// or ignored roll never redefines it.
+    pub natural: u32,
+}
+
 /// The source of a random outcome as this viewer may know it, captured as
 /// the outcome happened. A face-down source has no `oracle_id`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -789,6 +800,14 @@ pub enum RandomOutcome {
         player: PlayerId,
         source: RandomOutcomeSource,
         coins: Vec<FlippedCoin>,
+    },
+    /// CR 706: one roll instruction and the dice it rolled, in roll order.
+    Dice {
+        id: u64,
+        turn: u64,
+        player: PlayerId,
+        source: RandomOutcomeSource,
+        dice: Vec<RolledDie>,
     },
 }
 

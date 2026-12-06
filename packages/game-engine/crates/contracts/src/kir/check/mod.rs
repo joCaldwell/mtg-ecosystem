@@ -441,6 +441,9 @@ struct Walk<'a, 'e> {
     /// Variables of enclosing object `Choose` nodes whose domain is
     /// battlefield tokens only (CR 111.1), so a copy reads a token.
     token_choices: Vec<u32>,
+    /// CR 608.2d: object choices taken from the controller's graveyard,
+    /// whose cards may be put onto the battlefield.
+    graveyard_pools: Vec<u32>,
     /// Variables of enclosing object `Choose` nodes with fixed bounds of
     /// one: each names at most one object (CR 608.2d).
     single_choices: Vec<u32>,
@@ -592,6 +595,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             bound_reads: BTreeSet::new(),
             player_group: None,
             token_choices: vec![],
+            graveyard_pools: vec![],
             single_choices: vec![],
             own_library: vec![],
             player_filter: false,
@@ -615,6 +619,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             bound_reads: BTreeSet::new(),
             player_group: None,
             token_choices: vec![],
+            graveyard_pools: vec![],
             single_choices: vec![],
             own_library: vec![],
             player_filter: false,
@@ -2381,10 +2386,11 @@ impl<'a, 'e> Walk<'a, 'e> {
                 self.bound.pop();
                 result
             }
-            // CR 705.1-705.2: a random outcome asks nobody. Only a coin
-            // flip by the controller is random (CAP-10 slice 5.5); the
-            // flip reads as a number (won or heads = 1), never as a value
-            // an object has.
+            // CR 705.1-705.2, 706.1a, 608.2d: a random outcome asks nobody.
+            // The controller flips a coin, rolls a die (CAP-10 slices
+            // 5.5-5.6), or picks objects at random from a public set. A
+            // flip or roll reads as a number, never as a value an object
+            // has; a pick binds the objects it took.
             Node::Choose {
                 var,
                 chooser: ChoiceBy::Random { player },
@@ -2392,29 +2398,64 @@ impl<'a, 'e> Walk<'a, 'e> {
                 body,
             } => {
                 self.control_player(player, true)?;
-                if !matches!(
-                    domain,
+                let bound = match domain {
                     ChoiceDomain::Value {
-                        kind: ValueDomain::Coin { .. }
+                        kind: ValueDomain::Coin { .. },
+                    } => RefKind::Number,
+                    ChoiceDomain::Value {
+                        kind: ValueDomain::Die { sides },
+                    } => {
+                        if *sides < 2 {
+                            return kind("a die has two or more sides");
+                        }
+                        RefKind::Number
                     }
-                ) {
-                    return unaudited("random choice domain");
-                }
+                    ChoiceDomain::Objects {
+                        set,
+                        minimum,
+                        maximum,
+                    } => {
+                        self.set(set)?;
+                        self.nonnegative_control_amount(minimum)?;
+                        self.nonnegative_control_amount(maximum)?;
+                        if !self.scan {
+                            self.audit_random_pick(set, minimum, maximum)?;
+                        }
+                        RefKind::Pool
+                    }
+                    _ => return unaudited("random choice domain"),
+                };
                 if !player.is_you() {
-                    return unaudited("coin flip needs its controller");
+                    return unaudited("random outcome needs its controller");
                 }
-                self.bind(*var, RefKind::Number)?;
+                let graveyard = matches!(
+                    domain,
+                    ChoiceDomain::Objects {
+                        set: SetExpr::Matching {
+                            zone: ZoneExpr::Graveyard { .. },
+                            ..
+                        },
+                        ..
+                    }
+                );
+                self.bind(*var, bound)?;
+                if graveyard {
+                    self.graveyard_pools.push(*var);
+                }
                 let result = self.nested(body, true);
+                if graveyard {
+                    self.graveyard_pools.pop();
+                }
                 self.bound.pop();
                 result
             }
             Node::Choose {
                 domain:
                     ChoiceDomain::Value {
-                        kind: ValueDomain::Coin { .. },
+                        kind: ValueDomain::Coin { .. } | ValueDomain::Die { .. },
                     },
                 ..
-            } => kind("a coin is flipped, not chosen"),
+            } => kind("a coin is flipped and a die rolled, not chosen"),
             Node::Choose {
                 var,
                 chooser: ChoiceBy::Decision { player: chooser },
@@ -3071,10 +3112,6 @@ impl<'a, 'e> Walk<'a, 'e> {
                 unaudited("keyword action needs a top-level instruction")
             }
             Verb::RemoveCounters { .. } => unaudited("counter removal needs a direct instruction"),
-            // The seeded sampler suspends the owning resolution instruction.
-            Verb::Search { search, .. } if search.random => {
-                unaudited("random card selection needs a top-level instruction")
-            }
             Verb::CopySpell { .. } => Ok(()),
             _ if verb.is_evaluated() => Ok(()),
             _ => unaudited("nested verb requires an evaluated signature"),
@@ -3381,6 +3418,45 @@ impl<'a, 'e> Walk<'a, 'e> {
         without_attachment_host(filter)
     }
 
+    /// CR 608.2d, 400.2: a random pick takes a fixed number of objects,
+    /// as many as possible, from a public set: the battlefield or the
+    /// controller's graveyard. Nothing publishes which objects a pick
+    /// took, so a pick from a hidden zone is rejected rather than left
+    /// unpublished.
+    fn audit_random_pick(
+        &self,
+        set: &SetExpr,
+        minimum: &Amount,
+        maximum: &Amount,
+    ) -> Result<(), KirError> {
+        match set {
+            SetExpr::Matching {
+                zone: ZoneExpr::Battlefield,
+                filter,
+            } => self.bound_filter(
+                &ZoneExpr::Battlefield,
+                &self.without_source_exclusion(filter)?,
+            )?,
+            SetExpr::Matching {
+                zone: zone @ ZoneExpr::Graveyard { of },
+                filter,
+            } if of.is_you() => self.bound_filter(zone, filter)?,
+            SetExpr::Matching {
+                zone: ZoneExpr::Hand { .. } | ZoneExpr::Library { .. } | ZoneExpr::Exile,
+                ..
+            } => return unaudited("random pick from a hidden zone"),
+            _ => return unaudited("random pick set"),
+        }
+        if minimum != maximum
+            || !minimum
+                .as_fixed()
+                .is_some_and(|count| *count >= Quantity::from(1))
+        {
+            return unaudited("random pick needs a fixed count");
+        }
+        Ok(())
+    }
+
     pub(super) fn without_source_exclusion(&self, filter: &Pred) -> Result<Pred, KirError> {
         let other = Atom::IsNot {
             object: Ref::Source,
@@ -3453,7 +3529,21 @@ impl<'a, 'e> Walk<'a, 'e> {
                         return unaudited("computed set comparison");
                     }
                 }
+                // CR 608.2c: "the rest" excludes what an enclosing object
+                // choice took (core `pool_exclusions`), read at top level.
+                Atom::IsNot {
+                    object: Ref::BoundVar { id },
+                } if *zone == ZoneExpr::Battlefield
+                    && bound.iter().any(|(var, kind)| var == id && *kind == RefKind::Pool) => {}
                 Atom::AnyOf { alternatives } => {
+                    if alternatives.iter().any(|alternative| {
+                        alternative
+                            .0
+                            .iter()
+                            .any(|atom| matches!(atom, Atom::IsNot { object: Ref::BoundVar { .. } }))
+                    }) {
+                        return unaudited("set filter atom");
+                    }
                     alternatives
                         .iter()
                         .try_for_each(|alternative| Self::audit_set_filter(zone, alternative, read_x, bound))?;
@@ -3739,25 +3829,44 @@ pub fn node_capabilities(node: &Node) -> BTreeSet<Capability> {
     if node.resolution_followup().is_some() {
         out.insert(Capability::ResolutionTriggerV1);
     }
-    // CR 608.2d: a choice among public objects as the instruction resolves.
-    if node.any_node(&mut |node| {
-        matches!(node, Node::Choose { domain: ChoiceDomain::Objects { set, .. }, .. }
-            if !matches!(set, SetExpr::Revealed { .. }))
-    }) {
-        out.insert(Capability::ResolutionObjectChoiceV1);
-    }
-    // CR 705.1: a coin the match's seeded sampler flips as it resolves.
-    if node.any_node(&mut |node| {
-        matches!(
-            node,
-            Node::Choose {
-                chooser: ChoiceBy::Random { .. },
-                ..
+    // CR 608.2d: a choice among public objects a player makes as the
+    // instruction resolves; CR 705.1, 706.1, 608.2d: a coin flip, a die roll
+    // or a random pick the match's seeded sampler settles.
+    node.any_node(&mut |node| {
+        if let Node::Choose {
+            chooser, domain, ..
+        } = node
+        {
+            match (chooser, domain) {
+                (ChoiceBy::Decision { .. }, ChoiceDomain::Objects { set, .. })
+                    if !matches!(set, SetExpr::Revealed { .. }) =>
+                {
+                    out.insert(Capability::ResolutionObjectChoiceV1);
+                }
+                (
+                    ChoiceBy::Random { .. },
+                    ChoiceDomain::Value {
+                        kind: ValueDomain::Coin { .. },
+                    },
+                ) => {
+                    out.insert(Capability::CoinFlipV1);
+                }
+                (
+                    ChoiceBy::Random { .. },
+                    ChoiceDomain::Value {
+                        kind: ValueDomain::Die { .. },
+                    },
+                ) => {
+                    out.insert(Capability::DiceRollV1);
+                }
+                (ChoiceBy::Random { .. }, ChoiceDomain::Objects { .. }) => {
+                    out.insert(Capability::RandomChoiceV1);
+                }
+                _ => {}
             }
-        )
-    }) {
-        out.insert(Capability::CoinFlipV1);
-    }
+        }
+        false
+    });
     if node.uses_continuation() {
         out.insert(Capability::KernelControlV1);
     }

@@ -38,6 +38,13 @@ enum Binding {
     Value(ChosenValue),
     /// CR 705.1-705.2: a coin flip's result, read as a number.
     Coin(CoinFlip),
+    /// CR 706.1a-706.2: one rolled die. `value` is the result the rules
+    /// read (CR 706.2), equal to the natural result while no modifier is
+    /// admitted; always `1..=sides`.
+    Die {
+        sides: u32,
+        value: u32,
+    },
 }
 
 /// CR 705.2: how a flipped coin came up and, for a called flip, the call
@@ -118,6 +125,30 @@ fn bound_values(task: &Task, filter: &Pred) -> Result<Pred, String> {
     let mut pred = filter.clone();
     bind(&mut pred, task)?;
     Ok(pred)
+}
+
+/// CR 608.2c: "the rest" of a set is the set without the objects an
+/// enclosing object choice picked. Removes each top-level
+/// `IsNot{BoundVar}` from `filter` and returns the objects it excludes.
+fn pool_exclusions(task: &Task, filter: &mut Pred) -> Result<Vec<ObjectId>, String> {
+    let mut excluded = Vec::new();
+    let mut pools = Vec::new();
+    filter.0.retain(|atom| match atom {
+        Atom::IsNot {
+            object: Ref::BoundVar { id },
+        } => {
+            pools.push(*id);
+            false
+        }
+        _ => true,
+    });
+    for id in pools {
+        let Some(Binding::Objects(objects)) = task.bindings.get(&id) else {
+            return Err("missing excluded pool binding".into());
+        };
+        excluded.extend(objects.iter().copied());
+    }
+    Ok(excluded)
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -317,7 +348,7 @@ impl Task {
                     sampling: Some(progress),
                     ..
                 }
-                | StepProgress::SampleCards {
+                | StepProgress::RandomChoice {
                     sampling: progress, ..
                 },
             ) => Some(progress.stream),

@@ -128,7 +128,9 @@ fn boompile_with(seed: u8, quantum: u64, uncalled: bool) -> Game {
 }
 
 fn the_coin(outcome: &RandomOutcome) -> FlippedCoin {
-    let RandomOutcome::Coin { coins, .. } = outcome;
+    let RandomOutcome::Coin { coins, .. } = outcome else {
+        panic!("a coin outcome");
+    };
     assert_eq!(coins.len(), 1);
     coins[0].clone()
 }
@@ -155,7 +157,10 @@ fn boompile_destroys_nonland_permanents_only_when_the_flip_is_won() {
             player,
             source,
             ..
-        } = &entry;
+        } = &entry
+        else {
+            panic!("a coin outcome");
+        };
         assert_eq!((*id, *turn, *player), (0, 1, P0));
         assert_eq!(source.kind, DecisionSourceKind::Activated);
         assert_eq!(
@@ -231,7 +236,10 @@ fn mana_crypt_deals_damage_only_when_the_flip_is_lost() {
             player,
             source,
             ..
-        } = &entry;
+        } = &entry
+        else {
+            panic!("a coin outcome");
+        };
         assert_eq!((*id, *turn, *player), (0, 2, P1));
         assert_eq!(source.kind, DecisionSourceKind::Triggered);
         assert_eq!(
@@ -264,7 +272,10 @@ fn a_flip_is_published_for_its_turn_and_the_next() {
     // Every seat sees the same entries; only the handle is the seat's own.
     let unhandled = |g: &Game, seat| {
         let mut outcomes = outcomes(g, seat);
-        for RandomOutcome::Coin { source, .. } in &mut outcomes {
+        for outcome in &mut outcomes {
+            let RandomOutcome::Coin { source, .. } = outcome else {
+                panic!("a coin outcome");
+            };
             assert!(source.object.take().is_some());
         }
         outcomes
@@ -294,7 +305,9 @@ fn a_flip_is_published_for_its_turn_and_the_next() {
     drive(&mut g, u64::MAX, upkeep(6));
     assert_eq!(g.state.rules.active, Some(P1));
     let [entry] = outcomes(&g, P1).try_into().unwrap();
-    let RandomOutcome::Coin { id, turn, .. } = entry;
+    let RandomOutcome::Coin { id, turn, .. } = entry else {
+        panic!("a coin outcome");
+    };
     assert_eq!((id, turn), (1, 6));
     checked(&g);
 }

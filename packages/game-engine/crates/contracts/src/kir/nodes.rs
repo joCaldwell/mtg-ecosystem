@@ -165,9 +165,10 @@ impl ResolutionCost {
 pub enum ChoiceBy {
     /// CR 608.2d: `player` decides.
     Decision { player: PlayerExpr },
-    /// CR 705.1-705.2: the outcome is random. `player` performs the random
-    /// action (flips the coin); nobody is asked, and the result comes from
-    /// the match's seeded sampler.
+    /// CR 705.1-705.2, 706.1, 608.2d: the outcome is random. `player`
+    /// performs the random action (flips the coin, rolls the die, picks at
+    /// random); nobody is asked, and the result comes from the match's
+    /// seeded sampler.
     Random { player: PlayerExpr },
 }
 
@@ -232,15 +233,20 @@ pub enum ValueDomain {
     /// reads as a number through [`Amount::Var`]: 1 for a won (or heads)
     /// flip, 0 for a lost (or tails) one. Only a random chooser flips.
     Coin { called: bool },
+    /// CR 706.1a: one roll of a die with `sides` equally likely outcomes,
+    /// numbered 1 to `sides`. Its binding reads as a number through
+    /// [`Amount::Var`]: the CR 706.2 result, which is the natural result
+    /// while no modifier is admitted. Only a random chooser rolls.
+    Die { sides: u32 },
 }
 
 impl ValueDomain {
-    /// The kind a player names; a coin is never named.
+    /// The kind a player names; a coin or a die is never named.
     pub fn kind(&self) -> Option<ValueKind> {
         match self {
             Self::CreatureType => Some(ValueKind::CreatureType),
             Self::CardType { .. } => Some(ValueKind::CardType),
-            Self::Coin { .. } => None,
+            Self::Coin { .. } | Self::Die { .. } => None,
         }
     }
 }

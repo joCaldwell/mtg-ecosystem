@@ -802,8 +802,7 @@ fn validate_search(txn: &RulesTxn, task: &Task, progress: &SearchProgress) -> Re
     };
     let valid = match &progress.phase {
         SearchPhase::Pick { found } => {
-            !search.random
-                && bounds.as_ref().is_none_or(|bounds| bounds.needs_choice())
+            bounds.as_ref().is_none_or(|bounds| bounds.needs_choice())
                 && (found.is_empty()
                     || (search.group.is_some()
                         && match &bounds {
