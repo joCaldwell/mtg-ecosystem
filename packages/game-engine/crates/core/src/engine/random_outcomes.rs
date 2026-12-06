@@ -1,7 +1,7 @@
-//! CR 705: the public record of resolved random instructions. Each coin flip
-//! instruction appends one entry with a game-unique id, the turn it happened
-//! in, its flipper, its source as each seat was permitted to know it then,
-//! and its coins. Every seat sees the same entries; only the source follows
+//! CR 705, 706: the public record of resolved random instructions. Each coin
+//! flip or die roll instruction appends one entry with a game-unique id, the
+//! turn it happened in, its flipper or roller, its source as each seat was
+//! permitted to know it then, and its coins or dice. Every seat sees the same entries; only the source follows
 //! the viewer's permission. As a turn begins, entries older than the
 //! previous turn are dropped, so a flip with no later stop in its own turn
 //! still reaches one observation (a cleanup-step flip gets no priority,
@@ -10,10 +10,11 @@
 //! Pinned Comprehensive Rules 2026-09-25:
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
-use mtg_view::{DecisionSourceKind, FlippedCoin, RandomOutcome, RandomOutcomeSource};
+use mtg_view::{DecisionSourceKind, FlippedCoin, RandomOutcome, RandomOutcomeSource, RolledDie};
 use publish::StoredObjectHandle;
 
-/// One resolved random instruction (CR 705: one flip instruction).
+/// One resolved random instruction (CR 705: one flip instruction; CR 706:
+/// one roll instruction).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RandomOutcomeRecord {
@@ -21,7 +22,15 @@ pub struct RandomOutcomeRecord {
     turn: u64,
     player: PlayerId,
     source: CapturedSource,
-    coins: Vec<FlippedCoin>,
+    outcome: RecordedOutcome,
+}
+
+/// What one random instruction produced.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+enum RecordedOutcome {
+    Coin { coins: Vec<FlippedCoin> },
+    Dice { dice: Vec<RolledDie> },
 }
 
 /// A source's last-known public identity as the outcome happened, with the
@@ -48,6 +57,16 @@ impl RulesTxn {
         record_coin_flip(self, player, coin)
     }
 
+    /// Records the die `player` rolled for the resolving instruction.
+    #[inline]
+    pub(in crate::engine) fn record_die_roll(
+        &mut self,
+        player: PlayerId,
+        die: RolledDie,
+    ) -> Result<(), String> {
+        record_die_roll(self, player, die)
+    }
+
     /// As turn `number` begins, keeps only this turn's and the previous
     /// turn's entries.
     #[inline]
@@ -69,7 +88,21 @@ impl RulesTxn {
     }
 }
 
+#[inline]
 fn record_coin_flip(txn: &mut RulesTxn, player: PlayerId, coin: FlippedCoin) -> Result<(), String> {
+    record_random_outcome(txn, player, RecordedOutcome::Coin { coins: vec![coin] })
+}
+
+#[inline]
+fn record_die_roll(txn: &mut RulesTxn, player: PlayerId, die: RolledDie) -> Result<(), String> {
+    record_random_outcome(txn, player, RecordedOutcome::Dice { dice: vec![die] })
+}
+
+fn record_random_outcome(
+    txn: &mut RulesTxn,
+    player: PlayerId,
+    outcome: RecordedOutcome,
+) -> Result<(), String> {
     let entry = txn.entry(txn.kernel_root()?.stack_id)?;
     // The permitted description each seat would get of the resolving
     // instruction now (DecisionSource's rule); its kind, ability and
@@ -106,7 +139,7 @@ fn record_coin_flip(txn: &mut RulesTxn, player: PlayerId, coin: FlippedCoin) -> 
         turn,
         player,
         source,
-        coins: vec![coin],
+        outcome,
     });
     Ok(())
 }
@@ -140,18 +173,29 @@ fn random_outcomes(txn: &RulesTxn, viewer: PlayerId) -> Result<Vec<RandomOutcome
                     .ok()
                     .is_none_or(|id| txn.object_handle_id(viewer, id).ok() != handle)
             });
-            Ok(RandomOutcome::Coin {
-                id: entry.id,
-                turn: entry.turn,
-                player: entry.player,
-                source: RandomOutcomeSource {
-                    kind: entry.source.kind.clone(),
-                    oracle_id: entry.source.oracle_id.clone(),
-                    object,
-                    ability: entry.source.ability,
-                    gone,
+            let source = RandomOutcomeSource {
+                kind: entry.source.kind.clone(),
+                oracle_id: entry.source.oracle_id.clone(),
+                object,
+                ability: entry.source.ability,
+                gone,
+            };
+            let (id, turn, player) = (entry.id, entry.turn, entry.player);
+            Ok(match &entry.outcome {
+                RecordedOutcome::Coin { coins } => RandomOutcome::Coin {
+                    id,
+                    turn,
+                    player,
+                    source,
+                    coins: coins.clone(),
                 },
-                coins: entry.coins.clone(),
+                RecordedOutcome::Dice { dice } => RandomOutcome::Dice {
+                    id,
+                    turn,
+                    player,
+                    source,
+                    dice: dice.clone(),
+                },
             })
         })
         .collect()
@@ -161,21 +205,32 @@ fn validate_random_outcomes(txn: &RulesTxn) -> Result<(), String> {
     let rules = &txn.state.rules;
     let mut next = 0;
     for entry in &rules.random_outcomes {
-        let coins_valid = !entry.coins.is_empty()
-            && entry.coins.iter().all(|coin| {
-                let landed = if coin.heads {
-                    mtg_view::CoinFace::Heads
-                } else {
-                    mtg_view::CoinFace::Tails
-                };
-                coin.won == coin.call.map(|call| call == landed)
-            });
+        let outcome_valid = match &entry.outcome {
+            RecordedOutcome::Coin { coins } => {
+                !coins.is_empty()
+                    && coins.iter().all(|coin| {
+                        let landed = if coin.heads {
+                            mtg_view::CoinFace::Heads
+                        } else {
+                            mtg_view::CoinFace::Tails
+                        };
+                        coin.won == coin.call.map(|call| call == landed)
+                    })
+            }
+            // CR 706.1a: a die shows one of its sides, numbered 1 to sides.
+            RecordedOutcome::Dice { dice } => {
+                !dice.is_empty()
+                    && dice
+                        .iter()
+                        .all(|die| die.sides >= 2 && (1..=die.sides).contains(&die.natural))
+            }
+        };
         if entry.id < next
             || entry.id >= rules.next_random_outcome
             || entry.turn > rules.turn.number
             || entry.turn.saturating_add(1) < rules.turn.number
             || usize::from(entry.player.0) >= rules.players.len()
-            || !coins_valid
+            || !outcome_valid
         {
             return Err("random outcome record invariant".into());
         }

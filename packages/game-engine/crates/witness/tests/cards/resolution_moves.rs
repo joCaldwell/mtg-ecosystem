@@ -667,19 +667,33 @@ fn make_a_wish_returns_two_cards_at_random() {
             checked(&g);
             assert_recoverable((&g).into());
 
-            let mut forged: serde_json::Value = strict_read(&g.snapshot().unwrap()).unwrap();
-            let step = &mut forged["state"]["frame"]["task"]["stage"];
-            assert_eq!(step["progress"], "sample_cards");
-            let pool = step["pool"].as_array_mut().unwrap();
-            assert_eq!(pool.len(), 3);
-            pool.swap(0, 1);
-            let forged: Snapshot = serde_json::from_value(forged).unwrap();
-            let mut branch = g.fork();
-            branch.state = forged.state;
+            // CR 400.2: a captured pool is ordered and public. Swapping two
+            // ids, or putting a library card (8) in place of the last
+            // graveyard card, is refused.
+            let library = serde_json::to_value(Driver::object(&g, 8)).unwrap();
             assert_eq!(
-                branch.validate_state().unwrap_err(),
-                "snapshot search sample invariant"
+                g.zone(Driver::object(&g, 8)),
+                Some(Zone::Library { owner: PlayerId(0) })
             );
+            for forge in [0, 1] {
+                let mut forged: serde_json::Value = strict_read(&g.snapshot().unwrap()).unwrap();
+                let step = &mut forged["state"]["frame"]["task"]["stage"];
+                assert_eq!(step["progress"], "random_choice");
+                let pool = step["pool"]["objects"].as_array_mut().unwrap();
+                assert_eq!(pool.len(), 3);
+                if forge == 0 {
+                    pool.swap(0, 1);
+                } else {
+                    pool[2] = library.clone();
+                }
+                let forged: Snapshot = serde_json::from_value(forged).unwrap();
+                let mut branch = g.fork();
+                branch.state = forged.state;
+                assert_eq!(
+                    branch.validate_state().unwrap_err(),
+                    "snapshot random pick pool"
+                );
+            }
 
             let mut departed = g.fork();
             departed.concede(PlayerId(0)).unwrap();
@@ -917,20 +931,19 @@ fn a_random_selection_rejects_a_forged_player_choice() {
     Driver::pay(&mut g, &[1, 2, 3]);
     for _ in 0..4096 {
         let mut encoded = serde_json::to_value(&g.state.rules.frame).unwrap();
-        if encoded["task"]["stage"]["progress"] == "sample_cards" {
+        if encoded["task"]["stage"]["progress"] == "random_choice" {
             g.validate_state().unwrap();
             let original = g.state.rules.frame.clone();
+            let pool = encoded["task"]["stage"]["pool"]["objects"].clone();
+            assert_eq!(pool.as_array().unwrap().len(), 2);
             encoded["task"]["stage"] = serde_json::json!({
-                "stage": "step", "progress": "search",
-                "search": {
-                    "chooser": PlayerId(0), "from": "graveyard", "maximum": 1,
-                    "phase": { "phase": "pick", "found": [] },
-                },
+                "stage": "choose", "chooser": PlayerId(0), "remaining": pool,
+                "selected": [], "minimum": 1, "maximum": 1,
             });
             g.state.rules.frame = serde_json::from_value(encoded).unwrap();
             assert_eq!(
                 g.validate_state().unwrap_err(),
-                "snapshot search continuation invariant",
+                "invalid kernel suspension",
                 "a player chooses a random card",
             );
             g.state.rules.frame = original;
@@ -952,33 +965,11 @@ fn a_random_selection_rejects_a_forged_player_choice() {
     panic!("the random return never resolved");
 }
 
-/// Replaces every `found` set inside the saved frame; returns how many.
-fn replace_found(value: &mut serde_json::Value, found: &serde_json::Value) -> usize {
-    match value {
-        serde_json::Value::Object(fields) => {
-            let here = match fields.get_mut("found") {
-                Some(slot) => {
-                    *slot = found.clone();
-                    1
-                }
-                None => 0,
-            };
-            here + fields
-                .iter_mut()
-                .filter(|(key, _)| *key != "found")
-                .map(|(_, v)| replace_found(v, found))
-                .sum::<usize>()
-        }
-        serde_json::Value::Array(items) => items.iter_mut().map(|v| replace_found(v, found)).sum(),
-        _ => 0,
-    }
-}
-
 /// CR 608.2d, 903.9b: Haunted Fengraf's seeded draw samples the commander,
-/// so the selection pauses for its owner's command-zone choice with the
-/// sampled card saved in the continuation. A saved set naming another
-/// graveyard card, a non-creature, or more cards than the selection takes
-/// fails validation and never restores; replay proves the sample itself.
+/// so the move pauses for its owner's command-zone choice with the picked
+/// card bound in the continuation. A bound pick naming another graveyard
+/// card or a non-creature never restores (replay proves the sample), and
+/// one naming more cards than the pick takes also fails validation.
 #[test]
 fn a_paused_random_selection_keeps_exactly_its_sampled_card() {
     for seed in 0..32u8 {
@@ -1020,14 +1011,8 @@ fn a_paused_random_selection_keeps_exactly_its_sampled_card() {
             let resume = forged["state"]["frame"]["order"]["resume"]
                 .as_u64()
                 .expect("saved selection frame") as usize;
-            assert_eq!(
-                replace_found(
-                    &mut forged["state"]["frames"][resume],
-                    &serde_json::to_value(found).unwrap()
-                ),
-                1,
-                "one saved sample"
-            );
+            forged["state"]["frames"][resume]["task"]["bindings"]["0"]["objects"] =
+                serde_json::to_value(found).unwrap();
             let mut forged: Snapshot =
                 mtg_contracts::strict_read(&serde_json::to_string(&forged).unwrap()).unwrap();
             forged.state_sha256 = mtg_contracts::digest(&forged.state).unwrap();
@@ -1047,11 +1032,13 @@ fn a_paused_random_selection_keeps_exactly_its_sampled_card() {
             (vec![isamaru, bears], "more cards than the selection takes"),
         ] {
             let (structural, restored) = forge(&found);
-            assert_eq!(
-                structural.unwrap_err(),
-                "snapshot search continuation invariant",
-                "{what}"
-            );
+            if found.len() > 1 {
+                assert_eq!(
+                    structural.unwrap_err(),
+                    "invalid random pick binding",
+                    "{what}"
+                );
+            }
             assert!(!restored, "{what}");
         }
         g.respond(

@@ -17,7 +17,7 @@ use partition::CapturedPartition;
 mod perform;
 mod play;
 use play::PlayProgress;
-mod sampled_cards;
+mod random_choice;
 mod search;
 pub(super) use search::SearchProgress;
 
@@ -164,10 +164,11 @@ pub(super) enum StepProgress {
         count: Quantity,
         sampling: Option<crate::engine::seat_sample::SeatSampleProgress>,
     },
-    /// CR 608.2d: use the same seeded seat stream with a once-read pool.
-    SampleCards {
+    /// CR 608.2d, 706.1: a random choice's bounded draws on the chooser's
+    /// seeded seat stream, one word per step, over a pool read once.
+    RandomChoice {
         player: PlayerId,
-        pool: Vec<ObjectId>,
+        pool: random_choice::RandomPool,
         sampling: crate::engine::seat_sample::SeatSampleProgress,
     },
     /// Members read before settling a move (CR 608.2c, 616.1), with

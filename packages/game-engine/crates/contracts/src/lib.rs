@@ -408,6 +408,11 @@ pub enum Capability {
     ResolvedMoveReplacementV1,
     /// CR 705: a resolving coin flip settled by the match's seeded sampler.
     CoinFlipV1,
+    /// CR 706: a resolving die roll settled by the match's seeded sampler.
+    DiceRollV1,
+    /// CR 608.2d: objects of a public zone selected at random as the
+    /// instruction resolves, by the match's seeded sampler.
+    RandomChoiceV1,
 
     ControlledCreatureSpellCopyV1,
     TapSourceCostV1,

@@ -1197,7 +1197,8 @@ fn evaluated_set(
     let mut controllers: Option<Vec<PlayerId>> = None;
     let mut hosts = Vec::new();
     let mut rest = Vec::new();
-    let filter = &super::bound_values(task, filter)?;
+    let mut filter = super::bound_values(task, filter)?;
+    let excluded = super::pool_exclusions(task, &mut filter)?;
     for atom in &filter.0 {
         match atom {
             // CR 301.5, 303.4, 608.2c: "attached to it" reads the one
@@ -1251,6 +1252,7 @@ fn evaluated_set(
                 .values()
                 .filter(|object| {
                     object.zone == at
+                        && !excluded.contains(&object.id)
                         && crate::query::matches_pred(&txn.object_facts(object), you, &rest)
                             .is_yes()
                 })
@@ -1260,10 +1262,11 @@ fn evaluated_set(
     }
     let (mut objects, _) = txn.kernel_set(txn.kernel_root()?, zone, &Pred(rest))?;
     objects.retain(|id| {
-        hosts.iter().all(|host| {
-            txn.current(*id)
-                .is_ok_and(|object| object.is_attached_to(*host))
-        })
+        !excluded.contains(id)
+            && hosts.iter().all(|host| {
+                txn.current(*id)
+                    .is_ok_and(|object| object.is_attached_to(*host))
+            })
     });
     Ok(Resolved::Present(match controllers {
         Some(players) => objects
@@ -1314,6 +1317,9 @@ fn evaluated_amount(
             Resolved::Present(objects) => Quantity::from(objects.len() as i64),
             Resolved::Absent(reason) => return Ok(Resolved::Absent(reason)),
         },
+        Amount::Var {
+            of: Ref::BoundVar { id },
+        } => super::super::bound_number(task, *id)?,
         Amount::Var {
             of: Ref::EventAmount,
         } => match txn
@@ -1688,11 +1694,7 @@ fn evaluate_step(txn: &mut RulesTxn, task: Task, verb: &Verb, block: u32) -> Res
         return txn.begin_move(task, what, to, block);
     }
     if let Evaluated::Search { player, search } = operands {
-        return if search.random {
-            txn.begin_sampled_cards(task, player, search)
-        } else {
-            txn.begin_search(task, player, search)
-        };
+        return txn.begin_search(task, player, search);
     }
     if let Evaluated::Shuffle { player } = operands {
         return txn.evaluate_shuffle(task, player, block);

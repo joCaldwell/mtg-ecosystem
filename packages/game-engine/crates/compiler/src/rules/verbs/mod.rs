@@ -37,6 +37,7 @@ pub(crate) mod prevention;
 pub(crate) use play_card::{MoveExile, move_exile};
 pub(crate) use prevention::damage_kind;
 mod pump;
+mod random;
 mod regenerate;
 mod return_to_hand;
 pub(crate) mod reveal;
@@ -525,6 +526,7 @@ fn pilot_amount_relative(
     match amount {
         ast::Amount::Fixed(number) if number.value >= 0 => Ok(Amount::fixed(number.value)),
         ast::Amount::X(_) => Ok(cx.bound_x().unwrap_or_else(Amount::announced_x)),
+        ast::Amount::DiceResult(result) => crate::operands::read_die_result(result),
         ast::Amount::ThatMuch(_) => card_result::counted(cx, amount),
         ast::Amount::Plus(sum) => Ok(Amount::Sum {
             terms: vec![
@@ -905,6 +907,21 @@ pub(crate) fn append_spell_effects(
                 at += 1;
                 continue;
             }
+            // CR 706.3a: a roll's result table lowers inside the die's
+            // scope, each row as its own sentences.
+            if matches!(s, ast::Effect::RollDice(roll) if roll.table.is_some()) {
+                let last = at + 1 == sentence.steps.len() && sentences.peek().is_none();
+                if reads(at..at + 1) {
+                    return Err(unsupported("bindings", "unconsumed count binding"));
+                }
+                let instruction = random::table(&mut cx, s, last, |branch, slots, effects| {
+                    append_spell_effects(branch, effects, block, slots, scope, context, vars)
+                })?;
+                program.instructions.push(instruction);
+                crate::references::lowered(s, program.instructions.len() - 1);
+                at += 1;
+                continue;
+            }
             if let ast::Effect::Amass(amass) = s {
                 reads_only(s, &["subtype", "amount"])?;
                 // CR 701.47a, 608.2h: the shared step reader, so "amass X,
@@ -1083,32 +1100,82 @@ pub(crate) fn append_spell_effects(
                 at += 1;
                 continue;
             }
-            // CR 608.2c-d: "choose a <type>" and the one step that reads the
-            // chosen value. Every other chosen value rejects in the step table.
+            // CR 608.2c-d, 706.2: a resolution choice ("choose a <type>", a
+            // roll without a table, a random pick) and the one step that
+            // reads what it binds. Every other chosen value rejects in the
+            // step table.
             let choice = match s {
-                ast::Effect::CreatureType(choice) => Some((
-                    kir::ValueDomain::CreatureType,
-                    &choice.who,
-                    &["category", "who"][..],
-                )),
+                ast::Effect::CreatureType(choice) => {
+                    reads_only(s, &["category", "who"])?;
+                    Some((
+                        "choose-value",
+                        &choice.who,
+                        kir::ChoiceDomain::Value {
+                            kind: kir::ValueDomain::CreatureType,
+                        },
+                        crate::operands::Chosen::Type,
+                    ))
+                }
                 // CR 205.2a: a card type; CR 110.4: "permanent type" offers
                 // only the types a permanent can have.
-                ast::Effect::CardType(choice) => Some((
-                    kir::ValueDomain::CardType {
-                        among: if choice.within.is_some() {
-                            kir::CardTypeName::PERMANENT.to_vec()
-                        } else {
-                            kir::CardTypeName::ALL.to_vec()
+                ast::Effect::CardType(choice) => {
+                    reads_only(s, &["category", "who", "within"])?;
+                    Some((
+                        "choose-value",
+                        &choice.who,
+                        kir::ChoiceDomain::Value {
+                            kind: kir::ValueDomain::CardType {
+                                among: if choice.within.is_some() {
+                                    kir::CardTypeName::PERMANENT.to_vec()
+                                } else {
+                                    kir::CardTypeName::ALL.to_vec()
+                                },
+                            },
                         },
-                    },
-                    &choice.who,
-                    &["category", "who", "within"][..],
-                )),
+                        crate::operands::Chosen::Type,
+                    ))
+                }
                 _ => None,
+            };
+            let choice = match choice {
+                Some((verb, who, domain, chosen)) => {
+                    if !matches!(**who, ast::PlayerRef::You(_)) {
+                        return Err(step(verb, "unlowered"));
+                    }
+                    Some((
+                        verb,
+                        kir::ChoiceBy::decision(PlayerExpr::you(context)),
+                        domain,
+                        chosen,
+                    ))
+                }
+                None => match s {
+                    ast::Effect::RollDice(_) => {
+                        let (player, sides) = random::die(&mut cx, s, false)?;
+                        Some((
+                            "roll-dice",
+                            kir::ChoiceBy::Random { player },
+                            kir::ChoiceDomain::Value {
+                                kind: kir::ValueDomain::Die { sides },
+                            },
+                            crate::operands::Chosen::Die,
+                        ))
+                    }
+                    ast::Effect::ChooseRandom(_) => {
+                        let (player, domain, pool) = random::pick(&mut cx, s)?;
+                        Some((
+                            "choose-random",
+                            kir::ChoiceBy::Random { player },
+                            domain,
+                            crate::operands::Chosen::Pool(pool),
+                        ))
+                    }
+                    _ => None,
+                },
             };
             // A peeled "may" encloses the choice and its "if you do" reader,
             // which arrives here as the choice's next step.
-            if let Some((kind, who, read)) = choice {
+            if let Some((verb, chooser, domain, chosen)) = choice {
                 let following = if at + 1 == sentence.steps.len() {
                     sentences.peek().copied().filter(|next| {
                         next.condition.is_none()
@@ -1124,27 +1191,26 @@ pub(crate) fn append_spell_effects(
                     .get(at + 1)
                     .or_else(|| following.map(|s| &s.steps[0]))
                 else {
-                    return Err(step("choose-value", "unlowered"));
+                    return Err(step(verb, "unlowered"));
                 };
-                reads_only(s, read)?;
-                if !matches!(**who, ast::PlayerRef::You(_)) || reads(at..at + 2) {
-                    return Err(step("choose-value", "unlowered"));
+                if reads(at..at + 2) {
+                    return Err(step(verb, "unlowered"));
                 }
-                // CR 608.2c-d: the chosen value is bound while the next
-                // step, which reads it, is lowered.
-                let chosen = vars.bind();
-                let var = chosen.id();
-                let scope = crate::operands::bind_chosen_value(var);
+                // CR 608.2c-d: what the choice binds is in scope while the
+                // next step, which reads it, is lowered.
+                let bound = vars.bind();
+                let var = bound.id();
+                let scope = crate::operands::bind_chosen(var, chosen);
                 let Instruction::Kernel { node, .. } = lower_step(&mut cx, next)?;
                 if !scope.read() || cx.result_from.is_some() {
-                    return Err(step("choose-value", "unlowered"));
+                    return Err(step(verb, "unlowered"));
                 }
                 drop(scope);
                 program.instructions.push(Instruction::Kernel {
                     node: kir::Node::Choose {
                         var,
-                        chooser: kir::ChoiceBy::decision(PlayerExpr::you(context)),
-                        domain: kir::ChoiceDomain::Value { kind },
+                        chooser,
+                        domain,
                         body: Box::new(node),
                     },
                     source_block,

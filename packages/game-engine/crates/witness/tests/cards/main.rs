@@ -24,6 +24,7 @@ mod cross_zone_targets;
 mod damage_sources;
 mod damage_triggers;
 mod detain;
+mod dice_and_random_picks;
 mod end_of_combat;
 mod entry_color_mana;
 mod entry_replacements;

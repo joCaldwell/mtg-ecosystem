@@ -45,8 +45,8 @@ const REJECTED: [(&str, &str, &str); 8] = [
     // Reckless Endeavor: roll two d12 and choose one result.
     (
         frozen!("928bf0d9-89be-462d-aeb7-74a65e95535c"),
-        "account",
-        "account:vocabulary:effect=roll-dice",
+        "effects.steps",
+        "verb:roll-dice:choose",
     ),
     // Daybreak Coronet: enchant a creature with another Aura attached to it.
     (

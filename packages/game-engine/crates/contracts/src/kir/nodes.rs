@@ -165,9 +165,10 @@ impl ResolutionCost {
 pub enum ChoiceBy {
     /// CR 608.2d: `player` decides.
     Decision { player: PlayerExpr },
-    /// CR 705.1-705.2: the outcome is random. `player` performs the random
-    /// action (flips the coin); nobody is asked, and the result comes from
-    /// the match's seeded sampler.
+    /// CR 705.1-705.2, 706.1, 608.2d: the outcome is random. `player`
+    /// performs the random action (flips the coin, rolls the die, picks at
+    /// random); nobody is asked, and the result comes from the match's
+    /// seeded sampler.
     Random { player: PlayerExpr },
 }
 
@@ -232,15 +233,20 @@ pub enum ValueDomain {
     /// reads as a number through [`Amount::Var`]: 1 for a won (or heads)
     /// flip, 0 for a lost (or tails) one. Only a random chooser flips.
     Coin { called: bool },
+    /// CR 706.1a: one roll of a die with `sides` equally likely outcomes,
+    /// numbered 1 to `sides`. Its binding reads as a number through
+    /// [`Amount::Var`]: the CR 706.2 result, which is the natural result
+    /// while no modifier is admitted. Only a random chooser rolls.
+    Die { sides: u32 },
 }
 
 impl ValueDomain {
-    /// The kind a player names; a coin is never named.
+    /// The kind a player names; a coin or a die is never named.
     pub fn kind(&self) -> Option<ValueKind> {
         match self {
             Self::CreatureType => Some(ValueKind::CreatureType),
             Self::CardType { .. } => Some(ValueKind::CardType),
-            Self::Coin { .. } => None,
+            Self::Coin { .. } | Self::Die { .. } => None,
         }
     }
 }
@@ -642,9 +648,10 @@ impl Node {
     /// most once per performance of this root: a `Seq` member, an `If`
     /// branch, or the body of an optional or paid action. The root may
     /// also be a player-distributing `ForEach`, which the kernel performs
-    /// as one action across its members (CR 608.2e). Iterating and choice
-    /// bodies (`ForEach`, `Choose`, `Inspect`) bind per member and are
-    /// not addressed here. A durable result (a token or a resolved effect)
+    /// as one action across its members (CR 608.2e), or a coin flip's or
+    /// die roll's body, performed once (CR 705.1, 706.1). Other iterating
+    /// and choice bodies (`ForEach`, `Choose`, `Inspect`) bind per member
+    /// and are not addressed here. A durable result (a token or a resolved effect)
     /// records this address as its provenance (CR 111.1, 611.2).
     pub fn performed_once_at(&self, path: &[u32]) -> Option<&Self> {
         let mut node = self;
@@ -655,6 +662,12 @@ impl Node {
                 | Self::Optional { .. }
                 | Self::UnlessPays { .. }
                 | Self::IfPays { .. } => true,
+                // CR 705.1, 706.1: one flip or roll performs its body once.
+                Self::Choose {
+                    chooser: ChoiceBy::Random { .. },
+                    domain: ChoiceDomain::Value { .. },
+                    ..
+                } => true,
                 Self::ForEach {
                     var,
                     over: Domain::Players { .. },

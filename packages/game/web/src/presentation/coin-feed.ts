@@ -1,9 +1,10 @@
 import type { View } from './live-play.ts';
 
 type Outcome = NonNullable<View['random_outcomes']>[number];
+type CoinOutcome = Extract<Outcome, { kind: 'coin' }>;
 
 export interface QueuedCoin {
-  readonly outcome: Outcome;
+  readonly outcome: CoinOutcome;
   readonly prompt: string | null;
 }
 
@@ -17,7 +18,8 @@ export interface CoinFeed {
 
 /** The producer publishes a retained, oldest-first window of game-monotonic
  * IDs (#696). Retain its high-water mark across gaps and reconnects. The
- * first view establishes a baseline, even when its window is empty. */
+ * first view establishes a baseline, even when its window is empty. Dice
+ * share the ID sequence and advance the mark; only coin flips are queued. */
 export function observeCoins(feed: CoinFeed | null, scope: string, outcomes: readonly Outcome[], prompt: string | null): CoinFeed {
   const first = feed?.scope !== scope;
   let lastId = first ? -1 : feed.lastId;
@@ -25,7 +27,7 @@ export function observeCoins(feed: CoinFeed | null, scope: string, outcomes: rea
   for (const outcome of outcomes) {
     if (outcome.id <= lastId) continue;
     lastId = outcome.id;
-    if (!first && outcome.coins.length) added.push({ outcome, prompt });
+    if (!first && outcome.kind === 'coin' && outcome.coins.length) added.push({ outcome, prompt });
   }
   if (!first && lastId === feed.lastId) return feed;
   if (first) return { scope, lastId, queue: [] };

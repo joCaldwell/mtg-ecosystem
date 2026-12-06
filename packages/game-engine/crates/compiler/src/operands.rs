@@ -709,6 +709,9 @@ pub(crate) fn variant<T: std::fmt::Debug>(value: &T) -> String {
 /// ([`Resolution::source_exclusions`](crate::resolution::Resolution::source_exclusions)); a spell's "other"
 /// names an antecedent instead and rejects here.
 pub(crate) fn lower_board_set(what: &ast::ObjectRef, context: Context) -> Result<SetExpr, Failure> {
+    if let Some(rest) = picked_rest(what) {
+        return Ok(rest);
+    }
     let filter = match what {
         ast::ObjectRef::All(set) => &set.filter,
         ast::ObjectRef::Each(set) => &set.filter,
@@ -813,36 +816,58 @@ pub(crate) fn lower_object_filter(
     lower_filter_for(filter, you, false)
 }
 
+/// What a resolution choice binds for the steps lowered after it.
+#[derive(Clone)]
+pub(crate) enum Chosen {
+    /// CR 608.2c-d: a chosen type, read by "the chosen type".
+    Type,
+    /// CR 706.2: a rolled die's result, read by "the result".
+    Die,
+    /// CR 608.2c-d: objects picked at random from the battlefield objects
+    /// `pool` matches, read by "the rest" (the pool without them).
+    Pool(Pred),
+}
+
 thread_local! {
-    /// CR 608.2c-d: the variable a resolution choice of a value binds while
-    /// the steps after it lower, and whether one of them read it.
-    static CHOSEN_VALUE: std::cell::Cell<Option<(u32, bool)>> = const { std::cell::Cell::new(None) };
+    /// CR 608.2c-d: the variable a resolution choice binds while the steps
+    /// after it lower, what it binds, and whether one of them read it.
+    static CHOSEN: std::cell::RefCell<Option<(u32, Chosen, bool)>> = const { std::cell::RefCell::new(None) };
 }
 
 /// Restores the enclosing chosen value when the choice's steps end.
 pub(crate) struct ChosenValueScope {
-    previous: Option<(u32, bool)>,
+    previous: Option<(u32, Chosen, bool)>,
 }
 
 impl ChosenValueScope {
     /// One of the choice's steps read the chosen value.
     pub(crate) fn read(&self) -> bool {
-        CHOSEN_VALUE.get().is_some_and(|(_, read)| read)
+        CHOSEN.with_borrow(|chosen| chosen.as_ref().is_some_and(|(_, _, read)| *read))
     }
 }
 
 impl Drop for ChosenValueScope {
     fn drop(&mut self) {
-        CHOSEN_VALUE.set(self.previous);
+        CHOSEN.set(self.previous.take());
     }
 }
 
-/// Offer `var`, the value a resolution choice binds, to "the chosen type"
-/// while the returned scope lives.
-pub(crate) fn bind_chosen_value(var: u32) -> ChosenValueScope {
+/// Offer `var`, what a resolution choice binds, to the steps lowered while
+/// the returned scope lives.
+pub(crate) fn bind_chosen(var: u32, chosen: Chosen) -> ChosenValueScope {
     ChosenValueScope {
-        previous: CHOSEN_VALUE.replace(Some((var, false))),
+        previous: CHOSEN.replace(Some((var, chosen, false))),
     }
+}
+
+/// The variable of the enclosing choice when it binds what `wanted`
+/// accepts, marked read.
+fn read_chosen(wanted: impl Fn(&Chosen) -> bool) -> Option<(u32, Chosen)> {
+    CHOSEN.with_borrow_mut(|chosen| {
+        let (var, kind, read) = chosen.as_mut().filter(|(_, kind, _)| wanted(kind))?;
+        *read = true;
+        Some((*var, kind.clone()))
+    })
 }
 
 /// CR 608.2c-d: "the chosen type" names the value an enclosing resolution
@@ -851,16 +876,54 @@ pub(crate) fn read_chosen_value(chosen: &ast::ObjectFilterChosenType) -> Result<
     if chosen.kind.is_some() {
         return Err(operand("filter", "chosen-type:kind"));
     }
-    let Some((var, _)) = CHOSEN_VALUE.get() else {
-        return Err(operand("filter", "chosen_type"));
-    };
-    CHOSEN_VALUE.set(Some((var, true)));
+    let (var, _) = read_chosen(|kind| matches!(kind, Chosen::Type))
+        .ok_or_else(|| operand("filter", "chosen_type"))?;
     Ok(Atom::ChosenValue { var })
 }
 
-/// A resolution choice's value is in scope.
+/// A resolution choice's type is in scope.
 pub(crate) fn chosen_value_bound() -> bool {
-    CHOSEN_VALUE.get().is_some()
+    CHOSEN.with_borrow(|chosen| matches!(chosen, Some((_, Chosen::Type, _))))
+}
+
+/// CR 706.2: "the result" of the die an enclosing roll binds.
+pub(crate) fn read_die_result(result: &ast::AmountDiceResult) -> Result<Amount, Failure> {
+    if result.measure != ast::AmountDiceResultMeasure::Result {
+        return Err(operand(
+            "amount",
+            format!("dice-result:{}", result.measure.as_str()),
+        ));
+    }
+    let (var, _) = read_chosen(|kind| matches!(kind, Chosen::Die))
+        .ok_or_else(|| operand("amount", "dice-result:unbound"))?;
+    Ok(Amount::Var {
+        of: Ref::BoundVar { id: var },
+    })
+}
+
+/// CR 608.2c: "the rest" after a random pick: the battlefield objects its
+/// pool matches, without the picked ones. None when no pick is in scope or
+/// `what` names another rest.
+pub(crate) fn picked_rest(what: &ast::ObjectRef) -> Option<SetExpr> {
+    let ast::ObjectRef::Rest(rest) = what else {
+        return None;
+    };
+    if !matches!(
+        rest.as_ref(),
+        ast::ObjectRefRest {
+            of: None,
+            exclude: None
+        }
+    ) {
+        return None;
+    }
+    let (var, Chosen::Pool(mut pool)) = read_chosen(|kind| matches!(kind, Chosen::Pool(_)))? else {
+        return None;
+    };
+    pool.0.push(Atom::IsNot {
+        object: Ref::BoundVar { id: var },
+    });
+    Some(SetExpr::battlefield(pool))
 }
 
 fn lower_filter_for(
@@ -3288,7 +3351,14 @@ pub(crate) fn object(what: &serde_json::Value) -> Result<ast::ObjectRef, Failure
 
 /// An "all"/"each" set operand.
 pub(crate) fn is_set(what: &ast::ObjectRef) -> bool {
-    matches!(what, ast::ObjectRef::All(_) | ast::ObjectRef::Each(_))
+    matches!(what, ast::ObjectRef::All(_) | ast::ObjectRef::Each(_)) || rest_of_pick(what)
+}
+
+/// "The rest" while an enclosing random pick binds its pool.
+fn rest_of_pick(what: &ast::ObjectRef) -> bool {
+    matches!(what, ast::ObjectRef::Rest(rest)
+        if matches!(rest.as_ref(), ast::ObjectRefRest { of: None, exclude: None }))
+        && CHOSEN.with_borrow(|chosen| matches!(chosen, Some((_, Chosen::Pool(_), _))))
 }
 
 pub(crate) fn is_other_creature(subject: &Subject<'_>) -> bool {

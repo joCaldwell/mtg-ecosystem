@@ -2686,19 +2686,22 @@ mod tests {
         }
     }
 
-    /// CR 705: a published coin flip crosses the hosted stream and resume
-    /// boundaries exactly. The public schemas admit it, the private codec
-    /// reads it back unchanged, and a malformed entry is refused. A worker
-    /// admits only a reviewed profile pool (`validate_pod`), and the
-    /// Foundations pool prints no flip, so the entry is Mana Crypt's as the
-    /// engine projects it. The engine witness `cards/coin_flips.rs` proves
-    /// that projection: every seat sees the same entries at one boundary, and
-    /// each is kept for its turn and the next.
+    /// CR 705, 706: a published coin flip and die roll cross the hosted
+    /// stream and resume boundaries exactly. The public schemas admit them,
+    /// the private codec reads them back unchanged, and a malformed entry is
+    /// refused. A worker admits only a reviewed profile pool
+    /// (`validate_pod`), and the Foundations pool prints no flip or roll, so
+    /// the entries are Mana Crypt's and Ancient Copper Dragon's as the engine
+    /// projects them. The engine witnesses `cards/coin_flips.rs` and
+    /// `cards/dice_and_random_picks.rs` prove that projection: every seat
+    /// sees the same entries at one boundary, and each is kept for its turn
+    /// and the next.
     #[test]
-    fn a_published_coin_flip_crosses_the_stream_and_resume_schemas() {
+    fn a_published_coin_flip_and_die_roll_cross_the_stream_and_resume_schemas() {
         use crate::protocol::{ResumeState, StreamEntry, checked_resume, resume_schema};
         use mtg_core::{
             CoinFace, DecisionSourceKind, FlippedCoin, RandomOutcome, RandomOutcomeSource,
+            RolledDie,
         };
         let validator = |schema: schemars::Schema| {
             jsonschema::draft7::options()
@@ -2721,23 +2724,40 @@ mod tests {
             let ResumeState::Available { observation } = &mut resume.state else {
                 panic!("a kept hand publishes a view");
             };
-            observation.view.random_outcomes = vec![RandomOutcome::Coin {
-                id: 0,
-                turn: observation.view.turn.number,
-                player: PlayerId(seat),
-                source: RandomOutcomeSource {
-                    kind: DecisionSourceKind::Triggered,
-                    oracle_id: Some("2c63e4e1-89d2-4bc6-a232-94e75c4b1c8a".into()),
-                    object: observation.view.objects.first().map(|o| o.handle.clone()),
-                    ability: Some(0),
-                    gone: false,
+            let source = RandomOutcomeSource {
+                kind: DecisionSourceKind::Triggered,
+                oracle_id: Some("2c63e4e1-89d2-4bc6-a232-94e75c4b1c8a".into()),
+                object: observation.view.objects.first().map(|o| o.handle.clone()),
+                ability: Some(0),
+                gone: false,
+            };
+            observation.view.random_outcomes = vec![
+                RandomOutcome::Coin {
+                    id: 0,
+                    turn: observation.view.turn.number,
+                    player: PlayerId(seat),
+                    source: source.clone(),
+                    coins: vec![FlippedCoin {
+                        heads: true,
+                        call: Some(CoinFace::Tails),
+                        won: Some(false),
+                    }],
                 },
-                coins: vec![FlippedCoin {
-                    heads: true,
-                    call: Some(CoinFace::Tails),
-                    won: Some(false),
-                }],
-            }];
+                // Ancient Copper Dragon's d20 (`cards/dice_and_random_picks.rs`).
+                RandomOutcome::Dice {
+                    id: 1,
+                    turn: observation.view.turn.number,
+                    player: PlayerId(seat),
+                    source: RandomOutcomeSource {
+                        oracle_id: Some("48daee9d-ddaf-410f-8c3a-12fa1064ab56".into()),
+                        ..source
+                    },
+                    dice: vec![RolledDie {
+                        sides: 20,
+                        natural: 15,
+                    }],
+                },
+            ];
             let page = StreamPage {
                 protocol_version: crate::protocol::PROTOCOL_VERSION,
                 entries: vec![StreamEntry {
@@ -2756,32 +2776,43 @@ mod tests {
                 strict_read::<crate::protocol::SeatResume>(&text).unwrap(),
                 resume
             );
-            for (value, validator, entry) in [
+            let coin = [
+                ("/kind", serde_json::json!("dice")),
+                ("/coins/0/call", serde_json::json!("edge")),
+                ("/coins/0/extra", serde_json::json!(1)),
+                ("/source/gone", serde_json::json!(false)),
+                ("/seed", serde_json::json!(0)),
+            ];
+            let dice = [
+                ("/kind", serde_json::json!("coin")),
+                ("/dice/0/sides", serde_json::json!("d20")),
+                ("/dice/0/natural", serde_json::json!(-1)),
+                ("/dice/0/extra", serde_json::json!(1)),
+                ("/source/gone", serde_json::json!(false)),
+            ];
+            for (value, validator, outcomes) in [
                 (
                     serde_json::to_value(&page).unwrap(),
                     &stream,
-                    "/entries/0/publication/observation/view/random_outcomes/0",
+                    "/entries/0/publication/observation/view/random_outcomes",
                 ),
                 (
                     serde_json::to_value(&resume).unwrap(),
                     &resume_validator,
-                    "/state/observation/view/random_outcomes/0",
+                    "/state/observation/view/random_outcomes",
                 ),
             ] {
                 validator.validate(&value).unwrap();
-                assert_eq!(value.pointer(entry).unwrap()["kind"], "coin");
-                for (path, wrong) in [
-                    ("/kind", serde_json::json!("dice")),
-                    ("/coins/0/call", serde_json::json!("edge")),
-                    ("/coins/0/extra", serde_json::json!(1)),
-                    ("/source/gone", serde_json::json!(false)),
-                    ("/seed", serde_json::json!(0)),
-                ] {
-                    let mut invalid = value.clone();
-                    let entry = invalid.pointer_mut(entry).unwrap();
-                    let (parent, field) = path.rsplit_once('/').unwrap();
-                    entry.pointer_mut(parent).unwrap()[field] = wrong;
-                    assert!(!validator.is_valid(&invalid), "{path}");
+                for (index, kind, wrongs) in [(0, "coin", &coin), (1, "dice", &dice)] {
+                    let entry = format!("{outcomes}/{index}");
+                    assert_eq!(value.pointer(&entry).unwrap()["kind"], kind);
+                    for (path, wrong) in wrongs.iter().cloned() {
+                        let mut invalid = value.clone();
+                        let entry = invalid.pointer_mut(&entry).unwrap();
+                        let (parent, field) = path.rsplit_once('/').unwrap();
+                        entry.pointer_mut(parent).unwrap()[field] = wrong;
+                        assert!(!validator.is_valid(&invalid), "{kind}{path}");
+                    }
                 }
             }
         }

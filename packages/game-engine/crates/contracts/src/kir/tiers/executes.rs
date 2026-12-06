@@ -2658,7 +2658,6 @@ mod tests {
                                 reveal: from == kir::SelectionZone::Library,
                                 from,
                                 optional: false,
-                                random: false,
                             },
                         },
                         0,
