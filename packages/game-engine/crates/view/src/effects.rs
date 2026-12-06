@@ -1,7 +1,7 @@
 use super::*;
 use mtg_contracts::kir::{
-    CombatProhibitionScope, CombatRequirement, Cond, DamageKindFilter, PlayAction, PlayZone, Pred,
-    SubtypeFamily, SubtypeOp,
+    CombatProhibitionScope, CombatRequirement, Cond, DamageKindFilter, Destination, PlayAction,
+    PlayZone, PlayerAction, Pred, SubtypeFamily, SubtypeOp, ZoneExpr,
 };
 /// CR 611.2c-d, 608.2h: one change of a resolved continuous effect, as the
 /// KIR `Change` it came from with each amount read once at resolution and
@@ -170,6 +170,15 @@ visible_effects! {
         target: VisibleTarget<O> => nested,
         duration: VisibleDuration,
     },
+    // CR 614.1a, 400.7: a move of the announced incarnation is redirected.
+    MoveReplacement(handle) {
+        origin: VisibleEffectSource<O> => nested,
+        target: VisibleTarget<O> => nested,
+        from: ZoneExpr,
+        to: ZoneExpr,
+        instead: Destination,
+        duration: VisibleDuration,
+    },
     CombatProhibition(handle) {
         origin: VisibleEffectSource<O> => nested,
         affects: CombatProhibitionScope<VisibleTarget<O>> => combat_scope,
@@ -206,6 +215,21 @@ visible_effects! {
     AdditionalLandPlays(handle) {
         origin: VisibleEffectSource<O> => nested,
         count: Quantity,
+        duration: VisibleDuration,
+    },
+    // CR 101.2, 611.2c: the players a resolved rule named as it was
+    // installed, in seat order, can't take `action`. A named player who
+    // has left the game stays listed: the rule still names them.
+    PlayerRestriction(handle) {
+        origin: VisibleEffectSource<O> => nested,
+        players: Vec<PlayerId>,
+        action: PlayerAction,
+        duration: VisibleDuration,
+    },
+    // CR 615.12: a resolved rule; damage of `kind` can't be prevented.
+    DamageCantBePrevented(handle) {
+        origin: VisibleEffectSource<O> => nested,
+        kind: DamageKindFilter,
         duration: VisibleDuration,
     },
     // CR 611.2a-b, 400.7: the origin's controller may play or cast these

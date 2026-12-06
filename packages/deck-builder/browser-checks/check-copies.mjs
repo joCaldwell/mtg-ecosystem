@@ -7,11 +7,9 @@
 //   node check-copies.mjs [--origin http://127.0.0.1:8871]
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright-core';
-import { BROWSER_ARGS, VIEWPORTS, newContext, watchPage, scrollUntilVisible, settle } from './lib/browser.mjs';
+import { BROWSER_ARGS, VIEWPORTS, newContext, originArg, watchPage, scrollUntilVisible, settle } from './lib/browser.mjs';
 
-const opt = name => { const i = process.argv.indexOf('--' + name); return i < 0 ? undefined : process.argv[i + 1]; };
-const origin = opt('origin') ?? 'http://127.0.0.1:8871';
-assert(['8870', '8871'].includes(new URL(origin).port), 'Use a reserved, dedicated fixture server');
+const origin = originArg('http://127.0.0.1:8871');
 const browser = await chromium.launch({ args: BROWSER_ARGS });
 const headers = { Cookie: 'checks_user=1', Origin: origin, 'Content-Type': 'application/json' };
 const api = async (path, init) => {
@@ -86,21 +84,34 @@ try {
   assert.equal(writes.length, 0, 'A net of zero is not a write');
 
   // A slow write: a second burst during it waits, and the newest number wins.
-  await page.route('**/cards/*', async route => { if (route.request().method() === 'PATCH') await new Promise(done => setTimeout(done, 900)); await route.continue(); });
+  let releaseFirst, firstArrived;
+  const firstGate = new Promise(done => { releaseFirst = done; });
+  const firstInFlight = new Promise(done => { firstArrived = done; });
+  let patchCount = 0;
+  await page.route('**/cards/*', async route => {
+    if (route.request().method() === 'PATCH' && ++patchCount === 1) {
+      firstArrived();
+      await firstGate;
+    }
+    await route.continue();
+  });
   await up.click();
-  await page.waitForTimeout(SETTLE + 100);
+  await firstInFlight;
   assert.equal(writes.length, 1, 'First write is in flight');
   await up.click(); await up.click();
   assert.equal(await input.inputValue(), '8');
   await page.waitForTimeout(SETTLE + 100);
   assert.equal(writes.length, 1, 'The second write waits for the first');
+  const secondWrite = page.waitForResponse(r => r.request().method() === 'PATCH' && r.url().includes('/cards/') && r.request().postDataJSON()?.quantity === 8);
+  releaseFirst();
+  await secondWrite;
   await page.waitForFunction(() => document.querySelector('[aria-label="Copies of Mountain"]').value === '8');
-  await page.waitForTimeout(2000); await page.unroute('**/cards/*'); await settle(page, watch);
+  await page.unroute('**/cards/*'); await settle(page, watch);
   assert.deepEqual(writes.map(write => write.body.quantity), [6, 8], 'In order');
   assert.equal(await copies(), 8, 'No update was lost');
   assert.equal(await input.inputValue(), '8');
 
-  // Typing is what it was: Enter commits, Escape reverts, junk reverts.
+  // Typing: Enter commits, Escape reverts, invalid text stays visible with an accessible error and writes nothing.
   writes.length = 0;
   await input.click(); await page.keyboard.type('7'); await page.keyboard.press('Enter'); await settle(page, watch);
   assert.deepEqual(writes.map(write => write.body), [{ quantity: 7 }]);
@@ -108,8 +119,14 @@ try {
   assert.equal(await input.inputValue(), '7', 'Escape reverts');
   await page.keyboard.press('Tab'); await page.keyboard.press('Shift+Tab'); await settle(page, watch);
   await page.keyboard.type('abc'); await page.getByRole('heading', { name, exact: true }).click(); await settle(page, watch);
-  assert.equal(await input.inputValue(), '7', 'Junk reverts');
-  assert.equal(writes.length, 1, 'Neither reverted edit wrote');
+  assert.equal(await input.inputValue(), 'abc', 'Invalid input stays visible for correction');
+  assert.equal(await input.getAttribute('aria-invalid'), 'true', 'Invalid input is marked aria-invalid');
+  await page.getByText('Enter a whole number of at least 1.', { exact: true }).waitFor();
+  assert.equal(writes.length, 1, 'Neither reverted nor invalid edit wrote');
+  await input.focus(); await page.keyboard.press('Escape');
+  assert.equal(await input.inputValue(), '7', 'Escape restores last saved quantity');
+  assert.equal(await input.getAttribute('aria-invalid'), null);
+  await page.getByRole('heading', { name, exact: true }).click();
 
   // A typed number then an arrow is one edit.
   writes.length = 0;

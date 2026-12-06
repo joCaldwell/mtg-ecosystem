@@ -1,16 +1,16 @@
 // Against a disposable fixture server only (node serve.ts --port 8830):
 // with every table action delayed 300 ms, a dropped card lands before the
-// server answers and stays the same element, with its art, once it does; a
-// refused drop goes back to the server's table with a toast; two quick drags
+// server answers, ends the drag (no outlines left) and stays the same
+// element, with its art, once it does; a refused drop goes back to the server's table with a toast; two quick drags
 // show at once and are sent one after the other, the second against the
 // version the first left.
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright-core';
+import { originArg, stubExternal } from './lib/browser.mjs';
 
-const base = process.env.CHECKS_URL ?? 'http://127.0.0.1:8830';
-assert.equal(new URL(base).hostname, '127.0.0.1');
+const base = originArg('http://127.0.0.1:8830');
 const DECK = Number(process.env.CHECKS_DECK ?? 2);
-const DELAY = 300;
+const DELAY = 350;
 const api = async (method, path = '', body) => {
   const response = await fetch(`${base}/api/decks/${DECK}/playtest${path}`, {
     method, headers: { Cookie: 'checks_user=1', Origin: base, 'Content-Type': 'application/json' },
@@ -57,6 +57,7 @@ const browser = await chromium.launch({ headless: true });
 try {
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
   await context.addCookies([{ name: 'checks_user', value: '1', url: base }]);
+  await stubExternal(context, base);
   const page = await context.newPage();
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
@@ -76,7 +77,7 @@ try {
   const { field, hand } = await setup();
   await page.goto(`${base}/deck/${DECK}/playtest`);
   await page.waitForSelector('[aria-label="Playtest table"]');
-  await page.waitForTimeout(800);
+  await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
   const fieldBox = await page.locator('[data-play-field]').first().boundingBox();
   const fieldSpot = { x: fieldBox.x + fieldBox.width * 0.5, y: fieldBox.y + fieldBox.height * 0.75 };
 
@@ -91,6 +92,9 @@ try {
   }, hand[0]);
   await page.waitForTimeout(DELAY + 300);
   assert.equal(answered, 1);
+  // The dragged card unmounted on the drop, yet the drag ended: no target
+  // stays outlined and the hover preview works again.
+  assert.equal(await page.locator('[data-dragging], [data-eligible]').count(), 0, 'the drag ended with the drop');
   assert.equal(await page.evaluate((id) => {
     const card = document.querySelector(`[data-play-field] [data-play-id="${id}"]`);
     return card?.dataset.checkMark === 'kept' && card.querySelector('img') === window.__art;
@@ -116,6 +120,8 @@ try {
   assert.equal(await inField(page, hand[2]), 1);
   assert.equal(await inField(page, field[0]), 0);
   await page.waitForTimeout(DELAY * 3);
+  const deadline = Date.now() + 5000;
+  while (answered < before + 2 && Date.now() < deadline) await page.waitForTimeout(50);
   assert.equal(sent.length, before + 2);
   assert.deepEqual(sent.slice(before).map((s) => s.version), [version, version + 1], 'the second is sent against the first one\'s version');
   assert.ok(sent[before + 1].at - sent[before].at >= DELAY - 20, 'the second waits for the first answer');
@@ -125,6 +131,7 @@ try {
   assert.equal(await inField(page, hand[2]), 1);
   assert.equal(await inField(page, field[0]), 0);
   assert.deepEqual(errors, []);
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
   console.log('playtest optimistic actions: ok');
 } finally {
   await browser.close();

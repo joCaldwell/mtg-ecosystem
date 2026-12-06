@@ -604,6 +604,22 @@ fn reverse_mana_activation(
     txn: &mut RulesTxn,
     r: &ManaActivationReceipt,
 ) -> Result<EventFacts, String> {
+    if r.sacrificed {
+        // Restoring a sacrificed source can reconcile control and emit a
+        // further movement. Publish that inverse only if it all succeeds.
+        let mut staged = txn.fork();
+        staged.in_rule_step = txn.in_rule_step;
+        let result = apply_mana_reversal(&mut staged, r)?;
+        txn.commit_staged_state(staged);
+        return Ok(result);
+    }
+    apply_mana_reversal(txn, r)
+}
+
+fn apply_mana_reversal(
+    txn: &mut RulesTxn,
+    r: &ManaActivationReceipt,
+) -> Result<EventFacts, String> {
     if r.kept || !txn.is_live(r.player) {
         return Err("mana activation cannot be reversed".into());
     }
@@ -617,11 +633,14 @@ fn reverse_mana_activation(
     {
         return Err("mana reversal pending triggers changed".into());
     }
+    let mut accounts = BTreeMap::new();
     for credit in r.credits.iter().rev() {
         if !txn.is_live(credit.player) {
             continue;
         }
-        let player = &mut txn.rules_mut().players[credit.player.0 as usize];
+        let player = accounts
+            .entry(credit.player)
+            .or_insert_with(|| txn.state.rules.players[credit.player.0 as usize].clone());
         for bucket in &credit.buckets {
             if let Some(rule) = &bucket.restriction {
                 let spent = RestrictedMana {
@@ -646,21 +665,35 @@ fn reverse_mana_activation(
             }
         }
     }
-    let payer = &mut txn.rules_mut().players[r.player.0 as usize];
+    let payer = accounts
+        .entry(r.player)
+        .or_insert_with(|| txn.state.rules.players[r.player.0 as usize].clone());
     for unit in &r.spent_restricted {
         restricted_mana::credit(&mut payer.restricted_mana, unit);
     }
     for (color, amount) in &r.spent {
         payer.mana.entry(*color).or_default().add(amount);
     }
+
+    // CR 400.7, 733.1: a reversal can untap only the paid incarnation.
+    let mut members = Vec::new();
+    for tap in &r.written_taps {
+        if tap.object != r.source.object
+            && let Ok(object) = txn.current(tap.object)
+            && object.zone == Zone::Battlefield
+        {
+            if !object.tapped {
+                return Err("mana reversal chosen permanent changed".into());
+            }
+            members.push(tap.object.card);
+        }
+    }
+    let mut restore_source = None;
+    let mut sacrifice = None;
     if txn.is_live(r.source.owner) {
+        let now = txn.state.rules.objects.get(&r.source.object.card);
         if let Some(destination) = r.sacrifice_destination()? {
-            let now = txn
-                .state
-                .rules
-                .objects
-                .get(&r.source.object.card)
-                .ok_or("missing sacrificed source")?;
+            let now = now.ok_or("missing sacrificed source")?;
             if now.id.incarnation
                 != r.source
                     .object
@@ -672,52 +705,54 @@ fn reverse_mana_activation(
             {
                 return Err("sacrificed mana source changed".into());
             }
-            txn.remove_graveyard_member(now.id, destination)?;
-            // CR 733.1: the exact row the activation began with,
-            // including loyalty, its use, attachment, transforms and
-            // face-down status.
-            txn.rules_mut()
-                .objects
-                .insert(r.source.object.card, r.source.restored_object());
-            // CR 733.1/800.4c: restore only the recorded object, then
-            // derive its controller from surviving exact-incarnation Auras.
-            // Departed owners/sources remain absent; payment authority and
-            // the receipt's mana/counter/use bookkeeping stay unchanged.
-            txn.reconcile_controllers()?;
+            sacrifice = Some((now.id, destination));
         } else {
-            let source_must_be_tapped =
-                r.own_tap.is_some() || r.tapped_other == Some(r.source.object);
-            let o = txn
-                .rules_mut()
-                .objects
-                .get_mut(&r.source.object.card)
-                .ok_or("missing surviving mana source")?;
-            if o.id == r.source.object {
-                if o.zone != Zone::Battlefield || (source_must_be_tapped && !o.tapped) {
+            let now = now.ok_or("missing surviving mana source")?;
+            if now.id == r.source.object {
+                let source_must_be_tapped = r.own_tap.is_some()
+                    || r.written_taps
+                        .iter()
+                        .any(|tap| tap.object == r.source.object);
+                if now.zone != Zone::Battlefield || (source_must_be_tapped && !now.tapped) {
                     return Err("mana reversal source changed".into());
                 }
+                let mut restored = now.clone();
                 if source_must_be_tapped {
-                    o.tapped = r.source.tapped;
+                    restored.tapped = r.source.tapped;
                 }
                 // CR 733: exact restoration bypasses placement/replacement.
-                o.plus_one_counters = r.source.plus_one_counters.clone();
-                o.counters = r.source.counters.clone();
+                restored.plus_one_counters = r.source.plus_one_counters.clone();
+                restored.counters = r.source.counters.clone();
+                restore_source = Some(restored);
             }
-            // CR 400.7/733: a departed source is never restored or rebound.
         }
     }
-    if let Some(tapped) = r.tapped_other
-        && tapped != r.source.object
-        && let Some(object) = txn.rules_mut().objects.get_mut(&tapped.card)
-        && object.id == tapped
-        && object.zone == Zone::Battlefield
-    {
-        if !object.tapped {
-            return Err("mana reversal chosen permanent changed".into());
-        }
-        object.tapped = false;
+    let rules = txn.rules_mut();
+    for (player, account) in accounts {
+        let current = &mut rules.players[player.0 as usize];
+        current.mana = account.mana;
+        current.restricted_mana = account.restricted_mana;
     }
-    // Checked before any write, so a stale receipt changes nothing here.
+    for member in members {
+        rules
+            .objects
+            .get_mut(&member)
+            .expect("checked reversal member")
+            .tapped = false;
+    }
+    if let Some(restored) = restore_source {
+        rules.objects.insert(restored.id.card, restored);
+    }
+    if let Some((successor, destination)) = sacrifice {
+        // CR 733.1/800.4c: restore the exact source row, then derive
+        // control from surviving exact-incarnation effects.
+        txn.remove_graveyard_member(successor, destination)?;
+        txn.rules_mut()
+            .objects
+            .insert(successor.card, r.source.restored_object());
+        txn.reconcile_controllers()?;
+    }
+    // The ledger inverse was checked by validate_mana_condition_receipt.
     r.ledger.revert(&mut txn.rules_mut().history)?;
     if let Some(k) = r.ability_use {
         txn.rules_mut().mana_ability_uses.remove(&k);
@@ -863,13 +898,19 @@ fn revalidate_mana_departure(txn: &mut RulesTxn) -> Result<(), String> {
     // cost. Ask again when another eligible permanent remains.
     if let Frame::ManaAbility { activation } = &txn.state.rules.frame
         && activation.stage == ManaStage::TapObject
-        && let Some(input) = &txn.state.rules.pending
-        && let Ok(Candidate::Object { object }) = input.one()
-        && !txn
-            .mana_cost_objects(activation.player, activation.source, &activation.ability)?
-            .contains(object)
     {
-        txn.rules_mut().pending = None;
+        let choices = txn.next_mana_cost_objects(activation)?;
+        if choices.is_empty() {
+            let mut activation = ManaActivation::clone(activation);
+            activation.chosen_prefix.clear();
+            let rules = txn.rules_mut();
+            rules.pending = None;
+            rules.frame = Frame::ManaAbility { activation: Box::new(activation) };
+        } else if txn.state.rules.pending.as_ref().is_some_and(|input| {
+            !matches!(input.one(), Ok(Candidate::Object { object }) if choices.contains(object))
+        }) {
+            txn.rules_mut().pending = None;
+        }
     }
     // CR 106.7: a departure can remove the last land that defined a
     // "could produce" type. The paid ability then adds no mana.
@@ -934,6 +975,8 @@ fn validate_nested_mana_frame(txn: &RulesTxn, frame: &Frame) -> Result<(), Strin
             || (a.stage == ManaStage::Order) != a.order.is_some()
             || (a.stage == ManaStage::TapObject)
                 != (a.ability.costs.chosen().is_some() && a.paid.is_none() && a.order.is_none())
+            || (a.stage != ManaStage::TapObject && !a.chosen_prefix.is_empty())
+            || (a.stage == ManaStage::TapObject && txn.next_mana_cost_objects(a)?.is_empty())
             || (a.stage == ManaStage::Hybrid && !a.receipts.is_empty())
             || a.receipts.iter().any(|r| r.player != a.player)
         {

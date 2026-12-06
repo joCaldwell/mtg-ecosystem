@@ -5850,3 +5850,122 @@ fn retarget_rejects_a_spell_or_ability_without_needing_an_earlier_fence() {
         "{result:?}"
     );
 }
+
+macro_rules! move_rule_fixture {
+    ($id:literal) => {
+        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
+    };
+}
+
+#[test]
+fn a_move_replacement_reads_one_announced_permanent() {
+    for raw in [
+        move_rule_fixture!("fa71db44-5181-4c51-8b24-7fbedf36e3ca"),
+        move_rule_fixture!("fe16f1ab-58b4-4452-abe4-cbd9addd348f"),
+        move_rule_fixture!("d14f313c-fea6-49c4-8197-5b74ee584a6b"),
+    ] {
+        let result = compile(CURRENT, raw);
+        let CompileResult::Lowered { definition } = result else {
+            panic!("{result:?}");
+        };
+        let spell = definition.spell.as_ref().unwrap();
+        let [target] = spell.targets.as_slice() else {
+            panic!("one permanent target required");
+        };
+        assert_eq!(
+            target.domain,
+            mtg_contracts::TargetDomain::BattlefieldPermanent
+        );
+        assert!(!target.announcement.optional);
+        assert!(matches!(
+            spell.instructions.last().and_then(Instruction::verb),
+            Some(kir::Verb::InstallReplacement { rule, until: kir::Until::EndOfTurn })
+                if rule.battlefield_exile_target() == Some(target.slot)
+        ));
+        assert!(
+            definition
+                .capabilities
+                .contains(&Capability::ResolvedMoveReplacementV1)
+        );
+    }
+}
+
+#[test]
+fn a_move_replacement_rejects_subjects_without_an_announced_identity() {
+    fn replacement(node: &serde_json::Value) -> Option<&serde_json::Value> {
+        match node {
+            serde_json::Value::Object(fields) => {
+                if fields.get("effect").and_then(serde_json::Value::as_str)
+                    == Some("create-replacement")
+                {
+                    return Some(node);
+                }
+                fields.values().find_map(replacement)
+            }
+            serde_json::Value::Array(children) => children.iter().find_map(replacement),
+            _ => None,
+        }
+    }
+
+    for (raw, reason) in [
+        (
+            move_rule_fixture!("762f891e-5d88-42b0-8abf-c69f3421011b"),
+            "move_subject:damage_result",
+        ),
+        (
+            move_rule_fixture!("c7ecaa1a-fbf7-436b-a1c9-d7810b0dc5dc"),
+            "move_subject:characteristics",
+        ),
+        (
+            move_rule_fixture!("92d6af2f-728e-4e41-87cb-5c90878a2f2f"),
+            "move_subject:conditional",
+        ),
+        (
+            move_rule_fixture!("53987a39-c18c-4c13-b1ea-fd1b2a369f9e"),
+            "move_destination:missing",
+        ),
+    ] {
+        let row: serde_json::Value = serde_json::from_str(raw).unwrap();
+        let node = replacement(&row["faces"][0]["result"]["abilities"]).unwrap();
+        let ast::Effect::CreateReplacement(effect) = serde_json::from_value(node.clone()).unwrap()
+        else {
+            panic!("expected replacement");
+        };
+        assert!(matches!(rules::move_exile(&effect), Err(actual) if actual == reason));
+        let result = compile(CURRENT, raw);
+        assert!(
+            matches!(result, CompileResult::Unsupported { .. }),
+            "{result:?}"
+        );
+    }
+}
+
+#[test]
+fn an_installed_move_cannot_choose_among_multiple_antecedents_or_slots() {
+    let faunsbane = move_rule_fixture!("b707c131-de13-4d4d-839d-b9f47d62f090");
+    let unnatural = move_rule_fixture!("597d1dce-67e8-4c37-9781-eeaeb7c2d7b7");
+    let full = compile(CURRENT, faunsbane);
+    assert!(
+        matches!(&full, CompileResult::Unsupported { path, reason }
+            if path == "account" && reason == "account:vocabulary:effect=create-role"),
+        "{full:?}"
+    );
+    let full = compile(CURRENT, unnatural);
+    assert!(
+        matches!(&full, CompileResult::Unsupported { path, reason }
+            if path == "account" && reason == "account:ref:ambiguous"),
+        "{full:?}"
+    );
+
+    // Read Faunsbane's unchanged replacement in the two-creature fight scope,
+    // independently of its earlier Role and sacrifice-cost admission.
+    let faunsbane: serde_json::Value = serde_json::from_str(faunsbane).unwrap();
+    let other: serde_json::Value = serde_json::from_str(unnatural).unwrap();
+    let fight = other["faces"][0]["result"]["abilities"][1]["effects"][0].clone();
+    let replace = faunsbane["faces"][0]["result"]["abilities"][1]["effects"][1].clone();
+    let Err(failure) = accounted(unnatural, 1, Some(vec![fight, replace])) else {
+        panic!("a type-only reference must not choose one of two creatures");
+    };
+    assert_eq!(failure.path, "account");
+    assert_eq!(failure.reason, "account:ref:ambiguous");
+}

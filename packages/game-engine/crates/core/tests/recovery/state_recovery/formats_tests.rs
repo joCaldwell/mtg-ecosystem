@@ -26,6 +26,8 @@
 //! The Saga chapter retains a counter placement receipt and its keyed amount.
 //! The delayed death sample retains its watched battlefield incarnation.
 //! A graveyard cast keeps its original slot and a nonempty pile.
+//! A written mana tap saves an in-progress choice and the settled member receipts.
+//! A resolving move replacement retains the announced permanent incarnation.
 use super::*;
 use mtg_contracts::kir::{Atom, Pred};
 use mtg_contracts::{canonical, sha256};
@@ -35,11 +37,11 @@ use std::collections::BTreeSet;
 
 const OBSERVATION_PIN: (u32, &str) = (
     119,
-    "8191d5b1979060bdbabe12f266b68f5f69449ce6a20468f1ef3cc556f2e9b1f7",
+    "cbf5ba5b72b354cacad735e42abba2682a0933aea97a82f2d3010b0671fc2873",
 );
 const SNAPSHOT_PIN: (u32, &str) = (
     151,
-    "8ef906d385d19ff4a7a6095ee91e004e376a8470541a2b28dab1cc5c10bff2d0",
+    "1ca7581e8b3800966774cc5c00e3fa72669826fe30522ce07e7b3a99aef817b9",
 );
 const WORK_PIN: (u32, &str) = (
     71,
@@ -724,6 +726,60 @@ fn chosen_cost_shapes() -> Vec<Game> {
         samples.push(game);
     }
     samples
+}
+
+/// CR 601.2h, 605.3a: a partial selection holds no performed cost.
+/// A complete selection keeps a separate tap receipt per permanent.
+fn written_mana_tap_shapes() -> [Game; 3] {
+    let mut catalog = FixtureCatalog::Witness.get().clone();
+    let ring = catalog
+        .definitions
+        .iter_mut()
+        .find(|d| d.name == "Sol Ring")
+        .unwrap();
+    ring.source_labels = None;
+    ring.mana_abilities[0].costs = ActivationCost(vec![CostTerm::Object {
+        cost: ObjectCost::Chosen(ChosenObjectCost {
+            minimum_power: None,
+            action: ChosenCostAction::Tap,
+            filter: Pred(vec![Atom::Type {
+                kind: CardKind::Artifact,
+            }]),
+            count: 2,
+            another: false,
+        }),
+    }]);
+    ring.mana_abilities[0].production = ManaProduction::AnyColor;
+    ring.capabilities = ring.requirements();
+    let mut game = Game::new(
+        Board::new(catalog, "snapshot-written-mana-taps")
+            .step(TurnStep::PrecombatMain)
+            .permanent_or_hand("Sol Ring", 0, 0, false)
+            .permanent_or_hand("Sol Ring", 0, 0, false)
+            .prepare(),
+    );
+    let [source, other] = [0, 1].map(|card| Driver::object(&game, card));
+    Driver::action(&mut game, Action::ActivateMana { object: source });
+    assert!(matches!(
+        Driver::request(&mut game, u64::MAX).reason,
+        Reason::ChosenObjectCost { .. }
+    ));
+    assert_restorable(&game);
+    let empty = game.fork();
+    Driver::pick_object(&mut game, source);
+    assert!(matches!(
+        Driver::request(&mut game, u64::MAX).reason,
+        Reason::ChosenObjectCost { .. }
+    ));
+    assert_restorable(&game);
+    let partial = game.fork();
+    Driver::pick_object(&mut game, other);
+    assert!(matches!(
+        Driver::request(&mut game, u64::MAX).reason,
+        Reason::ManaColor { .. }
+    ));
+    assert_restorable(&game);
+    [empty, partial, game]
 }
 
 /// CR 602.5: a conditioned mana ability's receipt in an open mana window,
@@ -2497,6 +2553,92 @@ fn retarget_shapes() -> [String; 2] {
     [pending, g.snapshot().unwrap()]
 }
 
+fn installed_move_replacement_shape(nested: bool) -> Game {
+    use mtg_contracts::Instruction;
+    use mtg_contracts::kir::{
+        Cond, Destination, Node, Ref, ReplacementRule, Scope, Until, Verb, ZoneExpr,
+    };
+
+    let mut catalog = FixtureCatalog::Witness.get().clone();
+    let spell = catalog
+        .definitions
+        .iter_mut()
+        .find(|definition| definition.name == "Unsummon")
+        .unwrap();
+    spell.source_labels = None;
+    let program = spell.spell.as_mut().unwrap();
+    program.targets[0].filter = Some(PermanentFilter::any());
+    let install = Node::Do(Verb::InstallReplacement {
+        rule: ReplacementRule::Move {
+            affects: Scope::Matching {
+                filter: Pred(vec![Atom::Is {
+                    object: Ref::Target { slot: 0 },
+                }]),
+                member: None,
+            },
+            from: Some(ZoneExpr::Battlefield),
+            to: ZoneExpr::Graveyards,
+            instead: Destination::Exile,
+        },
+        until: Until::EndOfTurn,
+    });
+    let node = if nested {
+        Node::If {
+            condition: Cond::Satisfies {
+                object: Ref::Target { slot: 0 },
+                filter: Pred(vec![Atom::Type {
+                    kind: CardKind::Artifact,
+                }]),
+            },
+            then: Box::new(install),
+            otherwise: None,
+        }
+    } else {
+        install
+    };
+    program.instructions = vec![Instruction::Kernel {
+        node,
+        source_block: 0,
+    }];
+    spell.capabilities = spell.requirements();
+    let mut game = Game::new(
+        Board::new(catalog, "snapshot-installed-move-replacement")
+            .seats(2)
+            .step(TurnStep::PrecombatMain)
+            .permanent_or_hand("Unsummon", 0, 0, true)
+            .permanent_or_hand("Sol Ring", 1, 1, false)
+            .permanent_or_hand("Island", 0, 0, false)
+            .libraries("Island", 4)
+            .prepare(),
+    );
+    Driver::cast(&mut game, CardId(0));
+    let target = Driver::object(&game, 1);
+    Driver::pick_object(&mut game, target);
+    Driver::pay(&mut game, &[2]);
+    for _ in 0..game.live_players().len() {
+        Driver::pass(&mut game);
+    }
+    Driver::request(&mut game, u64::MAX);
+    let value: Value = serde_json::from_str(&game.snapshot().unwrap()).unwrap();
+    let [effect] = value["state"]["effects"].as_array().unwrap().as_slice() else {
+        panic!("expected one installed replacement");
+    };
+    assert_eq!(
+        effect["kind"]["target"],
+        serde_json::to_value(target).unwrap()
+    );
+    if nested {
+        assert_eq!(effect["origin"]["path"], serde_json::json!([0]));
+    }
+    assert_restorable(&game);
+    game
+}
+
+#[test]
+fn nested_installed_move_replacement_restores() {
+    installed_move_replacement_shape(true);
+}
+
 #[test]
 fn snapshot_shape_fingerprint_is_pinned_to_snapshot_version() {
     // Games are chained as heap `Vec`s, never inline arrays: an inline array
@@ -2523,6 +2665,7 @@ fn snapshot_shape_fingerprint_is_pinned_to_snapshot_version() {
             registered_move_capture(),
             registered_exile_capture(),
             registered_death_watch(),
+            installed_move_replacement_shape(false),
             restricted_mana_pool(),
             suspended_copy_targets(),
             suspended_repeated_mana(),
@@ -2536,6 +2679,7 @@ fn snapshot_shape_fingerprint_is_pinned_to_snapshot_version() {
         .chain(mana_riders())
         .chain(Vec::from([granted_mana(), suspended_triggered_mana()]))
         .chain(chosen_cost_shapes())
+        .chain(written_mana_tap_shapes())
         .chain(activation_condition_shapes())
         .chain(suspended_mana_replacements())
         .chain(Vec::from(repeatable_cost_shapes()))

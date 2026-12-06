@@ -23,6 +23,7 @@ mod retarget;
 pub(crate) use exile::exile_until_cast;
 mod for_each;
 mod gain_abilities;
+mod install;
 mod keyword_actions;
 mod library;
 mod life;
@@ -32,7 +33,7 @@ mod move_zone;
 mod play_card;
 mod play_permission;
 pub(crate) mod prevention;
-pub(crate) use play_card::spell_graveyard_exile;
+pub(crate) use play_card::{MoveExile, move_exile};
 pub(crate) use prevention::damage_kind;
 mod pump;
 mod regenerate;
@@ -648,11 +649,9 @@ fn pilot_x_binding(
         Ok(amount) => return Ok(amount),
         Err(failure) => failure,
     };
-    if !sentence
-        .steps
-        .iter()
-        .all(|step| is_evaluated(step) || matches!(step, ast::Effect::Pump(_)))
-    {
+    if !sentence.steps.iter().all(|step| {
+        is_evaluated(step) || matches!(step, ast::Effect::Pump(_) | ast::Effect::Amass(_))
+    }) {
         return Err(original);
     }
     let [binding] = bindings else {
@@ -830,7 +829,12 @@ pub(crate) fn append_spell_effects(
             },
             sentence,
         )?;
-        if let Some(x) = &bound {
+        // CR 107.3, 118.12a: an X only the sentence's "unless pays {X}"
+        // reads goes to that payment.
+        if let Some(x) = &bound
+            && !(x_readers.iter().all(|reads| !reads)
+                && crate::references::defer_x_to_payment(sentence, x))
+        {
             stable_rereads(&sentence.steps, &x_readers, x)?;
         }
         let reads = |range| {
@@ -884,9 +888,15 @@ pub(crate) fn append_spell_effects(
             }
             if let ast::Effect::Amass(amass) = s {
                 reads_only(s, &["subtype", "amount"])?;
-                let amount = fixed_positive_amount(&amass.amount)?
-                    .to_u32()
-                    .ok_or_else(|| step("amass", "fixed-count-range"))?;
+                // CR 701.47a, 608.2h: the shared step reader, so "amass X,
+                // where X is ..." reads the sentence's bound X once.
+                if reads(at..at + 1) {
+                    cx.x = bound.clone();
+                }
+                let amount = pilot_amount(&mut cx, &amass.amount)?;
+                if cx.x.is_some() && !cx.x_consumed {
+                    return Err(unsupported("bindings", "unconsumed count binding"));
+                }
                 let subtype = kir::CreatureType::from_name(&amass.subtype)
                     .ok_or_else(|| step("amass", "creature-subtype"))?;
                 let player = PlayerExpr::you(context);
@@ -952,7 +962,7 @@ pub(crate) fn append_spell_effects(
                                 kir::Node::Do(Verb::PutCounters {
                                     on: chosen.clone(),
                                     counter: kir::CounterKind::PlusOnePlusOne,
-                                    amount: Amount::fixed(i64::from(amount)),
+                                    amount,
                                 }),
                                 kir::Node::Do(continuous::effect(
                                     chosen,
@@ -1269,6 +1279,14 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
             reads_only(s, &["what", "rule", "duration"])?;
             combat::lower_rule(cx, &e.what, &e.rule, required(name, &e.duration)?)
         }
+        E::PlayerRule(e) => {
+            reads_only(s, &["rule", "duration"])?;
+            install::player_rule(cx, e)
+        }
+        E::Prohibit(e) => {
+            reads_only(s, &["prohibition", "duration"])?;
+            install::prohibit(cx, e)
+        }
         E::Choice(e) => {
             reads_only(s, &["who", "options"])?;
             instruction_choice(cx, e)
@@ -1368,7 +1386,7 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
                 holder: PlayerExpr::you(cx.context),
             }))
         }
-        E::CreateReplacement(e) => play_card::lower_graveyard_exile(cx, e),
+        E::CreateReplacement(e) => play_card::lower_move_exile(cx, e),
         E::GrantPlayPermission(e) => play_permission::lower(cx, e),
         E::PlayCard(e) => play_card::lower(cx, e),
         E::AdditionalLandPlays(e) => {
@@ -1591,12 +1609,10 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
         | E::CopyCard(_)
         | E::ChangeText(_)
         | E::RedirectDamage(_)
-        | E::Prohibit(_)
         | E::CastLimit(_)
         | E::TargetingAsThough(_)
         | E::LoyaltyActivationLimit(_)
         | E::EndEffectAction(_)
-        | E::PlayerRule(_)
         | E::ControlPlayer(_)
         | E::LegendRuleExemption(_)
         | E::CostModification(_)

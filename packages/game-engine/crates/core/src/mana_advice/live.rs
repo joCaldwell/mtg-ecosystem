@@ -422,11 +422,17 @@ fn stable_production(
                     return Some(false);
                 }
             }
+            // CR 101.2, 119.8: a resolved player rule reads no object
+            // state a tap changes; each life payment it forbids is already
+            // unoffered.
             VisibleEffect::RegenerationShield { .. }
+            | VisibleEffect::MoveReplacement { .. }
             | VisibleEffect::CombatProhibition { .. }
             | VisibleEffect::PreventDamage { .. }
             | VisibleEffect::AdditionalLandPlays { .. }
-            | VisibleEffect::PlayPermission { .. } => {}
+            | VisibleEffect::PlayPermission { .. }
+            | VisibleEffect::PlayerRestriction { .. }
+            | VisibleEffect::DamageCantBePrevented { .. } => {}
         }
     }
     Some(true)

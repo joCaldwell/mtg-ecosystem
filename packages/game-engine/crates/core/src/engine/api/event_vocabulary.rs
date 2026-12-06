@@ -224,6 +224,7 @@ pub struct ZoneRedirect {
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum MoveReplacementKey {
     Static { source: ObjectId, ability: u32 },
+    Resolved { effect: EffectId },
     StackDeparture { stack: StackId },
     Buyback { stack: StackId },
     Adventure { stack: StackId },

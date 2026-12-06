@@ -642,9 +642,13 @@ fn facts(
                 if let Some(o) = txn.state.rules.objects.get(&receipt.source.object.card) {
                     objects.insert(o.id);
                 }
-                if let Some(tapped) = receipt.tapped_other.filter(|o| txn.current(*o).is_ok()) {
-                    objects.insert(tapped);
-                }
+                objects.extend(
+                    receipt
+                        .written_taps
+                        .iter()
+                        .map(|tap| tap.object)
+                        .filter(|&object| txn.current(object).is_ok()),
+                );
             }
         }
     }

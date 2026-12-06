@@ -590,6 +590,7 @@ fn apply_effect_event(
                 (
                     kernel!(InstallReplacement { rule, until: Until::EndOfTurn } @ source_block),
                     kind @ (ResolvedEffectKind::RegenerationShield { .. }
+                    | ResolvedEffectKind::MoveReplacement { .. }
                     | ResolvedEffectKind::PreventDamage { .. }),
                 ) => {
                     *source_block == effect.origin.source_block
@@ -646,6 +647,14 @@ fn apply_effect_event(
                             .as_ref()
                             == Some(kind)
                 }
+                (
+                    kernel!(InstallRule { rule, until: Until::EndOfTurn } @ source_block),
+                    kind @ (ResolvedEffectKind::PlayerRestriction { .. }
+                    | ResolvedEffectKind::DamageCantBePrevented { .. }),
+                ) => {
+                    *source_block == effect.origin.source_block
+                        && txn.installed_rule_kind(frame, member, rule)?.as_ref() == Some(kind)
+                }
                 _ => false,
             };
             let valid_handles = match &txn.entry(frame.stack_id)?.kind {
@@ -672,6 +681,7 @@ fn apply_effect_event(
                         })
                 }
                 ResolvedEffectKind::RegenerationShield { target }
+                | ResolvedEffectKind::MoveReplacement { target, .. }
                 | ResolvedEffectKind::CombatProhibition {
                     affects: CombatProhibitionScope::Target { target },
                     ..

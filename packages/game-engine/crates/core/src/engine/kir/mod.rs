@@ -174,6 +174,9 @@ fn execute_kernel(
     if let Node::Do(Verb::InstallReplacement { rule, until }) = &node {
         return txn.install_replacement(frame, rule, until, source_block);
     }
+    if let Node::Do(Verb::InstallRule { rule, until }) = &node {
+        return txn.kernel_install_rule(frame, rule, until, source_block);
+    }
     if let Node::Do(Verb::RestrictCombat {
         affects,
         restriction,

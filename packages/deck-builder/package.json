@@ -13,7 +13,7 @@
     "status": "node ../multiverse/scripts/serve.mjs status",
     "logs": "node ../multiverse/scripts/serve.mjs logs",
     "dev": "node ../multiverse/scripts/dev.mjs",
-    "check": "npm run build && npm test",
+    "check": "node scripts/run-check.mjs",
     "build": "tsc --noEmit",
     "test": "node --test 'test/**/*.test.ts'",
     "refresh": "node src/cli.ts refresh",

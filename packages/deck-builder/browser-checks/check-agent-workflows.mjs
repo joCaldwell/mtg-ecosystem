@@ -4,10 +4,10 @@ import assert from 'node:assert/strict';
 import { chromium } from 'playwright-core';
 import { Database } from '../src/sqlite.ts';
 import { CHECKS_ROOT } from './lib/paths.mjs';
+import { originArg, stubExternal } from './lib/browser.mjs';
 import { join } from 'node:path';
 
-const base = process.env.CHECKS_URL ?? 'http://127.0.0.1:8879';
-assert.equal(new URL(base).hostname, '127.0.0.1');
+const base = originArg('http://127.0.0.1:8879');
 const api = async (path, method = 'GET', body) => {
   const response = await fetch(base + path, { method, headers: { Cookie: 'checks_user=1', Origin: base, 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
   assert.equal(response.ok, true, `${method} ${path}: ${response.status}`);
@@ -16,6 +16,7 @@ const api = async (path, method = 'GET', body) => {
 const browser = await chromium.launch({ headless: true });
 const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
 await context.addCookies([{ name: 'checks_user', value: '1', url: base }]);
+await stubExternal(context, base);
 // Headless tabs do not model OS visibility consistently. Drive the browser's
 // visibility events explicitly while keeping the real hooks/network active.
 await context.addInitScript(() => {

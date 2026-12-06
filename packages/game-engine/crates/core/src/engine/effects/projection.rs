@@ -326,6 +326,22 @@ fn project_effect<
                 duration,
             }
         }
+        ResolvedEffectKind::MoveReplacement {
+            target,
+            from,
+            to,
+            instead,
+        } => VisibleEffect::MoveReplacement {
+            handle,
+            origin,
+            target: set_views(std::slice::from_ref(target))?
+                .pop()
+                .ok_or("missing move replacement target")?,
+            from: from.clone(),
+            to: to.clone(),
+            instead: instead.clone(),
+            duration,
+        },
         ResolvedEffectKind::RegenerationShield { target } => VisibleEffect::RegenerationShield {
             handle,
             origin,
@@ -379,6 +395,23 @@ fn project_effect<
             count: count.clone(),
             duration,
         },
+        ResolvedEffectKind::PlayerRestriction { players, action } => {
+            VisibleEffect::PlayerRestriction {
+                handle,
+                origin,
+                players: players.clone(),
+                action: *action,
+                duration,
+            }
+        }
+        ResolvedEffectKind::DamageCantBePrevented { kind } => {
+            VisibleEffect::DamageCantBePrevented {
+                handle,
+                origin,
+                kind: *kind,
+                duration,
+            }
+        }
         ResolvedEffectKind::PlayPermission {
             zone,
             objects,

@@ -994,6 +994,7 @@ export type Node =
       };
     };
 /**
+ * One game action. A verb acts on every member of its operands as one
  * simultaneous event unless its rule says otherwise (CR 608.2c, 101.4).
  *
  * This interface was referenced by `PublicManifest`'s JSON-Schema
@@ -1197,6 +1198,11 @@ export type Verb =
       rule: ReplacementRule;
       until: Until;
       verb: "install_replacement";
+    }
+  | {
+      rule: InstallableRule;
+      until: Until;
+      verb: "install_rule";
     }
   | {
       change: FaceChange;
@@ -1849,7 +1855,6 @@ export type CombatRequirement =
     }
   | "attack_as_though_no_defender";
 /**
- * One game action. A verb acts on every member of its operands as one
  * A replacement effect installed by a resolving instruction.
  *
  * This interface was referenced by `PublicManifest`'s JSON-Schema
@@ -1927,6 +1932,33 @@ export type Scope =
       member?: number | null;
       scope: "matching";
     };
+/**
+ * CR 611.2a-c: a rule a resolving instruction installs for a duration.
+ * Each arm carries the payload of the static rule it shares readers with
+ * (`StaticRule::PlayerRestriction`, `DamageCantBePrevented`). The affected
+ * players are fixed as the rule is installed (CR 611.2c).
+ *
+ * This interface was referenced by `PublicManifest`'s JSON-Schema
+ * via the `definition` "InstallableRule".
+ */
+export type InstallableRule =
+  | {
+      action: PlayerAction;
+      player: PlayerExpr;
+      rule: "player";
+    }
+  | {
+      event: DamageEvent;
+      rule: "damage_cant_be_prevented";
+    };
+/**
+ * CR 101.2: an action a player rule says a player can't take. Each is
+ * enforced where the action would happen.
+ *
+ * This interface was referenced by `PublicManifest`'s JSON-Schema
+ * via the `definition` "PlayerAction".
+ */
+export type PlayerAction = "gain_life" | "lose_life" | "lose_game" | "win_game";
 /**
  * This interface was referenced by `PublicManifest`'s JSON-Schema
  * via the `definition` "FaceChange".
@@ -2255,6 +2287,7 @@ export type Capability =
       | "counter_stack_object_v1"
       | "retarget_spell_v1"
       | "regeneration_shield_v1"
+      | "resolved_move_replacement_v1"
       | "controlled_creature_spell_copy_v1"
       | "tap_source_cost_v1"
       | "pay_life_cost_v1"
@@ -2730,14 +2763,6 @@ export type CounterRecipients = "permanents" | "creatures";
  * via the `definition` "ActivationBan".
  */
 export type ActivationBan = "non_mana" | "all";
-/**
- * CR 101.2: an action a player rule says a player can't take. Each is
- * enforced where the action would happen.
- *
- * This interface was referenced by `PublicManifest`'s JSON-Schema
- * via the `definition` "PlayerAction".
- */
-export type PlayerAction = "gain_life" | "lose_life" | "lose_game" | "win_game";
 
 /**
  * Only public open-decklist facts. No seed, private profile digest or state ID.
@@ -3141,6 +3166,33 @@ export interface ResolvedPrevention {
   to?: DamageTo | null;
 }
 /**
+ * CR 609.7a, 615.1, 614.1a: the damage events a static damage rule watches,
+ * read when the damage would be dealt. `by` matches the damage source's
+ * damage-time facts, `to` the recipient and `involving` either ("dealt to
+ * and dealt by"). Absent parts match every source or recipient.
+ *
+ * This interface was referenced by `PublicManifest`'s JSON-Schema
+ * via the `definition` "DamageEvent".
+ */
+export interface DamageEvent {
+  by?: Scope | null;
+  involving?: Scope | null;
+  kind: DamageKindFilter;
+  to?: DamageRecipients | null;
+}
+/**
+ * CR 120.1: the recipients a damage rule names. A player matches
+ * `players`; a creature or planeswalker matches `permanents`.
+ * At least one is present.
+ *
+ * This interface was referenced by `PublicManifest`'s JSON-Schema
+ * via the `definition` "DamageRecipients".
+ */
+export interface DamageRecipients {
+  permanents?: Scope | null;
+  players?: PlayerExpr | null;
+}
+/**
  * CR 701.20a, 608.2c: reveal "until" cards matching `filter` are found;
  * the found cards are also bound as `BoundVar { id: found }`.
  *
@@ -3398,33 +3450,6 @@ export interface StaticAbility {
 export interface TurnUseLimit {
   maximum: number;
   only_your_turn: boolean;
-}
-/**
- * CR 609.7a, 615.1, 614.1a: the damage events a static damage rule watches,
- * read when the damage would be dealt. `by` matches the damage source's
- * damage-time facts, `to` the recipient and `involving` either ("dealt to
- * and dealt by"). Absent parts match every source or recipient.
- *
- * This interface was referenced by `PublicManifest`'s JSON-Schema
- * via the `definition` "DamageEvent".
- */
-export interface DamageEvent {
-  by?: Scope | null;
-  involving?: Scope | null;
-  kind: DamageKindFilter;
-  to?: DamageRecipients | null;
-}
-/**
- * CR 120.1: the recipients a damage rule names. A player matches
- * `players`; a creature or planeswalker matches `permanents`.
- * At least one is present.
- *
- * This interface was referenced by `PublicManifest`'s JSON-Schema
- * via the `definition` "DamageRecipients".
- */
-export interface DamageRecipients {
-  permanents?: Scope | null;
-  players?: PlayerExpr | null;
 }
 /**
  * This interface was referenced by `PublicManifest`'s JSON-Schema

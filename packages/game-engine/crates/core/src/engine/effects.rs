@@ -16,8 +16,9 @@ mod statics;
 use crate::engine::layers::types::Layer4;
 use mtg_contracts::kir::{
     Allowance, Amount, Atom, Change, Cmp, CombatProhibitionScope, CombatRequirement, Cond,
-    HandSizeChange, Layer, Node, PlayAction, PlayZone, PlayerExpr, Pred, Ref, Scope, SetExpr,
-    SpellCostChange, StaticRule, StepRole, SubtypeFamily, SubtypeOp, Until, Verb, ZoneExpr,
+    Destination, HandSizeChange, Layer, Node, PlayAction, PlayZone, PlayerExpr, Pred, Ref, Scope,
+    SetExpr, SpellCostChange, StaticRule, StepRole, SubtypeFamily, SubtypeOp, Until, Verb,
+    ZoneExpr,
 };
 use std::borrow::Cow;
 
@@ -158,6 +159,13 @@ pub enum ResolvedEffectKind {
     RegenerationShield {
         target: ObjectId,
     },
+    /// CR 614.1a, 400.7: redirect a move of this captured incarnation.
+    MoveReplacement {
+        target: ObjectId,
+        from: ZoneExpr,
+        to: ZoneExpr,
+        instead: Destination,
+    },
     /// CR 611.2a-d, 613.1: one resolved continuous effect. Its changes
     /// apply to the incarnations captured as it began, in the KIR verb's
     /// change order, each in its own layer, with every amount read once
@@ -186,6 +194,17 @@ pub enum ResolvedEffectKind {
     },
     AdditionalLandPlays {
         count: Quantity,
+    },
+    /// CR 101.2, 611.2c: the players the rule named as it was installed
+    /// can't take `action` (`Verb::InstallRule`).
+    PlayerRestriction {
+        players: Vec<PlayerId>,
+        action: mtg_contracts::kir::PlayerAction,
+    },
+    /// CR 615.12: damage of `kind` can't be prevented
+    /// (`Verb::InstallRule`; the checker admits no source or recipient).
+    DamageCantBePrevented {
+        kind: mtg_contracts::kir::DamageKindFilter,
     },
     /// CR 611.2c, 400.7: a named card is incarnation-bound. A
     /// characteristic-defined permission reads the current matching cards.
@@ -315,6 +334,7 @@ fn instruction_until(instruction: &Instruction) -> Until {
                 Node::Do(
                     Verb::Continuous { until, .. }
                     | Verb::InstallReplacement { until, .. }
+                    | Verb::InstallRule { until, .. }
                     | Verb::RestrictCombat { until, .. }
                     | Verb::GrantPlay { until, .. },
                 ),

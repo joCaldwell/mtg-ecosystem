@@ -82,7 +82,7 @@ import { SearchError, search } from "./search/index.ts";
 import { deckState, publicDeckState } from "./state.ts";
 import { publicProfile, setPublishDecisions, setVisibility } from "./sharing.ts";
 import { linkPreview, withPreview } from "./preview.ts";
-import { readPlaytest, startPlaytest, changePlaytest, savePlaytestUi, saveObservation, tableCard } from "./playtest/service.ts";
+import { readPlaytest, startPlaytest, changePlaytest, savePlaytestUi, saveObservation, tableCard, playtestFor, type PlaytestWire } from "./playtest/service.ts";
 import { playerStats } from "./stats.ts";
 import { logging } from "./logging.ts";
 import { CARD_IMAGE_ROUTE, createCardImages, type CardImageOptions } from "./card-images.ts";
@@ -150,6 +150,7 @@ function validateNumbers(body: Record<string, any>) {
 // of it. Only playtest answers are compressed, and only for a client that
 // accepts the coding (RFC 9110 §12.5.3).
 const PLAYTEST_PATH = /^\/api\/decks\/\d+\/playtest(?:\/|$)/;
+const PLAYTEST_WRITE = /^\/api\/decks\/\d+\/playtest\/(?:actions|ui)$/;
 function compressed(req: IncomingMessage, body: string): { encoding: "br" | "gzip"; data: Buffer } | null {
   if (body.length < 1024) return null;
   const accepted = new Set(String(req.headers["accept-encoding"] ?? "").split(",").flatMap((part) => {
@@ -268,14 +269,14 @@ export function createApp(db: Database, opts: AppOptions = {}) {
 
   publicRoute(/^\/api\/cards\/([0-9a-z-]+)\/table$/, (viewer, [id]) => ({ card: tableCard(db, viewer, id) }));
   // Owner's private solo table: capability-layer permissions and validation.
-  // Lean replies and held rereads are opt-in, so a tab from before them keeps whole tables.
-  const leanReply = (url: URL) => url.searchParams.get("reply") === "lean";
-  route("GET", /^\/api\/decks\/(\d+)\/playtest$/, (actor, [id], _body, url) => readPlaytest(db, actor, num(id), url.searchParams.get("held")));
-  route("POST", /^\/api\/decks\/(\d+)\/playtest$/, (actor, [id], body) => ({ playtest: startPlaytest(db, actor, num(id), body) }));
-  route("POST", /^\/api\/decks\/(\d+)\/playtest\/actions$/, (actor, [id], body, url) =>
-    leanReply(url) ? changePlaytest(db, actor, num(id), body, "lean") : { playtest: changePlaytest(db, actor, num(id), body) });
-  route("PATCH", /^\/api\/decks\/(\d+)\/playtest\/ui$/, (actor, [id], body, url) =>
-    leanReply(url) ? savePlaytestUi(db, actor, num(id), body, "lean") : { playtest: savePlaytestUi(db, actor, num(id), body) });
+  // History steps, lean replies and held rereads are opt-in, so a tab from
+  // before them keeps whole frames and whole tables.
+  const wire = (url: URL): PlaytestWire =>
+    ({ steps: url.searchParams.get("history") === "steps", lean: url.searchParams.get("reply") === "lean" });
+  route("GET", /^\/api\/decks\/(\d+)\/playtest$/, (actor, [id], _body, url) => readPlaytest(db, actor, num(id), url.searchParams.get("held"), wire(url)));
+  route("POST", /^\/api\/decks\/(\d+)\/playtest$/, (actor, [id], body, url) => ({ playtest: playtestFor(startPlaytest(db, actor, num(id), body), wire(url)) }));
+  route("POST", /^\/api\/decks\/(\d+)\/playtest\/actions$/, (actor, [id], body, url) => changePlaytest(db, actor, num(id), body, wire(url)));
+  route("PATCH", /^\/api\/decks\/(\d+)\/playtest\/ui$/, (actor, [id], body, url) => savePlaytestUi(db, actor, num(id), body, wire(url)));
   route("POST", /^\/api\/decks\/(\d+)\/playtest\/observations$/, (actor, [id], body) => ({ memory: saveObservation(db, actor, num(id), body) }));
 
   // ---------- cards in a deck ----------
@@ -603,10 +604,14 @@ export function createApp(db: Database, opts: AppOptions = {}) {
 
   const quiet = new Set(["/api/focus"]);
   const reportFocus: Handler = (actor, _p, body) => {
+    const before = getFocus(db, actor);
     const accepted = setFocus(db, actor, body.deck_id ?? null, Array.isArray(body.selected) ? body.selected.map(String) : [],
       body.tab_id === undefined ? undefined : { tab_id: body.tab_id, sequence: body.sequence, claim: body.claim });
-    if (accepted) notify(actor.user_id, { kind: "focus", resources: ["focus"] });
-    return { accepted, focus: getFocus(db, actor) };
+    const focus = getFocus(db, actor);
+    // A renewal of the same deck and selection changes nothing anyone shows; only real changes refetch.
+    const changed = before?.stale !== focus?.stale || before?.deck_id !== focus?.deck_id || before?.selected.join("\n") !== focus?.selected.join("\n");
+    if (accepted && changed) notify(actor.user_id, { kind: "focus", resources: ["focus"] });
+    return { accepted, focus };
   };
   route("PUT", /^\/api\/focus$/, reportFocus);
   route("POST", /^\/api\/focus$/, reportFocus); // pagehide beacon, same origin and actor checks
@@ -772,7 +777,8 @@ export function createApp(db: Database, opts: AppOptions = {}) {
           // Anonymous search (§18.6) is as expensive as anyone's, so it has its own, lower budget per IP (/64 for IPv6).
           if (url.pathname === "/api/search") rateLimit("anonymous_search",clientIp(req));
         } else {
-          rateLimit("ui",String(actor.user_id));
+          // Table moves are many and cheap; their own budget keeps a fast hand from locking out the app.
+          rateLimit(req.method !== "GET" && PLAYTEST_WRITE.test(url.pathname) ? "playtest" : "ui",String(actor.user_id));
           if (url.pathname === "/api/search") rateLimit("search",String(actor.user_id));
           if (url.pathname.endsWith("/compare")) rateLimit("compare",String(actor.user_id));
           if (/^\/api\/decks\/(?:\d+\/)?import(\/preview)?$/.test(url.pathname)) rateLimit("import",String(actor.user_id));

@@ -446,6 +446,33 @@ impl Walk<'_, '_> {
         }
     }
 
+    /// CR 611.2a-c: a resolving rule lasts until cleanup (CR 514.2). An
+    /// unpreventable-damage rule names no source or recipient (CR 615.12).
+    pub(super) fn audit_installed_rule(
+        &self,
+        rule: &InstallableRule,
+        until: &Until,
+    ) -> Result<(), KirError> {
+        if *until != Until::EndOfTurn {
+            return unaudited("installed rule duration");
+        }
+        match rule {
+            InstallableRule::Player(_) => Ok(()),
+            InstallableRule::DamageCantBePrevented {
+                event:
+                    DamageEvent {
+                        by: None,
+                        to: None,
+                        involving: None,
+                        ..
+                    },
+            } => Ok(()),
+            InstallableRule::DamageCantBePrevented { .. } => {
+                unaudited("qualified unpreventable damage")
+            }
+        }
+    }
+
     /// CR 208.3a, 611.2c, 613.4c, 514.2: a signed P/T change captures the
     /// printed permanent recipients until end of turn. Layer 7 applies
     /// the change while a captured permanent is a creature.

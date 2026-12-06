@@ -191,6 +191,32 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
                             }
                     }
                     (
+                        Node::Do(Verb::InstallReplacement {
+                            rule:
+                                rule @ mtg_contracts::kir::ReplacementRule::Move {
+                                    from: Some(from),
+                                    to,
+                                    instead,
+                                    ..
+                                },
+                            until: Until::EndOfTurn,
+                        }),
+                        ResolvedEffectKind::MoveReplacement {
+                            target,
+                            from: saved_from,
+                            to: saved_to,
+                            instead: saved_instead,
+                        },
+                    ) => {
+                        once && e.duration.until == Until::EndOfTurn
+                            && from == saved_from
+                            && to == saved_to
+                            && instead == saved_instead
+                            && rule.battlefield_exile_target().is_some_and(|slot| {
+                                valid_move_replacement_target(txn, e, *target, slot)
+                            })
+                    }
+                    (
                         Node::Do(Verb::Continuous {
                             what,
                             changes,
@@ -379,6 +405,42 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
                                     0
                                 }
                     }
+                    // CR 611.2c: the players fixed at resolution, in seat
+                    // order; one who has since left stays named.
+                    (
+                        Node::Do(Verb::InstallRule {
+                            rule:
+                                mtg_contracts::kir::InstallableRule::Player(
+                                    mtg_contracts::kir::PlayerRestriction { action, .. },
+                                ),
+                            until: Until::EndOfTurn,
+                        }),
+                        ResolvedEffectKind::PlayerRestriction {
+                            players,
+                            action: saved,
+                        },
+                    ) => {
+                        let mut seats = txn.state.rules.original_seating.iter();
+                        once && e.duration.until == Until::EndOfTurn
+                            && action == saved
+                            && !players.is_empty()
+                            && players
+                                .iter()
+                                .all(|player| seats.any(|seat| seat == player))
+                            && e.target_handles.is_empty()
+                    }
+                    (
+                        Node::Do(Verb::InstallRule {
+                            rule:
+                                mtg_contracts::kir::InstallableRule::DamageCantBePrevented { event },
+                            until: Until::EndOfTurn,
+                        }),
+                        ResolvedEffectKind::DamageCantBePrevented { kind },
+                    ) => {
+                        once && e.duration.until == Until::EndOfTurn
+                            && *kind == event.kind
+                            && e.target_handles.is_empty()
+                    }
                     (
                         Node::Do(Verb::RestrictCombat {
                             affects,
@@ -430,6 +492,41 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
     }
 
     Ok(())
+}
+
+fn valid_move_replacement_target(
+    txn: &RulesTxn,
+    effect: &ResolvedEffect,
+    target: ObjectId,
+    slot: u32,
+) -> bool {
+    let origin = &effect.origin;
+    if origin.granted.is_some()
+        || origin.activated_ability.is_some()
+        || effect.target_handles.len() != 4
+        || txn.entry(origin.stack_id).is_ok_and(|entry| {
+            !entry.kind.is_spell() || txn.bound_object_target(entry, slot as usize) != Some(&target)
+        })
+    {
+        return false;
+    }
+    if txn
+        .current(target)
+        .is_ok_and(|object| object.zone == Zone::Battlefield)
+    {
+        return (0..4).all(|viewer| {
+            txn.object_handle_id(PlayerId(viewer), target)
+                == Ok(&effect.target_handles[viewer as usize])
+        });
+    }
+    // CR 400.7: the alias persists when its incarnation leaves. The journal
+    // replays the installation to authenticate all four retired aliases.
+    txn.state.rules.history.records.iter().any(|record| {
+        matches!(&record.fact, history_query::HistoryFact::Moved {
+            from: Some(Zone::Battlefield), appearance, ..
+        } if appearance.object == Some(target))
+            && record.turn == effect.duration.turn
+    })
 }
 
 fn validate_durations(txn: &RulesTxn) -> Result<(), String> {

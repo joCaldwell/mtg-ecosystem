@@ -401,13 +401,13 @@ fn keening_stone_counts_the_target_graveyard_at_resolution() {
 
 #[test]
 fn a_named_graveyard_counts_the_cards_after_the_mill() {
-    // The Mouth of Sauron's variable Amass remains a located rejection.
-    // The checked quantity reader can already measure another player's
-    // graveyard after the earlier step mills (CR 404.1, 608.2c, 608.2h).
+    // The Mouth of Sauron's variable Amass lowers through the step reader
+    // (where_x.rs plays it). The checked quantity reader measures another
+    // player's graveyard after the earlier step mills (CR 404.1, 608.2c,
+    // 608.2h).
     let result = mtg_witness::compile_pinned(MOUTH);
     assert!(
-        matches!(&result, mtg_compiler::CompileResult::Unsupported { path, reason }
-            if !path.is_empty() && reason.contains("count:graveyard_owner")),
+        matches!(&result, mtg_compiler::CompileResult::Lowered { .. }),
         "{result:?}"
     );
     let mut spell = lowered(IMPACT);
