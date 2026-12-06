@@ -476,10 +476,6 @@ pub(super) fn validate_mana_member(
         || row
             .attachment_timestamp
             .is_some_and(|timestamp| !txn.state.rules.timestamps.contains(timestamp))
-        || row
-            .counters
-            .iter()
-            .any(|stack| !txn.state.rules.timestamps.contains(stack.timestamp))
         || txn
             .state
             .rules
@@ -498,12 +494,21 @@ pub(super) fn validate_mana_member(
     // CR 122.1, 733.1: all captured counters must be valid, even after a
     // token ceases and no longer has a definition to authenticate.
     if txn.definition(object.card).is_ok() {
-        txn.validate_fact_identity(row)
-    } else if txn.current(object).is_ok() {
-        Err("unknown mana receipt permanent".into())
+        txn.validate_fact_identity(row)?;
     } else {
-        RulesTxn::validate_fact_counters(row)
+        RulesTxn::validate_fact_counters(row)?;
+        if txn.current(object).is_ok() {
+            return Err("unknown mana receipt permanent".into());
+        }
     }
+    if row
+        .counters
+        .iter()
+        .any(|stack| !txn.state.rules.timestamps.contains(stack.timestamp))
+    {
+        return Err("invalid mana receipt counters".into());
+    }
+    Ok(())
 }
 
 fn validate_mana_condition_receipt(
@@ -519,6 +524,14 @@ fn validate_mana_condition_receipt(
     if let Some(paid) = &receipt.chosen_sacrifice {
         paid.check(txn, receipt)?;
     }
+    validate_written_taps(txn, receipt)?;
+    if receipt.written_taps.iter().any(|tap| tap.object == source)
+        && !txn.mana_receipt_can_pay_with_written_tap(receipt)
+    {
+        return Err("mana receipt source cannot be its written tap subject".into());
+    }
+    txn.validate_mana_receipt_ability(receipt)?;
+    receipt.sacrifice_destination()?;
     if let Some(handles) = &receipt.sacrifice_handles {
         let object = receipt
             .sacrificed_object()
@@ -528,14 +541,6 @@ fn validate_mana_condition_receipt(
         }
         txn.check_issued_object_handles(object, handles)?;
     }
-    validate_written_taps(txn, receipt)?;
-    if receipt.written_taps.iter().any(|tap| tap.object == source)
-        && !txn.mana_receipt_can_pay_with_written_tap(receipt)
-    {
-        return Err("mana receipt source cannot be its written tap subject".into());
-    }
-    txn.validate_mana_receipt_ability(receipt)?;
-    receipt.sacrifice_destination()?;
     // Source costs can record a departure or death.
     // The facts still hold and the cost events name published batches.
     if receipt.ledger.records.iter().any(|record| {
