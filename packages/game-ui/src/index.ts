@@ -14,6 +14,8 @@ export type { PlayCardSize } from './PlayCard.tsx';
 export { PlayIcon } from './PlayIcon.tsx';
 export { PlayPanel, PlayPanelCard, PlayPanelCount, PlayPanelCounts, PlayPanelFeed, PlayPanelGroup, PlayPanelRow, PlayPanelRun, PlayPanelSeat, PlayPanelSummary, PlayPanelWords, panelNames, seatTone } from './PlayPanel.tsx';
 export type { PlayPanelNames } from './PlayPanel.tsx';
+export { PlayLog } from './PlayLog.tsx';
+export type { PlayLogCard, PlayLogCounts, PlayLogLine, PlayLogPart, PlayLogRun, PlayLogTurn } from './PlayLog.tsx';
 export { PlayEffectArt, PlayEffectLines, PlayEffectMarks, PlayEffectTip, PlayEffects, effectSubline } from './PlayEffects.tsx';
 export { PLAY_DRAG_TYPE, usePlay } from './play-context.ts';
 export type * from './play-model.ts';

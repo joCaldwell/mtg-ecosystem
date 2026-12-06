@@ -384,8 +384,8 @@ impl HistoryQuery {
                         || self.player != HistoryPlayer::Any
                         || !matches!(self.aggregate, Exists {})
                         || !matches!(self.window, Turn | PreviousTurn | Combat)
-                        || !participant.0.iter().all(|atom| captured(atom, false))
-                        || !counterpart.0.iter().all(|atom| captured(atom, false))
+                        || first_uncaptured(participant, false).is_some()
+                        || first_uncaptured(counterpart, false).is_some()
                     {
                         return Err(error(
                             "block relation requires a bound candidate and declaration window",
@@ -407,34 +407,35 @@ impl HistoryQuery {
             Damage { source, .. } => Some(source),
             Activate { .. } | Life { .. } | Draw {} | Discard { .. } | CreateToken {} => None,
         };
-        fn captured(atom: &Atom, source: bool) -> bool {
-            match atom {
-                Atom::Type { .. }
-                | Atom::NotType { .. }
-                | Atom::AnyType { .. }
-                | Atom::Subtype { .. }
-                | Atom::NotSubtype { .. }
-                | Atom::Legendary
-                | Atom::NotLegendary
-                | Atom::Color { .. }
-                | Atom::NotColor { .. } => true,
-                Atom::Is {
-                    object: Ref::Source,
-                }
-                | Atom::IsNot {
-                    object: Ref::Source,
-                } => source,
-                Atom::AnyOf { alternatives } => alternatives
-                    .iter()
-                    .all(|p| p.0.iter().all(|atom| captured(atom, source))),
-                _ => false,
-            }
-        }
-        if appearance.is_some_and(|pred| !pred.0.iter().all(|atom| captured(atom, true))) {
-            return Err(error(
-                "predicate needs facts absent from retained appearance",
-            ));
+        if let Some(atom) = appearance.and_then(|pred| first_uncaptured(pred, true)) {
+            return Err(error(&format!(
+                "predicate needs facts absent from retained appearance: {atom:?}"
+            )));
         }
         Ok(())
     }
+}
+
+fn first_uncaptured(pred: &Pred, source: bool) -> Option<&Atom> {
+    pred.0.iter().find_map(|atom| match atom {
+        Atom::Type { .. }
+        | Atom::NotType { .. }
+        | Atom::AnyType { .. }
+        | Atom::Subtype { .. }
+        | Atom::NotSubtype { .. }
+        | Atom::Legendary
+        | Atom::NotLegendary
+        | Atom::Color { .. }
+        | Atom::NotColor { .. } => None,
+        Atom::Is {
+            object: Ref::Source,
+        }
+        | Atom::IsNot {
+            object: Ref::Source,
+        } if source => None,
+        Atom::AnyOf { alternatives } => alternatives
+            .iter()
+            .find_map(|pred| first_uncaptured(pred, source)),
+        _ => Some(atom),
+    })
 }

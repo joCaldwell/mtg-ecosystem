@@ -471,9 +471,10 @@ struct Walk<'a, 'e> {
     player_filter: bool,
     /// Completed steps of the innermost enclosing `Seq`.
     steps: Vec<Option<StepProducer>>,
-    /// Whether each completed step of that `Seq` records a decision
-    /// (CR 118.12) a later `Cond::Decision` may read.
-    decisions: Vec<bool>,
+    /// For each completed step of that `Seq` that records a decision
+    /// (CR 118.12) a later `Cond::Decision` may read, whether an `If`
+    /// guards it ([`super::decided_step`]'s path is not empty).
+    decisions: Vec<Option<bool>>,
     /// Whether the node being checked is a member of that `Seq`, or inside
     /// one through single-child control bodies only, and so may read its
     /// earlier steps' results (core `enclosing_seq`).
@@ -2277,7 +2278,8 @@ impl<'a, 'e> Walk<'a, 'e> {
                 );
             self.node(node, !(final_followup || own_effect || reads_own_effect))?;
             self.steps.push(StepProducer::of(node));
-            self.decisions.push(super::decided_step(node).is_some());
+            self.decisions
+                .push(super::decided_step(node).map(|(_, path)| !path.is_empty()));
             Ok(())
         });
         // CR 608.2c: a repeat's `again` is read after the body's
@@ -2395,7 +2397,14 @@ impl<'a, 'e> Walk<'a, 'e> {
                     return unaudited("repeat body creates a trigger or repeats");
                 }
                 match more {
-                    Some(more) => self.amount(more)?,
+                    // CR 608.2c, 107.1b: "repeat this process N times" caps
+                    // the passes at a printed count of at least one; a
+                    // computed, zero or negative count is unaudited.
+                    Some(more) => {
+                        if !more.as_fixed().is_some_and(|n| *n >= Quantity::from(1)) {
+                            return unaudited("repeat count is not a fixed count of at least one");
+                        }
+                    }
                     None if !self.scan => Self::repeat_terminates(nodes, again)?,
                     None => {}
                 }
@@ -3865,11 +3874,10 @@ impl ResolutionScope for Walk<'_, '_> {
 
     /// CR 118.12: an earlier sibling of the innermost sequence that records
     /// its decision (`core` `kir::control`, `decide`).
-    fn decision(&self, step: u32) -> Result<(), KirError> {
-        if self.decisions.get(step as usize) == Some(&true) {
-            Ok(())
-        } else {
-            scope("decision step does not precede its reader")
+    fn decision(&self, step: u32) -> Result<bool, KirError> {
+        match self.decisions.get(step as usize) {
+            Some(Some(guarded)) => Ok(*guarded),
+            _ => scope("decision step does not precede its reader"),
         }
     }
 }

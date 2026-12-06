@@ -160,7 +160,20 @@ pub(super) fn condition(
         event_pattern: None,
         set: &set,
         amount: &|_| Err(reject()),
-        reject: &|_| reject(),
+        reject: &|what| {
+            if [
+                "life_change:",
+                "player_action_history:",
+                "zone_change_history:",
+            ]
+            .iter()
+            .any(|prefix| what.starts_with(prefix))
+            {
+                unsupported("restriction", what)
+            } else {
+                reject()
+            }
+        },
         object: None,
         at: condition::ReadAt::Source,
         leaf: None,

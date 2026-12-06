@@ -1,0 +1,163 @@
+import { expect, test, type Page } from '@playwright/test';
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import type { Observation, SeatResume, StreamPage } from '@multiverse/game-server-sdk';
+import { PRESENTATION_PRODUCER_SHA256, PRESENTATION_SCHEMA_SHA256 } from '../../node_modules/@multiverse/game-server-sdk/generated/presentation-identity.ts';
+import opening from '../current-opening.ts';
+
+// A synthetic game over the permitted opening capture: its cards (Plains,
+// Isamaru, Yargle and Multani) move between zones across five turns. Proves
+// what the log derives from consecutive committed views, never that core
+// would publish this game.
+test.use({ trace: 'off', screenshot: 'off', video: 'off' });
+const catalog = JSON.parse(readFileSync(new URL('../../../game-engine/tests/fixtures/expected-match-ir.json', import.meta.url), 'utf8'));
+const deck = { commander: catalog.definitions[0].oracle_id, cards: [{ oracle_id: catalog.definitions[0].oracle_id, count: 99 }] };
+const presentation = readFileSync(new URL('../../fixtures/foundations-opening/presentation.json', import.meta.url));
+const presentationSha = createHash('sha256').update(presentation).digest('hex');
+// LOG_SHOTS=<dir> saves review screenshots (and lets card art load).
+const shots = process.env.LOG_SHOTS;
+type View = Observation['view'];
+type VisibleObject = View['objects'][number];
+
+/** The opening, then a game: each step is one committed view. */
+function game(read: SeatResume & { state: { status: 'available' } }): Observation[] {
+  const views: Observation[] = [];
+  let current = read.state.observation;
+  const step = (edit: (view: View) => void) => {
+    const next = structuredClone(current);
+    next.decision = null;
+    next.decision_context = null;
+    edit(next.view);
+    views.push(next);
+    current = next;
+  };
+  const find = (view: View, handle: string) => view.objects.find((o) => o.handle === handle)!;
+  /** A card leaves its zone and arrives as a new object (CR 400.7). */
+  const move = (view: View, handle: string, to: string, zone: VisibleObject['zone']) => { const o = find(view, handle); o.handle = to; o.zone = zone; };
+  const turn = (view: View, number: number, player: number) => {
+    view.turn = { number, step: 'precombat_main', lands_played: 0 };
+    view.active = view.turn_owner = view.priority = player;
+    view.combat = [];
+  };
+  const draw = (view: View, player: number) => { view.players[player]!.hand_count += 1; view.players[player]!.library_count -= 1; };
+  const cast = (view: View, handle: string, to: string, controller: number) => {
+    move(view, handle, to, { zone: 'stack' });
+    view.stack = [{ spell: to, controller, cast_complete: true, targets: [], handle: null }];
+  };
+  const resolve = (view: View, handle: string, to: string) => { view.stack = []; move(view, handle, to, { zone: 'battlefield' }); };
+  const plains = (view: View) => find(view, 'v0-o1');
+  step((v) => { for (const p of v.setup!.players) p.kept = p.player !== 1; v.setup!.players[1]!.mulligans_taken = 1; });
+  step((v) => { v.setup!.players[1]!.kept = true; v.setup!.phase = 'bottom'; });
+  step((v) => { v.setup = null; turn(v, 1, 0); });
+  step((v) => { move(v, 'v0-o2', 'g-p1', { zone: 'battlefield' }); v.players[0]!.hand_count -= 1; v.turn.lands_played = 1; });
+  step((v) => cast(v, 'v0-o0', 'g-i1', 0));
+  step((v) => resolve(v, 'g-i1', 'g-i2'));
+  step((v) => { turn(v, 2, 1); draw(v, 1); cast(v, 'v0-o8', 'g-y1', 1); });
+  step((v) => resolve(v, 'g-y1', 'g-y2'));
+  step((v) => { turn(v, 3, 0); draw(v, 0); v.objects.push({ ...structuredClone(plains(v)), handle: 'g-d1' }); });
+  step((v) => { move(v, 'g-d1', 'g-p2', { zone: 'battlefield' }); v.players[0]!.hand_count -= 1; v.turn.lands_played = 1; });
+  step((v) => { v.turn.step = 'declare_attackers'; v.combat = [{ attacker: 'g-i2', defender: 1, blocked: false, blockers: [] }]; });
+  step((v) => { v.turn.step = 'combat_damage'; v.players[1]!.life = '38'; });
+  step((v) => {
+    turn(v, 4, 2); draw(v, 2); cast(v, 'v0-o9', 'g-j1', 2);
+    v.random_outcomes = [{ id: 0, kind: 'dice', player: 2, turn: 4, source: { kind: 'triggered', object: 'g-j1', oracle_id: find(v, 'g-j1').oracle_id }, dice: [{ sides: 20, natural: 14 }] }];
+  });
+  step((v) => resolve(v, 'g-j1', 'g-j2'));
+  step((v) => { turn(v, 5, 0); draw(v, 0); v.objects.push({ ...structuredClone(plains(v)), handle: 'g-d2' }); });
+  step((v) => { move(v, 'g-d2', 'g-p3', { zone: 'battlefield' }); v.players[0]!.hand_count -= 1; v.turn.lands_played = 1; });
+  return views;
+}
+
+async function host(page: Page) {
+  const read = structuredClone(opening.resume) as SeatResume;
+  if (read.state.status !== 'available') throw Error('fixture');
+  const { protocol_version, match_id, engine_build_id, server_build_id, catalog_sha256 } = read;
+  const identity = { protocol_version, match_id, engine_build_id, server_build_id, catalog_sha256 };
+  const publications: StreamPage['entries'] = [];
+  const publish = (observation: Observation) => {
+    publications.push({ cursor: String(BigInt(read.next) + BigInt(publications.length + 1)), publication: { kind: 'view_replaced', observation } });
+  };
+  for (const observation of game(read as SeatResume & { state: { status: 'available' } })) publish(observation);
+  await page.route('**/client-config.json', route => route.fulfill({ json: { client_config_version: 1, server_origin: 'http://127.0.0.1:18741' } }));
+  await page.route(`**/presentation/${presentationSha}.json`, route => route.fulfill({ body: presentation, contentType: 'application/json' }));
+  if (!shots) await page.route('https://cards.scryfall.io/**', route => route.fulfill({ status: 503 }));
+  await page.route('**/v1/**', async route => {
+    const url = new URL(route.request().url()), path = url.pathname;
+    if (path.endsWith('/manifest')) { await route.fulfill({ json: { ...identity, profile: opening.profile, decks: [deck, deck, deck, deck], starting_player: 0, catalog } }); return; }
+    if (path.endsWith('/presentation')) {
+      await route.fulfill({ json: { catalog_sha256, path: `/presentation/${presentationSha}.json`, presentation_schema_sha256: PRESENTATION_SCHEMA_SHA256,
+        presentation_sha256: presentationSha, presentation_version: 1, producer_sha256: PRESENTATION_PRODUCER_SHA256 } }); return;
+    }
+    if (path.endsWith('/resume')) { await route.fulfill({ json: read }); return; }
+    if (path.endsWith('/events')) {
+      const after = url.searchParams.get('after') ?? read.next;
+      const entries = publications.filter((item) => BigInt(item.cursor) > BigInt(after));
+      await route.fulfill({ json: { protocol_version, entries, next: entries.at(-1)?.cursor ?? after, has_more: false } }); return;
+    }
+    await route.fulfill({ status: 404, json: {} });
+  });
+  await page.goto('/join');
+  await page.getByLabel('Single-seat bootstrap file').setInputFiles({ name: 'synthetic-seat.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({ ...identity, bootstrap_version: 1, server_origin: 'http://127.0.0.1:18741', viewer: 0, capability: 'a'.repeat(64) })) });
+  await expect(page.getByRole('heading', { name: 'Connected · Seat 1', exact: true })).toBeVisible();
+  await page.getByRole('link', { name: 'Open live table' }).click();
+  return { publish, last: () => publications.at(-1)!.publication as Extract<StreamPage['entries'][number]['publication'], { kind: 'view_replaced' }> };
+}
+
+test('the Log tab reads the game from its committed views, by turn and seat', async ({ page }, info) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const { publish, last } = await host(page);
+  await expect(page.getByText('Turn 5', { exact: false }).first()).toBeVisible();
+  // Log sits before Effects in the bar's end group.
+  const log = page.getByRole('button', { name: 'Log', exact: true });
+  const effects = page.getByRole('button', { name: /^Effects: / });
+  await expect(log).toHaveAttribute('aria-expanded', 'false');
+  expect(await log.evaluate((el, next) => !!(el.compareDocumentPosition(next as Node) & Node.DOCUMENT_POSITION_FOLLOWING), await effects.elementHandle())).toBe(true);
+  await log.click();
+  await expect(log).toHaveAttribute('aria-expanded', 'true');
+  const panel = page.locator(`[id="${await log.getAttribute('aria-controls')}"]`);
+  await expect(panel).toHaveAttribute('aria-label', 'Log');
+  // Past turns fold to a row each; the newest is open.
+  for (const label of ['Opening', 'Turn 1', 'Turn 2', 'Turn 3', 'Turn 4']) await expect(panel.getByRole('button', { name: new RegExp(`^${label}`) })).toHaveAttribute('aria-expanded', 'false');
+  const newest = panel.getByRole('button', { name: /^Turn 5/ });
+  await expect(newest).toHaveAttribute('aria-expanded', 'true');
+  await expect(panel).toContainText('Drew Plains');
+  await expect(panel).toContainText('Played Plains');
+  await expect(panel.getByRole('button', { name: /^Opening/ })).toContainText('Kept 7');
+  // Game totals count every seat: 4 drawn, 3 lands, 3 spells.
+  await expect(panel.getByLabel('Game totals')).toContainText(/4\s*drawn.*3\s*lands.*3\s*spells/);
+  const shoot = async (name: string) => { if (shots && info.project.name === 'chromium') { await page.waitForTimeout(400); await page.screenshot({ path: `${shots}/${name}.png` }); } };
+  // Every turn open, as a busy game reads.
+  for (const label of ['Opening', 'Turn 1', 'Turn 2', 'Turn 3', 'Turn 4']) await panel.getByRole('button', { name: new RegExp(`^${label}`) }).click();
+  await expect(panel).toContainText('Cast Isamaru, Hound of Konda from the command zone');
+  await expect(panel).toContainText('Resolved Isamaru, Hound of Konda');
+  await expect(panel).toContainText('Mulliganed');
+  // Another seat's run is named once on its colour; its draws are a count.
+  await expect(panel.getByRole('group', { name: 'Seat 2' }).filter({ hasText: 'Drew a card' })).toHaveCount(1);
+  await expect(panel).toContainText('Cast Yargle and Multani from the command zone');
+  await expect(panel).toContainText('Attacked Seat 2 with Isamaru, Hound of Konda');
+  await expect(panel).toContainText('Lost 2 life (38)');
+  await expect(panel).toContainText('Rolled a d20: 14');
+  await shoot('live-log-open');
+  // A folded turn keeps its row: label and what it played.
+  for (const label of ['Opening', 'Turn 1', 'Turn 2', 'Turn 4']) await panel.getByRole('button', { name: new RegExp(`^${label}`) }).click();
+  const third = panel.getByRole('button', { name: /^Turn 3/ });
+  await third.click();
+  await expect(third).toHaveAttribute('aria-expanded', 'false');
+  await shoot('live-log-folded');
+
+  // Opening Effects takes the panel; opening Log takes it back.
+  await effects.click();
+  await expect(effects).toHaveAttribute('aria-expanded', 'true');
+  await expect(log).toHaveAttribute('aria-expanded', 'false');
+  await log.click();
+  await expect(effects).toHaveAttribute('aria-expanded', 'false');
+  // Effects beginning never take the panel from the open log.
+  const next = structuredClone(last().observation);
+  next.view.effects = [{ effect: 'player_restriction', handle: 'fx-life', origin: { source: { announced: 'g-i2', current: 'g-i2' }, oracle_id: next.view.objects.find((o) => o.handle === 'g-i2')!.oracle_id, controller: 0 },
+    players: [1], action: 'gain_life', duration: { duration: 'indefinite' } }];
+  publish(next);
+  await expect(page.getByRole('button', { name: 'Effects: 1', exact: true })).toHaveAttribute('aria-expanded', 'false');
+  await expect(log).toHaveAttribute('aria-expanded', 'true');
+  // The view that changed nothing else adds no line.
+  await expect(panel.getByText('Played Plains')).toHaveCount(1);
+});

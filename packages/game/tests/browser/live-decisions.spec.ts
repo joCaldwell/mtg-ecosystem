@@ -9,7 +9,7 @@ test.use({ trace: 'off', screenshot: 'off', video: 'off' });
 const catalog = JSON.parse(readFileSync(new URL('../../../game-engine/tests/fixtures/expected-match-ir.json', import.meta.url), 'utf8'));
 const deck = { commander: catalog.definitions[0].oracle_id, cards: [{ oracle_id: catalog.definitions[0].oracle_id, count: 99 }] };
 const identity = { protocol_version: 2, match_id: opening.resume.match_id, engine_build_id: opening.resume.engine_build_id, server_build_id: opening.resume.server_build_id, catalog_sha256: opening.resume.catalog_sha256 };
-async function host(page: Page, mode: 'discard' | 'payment' | 'produce' | 'land' | 'number' | 'priority' | 'trigger' | 'attack' | 'block', options: { consume?: number; step?: string; aimed?: boolean } = {}) {
+async function host(page: Page, mode: 'discard' | 'payment' | 'produce' | 'land' | 'number' | 'priority' | 'trigger' | 'glow' | 'attack' | 'block', options: { consume?: number; step?: string; aimed?: boolean } = {}) {
   let read = structuredClone(opening.resume) as SeatResume;
   if (read.state.status !== 'available') throw Error('fixture');
   const hand = read.state.observation.view.objects.filter(object => object.zone.zone === 'hand' && object.owner === 0);
@@ -23,6 +23,11 @@ async function host(page: Page, mode: 'discard' | 'payment' | 'produce' | 'land'
       shape:{shape:'pay',cost:{generic:'1',colored:['G']},pool:{unrestricted:{}},step:{step:'produce',sources:[0,1]}}}
     : mode === 'land' ? {...base,reason:{reason:'priority'},shape:pick,candidates:[{candidate:'action',action:{action:'play_land',object:hand[0]!.handle}}]}
     : mode === 'priority' || mode === 'trigger' ? {...base,reason:{reason:'priority'},shape:{...pick,slots:[{...pick.slots[0]!,allowed:[0,1]}]},candidates:[{candidate:'action',action:{action:'pass'}},{candidate:'action',action:{action:'play_land',object:hand[0]!.handle}}]}
+    // Priority over three hand objects: one only taps for mana, one has a mana
+    // and another ability, one can be cast.
+    : mode === 'glow' ? {...base,reason:{reason:'priority'},shape:{...pick,slots:[{...pick.slots[0]!,allowed:[0,1,2,3,4]}]},candidates:[{candidate:'action',action:{action:'pass'}},
+      {candidate:'action',action:{action:'activate_mana',object:hand[0]!.handle}},{candidate:'action',action:{action:'activate_mana',object:hand[1]!.handle}},
+      {candidate:'action',action:{action:'activate_ability',object:hand[1]!.handle,ability:{ability:'printed',index:0}}},{candidate:'action',action:{action:'cast',card:hand[2]!.handle}}]}
     // Combat-shaped picks over hand objects: one slot per subject, as core sends them.
     : mode === 'attack' ? {...base,reason:{reason:'attackers'},candidates:[{candidate:'object',object:hand[0]!.handle},{candidate:'object',object:hand[1]!.handle},{candidate:'player',player:1},{candidate:'player',player:2}],
       shape:{shape:'pick',slots:[{role:{role:'attack_with'},subject:0,allowed:[2,3],min:0,max:1,repeat:false},{role:{role:'attack_with'},subject:1,allowed:[3],min:0,max:1,repeat:false}],rules:[]}}
@@ -31,7 +36,7 @@ async function host(page: Page, mode: 'discard' | 'payment' | 'produce' | 'land'
     : {...base,reason:{reason:'announce_x'},candidates:[],shape:{shape:'number',min:'1',max:'3'}};
   // Past the opening, so stops and yields read a turn step.
   // Priority waits in Main 1, a Standard stop on the viewer's own turn.
-  if (mode === 'priority' || mode === 'trigger' || mode === 'attack' || mode === 'block') {
+  if (mode === 'priority' || mode === 'trigger' || mode === 'glow' || mode === 'attack' || mode === 'block') {
     read.state.observation.view.setup = null;
     read.state.observation.view.turn.step = (options.step ?? (mode === 'attack' ? 'declare_attackers' : mode === 'block' ? 'declare_blockers' : 'precombat_main')) as never;
   }
@@ -228,6 +233,40 @@ test('Pass until takes its letter keys: Y opens it, T yields to end of turn', as
   await page.keyboard.press('t');
   await expect.poll(() => proof.commands.length).toBe(1);
   await expect(page.getByText('Passing until end of turn', { exact: true })).toBeVisible();
+});
+
+test('a mana-only source does not glow but still activates; hover or focus lists what a card offers, as the row words it', async ({ page }) => {
+  const proof = await host(page, 'glow');
+  const [manaOnly, mixed, castable] = proof.names.map(id => page.locator(`[data-play-card][data-play-id="${id}"]`));
+  await expect(manaOnly!).toHaveAttribute('aria-label', /^Choosable: Activate mana ability\b/);
+  await expect(manaOnly!).not.toHaveAttribute('data-candidate');
+  await expect(mixed!).toHaveAttribute('data-candidate', '');
+  await expect(castable!).toHaveAttribute('data-candidate', '');
+  const offers = page.locator('[data-play-offers] > li');
+  // Pointing at the card with two abilities lists both, the mana ability last and quiet.
+  await mixed!.hover();
+  await expect(offers).toHaveCount(2);
+  const listed = await offers.allTextContents();
+  expect(listed[0]).toMatch(/^Activate ability\b/i);
+  expect(listed[1]).toMatch(/^Activate mana\b/i);
+  await expect(offers.nth(0)).not.toHaveAttribute('data-quiet');
+  await expect(offers.nth(1)).toHaveAttribute('data-quiet');
+  // The hover list is hidden from assistive tech; the card's description carries it.
+  await expect(mixed!).toHaveAccessibleDescription(listed.join('; '));
+  await expect(manaOnly!).toHaveAccessibleDescription(/^Activate mana\b/i);
+  // Keyboard focus shows the list too.
+  await page.mouse.move(2, 2);
+  await castable!.focus();
+  await expect(offers).toHaveCount(1);
+  await expect(offers.first()).toHaveText(/^Cast\b/i);
+  // A click on the two-ability card opens the row with the same labels.
+  await mixed!.click();
+  for (const label of listed) await expect(page.getByRole('button', { name: label, exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Back', exact: true }).click();
+  // The unlit mana source still activates on click.
+  await manaOnly!.click();
+  await expect.poll(() => proof.commands.length).toBe(1);
+  expect(proof.commands[0]).toEqual({answer:'pick',picks:[[1]]});
 });
 
 test('Space passes priority from the table, once', async ({ page }) => {
