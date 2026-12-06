@@ -1,143 +1,10 @@
-/* The playtest bar: neutral light, never blue. The way back holds the
-   commander's art; the current step is a lifted grey tile and Next turn is
-   the seat chips' white. An opponent's turn takes that seat's colour. */
-.bar {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto minmax(max-content, 1fr);
-  align-items: center;
-  column-gap: var(--s-6);
-  flex-shrink: 0;
-  height: var(--playtest-bar-h);
-  padding: 0 var(--s-6);
-  border-block-end: 1px solid var(--line);
-  background: var(--bg);
-}
-.start, .end, .center, .turnRow { display: flex; align-items: center; min-width: 0; }
-.end { justify-content: flex-end; gap: 4px; }
-.center, .turnRow { gap: var(--s-3); }
-.turnRow { position: relative; }
+/* The playtest bar's own content. The bar, its steps, primary button, icon
+   buttons and menus are game-ui's shared table chrome (`TableBar`). */
+.turnRow { position: relative; display: flex; align-items: center; gap: var(--s-3); min-width: 0; }
 
-/* No blue in the bar or its menus: focus is a light ring. */
-.bar :focus-visible, .menuPanel :focus-visible { outline-color: var(--text); }
-
-.icon {
-  flex: none;
-  width: 16px;
-  height: 16px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.6;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-
-/* ---- The way back ---- */
-.identity {
-  display: inline-flex;
-  align-items: center;
-  gap: 9px;
-  min-width: 0;
-  height: 40px;
-  margin-inline-start: -6px;
-  padding: 0 12px 0 6px;
-  border-radius: 10px;
-  color: var(--text);
-  text-decoration: none;
-  transition: background var(--fast);
-}
-.back { color: var(--muted); transition: translate 140ms, color var(--fast); }
-.identity:hover { background: rgb(255 255 255 / .07); }
-.identity:hover .back { color: var(--text); translate: -2px 0; }
-.avatars { display: inline-flex; flex: none; }
-.avatar {
-  position: relative;
-  display: inline-grid;
-  place-items: center;
-  width: var(--playtest-bar-avatar);
-  height: var(--playtest-bar-avatar);
-  overflow: hidden;
-  border-radius: 8px;
-  background: var(--raised);
-  color: var(--muted);
-  font-weight: 650;
-}
-.avatar::after { content: ""; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 1px rgb(255 255 255 / .12); }
-.avatar img { width: 100%; height: 100%; object-fit: cover; object-position: 50% 28%; }
-.avatar + .avatar { margin-inline-start: -12px; box-shadow: 0 0 0 2px var(--bg); }
-.title {
-  min-width: 0;
-  overflow: hidden;
-  font: 650 17px/1.2 var(--font-sans);
-  letter-spacing: -.01em;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-/* ---- The turn ---- */
-.turn {
-  padding-inline: 4px 2px;
-  color: var(--text-soft);
-  font: 600 13px/1 var(--font-sans);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-.turn b { color: var(--text); font-weight: 650; }
-.rule { flex: none; width: 1px; height: 20px; margin-inline: 4px; background: var(--line); }
-.track { display: flex; align-items: center; gap: 4px; }
-.step {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: var(--playtest-step-h);
-  padding: 0 9px;
-  border: 0;
-  border-radius: 7px;
-  background: transparent;
-  color: var(--disabled-ink);
-  font: 500 12.5px/1 var(--font-sans);
-  white-space: nowrap;
-  cursor: pointer;
-  transition: background var(--fast), color var(--fast);
-}
-.step[data-passed] { color: var(--muted); }
-.step[data-skipped]:not([aria-current]) { text-decoration: line-through rgb(255 255 255 / .3); }
-.step:hover:not([aria-current]) { background: rgb(255 255 255 / .05); color: var(--text-soft); }
-.step[aria-current] {
-  background: var(--playtest-step-tile);
-  box-shadow: inset 0 0 0 1px rgb(255 255 255 / .08);
-  color: var(--text);
-  font-weight: 600;
-  cursor: default;
-}
-.step .kbd { min-width: 15px; height: 15px; font-size: 10px; }
-.go {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  height: var(--playtest-step-h);
-  padding: 0 7px 0 12px;
-  border: 0;
-  border-radius: 7px;
-  background: var(--playtest-go);
-  color: var(--playtest-go-ink);
-  font: 600 13px/1 var(--font-sans);
-  white-space: nowrap;
-  cursor: pointer;
-}
-.go:hover { background: var(--text); }
-.go .kbd { background: rgb(0 0 0 / .1); box-shadow: none; color: var(--playtest-go-key); }
-.go:disabled, .step:disabled { cursor: default; opacity: .6; }
 .combat[data-idle] { visibility: hidden; }
 
-/* An opponent's turn: its colour marks the step and Next turn, and names it. */
-.bar[data-seat] .step[aria-current] {
-  background: color-mix(in srgb, var(--seat) 22%, transparent);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--seat) 40%, transparent);
-}
-.bar[data-seat] .go { background: var(--seat); color: var(--playtest-seat-ink); }
-.bar[data-seat] .go:hover { background: color-mix(in srgb, var(--seat) 88%, var(--text)); }
-.bar[data-seat] .go .kbd { background: rgb(0 0 0 / .14); color: var(--playtest-seat-key); }
+/* An opponent's turn names its seat in the bar's seat colour. */
 .who {
   display: inline-flex;
   align-items: center;
@@ -147,7 +14,7 @@
   font: 600 12.5px/1 var(--font-sans);
   white-space: nowrap;
 }
-.who::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--seat); }
+.who::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--seat, var(--game-bar-seat)); }
 .dayNight {
   display: inline-flex;
   align-items: center;
@@ -158,7 +25,7 @@
   white-space: nowrap;
 }
 .dayNight[data-state="night"] { color: rgb(196 190 255); }
-.dayNight .icon { width: 14px; height: 14px; }
+.dayNight svg { width: 14px; height: 14px; }
 .opening {
   display: flex;
   align-items: center;
@@ -181,25 +48,7 @@
 /* The context menu's point: where the pointer opened it. */
 .point { position: fixed; width: 0; height: 0; pointer-events: none; }
 
-/* ---- The end: save state, history, tools ---- */
-.icon32 {
-  display: grid;
-  flex: none;
-  place-items: center;
-  width: 32px;
-  height: 32px;
-  padding: 0;
-  border: 0;
-  border-radius: 7px;
-  background: transparent;
-  color: var(--muted);
-  cursor: pointer;
-  transition: background var(--fast), color var(--fast);
-}
-.icon32 .icon { width: 17px; height: 17px; }
-.icon32:hover:not(:disabled) { background: rgb(255 255 255 / .05); color: var(--text); }
-.icon32[aria-pressed="true"], .icon32[aria-expanded="true"] { background: var(--playtest-press); color: var(--text); }
-.icon32:disabled { color: var(--disabled-ink); opacity: .55; cursor: default; }
+/* ---- Save state and chips ---- */
 .saving { color: var(--faint); font-size: 12.5px; white-space: nowrap; margin-inline-end: 6px; }
 .saving:empty { display: none; }
 .chip, .fail, .stale {
@@ -221,104 +70,6 @@
 .stale { background: var(--warn-bg); box-shadow: inset 0 0 0 1px var(--warn-line); color: var(--warn); }
 .fail svg, .stale svg { opacity: .85; }
 
-/* ---- Key caps ---- */
-.keys { display: inline-flex; gap: 3px; margin-inline-start: auto; }
-.kbd {
-  display: inline-grid;
-  place-items: center;
-  min-width: 16px;
-  height: 16px;
-  padding: 0 4px;
-  border-radius: 4px;
-  background: rgb(255 255 255 / .08);
-  box-shadow: inset 0 -1px 0 rgb(0 0 0 / .4);
-  color: var(--muted);
-  font: 650 10.5px/1 var(--font-sans);
-}
-
-/* ---- Menus ---- */
-.menuPanel {
-  min-width: 280px;
-  padding: 5px;
-  border: 1px solid rgb(255 255 255 / .12);
-  border-radius: 10px;
-  background: var(--surface);
-  box-shadow: 0 16px 40px rgb(0 0 0 / .65);
-}
-/* A two-choice menu needs no room for a label beside its choices. */
-.menuNarrow { min-width: 10rem; }
-.menuNote { max-width: 20rem; margin: 0; padding: 6px 8px 8px; color: var(--muted); font-size: 12.5px; }
-.menu { display: grid; }
-.menuRule { height: 1px; margin: 4px 6px; border: 0; background: var(--line); }
-.menuItem {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  height: 30px;
-  padding: 0 8px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--text-soft);
-  font: inherit;
-  text-align: start;
-  white-space: nowrap;
-  cursor: pointer;
-}
-.menuItem:focus { outline: none; }
-.menuItem:focus-visible, .menuItem:hover:not(:disabled) { background: rgb(255 255 255 / .07); color: var(--text); }
-.menuItem:disabled { color: var(--disabled-ink); cursor: default; }
-.menuItem .keys { padding-inline-start: 16px; }
-/* A toggle's or choice's check, drawn while it is on. */
-.slot { flex: none; width: 15px; height: 15px; margin-inline-end: 8px; }
-[role="menuitemcheckbox"][aria-checked="true"] > .slot,
-[role="menuitemradio"][aria-checked="true"] > .slot {
-  background: currentColor;
-  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3.5 8.5 6.5 11.5 12.5 5'/%3E%3C/svg%3E") center / contain no-repeat;
-}
-.menuRow {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-height: 34px;
-  padding: 0 4px 0 8px;
-  color: var(--text-soft);
-  white-space: nowrap;
-}
-.seg { display: inline-flex; gap: 2px; margin-inline-start: auto; padding: 2px; border-radius: 7px; background: rgb(255 255 255 / .05); }
-.segOption {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  min-width: 24px;
-  height: 24px;
-  padding: 0 7px;
-  border: 0;
-  border-radius: 5px;
-  background: transparent;
-  color: var(--muted);
-  font: 500 12px/1 var(--font-sans);
-  font-variant-numeric: tabular-nums;
-  cursor: pointer;
-}
-.segOption .icon { width: 13px; height: 13px; }
-.segOption:hover:not(:disabled), .segOption:focus-visible { color: var(--text); }
-.segOption[aria-checked="true"] { background: rgb(255 255 255 / .14); color: var(--text); font-weight: 600; }
-.segOption:disabled { color: var(--disabled-ink); cursor: default; }
-
-/* Below the mockup's width the track tightens; U and D stay on the sheet. */
-@media (max-width: 87.5rem) {
-  .bar { column-gap: var(--s-5); }
-  .step { padding-inline: 7px; }
-  .step .keys { display: none; }
-}
-/* Narrower windows keep the current step and Next turn; every step stays a
-   key away (Space, Shift+Space). */
-@media (max-width: 75rem) {
-  .step:not([aria-current]) { display: none; }
-}
 @media (max-width: 52rem) {
-  .title, .turn, .dayNight, .center > .rule, .turnRow > .rule { display: none; }
-  .bar { column-gap: var(--s-3); padding-inline: var(--s-4); }
+  .dayNight, .narrowHidden { display: none; }
 }
