@@ -520,6 +520,14 @@ pub enum Until {
     /// CR 514.2, 611.2a: through the cleanup step of the controller's next
     /// turn ("until the end of your next turn").
     EndOfControllerNextTurn,
+    /// CR 500.4: until `step` next begins in a turn of the controller ("until
+    /// your next end step", "until the beginning of your next upkeep"). The
+    /// turn is its owner's even after they leave the game (CR 800.4j); if
+    /// the controller left before that turn began, it ends where that turn
+    /// would have begun (CR 800.4m).
+    ControllerNextStep {
+        step: crate::BeginningStep,
+    },
     /// CR 611.2b: for as long as `cond` holds, read by
     /// [`super::check_cond`] at [`super::CondSite::Duration`]. It ends the
     /// first time `cond` is false and never starts again; if `cond` is false

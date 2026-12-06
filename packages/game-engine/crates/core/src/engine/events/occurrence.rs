@@ -1206,7 +1206,7 @@ fn apply_occurrence_leaf(
             // ends, before the separately budgeted postcombat entry unit.
             // CR 500.5a, 511.2: the combat phase ends with it, and so does
             // every effect "until end of combat".
-            let expired_effects = if _txn.state.rules.turn.step == TurnStep::EndCombat {
+            let mut expired_effects = if _txn.state.rules.turn.step == TurnStep::EndCombat {
                 _txn.clear_combat();
                 _txn.rules_mut().history.combat = None;
                 _txn.expire_end_of_combat()
@@ -1220,8 +1220,10 @@ fn apply_occurrence_leaf(
             let previous = std::mem::replace(&mut _txn.rules_mut().turn, next.clone());
             let previous_owner = std::mem::replace(&mut _txn.rules_mut().turn_owner, *owner);
             _txn.rules_mut().active = _txn.is_live(*owner).then_some(*owner);
+            if next.step != previous.step || next.number != previous.number {
+                expired_effects.extend(_txn.expire_at_step_start(&previous, previous_owner));
+            }
             if next.number != previous.number {
-                _txn.expire_characteristics_at_turn_start(previous_owner, *owner);
                 _txn.rules_mut().mana_ability_uses.clear();
                 _txn.rules_mut().activation_uses.clear();
                 _txn.rules_mut().trigger_uses.clear();
