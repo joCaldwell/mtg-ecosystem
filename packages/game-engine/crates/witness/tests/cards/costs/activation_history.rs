@@ -1276,7 +1276,7 @@ fn restore_rejects_forged_mana_receipt_source_rows() {
             forge(&mut receipt.source, clock);
             assert_eq!(
                 f.validate_state().map_err(|e| e.to_string()),
-                Err("invalid mana receipt source row".into()),
+                Err("invalid mana receipt permanent facts".into()),
                 "forgery {i}"
             );
         }

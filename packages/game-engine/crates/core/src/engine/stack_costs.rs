@@ -101,7 +101,7 @@ impl RulesTxn {
     }
 
     #[inline]
-    fn activation_limit(
+    pub(super) fn activation_limit(
         &self,
         source: ObjectId,
         face: CardFace,
@@ -387,7 +387,7 @@ fn validate_activation_uses(txn: &RulesTxn) -> Result<(), String> {
     }
     Ok(())
 }
-fn activation_limit(
+pub(super) fn activation_limit(
     txn: &RulesTxn,
     source: ObjectId,
     face: CardFace,

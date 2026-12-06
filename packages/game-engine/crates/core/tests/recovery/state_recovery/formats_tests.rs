@@ -27,6 +27,7 @@
 //! The delayed death sample retains its watched battlefield incarnation.
 //! A graveyard cast keeps its original slot and a nonempty pile.
 //! A written mana tap saves an in-progress choice and the settled member receipts.
+//! A chosen mana sacrifice retains its departure proof and retired handles.
 //! A resolving move replacement retains the announced permanent incarnation.
 use super::*;
 use mtg_contracts::kir::{Atom, Pred};
@@ -41,7 +42,7 @@ const OBSERVATION_PIN: (u32, &str) = (
 );
 const SNAPSHOT_PIN: (u32, &str) = (
     151,
-    "07247e3131e21abf2ff4f7b49900b635c34862e18e4df92d1042d0d52584ffc4",
+    "0922aa788ac19c3f3775d74e99346f54a3d75aecb5562fdcccdaf9236b320f23",
 );
 const WORK_PIN: (u32, &str) = (
     71,
@@ -780,6 +781,50 @@ fn written_mana_tap_shapes() -> [Game; 3] {
     ));
     assert_restorable(&game);
     [empty, partial, game]
+}
+
+/// The chosen sacrifice is committed before choosing the mana color.
+fn chosen_mana_sacrifice_shape() -> Game {
+    let mut catalog = FixtureCatalog::Witness.get().clone();
+    let ring = catalog
+        .definitions
+        .iter_mut()
+        .find(|d| d.name == "Sol Ring")
+        .unwrap();
+    ring.source_labels = None;
+    ring.mana_abilities[0].costs = ActivationCost(vec![CostTerm::Object {
+        cost: ObjectCost::Chosen(ChosenObjectCost {
+            minimum_power: None,
+            action: ChosenCostAction::Sacrifice,
+            filter: Pred(vec![Atom::Type {
+                kind: CardKind::Artifact,
+            }]),
+            count: 1,
+            another: false,
+        }),
+    }]);
+    ring.mana_abilities[0].production = ManaProduction::AnyColor;
+    ring.capabilities = ring.requirements();
+    let mut game = Game::new(
+        Board::new(catalog, "snapshot-chosen-mana-sacrifice")
+            .step(TurnStep::PrecombatMain)
+            .permanent_or_hand("Sol Ring", 0, 0, false)
+            .permanent_or_hand("Sol Ring", 0, 0, false)
+            .prepare(),
+    );
+    let [source, other] = [0, 1].map(|card| Driver::object(&game, card));
+    Driver::action(&mut game, Action::ActivateMana { object: source });
+    assert_eq!(
+        Driver::request(&mut game, u64::MAX).reason,
+        Reason::SacrificeCost
+    );
+    Driver::pick_object(&mut game, other);
+    assert!(matches!(
+        Driver::request(&mut game, u64::MAX).reason,
+        Reason::ManaColor { .. }
+    ));
+    assert_restorable(&game);
+    game
 }
 
 /// CR 602.5: a conditioned mana ability's receipt in an open mana window,
@@ -2669,6 +2714,7 @@ fn snapshot_shape_fingerprint_is_pinned_to_snapshot_version() {
             restricted_mana_pool(),
             suspended_copy_targets(),
             suspended_repeated_mana(),
+            chosen_mana_sacrifice_shape(),
             suspended_attack_payment(),
             source_grouped_damage_shape(),
             crate::search_work::search::shared_history_tests::block_history_shape(),

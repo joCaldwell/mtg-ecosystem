@@ -40,6 +40,11 @@ impl<const KIND: u8> HandleId<KIND> {
         matches!(self.0, Representation::Issued(bits) if bits & 3 == u64::from(viewer))
     }
 
+    pub(super) fn issued_before(&self, viewer: u8, next: u64, namespace: Option<&str>) -> bool {
+        matches!(self.0, Representation::Issued(bits)
+            if bits >> 3 < next && *self == Self::new(viewer, bits >> 3, namespace))
+    }
+
     fn parse_issued(text: &str) -> Option<Self> {
         let (text, scope) = text
             .strip_prefix("hypothesis-v1:")

@@ -326,10 +326,16 @@ fn bind_mana_production(
 }
 
 fn activation_matches(txn: &RulesTxn, a: &ManaActivation) -> Result<bool, String> {
-    Ok(
-        txn.mana_ability_at(a.source, a.slot()).ok().as_ref() == Some(&a.ability)
-            && a.rider as usize <= a.ability.riders.len(),
-    )
+    let ability = if let Some(paid) = &a.paid
+        && paid.chosen_sacrifice.is_some()
+        && paid.source.object == a.source
+        && paid.ability == a.slot.identity()
+    {
+        txn.mana_receipt_printed_ability(paid)
+    } else {
+        txn.mana_ability_at(a.source, a.slot()).ok()
+    };
+    Ok(ability.as_ref() == Some(&a.ability) && a.rider as usize <= a.ability.riders.len())
 }
 
 fn mana_use_key(txn: &RulesTxn, source: ObjectId, index: u32) -> ManaAbilityUse {
@@ -437,24 +443,9 @@ fn validate_written_taps(txn: &RulesTxn, receipt: &ManaActivationReceipt) -> Res
             Some(before) if tap.object != receipt.source.object => before,
             _ => return Err("invalid written mana tap evidence".into()),
         };
-        if before.object != tap.object
-            || before.zone != Zone::Battlefield
-            || before.phased_out.is_some()
-            || before.tapped
-            || before.controller != receipt.player
-            || txn
-                .state
-                .rules
-                .objects
-                .get(&tap.object.card)
-                .is_some_and(|object| object.id.incarnation < tap.object.incarnation)
-        {
+        validate_mana_member(txn, tap.object, before)?;
+        if before.tapped || before.controller != receipt.player {
             return Err("invalid written mana tap facts".into());
-        }
-        if txn.definition(tap.object.card).is_ok() {
-            txn.validate_fact_identity(before)?;
-        } else {
-            RulesTxn::validate_fact_counters(before)?;
         }
     }
     Ok(())
@@ -467,39 +458,14 @@ fn mana_receipt_can_pay_with_written_tap(txn: &RulesTxn, receipt: &ManaActivatio
         })
 }
 
-fn validate_mana_condition_receipt(
+/// The frozen battlefield facts that both selected-member costs restore.
+pub(super) fn validate_mana_member(
     txn: &RulesTxn,
-    player: PlayerId,
-    source: ObjectId,
-    receipt: &ManaActivationReceipt,
+    object: ObjectId,
+    row: &ObjectBefore,
 ) -> Result<(), String> {
-    if !restricted_mana::valid_buckets(&receipt.spent_restricted) {
-        return Err("invalid restricted mana receipt".into());
-    }
-    // CR 122.1, 733.1: reversal restores exactly the counters the source
-    // had as the activation began, which its captured facts also hold.
-    // A ceased token keeps no definition to compare its identity with.
-    if receipt.source.object != source
-        || txn
-            .state
-            .rules
-            .objects
-            .get(&source.card)
-            .is_some_and(|object| object.id.incarnation < source.incarnation)
-    {
-        return Err("mana receipt source mismatch".into());
-    }
-    RulesTxn::validate_fact_counters(&receipt.source)?;
-    if txn.definition(source.card).is_ok() {
-        txn.validate_fact_identity(&receipt.source)?;
-    } else if txn.current(source).is_ok() {
-        return Err("unknown mana receipt source".into());
-    }
-    // The source was on the battlefield and phased in as the activation
-    // began, so it held no hideaway link or Adventure permission, and
-    // its loyalty use and attachment are from this game's past.
-    let row = &receipt.source;
-    if row.zone != Zone::Battlefield
+    if row.object != object
+        || row.zone != Zone::Battlefield
         || row.phased_out.is_some()
         || row.hideaway.is_some()
         || row.adventure_player.is_some()
@@ -510,8 +476,30 @@ fn validate_mana_condition_receipt(
         || row
             .attachment_timestamp
             .is_some_and(|timestamp| !txn.state.rules.timestamps.contains(timestamp))
+        || txn
+            .state
+            .rules
+            .objects
+            .get(&object.card)
+            .is_some_and(|live| live.id.incarnation < row.object.incarnation)
+        || txn
+            .state
+            .rules
+            .cards
+            .get(&object.card)
+            .is_some_and(|card| card.owner != row.owner)
     {
-        return Err("invalid mana receipt source row".into());
+        return Err("invalid mana receipt permanent facts".into());
+    }
+    // CR 122.1, 733.1: all captured counters must be valid, even after a
+    // token ceases and no longer has a definition to authenticate.
+    if txn.definition(object.card).is_ok() {
+        txn.validate_fact_identity(row)?;
+    } else {
+        RulesTxn::validate_fact_counters(row)?;
+        if txn.current(object).is_ok() {
+            return Err("unknown mana receipt permanent".into());
+        }
     }
     if row
         .counters
@@ -519,6 +507,22 @@ fn validate_mana_condition_receipt(
         .any(|stack| !txn.state.rules.timestamps.contains(stack.timestamp))
     {
         return Err("invalid mana receipt counters".into());
+    }
+    Ok(())
+}
+
+fn validate_mana_condition_receipt(
+    txn: &RulesTxn,
+    player: PlayerId,
+    source: ObjectId,
+    receipt: &ManaActivationReceipt,
+) -> Result<(), String> {
+    if !restricted_mana::valid_buckets(&receipt.spent_restricted) {
+        return Err("invalid restricted mana receipt".into());
+    }
+    validate_mana_member(txn, source, &receipt.source)?;
+    if let Some(paid) = &receipt.chosen_sacrifice {
+        paid.check(txn, receipt)?;
     }
     validate_written_taps(txn, receipt)?;
     if receipt.written_taps.iter().any(|tap| tap.object == source)
@@ -528,6 +532,15 @@ fn validate_mana_condition_receipt(
     }
     txn.validate_mana_receipt_ability(receipt)?;
     receipt.sacrifice_destination()?;
+    if let Some(handles) = &receipt.sacrifice_handles {
+        let object = receipt
+            .sacrificed_object()
+            .ok_or("aliases without a mana sacrifice")?;
+        if handles.iter().all(Option::is_none) {
+            return Err("empty retired mana sacrifice aliases".into());
+        }
+        txn.check_issued_object_handles(object, handles)?;
+    }
     // Source costs can record a departure or death.
     // The facts still hold and the cost events name published batches.
     if receipt.ledger.records.iter().any(|record| {
@@ -543,22 +556,10 @@ fn validate_mana_condition_receipt(
                     ..
                 } => {
                     (receipt.sacrificed && appearance.object == Some(receipt.source.object))
-                        || (receipt.kept
-                            && txn.definition(source.card).is_ok_and(|d| {
-                                d.mana_abilities.iter().any(|a| {
-                                    a.costs.chosen().is_some_and(|cost| {
-                                        // CR 701.21a: admission takes only
-                                        // "Sacrifice a creature" here
-                                        // (`tiers/executes.rs`, chosen mana cost).
-                                        cost.action == ChosenCostAction::Sacrifice
-                                            && appearance
-                                                .characteristics
-                                                .has_type(CardKind::Creature)
-                                            && (!cost.another || appearance.object != Some(source))
-                                    })
-                                })
-                            })
-                            && appearance.controller == player)
+                        || receipt
+                            .chosen_sacrifice
+                            .as_ref()
+                            .is_some_and(|paid| paid.owns_departure(id))
                 }
                 history_query::HistoryFact::Life { gain: false, .. } => true,
                 _ => false,
@@ -674,8 +675,15 @@ fn validate_mana_receipt_conditions(
     // Each receipt proves its own source and ability, and each committed
     // cost occurrence belongs to exactly one receipt in the list.
     let mut paid_occurrences = BTreeMap::new();
+    let mut ability_uses = BTreeSet::new();
     for (index, receipt) in receipts.iter().enumerate() {
         txn.validate_mana_condition_receipt(receipt.player, receipt.source.object, receipt)?;
+        if receipt
+            .ability_use
+            .is_some_and(|key| !ability_uses.insert(key))
+        {
+            return Err("duplicate mana receipt ability use".into());
+        }
         if receipt.cost_events.is_empty() {
             return Err("mana receipt without a paid cost event".into());
         }
@@ -949,6 +957,12 @@ fn activation_settlement_frame<'a>(
     txn: &'a RulesTxn,
     frame: &'a Frame,
 ) -> Result<&'a Frame, String> {
+    let frame = if let Frame::LinkedReturn { group } = frame {
+        // CR 610.3c: the return suspends payment but doesn't complete it.
+        txn.saved_frame(group.resume)?
+    } else {
+        frame
+    };
     if let Frame::ReplacementOrder { order } = frame {
         let resume = txn.saved_frame(order.resume)?;
         if matches!(resume, Frame::Payment { order: Some(_), .. })
