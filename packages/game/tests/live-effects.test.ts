@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { effectsPanel, effectsPanelAfter } from '../web/src/features/live/effects-panel.ts';
 import { effectMarksKey, effectsPanelKey, loadEffectMarks, loadEffectsPanel, saveEffectMarks, saveEffectsPanel } from '../web/src/session/effects/table-display.ts';
 import { changeText, condition, effectMark, fallback, liveEffect, nounPhrase, requirement, type EffectNames, type VisibleEffect } from '../web/src/presentation/live-effects.ts';
 
@@ -321,6 +322,24 @@ test('the Effects panel starts open and a close is kept per account in this brow
   const broken = { getItem: () => { throw Error('blocked'); }, setItem: () => { throw Error('blocked'); } };
   assert.equal(loadEffectsPanel('1', broken), true);
   assert.doesNotThrow(() => saveEffectsPanel('1', false, broken));
+});
+
+test('the Effects panel is open only while there are effects, unless closed', () => {
+  // Wanted (never closed): open with effects, shut with none.
+  assert.deepEqual(effectsPanel(true, true), { open: true, any: true });
+  assert.deepEqual(effectsPanel(true, false), { open: false, any: false });
+  assert.deepEqual(effectsPanel(false, true), { open: false, any: true });
+  // The last effect ending closes it; effects returning reopen it unless closed.
+  const open = effectsPanel(true, true);
+  const ended = effectsPanelAfter(open, true, false);
+  assert.equal(ended.open, false);
+  assert.equal(effectsPanelAfter(ended, true, true).open, true);
+  assert.equal(effectsPanelAfter(ended, false, true).open, false);
+  // No change between none and some leaves it as the player set it: opened with none, it stays open.
+  const opened = { open: true, any: false };
+  assert.equal(effectsPanelAfter(opened, true, false), opened);
+  const closed = { open: false, any: true };
+  assert.equal(effectsPanelAfter(closed, false, true), closed);
 });
 
 test('each arm takes a mark from its shape: raises, lowers, locks, bans, shields, moves or permits', () => {
