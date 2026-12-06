@@ -170,6 +170,14 @@ visible_effects! {
         target: VisibleTarget<O> => nested,
         duration: VisibleDuration,
     },
+    // CR 602.5, 701.35a, 400.7: a resolved ban on activating `abilities`
+    // of the announced incarnation. Shaped like `RegenerationShield`.
+    ActivationProhibition(handle) {
+        origin: VisibleEffectSource<O> => nested,
+        target: VisibleTarget<O> => nested,
+        abilities: mtg_contracts::kir::ActivationBan,
+        duration: VisibleDuration,
+    },
     // CR 614.1a, 400.7: a move of the announced incarnation is redirected.
     MoveReplacement(handle) {
         origin: VisibleEffectSource<O> => nested,

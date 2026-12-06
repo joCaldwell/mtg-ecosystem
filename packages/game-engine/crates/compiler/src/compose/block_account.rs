@@ -964,6 +964,7 @@ fn admitted_effect(effect: &ast::Effect) -> bool {
                 | E::Damage(_)
                 | E::DeclareTarget(_)
                 | E::Destroy(_)
+                | E::Detain(_)
                 | E::Discard(_)
                 | E::Discover(_)
                 | E::Draw(_)

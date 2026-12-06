@@ -22,6 +22,7 @@ mod created_capture;
 mod cross_zone_targets;
 mod damage_sources;
 mod damage_triggers;
+mod detain;
 mod entry_color_mana;
 mod entry_replacements;
 mod entry_x;

@@ -675,6 +675,15 @@ impl<'a, 'e> Walk<'a, 'e> {
             .is_some_and(PermanentFilter::requires_creature))
     }
 
+    // CR 109.2, 608.2b: one announced battlefield permanent, its filter
+    // checked at both target boundaries.
+    fn permanent_target(&self, slot: u32) -> Result<bool, KirError> {
+        Ok(matches!(
+            self.domain(slot)?,
+            TargetDomain::BattlefieldPermanent | TargetDomain::ControlledBattlefieldPermanent
+        ))
+    }
+
     fn unqualified_creature_target(&self, slot: u32) -> Result<bool, KirError> {
         Ok(self.domain(slot)? == &TargetDomain::BattlefieldPermanent
             && self.env.targets[slot as usize]
@@ -1956,6 +1965,9 @@ impl<'a, 'e> Walk<'a, 'e> {
             Verb::InstallRule { rule, .. } => match rule {
                 InstallableRule::Player(PlayerRestriction { player, .. }) => self.player(player),
                 InstallableRule::DamageCantBePrevented { .. } => Ok(()),
+                InstallableRule::Activation(ActivationProhibition { affects, .. }) => self
+                    .expect(affects, &[RefKind::Object], "activation-banned permanent")
+                    .map(drop),
             },
             Verb::RestrictCombat { affects, .. } => match affects {
                 CombatProhibitionScope::Target { target } => self
@@ -3570,6 +3582,7 @@ fn verb_capabilities(verb: &Verb, out: &mut BTreeSet<Capability>) {
             out.insert(match rule {
                 InstallableRule::Player(_) => Capability::PlayerRestrictionV1,
                 InstallableRule::DamageCantBePrevented { .. } => Capability::UnpreventableDamageV1,
+                InstallableRule::Activation(_) => Capability::ActivationProhibitionV1,
             });
         }
         Verb::InstallReplacement {
