@@ -159,6 +159,39 @@ impl ResolutionCost {
     }
 }
 
+/// Who settles a resolving [`Node::Choose`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "by", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ChoiceBy {
+    /// CR 608.2d: `player` decides.
+    Decision { player: PlayerExpr },
+    /// CR 705.1-705.2: the outcome is random. `player` performs the random
+    /// action (flips the coin); nobody is asked, and the result comes from
+    /// the match's seeded sampler.
+    Random { player: PlayerExpr },
+}
+
+impl ChoiceBy {
+    pub fn decision(player: PlayerExpr) -> Self {
+        Self::Decision { player }
+    }
+
+    /// The deciding player; a random outcome has none.
+    pub fn decider(&self) -> Option<&PlayerExpr> {
+        match self {
+            Self::Decision { player } => Some(player),
+            Self::Random { .. } => None,
+        }
+    }
+
+    /// The player who decides or performs the random action.
+    pub fn player(&self) -> &PlayerExpr {
+        match self {
+            Self::Decision { player } | Self::Random { player } => player,
+        }
+    }
+}
+
 /// CR 608.2d: what a resolving [`Node::Choose`] chooses from.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "domain", rename_all = "snake_case", deny_unknown_fields)]
@@ -194,13 +227,20 @@ pub enum ValueDomain {
     /// CR 205.2a: one card type among `among`; "a permanent type" is the
     /// CR 110.4 list.
     CardType { among: Vec<CardTypeName> },
+    /// CR 705.1-705.2: one coin flip. A called flip is won or lost; an
+    /// uncalled one ("if it comes up heads") has no winner. Its binding
+    /// reads as a number through [`Amount::Var`]: 1 for a won (or heads)
+    /// flip, 0 for a lost (or tails) one. Only a random chooser flips.
+    Coin { called: bool },
 }
 
 impl ValueDomain {
-    pub fn kind(&self) -> ValueKind {
+    /// The kind a player names; a coin is never named.
+    pub fn kind(&self) -> Option<ValueKind> {
         match self {
-            Self::CreatureType => ValueKind::CreatureType,
-            Self::CardType { .. } => ValueKind::CardType,
+            Self::CreatureType => Some(ValueKind::CreatureType),
+            Self::CardType { .. } => Some(ValueKind::CardType),
+            Self::Coin { .. } => None,
         }
     }
 }
@@ -404,7 +444,7 @@ pub enum Node {
     /// Targets never come from a choice (CR 601.2c, 115).
     Choose {
         var: u32,
-        chooser: PlayerExpr,
+        chooser: ChoiceBy,
         domain: ChoiceDomain,
         body: Box<Node>,
     },

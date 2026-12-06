@@ -1221,6 +1221,7 @@ fn apply_occurrence_leaf(
                 _txn.rules_mut().activation_uses.clear();
                 _txn.rules_mut().trigger_uses.clear();
                 _txn.rules_mut().history.rotate(next.number);
+                _txn.retire_random_outcomes(next.number);
                 _txn.rules_mut().play_permission_uses = std::array::from_fn(|_| vec![]);
                 let active = _txn.state.rules.active;
                 for o in _txn.rules_mut().objects.values_mut() {

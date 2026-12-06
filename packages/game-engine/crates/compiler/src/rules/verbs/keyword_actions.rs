@@ -31,7 +31,7 @@ pub(super) fn lower(
             let chosen = cx.vars.bind();
             kir::Node::Choose {
                 var: chosen.id(),
-                chooser: player.clone(),
+                chooser: kir::ChoiceBy::decision(player.clone()),
                 domain: kir::ChoiceDomain::Objects {
                     set: SetExpr::battlefield(Pred(vec![
                         Atom::Type {
@@ -93,7 +93,7 @@ pub(super) fn lower(
             };
             kir::Node::Choose {
                 var: objects.id(),
-                chooser: player.clone(),
+                chooser: kir::ChoiceBy::decision(player.clone()),
                 domain: kir::ChoiceDomain::Objects {
                     set: holders.clone(),
                     minimum: Amount::fixed(0),
@@ -101,7 +101,7 @@ pub(super) fn lower(
                 },
                 body: Box::new(kir::Node::Choose {
                     var: players.id(),
-                    chooser: player,
+                    chooser: kir::ChoiceBy::decision(player),
                     domain: kir::ChoiceDomain::Players {
                         players: holding_players.clone(),
                         minimum: Amount::fixed(0),

@@ -895,7 +895,7 @@ pub(super) fn token_equipment(
             }),
             Node::Choose {
                 var: host,
-                chooser: PlayerExpr::you(Context::Triggered),
+                chooser: kir::ChoiceBy::decision(PlayerExpr::you(Context::Triggered)),
                 domain: kir::ChoiceDomain::Objects {
                     set: kir::SetExpr::LiveResult {
                         step: 0,

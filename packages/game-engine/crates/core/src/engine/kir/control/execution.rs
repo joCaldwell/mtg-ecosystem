@@ -195,7 +195,7 @@ fn validate_kernel_task(txn: &RulesTxn, task: &Task, depth: usize) -> Result<(),
         (
             Stage::Ask(AskKind::Value { chooser }),
             Node::Choose {
-                chooser: named,
+                chooser: ChoiceBy::Decision { player: named },
                 domain: ChoiceDomain::Value { .. } | ChoiceDomain::Instructions { .. },
                 ..
             },
@@ -286,7 +286,7 @@ fn validate_kernel_task(txn: &RulesTxn, task: &Task, depth: usize) -> Result<(),
                 ..
             }),
             Node::Choose {
-                chooser: named,
+                chooser: ChoiceBy::Decision { player: named },
                 domain:
                     ChoiceDomain::Objects {
                         set: from,
@@ -335,7 +335,7 @@ fn validate_kernel_task(txn: &RulesTxn, task: &Task, depth: usize) -> Result<(),
                 maximum,
             }),
             Node::Choose {
-                chooser: named,
+                chooser: ChoiceBy::Decision { player: named },
                 domain:
                     ChoiceDomain::Objects {
                         set:
@@ -388,7 +388,7 @@ fn validate_kernel_task(txn: &RulesTxn, task: &Task, depth: usize) -> Result<(),
                 maximum,
             }),
             Node::Choose {
-                chooser: named,
+                chooser: ChoiceBy::Decision { player: named },
                 domain: ChoiceDomain::Players { players, .. },
                 ..
             },
@@ -799,8 +799,45 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
                 }),
             )?;
         }
+        // CR 705.1-705.2: a coin flip asks nobody. It takes one word of the
+        // flipper's seeded stream in this step, so no flip is ever in
+        // flight; replay re-derives it. A flipper who has left the game
+        // flips nothing (CR 800.4a).
         Node::Choose {
-            chooser,
+            var,
+            chooser: ChoiceBy::Random { player },
+            domain:
+                ChoiceDomain::Value {
+                    kind: ValueDomain::Coin { called },
+                },
+            ..
+        } => {
+            let Some(player) = txn.chooser(&task, player)? else {
+                return txn.return_kernel(task.resume);
+            };
+            let (heads, call) = txn.flip_coin(player, *called)?;
+            let landed = if heads {
+                mtg_view::CoinFace::Heads
+            } else {
+                mtg_view::CoinFace::Tails
+            };
+            // CR 705.2: a called flip is won exactly when it lands on the call.
+            let flip = CoinFlip {
+                heads,
+                call,
+                won: call.map(|call| call == landed),
+            };
+            txn.record_coin_flip(player, flip.public())?;
+            let mut child = task.child(0);
+            child.bindings.insert(*var, Binding::Coin(flip));
+            txn.install_kernel(child);
+        }
+        Node::Choose {
+            chooser: ChoiceBy::Random { .. },
+            ..
+        } => return Err("random choice outside its domain".into()),
+        Node::Choose {
+            chooser: ChoiceBy::Decision { player: chooser },
             domain: domain @ (ChoiceDomain::Value { .. } | ChoiceDomain::Instructions { .. }),
             ..
         } => {
@@ -849,7 +886,7 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
         }
         Node::Choose {
             var,
-            chooser,
+            chooser: ChoiceBy::Decision { player: chooser },
             domain:
                 ChoiceDomain::Objects {
                     set: from,
@@ -943,7 +980,7 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
         }
         Node::Choose {
             var,
-            chooser,
+            chooser: ChoiceBy::Decision { player: chooser },
             domain:
                 ChoiceDomain::Players {
                     players,

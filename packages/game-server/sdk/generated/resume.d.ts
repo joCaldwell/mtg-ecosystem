@@ -2051,7 +2051,7 @@ export type Node =
   | {
       choose: {
         body: Node;
-        chooser: PlayerExpr;
+        chooser: ChoiceBy;
         domain: ChoiceDomain;
         var: number;
       };
@@ -2608,6 +2608,21 @@ export type Domain =
       set: SetExpr;
     };
 /**
+ * Who settles a resolving [`Node::Choose`].
+ *
+ * This interface was referenced by `SeatResume`'s JSON-Schema
+ * via the `definition` "ChoiceBy".
+ */
+export type ChoiceBy =
+  | {
+      by: "decision";
+      player: PlayerExpr;
+    }
+  | {
+      by: "random";
+      player: PlayerExpr;
+    };
+/**
  * CR 608.2d: what a resolving [`Node::Choose`] chooses from.
  *
  * This interface was referenced by `SeatResume`'s JSON-Schema
@@ -2647,6 +2662,10 @@ export type ValueDomain =
   | {
       among: CardTypeName[];
       value: "card_type";
+    }
+  | {
+      called: boolean;
+      value: "coin";
     };
 /**
  * CR 701.20a, 701.20e: the cards an [`Node::Inspect`] shows.
@@ -3039,6 +3058,28 @@ export type CreatureRestriction =
  */
 export type PlayerStatus = "live" | "left";
 /**
+ * One resolved random instruction, public to every seat. `id` is unique
+ * in the game and never reused; `turn` is the turn it happened in.
+ *
+ * This interface was referenced by `SeatResume`'s JSON-Schema
+ * via the `definition` "RandomOutcome".
+ */
+export type RandomOutcome = {
+  coins: FlippedCoin[];
+  id: number;
+  kind: "coin";
+  player: number;
+  source: RandomOutcomeSource;
+  turn: number;
+};
+/**
+ * CR 705.2: a face of a coin.
+ *
+ * This interface was referenced by `SeatResume`'s JSON-Schema
+ * via the `definition` "CoinFace".
+ */
+export type CoinFace = "heads" | "tails";
+/**
  * This interface was referenced by `SeatResume`'s JSON-Schema
  * via the `definition` "VisibleSetupPhase".
  */
@@ -3427,6 +3468,11 @@ export interface PermittedView {
   objects: VisibleObject[];
   players: VisiblePlayer[];
   priority: number | null;
+  /**
+   * CR 705: the coins flipped this turn and the previous one, oldest
+   * first, for every seat alike.
+   */
+  random_outcomes?: RandomOutcome[];
   /**
    * CR 708.9: the face-down cards each departed owner revealed as they
    * left the game, by owner and Oracle identity.
@@ -4099,6 +4145,45 @@ export interface VisiblePlayer {
    */
   restrictions?: PlayerAction[];
   status: PlayerStatus;
+}
+/**
+ * One coin of a flip instruction (CR 705.1-705.3).
+ *
+ * This interface was referenced by `SeatResume`'s JSON-Schema
+ * via the `definition` "FlippedCoin".
+ */
+export interface FlippedCoin {
+  /**
+   * CR 705.2: the flipper's call, present when the flip is called.
+   */
+  call?: CoinFace | null;
+  /**
+   * The natural face that landed. An effect that states the result
+   * (CR 705.3) never redefines it.
+   */
+  heads: boolean;
+  /**
+   * Present when the flip has a winner (CR 705.2, 705.3): whether the
+   * flipper won it.
+   */
+  won?: boolean | null;
+}
+/**
+ * The source of a random outcome as this viewer may know it, captured as
+ * the outcome happened. A face-down source has no `oracle_id`.
+ *
+ * This interface was referenced by `SeatResume`'s JSON-Schema
+ * via the `definition` "RandomOutcomeSource".
+ */
+export interface RandomOutcomeSource {
+  ability?: number | null;
+  /**
+   * Present exactly when `object` has no row in this view.
+   */
+  gone?: true;
+  kind: DecisionSourceKind;
+  object?: string | null;
+  oracle_id?: string | null;
 }
 /**
  * CR 708.9: a face-down card revealed as its owner left the game, named by

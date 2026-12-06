@@ -119,7 +119,7 @@ pub(super) fn lower(
         return Ok(Instruction::Kernel {
             node: kir::Node::Choose {
                 var: chosen.id(),
-                chooser: PlayerExpr::you(cx.context),
+                chooser: kir::ChoiceBy::decision(PlayerExpr::you(cx.context)),
                 domain: kir::ChoiceDomain::Objects {
                     set: SetExpr::battlefield(board_filter(&selection.filter, cx.context, false)?),
                     minimum: kir::Amount::fixed(1),

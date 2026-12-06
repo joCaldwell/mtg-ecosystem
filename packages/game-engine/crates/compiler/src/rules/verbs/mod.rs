@@ -8,6 +8,7 @@ use crate::step_shape::{PlainMove, is_evaluated, plain_move, reads_x};
 
 pub(crate) mod card_result;
 mod choose_object;
+mod coin;
 mod combat;
 mod continuous;
 mod copy_spell;
@@ -889,6 +890,21 @@ pub(crate) fn append_spell_effects(
                 at += consumed;
                 continue;
             }
+            // CR 705.1-705.2: a flip's printed outcomes lower inside the
+            // coin's scope, each as its own sentences.
+            if matches!(s, ast::Effect::FlipCoin(_)) {
+                let last = at + 1 == sentence.steps.len() && sentences.peek().is_none();
+                if reads(at..at + 1) {
+                    return Err(unsupported("bindings", "unconsumed count binding"));
+                }
+                let instruction = coin::lower(&mut cx, s, last, |branch, slots, effects| {
+                    append_spell_effects(branch, effects, block, slots, scope, context, vars)
+                })?;
+                program.instructions.push(instruction);
+                crate::references::lowered(s, program.instructions.len() - 1);
+                at += 1;
+                continue;
+            }
             if let ast::Effect::Amass(amass) = s {
                 reads_only(s, &["subtype", "amount"])?;
                 // CR 701.47a, 608.2h: the shared step reader, so "amass X,
@@ -955,7 +971,7 @@ pub(crate) fn append_spell_effects(
                         source_block,
                         node: kir::Node::Choose {
                             var: army.id(),
-                            chooser: PlayerExpr::you(context),
+                            chooser: kir::ChoiceBy::decision(PlayerExpr::you(context)),
                             domain: kir::ChoiceDomain::Objects {
                                 set: armies,
                                 minimum: Amount::fixed(1),
@@ -1127,7 +1143,7 @@ pub(crate) fn append_spell_effects(
                 program.instructions.push(Instruction::Kernel {
                     node: kir::Node::Choose {
                         var,
-                        chooser: PlayerExpr::you(context),
+                        chooser: kir::ChoiceBy::decision(PlayerExpr::you(context)),
                         domain: kir::ChoiceDomain::Value { kind },
                         body: Box::new(node),
                     },
@@ -1672,7 +1688,7 @@ fn instruction_choice(cx: &mut StepCx<'_>, e: &ast::EffectChoice) -> Result<Inst
             // The choice binds nothing (its body is empty), so no later
             // node can read this id and its guard is released at once.
             var: cx.vars.bind().id(),
-            chooser: PlayerExpr::you(cx.context),
+            chooser: kir::ChoiceBy::decision(PlayerExpr::you(cx.context)),
             domain: kir::ChoiceDomain::Instructions { options },
             body: Box::new(kir::Node::Seq(vec![])),
         },

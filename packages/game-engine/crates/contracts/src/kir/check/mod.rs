@@ -1493,6 +1493,11 @@ impl<'a, 'e> Walk<'a, 'e> {
             Amount::Var {
                 of: Ref::AnnouncedX,
             } => Ok(()),
+            // CR 705.2: the result a resolving coin flip bound (1 won or
+            // heads, else 0), settled before its body runs.
+            Amount::Var {
+                of: Ref::BoundVar { id },
+            } if self.bound_kind(*id) == Some(RefKind::Number) => Ok(()),
             Amount::Count {
                 set: SetExpr::Result { .. },
             } => Ok(()),
@@ -2376,9 +2381,43 @@ impl<'a, 'e> Walk<'a, 'e> {
                 self.bound.pop();
                 result
             }
+            // CR 705.1-705.2: a random outcome asks nobody. Only a coin
+            // flip by the controller is random (CAP-10 slice 5.5); the
+            // flip reads as a number (won or heads = 1), never as a value
+            // an object has.
             Node::Choose {
                 var,
-                chooser,
+                chooser: ChoiceBy::Random { player },
+                domain,
+                body,
+            } => {
+                self.control_player(player, true)?;
+                if !matches!(
+                    domain,
+                    ChoiceDomain::Value {
+                        kind: ValueDomain::Coin { .. }
+                    }
+                ) {
+                    return unaudited("random choice domain");
+                }
+                if !player.is_you() {
+                    return unaudited("coin flip needs its controller");
+                }
+                self.bind(*var, RefKind::Number)?;
+                let result = self.nested(body, true);
+                self.bound.pop();
+                result
+            }
+            Node::Choose {
+                domain:
+                    ChoiceDomain::Value {
+                        kind: ValueDomain::Coin { .. },
+                    },
+                ..
+            } => kind("a coin is flipped, not chosen"),
+            Node::Choose {
+                var,
+                chooser: ChoiceBy::Decision { player: chooser },
                 domain: ChoiceDomain::Value { kind: value },
                 body,
             } => {
@@ -2404,7 +2443,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                 result
             }
             Node::Choose {
-                chooser,
+                chooser: ChoiceBy::Decision { player: chooser },
                 domain: ChoiceDomain::Instructions { options },
                 body,
                 ..
@@ -2443,7 +2482,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             }
             Node::Choose {
                 var,
-                chooser,
+                chooser: ChoiceBy::Decision { player: chooser },
                 domain:
                     ChoiceDomain::Objects {
                         set: from,
@@ -2519,7 +2558,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             // resolves, bound as one set the body reads by `var`.
             Node::Choose {
                 var,
-                chooser,
+                chooser: ChoiceBy::Decision { player: chooser },
                 domain:
                     ChoiceDomain::Players {
                         players,
@@ -3706,6 +3745,18 @@ pub fn node_capabilities(node: &Node) -> BTreeSet<Capability> {
             if !matches!(set, SetExpr::Revealed { .. }))
     }) {
         out.insert(Capability::ResolutionObjectChoiceV1);
+    }
+    // CR 705.1: a coin the match's seeded sampler flips as it resolves.
+    if node.any_node(&mut |node| {
+        matches!(
+            node,
+            Node::Choose {
+                chooser: ChoiceBy::Random { .. },
+                ..
+            }
+        )
+    }) {
+        out.insert(Capability::CoinFlipV1);
     }
     if node.uses_continuation() {
         out.insert(Capability::KernelControlV1);
