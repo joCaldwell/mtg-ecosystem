@@ -1208,7 +1208,7 @@ fn admitted_duration(duration: &ast::Duration) -> bool {
     use ast::Duration as D;
     matches!(
         duration,
-        D::AsLongAs(_) | D::EndOfTurn(_) | D::ThisTurn(_) | D::YourNextTurn(_)
+        D::AsLongAs(_) | D::EndOfTurn(_) | D::EndOfCombat(_) | D::ThisTurn(_) | D::YourNextTurn(_)
     )
 }
 

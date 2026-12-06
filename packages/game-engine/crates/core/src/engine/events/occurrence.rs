@@ -1204,10 +1204,15 @@ fn apply_occurrence_leaf(
             }
             // CR511.3: remove every combatant as the end of combat step
             // ends, before the separately budgeted postcombat entry unit.
-            if _txn.state.rules.turn.step == TurnStep::EndCombat {
+            // CR 500.5a, 511.2: the combat phase ends with it, and so does
+            // every effect "until end of combat".
+            let expired_effects = if _txn.state.rules.turn.step == TurnStep::EndCombat {
                 _txn.clear_combat();
                 _txn.rules_mut().history.combat = None;
-            }
+                _txn.expire_end_of_combat()
+            } else {
+                vec![]
+            };
             // CR 503.1a, 702.30a: count each player's upkeeps as they begin.
             if next.step == TurnStep::Upkeep && next.step != _txn.state.rules.turn.step {
                 _txn.rules_mut().players[owner.0 as usize].upkeeps += 1;
@@ -1242,6 +1247,7 @@ fn apply_occurrence_leaf(
                     previous_owner,
                     owner: *owner,
                 }),
+                expired_effects,
                 ..Default::default()
             }
         }
