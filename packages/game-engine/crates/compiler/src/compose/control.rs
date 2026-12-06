@@ -190,7 +190,7 @@ fn repeat_tail<'e>(
     let times = match times.as_deref() {
         None => None,
         Some(ast::EffectRepeatProcessTimes::Amount(amount)) => match amount.as_ref() {
-            ast::Amount::Fixed(fixed) if fixed.value >= 1 => Some(i64::from(fixed.value)),
+            ast::Amount::Fixed(fixed) if fixed.value >= 1 => Some(fixed.value),
             _ => return reject("repeat:times"),
         },
         Some(_) => return reject("repeat:chosen"),

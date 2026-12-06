@@ -269,7 +269,10 @@ fn zimone_and_dina_repeats_once_at_eight_lands() {
     let mut g = zimone(7);
     let mut life = g.state.rules.players[1].life.clone();
     let asked = settle(&mut g, u64::MAX, put_land(true));
-    assert!(asked.len() >= 2, "{asked:?}");
+    // One land choice per pass, then the draw trigger's target.
+    assert_eq!(asked.len(), 3, "{asked:?}");
+    assert!(asked[..2].iter().all(|r| *r == Reason::ResolveCardChoice));
+    assert!(matches!(asked[2], Reason::Targets { .. }));
     assert_eq!(lands(&g), 9);
     // Two drawn Islands, no Forest left in hand.
     assert_eq!(hand(&g), 2);

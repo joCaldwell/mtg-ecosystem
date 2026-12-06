@@ -168,7 +168,8 @@ fn cost_conditions<'a>(node: &'a kir::Node, out: &mut Vec<&'a str>) -> Result<()
         kir::Node::ForEach { body, .. }
         | kir::Node::Choose { body, .. }
         | kir::Node::Inspect { body, .. } => cost_conditions(body, out),
-        // The first pass is unconditional, so `again` gates no announcement.
+        // Later passes run only while `again` holds, so a paid-cost read in it
+        // gates the body like an If condition does.
         kir::Node::Repeat { body, again, .. } => {
             cond(again, out);
             cost_conditions(body, out)
