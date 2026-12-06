@@ -103,8 +103,9 @@ impl Walk<'_, '_> {
                 Ok(Tiers::EXECUTES)
             }
             // CR 611.2a-b, 400.7: the permission names only the exact exiled
-            // successors of an earlier step and lasts through a stated turn
-            // or while that card remains exiled.
+            // successors of an earlier step and lasts through a stated turn,
+            // while that card remains exiled, or for as long as a bound on
+            // the source or its controller holds.
             Evaluated::GrantPlay {
                 what,
                 action,
@@ -116,10 +117,14 @@ impl Walk<'_, '_> {
                         zone: ResultZone::Exile,
                         ..
                     }
-                ) && matches!(
-                    until,
-                    Until::EndOfTurn | Until::EndOfControllerNextTurn | Until::Indefinite
-                );
+                ) && match until {
+                    Until::EndOfTurn | Until::EndOfControllerNextTurn | Until::Indefinite => true,
+                    Until::AsLongAs { cond } => {
+                        self.audit_play_permission_bound(cond)?;
+                        true
+                    }
+                    _ => false,
+                };
                 let graveyard = *until == Until::EndOfTurn
                     && match what {
                         SetExpr::One {

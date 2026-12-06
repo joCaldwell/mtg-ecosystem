@@ -39,15 +39,8 @@ impl Walk<'_, '_> {
         {
             return unaudited("repeated continuous change");
         }
-        let kind = ContinuousKind::of(what, changes);
-        if !kind.admits_until(until) {
-            return unaudited(match kind {
-                ContinuousKind::Control => "gain control duration",
-                ContinuousKind::Pump => "pump duration",
-                ContinuousKind::Grant => "keyword grant duration",
-                ContinuousKind::Setter => "characteristic setter values or duration",
-                ContinuousKind::PoolSubtypes => "bound characteristic setter type or duration",
-            });
+        if let Some(refusal) = ContinuousKind::duration_refusal(what, changes, until) {
+            return unaudited(refusal);
         }
         // CR 608.2c, 701.47a: each member of a bound pool (Amass's Army)
         // gains one creature subtype for as long as it remains.
@@ -124,6 +117,18 @@ impl Walk<'_, '_> {
                 Err(_) => Err(err),
             },
         }
+    }
+
+    /// CR 611.2b: a play permission's bound reads only the source or the
+    /// effect's controller ("for as long as you control [this]"). A bound
+    /// that reads the permitted card or any other object is refused by name:
+    /// its card stops being the same object when it leaves exile (CR 400.7).
+    pub(super) fn audit_play_permission_bound(&self, cond: &Cond) -> Result<(), KirError> {
+        const WHAT: &str = "play permission bound";
+        if self.env.context == Context::Spell {
+            return unaudited(WHAT);
+        }
+        check_cond(CondSite::Duration { recipient: None }, cond).or_else(|_| unaudited(WHAT))
     }
 
     fn audit_gain_control(

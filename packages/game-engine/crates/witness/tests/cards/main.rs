@@ -41,6 +41,7 @@ mod installed_move_replacement;
 mod installed_rules;
 mod keywords;
 mod lasting_durations;
+mod lasting_setters;
 mod library;
 mod library_exile_until;
 mod mana_production;

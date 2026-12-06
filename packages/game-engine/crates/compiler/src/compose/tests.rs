@@ -3069,10 +3069,12 @@ fn unlowered_mirror_shapes_reject_at_their_owner() {
     };
     let archive = accepted_manifest(CURRENT).unwrap();
     for (raw, expected) in [
-        // Archangel Elspeth: "becomes an artifact in addition to its other types".
+        // Archangel Elspeth: "becomes an artifact in addition to its other
+        // types" with no end. The end-less duration is read (CAP-30); the
+        // artifact-only type addition is not.
         (
             card_fixture!("0b2481d6-97a0-4f92-b7e5-3451863fd7fb"),
-            "verb:become:duration",
+            "verb:become:type_operation",
         ),
         // Counterlash: the free cast's "shares a card type with it" relation.
         (

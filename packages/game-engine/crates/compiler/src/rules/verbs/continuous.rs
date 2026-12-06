@@ -74,7 +74,7 @@ pub(super) fn late_until(
 /// battlefield" is its source incarnation there (CR 400.7). A spell's
 /// source is never on the battlefield, so only a permanent's ability has a
 /// bound.
-fn as_long_as(
+pub(super) fn as_long_as(
     cx: &StepCx<'_>,
     condition: &ast::Condition,
     recipient: Option<&SetExpr>,
@@ -281,7 +281,7 @@ pub(super) fn lower_become(
     cx: &mut StepCx<'_>,
     what: &ast::ObjectRef,
     spec: &ast::BecomeSpec,
-    duration: &ast::Duration,
+    duration: Option<&ast::Duration>,
 ) -> Result<Instruction, Failure> {
     uncounted(cx)?;
     let ast::BecomeSpec {
@@ -381,7 +381,7 @@ pub(super) fn modify(
     what: &ast::ObjectRef,
     modifiers: &[ast::ResolvingCharacteristicModifier],
     stated_as: Option<ast::EffectModifyCharacteristicsStatedAs>,
-    duration: &ast::Duration,
+    duration: Option<&ast::Duration>,
 ) -> Result<Instruction, Failure> {
     uncounted(cx)?;
     // Each modifier kind is stated once; the changes keep layer order.
@@ -533,7 +533,7 @@ pub(super) fn set_pt(
         power: Some(stat.0),
         toughness: Some(stat.1),
     });
-    setter(cx, what, changes, duration)
+    setter(cx, what, changes, Some(duration))
 }
 
 /// CR 205.1b: become a creature (and an artifact) keeping the existing card
@@ -600,25 +600,33 @@ fn animation(change: &ast::TypeChange) -> Result<Vec<Change>, Failure> {
     Ok(changes)
 }
 
+/// CR 611.2a-c: a setter for its printed duration; none is indefinite. The
+/// checker's [`kir::ContinuousKind`] table decides which it admits.
 fn setter(
     cx: &mut StepCx<'_>,
     what: &ast::ObjectRef,
     changes: Vec<Change>,
-    duration: &ast::Duration,
+    duration: Option<&ast::Duration>,
 ) -> Result<Instruction, Failure> {
-    let unread = || operand("characteristic_duration", variant(duration));
-    let early = early_until(cx, Some(duration), &unread)?;
+    let unread = || {
+        operand(
+            "characteristic_duration",
+            duration.map_or_else(String::new, variant),
+        )
+    };
+    let early = early_until(cx, duration, &unread)?;
     let what = objects(cx, what);
-    let (what, until) = late_until(cx, Some(duration), early, what, &unread)?;
+    let (what, until) = late_until(cx, duration, early, what, &unread)?;
     Ok(cx.act(effect(what, changes, until)))
 }
 
-/// CR 113.10, 613.1f: "[object] loses all abilities" for a stated duration.
+/// CR 113.10, 613.1f: "[object] loses all abilities", for its printed
+/// duration or indefinitely.
 pub(super) fn lose_abilities(
     cx: &mut StepCx<'_>,
     what: &ast::ObjectRef,
     removal: &ast::AbilityRemoval,
-    duration: &ast::Duration,
+    duration: Option<&ast::Duration>,
 ) -> Result<Instruction, Failure> {
     uncounted(cx)?;
     let ast::AbilityRemoval::All(_) = removal else {
