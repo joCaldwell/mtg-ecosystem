@@ -402,14 +402,17 @@ impl Walk<'_, '_> {
             return unaudited("combat prohibition duration");
         }
         match (affects, restriction) {
-            // CR 608.2b: one announced creature with any printed
-            // qualifier; the filter is rechecked as resolution starts.
+            // CR 608.2b, 611.2c: one announced permanent with any printed
+            // qualifier; the filter is rechecked as resolution starts, and
+            // whether it is a creature is read as it would attack or block
+            // (CR 508.1a, 509.1a), so a noncreature target is restricted
+            // once it becomes one (detain, CR 701.35a).
             (
                 CombatProhibitionScope::Target {
                     target: Ref::Target { slot },
                 },
                 R::CantAttack | R::CantBlock | R::CantAttackOrBlock | R::CantBeBlocked,
-            ) if self.creature_target(*slot)? => Ok(()),
+            ) if self.permanent_target(*slot)? => Ok(()),
             // CR 508.1d, 609.4: "attacks this turn if able" and "can attack
             // this turn as though it didn't have defender" on one announced
             // creature or the ability's own source.
@@ -448,17 +451,25 @@ impl Walk<'_, '_> {
         }
     }
 
-    /// CR 611.2a-c: a resolving rule lasts until cleanup (CR 514.2). An
-    /// unpreventable-damage rule names no source or recipient (CR 615.12).
+    /// CR 611.2a-c: each installed rule lasts as
+    /// [`InstallableRule::admits_until`] says. An unpreventable-damage rule
+    /// names no source or recipient (CR 615.12). An activation ban names one
+    /// announced permanent and forbids all its activated abilities (detain,
+    /// CR 701.35a); no resolving producer forbids only nonmana abilities.
     pub(super) fn audit_installed_rule(
         &self,
         rule: &InstallableRule,
         until: &Until,
     ) -> Result<(), KirError> {
-        if *until != Until::EndOfTurn {
+        if !rule.admits_until(until) {
             return unaudited("installed rule duration");
         }
         match rule {
+            InstallableRule::Activation(ActivationProhibition {
+                affects: Ref::Target { slot },
+                abilities: ActivationBan::All,
+            }) if self.permanent_target(*slot)? => Ok(()),
+            InstallableRule::Activation(_) => unaudited("installed activation ban scope"),
             InstallableRule::Player(_) => Ok(()),
             InstallableRule::DamageCantBePrevented {
                 event:

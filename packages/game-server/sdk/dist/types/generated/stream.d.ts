@@ -1524,6 +1524,14 @@ export type VisibleEffect =
       target: VisibleTarget;
     }
   | {
+      abilities: ActivationBan;
+      duration: VisibleDuration;
+      effect: "activation_prohibition";
+      handle: string;
+      origin: VisibleEffectSource;
+      target: VisibleTarget;
+    }
+  | {
       duration: VisibleDuration;
       effect: "move_replacement";
       from: ZoneExpr;
@@ -1625,6 +1633,14 @@ export type VisibleDuration =
   | {
       duration: "indefinite";
     };
+/**
+ * CR 602.5, 605.1a: the activated abilities a prohibition forbids. The
+ * wider ban orders greater, so several prohibitions combine by `max`.
+ *
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "ActivationBan".
+ */
+export type ActivationBan = "non_mana" | "all";
 /**
  * This interface was referenced by `StreamPage`'s JSON-Schema
  * via the `definition` "Destination".
@@ -1798,14 +1814,6 @@ export type PlayAction = "play" | "cast";
  * via the `definition` "PlayZone".
  */
 export type PlayZone = "exile" | "own_graveyard";
-/**
- * CR 602.5, 605.1a: the activated abilities a prohibition forbids. The
- * wider ban orders greater, so several prohibitions combine by `max`.
- *
- * This interface was referenced by `StreamPage`'s JSON-Schema
- * via the `definition` "ActivationBan".
- */
-export type ActivationBan = "non_mana" | "all";
 /**
  * A CR 614.1c choice attached to one public battlefield incarnation.
  *
@@ -2530,7 +2538,8 @@ export type Scope =
 /**
  * CR 611.2a-c: a rule a resolving instruction installs for a duration.
  * Each arm carries the payload of the static rule it shares readers with
- * (`StaticRule::PlayerRestriction`, `DamageCantBePrevented`). The affected
+ * (`StaticRule::PlayerRestriction`, `DamageCantBePrevented`,
+ * `ActivationProhibition`). The affected
  * players are read once, as the rule is installed (CR 608.2h); the compiler
  * admits only player sets no game event can grow, since a rules-changing
  * effect is not locked to its first players (CR 611.2c).
@@ -2547,6 +2556,11 @@ export type InstallableRule =
   | {
       event: DamageEvent;
       rule: "damage_cant_be_prevented";
+    }
+  | {
+      abilities: ActivationBan;
+      affects: Ref;
+      rule: "activation";
     };
 /**
  * This interface was referenced by `StreamPage`'s JSON-Schema

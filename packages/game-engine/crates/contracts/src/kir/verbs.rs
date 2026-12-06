@@ -54,14 +54,15 @@ pub enum CombatProhibitionScope<T> {
 }
 
 impl<T> CombatProhibitionScope<T> {
-    /// CR 611.2a, 514.2: the durations a resolving combat restriction is
-    /// admitted with; every admitted scope lasts until cleanup. The checker
-    /// and the stored-effect invariant read this one predicate.
+    /// CR 611.2a, 514.2, 800.4m: the durations a resolving combat
+    /// restriction is admitted with. A named object's restriction lasts until
+    /// cleanup or until its controller's next turn begins (detain, CR
+    /// 701.35a); a class lasts until cleanup. The checker, the stored-effect
+    /// invariant and restore read this one predicate.
     pub fn admits_until(&self, until: &Until) -> bool {
         match self {
-            Self::Target { .. } | Self::Creatures {} | Self::CreaturesWithoutFlying {} => {
-                *until == Until::EndOfTurn
-            }
+            Self::Target { .. } => matches!(until, Until::EndOfTurn | Until::ControllerNextTurn),
+            Self::Creatures {} | Self::CreaturesWithoutFlying {} => *until == Until::EndOfTurn,
         }
     }
 }
@@ -700,7 +701,8 @@ impl ReplacementRule {
 
 /// CR 611.2a-c: a rule a resolving instruction installs for a duration.
 /// Each arm carries the payload of the static rule it shares readers with
-/// (`StaticRule::PlayerRestriction`, `DamageCantBePrevented`). The affected
+/// (`StaticRule::PlayerRestriction`, `DamageCantBePrevented`,
+/// `ActivationProhibition`). The affected
 /// players are read once, as the rule is installed (CR 608.2h); the compiler
 /// admits only player sets no game event can grow, since a rules-changing
 /// effect is not locked to its first players (CR 611.2c).
@@ -712,6 +714,24 @@ pub enum InstallableRule {
     Player(PlayerRestriction),
     /// CR 615.12: matching damage can't be prevented.
     DamageCantBePrevented { event: DamageEvent },
+    /// CR 602.5, 701.35a: the named permanent's activated abilities can't be
+    /// activated. The ban binds the incarnation the reference names as the
+    /// rule is installed (CR 400.7), whoever controls it later.
+    Activation(ActivationProhibition<Ref>),
+}
+
+impl InstallableRule {
+    /// CR 611.2a, 514.2, 800.4m: the durations each installed rule is
+    /// admitted with. A player or damage rule lasts until cleanup; an
+    /// activation ban lasts until its controller's next turn begins (detain,
+    /// CR 701.35a). The checker, the stored-effect invariant and restore read
+    /// this one predicate.
+    pub fn admits_until(&self, until: &Until) -> bool {
+        match self {
+            Self::Player(_) | Self::DamageCantBePrevented { .. } => *until == Until::EndOfTurn,
+            Self::Activation(_) => *until == Until::ControllerNextTurn,
+        }
+    }
 }
 
 /// One game action. A verb acts on every member of its operands as one

@@ -410,10 +410,10 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
                     (
                         Node::Do(Verb::InstallRule {
                             rule:
-                                mtg_contracts::kir::InstallableRule::Player(
+                                rule @ mtg_contracts::kir::InstallableRule::Player(
                                     mtg_contracts::kir::PlayerRestriction { action, .. },
                                 ),
-                            until: Until::EndOfTurn,
+                            until,
                         }),
                         ResolvedEffectKind::PlayerRestriction {
                             players,
@@ -421,7 +421,8 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
                         },
                     ) => {
                         let mut seats = txn.state.rules.original_seating.iter();
-                        once && e.duration.until == Until::EndOfTurn
+                        once && *until == e.duration.until
+                            && rule.admits_until(until)
                             && action == saved
                             && !players.is_empty()
                             && players
@@ -432,20 +433,47 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
                     (
                         Node::Do(Verb::InstallRule {
                             rule:
-                                mtg_contracts::kir::InstallableRule::DamageCantBePrevented { event },
-                            until: Until::EndOfTurn,
+                                rule @ mtg_contracts::kir::InstallableRule::DamageCantBePrevented {
+                                    event,
+                                },
+                            until,
                         }),
                         ResolvedEffectKind::DamageCantBePrevented { kind },
                     ) => {
-                        once && e.duration.until == Until::EndOfTurn
+                        once && *until == e.duration.until
+                            && rule.admits_until(until)
                             && *kind == event.kind
                             && e.target_handles.is_empty()
+                    }
+                    // CR 602.5, 701.35a, 400.7: a ban on the announced
+                    // incarnation, read at resolution.
+                    (
+                        Node::Do(Verb::InstallRule {
+                            rule:
+                                rule @ mtg_contracts::kir::InstallableRule::Activation(
+                                    mtg_contracts::kir::ActivationProhibition {
+                                        affects: Ref::Target { .. },
+                                        abilities,
+                                    },
+                                ),
+                            until,
+                        }),
+                        ResolvedEffectKind::ActivationProhibition {
+                            target,
+                            abilities: saved,
+                        },
+                    ) => {
+                        once && *until == e.duration.until
+                            && rule.admits_until(until)
+                            && abilities == saved
+                            && e.target_handles.len() == 4
+                            && txn.state.rules.cards.contains_key(&target.card)
                     }
                     (
                         Node::Do(Verb::RestrictCombat {
                             affects,
                             restriction,
-                            ..
+                            until,
                         }),
                         ResolvedEffectKind::CombatProhibition {
                             affects: saved_scope,
@@ -453,7 +481,8 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
                         },
                     ) => {
                         use CombatProhibitionScope as S;
-                        once && affects.admits_until(&e.duration.until)
+                        once && *until == e.duration.until
+                            && affects.admits_until(until)
                             && restriction == saved_restriction
                             && match (affects, saved_scope) {
                                 (

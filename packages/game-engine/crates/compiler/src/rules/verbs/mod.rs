@@ -1003,6 +1003,17 @@ pub(crate) fn append_spell_effects(
                 at += 1;
                 continue;
             }
+            // CR 701.35a: one announced permanent detained by two rule
+            // changes on its one slot.
+            if !reads(at..at + 1)
+                && let ast::Effect::Detain(detain) = s
+            {
+                reads_only(s, &["what"])?;
+                let instructions = combat::detain(&mut cx, &detain.what)?;
+                program.instructions.extend(instructions);
+                at += 1;
+                continue;
+            }
             if reads(at..at + 1) {
                 cx.x = bound.clone();
             }
@@ -1271,6 +1282,9 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
                 required(name, &e.duration)?,
             )
         }
+        // CR 701.35a: detain is two instructions; the block lowers it
+        // through `lower_detain`, so a nested detain is not admitted.
+        E::Detain(_) => Err(step(name, "nested")),
         E::Cant(e) => {
             reads_only(s, &["what", "action", "duration"])?;
             combat::lower(cx, &e.what, &e.action, required(name, &e.duration)?)
@@ -1539,7 +1553,6 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
         | E::Variant27(_)
         | E::ManifestDread(_)
         | E::TurnFace(_)
-        | E::Detain(_)
         | E::Variant31(_)
         | E::Variant32(_)
         | E::BecomeStatus(_)

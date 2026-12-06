@@ -206,6 +206,13 @@ pub enum ResolvedEffectKind {
     DamageCantBePrevented {
         kind: mtg_contracts::kir::DamageKindFilter,
     },
+    /// CR 602.5, 701.35a, 400.7: the activated abilities `abilities` names
+    /// of this captured incarnation can't be activated, whoever controls it
+    /// (`Verb::InstallRule`).
+    ActivationProhibition {
+        target: ObjectId,
+        abilities: mtg_contracts::kir::ActivationBan,
+    },
     /// CR 611.2c, 400.7: a named card is incarnation-bound. A
     /// characteristic-defined permission reads the current matching cards.
     PlayPermission {

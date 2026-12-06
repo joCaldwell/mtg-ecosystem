@@ -648,11 +648,13 @@ fn apply_effect_event(
                             == Some(kind)
                 }
                 (
-                    kernel!(InstallRule { rule, until: Until::EndOfTurn } @ source_block),
+                    kernel!(InstallRule { rule, until } @ source_block),
                     kind @ (ResolvedEffectKind::PlayerRestriction { .. }
-                    | ResolvedEffectKind::DamageCantBePrevented { .. }),
+                    | ResolvedEffectKind::DamageCantBePrevented { .. }
+                    | ResolvedEffectKind::ActivationProhibition { .. }),
                 ) => {
-                    *source_block == effect.origin.source_block
+                    rule.admits_until(until)
+                        && *source_block == effect.origin.source_block
                         && txn.installed_rule_kind(frame, member, rule)?.as_ref() == Some(kind)
                 }
                 _ => false,
@@ -682,6 +684,7 @@ fn apply_effect_event(
                 }
                 ResolvedEffectKind::RegenerationShield { target }
                 | ResolvedEffectKind::MoveReplacement { target, .. }
+                | ResolvedEffectKind::ActivationProhibition { target, .. }
                 | ResolvedEffectKind::CombatProhibition {
                     affects: CombatProhibitionScope::Target { target },
                     ..
@@ -704,8 +707,17 @@ fn apply_effect_event(
                         None => effect.target_handles.is_empty(),
                     }
                 }
-
-                _ => effect.target_handles.is_empty(),
+                ResolvedEffectKind::CombatProhibition {
+                    affects:
+                        CombatProhibitionScope::Creatures {}
+                        | CombatProhibitionScope::CreaturesWithoutFlying {},
+                    ..
+                }
+                | ResolvedEffectKind::AdditionalLandPlays { .. }
+                | ResolvedEffectKind::PlayerRestriction { .. }
+                | ResolvedEffectKind::DamageCantBePrevented { .. } => {
+                    effect.target_handles.is_empty()
+                }
             };
             if !valid || !valid_handles || !valid_target_handles {
                 return Err("invalid continuous effect facts".into());
