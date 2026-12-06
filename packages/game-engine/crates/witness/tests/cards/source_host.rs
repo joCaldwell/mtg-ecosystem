@@ -105,7 +105,7 @@ fn unsupported_source_and_host_neighbours_reject_where_located() {
     rejected(
         frozen!("5d19c68d-6eb8-4b34-9f31-c26931e59670"),
         "abilities.condition",
-        "unsupported complete intervening-if condition",
+        "intervening_if:is_filter",
     );
     // "Return enchanted creature and this Aura": the host after the source
     // itself has moved in the same instruction.

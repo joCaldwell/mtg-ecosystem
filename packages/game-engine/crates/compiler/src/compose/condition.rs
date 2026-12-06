@@ -3,8 +3,9 @@
 //! and 611.3a static conditions, CR 614.1d entry replacements; rules of
 //! 2026-09-25). The site supplies only who "you" is, how a printed player
 //! and a printed counted set bind there, and the code a rejection carries.
-//! Lowering admits nothing: each call site admits the result with
-//! [`kir::check_cond`] against its own [`kir::CondSite`].
+//! Each call site admits the result with [`kir::check_cond`] against its
+//! own [`kir::CondSite`]. A trigger checks each part as it lowers so a later
+//! unread clause can't hide the first one.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
 use kir::{Atom, Cmp, Cond};
@@ -67,6 +68,42 @@ pub(crate) struct Site<'a> {
 /// Lower `clause`, printed at `path`. Every field of each form is read; any
 /// other form rejects through the site.
 pub(crate) fn lower(site: &Site<'_>, path: &str, clause: &ast::Condition) -> Result<Cond, Failure> {
+    lower_part(site, path, clause, None)
+}
+
+pub(super) fn lower_checked(
+    site: &Site<'_>,
+    path: &str,
+    clause: &ast::Condition,
+    checker: kir::CondSite<'_>,
+) -> Result<Cond, Failure> {
+    lower_part(site, path, clause, Some((checker, false)))
+}
+
+fn lower_part(
+    site: &Site<'_>,
+    path: &str,
+    clause: &ast::Condition,
+    audit: Option<(kir::CondSite<'_>, bool)>,
+) -> Result<Cond, Failure> {
+    let cond = lower_clause(site, path, clause, audit)?;
+    if let Some((checker, negated)) = audit {
+        let checked = if negated {
+            kir::check_cond(checker, &not(cond.clone()))
+        } else {
+            kir::check_cond(checker, &cond)
+        };
+        checked.map_err(|error| (site.reject)(&format!("{}:{error}", variant(clause))))?;
+    }
+    Ok(cond)
+}
+
+fn lower_clause(
+    site: &Site<'_>,
+    path: &str,
+    clause: &ast::Condition,
+    audit: Option<(kir::CondSite<'_>, bool)>,
+) -> Result<Cond, Failure> {
     use ast::Condition as C;
     let reject = |what: &str| (site.reject)(what);
     if let Some(leaf) = site.leaf
@@ -116,7 +153,12 @@ pub(crate) fn lower(site: &Site<'_>, path: &str, clause: &ast::Condition) -> Res
             player: PlayerExpr::active(),
             players: turn_player(site, &format!("{path}/who"), &turn.who)?,
         },
-        C::Not(negated) => not(lower(site, &format!("{path}/of"), &negated.of)?),
+        C::Not(negated) => not(lower_part(
+            site,
+            &format!("{path}/of"),
+            &negated.of,
+            audit.map(|(checker, _)| (checker, true)),
+        )?),
         C::Conditions(group) => {
             let ast::ConditionConditions {
                 condition: kind,
@@ -147,8 +189,13 @@ pub(crate) fn lower(site: &Site<'_>, path: &str, clause: &ast::Condition) -> Res
                 .iter()
                 .enumerate()
                 .map(|(i, part)| {
-                    lower(site, &format!("{path}/conditions/{i}"), part)
-                        .map(|cond| if any { not(cond) } else { cond })
+                    lower_part(
+                        site,
+                        &format!("{path}/conditions/{i}"),
+                        part,
+                        audit.map(|(checker, negated)| (checker, negated || any)),
+                    )
+                    .map(|cond| if any { not(cond) } else { cond })
                 })
                 .collect::<Result<Vec<_>, _>>()?;
             // "A or B": at least one holds.

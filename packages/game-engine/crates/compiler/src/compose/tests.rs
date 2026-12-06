@@ -561,6 +561,34 @@ fn read_intervening(raw: &serde_json::Value, pattern: &EventPattern) -> Result<k
     events::intervening(&condition, pattern, None)
 }
 
+#[test]
+fn intervening_conditions_locate_the_first_unread_leaf() {
+    let own_cast = json!({
+        "condition": "was-cast", "what": {"ref": "it"}, "by": {"player": "you"}
+    });
+    let unread = json!({
+        "condition": "status", "what": {"ref": "this", "noun": "creature"}, "status": "flipped"
+    });
+    let pattern = EventPattern::self_dies();
+    let both = |first, second| json!({"condition": "all-of", "conditions": [first, second]});
+    let first = read_intervening(&both(own_cast.clone(), unread.clone()), &pattern).unwrap_err();
+    assert_eq!(first.path, "abilities.condition");
+    assert!(
+        first.reason.starts_with("intervening_if:was_cast:"),
+        "{first:?}"
+    );
+    assert!(
+        first.reason.ends_with("condition:committed_cast"),
+        "{first:?}"
+    );
+    assert_eq!(
+        read_intervening(&both(unread, own_cast), &pattern)
+            .unwrap_err()
+            .reason,
+        "intervening_if:status"
+    );
+}
+
 fn read_activation_restriction(
     raw: Option<serde_json::Value>,
     player: &dyn Fn(&str) -> Result<Option<PlayerExpr>, Failure>,
@@ -4544,13 +4572,9 @@ fn trigger_dispatch_pins_subjects_precedence_intervening_and_rejections() {
             casts(kir::Cmp::AtLeast, 1.into())
         )
     );
-    let unsupported = (
-        "abilities.condition".into(),
-        "unsupported complete intervening-if condition".into(),
-    );
     assert_eq!(
         failure(&ability(mine, 0, |a| a["condition"]["status"] = json!("flipped"))),
-        unsupported
+        ("abilities.condition".into(), "intervening_if:status".into())
     );
     assert_eq!(
         failure(&ability(
@@ -4558,7 +4582,10 @@ fn trigger_dispatch_pins_subjects_precedence_intervening_and_rejections() {
             0,
             |a| a["condition"]["what"]["count"]["value"] = json!(2)
         )),
-        unsupported
+        (
+            "abilities.condition".into(),
+            "intervening_if:control".into()
+        )
     );
 }
 
@@ -5392,10 +5419,13 @@ fn designation_reads_admit_one_holder_test_and_reject_each_and_unread_designatio
             };
         })
     };
-    // The trigger site names every intervening-if rejection with one code.
-    const INTERVENING: &str = "abilities.condition:unsupported_complete_intervening_if_condition";
     for (raw, condition, each, initiative) in [
-        (WARDEN, &["0", "condition"][..], INTERVENING, INTERVENING),
+        (
+            WARDEN,
+            &["0", "condition"][..],
+            "abilities.condition:intervening_if_designation_each",
+            "abilities.condition:intervening_if_designation_initiative",
+        ),
         (
             REGENT,
             &["1", "effect", "condition"],
