@@ -1,7 +1,7 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from 'react';
-import { PLAY_DRAG_TYPE, PlayContext, usePlay, type PlayContextValue } from './play-context.ts';
+import { PLAY_DRAG_TYPE, PlayContext, usePlay, type PlayContextValue, type PlayTipAt } from './play-context.ts';
 import { useDrop } from './play-drop.tsx';
-import { attachmentTree, bandSeats, boardSeats, decodeHandles, fitLane, groupCards, guardAdapter, liveSelection, viewerModel, type PlayAdapter, type PlayCard, type PlayDrawer, type PlayEffect, type PlayFace, type PlayLane, type PlayMenuItem, type PlayMenuTarget, type PlayPile, type PlaySeat, type PlaySettings, type PlayTableModel, type PlayZone } from './play-model.ts';
+import { attachmentTree, bandSeats, boardSeats, decodeHandles, fitLane, groupCards, guardAdapter, liveSelection, markGroups, viewerModel, type PlayAdapter, type PlayCard, type PlayDrawer, type PlayEffect, type PlayFace, type PlayLane, type PlayMenuItem, type PlayMenuTarget, type PlayPile, type PlaySeat, type PlaySettings, type PlayTableModel, type PlayZone } from './play-model.ts';
 import { PlayCounterPanel } from './PlayCounters.tsx';
 import { PlayCardView, PlayFaceView, preloadFaces } from './PlayCard.tsx';
 import { PlaySeatView } from './PlaySeat.tsx';
@@ -247,7 +247,7 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
     return (id: string) => roles.get(id);
   }, [highlight]);
   // Effect marks, while the host shows them: per card and per seat, and the
-  // table-wide effects that float on the board instead.
+  // table-wide effects in a band over the board instead.
   const marked = settings.effectMarks ? model.effects ?? NO_EFFECTS : NO_EFFECTS;
   const marks = useMemo(() => {
     if (!marked.length) return undefined;
@@ -260,10 +260,24 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
     }
     return { card: (id: string) => cards.get(id) ?? NO_EFFECTS, seat: (id: string) => seats.get(id) ?? NO_EFFECTS };
   }, [marked]);
-  const rules = marked.filter((effect) => effect.table);
-  const [tip, setTip] = useState<{ effects: readonly PlayEffect[]; element: HTMLElement } | null>(null);
-  const showTip = useCallback((effects: readonly PlayEffect[] | null, element?: HTMLElement | null) =>
-    setTip(effects?.length && element ? { effects, element } : null), []);
+  const rules = useMemo(() => marked.filter((effect) => effect.table), [marked]);
+  // The tip keeps where it points, never the effects: they are found again
+  // from the current marks on every render, and a mark that is gone (or an
+  // element that left the page) drops the tip.
+  const [tip, setTip] = useState<{ at: PlayTipAt; element: HTMLElement } | null>(null);
+  const showTip = useCallback((at: PlayTipAt | null, element?: HTMLElement | null) =>
+    setTip(at && element ? { at, element } : null), []);
+  const tipEffects = useMemo(() => {
+    if (!tip) return null;
+    const { at } = tip;
+    if ('rule' in at) {
+      const rule = rules.find((effect) => effect.id === at.rule);
+      return rule ? [rule] : null;
+    }
+    if (!marks) return null;
+    const effects = 'seat' in at ? marks.seat(at.seat) : [...new Set(at.cards.flatMap(marks.card))];
+    return markGroups(effects).find((group) => group.key === at.group)?.effects ?? null;
+  }, [tip, marks, rules]);
   const context = useMemo<PlayContextValue>(() => ({
     adapter, settings, selected, select, hover, openMenu, openPileMenu, dragging, draggingStack, setDragging, over, setOver, openCounters,
     counting: counters?.id ?? null, renderText, actable, lit: effectLit, marks, tip: showTip,
@@ -273,14 +287,13 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
   const [tipBox, setTipBox] = useState<CSSProperties | null>(null);
   useLayoutEffect(() => {
     const frame = root.current, own = tipRef.current;
+    if (tip && (!tipEffects || !tip.element.isConnected)) { setTip(null); return; }
     if (!tip || !frame || !own) { setTipBox(null); return; }
-    if (!tip.element.isConnected) { setTip(null); return; }
     const at = tip.element.getBoundingClientRect(), box = frame.getBoundingClientRect(), size = own.getBoundingClientRect();
     const left = Math.max(8, Math.min(at.left + at.width / 2 - size.width / 2 - box.left, box.width - size.width - 8));
     const above = at.top - box.top - size.height - 6;
     setTipBox({ left, top: above >= 8 ? above : at.bottom - box.top + 6 });
-  }, [tip]);
-  useEffect(() => { if (!marks && !rules.length) setTip(null); }, [marks, rules.length]);
+  }, [tip, tipEffects]);
 
   // Size cards from the measured layout box and what is on the table.
   const layout = useRef<HTMLDivElement>(null);
@@ -300,6 +313,7 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
     return () => observer.disconnect();
   }, []);
   const opening = model.handReveal === 'full';
+  const banded = rules.length > 0 && !opening;
   // Every player has a chip in the band, the viewer's among them, in an order
   // that never changes: showing another seat's board only marks its chip.
   const shownSeat = opening ? undefined : access.find(({ seat }) => seat.id === focusId && seat.battlefield && !seat.out);
@@ -321,8 +335,8 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
     if (!box) return null;
     const rows = (shownSeat?.seat.battlefield ?? model.battlefield).map((row) => row.map((lane) => fitLane(lane.cards)));
     if (model.stack?.cards.length) rows[0] = [...(rows[0] ?? []), fitLane(model.stack.cards)];
-    return fitCards({ ...box, rows, hand: model.hand.cards.length, opening, seats: seats.map(({ seat }) => ({ out: Boolean(seat.out) })) });
-  }, [box, model, opening, seats, shownSeat]);
+    return fitCards({ ...box, rows, hand: model.hand.cards.length, opening, seats: seats.map(({ seat }) => ({ out: Boolean(seat.out) })), rules: banded });
+  }, [box, model, opening, seats, shownSeat, banded]);
   const sizing = (fit ? {
     '--game-card-w': `${fit.card}px`, '--game-hand-w': `${fit.hand}px`, '--game-hand-step': `${fit.handStep}px`,
   } : {}) as CSSProperties;
@@ -450,7 +464,8 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
         }
         else if (!e.defaultPrevented && moveFocus(e.currentTarget, e.target as HTMLElement, e.key)) e.preventDefault();
       }}>
-      <div ref={layout} className={styles.layout} style={sizing} data-reveal={model.handReveal ?? 'peek'} data-seats={seats.length > 0 || undefined}>
+      <div ref={layout} className={styles.layout} style={sizing} data-reveal={model.handReveal ?? 'peek'} data-seats={seats.length > 0 || undefined}
+        data-rules={banded || undefined}>
         {/* The last shown seat's colour stays while the felt fades back. */}
         <div className={styles.felt} aria-hidden="true" data-seat={board ? '' : undefined}
           style={{ '--game-seat': `var(--game-seat-${matTone.current})` } as CSSProperties} />
@@ -459,6 +474,11 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
             width={fit?.seatWidths[i]} lit={lit === seat.id || Boolean(litSeats?.has(seat.id))} self={self} shown={shown} readOnly={readOnly} handle={handle}
             // The viewer's chip returns to their own board; another shown board's chip unshows it.
             onShow={shown && (self || player) ? undefined : self || shown ? () => setFocus(null) : seat.battlefield && !seat.out ? () => setFocus(seat.id) : undefined} />)}
+        </div>}
+        {/* Table-wide effects sit in their own band over the board, never on a card. */}
+        {banded && <div className={styles.rules} role="group" aria-label="Table-wide effects" data-play-rules="">
+          {rules.map((effect) => <PlayEffectRule key={effect.id} effect={effect}
+            onTip={(id, element) => showTip(id ? { rule: id } : null, element)} />)}
         </div>}
         {opening ? <div className={styles.opening}>
           {hand}
@@ -470,13 +490,7 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
             ...rest.map((row, r) => row.map((lane, i) => <LaneView key={lane.id} lane={lane} seat={board?.id} gap={fit?.gaps[r + 1]?.[i]} />))]
               .map((row, index) => <div key={index} className={styles.row} data-play-row="">{row}</div>)}
           </Battlefield>
-          {/* Table-wide effects float on the board, just above the prompt. */}
-          {(prompt || rules.length > 0) && <div className={styles.foot}>
-            {rules.length > 0 && <div className={styles.rules} data-play-rules="">
-              {rules.map((effect) => <PlayEffectRule key={effect.id} effect={effect} onTip={showTip} />)}
-            </div>}
-            {prompt && <div className={styles.prompt}>{prompt}</div>}
-          </div>}
+          {prompt && <div className={styles.prompt}>{prompt}</div>}
           <div className={styles.handRow}>{hand}</div>
         </>}
         <aside className={styles.rail} aria-label={`${model.player.name}: command zone and piles`} data-play-rail=""
@@ -500,7 +514,7 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
         </header>}
         <div className={styles.drawerBody} data-fill={drawer.fill || undefined}>{drawer.content}</div>
       </aside>}
-      {tip && <div ref={tipRef} className={styles.tip} style={tipBox ?? { opacity: 0 }}><PlayEffectTip effects={tip.effects} /></div>}
+      {tip && tipEffects && <div ref={tipRef} className={styles.tip} style={tipBox ?? { opacity: 0 }}><PlayEffectTip effects={tipEffects} /></div>}
       {live && dock && !dragging && !menu && !counters && <PlayPreview key={live.id} card={live} dock={dock} alternate={alternate}
         textOnly={settings.textCards} effects={model.effects} onHold={hold}
         onMeasure={(height) => setFrameHeight((prev) => prev?.id === live.id && prev.height === height ? prev : { id: live.id, height })} />}

@@ -101,7 +101,9 @@
   pointer-events: auto;
   cursor: default;
 }
+.rule { flex: none; }
 .rule > svg { flex: none; font-size: .8125rem; }
+.mark:focus-visible, .rule:focus-visible { outline: 2px solid var(--game-accent); outline-offset: 1px; }
 .ruleEnds { color: var(--game-muted); }
 .tip {
   inline-size: max-content;

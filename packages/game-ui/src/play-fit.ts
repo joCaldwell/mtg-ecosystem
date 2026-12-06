@@ -35,6 +35,8 @@ export interface FitInput {
   readonly opening: boolean;
   /** Every player's chip, side by side above the battlefield. */
   readonly seats?: readonly FitSeat[];
+  /** The band of table-wide effects between the seats and the battlefield. */
+  readonly rules?: boolean;
 }
 
 export interface FitResult {
@@ -81,6 +83,7 @@ export const FIT = {
   seatSteps: 320, // below this, a seat holding a choice drops its life steps for the choice and its count
   seatGap: 6, // between seats, and the band's inset around them: one unit
   seatTop: 4, // the field's top room under the band
+  rules: 32, // the table-wide effects' band: one 24px pill row and its row gap
   overlapLimit: .3, // the least of each hand card shown before the hand scrolls
   wide: 8, // hand cards shown whole, side by side; more overlap
   handOverlap: .35, // a longer hand overlaps each card by this share
@@ -230,7 +233,7 @@ export function fitCards(input: FitInput): FitResult {
   const width = fieldWidth(input.width), seatRoom = bandWidth(input.width), base = baseCard(input.width);
   const top = seats.length ? FIT.seatTop : FIT.fieldTop;
   // The hand lies on the shelf, FIT.shelf under the felt's rim.
-  const room = input.height - FIT.pad - top - FIT.inset - FIT.shelf - FIT.rowGap;
+  const room = input.height - FIT.pad - top - FIT.inset - FIT.shelf - FIT.rowGap - (input.rules ? FIT.rules : 0);
   // Seats wrap while every wrapped row holds its floors and a board with a
   // card in each row still fits under the wrapped band at its smallest;
   // otherwise they keep one row that scrolls (the band's CSS stops wrapping

@@ -122,7 +122,8 @@ export function PlaySeatView({ seat, width, lit = false, self = false, shown: sh
         }} />
         : <button ref={lifeButton} type="button" className={styles.lifeValue} aria-label={`${seat.name} life ${seat.life}. Set life`} disabled={!setLife}
           onClick={() => setEditing(true)}>{seat.life}</button>}
-      {effects.length > 0 && <span className={styles.lifeMarks}><PlayEffectMarks effects={effects} place="seat" onTip={tip} /></span>}
+      {effects.length > 0 && <span className={styles.lifeMarks}><PlayEffectMarks effects={effects} place="seat"
+        onTip={(group, element) => tip(group ? { seat: seat.id, group } : null, element)} /></span>}
     </LifeRing>
     {step(1)}
     <div className={styles.id}>

@@ -136,9 +136,18 @@ test('effect marks are off until turned on, then mark cards, players and the boa
   await expect(isamaru.locator('[data-effect-mark]')).toHaveCount(2);
   for (const seat of ['seat:1', 'seat:2', 'seat:3']) await expect(page.locator(`[data-play-seat="${seat}"] [data-effect-mark="fx-life"]`)).toHaveCount(1);
   await expect(page.locator('[data-play-seat="seat:0"] [data-effect-mark]')).toHaveCount(0);
-  // Table-wide effects float on the board instead of marking every card.
+  // Table-wide effects sit in a band of their own over the battlefield
+  // instead of marking every card, and cover no card.
   const rules = page.locator('[data-play-rules] [data-effect-mark]');
   await expect(rules).toHaveText(['Damage can’t be prevented· this turn', 'Prevent all combat damage· this combat']);
+  // Measured in one pass, retried while the drawer's slide-in reflows the table.
+  await expect.poll(() => page.evaluate(() => {
+    const band = document.querySelector('[data-play-rules]')!.getBoundingClientRect();
+    const field = document.querySelector('[data-play-field]')!.getBoundingClientRect();
+    const covered = [...document.querySelectorAll('[data-play-card]')].map((card) => card.getBoundingClientRect())
+      .filter((box) => box.top < band.bottom && box.bottom > band.top && box.left < band.right && box.right > band.left).length;
+    return { below: band.bottom <= field.top, covered };
+  })).toEqual({ below: true, covered: 0 });
   await shoot('marks-on');
 
   await isamaru.locator('[data-effect-mark="fx-pump"]').hover();
@@ -146,8 +155,18 @@ test('effect marks are off until turned on, then mark cards, players and the boa
   await expect(tip).toContainText('Yargle and Multani');
   await expect(tip).toContainText('+2/+2, gains flying');
   await expect(tip).toContainText('This turn');
-  await shoot('marks-tooltip');
   await page.mouse.move(0, 0);
+  await expect(tip).toHaveCount(0);
+
+  // Every pill takes focus and shows its tip while focused.
+  await rules.first().focus();
+  await expect(tip).toContainText('Damage can’t be prevented');
+  await shoot('marks-tooltip');
+  await rules.first().blur();
+  await expect(tip).toHaveCount(0);
+  await page.locator('[data-play-seat="seat:1"] [data-effect-mark="fx-life"]').focus();
+  await expect(tip).toContainText('Can’t gain life');
+  await page.locator('[data-play-seat="seat:1"] [data-effect-mark="fx-life"]').blur();
   await expect(tip).toHaveCount(0);
 
   await toggle.click();

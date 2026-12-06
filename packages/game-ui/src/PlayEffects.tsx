@@ -60,26 +60,29 @@ export function PlayEffectLines({ effects, className }: { effects: readonly Play
   </ul>;
 }
 
-type Tip = (effects: readonly PlayEffect[] | null, element?: HTMLElement | null) => void;
+/** Shows the tip for a mark group (by key), or hides it with null. */
+type Tip = (group: string | null, element?: HTMLElement | null) => void;
 
 /** The marks for the effects on one card or player: one pill per glyph and
- * tone, counted when several effects share it. Pointing at a pill shows
- * the table's tip; the card's preview lists the same effects. */
+ * tone, counted when several effects share it. Pointing at or focusing a
+ * pill shows the table's tip; the card's preview lists the same effects. */
 export function PlayEffectMarks({ effects, place, onTip }: { effects: readonly PlayEffect[]; place: 'card' | 'seat'; onTip: Tip }) {
   return <>{markGroups(effects).map((group) => <span key={group.key} className={styles.mark} data-place={place} data-tone={group.mark.tone}
-    data-effect-mark={group.effects.map((effect) => effect.id).join(' ')}
+    data-effect-mark={group.effects.map((effect) => effect.id).join(' ')} tabIndex={0}
     role="img" aria-label={`Effects: ${group.effects.map((effect) => effect.text).join('; ')}`}
-    onPointerEnter={(e) => onTip(group.effects, e.currentTarget)} onPointerLeave={() => onTip(null)}>
+    onPointerEnter={(e) => onTip(group.key, e.currentTarget)} onPointerLeave={() => onTip(null)}
+    onFocus={(e) => onTip(group.key, e.currentTarget)} onBlur={() => onTip(null)}>
     <PlayIcon name={group.mark.icon} />
     {group.effects.length > 1 && <span className={styles.markCount} aria-hidden="true">{group.effects.length}</span>}
   </span>)}</>;
 }
 
-/** A table-wide effect floating on the board: its glyph, text and when it ends. */
+/** A table-wide effect in the band over the board: its glyph, text and when it ends. */
 export function PlayEffectRule({ effect, onTip }: { effect: PlayEffect; onTip: Tip }) {
   const mark = effect.mark ?? { icon: 'more', tone: 'neutral' };
-  return <span className={styles.rule} data-tone={mark.tone} data-effect-mark={effect.id}
-    onPointerEnter={(e) => onTip([effect], e.currentTarget)} onPointerLeave={() => onTip(null)}>
+  return <span className={styles.rule} data-tone={mark.tone} data-effect-mark={effect.id} tabIndex={0}
+    onPointerEnter={(e) => onTip(effect.id, e.currentTarget)} onPointerLeave={() => onTip(null)}
+    onFocus={(e) => onTip(effect.id, e.currentTarget)} onBlur={() => onTip(null)}>
     <PlayIcon name={mark.icon} />{effect.text}<span className={styles.ruleEnds}>· {effect.duration}</span>
   </span>;
 }

@@ -37,9 +37,17 @@ export interface PlayContextValue {
   /** The effects marked on a card or a seat, while the host shows effect
    * marks (PlaySettings.effectMarks). Table-wide effects are never here. */
   readonly marks?: { readonly card: (id: string) => readonly PlayEffect[]; readonly seat: (id: string) => readonly PlayEffect[] } | undefined;
-  /** Shows the marks' tip for `effects` beside `element`; null hides it. */
-  readonly tip: (effects: readonly PlayEffect[] | null, element?: HTMLElement | null) => void;
+  /** Shows the tip for the mark at `at` beside `element`; null hides it.
+   * The table finds the mark's effects again on every render. */
+  readonly tip: (at: PlayTipAt | null, element?: HTMLElement | null) => void;
 }
+
+/** What a tip points at: one mark group (markGroups' key) on a card's stack
+ * or a seat, or one table-wide effect. */
+export type PlayTipAt =
+  | { readonly cards: readonly string[]; readonly group: string }
+  | { readonly seat: string; readonly group: string }
+  | { readonly rule: string };
 
 export const PlayContext = createContext<PlayContextValue | null>(null);
 

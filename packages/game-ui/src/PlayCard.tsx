@@ -239,7 +239,8 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, style
         <span className={styles.count} aria-hidden="true">×{ids.length}</span>
       </span>}
       {marks.map((badge) => <PlayBadgeView key={badge.key} badge={badge} className={styles.mark} />)}
-      {effects.length > 0 && <PlayEffectMarks effects={effects} place="card" onTip={play.tip} />}
+      {effects.length > 0 && <PlayEffectMarks effects={effects} place="card"
+        onTip={(group, element) => play.tip(group ? { cards: ids, group } : null, element)} />}
       {counters.length > 0 && (counterButton
         ? <button type="button" className={styles.counters} aria-haspopup="dialog" aria-expanded={counting} tabIndex={-1}
           aria-label={`Counters on ${card.face.name}: ${counters.map((c) => `${c.value ?? ''} ${c.label}`.trim()).join(', ')}`}
