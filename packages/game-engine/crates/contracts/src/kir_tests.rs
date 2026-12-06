@@ -2925,8 +2925,6 @@ fn continuous_kinds_admit_their_own_durations() {
         (K::Pump, [true, true, false, false, false]),
         (K::Grant, [true, true, false, true, false]),
         (K::Setter, [true, true, false, true, true]),
-        (K::Retype, [true, true, false, true, false]),
-        (K::Loss, [true, true, false, true, false]),
         (K::PoolSubtypes, [false, false, false, false, true]),
     ];
     let untils = [
@@ -2947,6 +2945,49 @@ fn continuous_kinds_admit_their_own_durations() {
             "{kind:?}"
         );
     }
+
+    // CR 611.2a, 400.7: an animation lasts indefinitely; creature subtypes
+    // alone and the loss of all abilities keep their named refusals.
+    let refusal = |changes: Vec<Change>| {
+        ContinuousKind::duration_refusal(&SetExpr::target(0), &changes, &Until::Indefinite)
+    };
+    let animate = vec![
+        Change::AddTypes {
+            kinds: vec![CardKind::Creature],
+        },
+        Change::SetPowerToughness {
+            power: Some(Amount::fixed(2)),
+            toughness: Some(Amount::fixed(2)),
+        },
+    ];
+    assert_eq!(refusal(animate.clone()), None);
+    let vampire = Change::Subtypes {
+        op: SubtypeOp::Add,
+        family: SubtypeFamily::Creature,
+        subtypes: vec!["Vampire".into()],
+    };
+    assert_eq!(
+        refusal(vec![vampire.clone()]),
+        Some("creature subtypes duration")
+    );
+    assert_eq!(
+        refusal(vec![Change::AllCreatureTypes]),
+        Some("creature subtypes duration")
+    );
+    let mut vampire_animation = animate.clone();
+    vampire_animation.push(vampire);
+    assert_eq!(refusal(vampire_animation), None);
+    let loses = Change::RemoveAllAbilities {
+        except_own_grants: false,
+    };
+    assert_eq!(refusal(vec![loses.clone()]), Some("ability loss duration"));
+    let mut lossy_animation = animate;
+    lossy_animation.push(loses.clone());
+    assert_eq!(refusal(lossy_animation), Some("ability loss duration"));
+    assert_eq!(
+        ContinuousKind::duration_refusal(&SetExpr::target(0), &[loses], &Until::EndOfTurn),
+        None
+    );
 }
 
 /// CR 122.1, 601.2f: a cost change or static condition counting counters of

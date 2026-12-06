@@ -544,13 +544,6 @@ pub enum ContinuousKind {
     Grant,
     /// CR 613.1d-f, 613.4b: fixed characteristic values over layers 4-7b.
     Setter,
-    /// CR 205.3d, 613.1d: creature subtypes alone ("becomes a Vampire in
-    /// addition to its other types"). Unlike a setter it has no end-less
-    /// form: CAP-30 leaves that cell refused by name.
-    Retype,
-    /// CR 613.1f: a setter that removes all abilities. Unlike other setters
-    /// it has no end-less form until a whole card consumes that cell.
-    Loss,
     /// CR 608.2c, 701.47a: each member of a bound pool (Amass's Army) gains
     /// creature subtypes for as long as it remains.
     PoolSubtypes,
@@ -568,33 +561,20 @@ impl ContinuousKind {
             [Change::Controller { .. }] => Self::Control,
             [Change::PowerToughness { .. }] => Self::Pump,
             [Change::AddKeywords { .. }] => Self::Grant,
-            [_, ..]
-                if changes
-                    .iter()
-                    .all(|c| matches!(c, Change::Subtypes { .. } | Change::AllCreatureTypes)) =>
-            {
-                Self::Retype
-            }
-            _ if changes
-                .iter()
-                .any(|c| matches!(c, Change::RemoveAllAbilities { .. })) =>
-            {
-                Self::Loss
-            }
             _ => Self::Setter,
         }
     }
 
     /// CR 611.2a-b, 514.2, 800.4m: the durations each kind is admitted with.
     /// An "as long as" bound is admitted here and then read by the checker
-    /// at [`super::CondSite::Duration`]. The checker, the stored-effect
-    /// invariant and restore read this one predicate.
+    /// at [`super::CondSite::Duration`]. [`Self::duration_refusal`] reads
+    /// it.
     pub fn admits_until(self, until: &Until) -> bool {
         use Until as U;
         match self {
             Self::Control => matches!(until, U::EndOfTurn | U::Indefinite | U::AsLongAs { .. }),
             Self::Pump => matches!(until, U::EndOfTurn | U::ControllerNextTurn),
-            Self::Grant | Self::Retype | Self::Loss => matches!(
+            Self::Grant => matches!(
                 until,
                 U::EndOfTurn | U::ControllerNextTurn | U::AsLongAs { .. }
             ),
@@ -607,6 +587,45 @@ impl ContinuousKind {
             Self::PoolSubtypes => *until == U::Indefinite,
         }
     }
+
+    /// CR 611.2a-b: the named reason a continuous effect's duration is
+    /// refused, or `None` when it is admitted. The checker, the stored-effect
+    /// invariant and restore read this one rule.
+    pub fn duration_refusal(
+        what: &SetExpr,
+        changes: &[Change],
+        until: &Until,
+    ) -> Option<&'static str> {
+        let kind = Self::of(what, changes);
+        if !kind.admits_until(until) {
+            return Some(match kind {
+                Self::Control => "gain control duration",
+                Self::Pump => "pump duration",
+                Self::Grant => "keyword grant duration",
+                Self::Setter => "characteristic setter values or duration",
+                Self::PoolSubtypes => "bound characteristic setter type or duration",
+            });
+        }
+        // CR 205.3d, 613.1d,f: two setters keep no end-less form until a
+        // whole card consumes it: creature subtypes alone ("becomes a
+        // Vampire in addition to its other types") and losing all abilities.
+        if kind == Self::Setter && *until == Until::Indefinite {
+            if !changes.is_empty()
+                && changes
+                    .iter()
+                    .all(|c| matches!(c, Change::Subtypes { .. } | Change::AllCreatureTypes))
+            {
+                return Some("creature subtypes duration");
+            }
+            if changes
+                .iter()
+                .any(|c| matches!(c, Change::RemoveAllAbilities { .. }))
+            {
+                return Some("ability loss duration");
+            }
+        }
+        None
+    }
 }
 
 impl Verb {
@@ -618,7 +637,7 @@ impl Verb {
                 what,
                 changes,
                 until,
-            } => Some(ContinuousKind::of(what, changes).admits_until(until)),
+            } => Some(ContinuousKind::duration_refusal(what, changes, until).is_none()),
             _ => None,
         }
     }

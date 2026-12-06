@@ -39,17 +39,8 @@ impl Walk<'_, '_> {
         {
             return unaudited("repeated continuous change");
         }
-        let kind = ContinuousKind::of(what, changes);
-        if !kind.admits_until(until) {
-            return unaudited(match kind {
-                ContinuousKind::Control => "gain control duration",
-                ContinuousKind::Pump => "pump duration",
-                ContinuousKind::Grant => "keyword grant duration",
-                ContinuousKind::Setter => "characteristic setter values or duration",
-                ContinuousKind::Retype => "creature subtypes duration",
-                ContinuousKind::Loss => "ability loss duration",
-                ContinuousKind::PoolSubtypes => "bound characteristic setter type or duration",
-            });
+        if let Some(refusal) = ContinuousKind::duration_refusal(what, changes, until) {
+            return unaudited(refusal);
         }
         // CR 608.2c, 701.47a: each member of a bound pool (Amass's Army)
         // gains one creature subtype for as long as it remains.
