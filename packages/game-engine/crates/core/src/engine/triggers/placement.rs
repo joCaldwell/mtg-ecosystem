@@ -604,6 +604,7 @@ fn trigger_step(txn: &mut RulesTxn, frame: Frame) -> Result<(), String> {
                     target_update: None,
                     target_triggers: vec![],
                     mode_mask: None,
+                    mode_condition: None,
                     hybrid_colors: vec![],
                     cost_lock: None,
                     selected_additional_costs: None,

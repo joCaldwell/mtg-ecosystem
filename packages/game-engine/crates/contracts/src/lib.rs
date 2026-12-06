@@ -1229,7 +1229,19 @@ pub struct ModalSpell {
     pub repeat: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mode_cost: Option<ModeCost>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conditional_count: Option<ConditionalModeCount>,
     pub selections: BTreeMap<u8, SpellProgram>,
+}
+
+/// CR 601.2b, 700.2a: the inclusive range to use if the condition holds
+/// while the spell's modes are announced.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ConditionalModeCount {
+    pub condition: kir::Cond,
+    pub min: u32,
+    pub max: u32,
 }
 
 /// Mana added to the spell's total for its mode announcement (CR 601.2b,
@@ -1283,10 +1295,26 @@ impl ModalSpell {
     pub fn announced_choices(&self) -> BTreeMap<u8, Vec<usize>> {
         let count = self.labels.len();
         let mut choices = Self::choices(count, self.min, self.max, self.repeat);
+        if let Some(range) = &self.conditional_count {
+            choices.extend(Self::choices(count, range.min, range.max, false));
+        }
         if matches!(self.mode_cost, Some(ModeCost::All { .. })) && count <= Self::MAX_MODES {
             choices.insert((1 << count) - 1, (0..count).collect());
         }
         choices
+    }
+
+    /// The caller has already checked that the key names a selection.
+    pub fn allows_selection(&self, key: u8, condition_holds: bool) -> bool {
+        let Some(range) = &self.conditional_count else {
+            return true;
+        };
+        let (min, max) = if condition_holds {
+            (range.min, range.max)
+        } else {
+            (self.min, self.max)
+        };
+        (min..=max).contains(&key.count_ones())
     }
 
     pub fn selected_cost(&self, mask: u8) -> Option<(&ManaCost, u32)> {
@@ -2667,6 +2695,7 @@ pub fn supported_temporary_keywords(keywords: &[KeywordAbility]) -> bool {
     !keywords.is_empty()
         && keywords.iter().enumerate().all(|(index, keyword)| {
             (supported_keyword_counter(*keyword)
+                || keyword.fixed_protection_color().is_some()
                 || matches!(
                     keyword,
                     KeywordAbility::Shroud | KeywordAbility::Fear | KeywordAbility::Intimidate

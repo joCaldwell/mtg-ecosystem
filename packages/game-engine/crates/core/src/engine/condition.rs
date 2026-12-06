@@ -748,7 +748,12 @@ impl Walk<'_, '_, '_> {
     fn current_history(&self, query: &HistoryQuery) -> Result<Quantity, String> {
         let cast = match self.ctx {
             CondCtx::Trigger(read) if query.window == HistoryWindow::CommittedCast => {
-                entry_cast(self.txn, read.source, read.witness)
+                match read.witness {
+                    // CR 603.4: follow the triggering cast even after its
+                    // spell has left the stack.
+                    TriggerEventWitness::SpellCast { cast } => Some(cast.stack_id),
+                    witness => entry_cast(self.txn, read.source, witness),
+                }
             }
             _ => None,
         };

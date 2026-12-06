@@ -672,6 +672,7 @@ fn trigger_event(
         .map(|(clause, refs)| {
             let leaf = |path: &str, clause: &ast::Condition| {
                 Ok(turn_facts::entry_mana(Some(trigger), refs, path, clause)
+                    .or_else(|| turn_facts::trigger_cast(&pattern, refs, path, clause))
                     .map(|check| check.query.compare(check.cmp, check.value)))
             };
             events::intervening(clause, &pattern, Some(&leaf))

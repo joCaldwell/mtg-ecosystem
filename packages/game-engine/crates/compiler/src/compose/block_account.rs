@@ -4036,6 +4036,18 @@ fn spans(
                 .into_iter()
                 .map(|(a, b)| (prefix + a, prefix + b))
                 .collect();
+            // CR 601.2b, 700.2a: the two sentences of a conditional modal
+            // header belong to the same declaration. The modal lowerer
+            // checks the words, including whether the alternate is optional.
+            let sentences = match (sentences.as_slice(), effects) {
+                ([(start, _), (_, end)], [effect])
+                    if matches!(effect.steps.as_slice(),
+                        [ast::Effect::Modal(modal)] if modal.conditional_count.is_some()) =>
+                {
+                    vec![(*start, *end)]
+                }
+                _ => sentences,
+            };
             if prefix > 0 {
                 if rest.is_empty() {
                     return Err(no("spans:prefix"));

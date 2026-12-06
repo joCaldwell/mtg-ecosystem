@@ -4,7 +4,7 @@
 //! declaration; each mode lowers through its block's ordinary lowerer.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
-use mtg_contracts::ModeCost;
+use mtg_contracts::{ConditionalModeCount, ModeCost};
 
 fn unsupported_modal(detail: &str) -> Failure {
     unsupported("effects.steps", format!("verb:modal:{detail}"))
@@ -37,6 +37,7 @@ struct Printed<'a> {
     labels: Vec<String>,
     options: &'a [ast::ModalOption],
     repeat: bool,
+    conditional_count: Option<ConditionalModeCount>,
 }
 
 fn printed<'a>(
@@ -80,13 +81,16 @@ fn printed<'a>(
         random: None,
         keyword: None,
         unchosen: None,
-        conditional_count: None,
+        conditional_count,
         distinct_target_players: None,
         chooser: None,
     } = step.as_ref()
     else {
         return Err(unsupported_modal("declaration"));
     };
+    if conditional_count.is_some() && !matches!(header, Header::Spell) {
+        return Err(unsupported_modal("conditional-count-context"));
+    }
     for option in options {
         let ast::ModalOption {
             effects: _,
@@ -129,7 +133,49 @@ fn printed<'a>(
     let exactly = |exactly| Count::Exactly(Box::new(ast::ModalCountExactly { exactly }));
     let range = |min, max| Count::Min(Box::new(ast::ModalCountMin { min, max }));
     let at_least = |at_least| Count::AtLeast(Box::new(ast::ModalCountAtLeast { at_least }));
+    let alternate = if let Some(alternate) = conditional_count {
+        let (condition_text, choice_text) = first
+            .strip_prefix("Choose one. If ")
+            .and_then(|rest| rest.split_once(", "))
+            .ok_or_else(|| unsupported_modal("conditional-count-header"))?;
+        if choice_text != "you may choose both instead." {
+            return Err(unsupported_modal("conditional-count-optional"));
+        }
+        if condition_text != "you control a commander as you cast this spell"
+            || !matches!(alternate.condition.as_ref(), ast::Condition::Control(_))
+        {
+            return Err(unsupported_modal("conditional-count-condition"));
+        }
+        if len != 2 || *alternate.count != range(1, 2) {
+            return Err(unsupported_modal("conditional-count-gap"));
+        }
+        let reject = |_: &str| unsupported_modal("conditional-count-condition");
+        let condition = condition::lower(
+            &condition::Site {
+                you: PlayerExpr::you(Context::Spell),
+                resolved: None,
+                event_pattern: None,
+                set: &|_, _| Err(reject("set")),
+                amount: &|_| Err(reject("amount")),
+                reject: &reject,
+                object: None,
+                at: condition::ReadAt::SpellAnnouncement,
+                leaf: None,
+                vars: site.vars,
+            },
+            "/effects/0/steps/0/conditionalCount/condition",
+            &alternate.condition,
+        )?;
+        Some(ConditionalModeCount {
+            condition,
+            min: 1,
+            max: 2,
+        })
+    } else {
+        None
+    };
     let (expected, min, max) = match phrase {
+        _ if alternate.is_some() => (exactly(1), 1, 1),
         Some("one —") => (exactly(1), 1, 1),
         Some("up to one —") => (range(0, 1), 0, 1),
         Some("any number —") => (at_least(0), 0, len as u32),
@@ -148,6 +194,13 @@ fn printed<'a>(
         .filter(|labels| labels.len() == len)
         .ok_or_else(|| unsupported_modal("printed_options"))?;
     let segments = site.resolution.segments(site.index)?;
+    if alternate.is_some()
+        && !segments.iter().any(|(fields, start, end)| {
+            fields.as_slice() == ["/effects/0"] && (*start, *end) == (0, first.len())
+        })
+    {
+        return Err(unsupported_modal("conditional-count-header"));
+    }
     for (index, (bullet, option)) in labels.iter().zip(options).enumerate() {
         // CR 207.2c–d: ability words and flavor words have no rules meaning.
         // Check the archive label against the same certified printed bullet.
@@ -176,6 +229,7 @@ fn printed<'a>(
         labels: labels.into_iter().map(str::to_owned).collect(),
         options,
         repeat,
+        conditional_count: alternate,
     })
 }
 
@@ -217,6 +271,7 @@ fn declaration(
         labels: declared.labels.clone(),
         repeat: declared.repeat,
         mode_cost,
+        conditional_count: declared.conditional_count.clone(),
         selections: BTreeMap::new(),
     };
     for (mask, indexes) in modal.announced_choices() {
@@ -283,6 +338,9 @@ pub(super) fn lower(
     mode_cost: Option<ModeCost>,
 ) -> Result<ModalSpell, Failure> {
     let declared = printed(effects, text, Header::Spell, site)?;
+    if declared.conditional_count.is_some() && mode_cost.is_some() {
+        return Err(unsupported_modal("conditional-count-mode-cost"));
+    }
     let all = declared.options.len() as u32;
     match &mode_cost {
         Some(ModeCost::All { .. })
