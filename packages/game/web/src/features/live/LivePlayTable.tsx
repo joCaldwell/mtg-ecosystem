@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { PlayPrompt, PlayTable, type PlayAdapter, type PlayBadge, type PlayCard, type PlayPromptAction, type PlaySettings, type PlayTableModel } from '@multiverse/game-ui';
+import { effectBoard, PlayEffects, PlayPrompt, PlayTable, type PlayAdapter, type PlayBadge, type PlayCard, type PlayEffect, type PlayPromptAction, type PlaySettings, type PlayTableModel } from '@multiverse/game-ui';
 import { bindingKey, type DecisionCompletion, type DecisionRequest, type Label, type Option } from '../../decisions/controls.ts';
 import { activateAnswer, adviceAt, answerText, autoPayMove, costText, finishAnswer, loadAdvice, paymentSources, paymentStack, poolText, startAutoPay, type AdviceRead, type Advise, type AutoPayRun, type PaymentSource } from '../../decisions/payment.ts';
 import { addYield, autoPass, autoPassStep, expireYields, priorityMoment, toggleStop, yieldHolds, type PriorityStops, type PriorityYield } from '../../decisions/priority-stops.ts';
@@ -11,6 +11,7 @@ import { decisionImage, stackAliases, type PrintedSource, type View } from '../.
 import { LiveDecision } from './LiveDecision.tsx';
 import { LiveStops } from './LiveStops.tsx';
 import styles from './LivePlayTable.module.css';
+import stopStyles from './LiveStops.module.css';
 
 const SETTINGS: PlaySettings = { textCards: false, activation: 'click' };
 /** Live cards are chosen through core's candidates, never selected. */
@@ -50,6 +51,9 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
 }) {
   const own = seatHandle(view.viewer);
   const cards = useMemo(() => tableCards(model), [model]);
+  const [effectsOpen, setEffectsOpen] = useState(false);
+  const [hot, setHot] = useState<string | null>(null);
+  const [focus, setFocus] = useState<string | null>(null);
   // A spell's object handle finds the stack card that shows it.
   const aliases = useMemo(() => stackAliases(view), [view]);
   const cardAt = (id: string) => cards.get(id) ?? cards.get(aliases.get(id) ?? '');
@@ -353,14 +357,26 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
 
   // Pairs are drawn only while their decision is current.
   const shown = useMemo(() => current && pairing && asked ? withPairs(model, pairing, asked, state.picks) : model, [current, model, pairing, asked, state.picks]);
+  const effects = model.effects ?? [];
+  // The pointed-at row lights the table, as core now states that effect.
+  const lit = hot ? effects.find((effect) => effect.id === hot) ?? null : null;
+  const drawer = { open: effectsOpen, title: 'Effects', onClose: () => { setEffectsOpen(false); setHot(null); },
+    content: <PlayEffects effects={effects} active={lit?.id} onHover={(effect) => setHot(effect?.id ?? null)}
+      onShow={(effect: PlayEffect) => { const board = effectBoard(shown, effect); if (board !== undefined) setFocus(board); }} /> };
   return <div className={styles.live}>
     <LiveStops stops={stops} moment={moment} yields={shownYields} offers={offers}
       onToggle={(side, step) => onStopsChange(toggleStop(stops, side, step))}
       onCancel={(y) => setYields(yields.filter((other) => other !== y))}
-      onYield={(y) => setYields(addYield(yields, y))} />
+      onYield={(y) => setYields(addYield(yields, y))}>
+      <button type="button" className={stopStyles.tool} aria-expanded={effectsOpen} aria-label={`Effects: ${effects.length}`}
+        onClick={() => { setEffectsOpen(!effectsOpen); setHot(null); }}>
+        Effects<span className={stopStyles.count}>{effects.length}</span>
+      </button>
+    </LiveStops>
     <div className={styles.field}>
       <PlayTable model={shown} adapter={adapter} settings={SETTINGS} label="Live table" prompt={prompt}
-        selected={NONE} onSelectionChange={() => {}} />
+        selected={NONE} onSelectionChange={() => {}} drawer={drawer} highlight={effectsOpen ? lit : null}
+        focus={focus} onFocusChange={setFocus} />
     </div>
   </div>;
 }

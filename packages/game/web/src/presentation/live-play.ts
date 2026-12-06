@@ -1,6 +1,7 @@
 import type { Observation, SeatResume } from '@multiverse/game-server-sdk';
 import type { PlayBadge, PlayCard, PlayFace, PlayLane, PlaySeat, PlayTableModel, PlayZone } from '@multiverse/game-ui';
 import type { PresentationArtifact } from '../../../generated/presentation.d.ts';
+import { liveEffects } from './live-effects.ts';
 
 /** A player's handle on the table: their seat, as PlaySeat.id. The decision
  * layer keeps a copy (decisions/table-choice.ts); a test pins them equal. */
@@ -150,6 +151,26 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
   const graveyard = graveyards.get(view.viewer) ?? [];
   const graveyardTop = graveyard.at(-1);
   const exile = view.objects.filter((object) => object.zone.zone === 'exile' && object.owner === view.viewer);
+  const aliases = stackAliases(view);
+  const effects = liveEffects(view.effects ?? [], {
+    viewer: view.viewer, turn: view.turn.number, players: view.players.map((player) => player.player), player: name,
+    object: (handle) => byHandle.has(handle) ? named(handle) : null,
+    source: (origin) => {
+      const object = origin.source.current ? byHandle.get(origin.source.current) : undefined;
+      const print = printed.get(origin.oracle_id);
+      const single = print?.faces.length === 1 ? print.faces[0] : undefined;
+      const face = object ? faceOf(object, printed, images) : null;
+      const shown = object && (object.zone.zone === 'battlefield' || object.zone.zone === 'stack');
+      return {
+        name: face?.name ?? print?.faces.map((f) => f.name).join(' // ') ?? 'Unidentified card',
+        image: face ? face.image ?? null : single?.image_url ? images(single.image_url, 'hand') : null,
+        ...(shown ? { id: aliases.get(object.handle) ?? object.handle } : {}),
+      };
+    },
+    creatures: () => view.objects.filter((object) => object.zone.zone === 'battlefield').filter((object) => object.characteristics?.kind === 'creature' || !!object.characteristics?.additional_types?.includes('creature'))
+      .map((object) => object.handle),
+    card: (handle) => aliases.get(handle) ?? handle,
+  });
   return {
     player: {
       id: seatHandle(view.viewer), name: name(view.viewer), life: viewer?.life ?? '0', counters: viewer ? badges(viewer) : [],
@@ -166,6 +187,7 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
     ],
     stack,
     ...(decision?.reason.reason === 'opening_hand' ? { handReveal: 'full' as const } : {}),
+    ...(effects.length ? { effects } : {}),
   };
 }
 

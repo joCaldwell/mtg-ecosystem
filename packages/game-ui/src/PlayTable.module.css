@@ -481,6 +481,11 @@
 }
 .drawer[data-bare] > .drawerBody { padding: .5rem; }
 
+/* A lit effect: its source and the cards it applies to stand out, the rest dims. */
+.layout [data-play-card][data-lit] { outline-color: var(--game-accent); box-shadow: 0 0 0 3px rgb(106 163 255 / .3), 0 0 1.125rem rgb(106 163 255 / .45); }
+.layout [data-play-card][data-lit='source'] { outline-style: double; outline-width: 4px; }
+.table[data-highlight] .layout [data-play-card]:not([data-lit]) { opacity: .28; filter: saturate(.4); }
+
 /* From 1280px the table reflows beside the drawer (cards fit the narrower
    board); narrower tables let it overlay. */
 @container (min-width: 80rem) {
