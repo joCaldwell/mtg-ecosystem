@@ -487,3 +487,47 @@
   .clear { width: var(--tap); }
   .mode { height: var(--tap); }
 }
+
+.coinControls, .call, .stepper { display: flex; align-items: center; gap: var(--s-2); }
+.coinControls { justify-content: space-between; flex-wrap: wrap; }
+.call > span { color: var(--muted); font-size: var(--text-sm); }
+.call .mode { height: 1.875rem; padding-inline: var(--s-3); font-size: var(--text-sm); }
+.stepper {
+  border: 1px solid var(--line);
+  border-radius: var(--r-pill);
+  background: var(--bg);
+  font: 600 var(--text-sm) var(--font-mono);
+}
+.stepper button {
+  border: 0;
+  border-radius: var(--r-pill);
+  background: transparent;
+  color: inherit;
+  inline-size: 2rem;
+  block-size: 2rem;
+  font: inherit;
+  cursor: pointer;
+}
+.stepper button[aria-disabled="true"] { color: var(--muted); cursor: default; }
+@media (max-width: 480px) {
+  .top .mode { padding-inline: var(--s-2); gap: var(--s-1); }
+}
+.felt[data-mode="coin"] {
+  --game-coin-text: var(--text);
+  --game-coin-bg: var(--bg);
+  --game-coin-idle: color-mix(in srgb, var(--text) 30%, var(--bg));
+  --game-coin-sans: var(--font-sans);
+  --game-coin-mono: var(--font-mono);
+}
+.tray[data-mode="coin"] .actions { justify-content: flex-end; }
+.tray[data-mode="coin"] .roll {
+  flex: none;
+  max-inline-size: 100%;
+  height: 2.75rem;
+  line-height: 2.75rem;
+  border-radius: var(--r-pill);
+  background: var(--text);
+  color: var(--bg);
+}
+.tray[data-mode="coin"] .roll:hover { background: var(--text-soft); }
+.tray[data-mode="coin"] .controls > [inert] { display: none; }
