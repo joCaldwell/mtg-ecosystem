@@ -132,9 +132,21 @@ export function TableMenu({ label, items, open, anchor, enter, list: shared, onC
       {note && <p className={styles.menuNote}>{note}</p>}
       <div ref={list} id={id} {...({ focusgroup: 'menu nomemory' } as Record<string, string>)} role={native ? undefined : 'menu'}
         aria-label={label} className={styles.menu} onKeyDown={onKeyDown}>
-        {items.map((item) => <Fragment key={item.id}>
+        {sections(items).map((section) => section.heading ? (
+          // A heading names its rows as a group; it is not a menu item.
+          <div key={section.heading.id} role="group" aria-labelledby={`${id}-${section.heading.id}`} className={styles.menuGroup}>
+            <p id={`${id}-${section.heading.id}`} className={styles.heading} aria-hidden="true">{section.heading.label}</p>
+            {section.items.map(row)}
+          </div>
+        ) : section.items.map(row))}
+      </div>
+    </MenuPopover>
+  );
+
+  function row(item: TableMenuItem) {
+    return <Fragment key={item.id}>
           {item.kind === 'separator' ? <hr className={styles.menuRule} />
-            : item.kind === 'heading' ? <p className={styles.heading} aria-hidden="true">{item.label}</p>
+            : item.kind === 'heading' ? null
             : item.kind === 'action' ? (
               <button {...itemProps(item.disabled)} role={native ? undefined : 'menuitem'} className={styles.menuItem}
                 onClick={() => { finish(); item.onSelect(); }}>
@@ -166,14 +178,32 @@ export function TableMenu({ label, items, open, anchor, enter, list: shared, onC
                 </span>
               </div>
             )}
-        </Fragment>)}
-      </div>
-    </MenuPopover>
-  );
+        </Fragment>;
+  }
 }
 
-// Fallback panels share one Escape stack: only the innermost one closes.
-const escapeLayers: (() => void)[] = [];
+type Heading = Extract<TableMenuItem, { kind: 'heading' }>;
+/** Items split at headings: each heading takes the rows after it up to the
+ * next separator or heading. Other rows stand alone. */
+function sections(items: readonly TableMenuItem[]) {
+  const out: { heading?: Heading; items: TableMenuItem[] }[] = [];
+  let group: { heading: Heading; items: TableMenuItem[] } | undefined;
+  for (const item of items) {
+    if (item.kind === 'heading') out.push(group = { heading: item, items: [] });
+    else if (group && item.kind !== 'separator') group.items.push(item);
+    else { group = undefined; out.push({ items: [item] }); }
+  }
+  return out;
+}
+
+// Fallback panels share one Escape stack per document, keyed by a registered
+// symbol so the host's own layers (multiverse `ui/internal.ts`) join it: one
+// Escape closes only the topmost surface.
+const ESCAPE_LAYERS = Symbol.for('mtg.escapeLayers');
+function escapeLayersOf(doc: object): (() => void)[] {
+  const owner = doc as { [ESCAPE_LAYERS]?: (() => void)[] };
+  return owner[ESCAPE_LAYERS] ??= [];
+}
 
 /** Where a box of `size` goes beside `anchor` in a viewport of `view`: the
  * preferred side if it fits, else the opposite side if that fits or has
@@ -271,6 +301,7 @@ function MenuPopover({ anchor, open, onClose, placement, align, variant, narrow,
       closeRef.current('outside');
     };
     const close = () => closeRef.current('escape');
+    const escapeLayers = escapeLayersOf(doc);
     escapeLayers.push(close);
     const onKey = (e: Event) => {
       const k = e as Event & { isComposing: boolean; keyCode: number; key: string };

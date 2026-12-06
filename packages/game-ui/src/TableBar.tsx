@@ -1,8 +1,8 @@
 import { useState, type ComponentPropsWithoutRef, type CSSProperties, type ReactNode } from 'react';
+import styles from './TableBar.module.css';
 
 /** A callback ref, such as `useTableMenu().trigger.ref`. */
 type ButtonRef = ((element: HTMLButtonElement | null) => void) | undefined;
-import styles from './TableBar.module.css';
 
 const ICONS = {
   left: <path d="M9.5 4 5.5 8l4 4" />,
@@ -123,11 +123,13 @@ export interface TableStep {
   readonly marker?: ReactNode;
   /** The step's parts, shown in its place as one tray, such as combat's. */
   readonly parts?: readonly TableStep[] | undefined;
+  /** The parts' group name; the label when it is a string. */
+  readonly partsLabel?: string | undefined;
 }
 
 /** The steps of the turn as buttons, the current one lifted. What a press
  * does is the host's (`onStep`); steps with parts show the parts instead,
- * grouped under the step's label. */
+ * as one group named by `partsLabel` (or a string label). */
 export function TableSteps({ label, steps, onStep }: {
   label: string;
   steps: readonly TableStep[];
@@ -144,7 +146,8 @@ export function TableSteps({ label, steps, onStep }: {
   return (
     <div className={styles.track} role="group" aria-label={label}>
       {steps.map((x) => x.parts?.length
-        ? <span key={x.id} className={styles.substeps} role="group" aria-label={typeof x.label === 'string' ? x.label : x.id}>{x.parts.map(button)}</span>
+        ? <span key={x.id} className={styles.substeps} role="group"
+          aria-label={x.partsLabel ?? (typeof x.label === 'string' ? x.label : undefined)}>{x.parts.map(button)}</span>
         : button(x))}
     </div>
   );
@@ -157,17 +160,18 @@ export function TableBarPrimary({ keys, children, className, ...props }: Compone
   </button>;
 }
 
-/** A square tool button with a glyph. `label` names it; `title` defaults to
- * it. Menu triggers spread `useTableMenu().trigger` into it. */
+/** A square tool button with a glyph: a bar icon's name, or the host's own
+ * 16×16 glyph. `label` names it; `title` defaults to it. Menu triggers
+ * spread `useTableMenu().trigger` into it. */
 export function TableBarButton({ icon, label, title, badge, className, ...props }: Omit<ComponentPropsWithoutRef<'button'>, 'children'> & {
   ref?: ButtonRef;
-  icon: TableBarIconName;
+  icon: TableBarIconName | ReactNode;
   label: string;
   /** A small count over the glyph; the label should say it too. */
   badge?: ReactNode;
 }) {
   return <button type="button" className={`${styles.icon32} ${className ?? ''}`} aria-label={label} title={title ?? label} {...props}>
-    <TableBarIcon name={icon} />
+    {typeof icon === 'string' && icon in ICONS ? <TableBarIcon name={icon as TableBarIconName} /> : icon}
     {badge != null && <span className={styles.badge} aria-hidden="true">{badge}</span>}
   </button>;
 }

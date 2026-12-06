@@ -243,7 +243,7 @@
 /* A two-choice menu needs no room for a label beside its choices. */
 .menuPanel[data-narrow] { min-width: 10rem; }
 .menuNote { max-width: 20rem; margin: 0; padding: 6px 8px 8px; color: var(--game-muted); font-size: 12.5px; line-height: 1.45; overflow-wrap: normal; }
-.menu { display: grid; }
+.menu, .menuGroup { display: grid; }
 .menuRule { height: 1px; margin: 4px 6px; border: 0; background: var(--game-line); }
 .menuItem {
   display: flex;
@@ -259,12 +259,15 @@
   text-align: start;
   white-space: nowrap;
   cursor: pointer;
+  /* Rows keep their own height under the surface's touch minimum. */
+  min-block-size: 0;
 }
 .menuItem:focus { outline: none; }
 .menuItem:focus-visible, .menuItem:hover:not(:disabled) { background: rgb(255 255 255 / .07); color: var(--game-text); }
 .menuItem:disabled { color: var(--game-disabled); cursor: default; }
 .menuItem .keys { padding-inline-start: 16px; }
 .detail { margin-inline-start: auto; padding-inline-start: 16px; color: var(--game-muted); }
+.detail + .keys { margin-inline-start: 0; }
 /* A toggle's or choice's check, drawn while it is on. */
 .slot { flex: none; width: 15px; height: 15px; margin-inline-end: 8px; }
 [role="menuitemcheckbox"][aria-checked="true"] > .slot,
@@ -289,6 +292,7 @@
   gap: 4px;
   min-width: 24px;
   height: 24px;
+  min-block-size: 0;
   padding: 0 7px;
   border: 0;
   border-radius: 5px;
