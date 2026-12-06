@@ -97,10 +97,10 @@ export function PlaySeatView({ seat, width, lit = false, self = false, shown: sh
     onClick={() => setLife(Number(seat.life) + delta, handle)}><PlayIcon name={delta < 0 ? 'minus' : 'plus'} /></button>;
   const marks = outcome || refused || shown.length > 0 || active.length > 0;
   // The commander follows the name, quieter; the line ellipsizes as one.
-  const named = <>{seat.name}{seat.commander && <span className={styles.commander} data-play-commander=""> · {seat.commander}</span>}</>;
+  const named = <>{seat.name}{seat.acting && <span className={styles.acting}>Acting</span>}{seat.commander && <span className={styles.commander} data-play-commander=""> · {seat.commander}</span>}</>;
   return <section ref={drop.ref} className={styles.seat} style={tone} aria-label={seat.name} data-play-seat={seat.id} data-play-keep=""
     data-lit={lit || undefined} data-attacked={attackers > 0 || undefined} data-show={onShow ? '' : undefined}
-    data-shown={showing || undefined} data-self={self || undefined} data-candidate={candidate ? '' : undefined} data-choices={choices > 0 || undefined} data-tight={tight || undefined} aria-current={seat.active || undefined} {...drop.state} {...drop.handlers}
+    data-shown={showing || undefined} data-self={self || undefined} data-candidate={candidate ? '' : undefined} data-choices={choices > 0 || undefined} data-acting={seat.acting || undefined} data-tight={tight || undefined} aria-current={seat.active || undefined} {...drop.state} {...drop.handlers}
     onClick={(e) => {
       // Only the chip's own surface shows the board: not its controls, nor a
       // panel or menu whose events bubble here through React.

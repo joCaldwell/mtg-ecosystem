@@ -6,7 +6,7 @@ This package is the public display boundary used by the unified product and the
 standalone game-client harness. Read the root manual before editing.
 
 - Own the shared play table ([plan](../../docs/play-table.md)): seats, zones,
-  cards, counters, inspection and prompt, and the top bar's chrome (`TableBar`
+  cards, counters, inspection, the action row (`TableActions`) and the top bar's chrome (`TableBar`
   slots, step track, primary button, icon buttons, `TableMenu`); hosts supply
   every label, step, item and the way back. Inputs must already be authorized
   observations or qualified fixtures; gestures act through the host's
