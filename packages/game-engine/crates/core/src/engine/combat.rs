@@ -528,6 +528,10 @@ fn is_battlefield_planeswalker(txn: &RulesTxn, object: ObjectId) -> bool {
             .characteristics(object)
             .is_ok_and(|c| c.has_type(CardKind::Planeswalker))
 }
+/// CR 120.1a, 120.3h: a battle can also be dealt damage. It is not checked
+/// here because battle cards are rejected at admission (`Atom::permanent_card`
+/// in contracts kir/pred.rs; contracts kir/nodes.rs maps the battle type to
+/// `None`), so no battle reaches the battlefield.
 fn is_permanent_damage_recipient(txn: &RulesTxn, object: ObjectId) -> Result<bool, String> {
     Ok(txn.is_battlefield_creature(object)? || txn.is_battlefield_planeswalker(object))
 }

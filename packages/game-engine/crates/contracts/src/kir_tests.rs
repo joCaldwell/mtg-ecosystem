@@ -1637,18 +1637,62 @@ fn damage_recipients_read_only_a_step_results_player() {
                 player: you.clone(),
                 amount: Amount::fixed(1),
             }),
-            Node::Do(Verb::Damage {
-                source: Ref::Source,
-                to: DamageTo::Ref {
+            Node::Do(Verb::damage(
+                Ref::Source,
+                DamageTo::Ref {
                     who: Ref::StepResult { step: 0, role },
                 },
-                amount: Amount::fixed(1),
-            }),
+                Amount::fixed(1),
+            )),
         ])
     };
     assert!(check(&to(StepRole::Player), &spell(&[])).is_ok());
     for role in [StepRole::Objects, StepRole::Amount] {
         assert!(check(&to(role), &spell(&[])).is_err(), "{role:?}");
+    }
+}
+
+#[test]
+fn damage_hits_reject_empty_and_same_kind_parts() {
+    // CR 115.3, 120.2: each hit names at least one recipient part, and parts
+    // of one kind fold into one set or player union, so one hit has one KIR
+    // shape.
+    let you = || DamageTo::Players {
+        players: PlayerExpr::you(Context::Spell),
+    };
+    let each = || DamageTo::Objects {
+        set: SetExpr::Matching {
+            zone: ZoneExpr::Battlefield,
+            filter: Pred::creatures(),
+        },
+    };
+    let hit = |to| DamageHit {
+        to,
+        amount: Amount::fixed(1),
+    };
+    let damage = |hits| {
+        Node::Do(Verb::Damage {
+            source: Ref::Source,
+            hits,
+        })
+    };
+    check(&damage(vec![hit(vec![each(), you()])]), &spell(&[])).unwrap();
+    for (hits, detail) in [
+        (vec![], "empty damage hits"),
+        (vec![hit(vec![])], "empty damage recipients"),
+        (
+            vec![hit(vec![each(), each()])],
+            "same-kind damage recipient parts",
+        ),
+        (
+            vec![hit(vec![you(), you()])],
+            "same-kind damage recipient parts",
+        ),
+    ] {
+        match check(&damage(hits), &spell(&[])) {
+            Err(KirError::Type(found)) => assert_eq!(found, detail),
+            other => panic!("{detail}: {other:?}"),
+        }
     }
 }
 
@@ -3988,11 +4032,11 @@ fn performed_reflexive_triggers_read_only_the_adjacent_own_action() {
             player: you(),
             amount: Amount::fixed(1),
         },
-        Verb::Damage {
-            source: Ref::Source,
-            to: DamageTo::Players { players: you() },
-            amount: Amount::fixed(2),
-        },
+        Verb::damage(
+            Ref::Source,
+            DamageTo::Players { players: you() },
+            Amount::fixed(2),
+        ),
         Verb::Move {
             what: SetExpr::One {
                 object: Ref::Source,

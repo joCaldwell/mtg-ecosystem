@@ -83,17 +83,23 @@ pub(super) fn replace_target_with_each(definition: &Definition) -> Result<SpellP
             what: each,
             to: to.clone(),
         },
+        // CR 115.3: exactly one hit naming only the replaced target.
         Verb::Damage {
             source: Ref::Source,
-            to: DamageTo::Ref {
+            hits,
+        } if matches!(hits.as_slice(), [kir::DamageHit {
+                to,
+                amount: kir::Amount::Fixed { .. },
+            }] if matches!(to.as_slice(), [DamageTo::Ref {
                 who: Ref::Target { slot },
-            },
-            amount: amount @ kir::Amount::Fixed { .. },
-        } if *slot == target.slot => Verb::Damage {
-            source: Ref::Source,
-            to: DamageTo::Objects { set: each },
-            amount: amount.clone(),
-        },
+            }] if *slot == target.slot)) =>
+        {
+            Verb::damage(
+                Ref::Source,
+                DamageTo::Objects { set: each },
+                hits[0].amount.clone(),
+            )
+        }
         _ => return Err(gap()),
     };
     let mut alternate = base.clone();

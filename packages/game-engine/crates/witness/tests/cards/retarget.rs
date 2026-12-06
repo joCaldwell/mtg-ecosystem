@@ -205,13 +205,13 @@ fn separate_damage_occurrences_keep_their_allocation_and_count_repeated_targets(
         .enumerate()
         .map(|(slot, amount)| {
             Instruction::act(
-                Verb::Damage {
-                    source: Ref::Source,
-                    to: DamageTo::Ref {
+                Verb::damage(
+                    Ref::Source,
+                    DamageTo::Ref {
                         who: Ref::Target { slot: slot as u32 },
                     },
-                    amount: Amount::fixed(amount),
-                },
+                    Amount::fixed(amount),
+                ),
                 0,
             )
         })

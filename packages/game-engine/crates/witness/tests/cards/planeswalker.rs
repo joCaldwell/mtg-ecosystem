@@ -677,15 +677,18 @@ fn cor10_each_damage_target_slot_reads_its_own_domain() {
     spell.targets.push(second);
     let mut damage = spell.instructions[0].clone();
     let Instruction::Kernel {
-        node: Node::Do(Verb::Damage { to, .. }),
+        node: Node::Do(Verb::Damage { hits, .. }),
         ..
     } = &mut damage
     else {
         panic!("Lava Spike's damage changed shape");
     };
-    *to = DamageTo::Ref {
-        who: Ref::Target { slot: 1 },
+    let [mtg_contracts::kir::DamageHit { to, .. }] = hits.as_mut_slice() else {
+        panic!("Lava Spike's damage changed shape");
     };
+    *to = vec![DamageTo::Ref {
+        who: Ref::Target { slot: 1 },
+    }];
     spell.instructions.push(damage);
     twin.capabilities = twin.requirements();
     twin.validate().unwrap();

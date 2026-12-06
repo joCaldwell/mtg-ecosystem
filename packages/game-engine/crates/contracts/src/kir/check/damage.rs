@@ -4,7 +4,15 @@ use super::*;
 /// CR 120.2b: directed noncombat damage; an announced X names its surface
 /// too. Board-wide damage shares the reviewed wipe surface, and a
 /// cast-history amount names the history surface.
-pub(super) fn capabilities(to: &DamageTo, amount: &Amount, out: &mut BTreeSet<Capability>) {
+pub(super) fn capabilities(hits: &[DamageHit], out: &mut BTreeSet<Capability>) {
+    for hit in hits {
+        for to in &hit.to {
+            part(to, &hit.amount, out);
+        }
+    }
+}
+
+fn part(to: &DamageTo, amount: &Amount, out: &mut BTreeSet<Capability>) {
     match to {
         DamageTo::Ref { .. } => {
             out.insert(Capability::NoncombatDamageV1);

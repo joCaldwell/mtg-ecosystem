@@ -74,13 +74,13 @@ impl Driver {
                     filter: None,
                 }],
                 instructions: vec![Instruction::act(
-                    mtg_contracts::kir::Verb::Damage {
-                        source: mtg_contracts::kir::Ref::Source,
-                        to: mtg_contracts::kir::DamageTo::Ref {
+                    mtg_contracts::kir::Verb::damage(
+                        mtg_contracts::kir::Ref::Source,
+                        mtg_contracts::kir::DamageTo::Ref {
                             who: mtg_contracts::kir::Ref::Target { slot: 0 },
                         },
-                        amount: Amount::Fixed { value: amount },
-                    },
+                        Amount::Fixed { value: amount },
+                    ),
                     0,
                 )],
             },

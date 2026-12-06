@@ -35,16 +35,26 @@ impl RulesTxn {
         damage_source_facts(self, task, source)
     }
 
-    /// CR 120.1, 120.3, 608.2b: the players and permanents the step deals
+    /// CR 120.1, 120.3, 608.2b: the players and permanents one hit deals
     /// damage to, each once, in written order. A player who has left or an
     /// object that is no longer a creature or planeswalker is skipped.
     #[inline]
     pub(in crate::engine::kir::control) fn evaluated_recipients(
         &self,
         task: &Task,
-        to: &DamageTo,
+        to: &[DamageTo],
     ) -> Result<Vec<TargetEntity>, String> {
         evaluated_recipients(self, task, to)
+    }
+
+    #[inline]
+    fn merged_damage(
+        &self,
+        task: &Task,
+        hits: &[DamageHit],
+        amounts: &[Quantity],
+    ) -> Result<Vec<(TargetEntity, Quantity)>, String> {
+        merged_damage(self, task, hits, amounts)
     }
 
     #[inline]
@@ -73,11 +83,11 @@ impl RulesTxn {
         task: Task,
         source: ObjectBefore,
         controller: PlayerId,
-        recipients: Vec<TargetEntity>,
-        amount: Quantity,
+        amounts: Vec<Quantity>,
+        merged: Vec<(TargetEntity, Quantity)>,
         block: u32,
     ) -> Result<(), String> {
-        propose_evaluated_damage(self, task, source, controller, recipients, amount, block)
+        propose_evaluated_damage(self, task, source, controller, amounts, merged, block)
     }
 
     /// CR 120.3, 120.4: record the damage actually dealt, after prevention.
@@ -275,15 +285,29 @@ fn perform_step(
         ..StepResult::default()
     };
     match (signature.distribution, *operands) {
-        (Distribution::EachSimultaneous, Evaluated::Damage { source, to, .. }) => {
+        (Distribution::EachSimultaneous, Evaluated::Damage { source, hits }) => {
+            // CR 608.2h: each hit's amount is read once, before the source.
+            let quantity = signature
+                .slots
+                .iter()
+                .find(|slot| slot.quantity.is_some())
+                .ok_or("invalid evaluated signature")?;
+            let mut amounts = Vec::with_capacity(hits.len());
+            for hit in hits {
+                let read = txn.evaluated_amount(&task, &hit.amount)?;
+                let Some(amount) = RulesTxn::present_operand(quantity, read)? else {
+                    return txn.complete_evaluated(&task, None, [empty]);
+                };
+                amounts.push(amount.max(Quantity::zero()));
+            }
             let Some((facts, controller)) = txn.damage_source_facts(&task, source)? else {
                 return txn.complete_evaluated(&task, None, [empty]);
             };
-            let recipients = txn.evaluated_recipients(&task, to)?;
-            if amount == Quantity::zero() || recipients.is_empty() {
+            let merged = txn.merged_damage(&task, hits, &amounts)?;
+            if merged.is_empty() {
                 return txn.complete_evaluated(&task, Some(performed), [empty]);
             }
-            txn.propose_evaluated_damage(task, facts, controller, recipients, amount, block)
+            txn.propose_evaluated_damage(task, facts, controller, amounts, merged, block)
         }
         (Distribution::EachSimultaneous, Evaluated::Counters { on, counter, .. }) => {
             let recipients = txn.counter_recipients(&task, on)?;
@@ -541,18 +565,46 @@ fn damage_source_facts(
         _ => return Err("unsupported damage source".into()),
     }))
 }
+/// The live recipients of one hit, each once (CR 120.2).
 fn evaluated_recipients(
     txn: &RulesTxn,
     task: &Task,
-    to: &DamageTo,
+    to: &[DamageTo],
 ) -> Result<Vec<TargetEntity>, String> {
     let mut out = Vec::new();
     if let Some(members) = txn.player_action_members(task)? {
         for (_, member) in members {
-            txn.collect_recipients(&member, to, &mut out)?;
+            for part in to {
+                txn.collect_recipients(&member, part, &mut out)?;
+            }
         }
     } else {
-        txn.collect_recipients(task, to, &mut out)?;
+        for part in to {
+            txn.collect_recipients(task, part, &mut out)?;
+        }
+    }
+    Ok(out)
+}
+/// CR 120.4, 615.10, 702.64b: one source's damage to one recipient at one
+/// time is one event. Each distinct recipient is dealt the sum of every
+/// hit naming it, in first-seen order; a hit dealing 0 names no one.
+fn merged_damage(
+    txn: &RulesTxn,
+    task: &Task,
+    hits: &[DamageHit],
+    amounts: &[Quantity],
+) -> Result<Vec<(TargetEntity, Quantity)>, String> {
+    let mut out: Vec<(TargetEntity, Quantity)> = Vec::new();
+    for (hit, amount) in hits.iter().zip(amounts) {
+        if *amount <= Quantity::zero() {
+            continue;
+        }
+        for recipient in txn.evaluated_recipients(task, &hit.to)? {
+            match out.iter_mut().find(|(each, _)| *each == recipient) {
+                Some((_, sum)) => sum.add(amount),
+                None => out.push((recipient, amount.clone())),
+            }
+        }
     }
     Ok(out)
 }
@@ -630,17 +682,28 @@ fn collect_recipients(
             }
         }
         DamageTo::Objects { set } => {
-            if let Resolved::Present(objects) = txn.evaluated_objects(task, set)? {
-                for object in objects {
-                    if txn.current(object).is_ok_and(|o| o.id == object) {
-                        push(TargetEntity::Object { object }, out)?;
+            // "each A and each B" folds into one filter whose whole predicate
+            // is the printed alternatives. Recipients follow printed place:
+            // each alternative's members in battlefield order, an object
+            // both name where it is first named.
+            let parts: Vec<Resolved<Vec<ObjectId>>> = match set {
+                SetExpr::Matching { zone, filter } => match filter.0.as_slice() {
+                    [Atom::AnyOf { alternatives }] => alternatives
+                        .iter()
+                        .map(|alternative| txn.evaluated_set(task, zone, alternative))
+                        .collect::<Result<_, _>>()?,
+                    _ => vec![txn.evaluated_objects(task, set)?],
+                },
+                _ => vec![txn.evaluated_objects(task, set)?],
+            };
+            for part in parts {
+                if let Resolved::Present(objects) = part {
+                    for object in objects {
+                        if txn.current(object).is_ok_and(|o| o.id == object) {
+                            push(TargetEntity::Object { object }, out)?;
+                        }
                     }
                 }
-            }
-        }
-        DamageTo::All { parts } => {
-            for part in parts {
-                txn.collect_recipients(task, part, out)?;
             }
         }
     }
@@ -670,15 +733,15 @@ fn propose_evaluated_damage(
     mut task: Task,
     source: ObjectBefore,
     controller: PlayerId,
-    recipients: Vec<TargetEntity>,
-    amount: Quantity,
+    amounts: Vec<Quantity>,
+    merged: Vec<(TargetEntity, Quantity)>,
     block: u32,
 ) -> Result<(), String> {
     let handles = txn.damage_source_handles(&source)?;
-    let entries = recipients
+    let entries = merged
         .iter()
         .enumerate()
-        .map(|(n, recipient)| {
+        .map(|(n, (recipient, amount))| {
             let recipient = match *recipient {
                 TargetEntity::Player { player } => DamageRecipient::Player { player },
                 TargetEntity::Object { object } => DamageRecipient::Permanent { object },
@@ -698,7 +761,11 @@ fn propose_evaluated_damage(
         })
         .collect();
     let cause = txn.instruction_cause(txn.kernel_root()?, block)?;
-    task.stage = Stage::Step(StepProgress::Damage { recipients, amount });
+    let recipients = merged.into_iter().map(|(recipient, _)| recipient).collect();
+    task.stage = Stage::Step(StepProgress::Damage {
+        amounts,
+        recipients,
+    });
     let resume = txn.save_frame(Frame::Kernel {
         task: Box::new(task),
     });
@@ -769,25 +836,23 @@ fn validate_evaluated_damage(
     let Frame::Kernel { task } = txn.saved_frame(resume)? else {
         return Err("missing kernel damage task".into());
     };
-    let Stage::Step(StepProgress::Damage { recipients, amount }) = &task.stage else {
+    let Stage::Step(StepProgress::Damage {
+        amounts,
+        recipients,
+    }) = &task.stage
+    else {
         return Err("kernel damage task is not dealing damage".into());
     };
     let (node, block) = txn.node_at(task)?;
-    let Some((
-        _,
-        Evaluated::Damage {
-            source,
-            to,
-            amount: expression,
-        },
-    )) = node.verb().and_then(Verb::evaluated)
+    let Some((_, Evaluated::Damage { source, hits })) = node.verb().and_then(Verb::evaluated)
     else {
         return Err("kernel damage task does not name damage".into());
     };
     let frame = txn.kernel_root()?;
     if tx.kind != DamageKind::Noncombat
         || *cause != txn.instruction_cause(frame, block)?
-        || *amount <= Quantity::zero()
+        || amounts.len() != hits.len()
+        || amounts.iter().any(|amount| *amount < Quantity::zero())
         || recipients.is_empty()
         || recipients.len() > txn.damage_limit()
         || recipients.iter().collect::<BTreeSet<_>>().len() != recipients.len()
@@ -816,11 +881,19 @@ fn validate_evaluated_damage(
             None,
         ),
     };
+    // CR 120.4: each live recipient's entry is the sum of its hits, read
+    // again from the saved per-hit amounts.
+    let merged = txn.merged_damage(task, hits, amounts)?;
     for (n, (entry, recipient)) in tx.entries.iter().zip(recipients).enumerate() {
+        let sum = merged
+            .iter()
+            .find(|(each, _)| each == recipient)
+            .map(|(_, sum)| sum);
         if entry.id != DamageId(n as u32)
             || Some(entry.source.object) != source_id
             || entry.controller != controller.unwrap_or(entry.source.controller)
-            || entry.original_amount != *amount
+            || entry.original_amount <= Quantity::zero()
+            || sum.is_some_and(|sum| entry.original_amount != *sum)
             || entry.original_recipient.entity() != *recipient
         {
             return Err("kernel damage entry differs from its step".into());
@@ -837,8 +910,10 @@ fn validate_evaluated_damage(
             surviving.push(recipient);
         }
     }
-    let surviving = surviving.into_iter();
-    if !surviving.eq(txn.evaluated_recipients(task, to)?) {
+    if !surviving
+        .into_iter()
+        .eq(merged.into_iter().map(|(recipient, _)| recipient))
+    {
         return Err("kernel damage recipient differs from its step".into());
     }
     let departure = txn
@@ -847,16 +922,19 @@ fn validate_evaluated_damage(
         .original_seating
         .iter()
         .any(|p| !txn.is_live(*p));
-    if departure && expression.is_resolution_count() {
-        if crate::engine::kir::resolution_count_bound(expression)
-            .is_some_and(|bound| *amount > bound)
+    for (hit, amount) in hits.iter().zip(amounts) {
+        let expression = &hit.amount;
+        if departure && expression.is_resolution_count() {
+            if crate::engine::kir::resolution_count_bound(expression)
+                .is_some_and(|bound| *amount > bound)
+            {
+                return Err("kernel damage amount exceeds its step's bound".into());
+            }
+        } else if matches!(expression, Amount::Fixed { .. } | Amount::Var { .. })
+            && txn.evaluated_amount(task, expression)? != Resolved::Present(amount.clone())
         {
-            return Err("kernel damage amount exceeds its step's bound".into());
+            return Err("kernel damage amount differs from its step".into());
         }
-    } else if matches!(expression, Amount::Fixed { .. } | Amount::Var { .. })
-        && txn.evaluated_amount(task, expression)? != Resolved::Present(amount.clone())
-    {
-        return Err("kernel damage amount differs from its step".into());
     }
     Ok(())
 }

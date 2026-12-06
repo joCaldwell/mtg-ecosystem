@@ -4,7 +4,7 @@ mod draw;
 mod invariants;
 mod operands;
 use mtg_contracts::kir::{
-    self, Absent, AbsentReason, Atom, DamageTo, Distribution, Evaluated, EvaluatedVerb,
+    self, Absent, AbsentReason, Atom, DamageHit, DamageTo, Distribution, Evaluated, EvaluatedVerb,
     OperandSlot, PlayAction, QuantityDomain, Resolved, ResultZone, Stat, StepDecision, StepRole,
     Until,
 };
@@ -131,11 +131,12 @@ pub(super) enum StepProgress {
         result: StepResult,
         last: Option<InstructionOutcome>,
     },
-    /// CR 120.3: the step's one damage event is resolving in its damage
-    /// transaction. The recipients and amount were read once at first read.
+    /// CR 120.3, 120.4: the step's one damage event is resolving in its
+    /// damage transaction. Each hit's amount (in hit order) and the merged
+    /// recipients (first-seen order) were read once at first read.
     Damage {
+        amounts: Vec<Quantity>,
         recipients: Vec<TargetEntity>,
-        amount: Quantity,
     },
     /// CR 122.6: the step's one counter placement is being committed.
     /// Existing counters (CR 701.34a) can also go to players.
