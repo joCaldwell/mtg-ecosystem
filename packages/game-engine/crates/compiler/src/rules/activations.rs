@@ -287,6 +287,11 @@ fn production(mana: &ast::ManaProduction) -> Result<ManaProduction, Failure> {
                 ManaProduction::Bundles { options: bundles }
             }
         }
+        // CR 106.1, 107.3: X mana in any combination of colors is a
+        // dynamic production; mana abilities produce a fixed amount.
+        M::Combination(combination) if matches!(*combination.amount, ast::Amount::X(_)) => {
+            return Err(unsupported("effects.steps", "mana:x_amount"));
+        }
         M::Combination(combination)
             if *combination.options == ast::ManaProductionCombinationOptions::Colors =>
         {
