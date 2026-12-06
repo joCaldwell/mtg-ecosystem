@@ -1,5 +1,6 @@
 //! Shared trusted-input primitives. Public-API witnesses have a separate permitted-input driver.
 use super::*;
+use std::{cell::Cell, sync::Arc};
 
 pub struct Driver;
 impl Driver {
@@ -168,7 +169,7 @@ impl Driver {
 /// A replay journal alone cannot distinguish a pending response from its
 /// consumption. Retain the exact boundary and independently reached state.
 pub struct JournalCase {
-    prepared: Prepared,
+    prepared: Arc<Prepared>,
     inputs: ReplayJournal,
     boundary: u64,
     digest: String,
@@ -176,11 +177,31 @@ pub struct JournalCase {
 impl From<&Game> for JournalCase {
     fn from(game: &Game) -> Self {
         Self {
-            prepared: game.prepared.as_ref().clone(),
+            prepared: Arc::clone(&game.prepared),
             inputs: game.replay_journal(),
             boundary: game.rule_boundary(),
             digest: game.state_digest().unwrap(),
         }
+    }
+}
+
+impl JournalCase {
+    fn extends(&self, prefix: &Self) -> bool {
+        Arc::ptr_eq(&self.prepared, &prefix.prepared)
+            && self.boundary >= prefix.boundary
+            && self.inputs.decisions.starts_with(&prefix.inputs.decisions)
+            && self
+                .inputs
+                .concessions
+                .starts_with(&prefix.inputs.concessions)
+            && self
+                .inputs
+                .concessions
+                .get(prefix.inputs.concessions.len())
+                .is_none_or(|input| {
+                    input.boundary >= prefix.boundary
+                        && input.after_decisions >= prefix.inputs.decisions.len() as u64
+                })
     }
 }
 
@@ -194,16 +215,23 @@ fn advance_to(game: &mut Game, boundary: u64, quantum: u64) {
     assert_eq!(game.rule_boundary(), boundary);
 }
 
-fn recover_journal(case: &JournalCase, mode: TraceMode, quantum: u64) -> Game {
-    let mut game = Game::with_trace(case.prepared.clone(), mode);
-    let mut concessions = case.inputs.concessions.iter().peekable();
-    for ordinal in 0..=case.inputs.decisions.len() {
+fn recover_journal(
+    case: &JournalCase,
+    game: &mut Game,
+    from_decisions: usize,
+    from_concessions: usize,
+    quantum: u64,
+) {
+    let mut concessions = case.inputs.concessions[from_concessions..]
+        .iter()
+        .peekable();
+    for ordinal in from_decisions..=case.inputs.decisions.len() {
         while let Some(input) = concessions.next_if(|c| c.after_decisions == ordinal as u64) {
-            advance_to(&mut game, input.boundary, quantum);
+            advance_to(game, input.boundary, quantum);
             game.concede(input.player).unwrap();
         }
         if let Some(input) = case.inputs.decisions.get(ordinal) {
-            let request = Driver::request(&mut game, quantum);
+            let request = Driver::request(game, quantum);
             assert_eq!(
                 (request.player, request.id),
                 (input.player, input.decision_id)
@@ -213,8 +241,7 @@ fn recover_journal(case: &JournalCase, mode: TraceMode, quantum: u64) -> Game {
         }
     }
     assert!(concessions.next().is_none());
-    advance_to(&mut game, case.boundary, quantum);
-    game
+    advance_to(game, case.boundary, quantum);
 }
 
 /// Whether `MTG_RECOVERY=full` selects the full recovery matrix, and the full
@@ -243,10 +270,10 @@ pub fn full_recovery() -> bool {
 /// docs/game-engine-development.md#choose-focused-checks).
 pub fn assert_recoverable(case: JournalCase) {
     if full_recovery() {
-        return assert_recoverable_matrix(&case, &TRACE_MODES, &[1, u64::MAX]);
+        return assert_recoverable_matrix(case);
     }
     let off = Game::replay_to(
-        case.prepared.clone(),
+        case.prepared.as_ref().clone(),
         &case.inputs,
         Some(case.boundary),
         TraceMode::Off,
@@ -254,7 +281,8 @@ pub fn assert_recoverable(case: JournalCase) {
     .unwrap();
     assert_eq!(off.state_digest().unwrap(), case.digest);
     assert!(off.trace.verification.is_none());
-    let game = recover_journal(&case, TraceMode::Detailed, 1);
+    let mut game = Game::with_trace(case.prepared.as_ref().clone(), TraceMode::Detailed);
+    recover_journal(&case, &mut game, 0, 0, 1);
     assert_eq!(game.state_digest().unwrap(), case.digest);
     assert!(game.trace.verification.is_some());
     assert_restores_and_forks(&game);
@@ -278,11 +306,34 @@ const TRACE_MODES: [TraceMode; 4] = [
     TraceMode::Detailed,
 ];
 
-fn assert_recoverable_matrix(case: &JournalCase, modes: &[TraceMode], quanta: &[u64]) {
+struct RecoveryPrefix {
+    case: JournalCase,
+    // One independent replay per trace mode and quantum, in matrix order.
+    games: Vec<Game>,
+}
+
+fn assert_recoverable_matrix(case: JournalCase) {
+    // Libtest runs each test on its own thread. Only keep the last proved
+    // checkpoint; another scenario or a divergent branch starts from admission.
+    thread_local! {
+        static PREFIX: Cell<Option<RecoveryPrefix>> = const { Cell::new(None) };
+    }
+    let previous = PREFIX
+        .take()
+        .filter(|previous| case.extends(&previous.case));
+    let (from_decisions, from_concessions, mut replays) = match previous {
+        Some(prefix) => (
+            prefix.case.inputs.decisions.len(),
+            prefix.case.inputs.concessions.len(),
+            prefix.games.into_iter(),
+        ),
+        None => (0, 0, Vec::new().into_iter()),
+    };
+    let mut games = Vec::with_capacity(TRACE_MODES.len() * 2);
     let mut verification = None;
-    for &mode in modes {
+    for mode in TRACE_MODES {
         let replay = Game::replay_to(
-            case.prepared.clone(),
+            case.prepared.as_ref().clone(),
             &case.inputs,
             Some(case.boundary),
             mode,
@@ -302,13 +353,19 @@ fn assert_recoverable_matrix(case: &JournalCase, modes: &[TraceMode], quanta: &[
                 }
             }
         }
-        for &quantum in quanta {
-            let game = recover_journal(case, mode, quantum);
+        for quantum in [1, u64::MAX] {
+            let mut game = replays
+                .next()
+                .unwrap_or_else(|| Game::with_trace(case.prepared.as_ref().clone(), mode));
+            recover_journal(&case, &mut game, from_decisions, from_concessions, quantum);
+            // Compare even reused prefixes against a fresh full replay at each checkpoint.
             assert_eq!(game.state, replay.state);
             assert_eq!(game.trace(), replay.trace());
             assert_restores_and_forks(&game);
+            games.push(game);
         }
     }
+    PREFIX.set(Some(RecoveryPrefix { case, games }));
 }
 
 fn assert_restores_and_forks(game: &Game) {
