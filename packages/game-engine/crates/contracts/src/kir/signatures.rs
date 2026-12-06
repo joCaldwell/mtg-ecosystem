@@ -259,6 +259,8 @@ const PLAYER_CLASSES: &[OperandClass] = &[
 const QUANTITY_CLASSES: &[OperandClass] = &[
     OperandClass::Fixed,
     OperandClass::AnnouncedX,
+    // CR 705.2, 706.2: a number an enclosing random choice bound.
+    OperandClass::Bound,
     OperandClass::Measure,
     OperandClass::StepResult,
     OperandClass::CostResult,

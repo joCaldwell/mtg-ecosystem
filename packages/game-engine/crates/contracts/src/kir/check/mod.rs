@@ -467,6 +467,10 @@ struct Walk<'a, 'e> {
     /// address (`Node::performed_once_at`), so it is admitted outside such
     /// bodies only.
     iterated: bool,
+    /// Whether the node is inside a coin flip's or die roll's body, which
+    /// is performed once (`Node::performed_once_at`) but may read the bound
+    /// number; a token recipe there is fixed, an effect may not be.
+    random_value: bool,
     out: DerivedRequirements,
 }
 
@@ -603,6 +607,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             decisions: Vec::new(),
             direct_sequence_member: false,
             iterated: false,
+            random_value: false,
             step_reads: BTreeSet::new(),
             out: DerivedRequirements::default(),
         }
@@ -627,6 +632,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             decisions: Vec::new(),
             direct_sequence_member: false,
             iterated: false,
+            random_value: false,
             step_reads: BTreeSet::new(),
             out: DerivedRequirements::default(),
         }
@@ -1022,8 +1028,10 @@ impl<'a, 'e> Walk<'a, 'e> {
                 Atom::Power { value, .. }
                 | Atom::Toughness { value, .. }
                 | Atom::ManaValue { value, .. } => self.amount(value)?,
+                // CR 608.2c: "the rest" excludes an enclosing pick's pool;
+                // the set audit admits that pool only where core reads it.
                 Atom::IsNot { object } => {
-                    self.expect(object, &[RefKind::Object], "excluded object")?;
+                    self.expect(object, &[RefKind::Object, RefKind::Pool], "excluded object")?;
                 }
                 // CR 201.5: identity with a reference is an event pattern's
                 // comparison; a resolving set never names one object this way.
@@ -2087,10 +2095,16 @@ impl<'a, 'e> Walk<'a, 'e> {
     /// checks member by member; any other performs its nodes per member or
     /// choice.
     fn nested(&mut self, node: &Node, in_control: bool) -> Result<(), KirError> {
+        self.nested_with(node, in_control, in_control)
+    }
+
+    /// [`Self::nested`]; `iterates` when the body may be performed more than
+    /// once per performance of its parent.
+    fn nested_with(&mut self, node: &Node, in_control: bool, iterates: bool) -> Result<(), KirError> {
         let steps = std::mem::take(&mut self.steps);
         let decisions = std::mem::take(&mut self.decisions);
         let iterated = self.iterated;
-        self.iterated |= in_control;
+        self.iterated |= iterates;
         let result = self.node(node, in_control);
         self.steps = steps;
         self.decisions = decisions;
@@ -2113,7 +2127,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                     }
                     self.out.tiers = self.out.tiers.meet(self.check_verb(verb)?);
                     if in_control {
-                        Self::audit_control_verb(verb, self.iterated)?;
+                        Self::audit_control_verb(verb, self.iterated, self.random_value)?;
                     }
                     verb_capabilities(verb, &mut self.out.capabilities);
                 }
@@ -2442,7 +2456,15 @@ impl<'a, 'e> Walk<'a, 'e> {
                 if graveyard {
                     self.graveyard_pools.push(*var);
                 }
-                let result = self.nested(body, true);
+                // CR 705.1, 706.1: one flip or roll performs its body once.
+                let result = if matches!(domain, ChoiceDomain::Value { .. }) {
+                    let outer = std::mem::replace(&mut self.random_value, true);
+                    let result = self.nested_with(body, true, false);
+                    self.random_value = outer;
+                    result
+                } else {
+                    self.nested(body, true)
+                };
                 if graveyard {
                     self.graveyard_pools.pop();
                 }
@@ -3045,7 +3067,7 @@ impl<'a, 'e> Walk<'a, 'e> {
         unaudited("choice can suspend with stale candidates")
     }
 
-    fn audit_control_verb(verb: &Verb, iterated: bool) -> Result<(), KirError> {
+    fn audit_control_verb(verb: &Verb, iterated: bool, random_value: bool) -> Result<(), KirError> {
         match verb {
             Verb::Move {
                 to: Destination::OwnerLibraryShuffled,
@@ -3078,14 +3100,18 @@ impl<'a, 'e> Walk<'a, 'e> {
             // that performed it (core `TokenOrigin`, `EffectOrigin`). That
             // names one performance only outside iteration and choice bodies
             // (`Node::performed_once_at`); inside one, its member or choice
-            // would be part of the provenance.
-            Verb::CreateTokens { .. }
-            | Verb::Continuous { .. }
+            // would be part of the provenance. A flip's or roll's body is
+            // performed once and a token recipe reads no binding, so its
+            // tokens are admitted there; an effect may read the number.
+            Verb::CreateTokens { .. } if iterated => {
+                unaudited("durable result inside an iteration or choice body")
+            }
+            Verb::Continuous { .. }
             | Verb::RestrictCombat { .. }
             | Verb::InstallReplacement { .. }
             | Verb::InstallRule { .. }
             | Verb::AdditionalLandPlays { .. }
-                if iterated =>
+                if iterated || random_value =>
             {
                 unaudited("durable result inside an iteration or choice body")
             }

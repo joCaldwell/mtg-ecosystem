@@ -573,11 +573,7 @@ fn control_amount(txn: &RulesTxn, task: &Task, amount: &Amount) -> Result<Quanti
         // bound.
         Amount::Var {
             of: Ref::BoundVar { id },
-        } => match task.bindings.get(id) {
-            Some(Binding::Coin(flip)) => Ok(flip.reading()),
-            Some(Binding::Die { value, .. }) => Ok(Quantity::from(i64::from(*value))),
-            _ => Err("amount variable has no number binding".into()),
-        },
+        } => bound_number(task, *id),
         Amount::Count { set } => Ok(Quantity::from(txn.control_objects(task, set)?.len() as i64)),
         // CR 608.2c: the players the control expression denotes now, as the
         // choice over them reads them.

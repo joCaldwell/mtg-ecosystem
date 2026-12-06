@@ -1318,6 +1318,9 @@ fn evaluated_amount(
             Resolved::Absent(reason) => return Ok(Resolved::Absent(reason)),
         },
         Amount::Var {
+            of: Ref::BoundVar { id },
+        } => super::super::bound_number(task, *id)?,
+        Amount::Var {
             of: Ref::EventAmount,
         } => match txn
             .entry(frame.stack_id)?

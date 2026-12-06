@@ -127,6 +127,16 @@ fn bound_values(task: &Task, filter: &Pred) -> Result<Pred, String> {
     Ok(pred)
 }
 
+/// CR 705.2, 706.2: the number a coin flip or die roll an enclosing choice
+/// bound to `id`.
+pub(super) fn bound_number(task: &Task, id: u32) -> Result<Quantity, String> {
+    match task.bindings.get(&id) {
+        Some(Binding::Coin(flip)) => Ok(flip.reading()),
+        Some(Binding::Die { value, .. }) => Ok(Quantity::from(i64::from(*value))),
+        _ => Err("amount variable has no number binding".into()),
+    }
+}
+
 /// CR 608.2c: "the rest" of a set is the set without the objects an
 /// enclosing object choice picked. Removes each top-level
 /// `IsNot{BoundVar}` from `filter` and returns the objects it excludes.

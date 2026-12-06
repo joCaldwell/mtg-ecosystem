@@ -64,26 +64,11 @@ pub(super) fn lower(
         }
         seen.push(outcome.result);
     }
-    let timing = cx.program.timing;
     let coin = cx.vars.bind();
     let var = coin.id();
     let mut branches = Vec::with_capacity(outcomes.len());
     for outcome in outcomes {
-        let mut program = SpellProgram::instructions(timing);
-        branch(&mut program, cx.slots, &outcome.effects)?;
-        let instructions = std::mem::take(&mut program.instructions);
-        if program != SpellProgram::instructions(timing) {
-            return Err(reject("outcome_program"));
-        }
-        let mut nodes: Vec<kir::Node> = instructions
-            .into_iter()
-            .map(|Instruction::Kernel { node, .. }| node)
-            .collect();
-        let then = match nodes.len() {
-            0 => return Err(reject("empty_outcome")),
-            1 => nodes.pop().expect("one node"),
-            _ => kir::Node::Seq(nodes),
-        };
+        let then = self::outcome(cx, &mut branch, &outcome.effects, reject)?;
         let value = i64::from(matches!(outcome.result, R::Win | R::Heads));
         branches.push(kir::Node::If {
             condition: kir::Cond::Compare {
@@ -114,4 +99,35 @@ pub(super) fn lower(
             body: Box::new(body),
         },
     })
+}
+
+/// One printed outcome of a random instruction (a coin's side, a die
+/// table's row), lowered through `branch` as sentences of its own: only
+/// instructions, at least one.
+pub(super) fn outcome(
+    cx: &mut StepCx<'_>,
+    branch: &mut impl FnMut(
+        &mut SpellProgram,
+        &mut BTreeMap<String, u32>,
+        &[ast::Sentence],
+    ) -> Result<(), Failure>,
+    effects: &[ast::Sentence],
+    reject: fn(&str) -> Failure,
+) -> Result<kir::Node, Failure> {
+    let timing = cx.program.timing;
+    let mut program = SpellProgram::instructions(timing);
+    branch(&mut program, cx.slots, effects)?;
+    let instructions = std::mem::take(&mut program.instructions);
+    if program != SpellProgram::instructions(timing) {
+        return Err(reject("outcome_program"));
+    }
+    let mut nodes: Vec<kir::Node> = instructions
+        .into_iter()
+        .map(|Instruction::Kernel { node, .. }| node)
+        .collect();
+    match nodes.len() {
+        0 => Err(reject("empty_outcome")),
+        1 => Ok(nodes.pop().expect("one node")),
+        _ => Ok(kir::Node::Seq(nodes)),
+    }
 }

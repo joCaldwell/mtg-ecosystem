@@ -648,9 +648,10 @@ impl Node {
     /// most once per performance of this root: a `Seq` member, an `If`
     /// branch, or the body of an optional or paid action. The root may
     /// also be a player-distributing `ForEach`, which the kernel performs
-    /// as one action across its members (CR 608.2e). Iterating and choice
-    /// bodies (`ForEach`, `Choose`, `Inspect`) bind per member and are
-    /// not addressed here. A durable result (a token or a resolved effect)
+    /// as one action across its members (CR 608.2e), or a coin flip's or
+    /// die roll's body, performed once (CR 705.1, 706.1). Other iterating
+    /// and choice bodies (`ForEach`, `Choose`, `Inspect`) bind per member
+    /// and are not addressed here. A durable result (a token or a resolved effect)
     /// records this address as its provenance (CR 111.1, 611.2).
     pub fn performed_once_at(&self, path: &[u32]) -> Option<&Self> {
         let mut node = self;
@@ -661,6 +662,12 @@ impl Node {
                 | Self::Optional { .. }
                 | Self::UnlessPays { .. }
                 | Self::IfPays { .. } => true,
+                // CR 705.1, 706.1: one flip or roll performs its body once.
+                Self::Choose {
+                    chooser: ChoiceBy::Random { .. },
+                    domain: ChoiceDomain::Value { .. },
+                    ..
+                } => true,
                 Self::ForEach {
                     var,
                     over: Domain::Players { .. },
