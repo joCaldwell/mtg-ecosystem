@@ -645,10 +645,10 @@ pub enum Evaluated<'a> {
         source: &'a Ref,
         hits: &'a [DamageHit],
     },
+    /// CR 122.6, 608.2c: each part has its own recipients, kind and
+    /// amount; the parts are one simultaneous placement.
     Counters {
-        on: &'a SetExpr,
-        counter: &'a CounterKind,
-        amount: &'a Amount,
+        parts: &'a [CounterPart],
     },
     ExistingCounters {
         on: &'a SetExpr,
@@ -720,11 +720,11 @@ pub enum Evaluated<'a> {
 
 impl<'a> Evaluated<'a> {
     /// The quantity read at step start, when the verb names one. Damage
-    /// names one per hit (`Damage::hits`), so it has none here.
+    /// names one per hit (`Damage::hits`) and counters one per part
+    /// (`Counters::parts`), so they have none here.
     pub fn amount(&self) -> Option<&'a Amount> {
         match *self {
             Self::PlayerAmount { amount, .. }
-            | Self::Counters { amount, .. }
             | Self::ExistingCounters { amount, .. }
             | Self::Tokens { count: amount, .. }
             | Self::PartitionLibrary { amount, .. } => Some(amount),
@@ -738,6 +738,7 @@ impl<'a> Evaluated<'a> {
             | Self::Shuffle { .. }
             | Self::GrantPlay { .. }
             | Self::Damage { .. }
+            | Self::Counters { .. }
             | Self::Play { .. } => None,
         }
     }
@@ -802,10 +803,15 @@ impl<'a> Evaluated<'a> {
                 }
                 out
             }
-            Self::Counters { on, amount, .. } => vec![
-                (slot(0), OperandClass::set(on)),
-                (slot(1), OperandClass::amount(amount)),
-            ],
+            Self::Counters { parts } => parts
+                .iter()
+                .flat_map(|part| {
+                    [
+                        (slot(0), OperandClass::set(&part.on)),
+                        (slot(1), OperandClass::amount(&part.amount)),
+                    ]
+                })
+                .collect(),
             Self::ExistingCounters {
                 on,
                 players,
@@ -963,18 +969,7 @@ impl Verb {
                 Some((&LOSS, Evaluated::PlayerAmount { player, amount }))
             }
             Self::Damage { source, hits } => Some((&DAMAGE, Evaluated::Damage { source, hits })),
-            Self::PutCounters {
-                on,
-                counter,
-                amount,
-            } => Some((
-                &COUNTERS,
-                Evaluated::Counters {
-                    on,
-                    counter,
-                    amount,
-                },
-            )),
+            Self::PutCounters { parts } => Some((&COUNTERS, Evaluated::Counters { parts })),
             Self::AddExistingCounters {
                 on,
                 players,

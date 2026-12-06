@@ -159,7 +159,7 @@ fn on_source(set: &SetExpr) -> bool {
 fn the_source_pronoun_lowers_to_the_source() {
     let pet = lowered(INFERNAL_PET);
     assert!(super::has_verb(&pet, |verb| matches!(
-        verb, Verb::PutCounters { on, .. } if on_source(on)
+        verb, Verb::PutCounters { parts } if parts.iter().any(|part| on_source(&part.on))
     )));
     assert!(super::has_verb(&pet, |verb| matches!(
         verb,
@@ -194,14 +194,17 @@ fn other_pronouns_keep_their_referent() {
         )
     };
     assert!(super::has_verb(&rosa, |verb| matches!(
-        verb, Verb::PutCounters { on, .. } if target(on)
+        verb, Verb::PutCounters { parts } if parts.iter().any(|part| target(&part.on))
     )));
     assert!(super::has_verb(&rosa, |verb| matches!(
         verb, Verb::Continuous { what, .. } if target(what)
     )));
     assert!(!super::has_verb(&rosa, |verb| matches!(
         verb,
-        Verb::PutCounters { on: what, .. } | Verb::Continuous { what, .. } if on_source(what)
+        Verb::Continuous { what, .. } if on_source(what)
+    ) || matches!(
+        verb,
+        Verb::PutCounters { parts } if parts.iter().any(|part| on_source(&part.on))
     )));
     match mtg_witness::compile_pinned(PROVOKE_THE_TROLLS) {
         mtg_compiler::CompileResult::Unsupported { reason, .. } => {

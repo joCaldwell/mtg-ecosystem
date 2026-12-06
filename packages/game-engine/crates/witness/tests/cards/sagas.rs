@@ -2,8 +2,8 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use mtg_compiler::CompileResult;
 use mtg_contracts::kir::{
-    Atom, Change, CounterKind, EventPattern, Node, Pred, Ref, Scope, StaticEffect, Tiers,
-    definition_tiers,
+    Atom, Change, CounterKind, CounterPart, EventPattern, Node, Pred, Ref, Scope, StaticEffect,
+    Tiers, definition_tiers,
 };
 use mtg_core::testkit::*;
 use mtg_sim::policy::{Policy, Strategy};
@@ -256,15 +256,20 @@ fn warcaller(amount: i64) -> Definition {
     };
     let [
         Instruction::Kernel {
-            node:
-                Node::Do(Verb::PutCounters {
-                    amount: quantity,
-                    counter: CounterKind::Lore,
-                    ..
-                }),
+            node: Node::Do(Verb::PutCounters { parts }),
             ..
         },
     ] = ability.program.instructions.as_mut_slice()
+    else {
+        panic!("missing Warcaller lore placement");
+    };
+    let [
+        CounterPart {
+            amount: quantity,
+            counter: CounterKind::Lore,
+            ..
+        },
+    ] = parts.as_mut_slice()
     else {
         panic!("missing Warcaller lore placement");
     };

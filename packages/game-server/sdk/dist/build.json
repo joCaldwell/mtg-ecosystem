@@ -1,7 +1,7 @@
 {
   "format_version": 1,
-  "schema_sha256": "0e99355c1eb020e40c27fd451aa5b42257b86bbbb4e9fef5898da77a59d804a0",
-  "generation_sha256": "f23da22a0880b619a2aeaa23a9ae0fa16915b3fb01c0df0cb9b1639155affd24",
+  "schema_sha256": "7bdcc04795183a96963c94f2918f468a34b7e9c8bb5ddd585cf7cf573eca7b4d",
+  "generation_sha256": "52717361d4c3e93d89477e51292586c7102cc960b3f868a9bfd1ea7b3e6e8a4d",
   "node": "v26.11.1",
   "esbuild": "0.28.2",
   "typescript": "5.9.3",
@@ -28,7 +28,7 @@
     },
     {
       "path": "generated/validators.js",
-      "sha256": "2e0ffbfb3d52f2fe89ff093f81aa74105c577c7d92fb49ef0d44c94a58d1655d"
+      "sha256": "537dc8e0b44bed819aca872fda5fb26b9ca5e11ab74fc00068239b95c42db0fa"
     },
     {
       "path": "package-lock.json",
@@ -127,8 +127,8 @@
     },
     {
       "path": "browser.js",
-      "sha256": "a5b5f97b4ddfddec991c61b618a48b162363f9b05d0e5b44503ee5847b804cb0",
-      "bytes": 4680779
+      "sha256": "53558e37aa081c7741c089be8e10ffd83a454746c4a1bfdf060f93b494cff61a",
+      "bytes": 4685406
     },
     {
       "path": "presentation-producer.d.ts",
@@ -137,8 +137,8 @@
     },
     {
       "path": "presentation-producer.js",
-      "sha256": "55780ac4f2b91fb21442df87afda0f47df77b3efa07dc966f513fa87beb0795e",
-      "bytes": 3078037
+      "sha256": "aa225d253c623cf7ec10b324458c67a06dacb4da7423e92f6f032582ee329a42",
+      "bytes": 3080965
     },
     {
       "path": "presentation.schema.json",
@@ -167,8 +167,8 @@
     },
     {
       "path": "types/generated/manifest.d.ts",
-      "sha256": "31abf62aeb018aa4b9602399b6232156ea85e66f810fb8a5aac9a42f0cc21c84",
-      "bytes": 86961
+      "sha256": "3c39b67fbc8d8ca794ffe3c8130989c92078788549566c7ace584e119e70c4af",
+      "bytes": 87221
     },
     {
       "path": "types/generated/payment_advice_request.d.ts",
@@ -202,8 +202,8 @@
     },
     {
       "path": "types/generated/resume.d.ts",
-      "sha256": "0cf78c69338382364e131e640f1e17fb5fb1d2fe8c52e5a927f8c793858a825c",
-      "bytes": 101706
+      "sha256": "b9381c25f734f15a6cfc0bffc983e6ec67289e4a54fa08cbfb309a0be74e0dc7",
+      "bytes": 101962
     },
     {
       "path": "types/generated/routes.d.ts",
@@ -212,8 +212,8 @@
     },
     {
       "path": "types/generated/stream.d.ts",
-      "sha256": "a1cb10e6172eda949ef53578d3aff7fe9dd7de8fcc76ec3335097ca7c2bafc05",
-      "bytes": 101581
+      "sha256": "01cdfc48126e3216fbdbbad814c2f456aba99425fd89fa395a8d3cc9f61f2de7",
+      "bytes": 101837
     },
     {
       "path": "types/generated/submission.d.ts",

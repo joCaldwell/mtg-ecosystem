@@ -1653,6 +1653,41 @@ fn damage_recipients_read_only_a_step_results_player() {
 }
 
 #[test]
+fn counter_parts_reject_empty_and_repeated_parts() {
+    // CR 122.6, 608.2c: a placement has at least one part, and one clause
+    // written twice is not two parts.
+    let part = |counter| CounterPart {
+        on: SetExpr::battlefield(Pred::creatures()),
+        counter,
+        amount: Amount::fixed(1),
+    };
+    let put = |parts| Node::Do(Verb::PutCounters { parts });
+    check(
+        &put(vec![
+            part(CounterKind::PlusOnePlusOne),
+            part(CounterKind::Lore),
+        ]),
+        &spell(&[]),
+    )
+    .unwrap();
+    for (parts, detail) in [
+        (vec![], "empty counter parts"),
+        (
+            vec![
+                part(CounterKind::PlusOnePlusOne),
+                part(CounterKind::PlusOnePlusOne),
+            ],
+            "repeated counter part",
+        ),
+    ] {
+        match check(&put(parts), &spell(&[])) {
+            Err(KirError::Type(found)) => assert_eq!(found, detail),
+            other => panic!("{detail}: {other:?}"),
+        }
+    }
+}
+
+#[test]
 fn damage_hits_reject_empty_and_same_kind_parts() {
     // CR 115.3, 120.2: each hit names at least one recipient part, and parts
     // of one kind fold into one set or player union, so one hit has one KIR
@@ -3311,11 +3346,11 @@ fn grouped_members_require_a_battlefield_role_in_the_checked_event() {
         pattern: Box::new(pattern),
     };
     let counters = |on| {
-        Node::Do(Verb::PutCounters {
+        Node::Do(Verb::put_counters(
             on,
-            counter: CounterKind::PlusOnePlusOne,
-            amount: Amount::fixed(1),
-        })
+            CounterKind::PlusOnePlusOne,
+            Amount::fixed(1),
+        ))
     };
     let dealt = EventObjectRole::DealtDamage;
     let entries = grouped(EventGroupBy::Event, EventPattern::self_enters());
