@@ -621,6 +621,29 @@ fn settle_mana_ability(
         .chosen()
         .filter(|cost| cost.action == ChosenCostAction::Tap)
         .map_or(&[][..], |_| selection.selected.as_slice());
+    let sacrifice = a
+        .ability
+        .costs
+        .chosen()
+        .filter(|cost| cost.action == ChosenCostAction::Sacrifice)
+        .map(|_| {
+            let [member] = selection.selected.as_slice() else {
+                return Err("chosen mana sacrifice requires one member");
+            };
+            Ok((*member, rules_txn.fork()))
+        })
+        .transpose()?;
+    let sacrificed = a
+        .ability
+        .costs
+        .has_source_object_cost(ChosenCostAction::Sacrifice);
+    let sacrifice_handles = sacrifice
+        .as_ref()
+        .map(|(member, _)| *member)
+        .or_else(|| sacrificed.then_some(a.source))
+        .map(|member| rules_txn.issued_object_handles(member))
+        .filter(|handles| handles.iter().any(Option::is_some))
+        .map(Box::new);
     let mut receipt = ManaActivationReceipt {
         player: a.player,
         source: rules_txn.object_before(a.source)?,
@@ -652,14 +675,13 @@ fn settle_mana_ability(
         own_tap_facts: None,
         spent: selection.spending,
         spent_restricted: selection.restricted,
-        sacrificed: a
-            .ability
-            .costs
-            .has_source_object_cost(ChosenCostAction::Sacrifice),
+        sacrificed,
+        sacrifice_handles,
+        chosen_sacrifice: None,
         written_taps: vec![],
         ability: a.slot.identity(),
         cost_events: vec![],
-        kept: !a.reversible(),
+        kept: false,
         ledger: LedgerDelta::default(),
     };
     let chosen_before = written_taps
@@ -672,16 +694,8 @@ fn settle_mana_ability(
         .collect::<Result<Vec<_>, String>>()?;
     let history = rules_txn.state.rules.history.clone();
     let (_, journal) = rules_txn.with_actual_journal(|txn| payment.settle(txn, order))?;
-    // CR 733.1: `kept` is the rules flag set above from the ability
-    // alone, never inferred from what its costs wrote. A reversible
-    // activation keeps the ledger change its costs published, and a
-    // reversal applies its exact inverse; a reversible cost that changed
-    // any turn fact outside that delta has no exact inverse and is refused.
     let mut expected = history;
     journal.ledger.apply(&mut expected);
-    if !receipt.kept && expected != rules_txn.state.rules.history {
-        return Err("reversible mana cost changed an unrecorded turn fact".into());
-    }
     receipt.ledger = journal.ledger;
     let mut taps = BTreeMap::new();
     for actual in &journal.actuals {
@@ -720,7 +734,29 @@ fn settle_mana_ability(
     receipt.cost_events = journal.events;
     receipt.cost_events.sort();
     receipt.cost_events.dedup();
-    // CR 733.1: the actual sacrifice must have a reversible destination.
+    if let Some((member, prior)) = sacrifice {
+        receipt.chosen_sacrifice = Some(Box::new(ChosenSacrifice::from_settlement(
+            &prior,
+            rules_txn,
+            &receipt,
+            member,
+            &journal.actuals,
+        )?));
+        receipt.retain_pending(&rules_txn.state.rules.pending_triggers);
+        receipt.kept = receipt.keeps_payment(&a.ability);
+        if !receipt.kept && !resolve::has_exact_cost_inverse(&prior, rules_txn, &receipt) {
+            receipt
+                .chosen_sacrifice
+                .as_mut()
+                .expect("settled chosen sacrifice")
+                .keep_other_departure_changes();
+        }
+    }
+    receipt.kept = receipt.keeps_payment(&a.ability);
+    if !receipt.kept && expected != rules_txn.state.rules.history {
+        return Err("reversible mana cost changed an unrecorded turn fact".into());
+    }
+    // The own-source inverse supports graveyard and exile destinations.
     if receipt.sacrificed {
         receipt.sacrifice_destination()?;
     }

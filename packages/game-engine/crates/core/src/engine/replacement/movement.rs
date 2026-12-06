@@ -551,7 +551,7 @@ fn printed_move(
 
 /// CR 614.6, 701.9: the chosen cost retains its settled move. An external
 /// rule may have left the battlefield since then, so read its printed rule
-/// and the discarded card's frozen facts instead of enumerating live rules.
+/// and the paid object's frozen facts instead of enumerating live rules.
 pub(in crate::engine) fn paid_move_destination(
     txn: &RulesTxn,
     before: &ObjectBefore,
@@ -567,11 +567,27 @@ pub(in crate::engine) fn paid_move_destination(
     {
         return Ok(false);
     }
-    // The admitted move replacements for a chosen cost are printed rules.
-    // The remaining keys apply to stack departures, battlefield departures,
-    // or hand/library proposals for commanders.
-    let [MoveReplacementKey::Static { source, ability }] = redirect.applied.as_slice() else {
-        return Ok(false);
+    // CR 614.5: the admitted rules replace the graveyard move with exile,
+    // where neither another exile redirect nor the commander rule applies.
+    let (source, ability) = match redirect.applied.as_slice() {
+        [MoveReplacementKey::Static { source, ability }] => (source, ability),
+        [MoveReplacementKey::ExileOnLeave]
+            if before.zone == Zone::Battlefield && matches!(proposed, Zone::Graveyard { .. }) =>
+        {
+            return Ok(before.exile_on_leave && movement.destination == Zone::Exile);
+        }
+        [MoveReplacementKey::Resolved { effect }]
+            if before.zone == Zone::Battlefield && matches!(proposed, Zone::Graveyard { .. }) =>
+        {
+            return Ok(movement.destination == Zone::Exile
+                && txn.state.rules.effects.iter().any(|row| {
+                    row.id == *effect
+                        && matches!(&row.kind, ResolvedEffectKind::MoveReplacement {
+                            target, from, to, instead: Destination::Exile,
+                        } if *target == before.object && zone_matches(before.zone, from) && zone_matches(proposed, to))
+                }));
+        }
+        _ => return Ok(false),
     };
     let source_definition = txn.definition(source.card)?;
     let faces = if source_definition.transforms() {
@@ -595,8 +611,11 @@ pub(in crate::engine) fn paid_move_destination(
             Scope::Matching {
                 member: None,
                 filter,
-            } if *source != before.object && matches!(proposed, Zone::Graveyard { .. }) => {
-                matches_subject(filter, false, &|kind| {
+            } if matches!(proposed, Zone::Graveyard { .. })
+                && (*source != before.object || before.zone == Zone::Battlefield) =>
+            {
+                let token = txn.state.rules.tokens.contains_key(&before.object.card);
+                matches_subject(filter, token, &|kind| {
                     Ok(before.characteristics.has_type(kind))
                 })?
             }
