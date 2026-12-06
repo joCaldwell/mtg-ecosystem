@@ -137,6 +137,8 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
             return Err("effect origin grant invariant".into());
         }
 
+        prevention_fits_its_view(&e.kind)?;
+
         let programs = txn.origin_programs(&e.origin)?;
         let instructions = programs
             .iter()
@@ -528,6 +530,36 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
     Ok(())
 }
 
+/// The whole precondition of a prevention shield's view (`projection.rs`)
+/// and of its saved handles: a `to` of two or more entities holds only
+/// players (`to_players`), and the row names at most one object across `to`
+/// and `by` (`to_object` or `by_object`), the one object whose 4 handles
+/// `prevention_object` captures. It holds for every row, independently of
+/// the provenance match below; the checker admits no other shape
+/// (`kir::check::modify`, `audit_resolved_prevention`).
+///
+/// A PR that admits a multi-object, mixed or recipient-plus-named-source
+/// shield replaces this check and owes, together: saved handles for each
+/// object (4 per object, in announced order), the view's object list, and
+/// real-card witnesses.
+pub(super) fn prevention_fits_its_view(kind: &ResolvedEffectKind) -> Result<(), String> {
+    let ResolvedEffectKind::PreventDamage { to, by, .. } = kind else {
+        return Ok(());
+    };
+    let to = to.as_deref().unwrap_or_default();
+    let to_objects = to
+        .iter()
+        .filter(|entity| matches!(entity, TargetEntity::Object { .. }))
+        .count();
+    let by_object = matches!(by, Some(damage_rules::PreventedSources::One { .. }));
+    if (to.len() > 1 && to_objects > 0) || to_objects + usize::from(by_object) > 1 {
+        return Err("prevention shield invariant: the view sends to_players, \
+                    to_object and by_object, and 4 handles capture one object"
+            .into());
+    }
+    Ok(())
+}
+
 fn valid_move_replacement_target(
     txn: &RulesTxn,
     effect: &ResolvedEffect,
@@ -571,6 +603,15 @@ fn validate_durations(txn: &RulesTxn) -> Result<(), String> {
             .map(Some),
         _ => Ok(None),
     };
+    // CR 500.5a, 511.2: an effect "until end of combat" exists only inside
+    // the one combat phase of its turn; the checker admits it only from a
+    // program that runs there, and the phase's end removes it.
+    let in_combat = rules.turn.step.phase() == Phase::Combat;
+    for effect in rules.effects.iter().chain(&rules.pending_effects) {
+        if effect.duration.until == Until::EndOfCombat && !in_combat {
+            return Err("end of combat duration invariant".into());
+        }
+    }
     for effect in &rules.effects {
         if holds(effect)? == Some(false) {
             return Err("ended duration invariant".into());

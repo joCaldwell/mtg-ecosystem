@@ -254,6 +254,7 @@ fn the_checker_admits_only_canonical_unions() {
     let card = lowered(WORD_OF_UNDOING);
     let spell = card.spell.as_ref().unwrap();
     let env = kir::Env {
+        in_combat: false,
         context: Context::Spell,
         source_zone: spell.functioning_zone,
         targets: &spell.targets,

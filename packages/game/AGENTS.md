@@ -3,7 +3,7 @@
 Kind: Agent rules.
 
 Read root guidance, [client contracts](../../docs/game-client.md) and [setup](README.md).
-This application owns `web/` (decision/session UI and preview), `server/`
+This application owns `web/` (decision/session UI and harness), `server/`
 (launch/recovery, native/bot lifetime and human-seat proxy) and `shared/`
 contracts; game-ui owns display, Rust owns gameplay.
 
@@ -26,8 +26,8 @@ in deck-builder. Browser code cannot import server modules.
   no executable IR, snapshots, source fetching or private fixtures.
 - `features` consumes public game-ui exports; never duplicate table components or
   import deck-builder internals, SDK example policies or compiler internals.
-- Router-free `/preview` imports no app/session/auth/SDK runtime; Node-only
-  `/verify-preview` is never imported by browser code.
+- `fixtures` binds the checked-in qualified capture for harness routes; only
+  `app` composes it.
 - Fixtures keep exact producer facts/provenance. Never invent names, printed
   characteristics, images, Oracle text, source labels or missing decision context.
 

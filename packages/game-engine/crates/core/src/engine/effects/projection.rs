@@ -263,7 +263,7 @@ fn project_effect<
             Until::EndOfTurn => VisibleDuration::EndOfTurn { turn },
             Until::EndOfCombat => VisibleDuration::EndOfCombat { turn },
             Until::ControllerNextTurn => VisibleDuration::UntilTurnOf { player },
-            Until::EndOfControllerNextTurn => VisibleDuration::ThroughTurnOf { player },
+            Until::EndOfControllerNextTurn => VisibleDuration::ThroughTurnOf { player, turn },
             Until::AsLongAs { cond } => VisibleDuration::AsLongAs {
                 cond: cond.clone(),
                 pending,

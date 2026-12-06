@@ -258,6 +258,7 @@ fn a_nested_verb_keeps_its_own_player_choice_and_returns_to_the_sequence() {
     mtg_contracts::kir::check(
         node,
         &mtg_contracts::kir::Env {
+            in_combat: false,
             granted: false,
             context: Context::Spell,
             source_zone: mtg_contracts::FunctioningZone::Stack,
@@ -633,6 +634,7 @@ fn one_event_player_binding_feeds_life_and_draw() {
         gain(player, Amount::fixed(2)),
     ]);
     let env = mtg_contracts::kir::Env {
+        in_combat: false,
         granted: false,
         context: Context::Triggered,
         source_zone: mtg_contracts::FunctioningZone::Battlefield,
@@ -767,6 +769,7 @@ fn edict_with_kernel(node: Node, target_domain: TargetDomain) -> Prepared {
     mtg_contracts::kir::check(
         &node,
         &mtg_contracts::kir::Env {
+            in_combat: false,
             granted: false,
             context: Context::Spell,
             source_zone: mtg_contracts::FunctioningZone::Stack,
@@ -837,6 +840,7 @@ fn if_pays_scenario() -> Prepared {
     let derived = mtg_contracts::kir::check(
         &node,
         &mtg_contracts::kir::Env {
+            in_combat: false,
             granted: false,
             context: Context::Spell,
             source_zone: mtg_contracts::FunctioningZone::Stack,
@@ -1616,6 +1620,7 @@ fn an_exile_result_read_after_a_move_elsewhere_is_unaudited() {
         .unwrap()
         .targets;
     let env = mtg_contracts::kir::Env {
+        in_combat: false,
         granted: false,
         context: Context::Spell,
         source_zone: mtg_contracts::FunctioningZone::Stack,

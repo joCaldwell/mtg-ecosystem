@@ -38,8 +38,11 @@ impl RulesTxn {
         damage_source_appearance(self, damage)
     }
 
-    // CR 800.4m: if the controller left, the effect ends at the boundary
-    // where their seat would have taken a turn.
+    // CR 800.4m: if the controller left before their next turn began, an
+    // effect lasting until that turn, or until the end of it, ends at the
+    // boundary where their seat would have taken a turn. One whose
+    // controller leaves during that turn ends in its cleanup step instead
+    // (CR 800.4j, 514.2; `survives_cleanup`).
     // Seat distance assumes turns pass only in seat order (`next_turn_state`
     // via `next_live`). Extra turns (CR 500.7) would end every player's
     // effect here; supporting them must first track, per controller, whether
@@ -51,6 +54,13 @@ impl RulesTxn {
         next: PlayerId,
     ) {
         expire_characteristics_at_turn_start(self, previous, next)
+    }
+
+    /// CR 500.5a, 511.2, 724.2d: as the combat phase ends, every effect
+    /// "until end of combat" ends. The ended effects, in creation order.
+    #[inline]
+    pub(in crate::engine) fn expire_end_of_combat(&mut self) -> Vec<EffectId> {
+        expire_end_of_combat(self)
     }
 
     /// CR 611.2b: end each started "as long as" effect whose bound is false
@@ -232,13 +242,37 @@ fn damage_source_appearance(
     Ok(appearance)
 }
 
+fn expire_end_of_combat(txn: &mut RulesTxn) -> Vec<EffectId> {
+    let ended = txn
+        .state
+        .rules
+        .effects
+        .iter()
+        .filter(|e| e.duration.until == Until::EndOfCombat)
+        .map(|e| e.id)
+        .collect();
+    txn.rules_mut()
+        .effects
+        .retain(|e| e.duration.until != Until::EndOfCombat);
+    ended
+}
+
 fn expire_characteristics_at_turn_start(txn: &mut RulesTxn, previous: PlayerId, next: PlayerId) {
     let seats = txn.state.rules.players.len() as u8;
     let distance = |p: PlayerId| (p.0 + seats - previous.0 + seats - 1) % seats;
     let boundary = distance(next);
+    let live: [bool; 4] = std::array::from_fn(|p| txn.is_live(PlayerId(p as u8)));
     txn.rules_mut().effects.retain(|effect| {
-        effect.duration.until != Until::ControllerNextTurn
-            || distance(effect.origin.controller) > boundary
+        let controller = effect.origin.controller;
+        let ends_here = match effect.duration.until {
+            Until::ControllerNextTurn => true,
+            // A live controller is never passed over: they take that turn,
+            // and its cleanup step ends the effect, even if they leave
+            // during it (CR 800.4j, 514.2; `survives_cleanup`).
+            Until::EndOfControllerNextTurn => !live[controller.0 as usize],
+            _ => false,
+        };
+        !ends_here || distance(controller) > boundary
     });
 }
 
@@ -744,18 +778,18 @@ fn apply_effect_event(
             })
         }
         ProposedEvent::CleanupEffects => {
-            let (active, turn) = (txn.active_player(), txn.state.rules.turn.number);
+            let (owner, turn) = (txn.state.rules.turn_owner, txn.state.rules.turn.number);
             let expired = txn
                 .state
                 .rules
                 .effects
                 .iter()
-                .filter(|e| !e.survives_cleanup(active, turn))
+                .filter(|e| !e.survives_cleanup(owner, turn))
                 .map(|e| e.id)
                 .collect();
             txn.rules_mut()
                 .effects
-                .retain(|e| e.survives_cleanup(active, turn));
+                .retain(|e| e.survives_cleanup(owner, turn));
             let previous = txn
                 .rules_mut()
                 .objects

@@ -1,6 +1,5 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
-import { verifyPreviewFixtures } from "@multiverse/game/verify-preview";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -16,13 +15,12 @@ export default defineConfig({
   // Shared source packages use the host React runtime, never their local harness installs.
   resolve: { dedupe: ["react", "react-dom"] },
   plugins: [react(), {
-    name: "qualified-game-preview",
+    name: "no-game-server-runtime",
     generateBundle() {
       for (const id of this.getModuleIds()) {
         if (/[/\\]game[/\\]server[/\\]/.test(id) || id.startsWith("node:") || id.includes("browser-external")) throw new Error("Server runtime entered product browser bundle");
       }
     },
-    async buildStart() { await verifyPreviewFixtures(); },
   }],
   build: { outDir: "dist", manifest: true, rollupOptions: {
     // These barrels contain re-exports only (enforced by architecture tests).

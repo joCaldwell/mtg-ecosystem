@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { STOP_STEPS, stepName, stepShort, yieldLabel, type PriorityMoment, type PriorityStops, type PriorityYield, type StopStep } from '../../decisions/priority-stops.ts';
 import styles from './LiveStops.module.css';
 
@@ -5,7 +6,7 @@ import styles from './LiveStops.module.css';
  * an empty stack; an unlit one is passed for the player. While a priority
  * decision is open, the yields it can take are offered here; each active
  * yield is one button that cancels it. */
-export function LiveStops({ stops, moment, yields, offers, onToggle, onCancel, onYield }: {
+export function LiveStops({ stops, moment, yields, offers, onToggle, onCancel, onYield, children }: {
   readonly stops: PriorityStops;
   /** The current step and whose turn it is, for marking the step. */
   readonly moment: PriorityMoment | null;
@@ -16,6 +17,8 @@ export function LiveStops({ stops, moment, yields, offers, onToggle, onCancel, o
   readonly onToggle: (side: keyof PriorityStops, step: StopStep) => void;
   readonly onCancel: (y: PriorityYield) => void;
   readonly onYield: (y: PriorityYield) => void;
+  /** The table's own toggles, at the bar's end. */
+  readonly children?: ReactNode;
 }) {
   const row = (side: keyof PriorityStops, name: string, title: string) => {
     const here = moment && moment.own === (side === 'own') ? moment.step : null;
@@ -46,6 +49,7 @@ export function LiveStops({ stops, moment, yields, offers, onToggle, onCancel, o
           onClick={() => onYield(y)}>{offerShort(y)}</button>)}
       </div>}
     </div>}
+    {children && <div className={styles.tools}>{children}</div>}
   </div>;
 }
 

@@ -1603,7 +1603,9 @@ export type VisibleEffect =
       zone?: PlayZone;
     };
 /**
- * How long a resolved effect lasts (CR 611.2a-b, 514.2).
+ * How long a resolved effect lasts (CR 611.2a-b, 514.2). In every member
+ * that carries it, `turn` is the turn the effect was made in; each member
+ * states its own end from it.
  *
  * This interface was referenced by `StreamPage`'s JSON-Schema
  * via the `definition` "VisibleDuration".
@@ -1624,6 +1626,7 @@ export type VisibleDuration =
   | {
       duration: "through_turn_of";
       player: number;
+      turn: number;
     }
   | {
       cond: Cond;

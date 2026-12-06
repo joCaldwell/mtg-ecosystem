@@ -35,7 +35,6 @@ const StyleguidePage = lazy(() => chunks.styleguide().then(m => ({ default: m.St
 const HomePage = lazy(() => chunks.home().then(m => ({ default: m.HomePage })));
 const PlayPage = lazy(() => chunks.play().then(m => ({ default: m.PlayPage })));
 const LiveGamePage = lazy(() => chunks.live_game().then(m => ({ default: m.LiveGamePage })));
-const GamePreviewPage = lazy(() => import("../features/game/index.ts").then(m => ({ default: m.GamePreviewPage })));
 
 // App.tsx loads this module while the session is checked; start the first
 // screen's code with it rather than after the shell renders.
@@ -55,7 +54,6 @@ function screen(route: Route): ReactNode {
     case "home": return <HomePage />;
     case "play": return <PlayPage deckId={route.deckId} />;
     case "live-game": return <LiveGamePage gameId={route.gameId} key={route.gameId} />;
-    case "game-preview": return <GamePreviewPage deckId={route.deckId} />;
     case "playtest":
       return <DesktopPlaytest deckId={route.deckId} key={route.deckId} />;
     case "deck":

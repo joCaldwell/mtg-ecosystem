@@ -17,7 +17,7 @@ deck capture. No cross-package private imports, second identity system or storag
 migration. Preserve DECKBUILDER settings, data defaults, credentials, MCP and shared
 URL formats; the deck library keeps its independent database and release behavior.
 
-Live, preview and solo tables converge on one public `@multiverse/game-ui` table,
+Live and solo tables converge on one public `@multiverse/game-ui` table,
 router-free and effect-free over permitted view models ([manual](../../game-ui/AGENTS.md));
 the host supplies gestures' meaning through an affordance adapter
 ([play table plan](../../../docs/play-table.md)).
@@ -71,9 +71,8 @@ missing pages. The server serves only its SPA allowlist; unreadable shared pages
 
 Home `/` shows account-scoped decks. Play setup's optional owned deck carries real
 revision/commander data; stale selections stay explicit, never silently switching.
-`/play/preview` shows the captured opening sample without the selected deck, a game
-record or commands. Never infer recent views, active games or results from IDs,
-revisions or dates.
+The retired `/play/preview` opens Play setup with its `?deck=`. Never infer recent
+views, active games or results from IDs, revisions or dates.
 
 `SessionProvider` sits above private live/inbox/focus providers. Local mode uses
 implicit user 1 with no legal footer/routes; hosted mode resolves cookie sessions.
@@ -118,7 +117,7 @@ server-confirmed tab tokens, visible heartbeat and compare-and-clear cleanup.
 
 Every signed-in screen, phone composition, shared page and game surface loads
 lazily; authentication, shared actions, inspection and public comparison/export
-load on request. The preview imports no SDK/session runtime. The README's
+load on request. The README's
 public-bundle check enforces the initial-visit JS budget.
 
 Navigation updates titles and focuses the rendered h1 once, after lazy/data
@@ -151,8 +150,7 @@ inspection. DESIGN owns [art](DESIGN.md#art) and [overlay focus/IME](DESIGN.md#o
 ## Game launch
 
 The first mode is one human against three automated opponents. Cookie sign-in
-grants no native seat authority, and the captured preview stays separate from
-admission, selected decks and live records.
+grants no native seat authority.
 
 `@multiverse/game/server` mounts `/api/games`; the backend owns session resolution,
 Host/Origin checks, rate limits and errors. Hosted play paces product and native

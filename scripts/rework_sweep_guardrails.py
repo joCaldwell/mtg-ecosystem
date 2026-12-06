@@ -1708,8 +1708,8 @@ def guardrails(crates):
 
 
 if __name__ == '__main__':
-    # Rust and binder guardrail counts. Lanes run this on the PR base and head;
-    # every count must stay at or below base.
+    # Rust and binder guardrail counts for one tree. scripts/review_diff.py (a gate
+    # phase) compares them with the merge base; every count must stay at or below base.
     # Usage: python3 -B scripts/rework_sweep_guardrails.py [locked-archive-name] > out.json
     import json
     import sys

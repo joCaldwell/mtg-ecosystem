@@ -89,21 +89,21 @@ def input_path(name):
     return path
 
 
-def current_compile_inputs():
+def current_compile_inputs(fixtures=FIXTURES):
     """The compile manifest named by the single registered cut."""
-    registry = json.loads((FIXTURES / 'accepted-archives.json').read_bytes())
+    registry = json.loads((fixtures / 'accepted-archives.json').read_bytes())
     if len(registry) != 1 or registry[0]['cut'] != 'r7':
         raise ValueError('expected one current R7 registration')
     newest = registry[0]['manifest_sha256']
-    matches = [path for path in sorted(FIXTURES.glob('compile-inputs-*.json'))
+    matches = [path for path in sorted(fixtures.glob('compile-inputs-*.json'))
                if json.loads(path.read_bytes()).get('archive', {}).get('headerSha256') == newest]
     if len(matches) != 1:
         raise ValueError(f'newest registered header {newest} has no unique compile inputs')
     return matches[0]
 
 
-def current_archive():
-    return input_path(json.loads(current_compile_inputs().read_bytes())['archive']['file'])
+def current_archive(fixtures=FIXTURES):
+    return input_path(json.loads(current_compile_inputs(fixtures).read_bytes())['archive']['file'])
 
 
 def select_names(names, pins):

@@ -227,6 +227,7 @@ const harnessSelfTests: CheckPhase[] = [
   { label: "check-cached-tests", command: "python3", args: ["-B", "scripts/test-check-cached.py"] },
   { label: "deck-harness-tests", command: "python3", args: ["-B", "scripts/test-engine-decks.py"] },
   { label: "rework-sweep-tests", command: "python3", args: ["-B", "scripts/test-rework-sweep.py"] },
+  { label: "review-diff-tests", command: "python3", args: ["-B", "scripts/test-review-diff.py"] },
   { label: "archive-cut-tests", command: "python3", args: ["-B", "scripts/test-archive-cut.py"] },
   { label: "stage-deck-tests", command: "python3", args: ["-B", "scripts/test-stage-deck.py"] },
   { label: "blocker-probe-tests", command: "python3", args: ["-B", "scripts/test-blocker-probe.py"] },
@@ -294,6 +295,9 @@ const archiveAgreement: CheckPhase = { label: "archive-parser", command: "node",
 // `tsc -p packages/oracle-parser` runs here, through check-cached.py so that
 // MTG_ENGINE_GATE_NO_CACHE=1 bypasses tsc's incremental build info.
 const parserTypecheck: CheckPhase = { label: "parser-typecheck", command: "python3", args: ["-B", "scripts/check-cached.py", "parser-typecheck"] };
+// Guardrail rows against the merge base with origin/main (a rise fails), plus the
+// KIR variants and SDK names added and removed. It reads the test build's mtg-server.
+export const reviewDiff: CheckPhase = { label: "review-diff", command: "python3", args: ["-B", "scripts/review_diff.py", "--built"] };
 
 export const testThreads = `--test-threads=${Math.min(os.availableParallelism(), 16)}`;
 
@@ -312,9 +316,10 @@ export const engineCheckPlans = {
       { label: "clippy", command: "cargo", args: ["clippy", ...SHAPE, "--all-targets", "--", "-D", "warnings"] },
       productionCheck,
       { label: "workspace-tests", command: "cargo", args: ["test", ...SHAPE, "--tests", "--", testThreads] },
+      reviewDiff,
       { label: "doc-tests", command: "cargo", args: ["test", ...SHAPE, "--doc", "--", testThreads] },
       ...harnessSelfTests],
-    coverage: "Everything in check:engine plus the parser typecheck and archive agreement, Clippy with warnings denied, every workspace unit, doc and integration test, and all verifier harness self-tests.",
+    coverage: "Everything in check:engine plus the parser typecheck and archive agreement, Clippy with warnings denied, every workspace unit, doc and integration test, all verifier harness self-tests, and guardrail rows at or below the merge base with origin/main.",
     omitted: "Opt-in host witnesses that need external services; whole-archive coverage; release builds; deck benches (engine:decks).",
   },
   // On demand only (Josh, 2026-12-02: no nightly run): the

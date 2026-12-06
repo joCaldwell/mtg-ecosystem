@@ -573,16 +573,22 @@ impl ContinuousKind {
         use Until as U;
         match self {
             Self::Control => matches!(until, U::EndOfTurn | U::Indefinite | U::AsLongAs { .. }),
-            Self::Pump => matches!(until, U::EndOfTurn | U::ControllerNextTurn),
+            // CR 500.5a, 511.2: "until end of combat" (Murk Dwellers).
+            Self::Pump => matches!(until, U::EndOfTurn | U::ControllerNextTurn | U::EndOfCombat),
             Self::Grant => matches!(
                 until,
                 U::EndOfTurn | U::ControllerNextTurn | U::AsLongAs { .. }
             ),
             // CR 611.2a, 400.7: with no stated duration a setter lasts
-            // while its recipient remains the same object.
+            // while its recipient remains the same object. CR 500.5a:
+            // "until end of combat" (Jade Statue).
             Self::Setter => matches!(
                 until,
-                U::EndOfTurn | U::ControllerNextTurn | U::AsLongAs { .. } | U::Indefinite
+                U::EndOfTurn
+                    | U::ControllerNextTurn
+                    | U::EndOfCombat
+                    | U::AsLongAs { .. }
+                    | U::Indefinite
             ),
             Self::PoolSubtypes => *until == U::Indefinite,
         }

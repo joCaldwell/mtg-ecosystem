@@ -10,20 +10,12 @@ the former browser exports.
 
 ## Public integration boundary
 
-- `/preview` exports router-free `OpeningTablePreview()` over the qualified captured
-  opening. The host supplies account/navigation, constrained height and deduplicated
-  React; scoped CSS Modules use `--game-*`, with no iframe, app shell,
-  auth/session/SDK runtime or host-document styles. Confirmation changes local
-  feedback only. Public declarations need no SDK-generated inputs.
-- Node-only `/verify-preview` exports `verifyPreviewFixtures()` for consumer builds,
-  checking recorded fixture hashes and capture/catalog/viewer/source binding without
-  native/SDK generation. Fixture provenance is no fresh native acceptance.
 - `/session` exports `GameSession({gameId, bootstrapFile, headingLevel, interactive})`
   over a memory-only imported File and the same-origin `/api/games/:id/native`
   endpoint with account cookies plus human seat authorization. Reload requires a
   fresh grant. `/session-qualification` supplies the pure profile/catalog/build fence.
 - Harness fixture routes are `/`, `/fixtures/opening`, `/fixtures/missing-metadata`
-  and `/fixtures/decisions`; `#table` opens the local interactive preview.
+  and `/fixtures/decisions`.
 
 ## Explicit setup
 

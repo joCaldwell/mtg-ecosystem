@@ -94,7 +94,8 @@
 
 /* Life in its ring: SEAT_LIFE in PlaySeat.tsx sets the arc and when it is low. */
 .ring { position: relative; flex: none; display: grid; place-items: center; inline-size: 2.75rem; block-size: 2.75rem; }
-.ring svg { position: absolute; inset: 0; rotate: -90deg; overflow: visible; }
+/* Only the ring's own drawing: an icon in a mark on it stays upright in its pill. */
+.ring > svg { position: absolute; inset: 0; rotate: -90deg; overflow: visible; }
 .track, .arc { fill: none; stroke-width: 3; }
 .track { stroke: var(--game-seat-track); }
 .arc { stroke: var(--game-seat-arc); stroke-linecap: round; transition: stroke var(--game-fast); }
@@ -139,6 +140,7 @@ button.lifeValue:disabled { opacity: 1; cursor: default; }
 .seat[data-shown] .name { color: var(--game-text); font-weight: 600; }
 .seat[data-out] .name { color: var(--game-muted); }
 button.name { padding: 0; border: 0; background: none; text-align: start; cursor: pointer; }
+.commander { color: var(--game-muted); font-weight: 500; }
 button.name:hover, button.name:focus-visible { color: var(--game-text); text-decoration: underline; text-underline-offset: 3px; }
 /* The player taking the turn: a dot before the name. */
 .name[data-active]::before {
@@ -239,3 +241,21 @@ button.designation:disabled { cursor: default; }
 @media (prefers-reduced-motion: reduce) {
   .seat, .step, .more, .add, .arc { transition: none; }
 }
+/* Effect marks on a player sit on the ring's stroke (its 1.28125rem
+   radius), each centred on a spot of its own: lower right first, then upper
+   right, lower left, upper left, then the sides and the bottom and top. */
+.lifeMarks { position: absolute; inset: 0; z-index: 1; pointer-events: none; }
+.lifeMarks > * {
+  --game-ring-at: 45deg;
+  position: absolute;
+  inset-inline-start: calc(50% + 1.28125rem * cos(var(--game-ring-at)));
+  inset-block-start: calc(50% + 1.28125rem * sin(var(--game-ring-at)));
+  translate: -50% -50%;
+}
+.lifeMarks > :nth-child(2) { --game-ring-at: -45deg; }
+.lifeMarks > :nth-child(3) { --game-ring-at: 135deg; }
+.lifeMarks > :nth-child(4) { --game-ring-at: -135deg; }
+.lifeMarks > :nth-child(5) { --game-ring-at: 0deg; }
+.lifeMarks > :nth-child(6) { --game-ring-at: 180deg; }
+.lifeMarks > :nth-child(7) { --game-ring-at: 90deg; }
+.lifeMarks > :nth-child(8) { --game-ring-at: -90deg; }

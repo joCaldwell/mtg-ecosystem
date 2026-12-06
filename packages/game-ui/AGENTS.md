@@ -15,8 +15,8 @@ standalone game-client harness. Read the root manual before editing.
   remain explicit. Preserve exact handle selection and keyboard focus return.
 - CSS Modules and `--game-*` tokens are scoped to `GameSurface`/component roots.
   No `:root`, body or document styles. React is a peer; hosts deduplicate it.
-- Only public package exports may be consumed from outside. Fixtures belong to a
-  separately qualified preview adapter, never this package.
+- Only public package exports may be consumed from outside. Fixtures belong to the
+  consumer, never this package.
 - Run `npm --prefix packages/game-ui run check --workspaces=false` with pinned
   Node through `scripts/engine-env.sh`; integration browser checks belong to the
   consumer. Do not start Cargo or regenerate SDK artifacts.

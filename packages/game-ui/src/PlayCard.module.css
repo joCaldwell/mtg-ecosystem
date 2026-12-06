@@ -168,6 +168,19 @@
    power/toughness in the lower-right. */
 .slot[data-tapped] > .badges { inset-block-end: calc((var(--game-h) - var(--game-w)) / 2 + .25rem); max-inline-size: calc(var(--game-h) - 3.25rem); }
 .slot[data-size='tucked'] > .badges { display: none; }
+/* On a card's art the column grows up from the art's lower-left corner,
+   clear of the type line and text box; a text-only face keeps it low. */
+.slot:not([data-tapped], [data-size='mini']):has(> .card:not([data-text])) > .badges,
+.card:not([data-text]) > .badges { inset-block-end: calc(var(--game-h) * .45); }
+/* Badges scale with the card: every length in the column is in em. */
+.badges { font-size: clamp(.625rem, calc(var(--game-w) * .085), .75rem); }
+.badges .mark, .badges .badge, .badges .count, .badges > [data-effect-mark] { font-size: 1em; }
+.badges .mark, .badges > [data-effect-mark] { min-block-size: 1.6em; }
+.badges .badge { min-block-size: 1.8em; }
+.badges .badgeBody, .badges .mark .badgeBody { padding: .25em .6em; }
+.badges .badgeIcon { font-size: 1.15em; }
+.badges > [data-effect-mark] { padding: .15em .4em; }
+.badges .count { padding: .15em .5em; }
 /* In the command zone the marks sit under the card. */
 .slot[data-size='mini']:has(> .badges) { margin-block-end: 1.75rem; }
 .slot[data-size='mini'] > .badges { inset-block-end: auto; inset-block-start: calc(100% + .3125rem); inset-inline: 0; align-items: center; max-inline-size: none; }
