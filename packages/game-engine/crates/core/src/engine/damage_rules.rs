@@ -611,11 +611,17 @@ fn prevention_kind(
             }
             Some(vec![txn.directed_damage_target(entry, *slot)?])
         }
-        Some(DamageTo::Players { players }) => {
-            let mut seats = match players {
-                PlayerExpr::EachPlayer => txn.live_players(),
-                who if who.is_you() => vec![entry.controller],
-                _ => return Err("unaudited shielded players".into()),
+        Some(
+            to @ (DamageTo::Players {
+                players: PlayerExpr::EachPlayer,
+            }
+            | DamageTo::Ref {
+                who: Ref::Controller { .. },
+            }),
+        ) => {
+            let mut seats = match to {
+                DamageTo::Ref { .. } => vec![entry.controller],
+                _ => txn.live_players(),
             };
             seats.retain(|player| txn.is_live(*player));
             seats.sort_unstable();

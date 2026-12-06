@@ -428,6 +428,14 @@ fn resolution_trigger_shell(program: &SpellProgram) -> Result<(), KirError> {
     Ok(())
 }
 
+/// A read whose value can be absent when a step resolves (CR 608.2b, 608.2h).
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum AbsentRead {
+    Ref(Ref),
+    EventMembers(EventObjectRole),
+    Players(PlayerExpr),
+}
+
 struct Walk<'a, 'e> {
     env: &'a Env<'e>,
     /// Collect references only: no scope, kind or audit judgement.
@@ -442,6 +450,9 @@ struct Walk<'a, 'e> {
     /// Variables bound by enclosing `ForEach`/`Choose` nodes, with their kind.
     bound: Vec<(u32, RefKind)>,
     bound_reads: BTreeSet<u32>,
+    /// When scanning a part amount, the reads that can be absent
+    /// ([`Walk::part_reads`]).
+    absent_reads: Option<BTreeSet<AbsentRead>>,
     /// Player binder of the current action-wise sequence.
     player_group: Option<u32>,
     /// Variables of enclosing object `Choose` nodes whose domain is
@@ -604,6 +615,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             event_reads: None,
             bound: vec![],
             bound_reads: BTreeSet::new(),
+            absent_reads: None,
             player_group: None,
             token_choices: vec![],
             graveyard_pools: vec![],
@@ -629,6 +641,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             event_reads: None,
             bound: vec![],
             bound_reads: BTreeSet::new(),
+            absent_reads: None,
             player_group: None,
             token_choices: vec![],
             graveyard_pools: vec![],
@@ -728,6 +741,19 @@ impl<'a, 'e> Walk<'a, 'e> {
                     self.bound_reads.insert(*id);
                 }
                 _ => {}
+            }
+            if let Some(reads) = &mut self.absent_reads {
+                // Present for as long as the program resolves.
+                if !matches!(
+                    reference,
+                    Ref::Source
+                        | Ref::Grantor
+                        | Ref::Controller { .. }
+                        | Ref::ActivePlayer
+                        | Ref::AnnouncedX
+                ) {
+                    reads.insert(AbsentRead::Ref(*reference));
+                }
             }
             if let Some(reads) = &mut self.event_reads {
                 match reference {
@@ -975,6 +1001,10 @@ impl<'a, 'e> Walk<'a, 'e> {
                 var,
                 condition,
             } => {
+                // A filtered measure can match no player.
+                if let Some(reads) = &mut self.absent_reads {
+                    reads.insert(AbsentRead::Players(player.clone()));
+                }
                 self.player(players)?;
                 self.bind(*var, RefKind::Player)?;
                 let outer_filter = std::mem::replace(&mut self.player_filter, true);
@@ -1093,6 +1123,9 @@ impl<'a, 'e> Walk<'a, 'e> {
         match set {
             SetExpr::EventMembers { role } if !self.scan => self.event_members(*role),
             SetExpr::EventMembers { role } => {
+                if let Some(reads) = &mut self.absent_reads {
+                    reads.insert(AbsentRead::EventMembers(*role));
+                }
                 if let Some(found) = &mut self.event_subject {
                     *found = true;
                 }
@@ -1339,6 +1372,12 @@ impl<'a, 'e> Walk<'a, 'e> {
                     "damage recipient",
                 )
                 .map(drop),
+            // CR 120.1: one player is one recipient, written as a reference
+            // for damage and prevention alike. A one-member player set would
+            // be a second form of it with another capability and tier.
+            DamageTo::Players {
+                players: PlayerExpr::Is { .. },
+            } => kind("one damaged player as a player set"),
             DamageTo::Players { players } => self.player(players),
             DamageTo::Objects { set } => self.set(set),
         }
@@ -1364,6 +1403,43 @@ impl<'a, 'e> Walk<'a, 'e> {
             }
             hit.to.iter().try_for_each(|part| self.damage_to(part))?;
             self.amount(&hit.amount)?;
+        }
+        self.part_reads(&hits.iter().map(|hit| &hit.amount).collect::<Vec<_>>())
+    }
+
+    /// CR 608.2b, 608.2h: in a step of several parts (damage hits, counter
+    /// clauses) the kernel reads an absent amount as the whole step not
+    /// performed. That is right only for a read every part's amount shares:
+    /// then no part has its information. A read only some parts make would
+    /// have to drop those parts alone, so it is refused, except the program's
+    /// only target, mandatory and a single choice, whose being illegal stops
+    /// the whole program. Every reason an amount can be absent comes from one
+    /// of these reads (core `evaluated_amount`).
+    fn part_reads(&self, amounts: &[&Amount]) -> Result<(), KirError> {
+        if self.scan || amounts.len() < 2 {
+            return Ok(());
+        }
+        let reads = amounts
+            .iter()
+            .map(|amount| {
+                let mut walk = Walk::scan(self.env, None);
+                walk.absent_reads = Some(BTreeSet::new());
+                Walk::amount(&mut walk, amount)
+                    .map_err(|_| KirError::Unaudited("part amount reads".into()))?;
+                Ok(walk.absent_reads.unwrap_or_default())
+            })
+            .collect::<Result<Vec<_>, KirError>>()?;
+        let only_target = match self.env.targets {
+            [only] if !only.announcement.optional => Some(only.slot),
+            _ => None,
+        };
+        for read in reads.iter().flatten() {
+            let shared = reads.iter().all(|part| part.contains(read));
+            let only =
+                matches!(read, AbsentRead::Ref(Ref::Target { slot }) if Some(*slot) == only_target);
+            if !shared && !only {
+                return kind("part amounts that differ in a read that can be absent (CR 608.2b)");
+            }
         }
         Ok(())
     }
@@ -1929,7 +2005,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                     self.set(on)?;
                     self.amount(amount)?;
                 }
-                Ok(())
+                self.part_reads(&parts.iter().map(|part| &part.amount).collect::<Vec<_>>())
             }
             Verb::CreateTokens {
                 controller,
