@@ -18,6 +18,16 @@ const SENTINEL: &str = record!("86ae05d6-f1ba-456d-bbc0-f35cd0d0537d");
 const DISCIPLE: &str = record!("0f052d9f-5a40-4eb9-9d8a-e01dec1db191");
 const JHOIRA: &str = record!("c803b788-4213-4fab-b841-7e5bbf66088e");
 const TWINCAST: &str = record!("8f878efc-850f-43d2-a6fe-5ea8d1dd5afb");
+const BATTLEGATE_MIMIC: &str = record!("0af189d3-4de1-483e-aac4-dd5d51a57d9c");
+const QUIRION_DRYAD: &str = record!("f42b6510-7322-4733-85ea-7ae6bd6ca8fc");
+const REKI: &str = record!("8a7d68ae-ac43-46a6-9dc8-d6b07cc0333c");
+const KURGADON: &str = record!("6ce6aed2-b959-4572-96fd-fee340d5a5ee");
+const SNAKE_PIT: &str = record!("115bd33d-4875-4014-ae9f-0052f5acdbb2");
+const MINDSPARKER: &str = record!("54866c25-b332-46c8-a2c5-1a71b702ddc0");
+const JAN_JANSEN: &str = record!("cb491d8a-2e9f-46fe-9590-44c3b4a25f1b");
+const CRASH_THROUGH: &str = record!("41c15160-ee8c-42e3-bc6c-593b8c8ae335");
+const BALEFUL_STRIX: &str = record!("37688720-03de-4eca-a82d-a0afe8d58adc");
+const QASALI_PRIDEMAGE: &str = record!("10821e37-8a83-4d8e-a12f-249a10933a22");
 
 fn stacked_triggers(game: &Game) -> usize {
     game.state
@@ -196,6 +206,91 @@ fn cast_predicates_use_the_same_public_appearance_for_either_morph() {
         observe_opponent(&game)
     });
     assert_eq!(observations[0], observations[1]);
+}
+
+#[test]
+fn cast_predicates_compose_colors_with_each_other_and_with_type() {
+    let observers = [
+        (BATTLEGATE_MIMIC, "Battlegate Mimic", 0),
+        (QUIRION_DRYAD, "Quirion Dryad", 0),
+        (SKY_SCOURER, "Sky Scourer", 0),
+        (REKI, "Reki, the History of Kamigawa", 0),
+        (KURGADON, "Kurgadon", 0),
+        (SNAKE_PIT, "Snake Pit", 1),
+        (MINDSPARKER, "Mindsparker", 1),
+    ];
+    let records = observers
+        .map(|(record, _, _)| record)
+        .into_iter()
+        .chain([JAN_JANSEN, CRASH_THROUGH, QASALI_PRIDEMAGE])
+        .collect::<Vec<_>>();
+    let mut definitions = compiled(&records, true);
+    definitions.extend(compiled(&[BALEFUL_STRIX], false));
+
+    // CR 105.2b: both required colors can be part of a larger color set,
+    // and a spell satisfying both branches of an alternative still casts once.
+    for (card, lands, expected) in [
+        (
+            "Jan Jansen, Chaos Crafter",
+            &["Mountain", "Plains", "Swamp"][..],
+            &[0, 1, 3, 5][..],
+        ),
+        ("Crash Through", &["Mountain"][..], &[1][..]),
+        ("Baleful Strix", &["Island", "Swamp"][..], &[1, 5][..]),
+        ("Qasali Pridemage", &["Forest", "Plains"][..], &[1][..]),
+        ("Birds of Paradise", &["Forest"][..], &[][..]),
+        (
+            "Thirst for Knowledge",
+            &["Island", "Island", "Island"][..],
+            &[1, 5, 6][..],
+        ),
+        ("Storm Crow", &["Island", "Island"][..], &[1, 5][..]),
+        ("Gilded Lotus", &["Island"; 5][..], &[2][..]),
+        ("Colossal Dreadmaw", &["Forest"; 6][..], &[4][..]),
+    ] {
+        let mut setup = board_with(definitions.clone(), TurnStep::PrecombatMain);
+        for (_, name, controller) in observers {
+            setup = setup.permanent_or_hand(name, controller, controller, false);
+        }
+        setup = setup.permanent_or_hand(card, 0, 0, true);
+        for &land in lands {
+            setup = setup.permanent_or_hand(land, 0, 0, false);
+        }
+
+        let mut game = Game::new(prepare(setup));
+        Driver::cast(&mut game, CardId(7));
+        Driver::pay(&mut game, &(8..8 + lands.len() as u32).collect::<Vec<_>>());
+        loop {
+            let decision = Driver::request(&mut game, 1);
+            if decision.reason == Reason::Priority {
+                break;
+            }
+            assert_eq!(decision.reason, Reason::OrderTriggers, "{card}");
+            assert_recoverable((&game).into());
+            Driver::answer(
+                &mut game,
+                1,
+                Answer::Order {
+                    order: (0..decision.candidates.len() as u32).collect(),
+                },
+            );
+        }
+        let mut sources = game
+            .state
+            .rules
+            .stack
+            .iter()
+            .filter(|entry| matches!(entry.kind, StackKind::Triggered { .. }))
+            .map(|entry| entry.source.expect("trigger's source"))
+            .collect::<Vec<_>>();
+        sources.sort_unstable();
+        let expected = expected
+            .iter()
+            .map(|&id| Driver::object(&game, id))
+            .collect::<Vec<_>>();
+        assert_eq!(sources, expected, "{card}");
+        assert_recoverable((&game).into());
+    }
 }
 
 #[test]
