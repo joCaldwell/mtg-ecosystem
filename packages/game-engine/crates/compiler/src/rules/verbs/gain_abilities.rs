@@ -66,11 +66,11 @@ pub(super) fn lower(
     duration: &ast::Duration,
 ) -> Result<Instruction, Failure> {
     uncounted(cx)?;
-    let until = match duration {
-        ast::Duration::AsLongAs(_) => None,
-        _ => continuous::until(cx, Some(duration), None),
-    }
-    .ok_or_else(|| operand("granted_ability_duration", variant(duration)))?;
+    // CR 611.2a-c: the one duration mapping; an "as long as" bound that may
+    // name the captured recipient is read again with it. The checker admits
+    // a grant's durations (`ContinuousKind::admits_until`).
+    let unread = || operand("granted_ability_duration", variant(duration));
+    let early = continuous::early_until(cx, Some(duration), &unread)?;
     let mut keywords = Vec::new();
     for ability in abilities {
         if let ast::GainedAbility::Keyword(grant) = ability
@@ -91,11 +91,12 @@ pub(super) fn lower(
         return Err(step("gain-abilities", "unsupported_keyword_list"));
     }
     let what = match what {
-        ast::EffectGainAbilitiesWhat::ObjectRef(what) => object_recipient(cx, what)?,
+        ast::EffectGainAbilitiesWhat::ObjectRef(what) => object_recipient(cx, what),
         // CR 611.2c, 608.2c: "they" is the set an earlier step captured.
-        ast::EffectGainAbilitiesWhat::Recipient(_) => card_result::recipient_result(cx, what)?
-            .ok_or_else(|| operand("grant_recipient", "step_result"))?,
+        ast::EffectGainAbilitiesWhat::Recipient(_) => card_result::recipient_result(cx, what)
+            .and_then(|set| set.ok_or_else(|| operand("grant_recipient", "step_result"))),
     };
+    let (what, until) = continuous::late_until(cx, Some(duration), early, what, &unread)?;
     Ok(cx.act(continuous::effect(
         what,
         vec![kir::Change::AddKeywords { keywords }],

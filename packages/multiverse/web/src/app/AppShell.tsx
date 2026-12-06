@@ -16,7 +16,7 @@ export function AppShell({ route, children }: { route: Route; children: ReactNod
   const { sidebarCollapsed, sidebarBusy, setSidebarCollapsed, loaded } = usePreferences();
   const tablet = useMediaQuery(PANEL_QUERY);
   const collapsed = !tablet && sidebarCollapsed;
-  const gameTable = route.page === "game-preview" || route.page === "live-game";
+  const gameTable = route.page === "live-game";
   const focused = !tablet && (gameTable || route.page === "playtest");
   return (
     <div className={tablet ? `${styles.tablet} ${gameTable ? styles.tabletGame : ""}` : `${styles.shell} ${collapsed ? styles.collapsed : ""} ${focused ? styles.focused : ""}`}>

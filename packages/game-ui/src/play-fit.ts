@@ -35,6 +35,9 @@ export interface FitInput {
   readonly opening: boolean;
   /** Every player's chip, side by side above the battlefield. */
   readonly seats?: readonly FitSeat[];
+  /** The prompt's row between the battlefield and the hand, as measured
+   * (its clearance over the hand's fan included); 0 or absent, none. */
+  readonly prompt?: number;
 }
 
 export interface FitResult {
@@ -125,13 +128,13 @@ function laneWidth(lane: FitLane, card: number): number {
   return FIT.laneInline + slots + FIT.slotGap * (lane.slots - 1) + lane.attached * FIT.tuck;
 }
 
-function handLayout(input: FitInput, band = 0): { hand: number; step: number; scroll: boolean } {
+function handLayout(input: FitInput, band = 0, most = Infinity): { hand: number; step: number; scroll: boolean } {
   const n = Math.max(1, input.hand);
   const opening = input.opening;
   const shown = Math.min(n, opening ? 7 : FIT.wide);
   const gap = opening ? FIT.openingGap : FIT.handGap;
   const room = fieldWidth(input.width) - (opening ? 0 : FIT.handCount);
-  const inPlay = handCard(input.width, input.height);
+  const inPlay = Math.min(most, handCard(input.width, input.height));
   // The opening seven fill about 60% of the free height under the band in
   // one row across the board; on most screens the board's width binds first.
   const cap = opening ? (input.height - FIT.pad * 2 - FIT.promptRoom - band) * FIT.openingShare / RATIO : inPlay;
@@ -147,17 +150,20 @@ function across(row: readonly FitLane[], card: number): number {
 }
 
 function fits(rows: FitInput['rows'], width: number, height: number, card: number): boolean {
+  return rows.every((row) => !row.length || across(row, card) <= width) && rowsHeight(rows, card) <= height;
+}
+
+/** The rows' height at this card size. Every lane renders, empty or not; an
+ * empty row keeps FIT.emptyRow (PlayTable.module.css .row) whatever the card size. */
+function rowsHeight(rows: FitInput['rows'], card: number): number {
   let used = 0, count = 0;
   for (const row of rows) {
     if (!row.length) continue;
-    if (across(row, card) > width) return false;
-    // Every lane renders, empty or not; an empty row keeps FIT.emptyRow
-    // (PlayTable.module.css .row) whatever the card size.
     const full = row.filter((lane) => lane.slots > 0);
     used += (full.length ? FIT.laneBlock + Math.max(...full.map((lane) => slotHeight(lane, card))) : FIT.emptyRow) + (count ? FIT.rowGap : 0);
     count++;
   }
-  return used <= height;
+  return used;
 }
 
 function largest(rows: FitInput['rows'], width: number, height: number, base: number): number {
@@ -230,7 +236,8 @@ export function fitCards(input: FitInput): FitResult {
   const width = fieldWidth(input.width), seatRoom = bandWidth(input.width), base = baseCard(input.width);
   const top = seats.length ? FIT.seatTop : FIT.fieldTop;
   // The hand lies on the shelf, FIT.shelf under the felt's rim.
-  const room = input.height - FIT.pad - top - FIT.inset - FIT.shelf - FIT.rowGap;
+  const room = input.height - FIT.pad - top - FIT.inset - FIT.shelf - FIT.rowGap
+    - (input.prompt ? input.prompt + FIT.rowGap : 0);
   // Seats wrap while every wrapped row holds its floors and a board with a
   // card in each row still fits under the wrapped band at its smallest;
   // otherwise they keep one row that scrolls (the band's CSS stops wrapping
@@ -245,9 +252,21 @@ export function fitCards(input: FitInput): FitResult {
   const band = bandHeight(seats, frame);
   const seatResult = { seatWidths: frame.widths, seatScroll: frame.scroll };
   // The opening hand sits under the band.
-  const hand = handLayout(input, input.opening ? band : 0);
+  let hand = handLayout(input, input.opening ? band : 0);
+  if (input.opening) return { card: base, gaps: input.rows.map((row) => row.map(() => FIT.slotGap)), ...seatResult, hand: hand.hand, handStep: hand.step, handScroll: hand.scroll };
+  // The prompt's row comes out of the board first; once the board's rows
+  // at FIT.min are still too tall, out of the hand, by at most the prompt's
+  // own height and never under FIT.handMin (a board that overflows without
+  // a prompt keeps overflowing; the prompt does not take the hand with it).
+  const board = (h: number) => room - h * RATIO - band;
+  const least = rowsHeight(input.rows, FIT.min);
+  if (input.prompt && least > board(hand.hand)) {
+    const floor = Math.max(FIT.handMin, hand.hand - Math.ceil((input.prompt + FIT.rowGap) / RATIO));
+    let most = hand.hand;
+    while (most > floor && least > board(most)) most -= 1;
+    hand = handLayout(input, 0, most);
+  }
   const result = { hand: hand.hand, handStep: hand.step, handScroll: hand.scroll };
-  if (input.opening) return { card: base, gaps: input.rows.map((row) => row.map(() => FIT.slotGap)), ...seatResult, ...result };
-  const card = largest(input.rows, width, room - hand.hand * RATIO - band, base);
+  const card = largest(input.rows, width, board(hand.hand), base);
   return { card, gaps: laneGaps(input.rows, width, card), ...seatResult, ...result };
 }

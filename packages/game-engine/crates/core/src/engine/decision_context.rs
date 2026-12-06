@@ -59,7 +59,11 @@ impl RulesTxn {
     }
 
     #[inline]
-    fn stack_description(&self, viewer: PlayerId, entry: &StackInstance) -> Option<DecisionSource> {
+    pub(in crate::engine) fn stack_description(
+        &self,
+        viewer: PlayerId,
+        entry: &StackInstance,
+    ) -> Option<DecisionSource> {
         stack_description(self, viewer, entry)
     }
 

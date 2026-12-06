@@ -3,7 +3,7 @@
 Kind: Agent rules.
 
 Read root guidance, [client contracts](../../docs/game-client.md) and [setup](README.md).
-This application owns `web/` (decision/session UI and preview), `server/`
+This application owns `web/` (decision/session UI and harness), `server/`
 (launch/recovery, native/bot lifetime and human-seat proxy) and `shared/`
 contracts; game-ui owns display, Rust owns gameplay.
 
@@ -26,19 +26,18 @@ in deck-builder. Browser code cannot import server modules.
   no executable IR, snapshots, source fetching or private fixtures.
 - `features` consumes public game-ui exports; never duplicate table components or
   import deck-builder internals, SDK example policies or compiler internals.
-- Router-free `/preview` imports no app/session/auth/SDK runtime; Node-only
-  `/verify-preview` is never imported by browser code.
+- `fixtures` binds the checked-in qualified capture for harness routes; only
+  `app` composes it.
 - Fixtures keep exact producer facts/provenance. Never invent names, printed
   characteristics, images, Oracle text, source labels or missing decision context.
 
 ## Constraints
 
-Use the README's pinned isolated installs; no package command may build Cargo,
-native schemas or SDK artifacts, and there is no default full native matrix. Use
-one explicitly qualified SDK throughout checks. A change that regenerates the
-SDK re-qualifies `sdk-qualification.json`, the schema identity and the decision
+Use the README's pinned isolated installs; no package command may build Cargo or
+native schemas (the SDK builds from its tracked schema), and there is no default
+full native matrix. A change that moves the SDK re-qualifies `sdk-qualification.json`, the schema identity and the decision
 inventory in the same PR; `check:engine` runs
-`node packages/game/scripts/check-sdk-qualification.mjs` (no dependencies). Session work keeps the
+`node packages/game/scripts/check-sdk-qualification.mjs` (SDK lock installed). Session work keeps the
 [authorization](../../docs/game-client.md#authorization-reads-and-ownership) and
 [command journal](../../docs/game-client.md#durable-command-journal) contracts
 intact. Preserve keyboard focus, reduced motion, text fallbacks and remote-update

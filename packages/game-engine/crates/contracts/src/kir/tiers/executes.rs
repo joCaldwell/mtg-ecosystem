@@ -201,7 +201,17 @@ fn program(
     event: Option<&TriggerCondition>,
     announced_x: bool,
 ) -> Result<(), String> {
-    validate_program(p, context, source_zone, event, announced_x, false, false)
+    let in_combat = event.is_some_and(TriggerCondition::only_in_combat);
+    validate_program(
+        p,
+        context,
+        source_zone,
+        event,
+        announced_x,
+        false,
+        false,
+        in_combat,
+    )
 }
 
 fn validate_program(
@@ -212,6 +222,7 @@ fn validate_program(
     announced_x: bool,
     modal: bool,
     single_cost_object: bool,
+    in_combat: bool,
 ) -> Result<(), String> {
     if p.functioning_zone != FunctioningZone::Stack
         || p.resolution != SpellResolution::Instructions
@@ -277,6 +288,7 @@ fn validate_program(
     }
     validate_target_bindings(p, Some(context), modal)?;
     let env = kir::Env {
+        in_combat,
         granted: false,
         context,
         source_zone,
@@ -446,17 +458,29 @@ fn group_leaf_shape(node: &kir::Node, member: u32) -> Option<Verb> {
         Verb::RestrictCombat {
             affects: CombatProhibitionScope::Target { target },
             ..
-        } => target,
-        Verb::PutCounters {
-            on: SetExpr::One { object },
-            amount,
-            ..
-        } => {
-            if !normalize_group_amount(amount) {
-                return None;
-            }
-            object
         }
+        | Verb::InstallRule {
+            rule:
+                kir::InstallableRule::Activation(kir::ActivationProhibition {
+                    affects: target, ..
+                }),
+            ..
+        } => target,
+        Verb::PutCounters { parts } => match parts.as_mut_slice() {
+            [
+                kir::CounterPart {
+                    on: SetExpr::One { object },
+                    amount,
+                    ..
+                },
+            ] => {
+                if !normalize_group_amount(amount) {
+                    return None;
+                }
+                object
+            }
+            _ => return None,
+        },
         Verb::Continuous {
             what: SetExpr::One { object },
             changes,
@@ -648,8 +672,10 @@ fn validate_target_bindings(
         let placement = |node: &kir::Node| {
             battlefield
                 && matches!(node,
-                    kir::Node::Do(kir::Verb::PutCounters { on: kir::SetExpr::Targets { slots }, .. })
-                        if slots.iter().copied().eq(0..count as u32))
+                    kir::Node::Do(verb @ kir::Verb::PutCounters { .. })
+                        if matches!(verb.sole_counter_part(),
+                            Some(kir::CounterPart { on: kir::SetExpr::Targets { slots }, .. })
+                                if slots.iter().copied().eq(0..count as u32)))
         };
         // CR 400.7, 608.2b-c: whole-group instructions in turn ("tap them and
         // put a stun counter on each of them"). Every one before the last
@@ -674,7 +700,16 @@ fn validate_target_bindings(
         // and the run's leaves are one action up to that slot, so a leaf that
         // reads only some members cannot silently skip the rest.
         let order_free = |node: &kir::Node| match node.verb() {
-            Some(kir::Verb::PutCounters { .. } | kir::Verb::RestrictCombat { .. }) => battlefield,
+            // CR 701.35a: each detained member's activation ban is its own
+            // rule change, so the run installs no ordering between members.
+            Some(
+                kir::Verb::PutCounters { .. }
+                | kir::Verb::RestrictCombat { .. }
+                | kir::Verb::InstallRule {
+                    rule: kir::InstallableRule::Activation(_),
+                    ..
+                },
+            ) => battlefield,
             Some(verb) if verb.temporary_modification().is_some() => battlefield,
             Some(kir::Verb::Damage { .. }) => battlefield && context == Some(Context::Spell),
             Some(kir::Verb::Move {
@@ -707,14 +742,16 @@ fn validate_target_bindings(
             || p.instructions.iter().any(|Instruction::Kernel { node, .. }| {
                 let slots = kir::target_slots(node);
                 let slot = optional as u32;
-                slots.contains(&slot) && !p.whole_target_set(node) && (slots.len() != 1
+                slots.contains(&slot) && !p.whole_target_set(node)
+                    && !node.places_without_target(slot) && (slots.len() != 1
                     || !matches!(node, kir::Node::Do(
                         kir::Verb::Destroy { what, .. }
                         | kir::Verb::Tap { what }
                         | kir::Verb::Untap { what }
                         | kir::Verb::Move { what, .. }
-                        | kir::Verb::PutCounters { on: what, .. }
                     ) if *what == kir::SetExpr::target(slot))
+                        && !matches!(node, kir::Node::Do(verb)
+                            if verb.sole_counter_part().is_some_and(|part| part.on == kir::SetExpr::target(slot)))
                         && !matches!(node, kir::Node::Do(verb)
                             if verb.temporary_modification().is_some_and(|(what, _)| *what == kir::SetExpr::target(slot)))
                         && !(optional == 0 && skips_on_absent_target(node))
@@ -1164,6 +1201,7 @@ fn activated(d: &Definition, a: &ActivatedAbility) -> Result<(), String> {
                 a.x_mana_cost,
                 false,
                 super::activation_cost_object(a),
+                a.only_in_combat(),
             )?;
         }
     }
@@ -2256,6 +2294,7 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
                     d.x_mana_cost,
                     d.modal_spell.is_some(),
                     super::spell_cost_object(variant),
+                    false,
                 )?;
             }
         }
@@ -2634,7 +2673,6 @@ mod tests {
                                 reveal: from == kir::SelectionZone::Library,
                                 from,
                                 optional: false,
-                                random: false,
                             },
                         },
                         0,
@@ -3169,10 +3207,12 @@ mod tests {
         assert!(admit_spell(&program(leaf(enter, 2), cards), false).is_err());
         // Order-free leaves need one identical action per member: a follow-up
         // leaf on member zero alone would skip the other member.
-        let counter = |slot| Verb::PutCounters {
-            on: kir::SetExpr::target(slot),
-            counter: kir::CounterKind::PlusOnePlusOne,
-            amount: kir::Amount::fixed(1),
+        let counter = |slot| {
+            Verb::put_counters(
+                kir::SetExpr::target(slot),
+                kir::CounterKind::PlusOnePlusOne,
+                kir::Amount::fixed(1),
+            )
         };
         let both = program(leaf(counter, 2), creatures.clone());
         admit_spell(&both, false).unwrap();
@@ -3187,18 +3227,20 @@ mod tests {
         mismatched.instructions[1] = Instruction::act(destroy(1), 0);
         assert!(admit_spell(&mismatched, false).is_err());
         // Erase the member slot in both the recipient and the nested amount.
-        let measured = |slot, observed| Verb::PutCounters {
-            on: kir::SetExpr::target(slot),
-            counter: kir::CounterKind::PlusOnePlusOne,
-            amount: kir::Amount::Sum {
-                terms: vec![
-                    kir::Amount::fixed(1),
-                    kir::Amount::StatOf {
-                        object: kir::Ref::Target { slot: observed },
-                        stat: kir::Stat::Power,
-                    },
-                ],
-            },
+        let measured = |slot, observed| {
+            Verb::put_counters(
+                kir::SetExpr::target(slot),
+                kir::CounterKind::PlusOnePlusOne,
+                kir::Amount::Sum {
+                    terms: vec![
+                        kir::Amount::fixed(1),
+                        kir::Amount::StatOf {
+                            object: kir::Ref::Target { slot: observed },
+                            stat: kir::Stat::Power,
+                        },
+                    ],
+                },
+            )
         };
         let mut measured_group = program(
             vec![
@@ -3216,15 +3258,17 @@ mod tests {
         );
         // A resolution-time count is never re-read once per member, even
         // when it is nested in an otherwise valid amount.
-        let counted = |slot| Verb::PutCounters {
-            on: kir::SetExpr::target(slot),
-            counter: kir::CounterKind::PlusOnePlusOne,
-            amount: kir::Amount::Half {
-                of: Box::new(kir::Amount::Count {
-                    set: kir::SetExpr::battlefield(kir::Pred::creatures()),
-                }),
-                round_up: false,
-            },
+        let counted = |slot| {
+            Verb::put_counters(
+                kir::SetExpr::target(slot),
+                kir::CounterKind::PlusOnePlusOne,
+                kir::Amount::Half {
+                    of: Box::new(kir::Amount::Count {
+                        set: kir::SetExpr::battlefield(kir::Pred::creatures()),
+                    }),
+                    round_up: false,
+                },
+            )
         };
         assert!(
             admit_spell(&program(leaf(counted, 2), creatures.clone()), false)

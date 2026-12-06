@@ -64,8 +64,16 @@ impl RulesTxn {
         &self,
         player: PlayerId,
         search: &SearchSpec,
+        maximum: u32,
     ) -> Result<SearchBounds, String> {
-        search_bounds(self, player, search)
+        search_bounds(self, player, search, maximum)
+    }
+
+    /// CR 107.1b, 701.23d: an evaluated search count. A negative count finds
+    /// nothing; a count beyond any library is as many as possible.
+    #[inline]
+    pub(in crate::engine) fn search_count(count: &Quantity) -> u32 {
+        search_count(count)
     }
 
     /// The zone of `player` a search or card choice selects from.
@@ -267,10 +275,18 @@ impl RulesTxn {
     }
 }
 
+fn search_count(count: &Quantity) -> u32 {
+    if count.is_negative() {
+        0
+    } else {
+        count.to_u32().unwrap_or(u32::MAX)
+    }
+}
 fn search_bounds(
     txn: &RulesTxn,
     player: PlayerId,
     search: &SearchSpec,
+    maximum: u32,
 ) -> Result<SearchBounds, String> {
     let mut candidates = match search.from {
         SelectionZone::Library => txn
@@ -309,11 +325,9 @@ fn search_bounds(
     });
     // The order of a library is hidden even from the searcher.
     candidates.sort();
-    let maximum = search
-        .maximum
-        .as_fixed()
-        .and_then(Quantity::to_u32)
-        .ok_or("search maximum has no audited evaluation")? as usize;
+    // CR 608.2h: the caller's maximum was determined once, when the search
+    // began, even when counted.
+    let maximum = maximum as usize;
     // CR 701.23b, d: a library search for a stated quality may fail to
     // find. A hand or graveyard choice takes as many as it can unless
     // it is optional (CR 608.2d).

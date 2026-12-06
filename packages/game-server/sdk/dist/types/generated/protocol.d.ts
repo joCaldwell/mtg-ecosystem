@@ -1,1 +1,0 @@
-export declare const PROTOCOL_VERSION: 2;

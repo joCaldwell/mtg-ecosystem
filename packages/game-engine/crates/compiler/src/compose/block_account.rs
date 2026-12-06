@@ -964,12 +964,16 @@ fn admitted_effect(effect: &ast::Effect) -> bool {
                 | E::Damage(_)
                 | E::DeclareTarget(_)
                 | E::Destroy(_)
+                | E::Detain(_)
                 | E::Discard(_)
                 | E::Discover(_)
                 | E::Draw(_)
                 | E::Exile(_)
                 | E::ExileUntil(_)
                 | E::Fight(_)
+                | E::FlipCoin(_)
+                | E::ChooseRandom(_)
+                | E::RollDice(_)
                 | E::ForEach(_)
                 | E::GainAbilities(_)
                 | E::GainControl(_)
@@ -1184,6 +1188,7 @@ fn admitted_amount(amount: &ast::Amount) -> bool {
             | A::Count(_)
             | A::CounterCount(_)
             | A::Devotion(_)
+            | A::DiceResult(_)
             | A::DistinctCount(_)
             | A::Fixed(_)
             | A::Half(_)
@@ -1207,7 +1212,7 @@ fn admitted_duration(duration: &ast::Duration) -> bool {
     use ast::Duration as D;
     matches!(
         duration,
-        D::AsLongAs(_) | D::EndOfTurn(_) | D::ThisTurn(_) | D::YourNextTurn(_)
+        D::AsLongAs(_) | D::EndOfTurn(_) | D::EndOfCombat(_) | D::ThisTurn(_) | D::YourNextTurn(_)
     )
 }
 
@@ -2037,6 +2042,13 @@ fn step_of(path: &str) -> Option<&str> {
         rest = member;
     }
     Some(&path[..path.len() - rest.len()])
+}
+
+/// The step before `step` in its own sentence's step list.
+fn previous_step(step: &str) -> Option<String> {
+    let (list, index) = step.rsplit_once("/steps/")?;
+    let index: usize = index.parse().ok()?;
+    Some(format!("{list}/steps/{}", index.checked_sub(1)?))
 }
 
 /// The list index that starts `path`, and the rest of the path.
@@ -3226,13 +3238,24 @@ impl<'a> Walker<'a> {
                 Reference::Object(ObjectRef::Rest(rest))
                     if rest.of.is_none() && rest.exclude.is_none() =>
                 {
-                    let [_] = self.refined.as_slice() else {
-                        return Err(no("rest:group"));
-                    };
+                    // CR 608.2c-d: after "choose N ... at random", the
+                    // objects of its pool the pick left.
                     let step = step_of(path).ok_or_else(|| no("rest:step"))?;
+                    let pick = previous_step(step).filter(|pick| {
+                        matches!(self.paths.effect(pick), Some(ast::Effect::ChooseRandom(_)))
+                    });
+                    let group = match pick {
+                        Some(pick) => pick,
+                        None => {
+                            let [_] = self.refined.as_slice() else {
+                                return Err(no("rest:group"));
+                            };
+                            step.to_owned()
+                        }
+                    };
                     self.refer(
                         path.to_owned(),
-                        step_result(step, StepResultRole::Remainder),
+                        step_result(group, StepResultRole::Remainder),
                     );
                 }
                 // CR 701.21a: "the sacrificed creature" is the one object
@@ -3852,6 +3875,42 @@ enum Owner {
     Bullet,
 }
 
+/// CR 706.3a: the rows of the result table the block's last step prints,
+/// with the roll's sentence and the rows' pointer.
+fn dice_table(
+    effects: &[ast::Sentence],
+) -> Option<(String, String, &[ast::DiceResultTableRowsItem])> {
+    let i = effects.len().checked_sub(1)?;
+    let j = effects[i].steps.len().checked_sub(1)?;
+    let ast::Effect::RollDice(roll) = &effects[i].steps[j] else {
+        return None;
+    };
+    let table = roll.table.as_deref()?;
+    Some((
+        format!("/effects/{i}"),
+        format!("/effects/{i}/steps/{j}/table/rows"),
+        &table.rows,
+    ))
+}
+
+/// A row's printed results ("1—9", "20", "15+") are exactly its range.
+fn printed_dice_range(printed: &str, range: &ast::DiceRange) -> bool {
+    let number = |text: &str| text.parse::<i64>().ok();
+    match range {
+        ast::DiceRange::Exact(exact) => number(printed) == Some(exact.value),
+        ast::DiceRange::Closed(closed) => printed.split_once('—').is_some_and(|(low, high)| {
+            number(low) == Some(closed.minimum) && number(high) == Some(closed.maximum)
+        }),
+        ast::DiceRange::Variant2(open) => {
+            open.range == ast::DiceRangeVariant2Range::AtLeast
+                && printed
+                    .strip_suffix('+')
+                    .is_some_and(|low| number(low) == Some(open.value))
+        }
+        ast::DiceRange::AnyOf(_) => false,
+    }
+}
+
 /// A trigger comma followed by another item in the same printed list.
 fn list_tail(after_comma: &str) -> bool {
     let Some(mut rest) = after_comma.strip_prefix(' ') else {
@@ -4085,6 +4144,35 @@ fn spans(
                     // CR 614.1a, 614.6: "... instead" completes the
                     // self-replacement step of the sentence before it.
                     folded.push((a, b, vec![format!("/effects/{}/steps/{j}", kept.len() - 1)]));
+                } else if let Some((i, j, k)) = kept_len
+                    .checked_sub(1)
+                    .filter(|_| sentence.starts_with("If "))
+                    .and_then(|i| {
+                        let j = one_step(effects.get(i)?, |step| {
+                            matches!(step, ast::Effect::FlipCoin(_))
+                        })?;
+                        let ast::Effect::FlipCoin(flip) = &effects[i].steps[j] else {
+                            return None;
+                        };
+                        let outcomes = format!("/effects/{i}/steps/{j}/outcomes/");
+                        let k = folded
+                            .iter()
+                            .filter(|(_, _, owners)| {
+                                owners.iter().any(|o| o.starts_with(&outcomes))
+                            })
+                            .count();
+                        // One printed sentence for each outcome's one sentence.
+                        (flip.outcomes.as_ref()?.get(k)?.effects.len() == 1).then_some((i, j, k))
+                    })
+                {
+                    // CR 705.2: each "If you win/lose the flip, ..." prints
+                    // the next outcome of the flip the sentence before it
+                    // prints.
+                    folded.push((
+                        a,
+                        b,
+                        vec![format!("/effects/{i}/steps/{j}/outcomes/{k}/effects/0")],
+                    ));
                 } else {
                     kept.push((a, b));
                 }
@@ -4144,7 +4232,35 @@ fn spans(
         add(start, end, Owner::Fields(fields));
     }
     let options: Vec<&str> = lines.collect();
-    if !options.is_empty() {
+    if let Some((roll, pointer, rows)) = fields.block.effects.and_then(dice_table)
+        && !options.is_empty()
+    {
+        // CR 706.3a: one printed "<results> | <instruction>" line per row;
+        // the results are the roll's table, checked here, and the
+        // instruction the row's one sentence.
+        if options.len() != rows.len() || rows.iter().any(|row| row.effects.len() != 1) {
+            return Err(no("spans:table"));
+        }
+        let mut base = header.len() + 1;
+        for (index, (line, row)) in options.iter().zip(rows).enumerate() {
+            let (range, body) = line.split_once(" | ").ok_or_else(|| no("spans:table"))?;
+            if !printed_dice_range(range, &row.range) {
+                return Err(no("spans:table-range"));
+            }
+            add(
+                base,
+                base + range.len() + " |".len(),
+                Owner::Fields(vec![roll.clone()]),
+            );
+            let start = base + range.len() + " | ".len();
+            add(
+                start,
+                start + body.trim_end().len(),
+                Owner::Fields(vec![format!("{pointer}/{index}/effects/0")]),
+            );
+            base += line.len() + 1;
+        }
+    } else if !options.is_empty() {
         if options
             .iter()
             .any(|l| !(l.starts_with("• ") || l.starts_with("+ ")))

@@ -17,7 +17,7 @@ use partition::CapturedPartition;
 mod perform;
 mod play;
 use play::PlayProgress;
-mod sampled_cards;
+mod random_choice;
 mod search;
 pub(super) use search::SearchProgress;
 
@@ -138,11 +138,13 @@ pub(super) enum StepProgress {
         amounts: Vec<Quantity>,
         recipients: Vec<TargetEntity>,
     },
-    /// CR 122.6: the step's one counter placement is being committed.
-    /// Existing counters (CR 701.34a) can also go to players.
+    /// CR 122.6, 608.2c: the step's one counter placement is being
+    /// committed. Each part's amount and recipients (in part order) were
+    /// read once at first read. Existing counters (CR 701.34a) are one part
+    /// and can also go to players.
     Counters {
-        recipients: Vec<ObjectId>,
-        amount: Quantity,
+        amounts: Vec<Quantity>,
+        recipients: Vec<Vec<ObjectId>>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         players: Vec<PlayerId>,
     },
@@ -162,10 +164,11 @@ pub(super) enum StepProgress {
         count: Quantity,
         sampling: Option<crate::engine::seat_sample::SeatSampleProgress>,
     },
-    /// CR 608.2d: use the same seeded seat stream with a once-read pool.
-    SampleCards {
+    /// CR 608.2d, 706.1: a random choice's bounded draws on the chooser's
+    /// seeded seat stream, one word per step, over a pool read once.
+    RandomChoice {
         player: PlayerId,
-        pool: Vec<ObjectId>,
+        pool: random_choice::RandomPool,
         sampling: crate::engine::seat_sample::SeatSampleProgress,
     },
     /// Members read before settling a move (CR 608.2c, 616.1), with

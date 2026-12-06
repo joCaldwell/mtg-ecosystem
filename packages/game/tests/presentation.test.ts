@@ -170,3 +170,34 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
   const twoFace: (typeof metadata.cards)[number] = { ...imaged, oracle_id: 'synthetic-two-face', faces: [imaged.faces[0]!, { ...imaged.faces[0]!, face_index: 1 }] };
   assert.equal(printedSources({ ...metadata, cards: [...metadata.cards, twoFace] }, route).has('synthetic-two-face'), false);
 });
+
+test('seat chips name each player’s commanders from the commander list', () => {
+  const isamaru = 'Isamaru, Hound of Konda', yargle = 'Yargle and Multani';
+  const partners = structuredClone(resume);
+  if (partners.state.status !== 'available') assert.fail();
+  const view = partners.state.observation.view;
+  const yargleId = view.commanders.find(c => c.history.owner === 1)!.oracle_id;
+  view.commanders.push({ ...structuredClone(view.commanders[0]!), designation: 'v0-c4', oracle_id: yargleId });
+  const table = livePlayModel(partners, metadata)!;
+  // Partners join in commander order; each opponent keeps its own.
+  assert.equal(table.player.commander, `${isamaru} & ${yargle}`);
+  assert.deepEqual(table.opponents!.map(s => s.commander), [yargle, isamaru, yargle]);
+
+  // A commander out of the command zone keeps its name on the chip.
+  const moved = structuredClone(resume);
+  if (moved.state.status !== 'available') assert.fail();
+  const object = moved.state.observation.view.objects.find(o => o.handle === 'v0-o0')!;
+  object.zone = { zone: 'graveyard', owner: 0 };
+  moved.state.observation.view.players[0]!.graveyard = [object.handle];
+  const after = livePlayModel(moved, metadata)!;
+  assert.equal(after.player.commander, isamaru);
+  assert.equal(after.piles.find(p => p.id === 'graveyard')!.top?.id, object.handle);
+
+  // A partner missing from the presentation metadata is left out; a seat
+  // with no named commander shows none.
+  const unnamed = { ...metadata, cards: metadata.cards.filter(c => c.oracle_id !== yargleId) };
+  const partial = livePlayModel(partners, unnamed)!;
+  assert.equal(partial.player.commander, isamaru);
+  assert.equal(partial.opponents![0]!.commander, undefined);
+  assert.equal(livePlayModel(partners, null)!.player.commander, undefined);
+});

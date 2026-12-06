@@ -424,8 +424,10 @@ fn stable_production(
             }
             // CR 101.2, 119.8: a resolved player rule reads no object
             // state a tap changes; each life payment it forbids is already
-            // unoffered.
+            // unoffered. A resolved activation ban is fixed to one
+            // incarnation and published on it (`activation_ban`).
             VisibleEffect::RegenerationShield { .. }
+            | VisibleEffect::ActivationProhibition { .. }
             | VisibleEffect::MoveReplacement { .. }
             | VisibleEffect::CombatProhibition { .. }
             | VisibleEffect::PreventDamage { .. }
@@ -516,6 +518,10 @@ fn static_interference(
             // (`VisibleObject::activation_ban`); the plan relies on that
             // proof only while the ban's reach can't change as sources tap.
             // A conditional ban may switch on mid-sequence, so it interferes.
+            // Only statics are enumerated here: a resolved ban
+            // (`ResolvedEffectKind::ActivationProhibition`, CR 701.35a) is
+            // fixed to one incarnation and doesn't change as sources tap, so
+            // the published `activation_ban` already covers it.
             StaticRule::ActivationProhibition(ActivationProhibition { affects, .. }) => {
                 condition.is_some()
                     || match affects {

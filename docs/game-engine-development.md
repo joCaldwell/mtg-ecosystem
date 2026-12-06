@@ -101,7 +101,8 @@ sh scripts/engine-env.sh npm run check:engine:gate
 | Command | Executes |
 | --- | --- |
 | `npm run check:engine` | Live guards, formatting, workspace `cargo check` with `mtg-core/testkit`, production `mtg-server`/`mtg-sim` check |
-| `npm run check:engine:gate` | Two-stage overlapped gate ([check-engine-fast-gate.ts](../scripts/check-engine-fast-gate.ts)): Stage 0 overlaps `cargo test --no-run` with live guards, formatting and content-stamped parser checks and harness self-tests; Stage 1 runs every expected `(package, target)` test binary directly alongside Clippy `-D warnings`, the production `mtg-server`/`mtg-sim` check and full `cargo test --doc` |
+| `npm run check:engine:gate` | Overlapped gate ([check-engine-fast-gate.ts](../scripts/check-engine-fast-gate.ts)): Stage 0 overlaps `cargo test --no-run` with live guards, formatting, stamped parser checks and harness self-tests; Stage 1 runs test binaries beside Clippy `-D warnings`, the production check, `cargo test --doc` and `review-diff` |
+| `npm run check:engine:review-diff` | [review_diff.py](../scripts/review_diff.py) alone: fails guardrail rows above the merge base; lists added/removed KIR variants and SDK names |
 | `npm run check:engine:slow` | Live guards, the `#[ignore = "slow tier"]` simulator games, and every workspace test under `MTG_RECOVERY=full`; on demand, never per PR |
 | `npm run check:engine:tooling` | Harness self-tests and live guards; no Cargo |
 
@@ -110,7 +111,7 @@ Debug commands share one feature shape (`--workspace --features
 mtg-core/testkit`) under `[profile.dev]` (`debug = 0`, `lto = "off"`), keeping
 assertions, overflow checks and panic `file:line`. Test threads keep libtest's
 default 2 MiB stack, as production threads do; the driver drops any inherited
-`RUST_MIN_STACK`, so a deeper stack fails the gate as it would in production.
+`RUST_MIN_STACK`, so deeper stacks fail.
 Stamps under `<CARGO_TARGET_DIR>/gate-stamps/` key each non-Cargo phase's
 listed files, tool executables, installed npm packages, relevant environment and
 worktree, and are written only after the end-of-run source identity matches the

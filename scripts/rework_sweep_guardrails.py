@@ -298,7 +298,12 @@ RUNTIME_BRIDGES = {
     'observed_object_capture': re.compile(
         r'\b(?:ObservedObject|binds_legacy_observed_object)\b|\.observed_object\('
     ),
-    'random_selection_cursor': re.compile(r'\brandom_discard_step\b|\brandom_search_spec\b|\bframe\.random_discard\b'),
+    # CR 608.2d: one random authority for public pools (`Choose` by
+    # `ChoiceBy::Random`); the retired search-side sampler stays gone.
+    'random_selection_cursor': re.compile(
+        r'\brandom_discard_step\b|\brandom_search_spec\b|\bframe\.random_discard\b'
+        r'|\bSampleCards\b|\bsampled_cards\b'
+    ),
     'scenario_library_fallback': re.compile(r'if let Some\(libraries\) = &self\.initial\.libraries'),
     'synthetic_leaf_program': re.compile(r'\b(?:LeafProgram|begin_kernel_leaf|rebuild_kernel_leaf)\b'),
     'replacement_order_error_text': re.compile(r'\b(?:ORDER_MARK|requested_order)\b'),
@@ -1703,8 +1708,8 @@ def guardrails(crates):
 
 
 if __name__ == '__main__':
-    # Rust and binder guardrail counts. Lanes run this on the PR base and head;
-    # every count must stay at or below base.
+    # Rust and binder guardrail counts for one tree. scripts/review_diff.py (a gate
+    # phase) compares them with the merge base; every count must stay at or below base.
     # Usage: python3 -B scripts/rework_sweep_guardrails.py [locked-archive-name] > out.json
     import json
     import sys

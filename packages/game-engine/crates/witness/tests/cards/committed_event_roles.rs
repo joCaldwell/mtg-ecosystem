@@ -342,15 +342,15 @@ fn keleth_clause() -> Definition {
     d.source_labels = None;
     let mut program = SpellProgram::instructions(SpellTiming::Instant);
     program.instructions = vec![Instruction::act(
-        Verb::PutCounters {
-            on: SetExpr::One {
+        Verb::put_counters(
+            SetExpr::One {
                 object: Ref::EventObject {
                     role: EventObjectRole::Attacked,
                 },
             },
-            counter: CounterKind::PlusOnePlusOne,
-            amount: Amount::fixed(1),
-        },
+            CounterKind::PlusOnePlusOne,
+            Amount::fixed(1),
+        ),
         0,
     )];
     d.triggered = vec![TriggeredAbility {

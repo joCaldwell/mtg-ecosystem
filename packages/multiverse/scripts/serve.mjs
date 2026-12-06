@@ -115,6 +115,7 @@ async function start({ build = true } = {}) {
 
   if (build) {
     console.log("Building the web UI…");
+    await run(process.execPath, ["../game-server/sdk/scripts/build.mjs"]);
     await run("npx", ["vite", "build", "--logLevel", "warn"]);
   }
 

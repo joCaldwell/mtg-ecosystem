@@ -16,7 +16,7 @@ export type Route =
   | { page: "inbox"; entry?: string }
   | { page: "deck"; deckId: number; review?: boolean; proposal?: number; importing?: boolean }
   | { page: "playtest"; deckId: number }
-  | { page: "play" | "game-preview"; deckId?: number }
+  | { page: "play"; deckId?: number }
   | { page: "live-game"; gameId: string }
   | { page: "shared"; slug: string }
   | { page: "user"; handle: string }
@@ -31,10 +31,11 @@ function segment(raw: string): string | null {
 export function parseRoute(pathname: string, search = ""): Route {
   const path = pathname.replace(/\/+$/, "") || "/";
   if (path === "/") return { page: "home" };
+  // The retired /play/preview keeps old bookmarks on Play.
   if (path === "/play" || path === "/play/preview") {
     const selected = new URLSearchParams(search).get("deck");
     if (selected !== null && (!/^[1-9]\d*$/.test(selected) || !Number.isSafeInteger(Number(selected)))) return { page: "missing" };
-    return { page: path === "/play" ? "play" : "game-preview", ...(selected === null ? {} : { deckId: Number(selected) }) };
+    return { page: "play", ...(selected === null ? {} : { deckId: Number(selected) }) };
   }
   const liveGame = path.match(/^\/play\/games\/([a-f0-9]{32})$/);
   if (liveGame) return { page: "live-game", gameId: liveGame[1] };
@@ -60,8 +61,7 @@ export function href(route: Route): string {
   switch (route.page) {
     case "home": return "/";
     case "decks": return "/decks";
-    case "play":
-    case "game-preview": return `/play${route.page === "game-preview" ? "/preview" : ""}${route.deckId === undefined ? "" : `?deck=${route.deckId}`}`;
+    case "play": return `/play${route.deckId === undefined ? "" : `?deck=${route.deckId}`}`;
     // A review and an import never start together; only a review names a proposal.
     case "deck": return `/deck/${route.deckId}${route.review ? "/review" : ""}${route.importing ? "?import=1" : route.review && route.proposal ? `?proposal=${route.proposal}` : ""}`;
     case "inbox": return `/inbox${route.entry ? `?${new URLSearchParams({ entry: route.entry })}` : ""}`;

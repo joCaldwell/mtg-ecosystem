@@ -1,10 +1,16 @@
-// Explicit local preparation only. Uses the SDK's locked generator/validator;
-// never starts Cargo, invokes the producer or builds SDK artifacts implicitly.
+// Local preparation. Builds the SDK from the tracked Rust export when its output
+// is stale by digest (packages/game-server/sdk/scripts/build.mjs), then uses its
+// locked generator/validator; never starts Cargo or invokes the producer.
 import { createRequire } from 'node:module';
 import { createHash } from 'node:crypto';
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import ts from 'typescript';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { checkSdkQualification } from './check-sdk-qualification.mjs';
+
+const sdkBuildScript = fileURLToPath(new URL('../../game-server/sdk/scripts/build.mjs', import.meta.url));
+if (spawnSync(process.execPath, [sdkBuildScript], { stdio: ['ignore', 'ignore', 'inherit'] }).status !== 0) process.exit(1);
 
 const sdkRequire = createRequire(new URL('../../game-server/sdk/package.json', import.meta.url));
 if (sdkRequire('json-schema-to-typescript/package.json').version !== '16.0.0') throw new Error('Install the pinned SDK generator before fixture preparation');
@@ -19,8 +25,7 @@ const { qualification, build: sdkBuild } = checkSdkQualification({ identity: fal
 for (const file of pins.files) {
   if (hash(await read(file.path)) !== file.sha256) throw new Error(`Fixture digest mismatch: ${file.path}`);
 }
-// The qualification check above compares this untracked export when present.
-const protocolBytes = await readFile(new URL('../../game-server/sdk/generated/protocol.schema.json', import.meta.url));
+const protocolBytes = await readFile(new URL('../../game-server/sdk/schema/protocol.schema.json', import.meta.url));
 if (hash(protocolBytes) !== qualification.protocol_schema_sha256) throw new Error('SDK schema is not the qualified integration schema; prepare SDK explicitly first');
 const protocol = JSON.parse(protocolBytes);
 const sdkRoot = new URL('../../game-server/sdk/', import.meta.url);
@@ -59,4 +64,4 @@ await writeFile(new URL('fixture-verification.json', generated), JSON.stringify(
   shape: opening.resume.state.observation.decision?.shape.shape,
   sdk_browser_manifest_sha256: hash(await readFile(new URL('dist/build.json', sdkRoot))),
 }, null, 2) + '\n');
-console.log('Pinned fixtures validated; producer-schema presentation declaration generated. No native/SDK build invoked.');
+console.log('Pinned fixtures validated; producer-schema presentation declaration generated. No native build invoked.');

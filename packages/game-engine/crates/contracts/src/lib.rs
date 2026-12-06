@@ -406,6 +406,13 @@ pub enum Capability {
     RetargetSpellV1,
     RegenerationShieldV1,
     ResolvedMoveReplacementV1,
+    /// CR 705: a resolving coin flip settled by the match's seeded sampler.
+    CoinFlipV1,
+    /// CR 706: a resolving die roll settled by the match's seeded sampler.
+    DiceRollV1,
+    /// CR 608.2d: objects of a public zone selected at random as the
+    /// instruction resolves, by the match's seeded sampler.
+    RandomChoiceV1,
 
     ControlledCreatureSpellCopyV1,
     TapSourceCostV1,
@@ -1519,6 +1526,18 @@ pub enum ActivationWindow {
     /// CR 102.1: a turn whose active player is another player.
     NotYourTurn,
 }
+impl ActivationWindow {
+    /// CR 506.1, 602.1b: the activation window lies inside a combat phase.
+    pub fn only_in_combat(self) -> bool {
+        match self {
+            Self::Combat | Self::EndOfCombat => true,
+            Self::YourTurn
+            | Self::YourUpkeep
+            | Self::YourTurnBeforeAttackers
+            | Self::NotYourTurn => false,
+        }
+    }
+}
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ActivatedAbility {
@@ -1572,6 +1591,14 @@ impl ActivationRestriction {
     }
 }
 impl ActivatedAbility {
+    /// CR 506.1, 602.1b: the ability can be activated only during a combat
+    /// phase.
+    pub fn only_in_combat(&self) -> bool {
+        self.restriction
+            .as_ref()
+            .and_then(|r| r.window)
+            .is_some_and(ActivationWindow::only_in_combat)
+    }
     /// CR 107.3a, 107.4e-f, 601.2f, 602.2b: the total mana cost of an
     /// activation: its fixed mana, each announced hybrid color (a 2-life
     /// Phyrexian payment adds none) and its announced X.
@@ -1643,6 +1670,10 @@ impl TriggerCondition {
             Self::Event { pattern, .. } => pattern,
         }
     }
+    /// CR 506.1: the ability triggers only during a combat phase.
+    pub fn only_in_combat(&self) -> bool {
+        self.pattern().only_in_combat()
+    }
     pub fn intervening_if(&self) -> Option<&kir::Cond> {
         match self {
             Self::Event { intervening_if, .. } => intervening_if.as_ref(),
@@ -1679,6 +1710,17 @@ pub enum BeginningStep {
     BeginningOfCombat,
     EndOfCombat,
     PostcombatMain,
+}
+impl BeginningStep {
+    /// CR 506.1: the step is part of a combat phase.
+    pub fn in_combat(self) -> bool {
+        match self {
+            Self::BeginningOfCombat | Self::EndOfCombat => true,
+            Self::PrecombatMain | Self::Upkeep | Self::Draw | Self::End | Self::PostcombatMain => {
+                false
+            }
+        }
+    }
 }
 /// CR 110.5: only battlefield permanents have tapped/untapped status.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

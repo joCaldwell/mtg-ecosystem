@@ -22,8 +22,12 @@ export const FOCUSABLE =
 
 // Fallback popovers share one Escape stack. Only the innermost surface
 // dismisses; stopImmediatePropagation also protects other capture listeners.
-export const escapeLayers: Array<() => void> = [];
+// The stack lives on the document under a registered symbol, shared with
+// game-ui's table menus.
+const ESCAPE_LAYERS = Symbol.for("mtg.escapeLayers");
 export function dismissOnEscape(close: () => void): () => void {
+  const owner = document as Document & { [ESCAPE_LAYERS]?: Array<() => void> };
+  const escapeLayers = owner[ESCAPE_LAYERS] ??= [];
   escapeLayers.push(close);
   const onKey = (event: KeyboardEvent) => {
     if (event.isComposing || event.keyCode === 229 || event.key !== "Escape" || escapeLayers.at(-1) !== close) return;

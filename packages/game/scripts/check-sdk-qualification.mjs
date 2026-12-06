@@ -1,44 +1,44 @@
-// Check that the tracked SDK bytes are the ones sdk-qualification.json pins.
-// Node builtins only: no install, generation, native invocation or writes, so
-// check:engine runs it on every engine change (scripts/check-engine-driver.ts),
-// before and without any SDK export. The schema exports (`*.schema.json`) are
-// untracked and written only by an explicit SDK verify: each is checked when
-// present and skipped when absent. Every other input is tracked and required.
-// A change that regenerates the SDK must refresh the qualification in the same
-// commit (docs/game-client.md#qualification).
+// Check that the SDK built from the tracked Rust export is the one
+// sdk-qualification.json pins. The gate runs it on every engine change
+// (scripts/check-engine-driver.ts). As a command it first builds the SDK when its
+// outputs do not match the tracked inputs by digest (always under the uncached
+// gate), then requires a `verify` receipt for this generation and source tree,
+// running `verify` when the receipt is stale. Both need the SDK's own lock
+// installed; the build names the install command when it is not.
+// A change that moves the export refreshes the schema and the pins in the same
+// commit (packages/game-server/sdk/AGENTS.md).
 //
 // Usage: node packages/game/scripts/check-sdk-qualification.mjs
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { relative } from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
-// `identity: false` skips generated/sdk-identity.ts, which prepare-fixtures
-// rewrites from the checked build.
+const client = new URL('../', import.meta.url);
+const sdk = new URL('../../game-server/sdk/', import.meta.url);
+const repo = new URL('../../../', import.meta.url);
+const hash = bytes => createHash('sha256').update(bytes).digest('hex');
+const fail = message => {
+  throw new Error(`SDK qualification: ${message}; re-pin (packages/game-server/sdk/AGENTS.md)`);
+};
+// Every input is required; absence names the file and the step that writes it.
+const bytes = (path, root = sdk, producer = 'the SDK build') => {
+  const url = new URL(path, root);
+  if (!existsSync(url)) {
+    fail(`${relative(fileURLToPath(repo), fileURLToPath(url))} is missing (written by ${producer})`);
+  }
+  return readFileSync(url);
+};
+const json = (path, root = sdk, producer) => JSON.parse(bytes(path, root, producer));
+
+// Pins only; no build, install or native invocation. `identity: false` skips
+// generated/sdk-identity.ts, which prepare-fixtures rewrites from the checked build.
 export function checkSdkQualification({ identity = true } = {}) {
-  const client = new URL('../', import.meta.url);
-  const sdk = new URL('../../game-server/sdk/', import.meta.url);
-  const repo = new URL('../../../', import.meta.url);
-  const hash = bytes => createHash('sha256').update(bytes).digest('hex');
-  const fail = message => {
-    throw new Error(`SDK qualification: ${message}; re-qualify (packages/game/README.md)`);
-  };
-  const exported = path => path.endsWith('.schema.json');
-  // A tracked input: its absence names the file and the step that writes it.
-  const bytes = (path, root = sdk, producer = 'the SDK verify') => {
-    const url = new URL(path, root);
-    if (!existsSync(url)) {
-      fail(`tracked input ${relative(fileURLToPath(repo), fileURLToPath(url))} is missing (written by ${producer}; restore it from Git)`);
-    }
-    return readFileSync(url);
-  };
-  const json = (path, root = sdk, producer) => JSON.parse(bytes(path, root, producer));
-  // An untracked schema export: checked only when an SDK verify wrote it.
-  const present = path => {
-    const url = new URL(path, sdk);
-    return existsSync(url) ? readFileSync(url) : null;
-  };
-  const qualification = json('sdk-qualification.json', client, 'the SDK re-qualification');
+  const qualification = json('sdk-qualification.json', client, 'the SDK re-pin');
+  for (const [file, pin] of [['protocol', 'protocol_schema_sha256'], ['bootstrap', 'bootstrap_schema_sha256']]) {
+    if (hash(bytes(`schema/${file}.schema.json`, sdk, 'scripts/refresh-schema.mjs')) !== qualification[pin]) fail(`schema/${file}.schema.json is not the qualified schema`);
+  }
   const buildBytes = bytes('dist/build.json');
   if (hash(buildBytes) !== qualification.sdk_build_manifest_sha256) fail('dist/build.json differs from the qualified SDK build');
   const build = JSON.parse(buildBytes);
@@ -48,36 +48,59 @@ export function checkSdkQualification({ identity = true } = {}) {
   const generation = JSON.parse(generationBytes);
   if (generation.schema_sha256 !== qualification.protocol_schema_sha256) fail('generation.json names a different protocol schema');
   if (generation.bootstrap_schema_sha256 !== qualification.bootstrap_schema_sha256) fail('generation.json names a different bootstrap schema');
-  const verification = json('generated/verification.json');
-  if (verification.generation_manifest_sha256 !== build.generation_sha256) fail('verification.json verified a different generation');
-  if (verification.generation?.schema_sha256 !== qualification.protocol_schema_sha256) fail('verification.json verified a different protocol schema');
-  for (const file of generation.files) {
-    const path = `generated/${file.path}`;
-    const content = exported(path) ? present(path) : bytes(path);
-    if (content !== null && hash(content) !== file.sha256) fail(`${path} digest mismatch`);
+  for (const file of [...generation.files, { path: 'protocol.schema.json', sha256: generation.schema_sha256 }]) {
+    if (hash(bytes(`generated/${file.path}`)) !== file.sha256) fail(`generated/${file.path} digest mismatch`);
   }
   for (const file of build.files) {
     if (hash(bytes(`dist/${file.path}`)) !== file.sha256) fail(`dist/${file.path} digest mismatch`);
   }
-  for (const source of build.sources) {
-    if (hash(bytes(source.path)) !== source.sha256) fail(`${source.path} changed after the browser build`);
-  }
-  const schema = present('generated/protocol.schema.json');
-  if (schema !== null && hash(schema) !== qualification.protocol_schema_sha256) {
-    fail('generated/protocol.schema.json is not the qualified schema');
+  for (const source of [...build.sources, ...build.package_sources, ...generation.standalone.sources]) {
+    if (hash(bytes(source.path)) !== source.sha256) fail(`${source.path} changed after the SDK build`);
   }
   const expected = `export const protocolSchemaHash = '${qualification.protocol_schema_sha256}' as const;\n`;
   if (identity && bytes('generated/sdk-identity.ts', client, 'packages/game prepare:fixtures').toString('utf8') !== expected) fail('generated/sdk-identity.ts names a different schema');
   return { qualification, build, generation };
 }
 
+// The SDK tree `verify` inventories (scripts/verify.mjs walk()).
+function sourceFiles(directory = sdk, prefix = '') {
+  return readdirSync(directory, { withFileTypes: true }).sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0).flatMap(entry => {
+    if (['generated', 'node_modules', 'dist'].includes(entry.name)) return [];
+    const path = `${prefix}${entry.name}`;
+    if (entry.isDirectory()) return sourceFiles(new URL(`${entry.name}/`, directory), `${path}/`);
+    const content = readFileSync(new URL(entry.name, directory));
+    return [{ path, bytes: content.length, sha256: hash(content) }];
+  });
+}
+// A passed `verify` (generation, strict types, SDK tests) for exactly this build.
+function receiptCurrent(build) {
+  const url = new URL('generated/verification.json', sdk);
+  if (!existsSync(url)) return false;
+  const verification = JSON.parse(readFileSync(url));
+  return verification.status === 'preliminary-sdk-checks-passed'
+    && verification.generation_manifest_sha256 === build.generation_sha256
+    && JSON.stringify(verification.source_files) === JSON.stringify(sourceFiles().sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+}
+const node = (script, label) => {
+  const result = spawnSync(process.execPath, [fileURLToPath(new URL(script, sdk))], { cwd: fileURLToPath(sdk), stdio: ['ignore', 'ignore', 'inherit'] });
+  if (result.error || result.status !== 0) fail(`${label} failed`);
+};
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  let qualification;
+  let qualification, verified = 'current';
   try {
-    ({ qualification } = checkSdkQualification());
+    node('scripts/build.mjs', 'the SDK build');
+    let build;
+    ({ qualification, build } = checkSdkQualification());
+    if (!receiptCurrent(build)) {
+      node('scripts/verify.mjs', 'SDK verify (see packages/game-server/sdk/generated/verification.log)');
+      ({ build } = checkSdkQualification());
+      if (!receiptCurrent(build)) fail('verification.json does not name this SDK build');
+      verified = 'ran';
+    }
   } catch (error) {
     console.error(error.message);
     process.exit(1);
   }
-  console.log(JSON.stringify({ sdk_qualification: 'verified', native_source: qualification.native_source, protocol_schema_sha256: qualification.protocol_schema_sha256, sdk_build_manifest_sha256: qualification.sdk_build_manifest_sha256 }));
+  console.log(JSON.stringify({ sdk_qualification: 'verified', sdk_verify: verified, native_source: qualification.native_source, protocol_schema_sha256: qualification.protocol_schema_sha256, sdk_build_manifest_sha256: qualification.sdk_build_manifest_sha256 }));
 }

@@ -1,6 +1,7 @@
 import type { Observation, SeatResume } from '@multiverse/game-server-sdk';
 import type { PlayBadge, PlayCard, PlayFace, PlayLane, PlaySeat, PlayTableModel, PlayZone } from '@multiverse/game-ui';
 import type { PresentationArtifact } from '../../../generated/presentation.d.ts';
+import { liveEffects } from './live-effects.ts';
 
 /** A player's handle on the table: their seat, as PlaySeat.id. The decision
  * layer keeps a copy (decisions/table-choice.ts); a test pins them equal. */
@@ -51,6 +52,12 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
   const ordered = others.map((player, i) => ({ player, i })).sort((a, b) => rank(a.player.player) - rank(b.player.player) || a.i - b.i)
     .map(({ player }) => player);
   const name = (player: number) => player === view.viewer ? 'You' : `Seat ${player + 1}`;
+  // Each player's commanders by their printed front face; the wire names no player.
+  const commander = (player: number) => {
+    const names = view.commanders.filter((c) => c.history.owner === player).map((c) => printed.get(c.oracle_id)?.faces[0]?.name)
+      .filter((n): n is string => Boolean(n));
+    return names.length ? { commander: names.join(' & ') } : {};
+  };
   const byHandle = new Map(view.objects.map((object) => [object.handle, object]));
   const unlistedGraveyard = new Set(view.objects.filter((object) => object.zone.zone === 'graveyard').map((object) => object.handle));
   const graveyardJoinError = 'Graveyard handles do not match the visible objects in their owners’ piles';
@@ -125,7 +132,7 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
   const seats: PlaySeat[] = ordered.map((player) => {
     const rows = lanes(player.player);
     return {
-      id: seatHandle(player.player), name: name(player.player), life: player.life, counters: badges(player), damage: [],
+      id: seatHandle(player.player), name: name(player.player), ...commander(player.player), life: player.life, counters: badges(player), damage: [],
       designations: designations(player), cards: rows.flat().flatMap((lane) => lane.cards), battlefield: rows,
       tone: tones.get(player.player)!, active: view.active === player.player,
       attackers: view.combat.filter((attack) => attack.defender === player.player).length,
@@ -150,9 +157,29 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
   const graveyard = graveyards.get(view.viewer) ?? [];
   const graveyardTop = graveyard.at(-1);
   const exile = view.objects.filter((object) => object.zone.zone === 'exile' && object.owner === view.viewer);
+  const aliases = stackAliases(view);
+  const effects = liveEffects(view.effects ?? [], {
+    viewer: view.viewer, turn: view.turn.number, active: view.active, players: view.players.map((player) => player.player), player: name,
+    object: (handle) => byHandle.has(handle) ? named(handle) : null,
+    source: (origin) => {
+      const object = origin.source.current ? byHandle.get(origin.source.current) : undefined;
+      const print = printed.get(origin.oracle_id);
+      const single = print?.faces.length === 1 ? print.faces[0] : undefined;
+      const face = object ? faceOf(object, printed, images) : null;
+      const shown = object && (object.zone.zone === 'battlefield' || object.zone.zone === 'stack');
+      return {
+        name: face?.name ?? print?.faces.map((f) => f.name).join(' // ') ?? 'Unidentified card',
+        image: face ? face.image ?? null : single?.image_url ? images(single.image_url, 'hand') : null,
+        ...(shown ? { id: aliases.get(object.handle) ?? object.handle } : {}),
+      };
+    },
+    creatures: () => view.objects.filter((object) => object.zone.zone === 'battlefield').filter((object) => object.characteristics?.kind === 'creature' || !!object.characteristics?.additional_types?.includes('creature'))
+      .map((object) => object.handle),
+    card: (handle) => aliases.get(handle) ?? handle,
+  });
   return {
     player: {
-      id: seatHandle(view.viewer), name: name(view.viewer), life: viewer?.life ?? '0', counters: viewer ? badges(viewer) : [],
+      id: seatHandle(view.viewer), name: name(view.viewer), ...commander(view.viewer), life: viewer?.life ?? '0', counters: viewer ? badges(viewer) : [],
       designations: viewer ? designations(viewer) : [], zones: [zone('command', 'Command', inZone('command', view.viewer))],
       attackers: view.combat.filter((attack) => attack.defender === view.viewer).length, active: view.active === view.viewer,
     },
@@ -166,6 +193,7 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
     ],
     stack,
     ...(decision?.reason.reason === 'opening_hand' ? { handReveal: 'full' as const } : {}),
+    ...(effects.length ? { effects } : {}),
   };
 }
 
@@ -217,10 +245,10 @@ export interface PrintedSource {
  * multi-face card is left out: which face applies is unknown without its
  * object. With no object the zone is unknown too, so the image follows the
  * private-zone rule. */
-export function printedSources(metadata: PresentationArtifact | null, images: CardImages = publicZoneImages): ReadonlyMap<string, PrintedSource> {
+export function printedSources(metadata: PresentationArtifact | null, images: CardImages = publicZoneImages, zone: ZoneName = 'hand'): ReadonlyMap<string, PrintedSource> {
   return new Map((metadata?.cards ?? []).flatMap((card) => {
     const face = card.faces.length === 1 ? card.faces[0] : undefined;
-    return face ? [[card.oracle_id, { oracle_id: card.oracle_id, name: face.name, image: face.image_url ? images(face.image_url, 'hand') : null }] as const] : [];
+    return face ? [[card.oracle_id, { oracle_id: card.oracle_id, name: face.name, image: face.image_url ? images(face.image_url, zone) : null }] as const] : [];
   }));
 }
 

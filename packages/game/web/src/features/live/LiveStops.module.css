@@ -39,7 +39,24 @@
   cursor: pointer;
 }
 .yield[data-active] { border-color: var(--game-good); background: rgb(74 222 128 / .16); }
+.tools { display: flex; align-items: center; gap: .375rem; margin-inline-start: auto; }
+.tool {
+  display: inline-flex;
+  align-items: center;
+  gap: .375rem;
+  padding: .1875rem .5rem;
+  border: 1px solid rgb(255 255 255 / .14);
+  border-radius: .3125rem;
+  background: transparent;
+  color: var(--game-muted);
+  font: inherit;
+  cursor: pointer;
+}
+.tool:hover { color: var(--game-text); border-color: rgb(255 255 255 / .28); }
+.tool[aria-expanded='true'], .tool[aria-pressed='true'] { border-color: rgb(106 163 255 / .55); background: rgb(106 163 255 / .18); color: var(--game-text); }
+.tool:focus-visible { outline: 2px solid var(--game-accent); outline-offset: 2px; }
+.count { color: var(--game-muted); font-variant-numeric: tabular-nums; }
 .cancel { color: var(--game-muted); text-decoration: underline; }
 @media (forced-colors: active) {
-  .step[data-on], .yield[data-active] { border-width: 2px; }
+  .step[data-on], .yield[data-active], .tool[aria-expanded='true'], .tool[aria-pressed='true'] { border-width: 2px; }
 }

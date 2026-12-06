@@ -16,6 +16,6 @@ its gates; `../game` owns game implementation, composed here through public expo
   inspection and resizing.
 
 The [README](README.md) owns setup and checks; no product command starts Cargo or
-regenerates native schemas/SDK. Browser checks use
+exports native schemas. Browser checks use
 [disposable actor-scoped fixtures](../deck-builder/browser-checks/README.md), never
 hosted/owner data.

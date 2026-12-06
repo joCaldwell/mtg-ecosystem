@@ -44,6 +44,7 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
     }
     txn.validate_match_state()?;
     txn.validate_phasing_state()?;
+    txn.validate_random_outcomes()?;
     if rules
         .players
         .iter()

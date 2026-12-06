@@ -835,13 +835,13 @@ pub(super) fn outlast(
     let mana = keyword_mana(keyword, "Outlast", text)?;
     let mut program = SpellProgram::instructions(SpellTiming::MainPhase);
     program.instructions.push(kernel(
-        kir::Node::Do(kir::Verb::PutCounters {
-            on: kir::SetExpr::One {
+        kir::Node::Do(kir::Verb::put_counters(
+            kir::SetExpr::One {
                 object: kir::Ref::Source,
             },
-            counter: kir::CounterKind::PlusOnePlusOne,
-            amount: kir::Amount::fixed(1),
-        }),
+            kir::CounterKind::PlusOnePlusOne,
+            kir::Amount::fixed(1),
+        )),
         block,
     ));
     Ok(ActivatedAbility {
@@ -919,7 +919,7 @@ pub(super) fn token_equipment(
             }),
             Node::Choose {
                 var: host,
-                chooser: PlayerExpr::you(Context::Triggered),
+                chooser: kir::ChoiceBy::decision(PlayerExpr::you(Context::Triggered)),
                 domain: kir::ChoiceDomain::Objects {
                     set: kir::SetExpr::LiveResult {
                         step: 0,
@@ -1127,7 +1127,6 @@ pub(super) fn typecycling(
                     reveal: true,
                     from: mtg_contracts::kir::SelectionZone::Library,
                     optional: false,
-                    random: false,
                 },
             },
             block,
@@ -2557,11 +2556,11 @@ pub(super) fn triggered(
         // attack, put a +1/+1 counter on this creature."
         "dethrone" | "training" if creature => {
             program.instructions.push(kernel(
-                Node::Do(Verb::PutCounters {
-                    on: this,
-                    counter: kir::CounterKind::PlusOnePlusOne,
-                    amount: kir::Amount::fixed(1),
-                }),
+                Node::Do(Verb::put_counters(
+                    this,
+                    kir::CounterKind::PlusOnePlusOne,
+                    kir::Amount::fixed(1),
+                )),
                 block,
             ));
             let attacker = Pred::source();
@@ -2698,11 +2697,11 @@ pub(super) fn triggered(
                     ),
             );
             program.instructions.push(kernel(
-                Node::Do(Verb::PutCounters {
-                    on: SetExpr::target(0),
-                    counter: kir::CounterKind::PlusOnePlusOne,
-                    amount: kir::Amount::fixed(1),
-                }),
+                Node::Do(Verb::put_counters(
+                    SetExpr::target(0),
+                    kir::CounterKind::PlusOnePlusOne,
+                    kir::Amount::fixed(1),
+                )),
                 block,
             ));
             EventPattern::Attacks {

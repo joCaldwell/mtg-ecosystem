@@ -223,6 +223,18 @@ impl Walk<'_, '_> {
             {
                 Ok(Tiers::EXECUTES)
             }
+            // CR 110.2a, 400.7: cards an enclosing choice took from the
+            // controller's graveyard enter under the controller's control.
+            (
+                SetExpr::Pool {
+                    pool: Ref::BoundVar { id },
+                },
+                Destination::Battlefield { controller, .. },
+            ) if self.graveyard_pools.contains(id)
+                && *controller == PlayerExpr::you(self.env.context) =>
+            {
+                Ok(Tiers::EXECUTES)
+            }
             // CR 401.4: the owner orders cards put on top or bottom of their
             // library. Only the controller's own inspected library cards are
             // admitted, so the controller is the owner and the decider.

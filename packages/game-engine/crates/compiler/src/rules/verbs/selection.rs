@@ -124,7 +124,7 @@ fn choose(cx: &StepCx<'_>, var: u32, selection: Selection) -> Instruction {
     Instruction::Kernel {
         node: kir::Node::Choose {
             var,
-            chooser: PlayerExpr::you(cx.context),
+            chooser: kir::ChoiceBy::decision(PlayerExpr::you(cx.context)),
             domain: kir::ChoiceDomain::Objects {
                 set: SetExpr::Revealed {
                     var: selection.pool,

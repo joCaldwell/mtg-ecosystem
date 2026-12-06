@@ -27,7 +27,6 @@ const results = await Promise.all([
   run('tsc:web', process.execPath, [tsc, '--noEmit']),
   run('tsc:server', process.execPath, [tsc, '-p', 'tsconfig.server.json', '--noEmit']),
   run('boundaries:web', process.execPath, ['scripts/check-boundaries.ts']),
-  run('boundaries:preview', process.execPath, ['scripts/check-preview-boundaries.ts']),
   run('boundaries:ui', process.execPath, ['../game-ui/scripts/check-boundaries.mjs']),
   run('test', process.execPath, ['--test', 'tests/*.test.ts', 'test/*.test.ts']),
   run('vite:build', process.execPath, [vite, 'build']),

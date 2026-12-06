@@ -43,36 +43,6 @@ test('captured mulligan completes by keyboard with explicit local-only confirmat
   await page.screenshot({ path: testInfo.outputPath('decision-gallery.png'), fullPage: true });
 });
 
-test('opening preview keeps a deliberate choice while inspecting and never sends it', async ({ page }, testInfo) => {
-  const requests: Request[] = [];
-  page.on('request', request => requests.push(request));
-  await page.goto('/fixtures/decisions');
-  await page.getByRole('link', { name: 'Try opening choices on the table' }).click();
-  await expect(page.getByRole('heading', { name: 'Opening hand preview', exact: true })).toBeVisible();
-  const decision = page.getByRole('region', { name: 'Opening hand', exact: true });
-  const confirm = decision.getByRole('button', { name: 'Confirm preview choice', exact: true });
-  await expect(confirm).toBeEnabled();
-  const keep = decision.getByRole('radio', { name: 'Keep hand', exact: true });
-  await keep.check();
-  const card = page.getByRole('region', { name: 'Your hand', exact: true }).getByRole('button').last();
-  await card.focus(); await page.keyboard.press('Enter');
-  const inspector = page.getByRole('complementary', { name: 'Card inspector' });
-  await expect(inspector.getByRole('heading', { name: 'Plains', exact: true })).toBeFocused();
-  await expect(decision).toHaveCount(0);
-  await page.keyboard.press('Escape'); await expect(card).toBeFocused();
-  await expect(keep).toBeChecked();
-  await confirm.click();
-  await expect(decision.getByRole('status').filter({ hasText: 'Preview confirmed: keep this hand.' })).toBeVisible();
-  await expect(page.getByRole('region', { name: 'Your hand', exact: true }).getByRole('button')).toHaveCount(7);
-  await page.screenshot({ path: testInfo.outputPath('opening-preview.png'), fullPage: true });
-  await page.reload();
-  await expect(keep).not.toBeChecked();
-  await expect(confirm).toBeEnabled();
-  expect(requests.every(request => isFixturePrint(request) ||
-    (new URL(request.url()).origin === new URL(page.url()).origin && !/\/(v1|presentation)\/|client-config/.test(request.url())))).toBe(true);
-  expect(await page.evaluate(async () => ({ local: localStorage.length, session: sessionStorage.length, databases: (await indexedDB.databases()).length }))).toEqual({ local: 0, session: 0, databases: 0 });
-});
-
 test('same-label candidates, missing metadata and supplied counts retain distinct identity', async ({ page }) => {
   await page.goto('/fixtures/decisions');
   const form = page.getByRole('group', { name: 'discard' });

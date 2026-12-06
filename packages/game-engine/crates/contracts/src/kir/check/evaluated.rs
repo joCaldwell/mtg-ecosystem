@@ -54,11 +54,21 @@ impl Walk<'_, '_> {
                 Ok(Tiers::SEARCH_HOSTING)
             }
             Evaluated::Damage { source, hits } => self.audit_evaluated_damage(source, hits),
-            Evaluated::Counters {
-                on,
-                counter,
-                amount,
-            } => self.audit_evaluated_counters(on, counter, amount),
+            // CR 122.6, 608.2c: the placement is as hosted as its least
+            // hosted part.
+            Evaluated::Counters { parts } => {
+                let mut tiers = Tiers::HOSTING;
+                for CounterPart {
+                    on,
+                    counter,
+                    amount,
+                } in parts
+                {
+                    self.audit_quantity(amount)?;
+                    tiers = tiers.meet(self.audit_evaluated_counters(on, counter, amount)?);
+                }
+                Ok(tiers)
+            }
             // CR 701.34a: the chosen permanents and players (both bound by
             // enclosing choices) get a fixed number more of each kind.
             Evaluated::ExistingCounters { amount, .. } => {
@@ -93,8 +103,9 @@ impl Walk<'_, '_> {
                 Ok(Tiers::EXECUTES)
             }
             // CR 611.2a-b, 400.7: the permission names only the exact exiled
-            // successors of an earlier step and lasts through a stated turn
-            // or while that card remains exiled.
+            // successors of an earlier step and lasts through a stated turn,
+            // while that card remains exiled, or for as long as a bound on
+            // the source or its controller holds.
             Evaluated::GrantPlay {
                 what,
                 action,
@@ -106,10 +117,14 @@ impl Walk<'_, '_> {
                         zone: ResultZone::Exile,
                         ..
                     }
-                ) && matches!(
-                    until,
-                    Until::EndOfTurn | Until::EndOfControllerNextTurn | Until::Indefinite
-                );
+                ) && match until {
+                    Until::EndOfTurn | Until::EndOfControllerNextTurn | Until::Indefinite => true,
+                    Until::AsLongAs { cond } => {
+                        self.audit_play_permission_bound(cond)?;
+                        true
+                    }
+                    _ => false,
+                };
                 let graveyard = *until == Until::EndOfTurn
                     && match what {
                         SetExpr::One {

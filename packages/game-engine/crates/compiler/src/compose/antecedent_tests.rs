@@ -154,11 +154,11 @@ fn heroic_it_names_the_targeted_source_not_the_cast_spell() {
         assert_eq!(trace, [bound(index as u32, Resolved::Source)]);
         assert_eq!(
             ability.program.instructions[0].verb(),
-            Some(&Verb::PutCounters {
-                on: SetExpr::source(),
-                counter: kir::CounterKind::PlusOnePlusOne,
-                amount: Amount::fixed(1),
-            })
+            Some(&Verb::put_counters(
+                SetExpr::source(),
+                kir::CounterKind::PlusOnePlusOne,
+                Amount::fixed(1)
+            ))
         );
     }
 }
@@ -176,11 +176,7 @@ fn it_after_a_step_naming_the_source_binds_the_source() {
         let ability = lowered.unwrap();
         assert!(matches!(
             ability.program.instructions.as_slice(),
-            [put, gain] if put.verb() == Some(&Verb::PutCounters {
-                on: SetExpr::source(),
-                counter: kir::CounterKind::PlusOnePlusOne,
-                amount: Amount::fixed(1),
-            }) && gain.verb() == Some(&Verb::Continuous {
+            [put, gain] if put.verb() == Some(&Verb::put_counters(SetExpr::source(), kir::CounterKind::PlusOnePlusOne, Amount::fixed(1))) && gain.verb() == Some(&Verb::Continuous {
                 what: SetExpr::source(),
                 changes: vec![kir::Change::AddKeywords {
                     keywords: vec![KeywordAbility::Flying],
@@ -208,11 +204,11 @@ fn acting_on_an_unmoved_target_binds_it() {
     );
     assert_eq!(
         ability.program.instructions[1].verb(),
-        Some(&Verb::PutCounters {
-            on: SetExpr::target(0),
-            counter: kir::CounterKind::Stun,
-            amount: Amount::fixed(1),
-        })
+        Some(&Verb::put_counters(
+            SetExpr::target(0),
+            kir::CounterKind::Stun,
+            Amount::fixed(1)
+        ))
     );
 }
 
@@ -256,11 +252,11 @@ fn a_later_modes_pronoun_sees_only_its_own_targets() {
     );
     assert_eq!(
         selection.instructions.last().and_then(Instruction::verb),
-        Some(&Verb::PutCounters {
-            on: SetExpr::target(1),
-            counter: kir::CounterKind::Stun,
-            amount: Amount::fixed(1),
-        })
+        Some(&Verb::put_counters(
+            SetExpr::target(1),
+            kir::CounterKind::Stun,
+            Amount::fixed(1)
+        ))
     );
     // Neighbour: without its own targeting sentence the mode's "it" still
     // names that sentence's target, which this lowering never announced, so
