@@ -111,7 +111,7 @@ Debug commands share one feature shape (`--workspace --features
 mtg-core/testkit`) under `[profile.dev]` (`debug = 0`, `lto = "off"`), keeping
 assertions, overflow checks and panic `file:line`. Test threads keep libtest's
 default 2 MiB stack, as production threads do; the driver drops any inherited
-`RUST_MIN_STACK`.
+`RUST_MIN_STACK`, so deeper stacks fail.
 Stamps under `<CARGO_TARGET_DIR>/gate-stamps/` key each non-Cargo phase's
 listed files, tool executables, installed npm packages, relevant environment and
 worktree, and are written only after the end-of-run source identity matches the

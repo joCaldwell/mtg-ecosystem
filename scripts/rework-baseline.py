@@ -176,6 +176,10 @@ def ensure(args):
             os.utime(directory)
             if not review_diff.cached_sdk_export(head):
                 # A baseline made before the export was recorded: build only the server.
+                # Fresh mtimes, as in `create`: the shared target may hold a later commit's build.
+                now = time.time()
+                for path in (directory / 'source').rglob('*'):
+                    os.utime(path, (now, now), follow_symlinks=False)
                 with locked(base / '.target.lock'):
                     built = cargo_build(directory / 'source', args.profile, SERVER_TARGETS,
                                         directory / 'source/server-build.log', base / '.target')

@@ -172,7 +172,8 @@ def count_both(base):
     """Count the base and head trees in parallel; both are counted fresh."""
     with tempfile.TemporaryDirectory(prefix='review-diff-') as scratch:
         tree = Path(scratch)
-        paths = ['packages/game-engine/crates', 'packages/game-engine/tests/fixtures']
+        # The counter also reads the crates' sibling fixtures and the repo's scripts.
+        paths = ['packages/game-engine/crates', 'packages/game-engine/tests/fixtures', 'scripts']
         archive = subprocess.Popen(['git', '-C', str(ROOT), 'archive', base, *paths], stdout=subprocess.PIPE)
         subprocess.run(['tar', '-x', '-C', str(tree)], stdin=archive.stdout, check=True)
         if archive.wait():
@@ -264,7 +265,10 @@ def cached_export(base_key, head_key, head_export, cache):
     if base_key == head_key:
         return head_export
     cached = cache / f'{base_key}.json'
-    return json.loads(cached.read_text()) if cached.is_file() else None
+    if not cached.is_file():
+        return None
+    os.utime(cached)  # pruning keeps the most recently used exports
+    return json.loads(cached.read_text())
 
 
 def sdk_changes(base, server):
@@ -315,6 +319,9 @@ def main():
         lines += [f'Guardrails: {compared} rows; ' + (f'{len(failures)} FAILED' if failures else 'none above base')]
         lines += [f'  FAIL {failure}' for failure in failures]
         lines += [f'Accepted single-producer variants ({ACCEPTED.name}):', *entry_lines] if accepted else []
+        # A count can hold while one variant gains a second producer and another loses one.
+        fresh = sorted(set(head_counts[SINGLE]['sites']) - set(base_counts[SINGLE]['sites']) - set(accepted))
+        lines += listing('Single-producer KIR variants new at head', fresh)
         added, removed = kir_variant_changes(base_counts, head_counts)
         lines += listing('KIR variants added', added) + listing('KIR variants removed', removed)
         if args.build:
