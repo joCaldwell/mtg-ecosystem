@@ -1,0 +1,50 @@
+/* The log on the side panel (PlayPanel): only a folded turn's strip of what
+   it played, and art cut from whole card images, are the log's own. */
+.strip { display: flex; align-items: center; gap: 4px; min-width: 0; overflow: hidden; white-space: nowrap; }
+.thumb {
+  flex: none;
+  inline-size: 2rem;
+  block-size: 1.5rem;
+  border-radius: 4px;
+  object-fit: cover;
+  background: var(--game-raised);
+}
+/* Another player's card: ringed in their seat's colour, inside the same box. */
+.thumb[data-seat] {
+  inline-size: calc(2rem - 3px);
+  block-size: calc(1.5rem - 3px);
+  margin-inline: 1.5px;
+  box-shadow: 0 0 0 1.5px var(--game-panel-seat);
+}
+.more {
+  display: grid;
+  flex: none;
+  place-items: center;
+  min-inline-size: 1.75rem;
+  block-size: 1.5rem;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: rgb(255 255 255 / .08);
+  color: var(--game-muted);
+  font-size: var(--game-text-small);
+  font-weight: 600;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+.hidden { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.empty { margin: 0; padding: 0 8px; color: var(--game-faint); font-size: var(--game-panel-meta); line-height: var(--game-panel-row); }
+
+/* A whole card image shows its art box: scaled so the art fills the tile. */
+.thumbArt, .chipArt { position: relative; display: block; overflow: hidden; }
+.chipArt { flex: none; inline-size: 1.5rem; block-size: 1rem; border-radius: 3px; background: var(--game-raised); }
+/* Over the chip's own image rule, which sizes an art crop. */
+.thumbArt > .artImage, .chipArt > .artImage {
+  position: absolute;
+  block-size: auto;
+  border-radius: 0;
+  object-fit: fill;
+  inset-inline-start: -10%;
+  inset-block-start: -25%;
+  inline-size: 120%;
+  max-inline-size: none;
+}

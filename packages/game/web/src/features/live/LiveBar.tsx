@@ -38,10 +38,10 @@ const SUMMARY: Partial<Record<StopStep, string>> = { beginning_combat: 'Begin co
 
 /** The live table's one top bar, built like the playtester's: the way back;
  * the turn with its steps, where a dot marks a stop for this side of the
- * turn and a click toggles it; the primary command; then Effects,
+ * turn and a click toggles it; the primary command; then Log, Effects,
  * Settings and ⋯. Combat opens into its steps while it lasts. */
 export function LiveBar({ turn, owner, step, own, setup, firstStrike, stops, onStopsChange, primary, back,
-  effects, effectMarks, onEffectMarksChange, effectsAuto, onEffectsAutoChange, menu, menuNote }: {
+  log, effects, effectMarks, onEffectMarksChange, effectsAuto, onEffectsAutoChange, menu, menuNote }: {
   readonly turn: number;
   /** Whose turn it is, as the bar says it, such as "Your turn". */
   readonly owner: string;
@@ -56,6 +56,8 @@ export function LiveBar({ turn, owner, step, own, setup, firstStrike, stops, onS
   readonly onStopsChange: (stops: PriorityStops) => void;
   readonly primary: LivePrimary;
   readonly back?: LiveBack | undefined;
+  /** The Log and Effects drawers share the table's side panel. */
+  readonly log: { readonly open: boolean; readonly id: string; readonly onToggle: () => void };
   readonly effects: { readonly count: number; readonly open: boolean; readonly id: string; readonly onToggle: () => void };
   readonly effectMarks: boolean;
   readonly onEffectMarksChange?: ((on: boolean) => void) | undefined;
@@ -108,6 +110,7 @@ export function LiveBar({ turn, owner, step, own, setup, firstStrike, stops, onS
         <Primary primary={primary} />
       </>}
       end={<>
+        <TableBarButton icon="log" label="Log" aria-expanded={log.open} aria-controls={log.open ? log.id : undefined} onClick={log.onToggle} />
         <TableBarButton icon="sparkle" label={`Effects: ${effects.count}`} title="Effects" badge={effects.count || undefined}
           aria-expanded={effects.open} aria-controls={effects.open ? effects.id : undefined} onClick={effects.onToggle} />
         <TableBarRule />

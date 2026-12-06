@@ -2,7 +2,7 @@ import type { PaymentAdviceResponse, PublicManifest, SeatResume, StreamPage } fr
 import type { PresentationArtifact } from '../../../generated/presentation.d.ts';
 import type { ExternalStore } from './contracts.ts';
 import { CommandLifecycle, disabledCommand, journalBinding, type CommandContext, type CommandEffects, type CommandSnapshot, type DecisionIntent } from './command.ts';
-import { checkManifest, immutable, resumeRead, streamRead, SessionFailure, type FailureKind, type ReadBinding } from './read-state.ts';
+import { checkManifest, extendTrail, immutable, resumeRead, streamRead, SessionFailure, type FailureKind, type ReadBinding, type TrailStep } from './read-state.ts';
 import { MAX_READ_RETRY_MS } from './retry.ts';
 
 export interface ReadTransport {
@@ -31,12 +31,14 @@ export interface ReadSnapshot {
   readonly connection: Connection;
   readonly binding: ReadBinding | null;
   readonly read: SeatResume | null;
+  /** The committed views behind `read`, newest last (`extendTrail`). */
+  readonly trail: readonly TrailStep[];
   readonly metadata: PresentationArtifact | null;
   readonly metadataMissing: boolean;
   readonly retry: number;
   readonly failure: FailureKind | null;
 }
-const empty = (): ReadSnapshot => immutable({ command: disabledCommand(), connection: 'idle', binding: null, read: null, metadata: null, metadataMissing: false, retry: 0, failure: null });
+const empty = (): ReadSnapshot => immutable({ command: disabledCommand(), connection: 'idle', binding: null, read: null, trail: [], metadata: null, metadataMissing: false, retry: 0, failure: null });
 let nextIncarnation = 0;
 interface VerifiedReads { readonly manifest: PublicManifest; readonly metadata: PresentationArtifact | null }
 interface Run {
@@ -148,7 +150,7 @@ export class ReadSession<Input> implements ExternalStore<ReadSnapshot> {
             if (!this.#current(run)) return;
             verified = assets;
             const { metadata } = assets;
-            this.#update({ read, metadata, metadataMissing: metadata === null });
+            this.#update({ read, trail: extendTrail(this.#snapshot.trail, read), metadata, metadataMissing: metadata === null });
             if (commands && !run.commands) {
               run.commandsBinding = journalBinding(binding, commands.protocol);
               run.commands = new CommandLifecycle({ effects: commands, binding: run.commandsBinding, signal,
@@ -181,7 +183,8 @@ export class ReadSession<Input> implements ExternalStore<ReadSnapshot> {
             }
             finally { if (run.pollCancel === pollCancel) run.pollCancel = null; }
             if (!this.#current(run)) return;
-            this.#update({ read: streamRead(binding, current, page) });
+            const read = streamRead(binding, current, page);
+            this.#update({ read, trail: extendTrail(this.#snapshot.trail, read, page) });
           }
           // A successful recovery resume alone cannot renew the retry budget:
           // the next poll may still fail. Only a successful stream read does.
@@ -226,7 +229,7 @@ export class ReadSession<Input> implements ExternalStore<ReadSnapshot> {
       if (this.#current(run)) {
         const kind = error instanceof SessionFailure ? error.kind : this.#effects.classify(error);
         const clear = ['unauthorized', 'incompatible', 'invalid-file'].includes(kind);
-        this.#update({ connection: kind, failure: kind, ...(clear ? { read: null, metadata: null } : {}) });
+        this.#update({ connection: kind, failure: kind, ...(clear ? { read: null, trail: [], metadata: null } : {}) });
       }
     } finally { this.#finish(run); }
   };

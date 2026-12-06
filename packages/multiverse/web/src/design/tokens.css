@@ -417,9 +417,8 @@
   --tap-control-size: 28px;
   --playtest-number-w: 64px;
   /* The playtest bar's look is game-ui's (`TableBar`); its drawers reuse
-     the step height, the pressed tile and Next turn's white. */
+     the step height and Next turn's white. */
   --playtest-step-h: 30px;
-  --playtest-press: rgb(255 255 255 / .08);
   --playtest-go: #ececec;
   --playtest-go-ink: #0b0b0b;
   /* A save that failed. */
@@ -428,7 +427,4 @@
   --playtest-back: #2a2016;
   --playtest-back-stripe: #241b12;
   --playtest-back-edge: #120d08;
-  /* The log's folded-turn thumbnails; the panel itself is game-ui's (--game-panel-*). */
-  --playtest-log-thumb-w: 2rem;
-  --playtest-log-thumb-h: 1.5rem;
 }
