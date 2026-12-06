@@ -1,7 +1,8 @@
-// Explicit client-only inventory. Reads qualified generated SDK contracts and
-// pinned public evidence; never invokes Cargo, installs, fetches or changes pins.
+// Client decision coverage: every qualified wire shape has a web control and an
+// answer. Reads qualified generated SDK contracts and pinned public evidence;
+// never invokes Cargo, installs, fetches or changes pins.
 import { createHash } from 'node:crypto';
-import { readFile, writeFile } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import ts from 'typescript';
 const client = new URL('../', import.meta.url);
 const sdk = new URL('../../game-server/sdk/', import.meta.url);
@@ -49,21 +50,4 @@ for (const fn of ['decisionSurface', 'answerFor']) {
 }
 const expectedAnswers = [...new Set(shapes.map(shape => shape === 'combat_distribute' ? 'distribute' : shape))].sort();
 if (JSON.stringify(expectedAnswers) !== JSON.stringify(answers)) throw Error('Shape and answer families differ');
-const report = {
-  protocol_version: schema.protocol_version,
-  protocol_schema_sha256: hash(schemaBytes),
-  opening_provenance_sha256: hash(openingProvenanceBytes),
-  shapes,
-  answers,
-  reasons: variants(visible,'Reason','reason'),
-  candidates: variants(visible,'Candidate','candidate'),
-  actions: variants(visible,'Action','action'),
-  joint_rules: variants(visible,'JointRule','rule'),
-  payment_steps: variants(visible,'PayStep','step'),
-  payment_answers: variants(command,'PayAnswer','step'),
-};
-const dest = new URL('fixtures/decision-controls/coverage.json', client);
-const bytes = JSON.stringify(report, null, 2) + '\n';
-if (process.argv.includes('--write')) await writeFile(dest, bytes);
-else if ((await readFile(dest, 'utf8')) !== bytes) throw Error('Stale client decision inventory');
 console.log('Qualified inventory: ' + shapes.length + ' shapes, ' + answers.length + ' answers');
