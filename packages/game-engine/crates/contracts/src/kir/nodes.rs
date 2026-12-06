@@ -657,11 +657,16 @@ impl Node {
             verb if let Some((what, _)) = verb.temporary_modification() => one(what)?,
             Verb::Damage {
                 source: Ref::Source,
-                to: DamageTo::Ref {
-                    who: Ref::Target { slot },
+                hits,
+            } => match hits.as_slice() {
+                [DamageHit { to, .. }] => match to.as_slice() {
+                    [DamageTo::Ref {
+                        who: Ref::Target { slot },
+                    }] => *slot,
+                    _ => return None,
                 },
-                ..
-            } => *slot,
+                _ => return None,
+            },
             Verb::RestrictCombat {
                 affects:
                     CombatProhibitionScope::Target {

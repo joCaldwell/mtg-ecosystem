@@ -27,24 +27,33 @@ struct SetDamage<'a> {
     amount: &'a kir::Amount,
 }
 
+/// CR 120.2: the damage clauses of a damage instruction, each with its
+/// own amount.
+fn damage_hits(instruction: &I) -> &[kir::DamageHit] {
+    match instruction {
+        kernel!(Damage { hits, .. }) => hits,
+        _ => &[],
+    }
+}
+
+/// CR 608.2h: a damage instruction of one board-wide clause.
+fn set_damage(instruction: &I) -> Option<SetDamage<'_>> {
+    match damage_hits(instruction) {
+        [hit] => set_damage_hit(hit),
+        _ => None,
+    }
+}
+
 /// CR 608.2h: damage to every member of board-wide creature sets and,
 /// optionally, each player.
-fn set_damage(instruction: &I) -> Option<SetDamage<'_>> {
-    let kernel!(Damage { to, amount, .. }) = instruction else {
-        return None;
-    };
-    let parts = match to {
-        kir::DamageTo::Ref { .. } => return None,
-        kir::DamageTo::All { parts } => parts.as_slice(),
-        part => std::slice::from_ref(part),
-    };
+fn set_damage_hit(hit: &kir::DamageHit) -> Option<SetDamage<'_>> {
     let mut damage = SetDamage {
         sets: vec![],
         each_player: false,
         selective_players: None,
-        amount,
+        amount: &hit.amount,
     };
-    for part in parts {
+    for part in &hit.to {
         match part {
             kir::DamageTo::Objects { set } => damage.sets.push(set),
             kir::DamageTo::Players {
@@ -103,14 +112,14 @@ fn visible_event_player(
 use mtg_core::{PermittedView, StackHandle, VisibleEntityTarget, VisibleObject, VisibleStackEntry};
 
 fn announced_x(instruction: &I) -> bool {
-    matches!(
+    damage_hits(instruction)
+        .iter()
+        .any(|hit| matches!(hit.amount, announced_x!()))
+        || matches!(
         instruction,
         kernel!(Draw {
             player: kir::PlayerExpr::Is { .. },
             amount: announced_x!()
-        }) | kernel!(Damage {
-            amount: announced_x!(),
-            ..
         }) | kernel!(Mill {
             player: target_player!(_),
             amount: announced_x!()
@@ -734,15 +743,16 @@ impl Strategy<'_> {
             let Some((d, p)) = self.entry_program(v, s) else {
                 continue;
             };
-            for i in &p.instructions {
-                match i {
-                    kernel!(Damage {
-                        to: kir::DamageTo::Ref {
-                            who: kir::Ref::Target { slot: target_slot }
-                        },
-                        amount: fixed!(amount),
-                        ..
-                    }) => {
+            for hit in p.instructions.iter().flat_map(damage_hits) {
+                match (hit.to.as_slice(), &hit.amount) {
+                    (
+                        [
+                            kir::DamageTo::Ref {
+                                who: kir::Ref::Target { slot: target_slot },
+                            },
+                        ],
+                        fixed!(amount),
+                    ) => {
                         if s.entity_targets
                             .get(*target_slot as usize)
                             .is_some_and(|t| entity_matches(t, target))
@@ -750,7 +760,21 @@ impl Strategy<'_> {
                             damage.add(amount);
                         }
                     }
-                    i if let Some(set_damage) = set_damage(i) => {
+                    // CR 120.3a: a clause dealing damage to its controller.
+                    (
+                        [
+                            kir::DamageTo::Ref {
+                                who: kir::Ref::Controller { .. },
+                            },
+                        ],
+                        fixed!(amount),
+                    ) => {
+                        if matches!(target, PlayerTargetEntity::Player { player } if *player == s.controller)
+                        {
+                            damage.add(amount);
+                        }
+                    }
+                    _ if let Some(set_damage) = set_damage_hit(hit) => {
                         let hit = match target {
                             PlayerTargetEntity::Player { player } => set_damage_hits_player(
                                 v,
@@ -934,25 +958,28 @@ impl Strategy<'_> {
                 c.has_type(CardKind::Creature) && c.power.as_ref().is_some_and(|p| p <= &1.into())
             })
     }
+    /// The amount of the clause that names a damage target.
     fn damage_amount(&self, v: &PermittedView, p: &SpellProgram) -> Quantity {
         p.instructions
             .iter()
-            .find_map(|i| match i {
-                kernel!(Damage {
-                    to: kir::DamageTo::Ref {
-                        who: kir::Ref::Target { slot: _ }
-                    },
-                    amount: fixed!(amount),
-                    ..
-                }) => Some(amount.clone()),
-                kernel!(Damage {
-                    to: kir::DamageTo::Ref {
-                        who: kir::Ref::Target { slot: _ }
-                    },
-                    amount: announced_x!(),
-                    ..
-                }) => v.stack.last()?.x.clone(),
-
+            .flat_map(damage_hits)
+            .find_map(|hit| match (hit.to.as_slice(), &hit.amount) {
+                (
+                    [
+                        kir::DamageTo::Ref {
+                            who: kir::Ref::Target { slot: _ },
+                        },
+                    ],
+                    fixed!(amount),
+                ) => Some(amount.clone()),
+                (
+                    [
+                        kir::DamageTo::Ref {
+                            who: kir::Ref::Target { slot: _ },
+                        },
+                    ],
+                    announced_x!(),
+                ) => v.stack.last()?.x.clone(),
                 _ => None,
             })
             .unwrap_or_default()

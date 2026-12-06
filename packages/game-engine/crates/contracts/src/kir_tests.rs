@@ -1637,13 +1637,13 @@ fn damage_recipients_read_only_a_step_results_player() {
                 player: you.clone(),
                 amount: Amount::fixed(1),
             }),
-            Node::Do(Verb::Damage {
-                source: Ref::Source,
-                to: DamageTo::Ref {
+            Node::Do(Verb::damage(
+                Ref::Source,
+                DamageTo::Ref {
                     who: Ref::StepResult { step: 0, role },
                 },
-                amount: Amount::fixed(1),
-            }),
+                Amount::fixed(1),
+            )),
         ])
     };
     assert!(check(&to(StepRole::Player), &spell(&[])).is_ok());
@@ -3988,11 +3988,11 @@ fn performed_reflexive_triggers_read_only_the_adjacent_own_action() {
             player: you(),
             amount: Amount::fixed(1),
         },
-        Verb::Damage {
-            source: Ref::Source,
-            to: DamageTo::Players { players: you() },
-            amount: Amount::fixed(2),
-        },
+        Verb::damage(
+            Ref::Source,
+            DamageTo::Players { players: you() },
+            Amount::fixed(2),
+        ),
         Verb::Move {
             what: SetExpr::One {
                 object: Ref::Source,

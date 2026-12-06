@@ -380,13 +380,13 @@ fn rider(effect: &ast::Effect) -> Result<kir::Node, Failure> {
                 }
                 && matches!(to.as_ref(), ast::DamageTarget::Player(to) if matches!(to.r#ref.as_ref(), ast::PlayerRef::You(_)))
             {
-                return Ok(kir::Node::Do(Verb::Damage {
-                    source: kir::Ref::Source,
-                    to: kir::DamageTo::Ref { who: controller() },
-                    amount: Amount::Fixed {
+                return Ok(kir::Node::Do(Verb::damage(
+                    kir::Ref::Source,
+                    kir::DamageTo::Ref { who: controller() },
+                    Amount::Fixed {
                         value: fixed_positive_amount(amount)?,
                     },
-                }));
+                )));
             }
             let ast::Effect::Variant99(life) = effect else {
                 return Err(unsupported("mana", "unsupported mana ability rider"));

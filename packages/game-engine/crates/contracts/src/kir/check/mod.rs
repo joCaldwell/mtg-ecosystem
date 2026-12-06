@@ -1312,13 +1312,30 @@ impl<'a, 'e> Walk<'a, 'e> {
                 .map(drop),
             DamageTo::Players { players } => self.player(players),
             DamageTo::Objects { set } => self.set(set),
-            DamageTo::All { parts } => {
-                if parts.is_empty() {
-                    return kind("empty damage recipients");
-                }
-                parts.iter().try_for_each(|part| self.damage_to(part))
-            }
         }
+    }
+
+    /// CR 115.3, 120.2: each hit names at least one recipient part, and at
+    /// most one part of each kind; same-kind parts fold into one union.
+    fn damage_hits(&mut self, hits: &[DamageHit]) -> Result<(), KirError> {
+        if hits.is_empty() {
+            return kind("empty damage hits");
+        }
+        for hit in hits {
+            if hit.to.is_empty() {
+                return kind("empty damage recipients");
+            }
+            let count = |want: fn(&DamageTo) -> bool| hit.to.iter().filter(|part| want(part)).count();
+            if count(|part| matches!(part, DamageTo::Objects { .. })) > 1
+                || count(|part| matches!(part, DamageTo::Players { .. })) > 1
+                || count(|part| matches!(part, DamageTo::Ref { .. })) > 1
+            {
+                return kind("same-kind damage recipient parts");
+            }
+            hit.to.iter().try_for_each(|part| self.damage_to(part))?;
+            self.amount(&hit.amount)?;
+        }
+        Ok(())
     }
 
     fn destination(&mut self, to: &Destination) -> Result<(), KirError> {
@@ -1752,14 +1769,13 @@ impl<'a, 'e> Walk<'a, 'e> {
                 self.expect(second, &[RefKind::Object], "second fighter")
                     .map(|_| ())
             }
-            Verb::Damage { source, to, amount } => {
+            Verb::Damage { source, hits } => {
                 // CR 120.1: a spell can deal damage as its own source. This
                 // attribution does not select the spell as a permanent.
                 if *source != Ref::Source {
                     self.expect(source, &[RefKind::Object], "damage source")?;
                 }
-                self.damage_to(to)?;
-                self.amount(amount)
+                self.damage_hits(hits)
             }
             Verb::Destroy { what, .. }
             | Verb::Tap { what }
@@ -3505,7 +3521,7 @@ fn verb_capabilities(verb: &Verb, out: &mut BTreeSet<Capability>) {
         Verb::Fight { .. } => {
             out.extend([Capability::FightV1, Capability::NoncombatDamageV1]);
         }
-        Verb::Damage { to, amount, .. } => damage::capabilities(to, amount, out),
+        Verb::Damage { hits, .. } => damage::capabilities(hits, out),
         Verb::Destroy { what, .. } => destroy::capabilities(what, out),
         Verb::Counter { .. } => {
             out.insert(Capability::CounterStackObjectV1);

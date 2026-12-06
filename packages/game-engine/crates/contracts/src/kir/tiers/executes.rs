@@ -431,11 +431,13 @@ fn group_leaf_shape(node: &kir::Node, member: u32) -> Option<Verb> {
     }
     let mut verb = node.verb()?.clone();
     let recipient = match &mut verb {
-        Verb::Damage {
-            to: DamageTo::Ref { who },
-            amount,
-            ..
-        } => {
+        Verb::Damage { hits, .. } => {
+            let [kir::DamageHit { to, amount }] = hits.as_mut_slice() else {
+                return None;
+            };
+            let [DamageTo::Ref { who }] = to.as_mut_slice() else {
+                return None;
+            };
             if !normalize_group_amount(amount) {
                 return None;
             }
@@ -2509,10 +2511,12 @@ mod tests {
         Instruction::act(
             kir::Verb::Damage {
                 source: kir::Ref::Source,
-                to: kir::DamageTo::Ref {
-                    who: kir::Ref::Target { slot: 0 },
-                },
-                amount: kir::Amount::fixed(1),
+                hits: vec![kir::DamageHit {
+                    to: vec![kir::DamageTo::Ref {
+                        who: kir::Ref::Target { slot: 0 },
+                    }],
+                    amount: kir::Amount::fixed(1),
+                }],
             },
             0,
         )
@@ -2724,10 +2728,12 @@ mod tests {
         );
         let damage = kir::Node::Do(Verb::Damage {
             source: kir::Ref::Source,
-            to: kir::DamageTo::Ref {
-                who: kir::Ref::controller(Context::Activated),
-            },
-            amount: kir::Amount::Fixed { value: 1.into() },
+            hits: vec![kir::DamageHit {
+                to: vec![kir::DamageTo::Ref {
+                    who: kir::Ref::controller(Context::Activated),
+                }],
+                amount: kir::Amount::Fixed { value: 1.into() },
+            }],
         });
         let pain = mana(
             ManaProduction::Choose {
