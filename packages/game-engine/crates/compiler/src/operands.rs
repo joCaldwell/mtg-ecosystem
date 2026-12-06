@@ -2511,6 +2511,12 @@ pub(crate) fn bind_printed_target(
         target.filter = filter;
         return Ok(slot);
     }
+    // CR 120.1a, 120.3h: a battle is a damage recipient of its own kind.
+    // Battle cards are not admitted, so a printed battle alternative is
+    // rejected here rather than dropped from the recipient filter.
+    if requirement == TargetRequirement::DamageRecipient && names_battle(printed) {
+        return Err(operand("damage_recipient", "battle"));
+    }
     // CR 115.1, 120.3: "target player or planeswalker" is an entity domain.
     if requirement == TargetRequirement::DamageRecipient
         && !optional
@@ -2554,6 +2560,17 @@ pub(crate) fn bind_printed_target(
     target.filter = Some(filter);
     target.announcement.distinct_from = distinct_from.into_iter().collect();
     Ok(slot)
+}
+
+/// The filter or one of its `allOf`/`anyOf` children prints the battle type.
+fn names_battle(filter: &ast::ObjectFilter) -> bool {
+    filter.types.iter().flatten().any(|kind| kind == "battle")
+        || filter
+            .all_of
+            .iter()
+            .chain(&filter.any_of)
+            .flatten()
+            .any(names_battle)
 }
 
 /// CR 109.2–b: the spell arm is bare. A permanent predicate must belong to

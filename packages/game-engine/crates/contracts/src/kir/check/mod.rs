@@ -1325,7 +1325,8 @@ impl<'a, 'e> Walk<'a, 'e> {
             if hit.to.is_empty() {
                 return kind("empty damage recipients");
             }
-            let count = |want: fn(&DamageTo) -> bool| hit.to.iter().filter(|part| want(part)).count();
+            let count =
+                |want: fn(&DamageTo) -> bool| hit.to.iter().filter(|part| want(part)).count();
             if count(|part| matches!(part, DamageTo::Objects { .. })) > 1
                 || count(|part| matches!(part, DamageTo::Players { .. })) > 1
                 || count(|part| matches!(part, DamageTo::Ref { .. })) > 1

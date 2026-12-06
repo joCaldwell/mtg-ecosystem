@@ -116,21 +116,21 @@ fn announced_x(instruction: &I) -> bool {
         .iter()
         .any(|hit| matches!(hit.amount, announced_x!()))
         || matches!(
-        instruction,
-        kernel!(Draw {
-            player: kir::PlayerExpr::Is { .. },
-            amount: announced_x!()
-        }) | kernel!(Mill {
-            player: target_player!(_),
-            amount: announced_x!()
-        }) | kernel!(GainLife {
-            amount: mtg_contracts::announced_x!(),
-            ..
-        }) | kernel!(LoseLife {
-            amount: mtg_contracts::announced_x!(),
-            ..
-        })
-    )
+            instruction,
+            kernel!(Draw {
+                player: kir::PlayerExpr::Is { .. },
+                amount: announced_x!()
+            }) | kernel!(Mill {
+                player: target_player!(_),
+                amount: announced_x!()
+            }) | kernel!(GainLife {
+                amount: mtg_contracts::announced_x!(),
+                ..
+            }) | kernel!(LoseLife {
+                amount: mtg_contracts::announced_x!(),
+                ..
+            })
+        )
 }
 
 fn entity_matches(visible: &VisibleEntityTarget, target: &PlayerTargetEntity) -> bool {

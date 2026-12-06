@@ -444,16 +444,20 @@ impl Walk<'_, '_> {
             return Ok(false);
         }
         Ok(match to {
-            [DamageTo::Ref {
-                who: Ref::Target { slot },
-            }] => self.reviewed_damage_target(*slot)?,
-            [DamageTo::Ref {
-                who:
-                    Ref::Controller { .. }
-                    | Ref::EventPlayer {
-                        role: EventPlayerRole::ActivatingPlayer,
-                    },
-            }] => true,
+            [
+                DamageTo::Ref {
+                    who: Ref::Target { slot },
+                },
+            ] => self.reviewed_damage_target(*slot)?,
+            [
+                DamageTo::Ref {
+                    who:
+                        Ref::Controller { .. }
+                        | Ref::EventPlayer {
+                            role: EventPlayerRole::ActivatingPlayer,
+                        },
+                },
+            ] => true,
             _ => false,
         })
     }

@@ -94,7 +94,11 @@ pub(super) fn replace_target_with_each(definition: &Definition) -> Result<SpellP
                 who: Ref::Target { slot },
             }] if *slot == target.slot)) =>
         {
-            Verb::damage(Ref::Source, DamageTo::Objects { set: each }, hits[0].amount.clone())
+            Verb::damage(
+                Ref::Source,
+                DamageTo::Objects { set: each },
+                hits[0].amount.clone(),
+            )
         }
         _ => return Err(gap()),
     };

@@ -131,16 +131,18 @@ fn lower_damage(cx: &mut StepCx<'_>, damage: &ast::EffectDamage) -> Result<Instr
     cx.subject = None;
     let amount = amount?;
     let to = match to.as_ref() {
-        ast::DamageTarget::AnyTarget(target) if target.random.is_none() => vec![kir::DamageTo::Ref {
-            who: Ref::Target {
-                slot: bind_target(
-                    cx.program,
-                    cx.slots,
-                    target.selection_id.as_deref().unwrap_or(""),
-                    TargetDomain::AnyDamageTarget,
-                )?,
-            },
-        }],
+        ast::DamageTarget::AnyTarget(target) if target.random.is_none() => {
+            vec![kir::DamageTo::Ref {
+                who: Ref::Target {
+                    slot: bind_target(
+                        cx.program,
+                        cx.slots,
+                        target.selection_id.as_deref().unwrap_or(""),
+                        TargetDomain::AnyDamageTarget,
+                    )?,
+                },
+            }]
+        }
         ast::DamageTarget::Object(to) => vec![recipient_object(cx, &to.r#ref)?],
         ast::DamageTarget::Player(to) => vec![match relative {
             Some(players) => kir::DamageTo::Players { players },

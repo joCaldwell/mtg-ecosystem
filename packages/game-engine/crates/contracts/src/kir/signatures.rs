@@ -793,7 +793,11 @@ impl<'a> Evaluated<'a> {
             Self::Damage { source, hits } => {
                 let mut out = vec![(slot(0), OperandClass::reference(source))];
                 for hit in hits {
-                    out.extend(hit.to.iter().map(|to| (slot(1), OperandClass::recipient(to))));
+                    out.extend(
+                        hit.to
+                            .iter()
+                            .map(|to| (slot(1), OperandClass::recipient(to))),
+                    );
                     out.push((slot(2), OperandClass::amount(&hit.amount)));
                 }
                 out
@@ -1085,9 +1089,7 @@ pub fn distributes_player_actions(var: u32, body: &Node) -> bool {
                             .as_ref()
                             .is_none_or(|amount| amount.as_fixed().is_some())
                 }
-                Verb::Damage { hits, .. } => {
-                    hits.iter().all(|hit| hit.amount.as_fixed().is_some())
-                }
+                Verb::Damage { hits, .. } => hits.iter().all(|hit| hit.amount.as_fixed().is_some()),
                 Verb::GainLife { player, amount }
                 | Verb::LoseLife { player, amount }
                 | Verb::Mill { player, amount, .. } => {

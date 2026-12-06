@@ -660,9 +660,11 @@ impl Node {
                 hits,
             } => match hits.as_slice() {
                 [DamageHit { to, .. }] => match to.as_slice() {
-                    [DamageTo::Ref {
-                        who: Ref::Target { slot },
-                    }] => *slot,
+                    [
+                        DamageTo::Ref {
+                            who: Ref::Target { slot },
+                        },
+                    ] => *slot,
                     _ => return None,
                 },
                 _ => return None,

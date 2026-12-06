@@ -103,8 +103,11 @@ fn a_target_creature_deals_damage_equal_to_its_power() {
     let [damage] = steps(&spell).try_into().unwrap();
     assert_eq!(damage["verb"], "damage");
     assert_eq!(damage["source"], target(0));
-    assert_eq!(damage["to"], json!({"to": "ref", "who": target(1)}));
-    assert_eq!(damage["amount"], power_of(0));
+    assert_eq!(
+        damage["hits"][0]["to"],
+        json!([{"to": "ref", "who": target(1)}])
+    );
+    assert_eq!(damage["hits"][0]["amount"], power_of(0));
     let slots = spell["targets"].as_array().unwrap();
     assert_eq!(slots.len(), 2);
     assert_ne!(slots[0]["filter"], slots[1]["filter"]);
@@ -117,10 +120,10 @@ fn a_pronoun_source_names_the_tapped_target() {
     let [tap, damage] = steps(&program(BACKLASH, &["spell"])).try_into().unwrap();
     assert_eq!(tap["verb"], "tap");
     assert_eq!(damage["source"], target(0));
-    assert_eq!(damage["amount"], power_of(0));
+    assert_eq!(damage["hits"][0]["amount"], power_of(0));
     assert_eq!(
-        damage["to"],
-        json!({"to": "players", "players": {"player": "controller_of", "object": target(0)}})
+        damage["hits"][0]["to"],
+        json!([{"to": "players", "players": {"player": "controller_of", "object": target(0)}}])
     );
 }
 
@@ -131,7 +134,7 @@ fn a_triggered_target_deals_the_damage() {
         .try_into()
         .unwrap();
     assert_eq!(damage["source"], target(0));
-    assert_eq!(damage["amount"], power_of(0));
+    assert_eq!(damage["hits"][0]["amount"], power_of(0));
 }
 
 /// CR 115.3, 601.2c: object occurrences with different filters announce
@@ -334,9 +337,9 @@ fn a_destroyed_target_deals_damage_as_it_last_existed() {
         .unwrap();
     assert_eq!(destroy["verb"], "destroy");
     assert_eq!(damage["source"], target(0));
-    assert_eq!(damage["to"]["who"], json!({"ref": "source"}));
+    assert_eq!(damage["hits"][0]["to"][0]["who"], json!({"ref": "source"}));
     assert_eq!(
-        damage["amount"],
+        damage["hits"][0]["amount"],
         json!({"amount": "stat_of", "object": target(0), "stat": "mana_value"})
     );
     for quantum in [1, u64::MAX] {
@@ -430,7 +433,7 @@ fn a_target_gone_before_resolution_deals_no_damage() {
 fn tinkerer_reading(stat: &str, edit: impl FnOnce(&mut Value)) -> mtg_contracts::Definition {
     let mut value = serde_json::to_value(lowered(GOBLIN_TINKERER)).unwrap();
     let program = &mut value["activated"][0]["program"];
-    program["instructions"][1]["node"]["do"]["amount"]["stat"] = json!(stat);
+    program["instructions"][1]["node"]["do"]["hits"][0]["amount"]["stat"] = json!(stat);
     edit(program);
     let mut kernel: mtg_contracts::Definition = serde_json::from_value(value).unwrap();
     kernel.capabilities = kernel.requirements();
