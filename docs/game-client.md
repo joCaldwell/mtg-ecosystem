@@ -2,8 +2,8 @@
 
 Kind: Contract.
 
-`packages/game/web` owns generated-protocol decision/session adapters, a qualified
-captured preview and a standalone harness; Rust host/core own admission, legality,
+`packages/game/web` owns generated-protocol decision/session adapters and a
+standalone harness over a qualified capture; Rust host/core own admission, legality,
 visibility and durable execution. Product sign-in does not grant a Rust seat. See
 the [package manual](../packages/game/AGENTS.md#boundaries) for layering,
 [application launch gates](../packages/multiverse/web/ARCHITECTURE.md#game-launch)
@@ -23,7 +23,7 @@ Core-observed current characteristics override printed reference values. Metadat
 is offline-produced from exact archived source with catalog/printing/face/source
 hashes; compiler source-to-ability labels are a separate producer gate. No Oracle
 heuristics, card-name dispatch, image API lookup or turn-time source fetch.
-Exact stored Scryfall printings illustrate the captured preview and public
+Exact stored Scryfall printings illustrate the captured fixtures and public
 battlefield, command and stack cards, without referrer. When the host supplies
 an own-origin image route (`cardImages`; the product uses deck-builder's
 authenticated `/api/card-images`, which fetches only exact `cards.scryfall.io`
