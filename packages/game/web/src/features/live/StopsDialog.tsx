@@ -1,15 +1,37 @@
-import { useEffect, useId, useRef } from 'react';
-import { STOP_STEPS, stepName, type PriorityStops, type StopStep, type TurnStep } from '../../decisions/priority-stops.ts';
+import { useEffect, useId, useRef, type ReactNode } from 'react';
+import {
+  COMBAT_STEPS, CONDITION_LABELS, PRESET_NAMES, STOP_PRESETS, STOP_STEPS, stepName, stopConditionOf, stopPreset, toggleStop,
+  type PassRule, type PriorityStops, type RuleWhose, type StopPreset, type StopStep, type TurnStep,
+} from '../../decisions/priority-stops.ts';
 import styles from './StopsDialog.module.css';
 
-/** Every phase stop on both sides of the turn, from Settings. A lit step
- * keeps priority there with an empty stack; an unlit one is passed for the
- * player. Changes apply at once; Escape or Done closes it. */
-export function StopsDialog({ stops, current, onToggle, onClose }: {
+/** The trigger rules the dialog lists: every game's and this game's, with
+ * the change to keep and each rule's picture. */
+export interface StopsRules {
+  readonly every: readonly PassRule[];
+  readonly game: readonly PassRule[];
+  readonly onChange: (next: { readonly every: readonly PassRule[]; readonly game: readonly PassRule[] }) => void;
+  readonly image: (rule: PassRule) => string | null;
+}
+
+const COLUMNS: Record<StopStep, string> = {
+  upkeep: 'Upkeep', draw: 'Draw', precombat_main: 'Main 1', beginning_combat: 'Begin', declare_attackers: 'Attack',
+  declare_blockers: 'Block', first_strike_damage: 'First strike', combat_damage: 'Damage', end_combat: 'End',
+  postcombat_main: 'Main 2', end: 'End step',
+};
+const WHOSE: readonly { value: RuleWhose; label: string }[] = [
+  { value: 'anyone', label: "Anyone's" }, { value: 'opponents', label: "Opponents'" }, { value: 'mine', label: 'Mine' },
+];
+
+/** Every stop, from Combat ▾ or Settings: the presets, the step grid for
+ * both sides of the turn (the ring is now), the stop rules and the Always
+ * pass list. Changes apply at once; Escape or Done closes it. */
+export function StopsDialog({ stops, onChange, rules, current, onClose }: {
   readonly stops: PriorityStops;
+  readonly onChange: (stops: PriorityStops) => void;
+  readonly rules: StopsRules;
   /** The step now, on its side of the turn. */
-  readonly current: { readonly side: keyof PriorityStops; readonly step: TurnStep } | null;
-  readonly onToggle: (side: keyof PriorityStops, step: StopStep) => void;
+  readonly current: { readonly side: 'own' | 'others'; readonly step: TurnStep } | null;
   readonly onClose: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -18,25 +40,109 @@ export function StopsDialog({ stops, current, onToggle, onClose }: {
     const el = dialog.current;
     if (el && !el.open) el.showModal();
   }, []);
-  const row = (side: keyof PriorityStops, name: string) => {
+  const preset = stopPreset(stops);
+  const row = (side: 'own' | 'others', name: string) => {
     const here = current?.side === side ? current.step : null;
-    return <div className={styles.row} role="group" aria-labelledby={`${id}-${side}`}>
-      <span id={`${id}-${side}`} className={styles.side}>{name}</span>
-      <span className={styles.steps}>
-        {STOP_STEPS.map((step) => {
-          const on = stops[side].includes(step);
-          return <button key={step} type="button" className={styles.step} aria-pressed={on}
-            aria-current={here === step ? 'step' : undefined} title={`${stepName(step)}: ${on ? 'stop here' : 'pass with an empty stack'}`}
-            onClick={() => onToggle(side, step)}>{stepName(step)}</button>;
-        })}
-      </span>
-    </div>;
+    return <tr>
+      <th scope="row" className={styles.side}>{name}</th>
+      {STOP_STEPS.map((step) => {
+        const on = stops[side].includes(step);
+        const condition = on ? stopConditionOf(side, step, stops) : null;
+        return <td key={step} className={styles.cell} data-combat={(COMBAT_STEPS as readonly string[]).includes(step) || undefined}>
+          <button type="button" className={styles.box} aria-pressed={on} aria-current={here === step ? 'step' : undefined}
+            aria-label={`${name}: ${stepName(step)}`} title={stepName(step)} onClick={() => onChange(toggleStop(stops, side, step))} />
+          {condition && <span className={styles.condition}>{CONDITION_LABELS[condition]}</span>}
+        </td>;
+      })}
+    </tr>;
+  };
+  const list = (keep: 'game' | 'every') => rules[keep].map((rule) => ({ rule, keep }));
+  const all = [...list('every'), ...list('game')];
+  const change = (rule: PassRule, keep: 'game' | 'every', next: PassRule | null, nextKeep = keep) => {
+    const out = { every: rules.every.filter((r) => r !== rule), game: rules.game.filter((r) => r !== rule) };
+    if (next) out[nextKeep] = keep === nextKeep ? rules[keep].map((r) => r === rule ? next : r) : [...out[nextKeep], next];
+    rules.onChange(out);
   };
   return <dialog ref={dialog} className={styles.dialog} aria-labelledby={`${id}-title`} onClose={onClose}
     onCancel={(e) => { e.preventDefault(); onClose(); }}>
-    <h2 id={`${id}-title`} className={styles.title}>Stops</h2>
-    {row('own', 'Your turn')}
-    {row('others', "Others' turns")}
-    <div className={styles.actions}><button type="button" className={styles.done} onClick={onClose}>Done</button></div>
+    <header className={styles.head}>
+      <h2 id={`${id}-title`} className={styles.title}>Stops</h2>
+      {!preset && <span className={styles.custom}>Custom</span>}
+      <Segments label="Preset" value={preset ?? ''} onChange={(v) => onChange(STOP_PRESETS[v as StopPreset])}
+        options={(Object.keys(PRESET_NAMES) as StopPreset[]).map((p) => ({ value: p, label: PRESET_NAMES[p] }))} />
+    </header>
+    <div className={styles.grid}>
+      <table className={styles.table}>
+        <thead>
+          <tr className={styles.group}><td /><td colSpan={3} /><th scope="colgroup" colSpan={COMBAT_STEPS.length} data-combat="">Combat</th><td colSpan={2} /></tr>
+          <tr>
+            <td />
+            {STOP_STEPS.map((step) => <th key={step} scope="col" className={styles.column}
+              data-combat={(COMBAT_STEPS as readonly string[]).includes(step) || undefined}>{COLUMNS[step]}</th>)}
+          </tr>
+        </thead>
+        <tbody>{row('own', 'Your turn')}{row('others', "Others' turns")}</tbody>
+      </table>
+    </div>
+    <h3 className={styles.section}>Stop rules</h3>
+    <div className={styles.rules}>
+      <Rule label="Something goes on the stack">
+        <Segments label="Something goes on the stack" value={stops.stack} onChange={(v) => onChange({ ...stops, stack: v as PriorityStops['stack'] })}
+          options={[{ value: 'always', label: 'Always' }, { value: 'others', label: "Others' or targeting me" }]} />
+      </Rule>
+      <Rule label="Blocks and damage on others' turns">
+        <Segments label="Blocks and damage on others' turns" value={stops.attacked ? 'me' : 'always'}
+          onChange={(v) => onChange({ ...stops, attacked: v === 'me' })}
+          options={[{ value: 'always', label: 'Always' }, { value: 'me', label: "When I'm attacked" }]} />
+      </Rule>
+      <Rule label="Skip stops with nothing to play">
+        <Switch label="Skip stops with nothing to play" on={stops.idle} onToggle={() => onChange({ ...stops, idle: !stops.idle })} />
+      </Rule>
+    </div>
+    {all.length > 0 && <>
+      <h3 className={styles.section}>Always pass</h3>
+      <ul className={styles.rules}>
+        {all.map(({ rule, keep }) => {
+          const image = rules.image(rule);
+          const name = rule.key.origin === 'rule' ? rule.name : <>{rule.name} <span className={styles.quiet}>· trigger</span></>;
+          return <li key={`${keep}:${JSON.stringify(rule.key)}`} className={styles.rule}>
+            <span className={styles.art}>{image && <img src={image} alt="" referrerPolicy="no-referrer" decoding="async" />}</span>
+            <span className={styles.name}>{name}</span>
+            <Segments label={`Whose ${rule.name}`} value={rule.whose} options={WHOSE}
+              onChange={(v) => change(rule, keep, { ...rule, whose: v as RuleWhose })} />
+            <Switch label="Stop if targeted" shown on={rule.stopIfTargeted}
+              onToggle={() => change(rule, keep, { ...rule, stopIfTargeted: !rule.stopIfTargeted })} />
+            <Segments label={`Keep ${rule.name} for`} value={keep} options={[{ value: 'game', label: 'This game' }, { value: 'every', label: 'Every game' }]}
+              onChange={(v) => change(rule, keep, rule, v as 'game' | 'every')} />
+            <button type="button" className={styles.remove} aria-label={`Remove ${rule.name}`} title="Remove" onClick={() => change(rule, keep, null)}>✕</button>
+          </li>;
+        })}
+      </ul>
+    </>}
+    <footer className={styles.foot}>
+      <span className={styles.hint}>Full control <kbd className={styles.kbd}>Hold Ctrl</kbd></span>
+      <button type="button" className={styles.done} onClick={onClose}>Done</button>
+    </footer>
   </dialog>;
+}
+
+function Rule({ label, children }: { label: string; children: ReactNode }) {
+  return <div className={styles.rule}><span className={styles.name}>{label}</span>{children}</div>;
+}
+
+/** One of a few, as joined segments. */
+function Segments({ label, value, options, onChange }: {
+  label: string; value: string; options: readonly { value: string; label: string }[]; onChange: (value: string) => void;
+}) {
+  return <span className={styles.seg} role="radiogroup" aria-label={label}>
+    {options.map((o) => <button key={o.value} type="button" role="radio" aria-checked={o.value === value} className={styles.segOption}
+      onClick={() => onChange(o.value)}>{o.label}</button>)}
+  </span>;
+}
+
+/** An on/off switch; `shown` puts its label beside it. */
+function Switch({ label, on, shown, onToggle }: { label: string; on: boolean; shown?: boolean; onToggle: () => void }) {
+  return <button type="button" role="switch" aria-checked={on} aria-label={shown ? undefined : label} className={styles.switchRow} onClick={onToggle}>
+    {shown && <span>{label}</span>}<span className={styles.switch} />
+  </button>;
 }

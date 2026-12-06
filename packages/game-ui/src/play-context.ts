@@ -15,6 +15,8 @@ export interface PlayContextValue {
   readonly openMenu: (target: PlayMenuTarget, x: number, y: number, element: HTMLElement) => void;
   /** Opens a pile's menu, when the host offers one. */
   readonly openPileMenu: (id: string, x: number, y: number, element: HTMLElement) => void;
+  /** The stack zone's id, when the table shows a stack. */
+  readonly stackZone: string | null;
   /** The handles being dragged, or null. Drop targets ask the adapter about them. */
   readonly dragging: readonly string[] | null;
   /** Every card in the dragged card's stack, when one stacked card is dragged. */

@@ -141,6 +141,8 @@ test('a published lost call queues beside its source or under the seat strip', a
   publish([1, 2, 3]);
   await expect(panel.locator('[data-toss]')).toHaveCount(1);
   publish([1, 2, 3], (next) => {
+    // In Main 1, a Standard stop: priority waits for the player.
+    next.view.turn.step = 'precombat_main';
     next.decision = {
       player: 0, token: 'v0-d1', reason: { reason: 'priority' },
       candidates: [{ candidate: 'action', action: { action: 'pass' } }],

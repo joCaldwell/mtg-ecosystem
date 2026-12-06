@@ -16,6 +16,8 @@
   --game-accent: #6aa3ff;
   --game-good: #4ade80;
   --game-bad: #f87171;
+  /* Something the table did differently for the viewer: a stop forced, full control. */
+  --game-warn: #f2b04a;
   --game-selection: rgb(106 163 255 / .08);
   --game-selection-line: rgb(106 163 255 / .4);
   --game-ink: #000;

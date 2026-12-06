@@ -8,8 +8,8 @@ import { LiveBackControl, type LiveBack } from '../features/live/LiveBar.tsx';
 import { connectionDetail, connectionLabel, waitingTitle } from '../session/status.ts';
 import type { LiveDecisionDraft } from '../session/live-decision.ts';
 import { CommandStatus, commandMessage } from '../features/opening/CommandStatus.tsx';
-import { loadStops, saveStops } from '../session/effects/priority-stops.ts';
-import { loadEffectMarks, loadEffectsPanel, saveEffectMarks, saveEffectsPanel } from '../session/effects/table-display.ts';
+import { loadRules, loadStops, saveRules, saveStops, type PassRules } from '../session/effects/priority-stops.ts';
+import { loadEffectMarks, loadEffectsPanel, loadMoveSound, saveEffectMarks, saveEffectsPanel, saveMoveSound } from '../session/effects/table-display.ts';
 import { observeCoins, type CoinFeed } from '../presentation/coin-feed.ts';
 import styles from './LiveSessionTable.module.css';
 
@@ -48,6 +48,14 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   const [stops, setStops] = useState(() => loadStops(account));
   const [effectsAuto, setEffectsAuto] = useState(() => loadEffectsPanel(account));
   const [effectMarks, setEffectMarks] = useState(() => loadEffectMarks(account));
+  const [moveSound, setMoveSound] = useState(() => loadMoveSound(account));
+  // Always pass rules: every game's, and this game's by its match id. A
+  // game that has an outcome drops its own rules from storage.
+  const game = snapshot.read?.match_id ?? null;
+  const ended = !!snapshot.read?.outcome;
+  const [rules, setRules] = useState<{ readonly game: string | null; readonly rules: PassRules }>(() => ({ game, rules: loadRules(account, game) }));
+  if (rules.game !== game) setRules({ game, rules: loadRules(account, game) });
+  useEffect(() => { if (ended) saveRules(account, game, rules.rules, true); }, [ended, account, game]);
   // Capture on draft creation, including build/catalog/schema and incarnation.
   // Never reconstruct context in a completion callback. Keep the disabled draft
   // across transient reads; identity changes reset DecisionPanel synchronously.
@@ -83,6 +91,8 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
         status={notes.length ? notes : null} command={snapshot.command} printed={printed}
         coin={coin} coinSources={coinSources} onCoinDone={dismissCoin} onIntent={intent => { void session.submitIntent(intent); }}
         stops={stops} onStopsChange={(next) => { setStops(next); saveStops(account, next); }}
+        rules={rules.rules} onRulesChange={(next) => { setRules({ game, rules: next }); saveRules(account, game, next, ended); }}
+        moveSound={moveSound} onMoveSoundChange={(on) => { setMoveSound(on); saveMoveSound(account, on); }}
         effectsAuto={effectsAuto} onEffectsAutoChange={(on) => { setEffectsAuto(on); saveEffectsPanel(account, on); }}
         effectMarks={effectMarks} onEffectMarksChange={(on) => { setEffectMarks(on); saveEffectMarks(account, on); }}
         advise={interactive ? session.paymentAdvice : undefined} back={back} menuNote={menuNote}

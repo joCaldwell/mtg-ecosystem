@@ -75,6 +75,9 @@ export interface PlayCard {
   /** The seat this card attacks: the card shows `short` (such as "→ 2") in
    * the seat's colour, and pointing at the card lights the seat. */
   readonly attack?: PlayAttack | null;
+  /** What the viewer is responding to, such as the top of the stack while
+   * they hold priority: an accent ring. */
+  readonly current?: boolean;
 }
 
 export interface PlayAttack {
@@ -315,6 +318,13 @@ export interface PlayAdapter {
   addingTo?: string | null;
   /** A pile's menu, such as library actions, opened by right-click or the menu key. */
   pileMenu?(id: string): readonly PlayMenuItem[];
+  /** The host's own menu for an object on the stack, whoever controls it:
+   * such a card shows a ⋯ button, and its right-click or menu key opens
+   * this menu by the card instead of the card menu. */
+  readonly stackMenu?: {
+    has(id: string): boolean;
+    open(id: string, anchor: HTMLElement): void;
+  } | undefined;
   /** Whether a card, seat or the viewer's own handle is offered for the
    * host's current choice. A candidate is lit and its click goes to
    * `choose` before anything else, even on a card or seat the viewer may not
