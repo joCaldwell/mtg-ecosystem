@@ -53,6 +53,13 @@ impl RulesTxn {
         expire_characteristics_at_turn_start(self, previous, next)
     }
 
+    /// CR 500.5a, 511.2, 724.2d: as the combat phase ends, every effect
+    /// "until end of combat" ends. The ended effects, in creation order.
+    #[inline]
+    pub(in crate::engine) fn expire_end_of_combat(&mut self) -> Vec<EffectId> {
+        expire_end_of_combat(self)
+    }
+
     /// CR 611.2b: end each started "as long as" effect whose bound is false
     /// and start each pending one whose bound holds. Every bound is read from
     /// the same state, after an event batch and outside layer application,
@@ -230,6 +237,21 @@ fn damage_source_appearance(
         return Err("invalid damage-time source controller".into());
     }
     Ok(appearance)
+}
+
+fn expire_end_of_combat(txn: &mut RulesTxn) -> Vec<EffectId> {
+    let ended = txn
+        .state
+        .rules
+        .effects
+        .iter()
+        .filter(|e| e.duration.until == Until::EndOfCombat)
+        .map(|e| e.id)
+        .collect();
+    txn.rules_mut()
+        .effects
+        .retain(|e| e.duration.until != Until::EndOfCombat);
+    ended
 }
 
 fn expire_characteristics_at_turn_start(txn: &mut RulesTxn, previous: PlayerId, next: PlayerId) {

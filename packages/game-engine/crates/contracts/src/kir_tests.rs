@@ -85,6 +85,7 @@ fn attack_destinations_check_selectors_and_expose_only_their_occurrence_roles() 
 
 fn spell<'a>(targets: &'a [TargetSpec]) -> Env<'a> {
     Env {
+        in_combat: false,
         granted: false,
         context: Context::Spell,
         source_zone: crate::FunctioningZone::Stack,
@@ -255,6 +256,7 @@ fn event_players_exist_only_for_events_that_supply_the_role() {
     });
     let self_dies = TriggerCondition::on(EventPattern::self_dies());
     let triggered = |event| Env {
+        in_combat: false,
         granted: false,
         context: Context::Triggered,
         source_zone: crate::FunctioningZone::Battlefield,
@@ -2918,13 +2920,34 @@ fn continuous_kinds_admit_their_own_durations() {
         ),
         Err(KirError::Unaudited("pump duration".into()))
     );
+    // CR 500.5a, 511.2: "until end of combat" (Murk Dwellers) is admitted
+    // only from a program that runs inside a combat phase (CR 506.1).
+    assert_eq!(
+        check(&pump(Until::EndOfCombat), &ability),
+        Err(KirError::Unaudited(
+            "end of combat outside a combat phase".into()
+        ))
+    );
+    let attacks = TriggerCondition::on(EventPattern::AttacksUnblocked {
+        attacker: Pred::source(),
+    });
+    let in_combat = Env {
+        event: Some(&attacks),
+        in_combat: attacks.only_in_combat(),
+        ..ability
+    };
+    check(&pump(Until::EndOfCombat), &in_combat).unwrap();
+    assert_eq!(
+        check(&grant(Until::EndOfCombat), &in_combat),
+        Err(KirError::Unaudited("keyword grant duration".into()))
+    );
 
     use ContinuousKind as K;
     let table = [
         (K::Control, [true, false, false, true, true]),
-        (K::Pump, [true, true, false, false, false]),
+        (K::Pump, [true, true, true, false, false]),
         (K::Grant, [true, true, false, true, false]),
-        (K::Setter, [true, true, false, true, true]),
+        (K::Setter, [true, true, true, true, true]),
         (K::PoolSubtypes, [false, false, false, false, true]),
     ];
     let untils = [
@@ -2988,6 +3011,55 @@ fn continuous_kinds_admit_their_own_durations() {
         ContinuousKind::duration_refusal(&SetExpr::target(0), &[loses], &Until::EndOfTurn),
         None
     );
+}
+
+/// CR 506.1: combat declarations, combat damage and the combat steps
+/// happen only in a combat phase, as do the combat activation windows.
+#[test]
+fn combat_events_and_windows_prove_a_combat_phase() {
+    let you = PlayerExpr::you(Context::Triggered);
+    let attacks = EventPattern::Attacks {
+        attacker: Pred::source(),
+        defender: None,
+    };
+    let step = |step| EventPattern::StepBegins {
+        step,
+        active: you.clone(),
+    };
+    let damage = |combat| EventPattern::DealsDamage {
+        source: Pred::source(),
+        combat,
+        recipient: None,
+        permanent_recipient: None,
+    };
+    let either = |first: &EventPattern, second: &EventPattern| EventPattern::AnyOf {
+        first: Box::new(first.clone()),
+        second: Box::new(second.clone()),
+    };
+    let blocks = EventPattern::Blocks {
+        blocker: Pred::source(),
+    };
+    for event in [
+        &attacks,
+        &step(BeginningStep::BeginningOfCombat),
+        &step(BeginningStep::EndOfCombat),
+        &damage(true),
+        &either(&attacks, &blocks),
+    ] {
+        assert!(event.only_in_combat(), "{event:?}");
+    }
+    for event in [
+        &step(BeginningStep::End),
+        &step(BeginningStep::PostcombatMain),
+        &damage(false),
+        &EventPattern::self_enters(),
+        &either(&attacks, &EventPattern::self_enters()),
+    ] {
+        assert!(!event.only_in_combat(), "{event:?}");
+    }
+    assert!(crate::ActivationWindow::Combat.only_in_combat());
+    assert!(crate::ActivationWindow::EndOfCombat.only_in_combat());
+    assert!(!crate::ActivationWindow::YourTurnBeforeAttackers.only_in_combat());
 }
 
 /// CR 122.1, 601.2f: a cost change or static condition counting counters of
@@ -4157,6 +4229,7 @@ fn performed_reflexive_triggers_read_only_the_adjacent_own_action() {
 
     let enters = TriggerCondition::on(EventPattern::self_enters());
     let env = Env {
+        in_combat: false,
         granted: false,
         context: Context::Triggered,
         source_zone: crate::FunctioningZone::Battlefield,

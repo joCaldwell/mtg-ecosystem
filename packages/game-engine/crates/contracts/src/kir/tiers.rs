@@ -316,9 +316,11 @@ fn definition_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
                    event: Option<&TriggerCondition>,
                    announced_x: bool,
                    single_cost_object: bool,
-                   granted: bool|
+                   granted: bool,
+                   in_combat: bool|
      -> Result<(), KirError> {
         let env = Env {
+            in_combat,
             context,
             source_zone,
             targets: &p.targets,
@@ -343,6 +345,7 @@ fn definition_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
             d.x_mana_cost,
             spell_cost_object(p),
             false,
+            false,
         )?;
     }
     for a in &d.activated {
@@ -355,6 +358,7 @@ fn definition_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
                 a.x_mana_cost,
                 activation_cost_object(a),
                 false,
+                a.only_in_combat(),
             )?;
         }
     }
@@ -368,6 +372,7 @@ fn definition_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
                 d.entry_trigger_reads_x(a),
                 false,
                 false,
+                a.condition.only_in_combat(),
             )?;
         }
     }
@@ -384,6 +389,7 @@ fn definition_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
                 a.x_mana_cost,
                 activation_cost_object(a),
                 true,
+                a.only_in_combat(),
             )?;
         }
     }
@@ -400,6 +406,7 @@ fn definition_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
                 false,
                 false,
                 true,
+                a.condition.only_in_combat(),
             )?;
         }
     }

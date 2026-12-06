@@ -201,7 +201,17 @@ fn program(
     event: Option<&TriggerCondition>,
     announced_x: bool,
 ) -> Result<(), String> {
-    validate_program(p, context, source_zone, event, announced_x, false, false)
+    let in_combat = event.is_some_and(TriggerCondition::only_in_combat);
+    validate_program(
+        p,
+        context,
+        source_zone,
+        event,
+        announced_x,
+        false,
+        false,
+        in_combat,
+    )
 }
 
 fn validate_program(
@@ -212,6 +222,7 @@ fn validate_program(
     announced_x: bool,
     modal: bool,
     single_cost_object: bool,
+    in_combat: bool,
 ) -> Result<(), String> {
     if p.functioning_zone != FunctioningZone::Stack
         || p.resolution != SpellResolution::Instructions
@@ -277,6 +288,7 @@ fn validate_program(
     }
     validate_target_bindings(p, Some(context), modal)?;
     let env = kir::Env {
+        in_combat,
         granted: false,
         context,
         source_zone,
@@ -1189,6 +1201,7 @@ fn activated(d: &Definition, a: &ActivatedAbility) -> Result<(), String> {
                 a.x_mana_cost,
                 false,
                 super::activation_cost_object(a),
+                a.only_in_combat(),
             )?;
         }
     }
@@ -2281,6 +2294,7 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
                     d.x_mana_cost,
                     d.modal_spell.is_some(),
                     super::spell_cost_object(variant),
+                    false,
                 )?;
             }
         }
