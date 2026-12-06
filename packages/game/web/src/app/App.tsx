@@ -4,9 +4,8 @@ import { browserCommandSession } from '../session/effects/browser.ts';
 import { connectionLabel } from '../session/status.ts';
 import { Join } from '../features/join/Join.tsx';
 import { GameTable as Table } from '@multiverse/game-ui';
-import { fixtureTable, missingMetadataTable, decisionGalleryFixture } from '../preview/fixture.ts';
+import { fixtureTable, missingMetadataTable, decisionGalleryFixture } from '../fixtures/opening.ts';
 import { DecisionGallery } from '../features/decisions/DecisionGallery.tsx';
-import { OpeningTablePreview } from '../preview/OpeningTablePreview.tsx';
 import { protocolSchemaHash } from '../../../generated/sdk-identity.ts';
 import { LiveSessionTable } from './LiveSessionTable.tsx';
 import styles from './App.module.css';
@@ -27,7 +26,7 @@ export function App() {
   useEffect(() => {
     const titles: Record<string, string> = {
       '/': 'Commander table', '/fixtures/opening': 'Commander table',
-      '/fixtures/decisions': hash === '#table' ? 'Opening hand preview' : 'Decision drafts',
+      '/fixtures/decisions': 'Decision drafts',
       '/fixtures/missing-metadata': 'Missing metadata fixture', '/table': 'Live table',
       '/join': 'Join a Commander table', '/about': 'About this build',
     };
@@ -38,7 +37,7 @@ export function App() {
     // Route changes originate in navigation. Observations/connection updates
     // never run this effect or move focus while someone edits a decision.
     const main = document.getElementById('main');
-    const fragment = hash && hash !== '#table' ? document.getElementById(hash.slice(1)) : null;
+    const fragment = hash ? document.getElementById(hash.slice(1)) : null;
     const target = fragment ?? main?.querySelector<HTMLElement>('h1') ?? main;
     if (!target) return;
     target.tabIndex = -1;
@@ -59,7 +58,7 @@ export function App() {
     <main id="main" tabIndex={-1}><SurfaceBoundary key={pathname}><Routes>
       <Route path="/" element={<Table diagnostics table={fixtureTable} />} />
       <Route path="/fixtures/opening" element={<Table diagnostics table={fixtureTable} />} />
-      <Route path="/fixtures/decisions" element={hash === '#table' ? <OpeningTablePreview /> : <DecisionGallery {...decisionGalleryFixture} cards={fixtureTable.hand} />} />
+      <Route path="/fixtures/decisions" element={<DecisionGallery {...decisionGalleryFixture} cards={fixtureTable.hand} />} />
       <Route path="/table" element={<LiveSessionTable diagnostics session={session} snapshot={snapshot} emptyActions={<Link to="/join">Import seat file</Link>} />} />
       <Route path="/fixtures/missing-metadata" element={<Table diagnostics table={missingMetadataTable} />} />
       <Route path="/join" element={<Join snapshot={snapshot} onImport={file => { void session.join(file); }} onStop={session.stop} />} />

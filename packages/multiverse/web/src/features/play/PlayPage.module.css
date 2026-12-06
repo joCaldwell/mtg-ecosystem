@@ -7,8 +7,7 @@
 
 .deck { min-inline-size: 0; --art-feature-height: 17rem; --art-feature-position: center 14%; }
 .controls { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s-4); }
-.format { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-4); }
-.format p { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s-2); margin: 0; color: var(--muted); }
+.format { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s-2); margin: 0; color: var(--muted); }
 .format strong { color: var(--text); }
 .format span::before { content: "·"; margin-inline-end: var(--s-2); }
 .deck + section { margin-block-start: var(--s-4); }

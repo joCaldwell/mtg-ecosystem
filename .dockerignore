@@ -19,8 +19,6 @@
 !packages/game/server/**
 !packages/game/shared/**
 !packages/game/generated/sdk-identity.ts
-!packages/game/fixtures/foundations-opening/**
-!packages/game/scripts/verify-preview.mjs
 !packages/game-server/sdk/package.json
 !packages/game-server/sdk/dist/**
 !packages/game-server/sdk/src/**

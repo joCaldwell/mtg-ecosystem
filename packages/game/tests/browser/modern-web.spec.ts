@@ -9,11 +9,6 @@ test('route navigation names the view and moves focus without changing fixture d
   await page.getByRole('link', { name: 'Decision gallery', exact: true }).click();
   await expect(page).toHaveTitle('Decision drafts · Multiverse Commander');
   await expect(page.getByRole('heading', { name: 'Decision drafts' })).toBeFocused();
-  await page.getByRole('link', { name: 'Try opening choices on the table' }).click();
-  await expect(page).toHaveTitle('Opening hand preview · Multiverse Commander');
-  await expect(page.getByRole('heading', { name: 'Opening hand preview' })).toBeFocused();
-  await page.goBack();
-  await expect(page.getByRole('heading', { name: 'Decision drafts' })).toBeFocused();
 });
 
 test('incomplete decisions expose an actionable error on confirmation, without per-key live announcements', async ({ page }) => {

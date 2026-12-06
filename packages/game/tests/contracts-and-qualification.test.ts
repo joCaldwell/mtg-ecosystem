@@ -1,13 +1,8 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
-import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import test from 'node:test';
-import { fileURLToPath } from 'node:url';
 import { boundaryViolations } from '../scripts/boundaries.ts';
-import { verifyPreviewFixtures } from '../scripts/verify-preview.mjs';
 import { OBSERVATION_VERSION } from '../web/src/session/read-state.ts';
 import { MAX_READ_RETRY_MS, retryAfterMilliseconds } from '../web/src/session/retry.ts';
 
@@ -43,21 +38,6 @@ test('decision inventory matches qualified wire schemas, web request switches an
   assert.equal(OBSERVATION_VERSION, pins.observation_version);
   const output = execFileSync(process.execPath, [new URL('../scripts/decision-inventory.mjs', import.meta.url).pathname], { encoding: 'utf8' });
   assert.match(output, /Qualified inventory: 6 shapes, 5 answers/);
-});
-
-test('public preview gate verifies unchanged qualified captures and rejects altered bytes', async () => {
-  const result = await verifyPreviewFixtures();
-  assert.equal(result.files, 5);
-  const source = fileURLToPath(new URL('../fixtures/foundations-opening/', import.meta.url));
-  const root = await mkdtemp(join(tmpdir(), 'multiverse-preview-fixtures-'));
-  try {
-    for (const name of ['opening-seat0.json', 'presentation.json']) {
-      const fixture = join(root, name.replace('.json', ''));
-      await cp(source, fixture, { recursive: true });
-      await writeFile(join(fixture, name), `${await readFile(join(fixture, name), 'utf8')} `);
-      await assert.rejects(verifyPreviewFixtures(fixture), new RegExp(`digest mismatch: ${name}`));
-    }
-  } finally { await rm(root, { recursive: true, force: true }); }
 });
 
 test('Retry-After accepts bounded delay-seconds and HTTP dates without treating malformed numbers as dates', () => {
