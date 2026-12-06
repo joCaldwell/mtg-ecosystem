@@ -21,6 +21,7 @@ macro_rules! record {
 
 mod annihilator_mentor;
 mod attack_destinations;
+mod cast_facts;
 mod cast_predicates;
 mod combat_keywords;
 mod departed_objects;

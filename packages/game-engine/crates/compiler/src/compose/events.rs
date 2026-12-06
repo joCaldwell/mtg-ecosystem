@@ -1369,30 +1369,36 @@ pub(super) fn intervening(
     pattern: &EventPattern,
     leaf: Option<&condition::LeafAt<'_>>,
 ) -> Result<kir::Cond, Failure> {
-    let reject = || {
-        unsupported(
-            "abilities.condition",
-            "unsupported complete intervening-if condition",
-        )
+    let reject = |what: &str| {
+        // CR 707.10: a copy keeps its additional costs but has no cast row.
+        let what = if what == "kicked" && *pattern == EventPattern::self_enters() {
+            "kicked:own_entry"
+        } else {
+            what
+        };
+        unsupported("abilities.condition", format!("intervening_if:{what}"))
     };
     let set = |filter: &ast::ObjectFilter, controller: Option<PlayerExpr>| {
-        trigger_set(filter, controller, reject)
+        trigger_set(filter, controller, || reject("counted_set"))
     };
     let site = condition::Site {
         you: PlayerExpr::you(Context::Triggered),
         resolved: None,
         event_pattern: Some(pattern),
         set: &set,
-        amount: &|_| Err(reject()),
-        reject: &|_| reject(),
+        amount: &|_| Err(reject("amount")),
+        reject: &reject,
         object: None,
         at: condition::ReadAt::Source,
         leaf,
         vars: &VarIds::default(),
     };
-    let cond = condition::lower(&site, "/condition", clause)?;
-    kir::check_cond(kir::CondSite::Trigger { pattern }, &cond).map_err(|_| reject())?;
-    Ok(cond)
+    condition::lower_checked(
+        &site,
+        "/condition",
+        clause,
+        kir::CondSite::Trigger { pattern },
+    )
 }
 
 /// The trigger's counted set: a board filter naming no controller or zone

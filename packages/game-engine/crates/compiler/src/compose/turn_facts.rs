@@ -1,5 +1,6 @@
 //! Lower printed temporal clauses into queries over committed occurrences.
 use super::*;
+use crate::resolution::{RefEntry, ResolvedRef, object_role_label};
 use kir::{
     Cmp, HistoryAggregate, HistoryCast, HistoryCombatRole, HistoryEvent, HistoryField,
     HistoryPlayer, HistoryQuery, HistoryWindow, HistoryZone,
@@ -688,34 +689,82 @@ pub(super) fn spell_cast(clause: &ast::Condition, window: HistoryWindow) -> Opti
 /// and the source denote the same incarnation.
 pub(super) fn entry_mana(
     trigger: Option<&ast::Trigger>,
-    refs: &[crate::resolution::RefEntry],
+    refs: &[RefEntry],
     path: &str,
     clause: &ast::Condition,
 ) -> Option<Check> {
-    use crate::resolution::{RefEntry, ResolvedRef, object_role_label};
     let ast::Condition::ManaSpentToCast(mana) = clause else {
         return None;
     };
-    let reference = |path: &str| {
-        refs.iter().find_map(|entry| match entry {
-            RefEntry::Ref(row) if row.path == path && row.scope.is_none() => {
-                Some(row.r#ref.as_ref())
-            }
-            _ => None,
-        })
-    };
-    if !matches!(trigger, Some(ast::Trigger::Enters(_)))
-        || !matches!(reference("/trigger/what"), Some(ResolvedRef::Source(_)))
-    {
+    if !matches!(trigger, Some(ast::Trigger::Enters(_))) || !names_own_entry(refs, path) {
         return None;
     }
-    match reference(&format!("{path}/what"))? {
-        ResolvedRef::Source(_) => {}
-        ResolvedRef::EventObject(object)
-            if object.role == object_role_label(kir::EventObjectRole::Entered) => {}
-        _ => return None,
-    }
     cast_mana(mana).filter(|check| check.cmp == Cmp::AtLeast && check.value == Quantity::from(1))
+}
+
+fn reference<'a>(refs: &'a [RefEntry], path: &str) -> Option<&'a ResolvedRef> {
+    refs.iter().find_map(|entry| match entry {
+        RefEntry::Ref(row) if row.path == path && row.scope.is_none() => Some(row.r#ref.as_ref()),
+        _ => None,
+    })
+}
+
+fn names_own_entry(refs: &[RefEntry], path: &str) -> bool {
+    matches!(
+        reference(refs, "/trigger/what"),
+        Some(ResolvedRef::Source(_))
+    ) && match reference(refs, &format!("{path}/what")) {
+        Some(ResolvedRef::Source(_)) => true,
+        Some(ResolvedRef::EventObject(object)) => {
+            object.role == object_role_label(kir::EventObjectRole::Entered)
+        }
+        _ => false,
+    }
+}
+
+/// CR 400.7d, 601.2, 603.4: origin belongs to the cast that became
+/// the permanent; a cast trigger reads the paid costs of its event's spell.
+pub(super) fn trigger_cast(
+    pattern: &kir::EventPattern,
+    refs: &[RefEntry],
+    path: &str,
+    clause: &ast::Condition,
+) -> Option<Check> {
+    match clause {
+        ast::Condition::WasCast(cast)
+            if *pattern == kir::EventPattern::self_enters()
+                && names_own_entry(refs, path)
+                && matches!(cast.what.as_ref(), ast::ObjectRef::It(_))
+                && matches!(cast.by.as_deref(), Some(ast::PlayerRef::You(_)))
+                && cast
+                    .from
+                    .as_deref()
+                    .is_some_and(|zone| super::condition::is_zone(zone, ast::Zone::Hand, true))
+                && cast.not_from.is_none()
+                && cast.when.is_none() =>
+        {
+            Some(Check::occurred(HistoryQuery::own_cast_from(
+                HistoryZone::OwnHand,
+            )))
+        }
+        ast::Condition::Kicked(kicked)
+            if matches!(pattern, kir::EventPattern::Cast { .. })
+                && !pattern.casts_source()
+                && matches!(reference(refs, &format!("{path}/what")), Some(ResolvedRef::EventObject(object))
+                    if object.role == object_role_label(kir::EventObjectRole::CastSpell)) =>
+        {
+            kicked_cost(kicked)
+        }
+        _ => None,
+    }
+}
+
+/// CR 702.33d: at least one payment of the declared kicker, including multikicker.
+pub(super) fn kicked_cost(kicked: &ast::ConditionKicked) -> Option<Check> {
+    (kicked.kicker_cost.is_none()
+        && kicked.comparison.op == ast::ComparisonOp::Ge
+        && fixed_comparison(&kicked.comparison) == Some((Cmp::AtLeast, 1)))
+    .then(|| Check::occurred(HistoryQuery::paid_cost(mtg_contracts::KICKER_COST)))
 }
 
 fn cast_mana(mana: &ast::ConditionManaSpentToCast) -> Option<Check> {
