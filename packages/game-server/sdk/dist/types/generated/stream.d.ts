@@ -2147,9 +2147,7 @@ export type Verb =
       verb: "give_counters";
     }
   | {
-      amount: Amount;
-      counter: CounterKind;
-      on: SetExpr;
+      parts: CounterPart[];
       verb: "put_counters";
     }
   | {
@@ -3701,6 +3699,18 @@ export interface RemoveCounterCost {
 export interface DamageHit {
   amount: Amount;
   to: DamageTo[];
+}
+/**
+ * CR 122.6: one counter clause, `amount` counters of `counter` on each
+ * object `on` names.
+ *
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "CounterPart".
+ */
+export interface CounterPart {
+  amount: Amount;
+  counter: CounterKind;
+  on: SetExpr;
 }
 /**
  * CR 111.3–4: precisely defined creature tokens, never copied card definitions.
