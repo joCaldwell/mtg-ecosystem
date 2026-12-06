@@ -218,7 +218,18 @@ fn mana_only_cast(
     {
         return Some(false);
     }
-    // The quote already includes announced X, modes and any mana costs.
+    // The quote already includes announced X and the mana component.
+    if let Some(modal) = &definition.modal_spell {
+        let mask = entry.mode_mask?;
+        let terms = modal.selected_cost_terms(mask, entry.spell_copy).ok()?;
+        work.charge(1 + terms.len())?;
+        if terms
+            .iter()
+            .any(|term| !matches!(term, CostTerm::Mana { .. }))
+        {
+            return Some(false);
+        }
+    }
     // Prove that every possible selected program has no other term left.
     for program in definition
         .spell
