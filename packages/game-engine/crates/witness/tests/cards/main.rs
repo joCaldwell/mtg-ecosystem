@@ -89,6 +89,7 @@ mod token_controllers;
 mod token_creation;
 mod transform_adventure;
 mod triggers;
+mod turn_history;
 mod verb_operands;
 mod ward;
 
