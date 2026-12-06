@@ -669,14 +669,6 @@ fn trigger_event(
     let intervening = condition
         .map(|(clause, refs)| {
             let leaf = |path: &str, clause: &ast::Condition| {
-                if pattern == kir::EventPattern::self_enters()
-                    && matches!(clause, ast::Condition::Kicked(_))
-                {
-                    return Err(unsupported(
-                        "abilities.condition",
-                        "intervening_if:kicked:own_entry",
-                    ));
-                }
                 Ok(turn_facts::entry_mana(Some(trigger), refs, path, clause)
                     .or_else(|| turn_facts::trigger_cast(&pattern, refs, path, clause))
                     .map(|check| check.query.compare(check.cmp, check.value)))

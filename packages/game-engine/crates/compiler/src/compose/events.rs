@@ -1369,7 +1369,15 @@ pub(super) fn intervening(
     pattern: &EventPattern,
     leaf: Option<&condition::LeafAt<'_>>,
 ) -> Result<kir::Cond, Failure> {
-    let reject = |what: &str| unsupported("abilities.condition", format!("intervening_if:{what}"));
+    let reject = |what: &str| {
+        // CR 707.10: a copy keeps its additional costs but has no cast row.
+        let what = if what == "kicked" && *pattern == EventPattern::self_enters() {
+            "kicked:own_entry"
+        } else {
+            what
+        };
+        unsupported("abilities.condition", format!("intervening_if:{what}"))
+    };
     let set = |filter: &ast::ObjectFilter, controller: Option<PlayerExpr>| {
         trigger_set(filter, controller, || reject("counted_set"))
     };
