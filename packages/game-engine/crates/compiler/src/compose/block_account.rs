@@ -264,7 +264,7 @@ fn face_account(source: &SourceFace, face: &ParseResult) -> Result<Proof<FaceAcc
             return Ok(Err(no(&reason)));
         }
         if let ast::Ability::Keywords(block) = typed
-            && !printed_keywords::proved(block, &line.text)?
+            && !printed_keywords::proved(block, line)?
         {
             let reason = block
                 .keywords

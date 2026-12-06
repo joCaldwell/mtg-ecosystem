@@ -6,6 +6,7 @@ use ChosenCostAction::{Discard, ExileFromGraveyard, Sacrifice, Tap};
 use mtg_contracts::kir::{Atom, Pred};
 
 mod mana;
+pub(super) use mana::ChosenFunding;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -43,10 +44,7 @@ impl RulesTxn {
     /// CR 601.2f–h: mandatory printed spell terms apply on top of the
     /// locked mana cost. A zone permission only adds its own route's terms.
     #[inline]
-    pub(super) fn spell_cost_terms<'a>(
-        &'a self,
-        entry: &'a StackInstance,
-    ) -> Result<Vec<&'a CostTerm>, String> {
+    pub(super) fn spell_cost_terms(&self, entry: &StackInstance) -> Result<Vec<CostTerm>, String> {
         spell_cost_terms(self, entry)
     }
 
@@ -234,9 +232,12 @@ fn invocation_chosen_cost(
             return Ok(txn
                 .spell_cost_terms(entry)?
                 .into_iter()
-                .filter_map(CostTerm::chosen_object)
-                .find(|cost| cost.action != Sacrifice)
-                .cloned());
+                .find_map(|term| match term {
+                    CostTerm::Object {
+                        cost: ObjectCost::Chosen(cost),
+                    } if cost.action != Sacrifice => Some(cost),
+                    _ => None,
+                }));
         }
         return Ok(None);
     }
@@ -254,17 +255,15 @@ fn stack_cost_terms<'txn>(
     entry.kind.activated()?;
     Some(&txn.entry_activated(entry).ok()?.cost)
 }
-fn spell_cost_terms<'a>(
-    txn: &'a RulesTxn,
-    entry: &'a StackInstance,
-) -> Result<Vec<&'a CostTerm>, String> {
-    let mut terms = txn
-        .program_for(entry)?
-        .additional_costs
-        .iter()
-        .collect::<Vec<_>>();
-    if entry.uses_printed_graveyard_route() && !txn.is_spell_copy(entry) {
-        terms.extend(&txn.stack_definition(entry)?.graveyard_costs);
+fn spell_cost_terms(txn: &RulesTxn, entry: &StackInstance) -> Result<Vec<CostTerm>, String> {
+    let mut terms = txn.program_for(entry)?.additional_costs.clone();
+    let definition = txn.stack_definition(entry)?;
+    let is_copy = txn.is_spell_copy(entry);
+    if let (Some(modal), Some(mask)) = (&definition.modal_spell, entry.mode_mask) {
+        terms.extend(modal.selected_cost_terms(mask, is_copy)?);
+    }
+    if entry.uses_printed_graveyard_route() && !is_copy {
+        terms.extend_from_slice(&definition.graveyard_costs);
     }
     Ok(terms)
 }
@@ -400,7 +399,16 @@ fn can_choose_cost(
         return Ok(false);
     }
     if let Some(mana) = terms.mana().filter(|_| cost.action != Sacrifice) {
-        txn.can_fund_chosen_cost(player, source, cost, terms.taps_source(), mana, &eligible)
+        txn.can_fund_chosen_cost(
+            mana,
+            ChosenFunding {
+                player,
+                use_on: txn.activation_mana_use(source, None)?,
+                cost,
+                eligible: &eligible,
+                reserved_tap: terms.taps_source().then_some(source),
+            },
+        )
     } else {
         Ok(true)
     }

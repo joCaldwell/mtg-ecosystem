@@ -6,6 +6,7 @@ type ButtonRef = ((element: HTMLButtonElement | null) => void) | undefined;
 
 const ICONS = {
   left: <path d="M9.5 4 5.5 8l4 4" />,
+  down: <path d="m4.5 6.5 3.5 3.5 3.5-3.5" />,
   undo: <path d="M5.5 4 2.5 7l3 3M2.5 7h7a3.25 3.25 0 0 1 0 6.5H7" />,
   redo: <path d="M10.5 4l3 3-3 3M13.5 7h-7a3.25 3.25 0 0 0 0 6.5H9" />,
   dice: <><rect x="2.5" y="2.5" width="11" height="11" rx="2.5" />{[[5.6, 5.6], [10.4, 5.6], [8, 8], [5.6, 10.4], [10.4, 10.4]]
@@ -18,6 +19,7 @@ const ICONS = {
   moon: <path d="M12.9 9.7A5.2 5.2 0 1 1 6.3 3.1a4.1 4.1 0 0 0 6.6 6.6z" />,
   trophy: <path d="M5 2.5h6v3.5a3 3 0 0 1-6 0zM5 4H2.8a2 2 0 0 0 2.4 2.6M11 4h2.2a2 2 0 0 1-2.4 2.6M8 9v2.5M5.5 13.5h5" />,
   star: <path d="m8 2.2 1.8 3.7 4 .6-2.9 2.8.7 4L8 11.4l-3.6 1.9.7-4L2.2 6.5l4-.6z" />,
+  sparkle: <path d="M7 2c.5 3 1.5 4 4.5 4.5C8.5 7 7.5 8 7 11c-.5-3-1.5-4-4.5-4.5C5.5 6 6.5 5 7 2zM12 9.5c.2 1.3.7 1.8 2 2-1.3.2-1.8.7-2 2-.2-1.3-.7-1.8-2-2 1.3-.2 1.8-.7 2-2z" />,
   exit: <path d="M6.5 2.5h-3v11h3M10.5 5l3 3-3 3M13.5 8H6.5" />,
 };
 export type TableBarIconName = keyof typeof ICONS;
@@ -121,6 +123,11 @@ export interface TableStep {
   readonly title?: string | undefined;
   /** Drawn under the label, such as a stop's dot. */
   readonly marker?: ReactNode;
+  /** A step that toggles, such as a stop: its state for assistive tech;
+   * `mixed` when only some of its parts are on. */
+  readonly pressed?: boolean | 'mixed' | undefined;
+  /** Its full name where the label is short, such as "End of combat". */
+  readonly name?: string | undefined;
   /** The step's parts, shown in its place as one tray, such as combat's. */
   readonly parts?: readonly TableStep[] | undefined;
   /** The parts' group name; the label when it is a string. */
@@ -136,8 +143,8 @@ export function TableSteps({ label, steps, onStep }: {
   onStep: (id: string) => void;
 }) {
   const button = (x: TableStep) => (
-    <button key={x.id} type="button" className={styles.step} disabled={x.disabled} title={x.title}
-      aria-current={x.current ? 'step' : undefined} data-passed={x.passed || undefined} data-skipped={x.skipped || undefined}
+    <button key={x.id} type="button" className={styles.step} disabled={x.disabled} title={x.title} aria-label={x.name}
+      aria-current={x.current ? 'step' : undefined} aria-pressed={x.pressed} data-passed={x.passed || undefined} data-skipped={x.skipped || undefined}
       onClick={() => onStep(x.id)}>
       {x.label}{x.key && <TableKeys keys={[x.key]} />}
       {x.marker != null && <span className={styles.marker} aria-hidden="true">{x.marker}</span>}
@@ -158,6 +165,31 @@ export function TableBarPrimary({ keys, children, className, ...props }: Compone
   return <button type="button" className={`${styles.go} ${className ?? ''}`} {...props}>
     {children}{keys && <TableKeys keys={keys} />}
   </button>;
+}
+
+/** The ▾ joined to the primary command's end, opening its options, such as
+ * Pass's yields; menu triggers spread `useTableMenu().trigger` into it. */
+export function TableBarPrimaryMore({ label, title, className, ...props }: Omit<ComponentPropsWithoutRef<'button'>, 'children'> & { label: string; ref?: ButtonRef }) {
+  return <button type="button" className={`${styles.go} ${styles.goMore} ${className ?? ''}`} aria-label={label} title={title ?? label} {...props}>
+    <TableBarIcon name="down" />
+  </button>;
+}
+
+/** In the primary command's place when there is nothing to press: what the
+ * table waits on (`seat`: another seat, in its colour), or a state that
+ * holds (`good`, such as passing until end of turn) with its own `action`.
+ * `busy` adds a quiet ellipsis while it lasts. */
+export function TableBarStatus({ tone, seat, busy, title, action, children }: {
+  tone?: 'good' | undefined;
+  seat?: boolean | undefined;
+  busy?: boolean | undefined;
+  title?: string | undefined;
+  action?: ReactNode;
+  children: ReactNode;
+}) {
+  return <span className={styles.status} role="status" title={title} data-tone={tone} data-seat={seat || undefined} data-busy={busy || undefined}>
+    <span className={styles.statusText}>{children}</span>{action}
+  </span>;
 }
 
 /** A square tool button with a glyph: a bar icon's name, or the host's own

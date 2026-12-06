@@ -1,6 +1,7 @@
-import type { CSSProperties } from 'react';
+import { useMemo, useState, type CSSProperties } from 'react';
 import { groupEffects, markGroups, type PlayEffect } from './play-model.ts';
 import { PlayIcon } from './PlayIcon.tsx';
+import { PlayPanel, PlayPanelCard, PlayPanelCount, PlayPanelCounts, PlayPanelFeed, PlayPanelGroup, PlayPanelWords, panelNames } from './PlayPanel.tsx';
 import styles from './PlayEffects.module.css';
 
 /** A source's art, cropped from its card image to the art box. Without an
@@ -16,45 +17,45 @@ export function effectSubline(effect: PlayEffect): string {
   return effect.affects ? `${effect.source.name} → ${effect.affects}` : effect.source.name;
 }
 
-/** The ongoing effects, grouped by when they end. Pointing at or focusing a
- * row reports it (the host lights it on the table); pressing it reports it
- * to show its board. */
-export function PlayEffects({ effects, active, onHover, onShow }: {
+/** The ongoing effects on the table's side panel, grouped by when they end,
+ * each group folding under its count. An effect is one line: what it does,
+ * its source as a chip, then what it applies to, players in their seat's
+ * colour. Pointing at or focusing a line reports it (the host lights it on
+ * the table); pressing it reports it to show its board. */
+export function PlayEffects({ effects, active, seats, onHover, onShow }: {
   effects: readonly PlayEffect[];
-  /** The row the table lights. */
+  /** The line the table lights. */
   active?: string | null | undefined;
+  /** Other players, for their names' colours. */
+  seats?: readonly { readonly name: string; readonly tone?: number | undefined }[] | undefined;
   onHover?: ((effect: PlayEffect | null) => void) | undefined;
   onShow?: ((effect: PlayEffect) => void) | undefined;
 }) {
+  const [folded, setFolded] = useState<Record<string, boolean>>({});
+  const tones = (seats ?? []).map((seat) => `${seat.name}\u0000${seat.tone ?? 1}`).join('\n');
+  const names = useMemo(() => panelNames((seats ?? []).map((seat) => [seat.name, seat.tone ?? 1] as const)), [tones]);
   // With none the panel stays bare: the count beside its control says so.
   if (effects.length === 0) return null;
-  return <div className={styles.list} onPointerLeave={() => onHover?.(null)}>
-    {groupEffects(effects).map((group) => <section key={group.label} className={styles.group} aria-label={group.label}>
-      <h3 className={styles.heading}>{group.label}</h3>
-      <ul className={styles.rows}>
-        {group.effects.map((effect) => <li key={effect.id}>
-          <button type="button" className={styles.row} data-active={active === effect.id || undefined} data-effect-id={effect.id}
-            onPointerEnter={(e) => { titleIfCut(e.currentTarget); onHover?.(effect); }} onFocus={() => onHover?.(effect)} onBlur={() => onHover?.(null)}
-            onClick={() => onShow?.(effect)}>
-            <PlayEffectArt image={effect.source.image} />
-            <span className={styles.body}>
-              <span className={styles.text}>{effect.text}{effect.pending && <span className={styles.pending}>Pending</span>}</span>
-              <span className={styles.sub} data-effect-sub="">{effectSubline(effect)}</span>
-            </span>
-          </button>
-        </li>)}
-      </ul>
-    </section>)}
-  </div>;
-}
-
-/** A subline cut at two lines carries its full text as its title, measured
- * as the pointer arrives (before any title shows). */
-function titleIfCut(row: HTMLElement) {
-  const sub = row.querySelector<HTMLElement>('[data-effect-sub]');
-  if (!sub) return;
-  if (sub.scrollHeight > sub.clientHeight + 1) sub.title = sub.textContent ?? '';
-  else sub.removeAttribute('title');
+  return <PlayPanel fit>
+    <PlayPanelFeed label="Effects" onPointerLeave={() => onHover?.(null)}>
+      {groupEffects(effects).map((group) => {
+        const open = !folded[group.label], n = group.effects.length;
+        return <PlayPanelGroup key={group.label} aria-label={group.label} label={group.label} open={open}
+          onToggle={() => setFolded((f) => ({ ...f, [group.label]: open }))}
+          summary={<PlayPanelCounts><PlayPanelCount count={n} word={n === 1 ? 'effect' : 'effects'} /></PlayPanelCounts>}>
+          <ol>{group.effects.map((effect) => <li key={effect.id}>
+            <button type="button" className={styles.effect} data-active={active === effect.id || undefined} data-effect-id={effect.id}
+              onPointerEnter={() => onHover?.(effect)} onFocus={() => onHover?.(effect)} onBlur={() => onHover?.(null)}
+              onClick={() => onShow?.(effect)}>
+              {effect.text}{effect.pending && <span className={styles.pending}>Pending</span>}{' '}
+              <PlayPanelCard name={effect.source.name} art={<PlayEffectArt image={effect.source.image} className={styles.chipArt} />} />
+              {effect.affects && <> → <PlayPanelWords text={effect.affects} names={names} /></>}
+            </button>
+          </li>)}</ol>
+        </PlayPanelGroup>;
+      })}
+    </PlayPanelFeed>
+  </PlayPanel>;
 }
 
 /** A card's effects, for its preview: art, text, then source and duration. */

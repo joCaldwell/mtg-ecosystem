@@ -1,0 +1,132 @@
+/* One 4/8px grid: the bare drawer insets .5rem and every row another .5rem,
+   so text sits 1rem inside the panel on every side. Rows are one fixed
+   height with fixed columns (label, then a summary, then the chevron), and
+   lines keep one rhythm a card chip fits inside. */
+.panel {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  font-size: var(--game-text-body);
+}
+.panel[data-fit] { --game-panel-label: minmax(0, max-content); }
+.feed {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  /* Entries scrolled into view land below a stuck group heading. */
+  scroll-padding-block-start: var(--game-panel-row);
+}
+/* More below: the feed fades out above the pinned rows. */
+.feed[data-more] { mask-image: linear-gradient(black calc(100% - var(--game-panel-row)), transparent); }
+
+.row {
+  display: grid;
+  grid-template-columns: var(--game-panel-label) minmax(0, 1fr) 1rem;
+  align-items: center;
+  column-gap: 8px;
+  inline-size: 100%;
+  block-size: var(--game-panel-row);
+  margin: 0;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--game-muted);
+  /* A normal line height inside the fixed row: text cut with an ellipsis
+     keeps its descenders. */
+  font: 500 var(--game-panel-meta)/1.25 var(--game-sans);
+  text-align: start;
+}
+button.row { cursor: pointer; }
+button.row:hover { background: var(--game-panel-tile); color: var(--game-text); }
+button.row:focus-visible { outline: 2px solid var(--game-accent); outline-offset: -2px; }
+.label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chevron { color: var(--game-faint); transform: rotate(-90deg); transition: transform var(--game-fast); }
+[aria-expanded="true"] > .chevron { color: var(--game-muted); transform: none; }
+
+.counts, .summary { display: flex; align-items: center; min-width: 0; overflow: hidden; white-space: nowrap; }
+.counts { gap: 8px; color: var(--game-faint); font-variant-numeric: tabular-nums; }
+.counts b { color: var(--game-soft); font-weight: 600; }
+.summary { display: block; text-overflow: ellipsis; color: var(--game-faint); }
+
+/* The open group: a borderless tile like the bar's current step. Its heading
+   stays where the folded row was; only the rows below move, a 1rem step down. */
+.group[data-open] {
+  margin-block-end: 16px;
+  padding-block-end: 8px;
+  border-radius: 8px;
+  background: var(--game-panel-tile);
+}
+.group[data-open]:last-child { margin-block-end: 0; }
+.head { position: sticky; top: 0; z-index: 1; margin: 0; font: inherit; container-type: scroll-state; }
+/* Opaque, so lines never show through the stuck heading. */
+.group[data-open] .head { border-radius: 8px 8px 0 0; background: var(--game-panel-head); }
+/* Lines scrolling under the stuck heading dissolve instead of slicing. */
+.group[data-open] .row { position: relative; }
+.group[data-open] .row::after {
+  content: ""; position: absolute; inset-inline: 0; inset-block-start: 100%; block-size: 8px;
+  background: linear-gradient(var(--game-panel-head), transparent); opacity: 0; pointer-events: none;
+}
+@container scroll-state(stuck: top) { .group[data-open] .row::after { opacity: 1; } }
+.group[data-open] .row { color: var(--game-text); font-size: var(--game-text-body); font-weight: 600; }
+.group[data-open] .row:hover { background: transparent; }
+.group[data-open] .counts { font-size: var(--game-panel-meta); font-weight: 500; }
+
+.lines ol { margin: 0; padding: 0; list-style: none; }
+.lines li {
+  padding: 0 8px;
+  color: var(--game-soft);
+  line-height: var(--game-panel-line);
+}
+/* Another player's run: a faint tile in their colour, named once. Text keeps
+   the same left edge as the group's own lines. */
+.run {
+  margin: 8px 4px 0;
+  padding-block: 4px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--game-panel-seat) 9%, transparent);
+}
+.run + ol { margin-block-start: 8px; }
+.run li, .by { padding-inline: 4px; }
+.by {
+  margin: 0;
+  color: var(--game-panel-seat);
+  font-size: var(--game-panel-meta);
+  font-weight: 600;
+  line-height: var(--game-panel-line);
+}
+.who { color: var(--game-panel-seat); font-weight: 600; }
+.who b { font-weight: 600; }
+
+/* A card in a line: a chip that fits inside the line's rhythm, never taller. */
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-inline-size: 100%;
+  block-size: var(--game-panel-chip);
+  margin-block-start: calc((var(--game-panel-line) - var(--game-panel-chip)) / 2);
+  padding: 0 6px 0 2px;
+  vertical-align: top;
+  border-radius: 6px;
+  background: rgb(255 255 255 / .07);
+  color: var(--game-text);
+  font-weight: 500;
+  line-height: var(--game-panel-chip);
+  cursor: default;
+}
+.chip img, .noArt {
+  flex: none;
+  inline-size: 1.5rem;
+  block-size: 1rem;
+  border-radius: 3px;
+  object-fit: cover;
+  background: var(--game-raised);
+}
+.chipName { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.name { border-radius: 4px; color: var(--game-text); cursor: default; }
+.chip:hover, .name:hover { background: rgb(255 255 255 / .13); }
+
+@media (prefers-reduced-motion: reduce) { .chevron { transition: none; } }

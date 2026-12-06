@@ -37,3 +37,17 @@ export function connectionDetail(snapshot: ReadSnapshot): string {
     default: return 'The capability stays in memory. Refreshing or closing this page requires importing the file again.';
   }
 }
+
+/** The product's word for a session that shows no table yet. */
+export function waitingTitle(snapshot: ReadSnapshot): string {
+  switch (snapshot.connection) {
+    case 'idle': return 'Not connected';
+    case 'retrying': return 'Reconnecting…';
+    case 'blocked': return 'This game is open in another tab';
+    case 'locks-unavailable': return 'This browser can’t open the game';
+    case 'invalid-file': case 'incompatible': case 'unauthorized': return 'This game can’t be opened';
+    case 'rate-limited': case 'unavailable': case 'disconnected': return 'Can’t reach the game';
+    case 'ended': return 'This game has ended';
+    default: return 'Connecting to the game…';
+  }
+}

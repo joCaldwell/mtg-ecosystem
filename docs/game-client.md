@@ -160,7 +160,7 @@ sends one answer per decision, checking each planned source, ability and
 color pick is offered and the pool matches `pool_after`, then follows core's
 advised answers until the spell is cast. A mismatch, refused or ineffective
 answer, failed read, other player's decision or Stop returns payment with a
-note; while running, only Stop is offered. Other shapes use the compact form in the prompt bar, labelled with names
+note; while running, only Stop is offered. Other shapes use the compact form in the action row above the hand, labelled with names
 and permitted images rather than handles; a number names its source. Display keeps core's exact quantities and
 states only supplied characteristics, targets, X and modes. Each player's
 graveyard lists public handles bottom to top. The last handle names the top card.

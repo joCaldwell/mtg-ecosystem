@@ -2290,6 +2290,16 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
                 modal,
                 false,
             )?;
+            for &mask in modal.selections.keys() {
+                if modal
+                    .selected_cost_terms(mask, false)?
+                    .iter()
+                    .any(|term| term.chosen_object().is_some())
+                    && (chosen_graveyard_cost || d.convoke || d.improvise)
+                {
+                    return cell("modal", "combined_object_cost");
+                }
+            }
         }
         for variant in d.spell_programs() {
             if d.modal_spell.as_ref().and_then(|m| m.selections.get(&0)) != Some(variant) {
@@ -2454,14 +2464,15 @@ fn modal_shape(base: &SpellProgram, modal: &ModalSpell, ability: bool) -> Result
         return cell("modal", "announcement_shape");
     }
     if let Some(cost) = &modal.mode_cost {
-        let mana = match cost {
-            crate::ModeCost::All { mana } if (modal.max as usize) < count => mana,
-            crate::ModeCost::EachBeyondFirst { mana } if modal.max as usize == count => mana,
+        let terms = match cost {
+            crate::ModeCost::All { terms } if (modal.max as usize) < count => terms,
+            crate::ModeCost::EachBeyondFirst { terms } if modal.max as usize == count => terms,
             _ => return cell("modal", "mode_cost_shape"),
         };
-        if ability || modal.repeat || modal.min != 1 || mana.generic.is_negative() {
+        if ability || modal.repeat || modal.min != 1 {
             return cell("modal", "mode_cost_shape");
         }
+        crate::ModeCost::validate_terms(terms)?;
     }
     for (&mask, variant) in &modal.selections {
         if mask == 0 {

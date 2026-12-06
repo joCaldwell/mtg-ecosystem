@@ -558,13 +558,7 @@ impl Walk<'_, '_> {
     fn audit_damage_part(&self, part: &DamageTo) -> Result<(), KirError> {
         match part {
             DamageTo::Ref { who } => self.audit_damage_ref(who),
-            DamageTo::Players { players } => {
-                self.audit_evaluated_player(players)?;
-                match players {
-                    PlayerExpr::Is { who } => self.audit_damage_ref(who),
-                    _ => Ok(()),
-                }
-            }
+            DamageTo::Players { players } => self.audit_evaluated_player(players),
             DamageTo::Objects { set } => match set {
                 SetExpr::One { object } => self.audit_damage_ref(object),
                 SetExpr::Matching {

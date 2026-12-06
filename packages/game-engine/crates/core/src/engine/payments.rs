@@ -3,6 +3,7 @@ use activation_payment::BoundPayment;
 use mtg_contracts::kir::PlayerAction;
 
 /// CR 106.6: the purchase that owns this exact payment window.
+#[derive(Clone)]
 pub(in crate::engine) enum ManaUse {
     Spell(Characteristics),
     Activation {
@@ -10,6 +11,19 @@ pub(in crate::engine) enum ManaUse {
         battlefield: bool,
     },
     Resolution,
+}
+
+impl ManaUse {
+    pub(super) fn permits(&self, rule: &mtg_contracts::ManaUnitRule) -> bool {
+        match self {
+            Self::Spell(spell) => rule.permits_spell(spell),
+            Self::Activation {
+                source,
+                battlefield,
+            } => rule.permits_activation(source.as_ref(), *battlefield),
+            Self::Resolution => rule.permits_resolution_payment(),
+        }
+    }
 }
 
 /// Lack of funds is an ordinary casting outcome; corrupt inputs are not.
@@ -319,17 +333,7 @@ fn mana_payment_pool(
     let restricted = payer
         .restricted_mana
         .iter()
-        .filter(|unit| {
-            let rule = &unit.restriction;
-            match &use_on {
-                ManaUse::Spell(spell) => rule.permits_spell(spell),
-                ManaUse::Activation {
-                    source,
-                    battlefield,
-                } => rule.permits_activation(source.as_ref(), *battlefield),
-                ManaUse::Resolution => rule.permits_resolution_payment(),
-            }
-        })
+        .filter(|unit| use_on.permits(&unit.restriction))
         .cloned()
         .collect();
     Ok(ManaPool {
@@ -664,7 +668,10 @@ fn quote_finish_spell_mana(txn: &RulesTxn, viewer: PlayerId) -> Result<bool, Str
 fn finish_mana_frame(txn: &RulesTxn, cast: Casting) -> Result<Frame, String> {
     let stack = txn.top()?;
     Ok(
-        if txn.can_pay_life(stack.controller, &phyrexian_life(&stack.hybrid_colors))?
+        if txn
+            .mode_payment_objects(stack)?
+            .is_none_or(|(cost, eligible)| eligible.len() >= cost.count as usize)
+            && txn.can_pay_life(stack.controller, &phyrexian_life(&stack.hybrid_colors))?
             && (txn.delve_decision(&cast)?.is_some()
                 || txn.tap_payment_decision(&cast)?.is_some()
                 || txn.can_pay_announced(stack, &stack.total_cost)?)
@@ -784,6 +791,11 @@ fn finish_announcement_payment(
             let undo = cast.undo_mana;
             let reason = if !cast.origin.is_spell() {
                 "activation costs no longer payable"
+            } else if txn
+                .mode_payment_objects(txn.top()?)?
+                .is_some_and(|(cost, eligible)| eligible.len() < cost.count as usize)
+            {
+                "mode-cost objects no longer payable"
             } else if txn.can_pay_life(
                 txn.top()?.controller,
                 &txn.announcement_life_cost(txn.top()?)?,
@@ -816,15 +828,16 @@ fn stack_spell_payment(
     let source = stack.source_id()?;
     let cost = txn.mana_due(stack, cast)?;
     let life = txn.announcement_life_cost(stack)?;
-    if !txn.can_pay_life(player, &life)? || !txn.can_pay_announced(stack, &cost)? {
+    if !txn.can_pay_life(player, &life)?
+        || !txn.can_pay_announced(stack, &cost)?
+        || txn
+            .mode_payment_objects(stack)?
+            .is_some_and(|(cost, eligible)| eligible.len() < cost.count as usize)
+    {
         return Ok(None);
     }
     txn.check_sacrifice_payment(stack, cast)?;
-    let mut terms = txn
-        .spell_cost_terms(stack)?
-        .into_iter()
-        .cloned()
-        .collect::<Vec<_>>();
+    let mut terms = txn.spell_cost_terms(stack)?;
     let subjects = if let Some(chosen) = txn.invocation_chosen_cost(stack)? {
         if !txn.chosen_cost_payable(player, source, &chosen, false, selected)? {
             return Err("chosen-object cost is not payable".into());

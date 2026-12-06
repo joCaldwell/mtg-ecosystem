@@ -38,6 +38,16 @@
   --game-text-title: 1.0625rem;
   --game-header-height: 3rem;
   --game-fast: 120ms;
+  --game-faint: #a6a6a6;
+  /* Side panels (PlayPanel): fixed rows, one line rhythm a card chip fits
+     inside, and the open group on a tile, opaque under its stuck heading. */
+  --game-panel-row: 2.5rem;
+  --game-panel-line: 1.5rem;
+  --game-panel-chip: 1.25rem;
+  --game-panel-label: 3.5rem;
+  --game-panel-meta: .78125rem;
+  --game-panel-tile: rgb(255 255 255 / .06);
+  --game-panel-head: #1f1f1f;
   /* Seat colours: each player's seat, the creatures attacking it and the mat
      under their board; 0 is the viewer. One lightness and a muted chroma, so
      no seat outshines another, and no green, which the felt already is. */

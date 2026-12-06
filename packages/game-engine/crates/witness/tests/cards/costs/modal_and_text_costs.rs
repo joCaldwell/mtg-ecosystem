@@ -19,6 +19,9 @@ const RAIN: &str = r7!("074e467e-f574-4b44-b5a3-798b592a5a87");
 const DOZEN_EYES: &str = r7!("b1fbf818-6699-4f05-9a91-19aa296526bf");
 const HOSTILITY: &str = r7!("b45fc33b-0658-4fe1-89da-54a07a12ebd4");
 const RESISTANCE: &str = r7!("bffdfe7b-f17a-41b6-a460-80280fe497d4");
+const EFFORT: &str = r7!("a97e760a-99c8-47ea-a875-451aca913ee7");
+const SOLAR_TIDE: &str = r7!("0f7a7348-3081-4fbb-9386-719a4ae7fa57");
+const TWINCAST: &str = r7!("8f878efc-850f-43d2-a6fe-5ea8d1dd5afb");
 const VANDALBLAST: &str = r7!("3567c3c8-b3c7-45b7-935b-b1fdbc973720");
 const RIFT: &str = r7!("d75b9c82-1b49-4c3e-a1b5-aeef57d6644b");
 const ELECTRICKERY: &str = r7!("99fd4b51-1698-4168-9366-a6ea2df22361");
@@ -127,6 +130,212 @@ fn check_paid(game: &Game, generic: i64, colored: &[Color], mv: i64) {
     assert_eq!(game.stack_mana_value(spell).unwrap(), mv.into());
 }
 
+fn produce(game: &mut Game, card: u32) {
+    let object = Driver::object(game, card);
+    let d = Driver::request(game, u64::MAX);
+    let source = d
+        .index(&Candidate::Action {
+            action: Action::ActivateMana { object },
+        })
+        .unwrap();
+    game.respond(
+        d.player,
+        d.id,
+        Answer::Pay {
+            pay: PayAnswer::Activate { source },
+        },
+    )
+    .unwrap();
+}
+
+fn assert_paid_modes_decline_advice(game: &mut Game) {
+    let d = Driver::request(game, u64::MAX);
+    assert!(matches!(d.reason, Reason::Mana { source: None }));
+    let view = observation(game, 0);
+    assert!(mtg_core::mana_advice::payment_advice(&game.prepared.catalog, &view).is_none());
+    assert_recoverable((&*game).into());
+}
+
+#[test]
+fn escalate_taps_distinct_creatures_and_preserves_mana_continuations() {
+    let board = fixture(&[EFFORT])
+        .seats(2)
+        .permanent_or_hand("Collective Effort", 0, 0, true)
+        .permanent_or_hand("Colossal Dreadmaw", 0, 0, true)
+        .permanent_or_hand("Llanowar Elves", 0, 0, false)
+        .permanent_or_hand("Glorious Anthem", 1, 1, false);
+    let board = lands(lands(board, "Plains", 3), "Forest", 6);
+    let mut start = Game::new(board.libraries("Forest", 4).prepare());
+    Driver::cast(&mut start, CardId(1));
+    Driver::pay(&mut start, &[7, 8, 9, 10, 11, 12]);
+    settle(&mut start);
+    assert!(
+        !start
+            .current(Driver::object(&start, 1))
+            .unwrap()
+            .attack_ready
+    );
+
+    for (mask, count) in [(1, 0), (3, 1), (7, 2)] {
+        let mut game = start.fork();
+        Driver::cast(&mut game, CardId(0));
+        choose_modes(&mut game, mask, &[1, 2, 3, 4, 5, 6, 7]);
+        if mask == 7 {
+            let d = Driver::request(&mut game, u64::MAX);
+            let targets = vec![
+                TargetEntity::Object {
+                    object: Driver::object(&game, 1),
+                },
+                TargetEntity::Object {
+                    object: Driver::object(&game, 3),
+                },
+                TargetEntity::Player {
+                    player: PlayerId(0),
+                },
+            ];
+            game.respond(d.player, d.id, d.entity_targets(targets))
+                .unwrap();
+            let d = Driver::request(&mut game, u64::MAX);
+            let object = Driver::object(&game, 2);
+            assert!(
+                d.index(&Candidate::Action {
+                    action: Action::ActivateMana { object }
+                })
+                .is_none()
+            );
+
+            let mut abandoned = game.fork();
+            produce(&mut abandoned, 4);
+            Driver::answer(
+                &mut abandoned,
+                u64::MAX,
+                Answer::Pay {
+                    pay: PayAnswer::Finish {
+                        undo_on_failure: true,
+                    },
+                },
+            );
+            expect(&mut abandoned, 0, Reason::Priority);
+            assert_eq!(zone(&abandoned, 0), Some(hand(0)));
+            assert!(
+                !abandoned
+                    .current(Driver::object(&abandoned, 4))
+                    .unwrap()
+                    .tapped
+            );
+            assert_recoverable((&abandoned).into());
+        } else {
+            let targets: &[u32] = if mask == 1 { &[1] } else { &[1, 3] };
+            target_objects(&mut game, targets);
+        }
+        for card in [4, 5, 6] {
+            produce(&mut game, card);
+        }
+        if count > 0 {
+            assert_paid_modes_decline_advice(&mut game);
+        }
+        Driver::pay(&mut game, &[]);
+        for card in 1..=count {
+            let d = expect(
+                &mut game,
+                0,
+                Reason::ChosenObjectCost {
+                    action: mtg_contracts::ChosenCostAction::Tap,
+                },
+            );
+            assert_recoverable((&game).into());
+            if card == 2 {
+                let previous = Driver::object(&game, 1);
+                assert!(d.index(&Candidate::Object { object: previous }).is_none());
+            }
+            let object = Driver::object(&game, card);
+            Driver::pick_object(&mut game, object);
+        }
+        expect(&mut game, 0, Reason::Priority);
+        for card in [1, 2] {
+            assert_eq!(
+                game.current(Driver::object(&game, card)).unwrap().tapped,
+                card <= count
+            );
+        }
+        assert_recoverable((&game).into());
+        settle(&mut game);
+        assert_eq!(zone(&game, 1), Some(yard(0)));
+        assert_eq!(
+            zone(&game, 3),
+            Some(if mask == 1 {
+                Zone::Battlefield
+            } else {
+                yard(1)
+            })
+        );
+    }
+}
+
+#[test]
+fn entwine_sacrifices_two_lands_even_if_used_for_mana() {
+    let board = || {
+        fixture(&[SOLAR_TIDE, TWINCAST])
+            .seats(2)
+            .permanent_or_hand("Solar Tide", 0, 0, true)
+            .permanent_or_hand("Grizzly Bears", 1, 1, false)
+            .permanent_or_hand("Colossal Dreadmaw", 1, 1, false)
+    };
+    let mut insufficient = Game::new(lands(board(), "Plains", 1).libraries("Forest", 4).prepare());
+    Driver::cast(&mut insufficient, CardId(0));
+    choose_modes(&mut insufficient, 1, &[1, 2]);
+
+    let funded = lands(board(), "Plains", 6).permanent_or_hand("Twincast", 0, 0, true);
+    let mut game = Game::new(lands(funded, "Island", 2).libraries("Forest", 4).prepare());
+    Driver::cast(&mut game, CardId(0));
+    choose_modes(&mut game, 3, &[1, 2, 3]);
+    for card in 3..=8 {
+        produce(&mut game, card);
+    }
+    assert_paid_modes_decline_advice(&mut game);
+    Driver::pay(&mut game, &[]);
+    for card in [3, 4] {
+        let d = expect(&mut game, 0, Reason::SacrificeCost);
+        assert_recoverable((&game).into());
+        if card == 4 {
+            assert!(
+                d.index(&Candidate::Object {
+                    object: Driver::object(&game, 3)
+                })
+                .is_none()
+            );
+        }
+        let land = Driver::object(&game, card);
+        assert!(game.current(land).unwrap().tapped);
+        Driver::pick_object(&mut game, land);
+    }
+    expect(&mut game, 0, Reason::Priority);
+    assert_recoverable((&game).into());
+    assert_eq!(
+        (zone(&game, 3), zone(&game, 4)),
+        (Some(yard(0)), Some(yard(0)))
+    );
+    let original = game.state.rules.stack.last().unwrap().id;
+    Driver::cast(&mut game, CardId(9));
+    let d = Driver::request(&mut game, 1);
+    answer_candidate(&mut game, &d, Candidate::Stack { stack: original });
+    Driver::pay(&mut game, &[10, 11]);
+    for _ in game.live_players() {
+        Driver::pass(&mut game);
+    }
+    expect(&mut game, 0, Reason::Priority);
+    let copy = game.state.rules.stack.last().unwrap();
+    assert_ne!(copy.id, original);
+    assert_eq!(copy.mode_mask, Some(3));
+    assert!(copy.paid.is_none() && copy.sacrificed_set.is_empty());
+    assert_recoverable((&game).into());
+    settle(&mut game);
+    assert_eq!(
+        (zone(&game, 1), zone(&game, 2)),
+        (Some(yard(1)), Some(yard(1)))
+    );
+}
+
 #[test]
 fn entwine_selects_all_modes_and_adds_its_colored_cost_once() {
     for (mask, mana, tokens) in [(1, 6, 1), (3, 9, 6)] {
@@ -168,8 +377,7 @@ fn entwined_modes_announce_each_legal_target_before_locking_mana() {
 fn copied_entwined_spell_keeps_its_modes_and_per_mode_targets() {
     // CR 700.2, 702.42, 707.10: choose targets for both copied modes. The
     // original controller paid for both modes, while the copy pays nothing.
-    let twincast = r7!("8f878efc-850f-43d2-a6fe-5ea8d1dd5afb");
-    let board = fixture(&[RAIN, twincast])
+    let board = fixture(&[RAIN, TWINCAST])
         .seats(2)
         .permanent_or_hand("Rain of Rust", 0, 0, true)
         .permanent_or_hand("Twincast", 0, 0, true)
@@ -510,8 +718,12 @@ fn deferred_cost_keywords_reject_with_their_missing_machinery() {
         ),
         (r7!("d3d61a6a-7870-44df-92e5-513dac2c2c3e"), "private-exile"),
         (
-            r7!("0f7a7348-3081-4fbb-9386-719a4ae7fa57"),
-            "mode-dependent-nonmana-payment",
+            r7!("22a78443-db21-4656-b38a-e3e3186fd94b"),
+            "cell:modal:mode_cost_term:discard",
+        ),
+        (
+            r7!("43cee9b6-9853-4337-869a-45540c9db10f"),
+            "empty selection or mixed creature/player target domains",
         ),
         (
             r7!("02d998a6-0afd-4be1-a209-05618fcc43ea"),

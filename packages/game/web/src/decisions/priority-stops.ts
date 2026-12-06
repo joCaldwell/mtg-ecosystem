@@ -104,9 +104,9 @@ export function toggleStop(stops: PriorityStops, side: keyof PriorityStops, step
 }
 
 export function yieldLabel(y: PriorityYield): string {
-  if (y.kind === 'turn') return 'Yielding until end of turn';
-  if (y.kind === 'stack') return 'Yielding until the stack is empty';
-  return `Yielding until ${y.name} leaves the stack`;
+  if (y.kind === 'turn') return 'Passing until end of turn';
+  if (y.kind === 'stack') return 'Passing until the stack is empty';
+  return `Passing until ${y.name} leaves the stack`;
 }
 
 const STEP_NAMES: Record<TurnStep, string> = {
@@ -114,12 +114,7 @@ const STEP_NAMES: Record<TurnStep, string> = {
   declare_attackers: 'Declare attackers', declare_blockers: 'Declare blockers', first_strike_damage: 'First-strike damage',
   combat_damage: 'Combat damage', end_combat: 'End of combat', postcombat_main: 'Main 2', end: 'End step', cleanup: 'Cleanup',
 };
-const STEP_SHORT: Record<StopStep, string> = {
-  upkeep: 'Upk', draw: 'Draw', precombat_main: 'M1', beginning_combat: 'BC', declare_attackers: 'Atk', declare_blockers: 'Blk',
-  first_strike_damage: 'FS', combat_damage: 'Dmg', end_combat: 'EC', postcombat_main: 'M2', end: 'End',
-};
 export function stepName(step: TurnStep): string { return STEP_NAMES[step]; }
-export function stepShort(step: StopStep): string { return STEP_SHORT[step]; }
 
 /** Reads saved stops strictly: each side a list of distinct known stop
  * steps. Anything else, even one bad entry, is every stop, so a damaged

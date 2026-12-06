@@ -1519,6 +1519,13 @@ fn evaluated_amount(
     Ok(Resolved::Present(value))
 }
 
+/// Whether the step can be performed, answered before any choice. An absent
+/// amount in any damage hit or counter part makes the whole step not
+/// performable; that reading holds because the KIR checker refuses a part
+/// amount that reads a target when another target can stay legal (CR 608.2b),
+/// so no admitted step drops one part while performing others. This is not
+/// the "if you do" reader (CR 118.12), which asks whether the player chose
+/// the step or began paying it.
 fn evaluated_performable(txn: &RulesTxn, task: &Task, verb: &Verb) -> Result<bool, String> {
     let (signature, operands) = verb.evaluated().ok_or("missing verb signature")?;
     if let Evaluated::Move { what, to } = operands {

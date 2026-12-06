@@ -110,6 +110,17 @@ impl TryFrom<Vec<(StepKey, StepDecision)>> for StepDecisions {
     }
 }
 
+/// CR 120.4, 800.4a: one merged damage recipient and the hits (indices in
+/// hit order) whose sum it is dealt. Saved so a recipient that has left,
+/// whose entry a redirect may have moved to a live one (CR 615), is still
+/// checked against its own hits.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct DamageRow {
+    pub(super) recipient: TargetEntity,
+    pub(super) hits: Vec<u32>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "progress", rename_all = "snake_case", deny_unknown_fields)]
 pub(super) enum StepProgress {
@@ -133,10 +144,11 @@ pub(super) enum StepProgress {
     },
     /// CR 120.3, 120.4: the step's one damage event is resolving in its
     /// damage transaction. Each hit's amount (in hit order) and the merged
-    /// recipients (first-seen order) were read once at first read.
+    /// recipients (first-seen order) were read once at first read; row n
+    /// is batch entry n.
     Damage {
         amounts: Vec<Quantity>,
-        recipients: Vec<TargetEntity>,
+        recipients: Vec<DamageRow>,
     },
     /// CR 122.6, 608.2c: the step's one counter placement is being
     /// committed. Each part's amount and recipients (in part order) were

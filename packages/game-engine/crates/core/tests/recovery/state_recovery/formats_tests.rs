@@ -19,7 +19,8 @@
 //! proliferate on a replacement order, crosses a departure and commits
 //! its lineage; a ninth suspends an evaluated move on a commander owner's
 //! choice. Damage settlement samples retain positive hits, resulting balances,
-//! replacement proofs and cancelled recipients.
+//! replacement proofs and cancelled recipients; a kernel damage step held
+//! at its batch saves each recipient's hits.
 //! A restricted mana pool retains its purchase predicates and spend effect.
 //! A mana child awaiting a color holds the parent credit, an earlier child
 //! credit and the frozen occurrence that caused both matches.
@@ -39,11 +40,11 @@ use std::collections::BTreeSet;
 
 const OBSERVATION_PIN: (u32, &str) = (
     119,
-    "a2fd84479b62253a3c426d4cbb36221b3b918e734223af2b4681a123690f3198",
+    "f358d9eeec112a61076eb4ec4bbf601eac4be27eacefbbfe377342bb61bb855e",
 );
 const SNAPSHOT_PIN: (u32, &str) = (
     151,
-    "df29a1ccf73e2165fa93bee0a090533e6d9b6f695944f60eee0fb2ee3f4229af",
+    "aa2cd6752bead7c159f1bee97ace7dc86be963e88e968a76a88e14103712bb01",
 );
 const WORK_PIN: (u32, &str) = (
     71,
@@ -2713,11 +2714,13 @@ fn snapshot_shape_fingerprint_is_pinned_to_snapshot_version() {
             registered_death_watch(),
             installed_move_replacement_shape(false),
             restricted_mana_pool(),
-            suspended_copy_targets(),
+            suspended_copy_targets(false),
+            copied_mode_cost_spell(),
             suspended_repeated_mana(),
             chosen_mana_sacrifice_shape(),
             suspended_attack_payment(),
             source_grouped_damage_shape(),
+            suspended_damage_step(),
             crate::search_work::search::shared_history_tests::block_history_shape(),
         ]))
         .chain(Vec::from(suspended_replacement_order()))
@@ -2814,7 +2817,7 @@ fn snapshot_shape_fingerprint_is_pinned_to_snapshot_version() {
 /// CR 603.7c: created tokens record their producing instruction.
 fn token_identity_shapes() -> String {
     use mtg_core::testkit::tokens::{TokenIdentity, TokenOrigin, TokenTemplate};
-    let game = suspended_copy_targets();
+    let game = suspended_copy_targets(false);
     let original = game.state.rules.stack[0].source.unwrap();
     let mut value: Value = serde_json::from_str(&game.snapshot().unwrap()).unwrap();
     value["state"]["tokens"] = serde_json::json!({
@@ -2855,9 +2858,43 @@ fn spell_capture_shape() -> String {
     canonical(&value).unwrap()
 }
 
+/// CR 707.10: even a copied spell with an unselected mode surcharge carries
+/// the whole copiable definition in its token identity.
+fn copied_mode_cost_spell() -> Game {
+    let mut game = suspended_copy_targets(true);
+    let decision = Driver::request(&mut game, 1);
+    game.respond(
+        decision.player,
+        decision.id,
+        decision
+            .pick_one(&Candidate::Player {
+                player: PlayerId(0),
+            })
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(Driver::request(&mut game, 1).reason, Reason::Priority);
+    let copy = game.state.rules.stack.last().unwrap();
+    let id = copy.source.unwrap();
+    let definition = &game.state.rules.tokens[&id.card].definition;
+    let cost = definition
+        .modal_spell
+        .as_ref()
+        .unwrap()
+        .mode_cost
+        .as_ref()
+        .unwrap();
+    assert!(matches!(cost, mtg_contracts::ModeCost::All { terms }
+        if terms.len() == 1 && terms[0].chosen_object().is_some()));
+    assert_eq!(copy.mode_mask, Some(1));
+    assert!(copy.paid.is_none());
+    assert_restorable(&game);
+    game
+}
+
 /// CR 707.10c: a saved retargeting decision keeps the choices already made
 /// separately from the original spell's frozen cast occurrence.
-fn suspended_copy_targets() -> Game {
+fn suspended_copy_targets(with_mode_cost: bool) -> Game {
     use mtg_contracts::TriggerCondition;
     use mtg_contracts::kir::{Context, EventPattern, Node, PlayerExpr, Pred};
     let mut catalog = FixtureCatalog::Witness.get().clone();
@@ -2867,6 +2904,35 @@ fn suspended_copy_targets() -> Game {
         .find(|d| d.name == "Lightning Bolt")
         .unwrap();
     let mut copy_source = original.clone();
+    if with_mode_cost {
+        use mtg_contracts::{
+            ChosenCostAction, ChosenObjectCost, CostTerm, ModalSpell, ModeCost, ObjectCost,
+        };
+        let mode = copy_source
+            .spell
+            .replace(SpellProgram::instructions(SpellTiming::Instant))
+            .unwrap();
+        copy_source.modal_spell = Some(ModalSpell {
+            source_block: mode.instructions[0].source_block(),
+            min: 1,
+            max: 1,
+            labels: vec!["First mode".into(), "Second mode".into()],
+            repeat: false,
+            mode_cost: Some(ModeCost::All {
+                terms: vec![CostTerm::Object {
+                    cost: ObjectCost::Chosen(ChosenObjectCost {
+                        action: ChosenCostAction::Sacrifice,
+                        filter: Pred::default(),
+                        count: 2,
+                        minimum_power: None,
+                        another: false,
+                    }),
+                }],
+            }),
+            conditional_count: None,
+            selections: BTreeMap::from([(1, mode.clone()), (2, mode.clone()), (3, mode)]),
+        });
+    }
     copy_source.name = "Copy Source".into();
     copy_source.oracle_id = "c6f805c0-7d5a-4b31-a6e8-0a0000000000".into();
     copy_source.source_labels = None;
@@ -2930,6 +2996,20 @@ fn suspended_copy_targets() -> Game {
     );
     for card in 0..3 {
         Driver::cast(&mut game, CardId(card));
+        if with_mode_cost && card == 2 {
+            let decision = Driver::request(&mut game, 1);
+            let selected = decision
+                .candidates
+                .iter()
+                .find(|candidate| matches!(candidate, Candidate::Modes { mask: 1, .. }))
+                .unwrap();
+            game.respond(
+                decision.player,
+                decision.id,
+                decision.pick_one(selected).unwrap(),
+            )
+            .unwrap();
+        }
         let decision = Driver::request(&mut game, 1);
         game.respond(
             decision.player,
@@ -3697,6 +3777,34 @@ fn saved_work_shape_fingerprint_is_pinned_to_work_version() {
         WORK_PIN,
         &shape_digest(&samples),
     );
+}
+
+/// CR 120.4: a kernel damage step held at its pending damage batch saves,
+/// per recipient, the hits it is dealt.
+fn suspended_damage_step() -> Game {
+    let mut catalog = FixtureCatalog::Witness.get().clone();
+    let bears = catalog
+        .definitions
+        .iter_mut()
+        .find(|d| d.name == "Grizzly Bears")
+        .unwrap();
+    Driver::add_damage_activation(bears, 2.into());
+    let mut g = Game::new(
+        Board::new(catalog, "suspended-damage-step")
+            .card("Grizzly Bears", 0, 0, Zone::Battlefield)
+            .prepare(),
+    );
+    let source = Driver::object(&g, 0);
+    Driver::prepare_damage_activation(
+        &mut g,
+        source,
+        ActivatedAbilityIdentity::Printed { index: 0 },
+        DamageRecipient::Player {
+            player: PlayerId(1),
+        },
+    );
+    assert!(g.snapshot().unwrap().contains(r#""progress":"damage""#));
+    g
 }
 
 /// CR 120.9 and 603.2c: one group retains both kinds of committed recipient

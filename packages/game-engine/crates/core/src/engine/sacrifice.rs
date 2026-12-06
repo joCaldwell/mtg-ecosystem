@@ -22,10 +22,10 @@ impl RulesTxn {
     }
 
     #[inline]
-    pub(super) fn invocation_sacrifice<'a>(
-        &'a self,
-        entry: &'a StackInstance,
-    ) -> Option<(&'a Pred, u32, Option<ObjectId>)> {
+    pub(super) fn invocation_sacrifice(
+        &self,
+        entry: &StackInstance,
+    ) -> Option<(Pred, u32, Option<ObjectId>)> {
         invocation_sacrifice(self, entry)
     }
 
@@ -93,25 +93,31 @@ fn sacrifice_cost_candidates(
     }
     candidates
 }
-fn invocation_sacrifice<'a>(
-    txn: &'a RulesTxn,
-    entry: &'a StackInstance,
-) -> Option<(&'a Pred, u32, Option<ObjectId>)> {
+fn invocation_sacrifice(
+    txn: &RulesTxn,
+    entry: &StackInstance,
+) -> Option<(Pred, u32, Option<ObjectId>)> {
     match entry.kind {
-        StackKind::Spell => txn
-            .spell_cost_terms(entry)
-            .ok()?
-            .into_iter()
-            .filter_map(CostTerm::chosen_object)
-            .find(|cost| cost.action == ChosenCostAction::Sacrifice)
-            .map(|cost| (&cost.filter, cost.count, None)),
+        StackKind::Spell => {
+            txn.spell_cost_terms(entry)
+                .ok()?
+                .into_iter()
+                .find_map(|term| match term {
+                    CostTerm::Object {
+                        cost: ObjectCost::Chosen(cost),
+                    } if cost.action == ChosenCostAction::Sacrifice => {
+                        Some((cost.filter, cost.count, None))
+                    }
+                    _ => None,
+                })
+        }
         StackKind::Activated { .. } => txn
             .stack_cost_terms(entry)?
             .chosen()
             .filter(|cost| cost.action == ChosenCostAction::Sacrifice)
             .map(|cost| {
                 (
-                    &cost.filter,
+                    cost.filter.clone(),
                     cost.count,
                     entry.source.filter(|_| cost.another),
                 )
@@ -127,7 +133,7 @@ fn next_sacrifices(
     let (filter, count, another_than) = txn
         .invocation_sacrifice(stack)
         .ok_or("missing sacrifice cost")?;
-    let mut eligible = txn.sacrifice_cost_candidates(stack.controller, filter, another_than);
+    let mut eligible = txn.sacrifice_cost_candidates(stack.controller, &filter, another_than);
     // Never allocate from a declared count. Only the actual permanents
     // bound selection work, including on narrower hosts.
     let Ok(count) = usize::try_from(count) else {
@@ -153,7 +159,7 @@ fn check_sacrifice_payment(
     cast: &Casting,
 ) -> Result<(), String> {
     if let Some((filter, count, another_than)) = txn.invocation_sacrifice(stack) {
-        let eligible = txn.sacrifice_cost_candidates(stack.controller, filter, another_than);
+        let eligible = txn.sacrifice_cost_candidates(stack.controller, &filter, another_than);
         if u32::try_from(cast.sacrifices.len()) != Ok(count)
             || !cast.sacrifices.windows(2).all(|w| w[0] < w[1])
             || !cast
@@ -290,7 +296,7 @@ fn validate_sacrifice_state(txn: &RulesTxn) -> Result<(), String> {
     let rules = &txn.state.rules;
     for e in rules.stack.iter().chain(rules.detached.values()) {
         let sacrifice = txn.invocation_sacrifice(e);
-        let count = sacrifice.map_or(0, |(_, count, _)| count);
+        let count = sacrifice.as_ref().map_or(0, |(_, count, _)| *count);
         let cost_object = count == 1 && txn.records_sacrificed_cost_object(e)?;
         let complete = txn.stack_entry_complete(e);
         if let Some(f) = &e.sacrificed {
@@ -304,7 +310,7 @@ fn validate_sacrifice_state(txn: &RulesTxn) -> Result<(), String> {
             {
                 return Err("snapshot sacrificed cost facts invariant".into());
             }
-            txn.validate_sacrificed_fact(f, filter)?;
+            txn.validate_sacrificed_fact(f, &filter)?;
         }
         if complete && cost_object && e.sacrificed.is_none() {
             return Err("snapshot missing sacrifice cost facts".into());

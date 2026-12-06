@@ -145,7 +145,7 @@ fn lower_damage(cx: &mut StepCx<'_>, damage: &ast::EffectDamage) -> Result<Instr
         }
         ast::DamageTarget::Object(to) => vec![recipient_object(cx, &to.r#ref)?],
         ast::DamageTarget::Player(to) => vec![match relative {
-            Some(players) => kir::DamageTo::Players { players },
+            Some(players) => player_recipient(players),
             None => recipient_player(cx, &to.r#ref)?,
         }],
         // CR 608.2c: the printed "them" is no player node the block account
@@ -297,11 +297,15 @@ fn recipient_player(
     cx: &mut StepCx<'_>,
     player: &ast::PlayerRef,
 ) -> Result<kir::DamageTo, Failure> {
-    let players = pilot_player(cx, player)?;
-    Ok(match players {
-        PlayerExpr::Is {
-            who: who @ Ref::Target { .. },
-        } => kir::DamageTo::Ref { who },
+    Ok(player_recipient(pilot_player(cx, player)?))
+}
+
+/// CR 120.1: one player is one recipient, written as a reference for
+/// damage and prevention alike; only an expression that can name several
+/// players is a player set.
+pub(super) fn player_recipient(players: PlayerExpr) -> kir::DamageTo {
+    match players {
+        PlayerExpr::Is { who } => kir::DamageTo::Ref { who },
         players => kir::DamageTo::Players { players },
-    })
+    }
 }
