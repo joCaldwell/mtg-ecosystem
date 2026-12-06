@@ -72,6 +72,10 @@ fn with_definition(definition: Definition, name: &str, in_hand: bool) -> Board {
 
 fn begin(game: &mut Game, payment: bool) {
     let object = Driver::object(game, 0);
+    begin_mana_for(game, object, payment);
+}
+
+fn begin_mana_for(game: &mut Game, object: ObjectId, payment: bool) {
     let request = Driver::request(game, u64::MAX);
     let answer = if payment {
         Answer::Pay {
@@ -509,7 +513,7 @@ const DRAGON: &str = frozen!("0944ec2e-1dd9-459f-8f1d-667242cf52fe");
 const COOKBOOK: &str = frozen!("37d5c720-d090-44bc-91df-0a7bab79a03e");
 const FOUNTAIN: &str = frozen!("abfa5753-8c02-4e2f-8f98-b0636907293a");
 
-fn cohort_board(records: &[&str]) -> Board {
+fn cohort_catalog(records: &[&str]) -> Catalog {
     let mut catalog = FixtureCatalog::Witness.get().clone();
     for record in records {
         let result = mtg_witness::compile(CURRENT, record);
@@ -524,7 +528,11 @@ fn cohort_board(records: &[&str]) -> Board {
     catalog
         .definitions
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    Board::new(catalog, "fixed-count-written-tap").step(TurnStep::PrecombatMain)
+    catalog
+}
+
+fn cohort_board(records: &[&str]) -> Board {
+    Board::new(cohort_catalog(records), "fixed-count-written-tap").step(TurnStep::PrecombatMain)
 }
 
 fn offer(game: &mut Game, action: ChosenCostAction) -> Decision<Rules> {
@@ -758,6 +766,9 @@ fn repeated_heritage_druid_receipts_restore_and_undo_in_reverse_order() {
     assert!(g.state.rules.pending_triggers.is_empty() && g.state.rules.stack.is_empty());
     assert_restorable(&g);
 }
+
+#[path = "chosen_mana_sacrifice_tests.rs"]
+mod chosen_mana_sacrifice_tests;
 
 #[test]
 fn face_down_birchlore_is_neither_an_elf_nor_a_druid_for_written_tap_costs() {
