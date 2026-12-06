@@ -258,10 +258,8 @@ fn reflexive_payment_targets_a_blocker_only_after_payment() {
 }
 
 #[test]
-fn qualified_attack_card_retains_its_unread_activation_boundary() {
-    assert!(matches!(mtg_witness::compile_pinned(CLAW),
-        mtg_compiler::CompileResult::Unsupported { path, reason }
-            if path == "restriction" && reason == "unsupported activation restriction"));
+fn qualified_attack_card_executes_with_its_activation_restriction() {
+    assert_eq!(compiled(&[CLAW], true)[0].name, "Hired Claw");
 }
 
 #[test]
