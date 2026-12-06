@@ -46,6 +46,7 @@ impl Walk<'_, '_> {
                 ContinuousKind::Pump => "pump duration",
                 ContinuousKind::Grant => "keyword grant duration",
                 ContinuousKind::Setter => "characteristic setter values or duration",
+                ContinuousKind::Retype => "creature subtypes duration",
                 ContinuousKind::PoolSubtypes => "bound characteristic setter type or duration",
             });
         }

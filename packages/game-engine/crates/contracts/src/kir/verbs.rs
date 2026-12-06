@@ -544,6 +544,10 @@ pub enum ContinuousKind {
     Grant,
     /// CR 613.1d-f, 613.4b: fixed characteristic values over layers 4-7b.
     Setter,
+    /// CR 205.3d, 613.1d: creature subtypes alone ("becomes a Vampire in
+    /// addition to its other types"). Unlike a setter it has no end-less
+    /// form: CAP-30 leaves that cell refused by name.
+    Retype,
     /// CR 608.2c, 701.47a: each member of a bound pool (Amass's Army) gains
     /// creature subtypes for as long as it remains.
     PoolSubtypes,
@@ -561,6 +565,13 @@ impl ContinuousKind {
             [Change::Controller { .. }] => Self::Control,
             [Change::PowerToughness { .. }] => Self::Pump,
             [Change::AddKeywords { .. }] => Self::Grant,
+            [_, ..]
+                if changes
+                    .iter()
+                    .all(|c| matches!(c, Change::Subtypes { .. } | Change::AllCreatureTypes)) =>
+            {
+                Self::Retype
+            }
             _ => Self::Setter,
         }
     }
@@ -574,9 +585,15 @@ impl ContinuousKind {
         match self {
             Self::Control => matches!(until, U::EndOfTurn | U::Indefinite | U::AsLongAs { .. }),
             Self::Pump => matches!(until, U::EndOfTurn | U::ControllerNextTurn),
-            Self::Grant | Self::Setter => matches!(
+            Self::Grant | Self::Retype => matches!(
                 until,
                 U::EndOfTurn | U::ControllerNextTurn | U::AsLongAs { .. }
+            ),
+            // CR 611.2a, 400.7: with no stated duration a setter lasts
+            // while its recipient remains the same object.
+            Self::Setter => matches!(
+                until,
+                U::EndOfTurn | U::ControllerNextTurn | U::AsLongAs { .. } | U::Indefinite
             ),
             Self::PoolSubtypes => *until == U::Indefinite,
         }
