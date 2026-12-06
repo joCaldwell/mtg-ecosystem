@@ -296,7 +296,10 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
                                 }
                                 _ => false,
                             };
-                        direct || pooled || per_player
+                        // CR 611.2a-b: the kind admits the stored duration.
+                        let admitted = mtg_contracts::kir::ContinuousKind::of(what, changes)
+                            .admits_until(until);
+                        admitted && (direct || pooled || per_player)
                     }
                     // CR 400.7: a permitted card that has since left exile is
                     // a new object; the record stays and no longer applies.

@@ -1,7 +1,8 @@
-//! "Gets +N/+N until end of turn" (CR 611.2c, 613.4c).
+//! "Gets +N/+N until end of turn" (CR 611.2c, 613.4c), or for another
+//! duration the checker admits (CR 611.2a).
 use super::*;
 
-/// A signed P/T change until end of turn of a checked board set, the exact
+/// A signed P/T change, for the printed duration, of a checked board set, the exact
 /// source, one announced permanent, the announced group a plural pronoun
 /// names, or the object a pronoun names (CR 608.2c:
 /// an announced target, the source, or the trigger's event object, such as
@@ -18,7 +19,10 @@ pub(super) fn lower(
     for_each: Option<&ast::ObjectFilter>,
 ) -> Result<Instruction, Failure> {
     let bound = cx.bound_x();
-    until_end_of_turn(duration)?;
+    // CR 611.2a: the one duration mapping reads the printed words; the
+    // checker admits a pump's durations (`ContinuousKind::admits_until`).
+    let until = continuous::until(cx, Some(duration), None)
+        .ok_or_else(|| operand("duration", variant(duration)))?;
     let set = if is_set(what) {
         let mut set = lower_board_set(what, cx.context)?;
         if let SetExpr::Matching { filter, .. } = &mut set {
@@ -77,7 +81,7 @@ pub(super) fn lower(
     Ok(cx.act(continuous::effect(
         set,
         vec![kir::Change::PowerToughness { power, toughness }],
-        kir::Until::EndOfTurn,
+        until,
     )))
 }
 

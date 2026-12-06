@@ -504,6 +504,72 @@ pub enum Until {
     Indefinite,
 }
 
+/// CR 613.1: how a resolving continuous effect groups its changes. Each kind
+/// has one rule for what it may last ([`Self::admits_until`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ContinuousKind {
+    /// CR 613.1b: control alone.
+    Control,
+    /// CR 613.4c: one signed power/toughness change alone.
+    Pump,
+    /// CR 613.1f: one keyword grant alone.
+    Grant,
+    /// CR 613.1d-f, 613.4b: fixed characteristic values over layers 4-7b.
+    Setter,
+    /// CR 608.2c, 701.47a: each member of a bound pool (Amass's Army) gains
+    /// creature subtypes for as long as it remains.
+    PoolSubtypes,
+}
+
+impl ContinuousKind {
+    pub fn of(what: &SetExpr, changes: &[Change]) -> Self {
+        if let SetExpr::Pool {
+            pool: Ref::BoundVar { .. },
+        } = what
+        {
+            return Self::PoolSubtypes;
+        }
+        match changes {
+            [Change::Controller { .. }] => Self::Control,
+            [Change::PowerToughness { .. }] => Self::Pump,
+            [Change::AddKeywords { .. }] => Self::Grant,
+            _ => Self::Setter,
+        }
+    }
+
+    /// CR 611.2a-b, 514.2, 800.4m: the durations each kind is admitted with.
+    /// An "as long as" bound is admitted here and then read by the checker
+    /// at [`super::CondSite::Duration`]. The checker, the stored-effect
+    /// invariant and restore read this one predicate.
+    pub fn admits_until(self, until: &Until) -> bool {
+        use Until as U;
+        match self {
+            Self::Control => matches!(until, U::EndOfTurn | U::Indefinite | U::AsLongAs { .. }),
+            Self::Pump => matches!(until, U::EndOfTurn | U::ControllerNextTurn),
+            Self::Grant | Self::Setter => matches!(
+                until,
+                U::EndOfTurn | U::ControllerNextTurn | U::AsLongAs { .. }
+            ),
+            Self::PoolSubtypes => *until == U::Indefinite,
+        }
+    }
+}
+
+impl Verb {
+    /// A continuous effect's duration admitted by its kind; `None` for any
+    /// other verb.
+    pub fn continuous_admits_until(&self) -> Option<bool> {
+        match self {
+            Self::Continuous {
+                what,
+                changes,
+                until,
+            } => Some(ContinuousKind::of(what, changes).admits_until(until)),
+            _ => None,
+        }
+    }
+}
+
 /// CR 701.23: what a search looks for and where the found cards go. An
 /// empty filter is a search "simply for a quantity of cards": the searcher
 /// must find `maximum`, or as many as the library holds (CR 701.23d). With a

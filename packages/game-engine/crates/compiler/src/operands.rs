@@ -3231,15 +3231,6 @@ pub(crate) fn lower_zone_destination(zone: &ast::ZoneRef) -> Result<kir::Destina
     }
 }
 
-/// CR 611.2a, 514.2: "until end of turn", the one duration the
-/// until-end-of-turn cells execute.
-pub(crate) fn until_end_of_turn(duration: &ast::Duration) -> Result<(), Failure> {
-    match duration {
-        ast::Duration::EndOfTurn(_) => Ok(()),
-        other => Err(operand("duration", variant(other))),
-    }
-}
-
 /// The archive spellings of a player filter's present fields, in spelling
 /// order. The destructure is exhaustive, so a new filter field must be named
 /// here before any count can read it.

@@ -2798,6 +2798,120 @@ fn duration_bounds_read_the_source_and_the_battlefield() {
     check(&steal(Context::Triggered), &ability).unwrap();
 }
 
+/// CR 611.2a-b: each continuous kind admits its own durations. A keyword
+/// grant's "as long as" bound may read the source or its controller; one
+/// that reads only the captured recipient is refused by name. A pump lasts
+/// until end of turn or until its controller's next turn, never "as long
+/// as".
+#[test]
+fn continuous_kinds_admit_their_own_durations() {
+    let targets = vec![TargetSpec::new(
+        0,
+        "line:0:1",
+        TargetDomain::BattlefieldPermanent,
+    )];
+    let ability = Env {
+        context: Context::Triggered,
+        source_zone: crate::FunctioningZone::Battlefield,
+        ..spell(&targets)
+    };
+    let yours = Atom::ControlledBy {
+        player: PlayerExpr::you(Context::Triggered),
+    };
+    let reads = |object| Cond::Satisfies {
+        object,
+        filter: Pred(vec![yours.clone()]),
+    };
+    let grant = |until| {
+        Node::Do(Verb::Continuous {
+            what: SetExpr::target(0),
+            changes: vec![Change::AddKeywords {
+                keywords: vec![KeywordAbility::Indestructible],
+            }],
+            until,
+        })
+    };
+    // Aegis Angel: "for as long as you control this creature".
+    check(
+        &grant(Until::AsLongAs {
+            cond: reads(Ref::Source),
+        }),
+        &ability,
+    )
+    .unwrap();
+    check(&grant(Until::ControllerNextTurn), &ability).unwrap();
+    // "for as long as this Aura remains attached to it": the bound reads
+    // the captured recipient (CR 611.2c).
+    let attached = Cond::Exists {
+        set: SetExpr::battlefield(Pred(vec![
+            Atom::Is {
+                object: Ref::Source,
+            },
+            Atom::AttachedTo {
+                host: Ref::Target { slot: 0 },
+            },
+        ])),
+    };
+    assert_eq!(
+        check(&grant(Until::AsLongAs { cond: attached }), &ability),
+        Err(KirError::Unaudited(
+            "keyword grant bound reads its recipient".into()
+        ))
+    );
+    assert_eq!(
+        check(&grant(Until::EndOfCombat), &ability),
+        Err(KirError::Unaudited("keyword grant duration".into()))
+    );
+
+    let pump = |until| {
+        Node::Do(Verb::Continuous {
+            what: SetExpr::target(0),
+            changes: vec![Change::PowerToughness {
+                power: Amount::fixed(-5),
+                toughness: Amount::fixed(0),
+            }],
+            until,
+        })
+    };
+    check(&pump(Until::ControllerNextTurn), &ability).unwrap();
+    assert_eq!(
+        check(
+            &pump(Until::AsLongAs {
+                cond: reads(Ref::Source),
+            }),
+            &ability,
+        ),
+        Err(KirError::Unaudited("pump duration".into()))
+    );
+
+    use ContinuousKind as K;
+    let table = [
+        (K::Control, [true, false, false, true, true]),
+        (K::Pump, [true, true, false, false, false]),
+        (K::Grant, [true, true, false, true, false]),
+        (K::Setter, [true, true, false, true, false]),
+        (K::PoolSubtypes, [false, false, false, false, true]),
+    ];
+    let untils = [
+        Until::EndOfTurn,
+        Until::ControllerNextTurn,
+        Until::EndOfCombat,
+        Until::AsLongAs {
+            cond: reads(Ref::Source),
+        },
+        Until::Indefinite,
+    ];
+    for (kind, admitted) in table {
+        for (until, admitted) in untils.iter().zip(admitted) {
+            assert_eq!(kind.admits_until(until), admitted, "{kind:?} {until:?}");
+        }
+        assert!(
+            !kind.admits_until(&Until::EndOfControllerNextTurn),
+            "{kind:?}"
+        );
+    }
+}
+
 /// CR 122.1, 601.2f: a cost change or static condition counting counters of
 /// all kinds on its source is rejected with its own reason; one named kind
 /// (other than loyalty) is still read.
