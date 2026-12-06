@@ -15,7 +15,7 @@ type VisibleObject = View['objects'][number];
 type ZoneName = VisibleObject['zone']['zone'];
 
 /** A committed view and the stream cursor it was published at. */
-export interface LogStep { readonly cursor: string; readonly observation: Observation }
+export interface LogStep { readonly cursor: string; readonly observation: Observation; readonly resume?: true }
 
 /** Words, or a card as the line's view showed it. */
 export type LogPart = string | { readonly object: VisibleObject };
@@ -54,13 +54,15 @@ const MAX_ENTRIES = 3000;
 const MAX_NAMES = 5;
 
 /** Adds every committed view after the log's cursor. A view at or before it
- * (a reconnect's resume, a page already read) adds nothing; another match or
- * seat starts a new log. */
+ * (a page already read) adds nothing; another match or seat starts a new log.
+ * A resume after the log's cursor follows a gap this page never saw: it
+ * becomes the new baseline, adding only a "Reconnected" line, never moves
+ * guessed across the gap. */
 export function observeLog(log: LiveLog | null, scope: string, steps: readonly LogStep[]): LiveLog {
   let next: LiveLog = log?.scope === scope ? log : { scope, cursor: null, view: null, since: null, rolled: -1, casting: {}, entries: [] };
-  for (const { cursor, observation } of steps) {
+  for (const { cursor, observation, resume } of steps) {
     if (next.cursor !== null && BigInt(cursor) <= BigInt(next.cursor)) continue;
-    next = advance(next, cursor, observation.view);
+    next = resume && next.view ? rebase(next, cursor, observation.view) : advance(next, cursor, observation.view);
   }
   return next;
 }
@@ -68,6 +70,7 @@ export function observeLog(log: LiveLog | null, scope: string, steps: readonly L
 /** One view's lines, as drafts: a grouped line gains cards until it is built. */
 interface Draft {
   readonly player: number;
+  readonly turn: number;
   parts: LogPart[];
   readonly extra: Omit<LogEntry, 'key' | 'turn' | 'player' | 'parts'>;
   readonly group?: { readonly verb: string; readonly after: string; readonly objects: VisibleObject[]; readonly drawn?: true };
@@ -75,20 +78,28 @@ interface Draft {
 class Lines {
   readonly drafts: Draft[] = [];
   readonly #groups = new Map<string, Draft>();
-  add(player: number, parts: LogPart[], extra: Draft['extra'] = {}): void {
-    this.drafts.push({ player, parts, extra });
+  /** The view's turn, and the turn of the view before it. One diff can span
+   * cleanup and the next turn's untap, upkeep and draw; then a line belongs
+   * to the earlier turn unless it is a draw, a land, a spell or combat, which
+   * pass `now`. An upkeep trigger seen only across that boundary files under
+   * the earlier turn: the views carry no time for it. */
+  readonly now: number;
+  readonly earlier: number;
+  constructor(now: number, earlier: number) { this.now = now; this.earlier = earlier; }
+  add(player: number, parts: LogPart[], extra: Draft['extra'] = {}, turn = this.earlier): void {
+    this.drafts.push({ player, turn, parts, extra });
   }
   /** "Milled A", then "Milled 3: A, B, C" as more arrive in the same view. */
-  group(player: number, verb: string, object: VisibleObject, after = '', drawn = false): void {
-    const key = `${player}|${verb}|${after}`;
+  group(player: number, verb: string, object: VisibleObject, { after = '', drawn = false, turn = this.earlier } = {}): void {
+    const key = `${player}|${verb}|${after}|${turn}`;
     const found = this.#groups.get(key);
     if (found) { found.group!.objects.push(object); return; }
-    const draft: Draft = { player, parts: [], extra: {}, group: { verb, after, objects: [object], ...(drawn ? { drawn: true as const } : {}) } };
+    const draft: Draft = { player, turn, parts: [], extra: {}, group: { verb, after, objects: [object], ...(drawn ? { drawn: true as const } : {}) } };
     this.#groups.set(key, draft);
     this.drafts.push(draft);
   }
-  build(cursor: string, turn: number): LogEntry[] {
-    return this.drafts.map((draft, i) => {
+  build(cursor: string): LogEntry[] {
+    const entries = this.drafts.map((draft, i): LogEntry => {
       const group = draft.group;
       let parts = draft.parts, extra = draft.extra;
       if (group) {
@@ -100,8 +111,10 @@ class Lines {
       }
       // The opening's lines stay in it, even from the view after it ended.
       const opening = extra.mulligan || extra.kept !== undefined;
-      return { key: `${cursor}.${i}`, turn: opening ? 0 : turn, player: draft.player, parts, ...extra };
+      return { key: `${cursor}.${i}`, turn: opening ? 0 : draft.turn, player: draft.player, parts, ...extra };
     });
+    // Earlier turns first, each in the order its lines were found.
+    return entries.map((entry, i) => [entry, i] as const).sort(([a, i], [b, j]) => a.turn - b.turn || i - j).map(([entry]) => entry);
   }
 }
 /** Copies a line can name once: "Created 3 [Treasure]". */
@@ -111,16 +124,33 @@ const list = (objects: readonly VisibleObject[]): LogPart[] => {
   return [...shown.flatMap((object, i): LogPart[] => (i ? [', ', { object }] : [{ object }])), ...(more > 0 ? [` and ${more} more`] : [])];
 };
 
+const turnOf = (view: View) => (view.setup ? 0 : view.turn.number);
+const castingIn = (view: View): LiveLog['casting'] =>
+  Object.fromEntries(view.stack.flatMap((entry) => entry.spell && !entry.cast_complete ? [[entry.spell, null]] : []));
+const newestRoll = (view: View) => Math.max(-1, ...(view.random_outcomes ?? []).map((outcome) => outcome.id));
+
+/** A resumed view after a gap: the next diff starts from it. The opening's
+ * tally is cumulative, so its progress still reads; table moves do not. */
+function rebase(log: LiveLog, cursor: string, view: View): LiveLog {
+  const before = log.view!;
+  if (JSON.stringify(before) === JSON.stringify(view)) return { ...log, cursor };
+  const lines = new Lines(turnOf(view), turnOf(view));
+  if (before.setup || view.setup) opening(lines, before, view);
+  lines.add(view.viewer, ['Reconnected']);
+  const entries = [...log.entries, ...lines.build(cursor)].slice(-MAX_ENTRIES);
+  return { scope: log.scope, cursor, view, since: log.since, rolled: newestRoll(view), casting: castingIn(view), entries };
+}
+
 function advance(log: LiveLog, cursor: string, view: View): LiveLog {
   const before = log.view;
-  const lines = new Lines();
+  const lines = new Lines(turnOf(view), before && !before.setup ? before.turn.number : turnOf(view));
   let { since, rolled, casting } = log;
   if (!before) {
     // The opening is cumulative, so a view in it replays it whole; a view
     // after it starts the log at its turn.
     since = view.setup ? null : view.turn.number;
-    rolled = Math.max(-1, ...(view.random_outcomes ?? []).map((outcome) => outcome.id));
-    casting = Object.fromEntries(view.stack.flatMap((entry) => entry.spell && !entry.cast_complete ? [[entry.spell, null]] : []));
+    rolled = newestRoll(view);
+    casting = castingIn(view);
     if (view.setup) opening(lines, null, view);
   } else {
     if (before.setup || view.setup) opening(lines, before, view);
@@ -128,7 +158,7 @@ function advance(log: LiveLog, cursor: string, view: View): LiveLog {
     if (!before.setup && !view.setup) casting = table(lines, before, view, casting);
     rolled = rolls(lines, view, rolled);
   }
-  const added = lines.build(cursor, view.setup ? 0 : view.turn.number);
+  const added = lines.build(cursor);
   const entries = added.length ? [...log.entries, ...added].slice(-MAX_ENTRIES) : log.entries;
   return { scope: log.scope, cursor, view, since, rolled, casting, entries };
 }
@@ -164,6 +194,27 @@ interface Move {
   guessed?: true;
 }
 
+/** A card that left one zone and one that arrived in another, with no
+ * handle in common, are the same card when both show the same Oracle
+ * identity. A token is new each time it is made, so it pairs only by handle.
+ * A face-down spell shows no identity; it resolves onto the battlefield face
+ * down under its controller (CR 708.4). */
+function pairs(from: VisibleObject, to: VisibleObject): boolean {
+  if (sameZone(from, to) || from.token || to.token || from.owner !== to.owner) return false;
+  if (from.oracle_id || to.oracle_id) return from.oracle_id === to.oracle_id;
+  return !!from.face_down && !!to.face_down && from.zone.zone === 'stack' && to.zone.zone === 'battlefield' && from.controller === to.controller;
+}
+
+/** The view's draw step for `player` lies between the two views. */
+function drawStep(before: View, view: View, player: number): boolean {
+  if (view.active !== player) return false;
+  const at = STEPS.indexOf(view.turn.step), draw = STEPS.indexOf('draw');
+  return before.turn.number !== view.turn.number ? at >= draw : STEPS.indexOf(before.turn.step) < draw && at >= draw;
+}
+const STEPS: readonly View['turn']['step'][] = ['untap', 'upkeep', 'draw', 'precombat_main', 'beginning_combat', 'declare_attackers', 'declare_blockers',
+  'first_strike_damage', 'combat_damage', 'end_combat', 'postcombat_main', 'end', 'cleanup'];
+const FROM_LIBRARY = ' into hand from the library';
+
 /** What changed on the table between two views of the game. */
 function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['casting']): LiveLog['casting'] {
   const casting = { ...wasCasting };
@@ -174,41 +225,49 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
   const spellEntry = (v: View, handle: string) => v.stack.find((entry) => entry.spell === handle);
   const gone = [...was.values()].filter((o) => { const n = now.get(o.handle); return !n || !sameZone(n, o); });
   const free = new Set(gone);
-  const moves: Move[] = [];
-  for (const o of view.objects) {
-    if (o.zone.zone === 'library') continue;
-    const prior = was.get(o.handle);
-    if (prior && sameZone(prior, o)) continue;
-    const from = prior && free.has(prior) ? prior
-      : o.face_down ? undefined
-      : [...free].find((g) => !g.face_down && g.oracle_id === o.oracle_id && g.owner === o.owner && !!g.token === !!o.token);
-    if (from) free.delete(from);
-    moves.push({ from: from ?? null, to: o, source: from?.zone.zone ?? null });
+  const arrived = view.objects.filter((o) => { const prior = was.get(o.handle); return o.zone.zone !== 'library' && !(prior && sameZone(prior, o)); });
+  const source = new Map<VisibleObject, VisibleObject>();
+  for (const o of arrived) { const prior = was.get(o.handle); if (prior && free.delete(prior)) source.set(o, prior); }
+  // Without a shared handle, the arrival with the fewest possible sources
+  // pairs first, so a land drop beside an identical land dying keeps both.
+  const options = new Map(arrived.filter((o) => !source.has(o)).map((o) => [o, [...free].filter((g) => pairs(g, o))] as const));
+  for (const [o, list] of [...options].sort(([, a], [, b]) => a.length - b.length)) {
+    const from = list.find((g) => free.has(g));
+    if (from) { free.delete(from); source.set(o, from); }
   }
-  for (const g of free) moves.push({ from: g, to: null, source: g.zone.zone });
+  // What left reads before what arrived: "left the battlefield", then "Put … onto".
+  const moves: Move[] = [...free].map((g) => ({ from: g, to: null, source: g.zone.zone }));
+  for (const o of arrived) { const from = source.get(o) ?? null; moves.push({ from, to: o, source: from?.zone.zone ?? null }); }
 
   const copy = (o: VisibleObject, v: View) => o.zone.zone === 'stack' && !!spellEntry(v, o.handle)?.spell_copy;
   // A land played this turn: the active player's land count went up.
   const landDrop = (o: VisibleObject) => o.zone.zone === 'battlefield' && isType(o, 'land') && o.controller === view.active
     && view.turn.number === before.turn.number && view.turn.lands_played > before.turn.lands_played;
   const destination = new Map<VisibleObject, ZoneName>();
-  const draws: VisibleObject[] = [];
+  /** A card that stopped showing in a hidden zone (another player's hand)
+   * with nothing seen arriving: it may not have moved at all. */
+  const unseen = new Set<VisibleObject>();
   for (const player of view.players) {
     const prior = before.players.find((p) => p.player === player.player);
     if (!prior) continue;
     const handGain = player.hand_count - prior.hand_count, libraryLoss = prior.library_count - player.library_count;
+    // Only a draw step's single draw is certainly a draw; any other card
+    // from the library to hand may be a search, so it reads as neutral.
+    const drawing = drawStep(before, view, player.player) ? 1 : 0;
     const arrivals = moves.filter((m) => !m.from && m.to && m.to.owner === player.player && !m.to.token && !copy(m.to, view) && m.to.zone.zone !== 'library');
     const departures = moves.filter((m) => m.from && !m.to && m.from.owner === player.player && !m.from.token && !copy(m.from, before));
     if (player.player === viewer) {
-      // Your hand is seen, so a card that arrives from nowhere left your library.
+      // Your hand is seen, so a card that arrives there from nowhere left your
+      // library; one arriving elsewhere did while your library shrank.
+      const toHand = arrivals.flatMap((m) => (m.to!.zone.zone === 'hand' ? [m.to!] : []));
       let fromLibrary = 0;
       for (const m of arrivals) {
-        if (m.to!.zone.zone === 'hand') draws.push(m.to!);
-        else if (!m.to!.face_down) { m.source = 'library'; fromLibrary++; }
+        if (m.to!.zone.zone !== 'hand' && !m.to!.face_down && fromLibrary < libraryLoss - toHand.length) { m.source = 'library'; fromLibrary++; }
       }
-      let intoLibrary = Math.max(0, fromLibrary + draws.length - libraryLoss);
+      let intoLibrary = Math.max(0, fromLibrary + toHand.length - libraryLoss);
       for (const m of departures) if (intoLibrary > 0 && m.from!.zone.zone !== 'stack') { destination.set(m.from!, 'library'); intoLibrary--; }
-      for (const o of draws) lines.group(viewer, 'Drew', o, '', true);
+      toHand.forEach((o, i) => i < drawing ? lines.group(viewer, 'Drew', o, { drawn: true, turn: lines.now })
+        : lines.group(viewer, 'Put', o, { after: FROM_LIBRARY, turn: lines.now }));
       continue;
     }
     // Another player's hand and library are counts. A spell or a land drop
@@ -221,14 +280,19 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
       m.guessed = true;
       if (handLeft > 0) { m.source = 'hand'; handLeft--; fromHand++; } else { m.source = 'library'; fromLibrary++; }
     }
-    const drawn = Math.max(0, Math.min(libraryLoss - fromLibrary, handGain + fromHand));
-    let intoHand = handGain + fromHand - drawn, intoLibrary = Math.max(0, fromLibrary + drawn - libraryLoss);
+    // A guess that a card left the library never cancels a draw the counts show.
+    const toHand = Math.max(0, Math.min(libraryLoss, handGain + fromHand));
+    let intoHand = handGain + fromHand - toHand, intoLibrary = Math.max(0, fromLibrary + toHand - libraryLoss);
     for (const m of departures) {
-      if (m.from!.zone.zone === 'stack') continue;
+      const zone = m.from!.zone.zone;
+      if (zone === 'stack') continue;
+      if (zone === 'hand') { unseen.add(m.from!); continue; }
       if (intoHand > 0) { destination.set(m.from!, 'hand'); intoHand--; }
       else if (intoLibrary > 0) { destination.set(m.from!, 'library'); intoLibrary--; }
     }
-    if (drawn) lines.add(player.player, [drawn === 1 ? 'Drew a card' : `Drew ${drawn} cards`], { counts: { drawn }, hidden: drawn });
+    const drawn = Math.min(drawing, toHand), put = toHand - drawn;
+    if (drawn) lines.add(player.player, ['Drew a card'], { counts: { drawn }, hidden: drawn }, lines.now);
+    if (put) lines.add(player.player, [`Put ${put === 1 ? 'a card' : `${put} cards`}${FROM_LIBRARY}`], {}, lines.now);
   }
 
   const tokens: VisibleObject[] = [];
@@ -238,7 +302,7 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
     if (from && source === 'stack' && from.handle in casting) { delete casting[from.handle]; continue; }
     if (!to) {
       const where = destination.get(from!);
-      if (source === 'stack' && copy(from!, before)) continue;
+      if ((source === 'stack' && copy(from!, before)) || unseen.has(from!)) continue;
       if (where === 'hand') lines.add(from!.owner, [{ object: from! }, ' returned to hand']);
       else if (where === 'library') lines.add(from!.owner, [{ object: from! }, ' was put into the library']);
       else lines.add(source === 'battlefield' ? from!.controller : from!.owner, [{ object: from! }, ` left ${ZONE_WORDS[source!]}`]);
@@ -256,7 +320,7 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
       case 'battlefield':
         if (source === 'stack') lines.add(to.controller, ['Resolved ', { object: to }]);
         else if (to.token && !from) tokens.push(to);
-        else if (source === 'hand' && landDrop(to)) lines.add(to.controller, ['Played ', { object: to }], { counts: { lands: 1 }, played: to });
+        else if (source === 'hand' && landDrop(to)) lines.add(to.controller, ['Played ', { object: to }], { counts: { lands: 1 }, played: to }, lines.now);
         else lines.add(to.controller, ['Put ', { object: to }, ` onto the battlefield${words}`]);
         break;
       case 'graveyard':
@@ -267,7 +331,7 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
         else lines.add(to.owner, [{ object: to }, ` went to the graveyard${words}`]);
         break;
       case 'exile':
-        if (source === 'library') lines.group(to.owner, 'Exiled', to, ' from the library');
+        if (source === 'library') lines.group(to.owner, 'Exiled', to, { after: ' from the library' });
         else lines.add(to.owner, [{ object: to }, ` was exiled${source && source !== 'battlefield' ? words : ''}`]);
         break;
       case 'hand':
@@ -296,7 +360,7 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
 }
 
 function cast(lines: Lines, player: number, object: VisibleObject, source: ZoneName | null): void {
-  lines.add(player, ['Cast ', { object }, ...(source && source !== 'hand' ? [` from ${ZONE_WORDS[source]}`] : [])], { counts: { spells: 1 }, played: object });
+  lines.add(player, ['Cast ', { object }, ...(source && source !== 'hand' ? [` from ${ZONE_WORDS[source]}`] : [])], { counts: { spells: 1 }, played: object }, lines.now);
 }
 
 /** Activated and triggered abilities once they are on the stack (CR 602.2, 603.3). */
@@ -329,7 +393,7 @@ function combat(lines: Lines, before: View, view: View, was: ReadonlyMap<string,
     group.objects.push(object);
     attacks.set(key, group);
   }
-  for (const { player, target, objects } of attacks.values()) lines.add(player, ['Attacked ', target, ' with ', ...list(objects)]);
+  for (const { player, target, objects } of attacks.values()) lines.add(player, ['Attacked ', target, ' with ', ...list(objects)], {}, lines.now);
   for (const attack of view.combat) {
     const attacker = now.get(attack.attacker);
     const had = new Set(prior.get(attack.attacker)?.blockers ?? []);
@@ -337,7 +401,7 @@ function combat(lines: Lines, before: View, view: View, was: ReadonlyMap<string,
     if (!attacker || !blockers.length) continue;
     const by = new Map<number, VisibleObject[]>();
     for (const b of blockers) by.set(b.controller, [...by.get(b.controller) ?? [], b]);
-    for (const [player, objects] of by) lines.add(player, ['Blocked ', { object: attacker }, ' with ', ...list(objects)]);
+    for (const [player, objects] of by) lines.add(player, ['Blocked ', { object: attacker }, ' with ', ...list(objects)], {}, lines.now);
   }
 }
 
@@ -368,13 +432,13 @@ function rolls(lines: Lines, view: View, rolled: number): number {
       const n = outcome.coins.length;
       if (!n) continue;
       const faces = outcome.coins.map((c) => `${c.heads ? 'heads' : 'tails'}${c.won == null ? '' : c.won ? ' (won)' : ' (lost)'}`).join(', ');
-      lines.add(outcome.player, [`Flipped ${n === 1 ? 'a coin' : `${n} coins`}: ${faces}`]);
+      lines.add(outcome.player, [`Flipped ${n === 1 ? 'a coin' : `${n} coins`}: ${faces}`], {}, outcome.turn);
     } else {
       const n = outcome.dice.length;
       if (!n) continue;
       const sides = new Set(outcome.dice.map((d) => d.sides));
       const dice = sides.size === 1 ? `${n === 1 ? 'a ' : n}d${outcome.dice[0]!.sides}` : outcome.dice.map((d) => `d${d.sides}`).join(', ');
-      lines.add(outcome.player, [`Rolled ${dice}: ${outcome.dice.map((d) => d.natural).join(', ')}`]);
+      lines.add(outcome.player, [`Rolled ${dice}: ${outcome.dice.map((d) => d.natural).join(', ')}`], {}, outcome.turn);
     }
   }
   return high;

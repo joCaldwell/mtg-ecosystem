@@ -28,11 +28,11 @@ function card(handle: string, oracle: string, zone: Zone, owner = 0, extra: Part
 }
 const seat = (player: number, over: Partial<Player> = {}): Player =>
   ({ player, life: '40', hand_count: 7, library_count: 80, graveyard: [], mana: {}, status: 'live', ...over });
-function view(over: Partial<Omit<View, 'turn'>> & { turn?: number; lands?: number } = {}): View {
-  const { turn = 3, lands = 0, ...rest } = over;
+function view(over: Partial<Omit<View, 'turn'>> & { turn?: number; lands?: number; step?: View['turn']['step'] } = {}): View {
+  const { turn = 3, lands = 0, step = 'precombat_main', ...rest } = over;
   return {
     ...base, setup: null, active: 0, priority: 0, turn_owner: 0, combat: [], stack: [], objects: [], random_outcomes: [],
-    players: [seat(0), seat(1)], ...rest, turn: { number: turn, step: 'precombat_main', lands_played: lands },
+    players: [seat(0), seat(1)], ...rest, turn: { number: turn, step, lands_played: lands },
   } as View;
 }
 function spell(handle: string, controller = 0, extra: Partial<View['stack'][number]> = {}): View['stack'][number] {
@@ -71,13 +71,21 @@ test('a table opened mid-game says where the log starts and logs nothing before 
 });
 
 test('your draws name their cards; another player\'s draws are a count, never a card', () => {
-  const a = view({ players: [seat(0, { hand_count: 0 }), seat(1, { hand_count: 3, library_count: 50 })] });
-  const b = view({ objects: [card('h1', 'alpha', hand())], players: [seat(0, { hand_count: 1, library_count: 79 }), seat(1, { hand_count: 4, library_count: 49 })] });
-  const c = view({ objects: [card('h1', 'alpha', hand())], players: [seat(0, { hand_count: 1, library_count: 79 }), seat(1, { hand_count: 6, library_count: 47 })] });
+  const a = view({ step: 'upkeep', players: [seat(0, { hand_count: 0 }), seat(1, { hand_count: 3, library_count: 50 })] });
+  const b = view({ objects: [card('h1', 'alpha', hand())], players: [seat(0, { hand_count: 1, library_count: 79 }), seat(1, { hand_count: 3, library_count: 50 })] });
+  const c = view({ turn: 4, active: 1, objects: [card('h1', 'alpha', hand())], players: [seat(0, { hand_count: 1, library_count: 79 }), seat(1, { hand_count: 4, library_count: 49 })] });
   const log = read(a, b, c);
-  assert.deepEqual(lines(log), ['You: Drew [Alpha]', 'Seat 2: Drew 3 cards']);
+  assert.deepEqual(lines(log), ['You: Drew [Alpha]', 'Seat 2: Drew a card']);
   for (const entry of log.entries.filter((e) => e.player === 1)) assert.ok(entry.parts.every((p) => typeof p === 'string'));
-  assert.deepEqual(liveLogPanel(log, log.view!, metadata).turns[0]!.counts, { drawn: 4, lands: 0, spells: 0 });
+  assert.deepEqual(liveLogPanel(log, log.view!, metadata).totals.counts, { drawn: 2, lands: 0, spells: 0 });
+});
+
+test('outside a draw step a card into hand from the library is a search, not a draw', () => {
+  const a = view({ objects: [card('h1', 'alpha', hand())], players: [seat(0, { hand_count: 1 }), seat(1, { hand_count: 3, library_count: 50 })] });
+  const b = view({ objects: [card('h1', 'alpha', hand()), card('h2', 'bravo', hand())], players: [seat(0, { hand_count: 2, library_count: 79 }), seat(1, { hand_count: 4, library_count: 49 })] });
+  const log = read(a, b);
+  assert.deepEqual(lines(log), ['You: Put [Bravo] into hand from the library', 'Seat 2: Put a card into hand from the library']);
+  assert.deepEqual(liveLogPanel(log, log.view!, metadata).totals.counts, { drawn: 0, lands: 0, spells: 0 });
 });
 
 test('a land drop, a cast and its resolution; another player casts from a hidden hand', () => {
@@ -155,4 +163,64 @@ test('the session trail keeps every committed view of a page, in cursor order', 
   assert.deepEqual(trail.slice(0, 3).map((s) => s.cursor), ['5', '6', '8']);
   assert.equal(trail.length, 35);
   assert.equal(extendTrail(trail, resume, { ...page!, entries: Array.from({ length: 40 }, (_, i) => entry(41 + i)) }).length, TRAIL_STEPS);
+});
+
+const gem = { token: { name: 'Gem', keywords: [] } } as Partial<VisibleObject>;
+const exile: Zone = { zone: 'exile' };
+test('a card never pairs with one in its own zone, and a token pairs only by handle', () => {
+  // A flicker: no card came from the battlefield onto it.
+  assert.deepEqual(lines(read(view({ objects: [card('b1', 'bear', field)] }), view({ objects: [card('b2', 'bear', field)] }))),
+    ['You: [Bear] left the battlefield', 'You: Put [Bear] onto the battlefield']);
+  // One Gem sacrificed, another made.
+  assert.deepEqual(lines(read(view({ objects: [card('t1', 'relic', field, 0, gem)] }), view({ objects: [card('t2', 'relic', field, 0, gem)] }))),
+    ['You: [Gem] left the battlefield', 'You: Created [Gem]']);
+  // A land drop while an identical land is destroyed.
+  const a = view({ objects: [card('h1', 'land', hand()), card('f1', 'land', field)], players: [seat(0, { hand_count: 1 }), seat(1)] });
+  const b = view({ lands: 1, objects: [card('f2', 'land', field), card('g1', 'land', yard())], players: [seat(0, { hand_count: 0 }), seat(1)] });
+  const log = read(a, b);
+  assert.deepEqual(lines(log), ['You: Played [Plain Land]', 'You: [Plain Land] went to the graveyard']);
+  assert.deepEqual(liveLogPanel(log, log.view!, metadata).totals.counts, { drawn: 0, lands: 1, spells: 0 });
+});
+
+test('face-down cards pair by a shared identity, or as a face-down spell resolving', () => {
+  const down = { face_down: true } as Partial<VisibleObject>;
+  // Another player's morph: no identity, but it resolves face down.
+  const a = view({ active: 1, objects: [card('s1', '', stack, 1, down)], stack: [spell('s1', 1)] });
+  const b = view({ active: 1, objects: [card('b1', '', field, 1, down)] });
+  assert.deepEqual(lines(read(a, b)).map((l) => l.replace(/\[.*\]/, '[card]')), ['Seat 2: Resolved [card]']);
+  // Your foretold card, cast from exile.
+  const c = view({ objects: [card('e1', 'bolt', exile, 0, down)] });
+  const d = view({ objects: [card('s2', 'bolt', stack)], stack: [spell('s2')] });
+  assert.deepEqual(lines(read(c, d)), ['You: Cast [Zap] from exile']);
+  // A card guessed to leave the library never cancels a draw the counts show.
+  const e = view({ turn: 4, active: 1, step: 'upkeep', players: [seat(0), seat(1, { hand_count: 3, library_count: 50 })] });
+  const f = view({ turn: 4, active: 1, objects: [card('x1', '', field, 1, down)], players: [seat(0), seat(1, { hand_count: 4, library_count: 49 })] });
+  assert.deepEqual(lines(read(e, f)).map((l) => l.replace(/\[.*\]/, '[card]')), ['Seat 2: Drew a card', 'Seat 2: Put [card] onto the battlefield']);
+});
+
+test('a resume after a gap marks it and starts a new comparison, guessing no moves', () => {
+  const a = view({ objects: [card('b1', 'bear', field)] });
+  const log = read(a, a);
+  const gap = view({ objects: [card('g1', 'bear', yard())], players: [seat(0, { life: '31' }), seat(1)] });
+  const resumed = observeLog(log, 'match', steps(gap).map((s) => ({ ...s, resume: true as const })));
+  assert.deepEqual(lines(resumed), ['You: Reconnected']);
+  // A resume that shows nothing new adds nothing.
+  assert.deepEqual(observeLog(resumed, 'match', steps(gap).map((s) => ({ ...s, resume: true as const }))).entries, resumed.entries);
+  // The next view compares with the resumed one.
+  assert.deepEqual(lines(observeLog(resumed, 'match', steps(view({ objects: [card('g1', 'bear', yard())], players: [seat(0, { life: '30' }), seat(1)] })))),
+    ['You: Reconnected', 'You: Lost 1 life (30)']);
+});
+
+test('a card that stops showing in another player\'s hand logs nothing', () => {
+  const a = view({ objects: [card('r1', 'alpha', hand(1), 1)], players: [seat(0), seat(1, { hand_count: 4 })] });
+  const b = view({ players: [seat(0), seat(1, { hand_count: 4 })] });
+  assert.deepEqual(lines(read(a, b)), []);
+});
+
+test('one view across cleanup and the next turn\'s draw files each line under its turn', () => {
+  const a = view({ step: 'end', objects: [card('h1', 'alpha', hand())], players: [seat(0, { hand_count: 8 }), seat(1, { hand_count: 3, library_count: 50 })] });
+  const b = view({ turn: 4, active: 1, objects: [card('g1', 'alpha', yard())], players: [seat(0, { hand_count: 7 }), seat(1, { hand_count: 4, library_count: 49 })] });
+  const panel = liveLogPanel(read(a, b), b, metadata);
+  assert.deepEqual(panel.turns.map((t) => [t.label, t.runs().flatMap((r) => r.lines.map((l) => l.parts.map(text).join('')))]),
+    [['Turn 3', ['Discarded [Alpha]']], ['Turn 4', ['Drew a card']]]);
 });
