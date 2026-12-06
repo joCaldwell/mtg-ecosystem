@@ -691,6 +691,75 @@ fn heritage_druid_uses_a_fixed_cohort_and_restarts_a_departed_prefix() {
 }
 
 #[test]
+fn repeated_heritage_druid_receipts_restore_and_undo_in_reverse_order() {
+    let mut board =
+        cohort_board(&[HERITAGE, DRAGON]).permanent_or_hand("Heritage Druid", 0, 0, false);
+    for _ in 0..6 {
+        board = board.permanent_or_hand("Llanowar Elves", 0, 0, false);
+    }
+    let mut g = Game::new(
+        board
+            .permanent_or_hand("Rapacious Dragon", 0, 0, true)
+            .libraries("Forest", 4)
+            .prepare(),
+    );
+    let members = [1, 2, 3, 4, 5, 6].map(|n| Driver::object(&g, n));
+    let original_pool = g.state.rules.players[0].mana.clone();
+    let history = g.state.rules.history.clone();
+
+    Driver::cast(&mut g, CardId(7));
+    for (cohort, expected_mana) in members.chunks_exact(3).zip([3, 6]) {
+        begin(&mut g, true);
+        select_taps(&mut g, cohort);
+        Driver::request(&mut g, u64::MAX);
+        assert_eq!(g.mana(PlayerId(0), Color::G), Some(expected_mana.into()));
+        g = mtg_core::testkit::restore_snapshot(&g, &g.snapshot().unwrap());
+    }
+    let Frame::Mana { cast } = &g.state.rules.frame else {
+        panic!("open cast payment");
+    };
+    let [first, second] = cast.mana_activations.as_slice() else {
+        panic!("two mana receipts");
+    };
+    assert_eq!(first.source.object, second.source.object);
+    assert_ne!(first.cost_events.first(), second.cost_events.first());
+
+    let mut forged = g.fork();
+    let Frame::Mana { cast } = &mut forged.state.rules.frame else {
+        unreachable!();
+    };
+    cast.mana_activations[1] = first.clone();
+    let mut snapshot: serde_json::Value =
+        serde_json::from_str(&forged.snapshot().unwrap()).unwrap();
+    snapshot["state_sha256"] = mtg_contracts::digest(&snapshot["state"]).unwrap().into();
+    assert!(
+        Game::restore(forged.prepared.as_ref().clone(), &snapshot.to_string())
+            .err()
+            .is_some_and(|error| error.contains("duplicate mana receipt cost event"))
+    );
+
+    Driver::answer(
+        &mut g,
+        u64::MAX,
+        Answer::Pay {
+            pay: PayAnswer::Finish {
+                undo_on_failure: true,
+            },
+        },
+    );
+    Driver::request(&mut g, u64::MAX);
+    assert!(
+        members
+            .iter()
+            .all(|&member| !g.current(member).unwrap().tapped)
+    );
+    assert_eq!(g.state.rules.players[0].mana, original_pool);
+    assert_eq!(g.state.rules.history, history);
+    assert!(g.state.rules.pending_triggers.is_empty() && g.state.rules.stack.is_empty());
+    assert_restorable(&g);
+}
+
+#[test]
 fn face_down_birchlore_is_neither_an_elf_nor_a_druid_for_written_tap_costs() {
     for (source, source_name, ready_name) in [
         (BIRCHLORE, "Birchlore Rangers", "Heritage Druid"),
