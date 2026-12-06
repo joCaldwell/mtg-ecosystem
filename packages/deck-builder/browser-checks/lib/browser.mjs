@@ -12,6 +12,39 @@ const AXE_SOURCE = readFileSync(require.resolve("axe-core/axe.min.js"), "utf8");
 const IMAGE_CACHE = join(CHECKS_ROOT, "cache", "images");
 /** The only external origins a check may load: card images and mana symbol SVGs (web/src/mtg/manaSymbols.ts). */
 const IMAGE_HOSTS = ["https://cards.scryfall.io/", "https://svgs.scryfall.io/"];
+const PIXEL_PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=", "base64");
+const EMPTY_SVG = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"/>');
+
+/** Read `--name VALUE` from argv. */
+export function opt(name, fallback) {
+  const i = process.argv.indexOf(`--${name}`);
+  return i >= 0 && process.argv[i + 1] && !process.argv[i + 1].startsWith("--") ? process.argv[i + 1] : fallback;
+}
+
+/** Resolve a loopback-only disposable fixture origin from `--origin`, `CHECKS_URL`, or fallback. */
+export function originArg(fallback = "http://127.0.0.1:8830") {
+  const origin = opt("origin", process.env.CHECKS_URL ?? fallback);
+  const url = new URL(origin);
+  if (url.protocol !== "http:" || !["127.0.0.1", "localhost", "[::1]"].includes(url.hostname)) {
+    throw new Error(`Disposable loopback fixture only: ${origin}`);
+  }
+  return origin;
+}
+
+/**
+ * Intercepts non-origin requests on a raw Playwright context: external card/mana
+ * images resolve immediately with a 1×1 stub (unless real art is requested via
+ * `realImages`), and all other external origins are aborted.
+ */
+export async function stubExternal(context, origin, { realImages = false } = {}) {
+  if (realImages) return;
+  await context.route((url) => !url.href.startsWith(origin), (route) => {
+    const url = route.request().url();
+    if (!IMAGE_HOSTS.some((host) => url.startsWith(host))) return route.abort();
+    const isSvg = url.includes(".svg");
+    return route.fulfill({ status: 200, contentType: isSvg ? "image/svg+xml" : "image/png", body: isSvg ? EMPTY_SVG : PIXEL_PNG });
+  });
+}
 
 /** The four capture viewports. Under 1100 px the device is touch (coarse pointer), as tablets and phones are. */
 /**
@@ -125,6 +158,10 @@ export async function newContext(browser, { origin, vp, user, frozenNow, notes }
       notes.blocked.add(new URL(url).origin);
       return route.abort();
     }
+    if (process.env.CHECKS_STUB_IMAGES === "1") {
+      const isSvg = url.includes(".svg");
+      return route.fulfill({ status: 200, contentType: isSvg ? "image/svg+xml" : "image/png", body: isSvg ? EMPTY_SVG : PIXEL_PNG });
+    }
     const file = join(IMAGE_CACHE, createHash("sha256").update(url).digest("hex").slice(0, 32));
     if (!existsSync(file)) {
       let body = null;
@@ -173,9 +210,9 @@ export async function settle(page, watch, { timeout = 15000 } = {}) {
   while (performance.now() - start < timeout) {
     if (watch.inflight() === 0) {
       quietSince ??= performance.now();
-      if (performance.now() - quietSince > 250) break;
+      if (performance.now() - quietSince > 100) break;
     } else quietSince = null;
-    await page.waitForTimeout(50);
+    await page.waitForTimeout(25);
   }
   await page.evaluate(async () => {
     await document.fonts.ready;
@@ -194,7 +231,7 @@ export async function settle(page, watch, { timeout = 15000 } = {}) {
     });
     if (sig === last) break;
     last = sig;
-    await page.waitForTimeout(120);
+    await page.waitForTimeout(60);
   }
   // Two frames, so the last layout is painted.
   await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));

@@ -5,7 +5,8 @@
   "description": "Browser regression checks for the deck-builder web app. Dev tooling only: outside the npm workspace and the gate.",
   "scripts": {
     "seed": "node seed.ts",
-    "serve": "node serve.ts"
+    "serve": "node serve.ts",
+    "run": "node run.mjs"
   },
   "devDependencies": {
     "axe-core": "4.14.0",

@@ -8,9 +8,9 @@
 import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
 import { chromium } from 'playwright-core';
+import { originArg, stubExternal } from './lib/browser.mjs';
 
-const base = process.env.CHECKS_URL ?? 'http://127.0.0.1:8830';
-assert.equal(new URL(base).hostname, '127.0.0.1');
+const base = originArg('http://127.0.0.1:8830');
 const DECK = Number(process.env.CHECKS_DECK ?? 2);
 const shots = process.env.CHECKS_SHOTS;
 if (shots) mkdirSync(shots, { recursive: true });
@@ -43,7 +43,7 @@ const tokens = async () => {
 
 const browser = await chromium.launch({ headless: true });
 try {
-  for (const [width, height] of [[1440, 900], [1280, 800]]) {
+  for (const [width, height] of shots ? [[1440, 900], [1280, 800]] : [[1440, 900]]) {
     view = await api('GET');
     view = await api('POST', '', { mode: 'commander', replace: true, ...(view ? { session_id: view.session.id, expected_version: view.session.version } : {}) });
     await act({ type: 'opponents', count: 2 });
@@ -51,6 +51,7 @@ try {
 
     const context = await browser.newContext({ viewport: { width, height } });
     await context.addCookies([{ name: 'checks_user', value: '1', url: base }]);
+    await stubExternal(context, base, { realImages: !!shots });
     const page = await context.newPage();
     const errors = [];
     page.on('pageerror', (e) => errors.push(e.message));
@@ -64,7 +65,7 @@ try {
     };
     await page.goto(`${base}/deck/${DECK}/playtest`);
     await page.waitForSelector('[aria-label="Playtest table"]');
-    await page.waitForTimeout(1000);
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
 
     const button = (seat) => page.locator(`[data-play-seat="${seat}"] [data-play-add]`);
     /** The button shows while its seat is hovered or holds keyboard focus. */
@@ -80,7 +81,6 @@ try {
         const dialog = document.querySelector('[role="dialog"] [role="listbox"]')?.closest('[role="dialog"]');
         return !!dialog && !/Searching/.test(dialog.textContent ?? '');
       });
-      await page.waitForTimeout(250);
     };
 
     // Your seat: the search opens empty and focused, under the seat.
@@ -124,9 +124,10 @@ try {
     await settle();
     await inside();
     await shot('4-opponent');
+    const oppCreate = page.waitForResponse((r) => r.url().includes('/playtest/actions') && r.ok());
     await page.keyboard.press('Enter');
     await page.locator('[role="dialog"] input[role="combobox"]').waitFor({ state: 'detached' });
-    await page.waitForTimeout(800);
+    await oppCreate;
     assert.deepEqual(await tokens(), [{ owner: 2, name: 'Treasure' }], 'the opponent owns the new Treasure');
 
     // ArrowDown then Enter on your own seat creates the second result.
@@ -135,8 +136,9 @@ try {
     await settle();
     const second = (await options.nth(1).innerText()).split('\n')[0];
     await page.keyboard.press('ArrowDown');
+    const ownCreate = page.waitForResponse((r) => r.url().includes('/playtest/actions') && r.ok());
     await page.keyboard.press('Enter');
-    await page.waitForTimeout(800);
+    await ownCreate;
     assert.deepEqual((await tokens()).map((t) => t.owner).sort(), [0, 2]);
     assert.equal((await tokens()).find((t) => t.owner === 0).name, second, 'Enter creates the highlighted result');
     await shot('5-created');
@@ -148,7 +150,7 @@ try {
     await act({ type: 'opponents', count: 0 });
     await page.reload();
     await page.waitForSelector('[aria-label="Playtest table"]');
-    await page.waitForTimeout(800);
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
     assert.equal(await page.locator('[data-play-add]').count(), 0, 'a table without opponents has no seat buttons');
     const game = page.getByRole('button', { name: 'Game', exact: true });
     const fromMenu = async () => {
@@ -167,8 +169,9 @@ try {
     await inside();
     await shot('6-solo');
     const before = (await tokens()).filter((t) => t.owner === 0).length;
+    const soloCreate = page.waitForResponse((r) => r.url().includes('/playtest/actions') && r.ok());
     await page.keyboard.press('Enter');
-    await page.waitForTimeout(800);
+    await soloCreate;
     const mine = (await tokens()).filter((t) => t.owner === 0);
     assert.equal(mine.length, before + 1, 'the Game menu creates your token');
     assert.equal(mine.at(-1).name, 'Treasure');

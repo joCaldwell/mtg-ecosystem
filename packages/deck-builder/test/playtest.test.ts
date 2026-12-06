@@ -1,4 +1,4 @@
-import { test } from "node:test";
+import { afterEach, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
 import { changePlaytest, getPlaytest, savePlaytestUi, startPlaytest } from "../src/playtest/service.ts";
 import type { PlaytestAction, PlaytestView } from "../src/playtest/service.ts";
@@ -8,8 +8,16 @@ import { framedSession } from "../src/playtest/history.ts";
 import { OWNER } from "./actors.ts";
 import { add, newDeck, testDb } from "./helpers.ts";
 
+// One migrated in-memory database per file; each test rolls back via SAVEPOINT.
+const sharedDb = testDb();
+beforeEach(() => sharedDb.exec("SAVEPOINT playtest_case"));
+afterEach(() => {
+  sharedDb.exec("ROLLBACK TO playtest_case");
+  sharedDb.exec("RELEASE playtest_case");
+});
+
 function table(extra: string[] = [], opponents = 0) {
-  const db = testDb(), deck = newDeck(db);
+  const db = sharedDb, deck = newDeck(db);
   add(db, deck, "id-atraxa", { role: "commander" });
   add(db, deck, "id-forest", { quantity: 20 });
   add(db, deck, "id-solring");
@@ -321,7 +329,7 @@ test("face-down permanents: battlefield only, a 2/2 in the creature row, reveale
 });
 
 test("the log names lands played and spells cast, turn by turn, and undo keeps it consistent", () => {
-  const db = testDb(), deck = newDeck(db);
+  const db = sharedDb, deck = newDeck(db);
   add(db, deck, "id-atraxa", { role: "commander" });
   add(db, deck, "id-forest", { quantity: 20 });
   add(db, deck, "id-solring", { quantity: 20 });
@@ -785,7 +793,7 @@ test("a dummy's creatures attack you or another dummy; combat damage resolves ev
 });
 
 test("partner commanders' damage is tracked separately, and 21 from one decides nothing", () => {
-  const db = testDb(), deck = newDeck(db);
+  const db = sharedDb, deck = newDeck(db);
   add(db, deck, "id-atraxa", { role: "commander" });
   add(db, deck, "id-kenrith", { role: "commander" });
   add(db, deck, "id-forest", { quantity: 20 });
@@ -1301,7 +1309,7 @@ test("a deck seat marked out takes its commander's damage tally with it, and the
 });
 
 test("a mulligan mode change starts every seat still choosing over, so none is left unable to keep", () => {
-  const db = testDb(), deck = newDeck(db);
+  const db = sharedDb, deck = newDeck(db);
   add(db, deck, "id-atraxa", { role: "commander" });
   add(db, deck, "id-forest", { quantity: 20 });
   let view = startPlaytest(db, OWNER, deck, { mode: "practice" });

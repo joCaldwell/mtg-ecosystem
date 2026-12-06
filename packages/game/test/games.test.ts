@@ -3,13 +3,13 @@ import { applicationPorts } from "@mtg-ecosystem/deck-builder/application";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createGameCoordinator } from "../server/games.ts";
-import type { GameDeck, GameIdentity, GameRecord, NativeGameAdapter, NativeGameStatus } from "../shared/contracts.ts";
+import type { GameDeck, GameDiagnosticEvent, GameDiagnosticSink, GameIdentity, GameRecord, NativeGameAdapter, NativeGameStatus } from "../shared/contracts.ts";
 import { newDeck, testDb, add } from "../../deck-builder/test/helpers.ts";
 import { OWNER, agent } from "../../deck-builder/test/actors.ts";
 import { exportAccount, accountInfo, accountScopes, deleteAccount } from "../../deck-builder/src/accounts.ts";
 
 const identity: GameIdentity = { catalog_sha256: "b".repeat(64), profile: "fixture", engine_build_id: "fixture-engine", server_build_id: "fixture-server" };
-function fixture() {
+function fixture(diagnostic?: GameDiagnosticSink) {
   const db = testDb(), id = newDeck(db);
   add(db, id, "id-atraxa", { role: "commander" }); add(db, id, "id-solring");
   const revision = () => (db.prepare("SELECT revision FROM decks WHERE id=?").get(id) as { revision: number }).revision;
@@ -26,7 +26,7 @@ function fixture() {
     async humanBootstrap() { return "human-seat-only"; },
     validateHumanBootstrap: bytes => bytes === "human-seat-only",
   };
-  const coordinator = createGameCoordinator(applicationPorts(db), { native: adapter, browser_session_qualified: true, operation_timeout_ms: 50, human_think_time_ms: 100, game_lifetime_ms: 1000, now: () => 500 });
+  const coordinator = createGameCoordinator(applicationPorts(db), { native: adapter, diagnostic, browser_session_qualified: true, operation_timeout_ms: 15, human_think_time_ms: 100, game_lifetime_ms: 1000, now: () => 500 });
   return { db, id, revision, adapter, coordinator, matches, ensured, stops, setStatus: (s: Partial<NativeGameStatus>) => { status = { ...status, ...s }; }, setAdmit: (fn: typeof admitHook) => { admitHook = fn; }, setEnsure: (fn: typeof ensureHook) => { ensureHook = fn; } };
 }
 const key = "launch_request_0001";
@@ -433,4 +433,61 @@ test("public presentation artifact still requires owner UI, active identity and 
       await assert.rejects(f.coordinator.nativeProxy(OWNER, game.id, request), { status: change === "owner" ? 404 : 503 });
     } finally { await f.coordinator.close(); f.db.close(); }
   }
+});
+
+test("private diagnostics retain status/stop deadlines, sanitize errors, isolate failing sinks and measure lateness", async t => {
+  // Status deadline & cleanup even when adapter ignores abort
+  const dEvents: GameDiagnosticEvent[] = [], d = fixture(e => { dEvents.push(e); });
+  let aborted = false;
+  d.adapter.status = async (_g, sig) => { sig.addEventListener("abort", () => { aborted = true; }); return new Promise(() => {}); };
+  try {
+    const res = await d.coordinator.launch(OWNER, d.id, d.revision(), key);
+    assert.equal(aborted, true); assert.equal(res.game!.pause, "native_unavailable"); assert.equal(res.game!.consumers_stopped, true);
+    assert.deepEqual(dEvents.map(({ stage, cause }) => [stage, cause]), [["status", "deadline"], ["stop", "started"], ["stop", "succeeded"]]);
+    assert.equal(JSON.stringify(await d.coordinator.list(OWNER)).includes("deadline"), false);
+  } finally { await d.coordinator.close(); d.db.close(); }
+
+  // Initiating ensure/status failures + failed/timed-out stop retained without leaking error text
+  for (const stage of ["ensure", "status"] as const) {
+    const events: GameDiagnosticEvent[] = [], f = fixture(e => { events.push(e); });
+    const unsafe = new Error("Bearer private-seat https://private.invalid/deck raw observation");
+    f.adapter[stage] = async () => { throw unsafe; };
+    f.adapter.stop = async () => { throw unsafe; };
+    try {
+      const res = await f.coordinator.launch(OWNER, f.id, f.revision(), key);
+      assert.equal(res.game!.consumers_stopped, false);
+      assert.deepEqual(events.map(({ stage: s, cause }) => [s, cause]), [[stage, "adapter_failure"], ["stop", "started"], ["stop", "adapter_failure"]]);
+      assert.ok(!/Bearer|private-seat|private\.invalid|observation/.test(JSON.stringify(events)));
+      f.adapter.stop = async () => {};
+      await f.coordinator.tick();
+      assert.equal((await f.coordinator.get(OWNER, res.game!.id)).consumers_stopped, true);
+    } finally { await f.coordinator.close(); f.db.close(); }
+  }
+
+  // Failing sinks never change pause or cleanup
+  for (const sink of [() => { throw Error("unsafe"); }, async () => { throw Error("unsafe"); }, () => new Promise<void>(() => {})]) {
+    const f = fixture(sink);
+    f.adapter.status = async () => { throw Error("unsafe adapter"); };
+    try {
+      const res = await f.coordinator.launch(OWNER, f.id, f.revision(), key);
+      assert.equal(res.game!.pause, "native_unavailable"); assert.equal(res.game!.consumers_stopped, true);
+    } finally { await f.coordinator.close(); f.db.close(); }
+  }
+
+  // Deadline lateness uses monotonic clock after synchronous work
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let clock = 0, entered!: () => void;
+  const started = new Promise<void>(yes => { entered = yes; });
+  t.mock.method(performance, "now", () => clock);
+  const order: string[] = [], events: GameDiagnosticEvent[] = [];
+  const f = fixture(e => { events.push(e); if (e.cause === "deadline") order.push("deadline"); });
+  f.adapter.status = async (_g, sig) => { order.push("work"); clock = 500; sig.addEventListener("abort", () => order.push("abort")); entered(); return new Promise(() => {}); };
+  try {
+    const launching = f.coordinator.launch(OWNER, f.id, f.revision(), key); await started;
+    clock = 532; t.mock.timers.tick(15);
+    await launching;
+    const deadline = events.find(e => e.cause === "deadline")!;
+    assert.equal(deadline.source === "coordinator" && deadline.deadline_lateness_ms, 17);
+    assert.deepEqual(order, ["work", "deadline", "abort"]);
+  } finally { await f.coordinator.close(); f.db.close(); }
 });

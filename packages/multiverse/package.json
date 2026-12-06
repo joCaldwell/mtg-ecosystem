@@ -14,7 +14,7 @@
     "app": "vite build && node src/server.ts",
     "dev:server": "node --watch src/server.ts",
     "dev:web": "vite",
-    "check": "npm run build && npm test",
+    "check": "node scripts/run-check.mjs",
     "build": "tsc --noEmit && tsc -p web --noEmit",
     "build:web": "vite build",
     "test": "node --test 'test/**/*.test.ts'",

@@ -10,25 +10,29 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 const here = dirname(fileURLToPath(import.meta.url));
 const arg = (key, fallback) => { const i = process.argv.indexOf(`--${key}`); return i >= 0 ? process.argv[i + 1] : fallback; };
+const regressionsOnly = process.argv.includes('--regressions-only');
+const externalOrigin = process.argv.includes('--origin') ? arg('origin') : null;
 const dist = arg('dist');
-if (!dist || dist === process.argv[0]) throw Error('--dist required');
+if (!externalOrigin && (!dist || dist === process.argv[0])) throw Error('--dist or --origin required');
 const port = process.argv.includes('--port') ? Number(arg('port')) : 8841;
 const seed = process.argv.includes('--seed') ? arg('seed') : `${process.env.HOME}/.cache/deck-builder-browser-checks/seed-tokens/seed.db`;
 const info = JSON.parse(readFileSync(resolve(dirname(seed), 'seed.json')));
-const origin = `http://127.0.0.1:${port}`;
-const server = spawn(process.execPath, [resolve(here, 'serve.ts'), '--port', `${port}`, '--seed', seed, '--dist', dist], { stdio: ['ignore', 'ignore', 'pipe'] });
+const origin = externalOrigin ?? `http://127.0.0.1:${port}`;
+assert.ok(['127.0.0.1', 'localhost', '[::1]'].includes(new URL(origin).hostname), 'Disposable loopback fixture only');
+const server = externalOrigin ? null : spawn(process.execPath, [resolve(here, 'serve.ts'), '--port', `${port}`, '--seed', seed, '--dist', dist], { stdio: ['ignore', 'ignore', 'pipe'] });
 let browser;
 const results = [];
 const frames = (page, n) => page.evaluate(n => new Promise(done => { const tick = () => --n <= 0 ? done() : requestAnimationFrame(tick); requestAnimationFrame(tick); }), n);
 try {
-  await new Promise((done, reject) => {
+  if (server) await new Promise((done, reject) => {
     let log = '';
     const timer = setTimeout(() => reject(Error(log)), 30000);
     server.stderr.on('data', data => { log += data; if (log.includes('CHECKS READY')) { clearTimeout(timer); done(); } });
     server.on('exit', code => { clearTimeout(timer); reject(Error(`server ${code}: ${log}`)); });
   });
   browser = await chromium.launch({ args: ['--enable-smooth-scrolling'], ignoreDefaultArgs: ['--hide-scrollbars'] });
-  for (const inputMode of ['precise', 'pixel-wheel']) for (const reducedMotion of ['no-preference', 'reduce']) {
+  const modes = regressionsOnly ? [['precise', 'no-preference']] : ['precise', 'pixel-wheel'].flatMap(m => [['no-preference'], ['reduce']].map(([r]) => [m, r]));
+  for (const [inputMode, reducedMotion] of modes) {
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, reducedMotion });
     await context.addCookies([{ name: 'checks_user', value: `${info.users.owner}`, url: origin }]);
     // Keep external image loading out of timing measurements, consistently on
@@ -184,10 +188,12 @@ try {
     }
     await context.close();
   }
-  const out = process.argv.includes('--out') ? arg('out') : '/tmp/header-scroll.json';
-  writeFileSync(out, JSON.stringify(results, null, 2) + '\n');
-  console.log(`Frame samples: ${out}`);
+  if (!regressionsOnly || process.argv.includes('--out')) {
+    const out = process.argv.includes('--out') ? arg('out') : '/tmp/header-scroll.json';
+    writeFileSync(out, JSON.stringify(results, null, 2) + '\n');
+    console.log(`Frame samples: ${out}`);
+  }
 } finally {
   await browser?.close();
-  server.kill('SIGTERM');
+  server?.kill('SIGTERM');
 }
