@@ -923,7 +923,7 @@ fn a_random_selection_rejects_a_forged_player_choice() {
             encoded["task"]["stage"] = serde_json::json!({
                 "stage": "step", "progress": "search",
                 "search": {
-                    "chooser": PlayerId(0), "from": "graveyard",
+                    "chooser": PlayerId(0), "from": "graveyard", "maximum": 1,
                     "phase": { "phase": "pick", "found": [] },
                 },
             });

@@ -42,7 +42,7 @@ const OBSERVATION_PIN: (u32, &str) = (
 );
 const SNAPSHOT_PIN: (u32, &str) = (
     151,
-    "0922aa788ac19c3f3775d74e99346f54a3d75aecb5562fdcccdaf9236b320f23",
+    "f89024acc1033a57ba18e53b8b552d8dd6a57a2bed447cdc2886de24c539c49a",
 );
 const WORK_PIN: (u32, &str) = (
     71,
@@ -571,7 +571,7 @@ fn library_entry_shapes() -> Vec<String> {
             "search",
             "search",
             serde_json::json!({
-                "chooser": PlayerId(0), "from": "library", "phase": phase,
+                "chooser": PlayerId(0), "from": "library", "maximum": 1, "phase": phase,
             }),
         )
     };

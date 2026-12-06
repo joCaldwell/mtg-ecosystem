@@ -92,8 +92,10 @@ fn begin_sampled_cards(
     if !txn.sampled_cards_invocation_paid()? {
         return Err("random selection requires a paid invocation".into());
     }
-    let pool = txn.search_bounds(player, search)?.candidates;
     let count = search.maximum.as_fixed().ok_or("nonfixed sample count")?;
+    let pool = txn
+        .search_bounds(player, search, RulesTxn::search_count(count))?
+        .candidates;
     txn.sample_cards(task, player, pool, count, None)
 }
 fn sampled_card_player(
@@ -158,7 +160,7 @@ fn sample_cards(
     mut sampling: Option<SeatSampleProgress>,
 ) -> Result<(), String> {
     if let Some(found) = txn.advance_seat_sample(player, pool.clone(), count, &mut sampling)? {
-        return txn.complete_search(task, player, found);
+        return txn.complete_search(task, player, RulesTxn::search_count(count), found);
     }
     task.stage = Stage::Step(StepProgress::SampleCards {
         player,
@@ -179,14 +181,17 @@ fn validate_sampled_cards(txn: &RulesTxn, task: &Task) -> Result<(), String> {
     };
     let (expression, search) = txn.sampled_card_spec(task)?;
     let frame = txn.kernel_root()?;
+    let count = search.maximum.as_fixed().ok_or("nonfixed sample count")?;
     if !txn.sampled_cards_invocation_paid()?
         || txn.sampled_card_player(task, expression)? != Some(*player)
-        || txn.search_bounds(*player, search)?.candidates != *pool
+        || txn
+            .search_bounds(*player, search, RulesTxn::search_count(count))?
+            .candidates
+            != *pool
         || (!frame.legal_targets.is_empty() && !frame.legal_targets.iter().any(|legal| *legal))
     {
         return Err("snapshot search sample invariant".into());
     }
-    let count = search.maximum.as_fixed().ok_or("nonfixed sample count")?;
     txn.validate_seat_sample(*player, pool, count, sampling)
 }
 fn revalidate_sampled_search_departure(
