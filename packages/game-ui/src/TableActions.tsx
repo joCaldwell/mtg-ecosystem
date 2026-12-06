@@ -1,6 +1,6 @@
 import { useEffect, useRef, type ComponentPropsWithoutRef, type ReactNode, type RefObject } from 'react';
 import { TableKeys } from './TableBar.tsx';
-import { takesPrimaryKey } from './prompt-key.ts';
+import { takesPrimaryKey, type SpaceOptions } from './prompt-key.ts';
 import styles from './TableActions.module.css';
 
 /** A callback ref, such as `useTableMenu().trigger.ref`. */
@@ -78,20 +78,22 @@ export function TableActionGroup({ divided, className, children }: {
 
 /** Space performs `run` while focus is inside `scope` and on nothing that
  * answers Space itself (see takesPrimaryKey). One per table: the host
- * passes whichever command is primary now, or null. */
-export function useSpaceAction(scope: RefObject<Element | null>, run: (() => void) | null | undefined) {
+ * passes whichever command is primary now, or null; `ctrl` also takes
+ * Space with Ctrl held. */
+export function useSpaceAction(scope: RefObject<Element | null>, run: (() => void) | null | undefined, options: SpaceOptions = {}) {
   const current = useRef(run);
   current.current = run;
+  const ctrl = !!options.ctrl;
   useEffect(() => {
     const owner = scope.current?.ownerDocument;
     if (!owner) return;
     function key(e: KeyboardEvent) {
-      if (!current.current || !takesPrimaryKey(e, scope.current)) return;
+      if (!current.current || !takesPrimaryKey(e, scope.current, { ctrl })) return;
       e.preventDefault();
       e.stopPropagation();
       current.current();
     }
     owner.addEventListener('keydown', key, true);
     return () => owner.removeEventListener('keydown', key, true);
-  }, [scope]);
+  }, [scope, ctrl]);
 }

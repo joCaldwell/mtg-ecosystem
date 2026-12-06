@@ -70,7 +70,7 @@ export function presetName(stops: PriorityStops): string {
  * Follow-up triggers carry no index, so they get no key. */
 export type TriggerKey =
   | { readonly origin: 'intrinsic'; readonly oracle: string; readonly index: number }
-  | { readonly origin: 'granted'; readonly oracle: string; readonly static: number }
+  | { readonly origin: 'granted'; readonly oracle: string; readonly static: number; readonly change: number }
   | { readonly origin: 'rule'; readonly label: string };
 export type RuleWhose = 'anyone' | 'opponents' | 'mine';
 /** Always pass this trigger when it is on top of the stack. How long it is
@@ -86,13 +86,13 @@ export interface PassRule {
 
 export function sameKey(a: TriggerKey, b: TriggerKey): boolean {
   if (a.origin === 'intrinsic') return b.origin === 'intrinsic' && a.oracle === b.oracle && a.index === b.index;
-  if (a.origin === 'granted') return b.origin === 'granted' && a.oracle === b.oracle && a.static === b.static;
+  if (a.origin === 'granted') return b.origin === 'granted' && a.oracle === b.oracle && a.static === b.static && a.change === b.change;
   return b.origin === 'rule' && a.label === b.label;
 }
 
 /** A stack entry's trigger key: an intrinsic ability by its card and index,
- * a granted one by its grantor's card (only when the grantor is visible) and
- * static ability, a rule trigger by its label. */
+ * a granted one by its grantor's card (only when the grantor is visible),
+ * static ability and change, a rule trigger by its label. */
 export function triggerKey(entry: Pick<StackEntry, 'triggered'>, objects: PermittedView['objects']): TriggerKey | null {
   const t = entry.triggered;
   if (!t) return null;
@@ -102,16 +102,22 @@ export function triggerKey(entry: Pick<StackEntry, 'triggered'>, objects: Permit
   if (ability.origin === 'granted') {
     // The grantor's handle no longer resolves once it has left: no key then.
     const oracle = objects.find((o) => o.handle === ability.grant.grantor)?.oracle_id;
-    return oracle ? { origin: 'granted', oracle, static: ability.grant.static_ability } : null;
+    return oracle ? { origin: 'granted', oracle, static: ability.grant.static_ability, change: ability.grant.change } : null;
   }
   return null;
 }
 
-/** The top of the stack as the stops see it. */
-export interface StackTop {
+/** A stack object as the stops see it: its stable id as the table shows it
+ * (null where the entry names neither a handle nor a spell), its controller
+ * and its trigger key. */
+export interface StackItem {
   readonly id: string | null;
   readonly controller: number;
   readonly key: TriggerKey | null;
+}
+
+/** The top of the stack as the stops see it. */
+export interface StackTop extends StackItem {
   /** What of the viewer's it targets: the viewer themself, then the
    * viewer's objects (permanents, spells, cards) by handle. */
   readonly targetsMe: { readonly player: boolean; readonly objects: readonly string[] };
@@ -123,9 +129,10 @@ export interface PriorityMoment {
   readonly turn: number;
   readonly own: boolean;
   readonly viewer: number;
-  /** Stable ids of the stack objects, as the table shows them; null where
-   * the entry names neither a handle nor a spell. */
-  readonly stack: readonly (string | null)[];
+  /** The priority decision's token, when there is one. */
+  readonly token: string | null;
+  /** The stack, bottom first. */
+  readonly stack: readonly StackItem[];
   readonly top: StackTop | null;
   /** Creatures are attacking. */
   readonly attacks: boolean;
@@ -136,7 +143,7 @@ export interface PriorityMoment {
 }
 
 type MomentView = Pick<PermittedView, 'turn' | 'turn_owner' | 'viewer' | 'stack' | 'objects' | 'combat'>;
-export function priorityMoment(view: MomentView, decision?: Pick<Decision, 'candidates'> | null): PriorityMoment {
+export function priorityMoment(view: MomentView, decision?: Pick<Decision, 'candidates' | 'token'> | null): PriorityMoment {
   const viewer = view.viewer;
   const entry = view.stack.at(-1);
   const ownerOf = (handle: string | null | undefined): number | null => {
@@ -148,8 +155,8 @@ export function priorityMoment(view: MomentView, decision?: Pick<Decision, 'cand
   };
   const combat = view.combat ?? [];
   return {
-    step: view.turn.step, turn: view.turn.number, own: view.turn_owner === viewer, viewer,
-    stack: view.stack.map((e) => e.handle ?? e.spell ?? null),
+    step: view.turn.step, turn: view.turn.number, own: view.turn_owner === viewer, viewer, token: decision?.token ?? null,
+    stack: view.stack.map((e) => ({ id: e.handle ?? e.spell ?? null, controller: e.controller, key: triggerKey(e, view.objects) })),
     top: entry ? { id: entry.handle ?? entry.spell ?? null, controller: entry.controller, key: triggerKey(entry, view.objects),
       targetsMe: targetsOf(entry, viewer, ownerOf) } : null,
     attacks: combat.length > 0,
@@ -182,29 +189,53 @@ export function onlyPassOffered(decision: Pick<Decision, 'candidates'>): boolean
     || (c.candidate === 'action' && (c.action.action === 'pass' || c.action.action === 'activate_mana')));
 }
 
-export type PriorityYield =
+export type PriorityYield = (
   /** Pass every offered priority until this turn ends. */
   | { readonly kind: 'turn'; readonly turn: number }
   /** Pass until the viewer's next turn begins. */
   | { readonly kind: 'next'; readonly turn: number }
   /** Pass until the stack is empty. */
-  | { readonly kind: 'stack' }
+  | { readonly kind: 'stack'; readonly covers: readonly (string | null)[] }
   /** Pass while this stack object is on the stack. */
-  | { readonly kind: 'object'; readonly id: string; readonly name: string };
+  | { readonly kind: 'object'; readonly id: string; readonly name: string; readonly covers: readonly (string | null)[] }
+) & {
+  /** The decision token it was chosen at: the forced stop shown there does
+   * not end it. */
+  readonly at?: string | null;
+};
+/* `covers` is the stack (ids, bottom first) when a stack or object yield was
+ * chosen: it covers those objects. Another player's object put on the stack
+ * since, which the stack rule would stop for (no Always pass rule passes
+ * it), ends it; the viewer's own new objects and rule-passed ones do not. */
 
+/** Where the objects put on the stack since `covers` was taken begin: the
+ * stack still holding, in order, objects from `covers` (some may have left
+ * from anywhere), then new ones above them. */
+export function newSince(covers: readonly (string | null)[], stack: readonly Pick<StackItem, 'id'>[]): number {
+  let from = 0;
+  for (let i = 0; i < stack.length; i++) {
+    const found = covers.indexOf(stack[i]!.id, from);
+    if (found < 0) return i;
+    from = found + 1;
+  }
+  return stack.length;
+}
+
+type YieldMoment = Pick<PriorityMoment, 'turn' | 'own' | 'stack' | 'viewer'>;
 /** Whether a yield still holds at this moment. */
-export function yieldHolds(y: PriorityYield, moment: Pick<PriorityMoment, 'turn' | 'own' | 'stack'>): boolean {
+export function yieldHolds(y: PriorityYield, moment: YieldMoment, rules: readonly PassRule[] = []): boolean {
   if (y.kind === 'turn') return moment.turn === y.turn;
   if (y.kind === 'next') return moment.turn === y.turn || !moment.own;
-  if (y.kind === 'stack') return moment.stack.length > 0;
-  return moment.stack.includes(y.id);
+  const held = y.kind === 'stack' ? moment.stack.length > 0 : moment.stack.some((item) => item.id === y.id);
+  return held && !moment.stack.slice(newSince(y.covers, moment.stack))
+    .some((item) => item.controller !== moment.viewer && !matchingRule(item, moment.viewer, rules));
 }
 
 /** The yields still in force in a view the client sees: the same array when
  * none ended. Run on every observation, so a yield whose condition ended in
  * any view is gone and never revives. */
-export function expireYields(yields: readonly PriorityYield[], moment: Pick<PriorityMoment, 'turn' | 'own' | 'stack'>): readonly PriorityYield[] {
-  const held = yields.filter((y) => yieldHolds(y, moment));
+export function expireYields(yields: readonly PriorityYield[], moment: YieldMoment, rules: readonly PassRule[] = []): readonly PriorityYield[] {
+  const held = yields.filter((y) => yieldHolds(y, moment, rules));
   return held.length === yields.length ? yields : held;
 }
 
@@ -233,7 +264,7 @@ export type AutoPass =
 
 /** The rule that passes the top object, if any: same key, and whose it is
  * matches the rule's scope. */
-export function matchingRule(top: StackTop | null, viewer: number, rules: readonly PassRule[]): PassRule | null {
+export function matchingRule(top: Pick<StackItem, 'controller' | 'key'> | null, viewer: number, rules: readonly PassRule[]): PassRule | null {
   if (!top?.key) return null;
   const mine = top.controller === viewer;
   return rules.find((r) => sameKey(r.key, top.key!) && (r.whose === 'anyone' || (r.whose === 'mine') === mine)) ?? null;
@@ -246,8 +277,8 @@ export function matchingRule(top: StackTop | null, viewer: number, rules: readon
  * 2. full control (Ctrl held, or Full control this turn): stop;
  * 3. cleanup or any step without priority stops: stop;
  * 4. the safety valve: another player's top object targets the viewer or
- *    theirs: every yield ends, stop (a matching rule with Stop if targeted
- *    off skips this);
+ *    theirs: every yield ends, except one chosen at this decision, and stop
+ *    (a matching rule with Stop if targeted off skips this);
  * 5. a yield holds: pass;
  * 6. a non-empty stack: a matching rule passes; then the stack rule;
  * 7. an empty stack: no stop for this side, or its condition unmet: pass;
@@ -255,13 +286,15 @@ export function matchingRule(top: StackTop | null, viewer: number, rules: readon
  * 9. stop. */
 export function autoPass(moment: PriorityMoment, stops: PriorityStops, yields: readonly PriorityYield[],
   rules: readonly PassRule[] = [], full = false): AutoPass {
-  const kept = expireYields(yields, moment);
+  const kept = expireYields(yields, moment, rules);
   if (full) return { pass: false, why: { kind: 'full' }, yields: kept };
   if (!(STOP_STEPS as readonly TurnStep[]).includes(moment.step)) return { pass: false, why: { kind: 'always' }, yields: kept };
   const top = moment.top;
   const rule = matchingRule(top, moment.viewer, rules);
-  if (top && top.controller !== moment.viewer && (top.targetsMe.player || top.targetsMe.objects.length > 0) && rule?.stopIfTargeted !== false)
-    return { pass: false, why: { kind: 'valve', broke: kept.length > 0 || rule !== null }, yields: kept.length ? [] : kept };
+  if (top && top.controller !== moment.viewer && (top.targetsMe.player || top.targetsMe.objects.length > 0) && rule?.stopIfTargeted !== false) {
+    const here = kept.filter((y) => y.at != null && y.at === moment.token);
+    return { pass: false, why: { kind: 'valve', broke: here.length < kept.length || rule !== null }, yields: here.length === kept.length ? kept : here };
+  }
   if (kept.length) return { pass: true, why: { kind: 'yield', yield: kept[0]! }, yields: kept };
   if (top) {
     if (rule) return { pass: true, why: { kind: 'rule', rule }, yields: kept };
@@ -303,7 +336,8 @@ export function autoPassStep(token: string, sent: ReadonlySet<string>, command: 
   return command.ready ? 'send' : 'wait';
 }
 
-/** Adds a yield, replacing one of the same kind and object. */
+/** Adds a yield, replacing one of the same kind and object. The caller
+ * passes the decision it was chosen at. */
 export function addYield(yields: readonly PriorityYield[], y: PriorityYield): readonly PriorityYield[] {
   return [...yields.filter((other) => other.kind !== y.kind || (y.kind === 'object' && other.kind === 'object' && other.id !== y.id)), y];
 }
@@ -366,8 +400,9 @@ function parseKey(value: unknown): TriggerKey | null {
   if (!r) return null;
   if (r.origin === 'intrinsic' && typeof r.oracle === 'string' && Number.isInteger(r.index) && (r.index as number) >= 0)
     return { origin: 'intrinsic', oracle: r.oracle, index: r.index as number };
-  if (r.origin === 'granted' && typeof r.oracle === 'string' && Number.isInteger(r.static) && (r.static as number) >= 0)
-    return { origin: 'granted', oracle: r.oracle, static: r.static as number };
+  if (r.origin === 'granted' && typeof r.oracle === 'string' && Number.isInteger(r.static) && (r.static as number) >= 0
+    && Number.isInteger(r.change) && (r.change as number) >= 0)
+    return { origin: 'granted', oracle: r.oracle, static: r.static as number, change: r.change as number };
   if (r.origin === 'rule' && typeof r.label === 'string' && r.label) return { origin: 'rule', label: r.label };
   return null;
 }

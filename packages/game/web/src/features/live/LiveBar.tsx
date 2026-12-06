@@ -66,7 +66,7 @@ const LABELS: Record<StopStep, string> = {
  * turn and a click toggles it, and Combat ▾ holds combat's stops; the
  * primary command with what was passed; then Effects, Settings and ⋯.
  * Combat opens into its steps while it lasts. */
-export function LiveBar({ turn, owner, step, own, setup, firstStrike, stops, onStopsChange, rules, primary, passed, notice, full,
+export function LiveBar({ turn, owner, step, own, setup, firstStrike, stops, onStopsChange, rules, primary, passed, notice, full, onCancelFull,
   back, effects, effectMarks, onEffectMarksChange, effectsAuto, onEffectsAutoChange, moveSound, onMoveSoundChange, menu, menuNote }: {
   readonly turn: number;
   /** Whose turn it is, as the bar says it, such as "Your turn". */
@@ -89,6 +89,8 @@ export function LiveBar({ turn, owner, step, own, setup, firstStrike, stops, onS
   readonly notice?: { readonly text: string; readonly media?: ReactNode } | null | undefined;
   /** Full control: every priority stops. */
   readonly full?: boolean | undefined;
+  /** Ends Full control this turn: the chip is then its button. */
+  readonly onCancelFull?: (() => void) | null | undefined;
   readonly back?: LiveBack | undefined;
   readonly effects: { readonly count: number; readonly open: boolean; readonly id: string; readonly onToggle: () => void };
   readonly effectMarks: boolean;
@@ -147,7 +149,10 @@ export function LiveBar({ turn, owner, step, own, setup, firstStrike, stops, onS
       start={back && <LiveBackControl back={back} />}
       center={<>
         <TableBarLabel><span className={styles.turn}><span>Turn <b>{turn}</b></span><small>{owner}</small></span></TableBarLabel>
-        {full && <TableBarChip tone="warn" className={styles.full}>Full control</TableBarChip>}
+        {full && (onCancelFull
+          ? <TableBarChip tone="warn" className={styles.full} aria-label="Full control this turn: cancel" title="Cancel Full control this turn"
+            onClick={onCancelFull}>Full control</TableBarChip>
+          : <TableBarChip tone="warn" className={styles.full}>Full control</TableBarChip>)}
         <TableSteps label={own ? 'Steps of your turn: dots are your stops' : "Steps of this turn: dots are your stops on others' turns"} steps={steps} onStep={onStep} />
         <TableBarRule />
         {notice && <TableBarChip tone="warn" media={notice.media}>{notice.text}</TableBarChip>}

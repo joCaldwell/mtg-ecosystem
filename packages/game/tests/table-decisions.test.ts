@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { Decision, Observation } from '@multiverse/game-server-sdk';
 import { adviceAt, autoPayMove, costText, loadAdvice, paymentSources, paymentStack, poolText, samePool, startAutoPay, type AdviceRead, type AutoPayMove, type AutoPayNow, type AutoPayRun, type PaymentAdviceResponse } from '../web/src/decisions/payment.ts';
-import { DEFAULT_STOPS, STOP_PRESETS, addYield, autoPass, autoPassStep, dropRule, expireYields, migrateStops, parseRules, parseStops, presetName, priorityMoment, putRule, stopPreset, toggleStop, yieldHolds, type PassRule, type PriorityMoment, type PriorityYield, type StackTop } from '../web/src/decisions/priority-stops.ts';
+import { DEFAULT_STOPS, STOP_PRESETS, addYield, autoPass, autoPassStep, dropRule, expireYields, migrateStops, parseRules, parseStops, presetName, priorityMoment, putRule, stopPreset, toggleStop, yieldHolds, type PassRule, type PriorityMoment, type PriorityYield, type StackItem, type StackTop } from '../web/src/decisions/priority-stops.ts';
 import { markTitle, moveTitle, passLabel, unmarkTitle } from '../web/src/presentation/your-move.ts';
 import { admitsTablePick, chooseTablePick, draftedTablePicks, emptyTableDraft, offeredPass, onTableHandles, promptTableOptions, removeTablePick, seatHandle, tableAnswer, tableDraftError, tablePick, targetPrompt, type TableDraft } from '../web/src/decisions/table-choice.ts';
 import { draftedPairs, pairTablePick, subjectSlots, tablePairing } from '../web/src/decisions/table-pairing.ts';
@@ -154,11 +154,13 @@ test('trigger order, additional costs on stack aliases, and attack/block combat 
 
 const FULL = STOP_PRESETS.full, STANDARD = STOP_PRESETS.standard, MINIMAL = STOP_PRESETS.minimal;
 const at = (step: PriorityMoment['step'], more: Partial<PriorityMoment> = {}): PriorityMoment => ({
-  step, turn: 3, own: true, viewer: 0, stack: [], top: null, attacks: false, attackedMe: false, idle: false, ...more,
+  step, turn: 3, own: true, viewer: 0, token: null, stack: [], top: null, attacks: false, attackedMe: false, idle: false, ...more,
 });
-const onTop = (top: Partial<StackTop> & { id: string }): Partial<PriorityMoment> => ({
-  stack: [top.id], top: { controller: 1, key: null, targetsMe: { player: false, objects: [] }, ...top },
-});
+const item = (id: string, controller = 1, key: StackItem['key'] = null): StackItem & { id: string } => ({ id, controller, key });
+const onTop = (top: Partial<StackTop> & { id: string }, below: readonly StackItem[] = []): Partial<PriorityMoment> => {
+  const full = { controller: 1, key: null, targetsMe: { player: false, objects: [] }, ...top };
+  return { stack: [...below, item(full.id, full.controller, full.key)], top: full };
+};
 
 test('stop presets, conditional combat cells, stop rules and nothing-to-play', () => {
   assert.equal(DEFAULT_STOPS, STANDARD);
@@ -200,12 +202,12 @@ test('stop presets, conditional combat cells, stop rules and nothing-to-play', (
 });
 
 test('yields, Always pass rules, the safety valve and its opt-out', () => {
-  const turn = { kind: 'turn', turn: 3 } as const, stack = { kind: 'stack' } as const, obj = { kind: 'object', id: 's1', name: 'Card A' } as const;
+  const turn = { kind: 'turn', turn: 3 } as const, stack = { kind: 'stack', covers: ['s1'] } as const, obj = { kind: 'object', id: 's1', name: 'Card A', covers: ['s1'] } as const;
   const next = { kind: 'next', turn: 3 } as const;
   assert.equal(yieldHolds(turn, at('end', { own: false })), true);
   assert.equal(yieldHolds(turn, at('upkeep', { turn: 4 })), false);
-  assert.equal(yieldHolds(stack, at('end', { stack: ['s1'] })), true);
-  assert.equal(yieldHolds(obj, at('end', { stack: ['s2'] })), false);
+  assert.equal(yieldHolds(stack, at('end', { stack: [item('s1')] })), true);
+  assert.equal(yieldHolds(obj, at('end', { stack: [item('s2')] })), false);
   assert.equal(yieldHolds(next, at('end', { turn: 5, own: false })), true, 'next holds through others\' turns');
   assert.equal(yieldHolds(next, at('upkeep', { turn: 6, own: true })), false, 'next ends on my next turn');
   assert.deepEqual(autoPass(at('precombat_main', onTop({ id: 's1' })), FULL, [turn, obj]).why, { kind: 'yield', yield: turn });
@@ -240,6 +242,45 @@ test('yields, Always pass rules, the safety valve and its opt-out', () => {
   assert.deepEqual(dropRule([rule('anyone')], key), []);
 });
 
+test('a yield taken at a forced stop survives that stop; later forced stops end it', () => {
+  // An opponent's Murder targets my creature; I choose End of turn at its decision.
+  const murder = (token: string) => at('end', { own: false, token, ...onTop({ id: 'murder', targetsMe: { player: false, objects: ['p1'] } }) });
+  const chosen = { kind: 'turn', turn: 3, at: 'd1' } as const;
+  const here = autoPass(murder('d1'), MINIMAL, [chosen]);
+  assert.deepEqual([here.pass, here.why, here.yields], [false, { kind: 'valve', broke: false }, [chosen]]);
+  const later = autoPass(murder('d2'), MINIMAL, [chosen]);
+  assert.deepEqual([later.why, later.yields], [{ kind: 'valve', broke: true }, []]);
+  // Ctrl and cleanup still stop at later decisions, keeping the yield.
+  assert.deepEqual(autoPass(at('end', { token: 'd2' }), MINIMAL, [chosen], [], true).yields, [chosen]);
+  assert.deepEqual(autoPass(at('cleanup', { token: 'd2' }), MINIMAL, [chosen]).why, { kind: 'always' });
+});
+
+test('stack and object yields end on another player\'s new object the stack rule would stop for', () => {
+  const key = { origin: 'intrinsic', oracle: 'o-tremors', index: 0 } as const;
+  const tremors: PassRule = { key, name: 'Impact Tremors', whose: 'anyone', stopIfTargeted: true };
+  const spell = item('s1');
+  const stack = { kind: 'stack', covers: ['s1'] } as const;
+  const object = { kind: 'object', id: 's1', name: 'Card A', covers: ['s1'] } as const;
+  const above = (...items: ReturnType<typeof item>[]) => at('end', { own: false, ...onTop(items.at(-1)!, [spell, ...items.slice(0, -1)]) });
+  for (const y of [stack, object]) {
+    // Another player's new object: the yield ends and the stack rule stops.
+    const theirs = autoPass(above(item('s2', 2)), STANDARD, [y]);
+    assert.deepEqual([theirs.pass, theirs.why, theirs.yields], [false, { kind: 'stack' }, []], y.kind);
+    // My own new object, or one an Always pass rule passes, keeps it.
+    assert.deepEqual(autoPass(above(item('s2', 0)), STANDARD, [y]).why, { kind: 'yield', yield: y }, y.kind);
+    assert.deepEqual(autoPass(above(item('s2', 1, key)), STANDARD, [y], [tremors]).why, { kind: 'yield', yield: y }, y.kind);
+  }
+  // What it covers leaving, from the top or the middle, makes nothing new.
+  assert.equal(yieldHolds({ kind: 'stack', covers: ['s0', 's1', 's2'] }, at('end', { stack: [item('s0'), item('s2')] })), true);
+  assert.equal(yieldHolds({ kind: 'stack', covers: ['s0', 's1'] }, at('end', { stack: [item('s0'), item('s3')] })), false);
+  // A board wipe cast in response during an O yield ends it: I stop for the wipe.
+  const wipe = autoPass(above(item('wipe', 1)), MINIMAL, [object]);
+  assert.deepEqual([wipe.pass, wipe.why, wipe.yields], [false, { kind: 'stack' }, []]);
+  // T and N keep passing through new objects (except ones targeting me).
+  const turn = { kind: 'turn', turn: 3 } as const, next = { kind: 'next', turn: 3 } as const;
+  for (const y of [turn, next]) assert.deepEqual(autoPass(above(item('wipe', 1)), STANDARD, [y]).why, { kind: 'yield', yield: y });
+});
+
 test('priority moments read the top object, its key, targets and attacks from the view', () => {
   const view = {
     turn: { number: 7, step: 'end', lands_played: 0 }, turn_owner: 1, viewer: 0,
@@ -249,10 +290,11 @@ test('priority moments read the top object, its key, targets and attacks from th
       { handle: 'h3', controller: 1, targets: [{ announced: 'p0', current: 'p0' }], player_targets: [],
         triggered: { oracle_id: 'o-x', ability: { origin: 'granted', grant: { grantor: 'g1', static_ability: 2, change: 0 } } } }],
   } as unknown as Parameters<typeof priorityMoment>[0];
-  const moment = priorityMoment(view, { candidates: [{ candidate: 'action', action: { action: 'pass' } }, { candidate: 'mana_ability' }] } as never);
+  const moment = priorityMoment(view, { token: 'd7', candidates: [{ candidate: 'action', action: { action: 'pass' } }, { candidate: 'mana_ability' }] } as never);
   assert.deepEqual(moment, {
-    step: 'end', turn: 7, own: false, viewer: 0, stack: ['h1', 'sp', 'h3'],
-    top: { id: 'h3', controller: 1, key: { origin: 'granted', oracle: 'o-grantor', static: 2 }, targetsMe: { player: false, objects: ['p0'] } },
+    step: 'end', turn: 7, own: false, viewer: 0, token: 'd7',
+    stack: [item('h1'), item('sp', 0), item('h3', 1, { origin: 'granted', oracle: 'o-grantor', static: 2, change: 0 })],
+    top: { id: 'h3', controller: 1, key: { origin: 'granted', oracle: 'o-grantor', static: 2, change: 0 }, targetsMe: { player: false, objects: ['p0'] } },
     attacks: true, attackedMe: true, idle: true,
   });
   const gone = { ...view, objects: view.objects.filter((o) => o.handle !== 'g1') };

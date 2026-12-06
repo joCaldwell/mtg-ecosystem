@@ -9,7 +9,7 @@ test.use({ trace: 'off', screenshot: 'off', video: 'off' });
 const catalog = JSON.parse(readFileSync(new URL('../../../game-engine/tests/fixtures/expected-match-ir.json', import.meta.url), 'utf8'));
 const deck = { commander: catalog.definitions[0].oracle_id, cards: [{ oracle_id: catalog.definitions[0].oracle_id, count: 99 }] };
 const identity = { protocol_version: 2, match_id: opening.resume.match_id, engine_build_id: opening.resume.engine_build_id, server_build_id: opening.resume.server_build_id, catalog_sha256: opening.resume.catalog_sha256 };
-async function host(page: Page, mode: 'discard' | 'payment' | 'produce' | 'land' | 'number' | 'priority' | 'trigger' | 'attack' | 'block', options: { consume?: number; step?: string } = {}) {
+async function host(page: Page, mode: 'discard' | 'payment' | 'produce' | 'land' | 'number' | 'priority' | 'trigger' | 'attack' | 'block', options: { consume?: number; step?: string; aimed?: boolean } = {}) {
   let read = structuredClone(opening.resume) as SeatResume;
   if (read.state.status !== 'available') throw Error('fixture');
   const hand = read.state.observation.view.objects.filter(object => object.zone.zone === 'hand' && object.owner === 0);
@@ -36,7 +36,8 @@ async function host(page: Page, mode: 'discard' | 'payment' | 'produce' | 'land'
     read.state.observation.view.turn.step = (options.step ?? (mode === 'attack' ? 'declare_attackers' : mode === 'block' ? 'declare_blockers' : 'precombat_main')) as never;
   }
   // Another seat's triggered ability on top of the stack, from a hand object's card.
-  if (mode === 'trigger') read.state.observation.view.stack = [{ handle: 'synthetic-trigger', spell: null, controller: 1, cast_complete: true, targets: [], player_targets: [],
+  // `aimed`: it targets the viewer, so the safety valve stops for it.
+  if (mode === 'trigger') read.state.observation.view.stack = [{ handle: 'synthetic-trigger', spell: null, controller: 1, cast_complete: true, targets: [], player_targets: options.aimed ? [0] : [],
     triggered: { handle: 'synthetic-trigger-t', oracle_id: hand[0]!.oracle_id, source: { announced: hand[0]!.handle, current: hand[0]!.handle }, ability: { origin: 'intrinsic', index: 0 } } }] as never;
   read.state.observation.decision_context = null;
   read.state.observation.decision = request;
@@ -307,6 +308,37 @@ test('another seat\'s trigger stops; Always pass from its menu passes it now and
   expect(proof.commands[0]).toEqual({answer:'pick',picks:[[0]]});
   await page.getByRole('button', { name: /^Passed for you/ }).click();
   await expect(page.getByText(/^Always pass · anyone's$/)).toBeVisible();
+});
+
+test('a yield taken where the safety valve stopped passes that decision now', async ({ page }) => {
+  const proof = await host(page, 'trigger', { aimed: true });
+  await page.waitForTimeout(200);
+  expect(proof.commands).toEqual([]);
+  await page.getByRole('button', { name: 'Pass until', exact: true }).click();
+  await page.getByRole('button', { name: 'End of turn', exact: true }).click();
+  await expect.poll(() => proof.commands.length).toBe(1);
+  expect(proof.commands[0]).toEqual({answer:'pick',picks:[[0]]});
+  await page.waitForTimeout(200);
+  expect(proof.commands.length).toBe(1);
+  await expect(page.getByText('Passing until end of turn', { exact: true })).toBeVisible();
+});
+
+test('Space with Ctrl held passes, so Ctrl and Space step through stops', async ({ page }) => {
+  const proof = await host(page, 'priority');
+  await page.getByRole('region', { name: 'Live table', exact: true }).focus();
+  await page.keyboard.down('Control');
+  await page.keyboard.press('Space');
+  await expect.poll(() => proof.commands.length).toBe(1);
+  expect(proof.commands[0]).toEqual({answer:'pick',picks:[[0]]});
+  await page.keyboard.up('Control');
+});
+
+test('the Full control chip cancels Full control this turn', async ({ page }) => {
+  await host(page, 'priority');
+  await page.getByRole('button', { name: 'Pass until', exact: true }).click();
+  await page.getByRole('button', { name: 'Full control this turn', exact: true }).click();
+  await page.getByRole('button', { name: 'Full control this turn: cancel', exact: true }).click();
+  await expect(page.getByText('Full control', { exact: true })).toHaveCount(0);
 });
 
 test('holding Ctrl is full control: nothing passes until it is let go, and leaving the window lets go', async ({ page }) => {

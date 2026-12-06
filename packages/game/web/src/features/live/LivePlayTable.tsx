@@ -139,9 +139,9 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   // only a priority decision with the pass it offers, at most once per token.
   const [yields, setYields] = useState<readonly PriorityYield[]>([]);
   const moment = useMemo(() => view.setup ? null : priorityMoment(view, request), [view, request]);
-  // Every observation expires yields whose condition has ended, so none revives.
-  useEffect(() => { if (moment) setYields((held) => expireYields(held, moment)); }, [moment]);
   const ruleList = useMemo(() => [...rules.game, ...rules.every], [rules]);
+  // Every observation expires yields whose condition has ended, so none revives.
+  useEffect(() => { if (moment) setYields((held) => expireYields(held, moment, ruleList)); }, [moment, ruleList]);
   // Full control: Ctrl held, or chosen for this turn. A decision met under
   // it keeps it, so letting go of Ctrl never passes what the player saw.
   const ctrl = useCtrlHeld();
@@ -192,18 +192,20 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   /** A trigger's name for its rule: the rule's label, or its source card. */
   const ruleName = (key: TriggerKey, card: PlayCard | undefined) => key.origin === 'rule' ? key.label
     : printed.get(key.oracle)?.name ?? sourceName(card?.face.name) ?? 'Trigger';
-  useEffect(() => {
-    if (step !== 'send' || passIndex === null || !auto?.pass || !moment || sent.current.has(passKey)) return;
+  /** Sends the offered pass for the open decision, once per token, and logs it. */
+  const passFor = (why: PassWhy) => {
+    if (passIndex === null || !moment || sent.current.has(passKey)) return;
     sent.current.add(passKey);
-    const entry = passEntry(auto.why, moment, topCard, decisionImage(topCard, topOracle ? printed.get(topOracle) : undefined), seatName(view.turn_owner));
+    const entry = passEntry(why, moment, topCard, decisionImage(topCard, topOracle ? printed.get(topOracle) : undefined), seatName(view.turn_owner));
     setLog((was) => ({
-      running: auto.why.kind === 'yield' ? was.running + 1 : was.running,
+      running: why.kind === 'yield' ? was.running + 1 : was.running,
       entries: [...was.entries.filter((e) => e.turn === moment.turn && e.id !== entry.id),
         { ...entry, times: (was.entries.find((e) => e.turn === moment.turn && e.id === entry.id)?.times ?? 0) + 1 }],
     }));
     send([[passIndex]]);
-  });
-  const shownYields = moment ? yields.filter((y) => yieldHolds(y, moment)) : yields;
+  };
+  useEffect(() => { if (step === 'send' && auto?.pass) passFor(auto.why); });
+  const shownYields = moment ? yields.filter((y) => yieldHolds(y, moment, ruleList)) : yields;
   // The running count starts again with each new yield.
   if (!shownYields.length && log.running) setLog({ ...log, running: 0 });
   const saveRule = (rule: PassRule, keep: 'game' | 'every') => onRulesChange?.({
@@ -211,14 +213,21 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     game: keep === 'game' ? putRule(rules.game, rule) : dropRule(rules.game, rule.key),
   });
   const removeRule = (key: TriggerKey) => onRulesChange?.({ every: dropRule(rules.every, key), game: dropRule(rules.game, key) });
-  const takeYield = (y: PriorityYield) => setYields(addYield(yields, y));
+  // Taking a yield passes this decision now, even at a forced stop (the
+  // valve, Ctrl, Full control, cleanup); only later forced stops interrupt it.
+  const takeYield = (y: PriorityYield) => {
+    setYields(addYield(yields, { ...y, at: asked?.token ?? null }));
+    setBroken(null);
+    if (passKey === requestKey && command.phase === 'ready') passFor({ kind: 'yield', yield: y });
+  };
+  const covers = moment?.stack.map((item) => item.id) ?? [];
   const topName = sourceName(topCard?.face.name) ?? 'This object';
   // What Pass ▾ offers the open priority decision: yields (taking one passes
   // now and keeps passing), Always pass for a trigger on top, Full control.
   const offers: PassOffer[] = passIndex === null || !moment || passing ? [] : [
-    ...(moment.stack.length ? [{ id: 'stack', group: 'yield', label: 'The stack is empty', key: 'S', onSelect: () => takeYield({ kind: 'stack' }) } as const] : []),
+    ...(moment.stack.length ? [{ id: 'stack', group: 'yield', label: 'The stack is empty', key: 'S', onSelect: () => takeYield({ kind: 'stack', covers }) } as const] : []),
     ...(top?.id ? [{ id: 'object', group: 'yield', label: `${topName} leaves the stack`, key: 'O',
-      onSelect: () => takeYield({ kind: 'object', id: top.id!, name: topName }) } as const] : []),
+      onSelect: () => takeYield({ kind: 'object', id: top.id!, name: topName, covers }) } as const] : []),
     { id: 'turn', group: 'yield', label: 'End of turn', key: 'T', onSelect: () => takeYield({ kind: 'turn', turn: moment.turn }) },
     { id: 'next', group: 'yield', label: 'My next turn', key: 'N', onSelect: () => takeYield({ kind: 'next', turn: moment.turn }) },
     ...(top?.key && onRulesChange ? [{ id: 'rule', group: 'rule', label: `Always pass ${ruleName(top.key, topCard)}`, key: 'A',
@@ -245,7 +254,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     const oracle = entry?.triggered?.oracle_id ?? null;
     return [
       ...(canYield ? [{ kind: 'action', id: 'until', label: 'Pass until it leaves the stack', keys: ['O'],
-        onSelect: () => takeYield({ kind: 'object', id, name: sourceName(card?.face.name) ?? 'This object' }) } as const] : []),
+        onSelect: () => takeYield({ kind: 'object', id, name: sourceName(card?.face.name) ?? 'This object', covers }) } as const] : []),
       ...(canYield && key ? [{ kind: 'separator', id: 'line' } as const] : []),
       ...(key ? [
         { kind: 'heading', id: 'always', label: 'Always pass this trigger' } as const,
@@ -525,8 +534,9 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     : { kind: 'status', busy: !current, text: reasonTitle(asked), move: identity };
   const rowPrimary = row?.primary ? row.actions.find((action) => action.id === row.primary && !action.disabled) : undefined;
   // A card with several choices is open in the row: Space waits for one.
+  // Space with Ctrl held counts too, so holding Ctrl steps through stops.
   useSpaceAction(scope, state.focus !== null ? null : row && !row.busy && rowPrimary ? rowPrimary.onSelect
-    : primary.kind === 'pass' && !primary.disabled ? primary.onPass : null);
+    : primary.kind === 'pass' && !primary.disabled ? primary.onPass : null, { ctrl: true });
   // A yield the bar does not show, as another decision is open: its Cancel stays in reach.
   const yieldNote = yieldPrimary && !holding && <TableActionNote key="yield">{yieldLabel(yieldPrimary.held)}
     <TableAction tone="plain" aria-label={`Cancel: ${yieldLabel(yieldPrimary.held)}`} onClick={yieldPrimary.onCancel}>Cancel</TableAction></TableActionNote>;
@@ -594,6 +604,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       rules={{ every: rules.every, game: rules.game, onChange: (next) => onRulesChange?.(next),
         image: (rule) => rule.key.origin === 'rule' ? null : printed.get(rule.key.oracle)?.image ?? null }}
       passed={passed} notice={notice} full={full || fullTurn === view.turn.number}
+      onCancelFull={fullTurn === view.turn.number ? () => setFullTurn(null) : null}
       moveSound={moveSound} onMoveSoundChange={onMoveSoundChange}
       effects={{ count: effects.length, open: effectsOpen, id: effectsId, onToggle: () => { setEffectsOpen(!effectsOpen); setHot(null); } }}
       effectMarks={effectMarks} onEffectMarksChange={onEffectMarksChange}

@@ -55,8 +55,10 @@ export function useMoveTone(move: boolean, on: boolean): void {
   }, [move, on]);
 }
 
-/** Whether Ctrl is held: full control while it is. Read from every key
- * event's own state, so a press elsewhere (a Ctrl shortcut, Ctrl-click)
+const POINTER = ['pointerdown', 'pointermove', 'pointerup', 'pointerover'] as const;
+/** Whether Ctrl is held: full control while it is. Every key and pointer
+ * event resyncs it from its own ctrlKey, so a keyup the page never saw
+ * cannot leave it on, and a press elsewhere (a Ctrl shortcut, Ctrl-click)
  * still works: nothing is prevented. Leaving the window releases it. */
 export function useCtrlHeld(): boolean {
   const [held, setHeld] = useState(false);
@@ -68,13 +70,13 @@ export function useCtrlHeld(): boolean {
     const hidden = () => { if (document.hidden) release(); };
     window.addEventListener('keydown', key, true);
     window.addEventListener('keyup', key, true);
-    window.addEventListener('pointerdown', pointer, true);
+    for (const type of POINTER) window.addEventListener(type, pointer, true);
     window.addEventListener('blur', release);
     document.addEventListener('visibilitychange', hidden);
     return () => {
       window.removeEventListener('keydown', key, true);
       window.removeEventListener('keyup', key, true);
-      window.removeEventListener('pointerdown', pointer, true);
+      for (const type of POINTER) window.removeEventListener(type, pointer, true);
       window.removeEventListener('blur', release);
       document.removeEventListener('visibilitychange', hidden);
     };
