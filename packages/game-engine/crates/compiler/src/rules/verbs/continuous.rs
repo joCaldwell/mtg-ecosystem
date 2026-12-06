@@ -36,7 +36,7 @@ pub(super) fn until(
 /// CR 611.2b-c: a verb whose "as long as" bound may name the objects it
 /// captures reads the bound twice. `Ok(None)` defers an "as long as" that
 /// failed without them; any other unread duration fails with `unread`.
-fn early_until(
+pub(super) fn early_until(
     cx: &StepCx<'_>,
     duration: Option<&ast::Duration>,
     unread: &dyn Fn() -> Failure,
@@ -51,7 +51,7 @@ fn early_until(
 /// The deferred bound, read with the captured objects. While deferred, any
 /// failure of the verb's own operands is still the duration's, as it was
 /// when the duration was read first.
-fn late_until(
+pub(super) fn late_until(
     cx: &StepCx<'_>,
     duration: Option<&ast::Duration>,
     early: Option<Until>,

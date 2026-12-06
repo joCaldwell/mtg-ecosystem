@@ -18,12 +18,11 @@ pub(super) fn lower(
         A::BeBlocked => CombatRequirement::CantBeBlocked,
         other => return Err(step("cant", &variant(other))),
     };
-    // CR 611.2a, 514.2, 800.4m: until cleanup, or until the controller's
-    // next turn begins; the one duration mapping reads the printed words.
-    let until = match super::continuous::until(cx, Some(duration), None) {
-        Some(until @ (kir::Until::EndOfTurn | kir::Until::ControllerNextTurn)) => until,
-        _ => return Err(operand("duration", variant(duration))),
-    };
+    // CR 611.2a: the one duration mapping reads the printed words; the
+    // checker admits each scope's durations
+    // (`CombatProhibitionScope::admits_until`).
+    let until = super::continuous::until(cx, Some(duration), None)
+        .ok_or_else(|| operand("duration", variant(duration)))?;
     restrict(cx, what, restriction, until)
 }
 

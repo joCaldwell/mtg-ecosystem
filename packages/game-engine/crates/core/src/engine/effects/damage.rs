@@ -584,7 +584,8 @@ fn apply_effect_event(
                     },
                     kind @ ResolvedEffectKind::Continuous { .. },
                 ) if let Some(task) = member => {
-                    *source_block == effect.origin.source_block
+                    verb.continuous_admits_until() == Some(true)
+                        && *source_block == effect.origin.source_block
                         && txn.nested_continuous_kind(task, verb)?.as_ref() == Some(kind)
                 }
                 (
@@ -603,7 +604,8 @@ fn apply_effect_event(
                     },
                     kind @ ResolvedEffectKind::Continuous { .. },
                 ) => {
-                    *source_block == effect.origin.source_block
+                    verb.continuous_admits_until() == Some(true)
+                        && *source_block == effect.origin.source_block
                         && txn.continuous_kind(frame, verb)?.as_ref() == Some(kind)
                 }
                 (
