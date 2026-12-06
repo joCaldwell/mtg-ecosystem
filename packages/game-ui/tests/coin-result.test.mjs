@@ -10,3 +10,8 @@ test('coin summaries retain exact face, call and winner with singular counts', (
   assert.equal(coinSummary([{ heads: true, call: 'heads', won: true }, { heads: false, call: 'heads', won: false }]).text,
     '1 head · 1 tail · called heads · 1 won · 1 lost');
 });
+
+test('a unanimous called flip summarizes only the recorded winner count', () => {
+  assert.deepEqual(coinSummary(Array(2).fill({ heads: false, call: 'heads', won: false })).tags, [{ won: false, text: '2 lost' }]);
+  assert.deepEqual(coinSummary(Array(2).fill({ heads: true, call: 'heads', won: true })).tags, [{ won: true, text: '2 won' }]);
+});

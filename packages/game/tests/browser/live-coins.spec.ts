@@ -32,7 +32,7 @@ test('a published lost call queues beside its source or under the seat strip', a
     characteristics: { basic: false, color_identity: [], colors: [], kind: 'artifact', legendary: false,
       mana_cost: { colored: [], generic: '0' }, power: null, toughness: null, subtypes: [] } });
   const outcome = (id: number): NonNullable<Observation['view']['random_outcomes']>[number] => ({
-    id, kind: 'coin', player: 1, turn: view.turn.number,
+    id, kind: 'coin', player: id === 2 ? 2 : 1, turn: view.turn.number,
     source: { kind: 'triggered', object: handle, oracle_id: card.oracle_id },
     coins: [{ heads: id === 2, call: id === 2 ? 'tails' : 'heads', won: false }],
   });
@@ -48,9 +48,10 @@ test('a published lost call queues beside its source or under the seat strip', a
   const presentation = JSON.stringify(metadata);
   const digest = createHash('sha256').update(presentation).digest('hex');
   const publications: StreamPage['entries'] = [];
-  function publish(...ids: number[]) {
+  function publish(ids: number[], update?: (next: Observation) => void) {
     const next = structuredClone(observation);
     next.view.random_outcomes = [outcome(0), ...ids.map(outcome)];
+    update?.(next);
     const cursor = String(BigInt(read.next) + BigInt(publications.length + 1));
     publications.push({ cursor, publication: { kind: 'view_replaced', observation: next } });
   }
@@ -91,7 +92,7 @@ test('a published lost call queues beside its source or under the seat strip', a
   const seat = page.getByRole('button', { name: "Show Seat 2's board" });
   await seat.click();
   await expect(panel).toHaveCount(0);
-  publish(1);
+  publish([1]);
   await expect(panel).toHaveAttribute('data-coin-placement', 'card');
   await expect(panel.getByText('Tails', { exact: true })).toBeVisible();
   await expect(panel.getByText('called heads', { exact: true })).toBeVisible();
@@ -105,7 +106,7 @@ test('a published lost call queues beside its source or under the seat strip', a
 
   // A later outcome waits while this panel has focus.
   await panel.focus();
-  publish(1, 2);
+  publish([1, 2]);
   await expect(panel).toBeFocused();
   await page.clock.fastForward(4500);
   await expect(panel).toBeVisible();
@@ -113,12 +114,41 @@ test('a published lost call queues beside its source or under the seat strip', a
   await expect(panel).toHaveAttribute('data-coin-placement', 'seat');
   await expect(panel.getByText('called tails', { exact: true })).toBeVisible();
   await expect(panel.getByText('Lost', { exact: true })).toBeVisible();
-  await expect(page.locator('[data-play-seat="seat:1"]')).toHaveAttribute('data-lit', 'true');
+  const sourceSeat = page.locator('[data-play-seat="seat:1"]');
+  const flipperSeat = page.locator('[data-play-seat="seat:2"]');
+  await expect(panel).toContainText('Seat 3');
+  await expect(sourceSeat).toHaveAttribute('data-lit', 'true');
+  await expect(flipperSeat).not.toHaveAttribute('data-lit', 'true');
+  expect((await panel.boundingBox())!.x).toBeCloseTo((await sourceSeat.boundingBox())!.x, 0);
   const strip = await page.getByRole('group', { name: 'Players' }).boundingBox();
   expect((await panel.boundingBox())!.y).toBeGreaterThanOrEqual(strip!.y + strip!.height);
   if (shots && info.project.name === 'chromium') await page.screenshot({ path: `${shots}/live-seat.png` });
 
+  // A visible source leaving play moves the same notice under the flipper.
+  await seat.click();
+  await expect(panel).toHaveAttribute('data-coin-placement', 'card');
+  publish([1, 2], (next) => {
+    next.view.objects = next.view.objects.filter((object) => object.handle !== handle);
+    for (const flip of next.view.random_outcomes ?? []) flip.source.gone = true;
+  });
+  await expect(panel).toHaveAttribute('data-coin-placement', 'seat');
+  await expect(panel.getByText('called tails', { exact: true })).toBeVisible();
+  await expect(flipperSeat).toHaveAttribute('data-lit', 'true');
+  await expect(sourceSeat).not.toHaveAttribute('data-lit', 'true');
   await expect(panel).toHaveCount(0, { timeout: 6500 });
-  publish(1, 2);
-  await expect(panel).toHaveCount(0);
+
+  // A new human prompt expires the notice but leaves its toss time intact.
+  publish([1, 2, 3]);
+  await expect(panel.locator('[data-toss]')).toHaveCount(1);
+  publish([1, 2, 3], (next) => {
+    next.decision = {
+      player: 0, token: 'v0-d1', reason: { reason: 'priority' },
+      candidates: [{ candidate: 'action', action: { action: 'pass' } }],
+      shape: { shape: 'pick', slots: [{ role: { role: 'choice' }, subject: null, allowed: [0], min: 1, max: 1, repeat: false }], rules: [] },
+    };
+  });
+  await expect(page.getByText('Your priority', { exact: true })).toBeVisible();
+  await expect(panel.locator('[data-toss]')).toHaveCount(1);
+  await expect(page.getByRole('status').filter({ hasText: 'Mana Crypt · Seat 2 · Tails · called heads · Lost' })).toHaveCount(1);
+  await expect(panel).toHaveCount(0, { timeout: 2000 });
 });

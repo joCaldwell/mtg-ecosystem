@@ -16,10 +16,11 @@ const SHOW_MS = 4000;
 const FADE_MS = 180;
 const GAP = 8;
 
-export function PlayCoinNotice({ frame, outcome, anchor, early, announce, onDone }: {
+export function PlayCoinNotice({ frame, outcome, anchor, dockSeat, early, announce, onDone }: {
   frame: RefObject<HTMLDivElement | null>;
   outcome: PlayCoinOutcome;
   anchor: string | null;
+  dockSeat: string;
   early: boolean;
   announce: (id: number, message: string) => void;
   onDone: (id: number) => void;
@@ -32,7 +33,7 @@ export function PlayCoinNotice({ frame, outcome, anchor, early, announce, onDone
   const [expired, setExpired] = useState(false);
   const held = pointer || focused;
   const fading = landed && !held && expired;
-  const { id, coins, source, player, seat } = outcome;
+  const { id, coins, source, player } = outcome;
   const message = [source.name, player, coinSummary(coins).text].filter(Boolean).join(' · ');
 
   useLayoutEffect(() => {
@@ -44,7 +45,7 @@ export function PlayCoinNotice({ frame, outcome, anchor, early, announce, onDone
         .find((element) => decodeHandles(element.dataset.playIds).includes(anchor))
         ?.querySelector(':scope > [data-play-card]')?.getBoundingClientRect();
       const chip = [...parent.querySelectorAll<HTMLElement>('[data-play-seat]')]
-        .find((element) => element.dataset.playSeat === seat)?.getBoundingClientRect();
+        .find((element) => element.dataset.playSeat === dockSeat)?.getBoundingClientRect();
       const strip = parent.querySelector('[data-play-seats]')?.getBoundingClientRect();
       const { width, height } = node.getBoundingClientRect();
       const right = card ? card.right - bounds.left + GAP : 0;
@@ -75,7 +76,7 @@ export function PlayCoinNotice({ frame, outcome, anchor, early, announce, onDone
   }, [coins.length]);
 
   useEffect(() => {
-    if (early) { setLanded(true); setExpired(true); }
+    if (early) setExpired(true);
   }, [early]);
 
   useEffect(() => {

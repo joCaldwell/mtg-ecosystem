@@ -1,4 +1,4 @@
-import type { QueuedCoin } from '../../presentation/coin-feed.ts';
+import { coinPromptInterrupts, type QueuedCoin } from '../../presentation/coin-feed.ts';
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { effectBoard, PlayEffects, PlayPrompt, PlayTable, type PlayAdapter, type PlayBadge, type PlayCard, type PlayEffect, type PlayPromptAction, type PlaySettings, type PlayTableModel } from '@multiverse/game-ui';
 import { bindingKey, type DecisionCompletion, type DecisionRequest, type Label, type Option } from '../../decisions/controls.ts';
@@ -70,19 +70,6 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   // A spell's object handle finds the stack card that shows it.
   const aliases = useMemo(() => stackAliases(view), [view]);
   const cardAt = (id: string) => cards.get(id) ?? cards.get(aliases.get(id) ?? '');
-  const flip = coin?.outcome;
-  const source = flip?.source;
-  const flipCard = source?.object && !source.gone ? cardAt(source.object) : undefined;
-  const flipPrinted = source?.oracle_id ? coinSources?.get(source.oracle_id) : undefined;
-  const flipSeat = flip ? seatHandle(flip.player) : '';
-  const flipPlayer = flipSeat === own ? model.player.name : model.opponents?.find((seat) => seat.id === flipSeat)?.name;
-  const coinNotice = coin && flip && onCoinDone ? {
-    outcome: { id: flip.id, coins: flip.coins, seat: flipSeat, player: flipPlayer ?? `Seat ${flip.player + 1}`,
-      source: { card: flipCard?.id ?? null, name: flipCard?.face.name ?? flipPrinted?.name ?? null,
-        image: decisionImage(flipCard, flipPrinted) } },
-    early: request?.player === view.viewer && request.token !== coin.prompt,
-    onDone: onCoinDone,
-  } : null;
   const reachable = useMemo(() => clickable(model), [model]);
   const labels = useMemo<Label[]>(() => [
     ...[...cards.values()].map((card) => ({ handle: card.id, name: card.face.name })),
@@ -134,6 +121,19 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const inFlight = command.phase === 'persisting' || command.phase === 'sending' || command.phase === 'unresolved';
   const step = auto?.pass ? autoPassStep(passKey, sent.current, { ready: command.phase === 'ready', settled: inFlight ? null : command.disposition }) : null;
   const passing = !!auto?.pass && step !== 'player';
+  const flip = coin?.outcome;
+  const source = flip?.source;
+  const flipCard = source?.object && !source.gone ? cardAt(source.object) : undefined;
+  const flipPrinted = source?.oracle_id ? coinSources?.get(source.oracle_id) : undefined;
+  const flipSeat = flip ? seatHandle(flip.player) : '';
+  const flipPlayer = flipSeat === own ? model.player.name : model.opponents?.find((seat) => seat.id === flipSeat)?.name;
+  const coinNotice = coin && flip && onCoinDone ? {
+    outcome: { id: flip.id, coins: flip.coins, seat: flipSeat, player: flipPlayer ?? `Seat ${flip.player + 1}`,
+      source: { card: flipCard?.id ?? null, name: flipCard?.face.name ?? flipPrinted?.name ?? null,
+        image: decisionImage(flipCard, flipPrinted) } },
+    early: coinPromptInterrupts(coin.prompt, current && request?.player === view.viewer ? request.token : null, passing),
+    onDone: onCoinDone,
+  } : null;
   useEffect(() => {
     if (step !== 'send' || passIndex === null) return;
     sent.current.add(passKey);

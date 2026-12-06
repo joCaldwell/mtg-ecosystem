@@ -7,6 +7,8 @@ export interface QueuedCoin {
   readonly prompt: string | null;
 }
 
+const MAX_PENDING_COINS = 3;
+
 export interface CoinFeed {
   readonly scope: string;
   readonly lastId: number;
@@ -26,5 +28,14 @@ export function observeCoins(feed: CoinFeed | null, scope: string, outcomes: rea
     if (!first && outcome.coins.length) added.push({ outcome, prompt });
   }
   if (!first && lastId === feed.lastId) return feed;
-  return { scope, lastId, queue: first ? [] : [...feed.queue, ...added] };
+  if (first) return { scope, lastId, queue: [] };
+  const [active, ...pending] = feed.queue;
+  const latest = [...pending, ...added].slice(-MAX_PENDING_COINS);
+  // A new publication can replace waiting results without cutting off a toss.
+  return { scope, lastId, queue: active ? [active, ...latest] : latest };
+}
+
+/** Only a new prompt that needs the player can shorten the notice. */
+export function coinPromptInterrupts(previous: string | null, current: string | null, passing: boolean): boolean {
+  return current !== null && current !== previous && !passing;
 }

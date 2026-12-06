@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { observeCoins } from '../web/src/presentation/coin-feed.ts';
+import { coinPromptInterrupts, observeCoins } from '../web/src/presentation/coin-feed.ts';
 import type { View } from '../web/src/presentation/live-play.ts';
 
 function flip(id: number): NonNullable<View['random_outcomes']>[number] {
@@ -17,4 +17,23 @@ test('initial and reconnect views never replay retained IDs, and fresh IDs queue
   assert.equal(observeCoins(dismissed, 'match', [flip(1), flip(2), flip(3)], null), dismissed);
   assert.deepEqual(observeCoins(dismissed, 'other-match', [flip(0)], null).queue, []);
   assert.deepEqual(observeCoins(observeCoins(null, 'new', [], null), 'new', [flip(0)], null).queue.map((item) => item.outcome.id), [0]);
+});
+
+test('only a new actionable prompt that will not auto-pass expires the notice early', () => {
+  assert.equal(coinPromptInterrupts('previous', 'next', false), true);
+  assert.equal(coinPromptInterrupts(null, 'next', false), true);
+  assert.equal(coinPromptInterrupts('previous', 'next', true), false);
+  assert.equal(coinPromptInterrupts('previous', 'previous', false), false);
+  assert.equal(coinPromptInterrupts('previous', null, false), false);
+});
+
+test('a burst keeps the active toss and the newest three waiting outcomes', () => {
+  const first = observeCoins(null, 'match', [], null);
+  const active = observeCoins(first, 'match', [flip(0), flip(1)], null);
+  const burst = [2, 3, 4, 5].map(flip);
+  const next = observeCoins(active, 'match', burst, null);
+  assert.deepEqual(next.queue.map(({ outcome }) => outcome.id), [0, 3, 4, 5]);
+  assert.deepEqual(observeCoins(first, 'match', burst, null).queue.map(({ outcome }) => outcome.id), [3, 4, 5]);
+  const dismissed = { ...next, queue: [] };
+  assert.equal(observeCoins(dismissed, 'match', [flip(1), ...burst], null), dismissed);
 });

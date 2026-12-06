@@ -15,10 +15,9 @@ export function coinSummary(coins: readonly CoinResult[]) {
   const call = calls.length === 1 && coins.every((coin) => coin.call === calls[0]) ? `called ${calls[0]}` : '';
   const won = coins.filter((coin) => coin.won === true).length;
   const lost = coins.filter((coin) => coin.won === false).length;
-  const allDecided = won + lost === coins.length && coins.length > 1;
   const tags = [
-    ...(won || allDecided ? [{ won: true, text: coins.length === 1 ? 'Won' : `${won} won` }] : []),
-    ...(lost || allDecided ? [{ won: false, text: coins.length === 1 ? 'Lost' : `${lost} lost` }] : []),
+    ...(won ? [{ won: true, text: coins.length === 1 ? 'Won' : `${won} won` }] : []),
+    ...(lost ? [{ won: false, text: coins.length === 1 ? 'Lost' : `${lost} lost` }] : []),
   ];
   return { face, call, tags, text: [face, call, ...tags.map((tag) => tag.text)].filter(Boolean).join(' · ') };
 }
