@@ -3694,8 +3694,6 @@ fn saved_work_shape_fingerprint_is_pinned_to_work_version() {
     );
 }
 
-/// CR 120.9 and 603.2c: one group retains both kinds of committed recipient
-/// alongside the quantity bound for the resolving trigger.
 /// CR 120.4: a kernel damage step held at its pending damage batch saves,
 /// per recipient, the hits it is dealt.
 fn suspended_damage_step() -> Game {
@@ -3724,6 +3722,8 @@ fn suspended_damage_step() -> Game {
     g
 }
 
+/// CR 120.9 and 603.2c: one group retains both kinds of committed recipient
+/// alongside the quantity bound for the resolving trigger.
 fn source_grouped_damage_shape() -> Game {
     use mtg_contracts::kir::{EventGroupBy, EventPattern};
     let mut catalog = FixtureCatalog::Witness.get().clone();
