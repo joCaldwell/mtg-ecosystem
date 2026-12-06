@@ -5,7 +5,7 @@ use super::*;
 use crate::tests::CURRENT;
 use serde_json::json;
 
-use super::super::tests::{EditedSource, compile, edit_source};
+use super::super::tests::{EditedSource, blockers, compile, edit_source};
 const GRIXIS_CHARM: &str =
     include_str!("../../../../tests/fixtures/cards/387ae7be-1cb5-4ae8-bb63-edf4941945a9.json");
 const AUSTERE_COMMAND: &str =
@@ -343,4 +343,140 @@ fn a_modal_activation_that_adds_mana_rejects_by_name() {
         is_mana_activation(&typed).unwrap_err().reason,
         "verb:modal:mana_ability"
     );
+}
+
+const DROWN_IN_DREAMS: &str =
+    include_str!("../../../../tests/fixtures/cards/d3cec4b5-bc93-44a2-a29d-3478f0a5dac6.json");
+const AKROMAS_WILL: &str =
+    include_str!("../../../../tests/fixtures/cards/fd949f82-fc10-4e37-8aa9-6c7569fe3c55.json");
+const GO_NUTS: &str =
+    include_str!("../../../../tests/fixtures/cards/0efe1357-bfbb-42c0-9cc9-6a919d686c66.json");
+
+#[test]
+fn conditional_modal_spells_lower_both_bullets_and_each_announcement() {
+    for raw in [DROWN_IN_DREAMS, AKROMAS_WILL] {
+        let definition = lowered(raw);
+        definition.validate().unwrap();
+        let modal = definition.modal_spell.unwrap();
+        let range = modal.conditional_count.as_ref().unwrap();
+        assert_eq!((modal.min, modal.max), (1, 1));
+        assert_eq!((range.min, range.max), (1, 2));
+        assert_eq!(
+            modal.selections.keys().copied().collect::<Vec<_>>(),
+            [1, 2, 3]
+        );
+        assert!(!modal.allows_selection(3, false));
+        assert!(modal.allows_selection(3, true));
+        assert_eq!(modal.selections[&3].instructions.len(), 2);
+    }
+    let cut = accepted_manifest(CURRENT).unwrap();
+    let changed_factor = changed(DROWN_IN_DREAMS, |row| {
+        let quantity = &mut row["faces"][0]["result"]["abilities"][0]["effects"][0]["steps"][0]["options"]
+            [1]["effects"][0]["steps"][0]["amount"];
+        *quantity = json!({"amount": "x"});
+    });
+    match blockers(cut, &changed_factor).card {
+        Some(failure) => assert!(
+            failure.reason.starts_with("account:printed:count:"),
+            "{failure:?}"
+        ),
+        None => panic!("an AST count disagrees with the printed factor"),
+    }
+}
+
+#[test]
+fn conditional_modal_counts_require_printed_permission_and_the_spell_site() {
+    for (raw, change, header, expected) in [
+        (
+            DROWN_IN_DREAMS,
+            true,
+            Header::Spell,
+            "conditional-count-optional",
+        ),
+        (GO_NUTS, false, Header::Spell, "conditional-count-optional"),
+        (
+            DROWN_IN_DREAMS,
+            false,
+            Header::Triggered,
+            "conditional-count-context",
+        ),
+        (
+            DROWN_IN_DREAMS,
+            false,
+            Header::Activated,
+            "conditional-count-context",
+        ),
+    ] {
+        let row: serde_json::Value = serde_json::from_str(raw).unwrap();
+        let blocks = row["faces"][0]["result"]["lines"].as_array().unwrap();
+        let block = blocks
+            .iter()
+            .find(|block| block["ability"]["effects"][0]["steps"][0]["effect"] == "modal")
+            .unwrap();
+        let typed = ast::Ability::deserialize(block["ability"].clone()).unwrap();
+        let ast::Ability::Spell(spell) = &typed else {
+            panic!("printed modal spell");
+        };
+        let text = block["text"].as_str().unwrap();
+        let text = if change {
+            text.replace("may choose", "choose")
+        } else {
+            text.to_owned()
+        };
+        // These refusals precede span use and allocation. In particular,
+        // the full Go Nuts! account rejects Teamwork earlier still.
+        let resolution = resolution::Resolution::proved(resolution::CardResolution {
+            artifact_kind: resolution::LitOracleResolution::OracleResolution,
+            schema_version: ast::Int,
+            faces: vec![],
+        });
+        let vars = VarIds::default();
+        let site = control::Site {
+            resolution: &resolution,
+            index: 0,
+            typed: &typed,
+            context: Context::Spell,
+            vars: &vars,
+        };
+        let Err(failure) = printed(&spell.effects, &text, header, &site) else {
+            panic!("unproved conditional mode count lowered");
+        };
+        assert_eq!(failure.reason, format!("verb:modal:{expected}"));
+    }
+}
+
+#[test]
+fn a_commander_with_any_owner_is_read_only_at_spell_announcement() {
+    let row: serde_json::Value = serde_json::from_str(DROWN_IN_DREAMS).unwrap();
+    let typed =
+        ast::Condition::deserialize(
+            row["faces"][0]["result"]["abilities"][0]["effects"][0]["steps"][0]["conditionalCount"]
+                ["condition"]
+                .clone(),
+        )
+        .unwrap();
+    let reject = |detail: &str| unsupported("test.condition", detail);
+    let vars = VarIds::default();
+    for at in [
+        condition::ReadAt::Source,
+        condition::ReadAt::Resolution,
+        condition::ReadAt::Duration,
+    ] {
+        let site = condition::Site {
+            you: PlayerExpr::you(Context::Spell),
+            resolved: None,
+            event_pattern: None,
+            set: &|_, _| Err(reject("set")),
+            amount: &|_| Err(reject("amount")),
+            reject: &reject,
+            object: None,
+            at,
+            leaf: None,
+            vars: &vars,
+        };
+        assert_eq!(
+            condition::lower(&site, "", &typed).unwrap_err().reason,
+            "commander_at_announcement"
+        );
+    }
 }

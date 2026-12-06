@@ -10338,7 +10338,6 @@ impl Visit for EffectModal {
         walk.member(path, "options", PrintedCarrier::Options(self.options.len()));
         if walk.printed.is_some() && self.allow_repeat.is_some() { walk.clause(path, "allowRepeat", PrintedClause::May); }
         if walk.printed.is_some() && self.conditional_count.is_some() { walk.clause(path, "conditionalCount", PrintedClause::May); }
-        if walk.printed.is_some() && self.conditional_count.is_some() { walk.clause(path, "conditionalCount", PrintedClause::Condition); }
         at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
         at(path, "startingWith", |path| self.starting_with.visit(path, walk));
         at(path, "forEach", |path| self.for_each.visit(path, walk));

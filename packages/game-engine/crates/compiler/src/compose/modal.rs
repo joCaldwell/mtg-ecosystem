@@ -149,7 +149,7 @@ fn printed<'a>(
         if len != 2 || *alternate.count != range(1, 2) {
             return Err(unsupported_modal("conditional-count-gap"));
         }
-        let reject = |_| unsupported_modal("conditional-count-condition");
+        let reject = |_: &str| unsupported_modal("conditional-count-condition");
         let condition = condition::lower(
             &condition::Site {
                 you: PlayerExpr::you(Context::Spell),
