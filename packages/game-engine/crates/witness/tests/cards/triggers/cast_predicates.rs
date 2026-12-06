@@ -2,6 +2,8 @@
 //! using its stack appearance and announced mana value.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
+use mtg_contracts::{canonical, digest, strict_read};
+use mtg_core::{HistoryId, Snapshot};
 
 const PROWLER: &str = record!("d9c0e089-92ca-4fbd-9ddd-1802ac3553c9");
 const SNAPPER: &str = record!("f826ac35-7dde-414c-94ec-0bdfe04327b4");
@@ -84,11 +86,40 @@ fn cast_predicates_use_announced_x_and_survive_countering_the_spell() {
             .unwrap();
         game.respond(decision.player, decision.id, answer).unwrap();
         Driver::pay(&mut game, &[9, 10]);
-        settle(&mut game);
+        Driver::pass(&mut game);
+        Driver::pass(&mut game);
+        assert_eq!(Driver::request(&mut game, 1).reason, Reason::Priority);
         assert_eq!(
             game.zone(Driver::object(&game, 2)),
             Some(Zone::Graveyard { owner: PlayerId(0) })
         );
+        assert_eq!(stacked_triggers(&game), 2);
+        assert_recoverable((&game).into());
+
+        let mut forged: Snapshot = strict_read(&game.snapshot().unwrap()).unwrap();
+        let row = forged
+            .state
+            .rules
+            .history
+            .records
+            .iter_mut()
+            .find(|row| row.id == HistoryId::Cast(spell))
+            .unwrap();
+        let HistoryFact::Cast { cast } = &mut row.fact else {
+            panic!("cast receipt");
+        };
+        assert_eq!(cast.mana_value, 5.into());
+        cast.mana_value = 4.into();
+        forged.state_sha256 = digest(&forged.state).unwrap();
+        let error = Game::restore(game.prepared.as_ref().clone(), &canonical(&forged).unwrap())
+            .err()
+            .expect("restored trigger from a cast below its threshold");
+        assert!(
+            error.contains("snapshot trigger event witness invariant"),
+            "{error}"
+        );
+
+        settle(&mut game);
         assert_eq!(hand(&game, 0), 1);
         let prowler = game.characteristics(Driver::object(&game, 0)).unwrap();
         assert_eq!(prowler.power, Some(4.into()));
