@@ -58,6 +58,8 @@ enum Quantity<'a> {
     PerCounter(i64, &'a str),
     PerPlayer(i64),
     PerCastThisTurn(i64),
+    /// CR 701.38a: "[N] for each <word> vote".
+    PerVote(i64, &'a str),
     Expression,
 }
 
@@ -77,6 +79,7 @@ impl<'a> From<&'a ast::Amount> for Quantity<'a> {
                 },
                 [Fixed(factor), PlayerCount(_)] => Self::PerPlayer(factor.value),
                 [Fixed(factor), CastCount(_)] => Self::PerCastThisTurn(factor.value),
+                [Fixed(factor), VoteCount(count)] => Self::PerVote(factor.value, &count.choice),
                 _ => Self::Expression,
             },
             _ => Self::Expression,
@@ -386,6 +389,16 @@ fn proved_quantity(action: &Action<'_>, tail: &[&str]) -> Option<usize> {
         {
             // The account's reference proof binds the counted object.
             count + words.len() + 4
+        }
+        // The vote lowerer binds the word to its enclosing vote.
+        (Quantity::PerVote(factor, word), None)
+            if printed == Quantity::Fixed(factor)
+                && after.len() >= 4
+                && after[..2] == ["for", "each"]
+                && after[2] == word
+                && after[3] == "vote" =>
+        {
+            count + 4
         }
         // CR 608.2h: "[N] for each [opponent | player] who ...". The typed
         // lowerer proves the players' own filter.

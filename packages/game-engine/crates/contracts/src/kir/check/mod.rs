@@ -72,6 +72,8 @@ pub enum RefKind {
     /// CR 608.2d: the players a player choice chose together; it denotes
     /// a group, never one player.
     Players,
+    /// CR 701.38a-b: a vote's ballots, read only through `Amount::Votes`.
+    Votes,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -558,6 +560,10 @@ fn scope<T>(detail: impl Into<String>) -> Result<T, KirError> {
 fn kind<T>(detail: impl Into<String>) -> Result<T, KirError> {
     Err(KirError::Type(detail.into()))
 }
+/// CR 701.38b: an admitted vote is between exactly two named words, so
+/// "gets more votes" is one comparison of two tallies.
+pub const VOTE_WORDS: u32 = 2;
+
 fn unaudited<T>(detail: impl Into<String>) -> Result<T, KirError> {
     Err(KirError::Unaudited(detail.into()))
 }
@@ -1284,6 +1290,14 @@ impl<'a, 'e> Walk<'a, 'e> {
         match amount {
             Amount::Fixed { .. } => Ok(()),
             Amount::Var { of } => self.expect(of, &[RefKind::Number], "amount").map(drop),
+            // CR 701.38b: the tally of one of the vote's two words.
+            Amount::Votes { var, word } => {
+                self.expect(&Ref::BoundVar { id: *var }, &[RefKind::Votes], "votes")?;
+                if *word >= VOTE_WORDS {
+                    return kind("a vote's tally names one of its two words");
+                }
+                Ok(())
+            }
             Amount::Count { set } => {
                 // CR 400.2, 402.3, 401.2: the size of a hand or library is
                 // public, which cards it holds is not. A filtered count of a
@@ -1636,6 +1650,22 @@ impl<'a, 'e> Walk<'a, 'e> {
                 object: Ref::Source,
                 ..
             } => Ok(()),
+            // CR 701.38b: a word's tally of the enclosing vote, a positive
+            // multiple of it, or it plus a fixed margin ("gets more votes").
+            Amount::Votes { .. } => Ok(()),
+            Amount::Times { factor, of }
+                if *factor >= Quantity::from(1) && matches!(**of, Amount::Votes { .. }) =>
+            {
+                Ok(())
+            }
+            Amount::Sum { terms }
+                if terms.len() >= 2
+                    && terms.iter().all(|term| {
+                        matches!(term, Amount::Votes { .. } | Amount::Fixed { .. })
+                    }) =>
+            {
+                Ok(())
+            }
             Amount::Sum { terms } if scoped && terms.len() >= 2 => terms
                 .iter()
                 .try_for_each(|term| self.audit_control_amount(term, members)),
@@ -2671,6 +2701,45 @@ impl<'a, 'e> Walk<'a, 'e> {
                 self.bound.pop();
                 result
             }
+            // CR 701.38a-b: each player still in the game votes for one of
+            // two named words, in turn order from the controller (every
+            // admitted "starting with" text says "you"). The tally is bound
+            // for the body, which is performed once and reads it only
+            // through `Amount::Votes`.
+            Node::Choose {
+                var,
+                chooser: ChoiceBy::Vote { starting },
+                domain: ChoiceDomain::Words { words },
+                body,
+            } => {
+                self.control_player(starting, true)?;
+                if !self.scan {
+                    if !starting.is_you() {
+                        return unaudited("a vote starts with its controller");
+                    }
+                    let distinct: BTreeSet<_> = words.iter().collect();
+                    if words.len() != VOTE_WORDS as usize
+                        || distinct.len() != words.len()
+                        || words.iter().any(String::is_empty)
+                    {
+                        return kind("a vote is between two distinct named words");
+                    }
+                }
+                self.bind(*var, RefKind::Votes)?;
+                let outer = std::mem::replace(&mut self.random_value, true);
+                let result = self.nested_with(body, true, false);
+                self.random_value = outer;
+                self.bound.pop();
+                result
+            }
+            Node::Choose {
+                chooser: ChoiceBy::Vote { .. },
+                ..
+            }
+            | Node::Choose {
+                domain: ChoiceDomain::Words { .. },
+                ..
+            } => kind("only a vote casts ballots over named words"),
             Node::Choose {
                 domain:
                     ChoiceDomain::Value {
@@ -4087,6 +4156,9 @@ pub fn node_capabilities(node: &Node) -> BTreeSet<Capability> {
                 }
                 (ChoiceBy::Random { .. }, ChoiceDomain::Objects { .. }) => {
                     out.insert(Capability::RandomChoiceV1);
+                }
+                (ChoiceBy::Vote { .. }, ChoiceDomain::Words { .. }) => {
+                    out.insert(Capability::VoteV1);
                 }
                 _ => {}
             }

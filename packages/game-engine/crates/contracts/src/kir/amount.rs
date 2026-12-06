@@ -41,6 +41,13 @@ pub enum Amount {
         factor: Quantity,
         of: Box<Amount>,
     },
+    /// CR 701.38a-b: how many ballots of the vote bound as `var` named its
+    /// word at index `word` ("for each sprout vote"); "gets more votes"
+    /// compares two of these. Read only inside the vote's body.
+    Votes {
+        var: u32,
+        word: u32,
+    },
     /// CR 700.5: count matching mana symbols in permanents this player controls.
     Devotion {
         player: PlayerExpr,

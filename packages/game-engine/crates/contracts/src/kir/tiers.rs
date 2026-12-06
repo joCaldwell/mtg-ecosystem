@@ -258,6 +258,7 @@ pub fn surface_tiers(capability: Capability) -> Tiers {
         | C::CoinFlipV1
         | C::DiceRollV1
         | C::RandomChoiceV1
+        | C::VoteV1
         | C::ProliferateV1
         | C::MultiTypeCreatureTokensV1
         | C::GraveyardCardTargetV1

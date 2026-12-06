@@ -1070,7 +1070,8 @@ pub(super) fn cda_amount(amount: &Amount) -> bool {
         | Amount::BlockersOf { .. }
         | Amount::Difference { .. }
         | Amount::Half { .. }
-        | Amount::UpkeepsInControl { .. } => false,
+        | Amount::UpkeepsInControl { .. }
+        | Amount::Votes { .. } => false,
     }
 }
 

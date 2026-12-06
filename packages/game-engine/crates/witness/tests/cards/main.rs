@@ -93,6 +93,7 @@ mod transform_adventure;
 mod triggers;
 mod turn_history;
 mod verb_operands;
+mod votes;
 mod ward;
 
 fn checked_decision_labels(

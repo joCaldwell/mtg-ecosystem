@@ -40,6 +40,7 @@ pub mod random_outcomes;
 pub mod removal;
 pub mod sacrifice;
 pub mod seat_sample;
+pub mod votes;
 pub mod wipes;
 pub use removal::TargetFacts;
 pub mod attachments;

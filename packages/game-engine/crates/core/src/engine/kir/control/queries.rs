@@ -559,7 +559,10 @@ fn control_amount(txn: &RulesTxn, task: &Task, amount: &Amount) -> Result<Quanti
         }
         | Amount::Sum { .. }
         | Amount::Difference { .. }
-        | Amount::PlayerCounters { .. } => true,
+        | Amount::PlayerCounters { .. }
+        | Amount::Votes { .. } => true,
+        // CR 701.38a: a multiple of a vote's tally reads its binding.
+        Amount::Times { of, .. } => matches!(**of, Amount::Votes { .. }),
         _ => false,
     };
     if evaluated {
@@ -728,6 +731,7 @@ fn kernel_request(txn: &RulesTxn, task: &Task) -> Result<Option<Decision<Rules>>
             ),
             ChoiceDomain::Objects { .. }
             | ChoiceDomain::Players { .. }
+            | ChoiceDomain::Words { .. }
             | ChoiceDomain::Value {
                 kind: ValueDomain::Coin { .. } | ValueDomain::Die { .. },
             } => {
@@ -737,6 +741,36 @@ fn kernel_request(txn: &RulesTxn, task: &Task) -> Result<Option<Decision<Rules>>
         return Ok(Some(txn.pick(
             player,
             Reason::ChooseValue { kind },
+            candidates,
+            1,
+            1,
+        )));
+    }
+    // CR 701.38a: the voter names one of the vote's words; the ballots
+    // already cast are public in the vote record (CR 101.4b).
+    if matches!(task.stage, Stage::Ask(AskKind::Vote { .. })) {
+        let (
+            Node::Choose {
+                domain: ChoiceDomain::Words { words },
+                ..
+            },
+            _,
+        ) = txn.node_at(task)?
+        else {
+            return Err("missing vote node".into());
+        };
+        let candidates = (0..words.len())
+            .map(|index| {
+                u8::try_from(index)
+                    .map(|index| Candidate::Instruction { index })
+                    .map_err(|_| "too many vote words".to_string())
+            })
+            .collect::<Result<_, _>>()?;
+        return Ok(Some(txn.pick(
+            player,
+            Reason::ChooseValue {
+                kind: ValueKind::Vote,
+            },
             candidates,
             1,
             1,

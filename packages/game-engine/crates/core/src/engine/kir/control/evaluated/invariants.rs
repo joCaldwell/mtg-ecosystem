@@ -331,6 +331,23 @@ fn validate_step_address(txn: &RulesTxn, task: &Task) -> Result<(), String> {
                 }
                 scope.insert(*var, kir::RefKind::Number);
             }
+            // CR 701.38a: a finished vote binds one ballot per voter, each
+            // for one of its words.
+            Node::Choose {
+                var,
+                domain: ChoiceDomain::Words { words },
+                ..
+            } => {
+                if !matches!(task.bindings.get(var), Some(Binding::Ballots(ballots))
+                if ballots.iter().enumerate().all(|(at, (voter, choice))| {
+                    usize::try_from(*choice).is_ok_and(|choice| choice < words.len())
+                        && txn.state.rules.original_seating.contains(voter)
+                        && ballots[..at].iter().all(|(earlier, _)| earlier != voter)
+                })) {
+                    return Err("invalid vote binding".into());
+                }
+                scope.insert(*var, kir::RefKind::Votes);
+            }
             Node::Choose {
                 var,
                 domain: ChoiceDomain::Value { .. },
@@ -404,6 +421,7 @@ fn validate_step_address(txn: &RulesTxn, task: &Task) -> Result<(), String> {
             }
             Some(Binding::Value(_)) => kind == kir::RefKind::ChosenValue,
             Some(Binding::Coin(_) | Binding::Die { .. }) => kind == kir::RefKind::Number,
+            Some(Binding::Ballots(_)) => kind == kir::RefKind::Votes,
             None => false,
         };
         if !valid {

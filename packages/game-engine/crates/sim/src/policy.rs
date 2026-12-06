@@ -447,14 +447,15 @@ impl Strategy<'_> {
                     .ok_or("no creature type offered")?;
                 d.pick_one(d.candidate(pick)?)?
             }
-            // A card type or instruction option (CR 608.2d) the policy cannot
-            // yet weigh against the effect: the first offered, so play stays
-            // deterministic.
+            // A card type, instruction option (CR 608.2d) or vote (CR
+            // 701.38a) the policy cannot yet weigh against the effect: the
+            // first offered, so play stays deterministic.
             (
                 Reason::ChooseValue {
                     kind:
                         mtg_contracts::kir::ValueKind::CardType
-                        | mtg_contracts::kir::ValueKind::Instruction,
+                        | mtg_contracts::kir::ValueKind::Instruction
+                        | mtg_contracts::kir::ValueKind::Vote,
                 },
                 Shape::Pick { .. },
             ) => d.pick_one(d.candidates.first().ok_or("no value offered")?)?,

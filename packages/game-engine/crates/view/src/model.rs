@@ -91,7 +91,8 @@ pub enum Candidate<S: Space> {
         kind: mtg_contracts::kir::CardTypeName,
     },
     /// CR 608.2d: one option of a resolving instruction choice, by its
-    /// position among the printed options.
+    /// position among the printed options; for a vote (CR 701.38a), one
+    /// word by its position among the words voted between.
     Instruction {
         index: u8,
     },
