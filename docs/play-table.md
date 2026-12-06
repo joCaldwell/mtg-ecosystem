@@ -62,9 +62,8 @@ defaults, older sessions are migrated or explicitly restarted, never misread.
    whose turn it is and a click toggles it); one primary (Pass with a ▾ of
    yields, the yield in force with Cancel, or the acting seat in its colour);
    then Log, Effects, Settings (effect marks, auto-open Effects, every stop) and ⋯
-   (release seat, leave). Stops stay in the browser. Log, the playtester's
-   `PlayLog`, diffs views this page saw.
-   Remaining: graveyard order (SDK-3), event list (engine first); Dice and
+   (release seat, leave). Stops stay in the browser; Log (`PlayLog`) diffs
+   seen views. Remaining: graveyard order (SDK-3), event list; Dice and
    Concede await client support.
 4. **Engine on/off (future goal).** Build a board by hand, then let the engine
    resolve from it. Needs an engine entry point that loads a manual state (an
