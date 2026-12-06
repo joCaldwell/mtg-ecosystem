@@ -137,6 +137,7 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, style
   const play = usePlay();
   const ids = group && group.length > 1 ? group : [card.id];
   const selected = ids.some((id) => play.selected.has(id));
+  const lit = play.lit ? ids.map(play.lit).find(Boolean) : undefined;
   // The host's offer for its current choice, such as a legal target.
   const candidate = play.adapter.candidate?.(card.id) ?? null;
   const press = useRef<{ x: number; y: number; timer: ReturnType<typeof setTimeout> } | null>(null);
@@ -255,7 +256,7 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, style
     {children}
     <div className={styles.card} data-play-card="" data-play-id={card.id} data-selected={selected || undefined} data-text={showText || undefined}
       data-candidate={candidate ? candidate.picked ? 'picked' : '' : undefined}
-      data-counting={counting || undefined} ref={cardRef}
+      data-counting={counting || undefined} data-lit={lit} ref={cardRef}
       role="button" tabIndex={0} aria-label={cardLabel(card, selected, ids.length, attacks, candidate)}
       draggable={draggable}
       onClick={click} onDoubleClick={doubleClick} onKeyDown={keyDown}

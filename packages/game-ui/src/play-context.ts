@@ -31,6 +31,9 @@ export interface PlayContextValue {
    * host's, decides. A card it may not act on previews only. */
   readonly actable: (id: string) => boolean;
   readonly renderText?: ((face: PlayFace) => ReactNode) | undefined;
+  /** How a card takes part in the effect the host lights: its source or a
+   * card it applies to. Undefined while no effect is lit. */
+  readonly lit?: ((id: string) => 'source' | 'target' | undefined) | undefined;
 }
 
 export const PlayContext = createContext<PlayContextValue | null>(null);

@@ -111,3 +111,4 @@
   cursor: default;
 }
 .chip[data-active] { border-color: var(--game-accent, #6aa3ff); background: rgb(106 163 255 / .18); color: var(--game-text, #f5f5f5); }
+.effects { padding: .25rem .625rem .375rem; border-block-start: 1px solid rgb(255 255 255 / .1); }

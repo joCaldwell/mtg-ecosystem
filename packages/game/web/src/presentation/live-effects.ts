@@ -1,0 +1,454 @@
+import type { PlayEffect, PlayEffectEnds } from '@multiverse/game-ui';
+import type { View } from './live-play.ts';
+
+/** Ongoing effects as core states them (CR 611, 613, 614, 615). */
+export type VisibleEffect = NonNullable<View['effects']>[number];
+type Origin = VisibleEffect['origin'];
+type Target = { readonly announced: string; readonly current: string | null };
+type Duration = VisibleEffect['duration'];
+type Arm<K extends VisibleEffect['effect']> = Extract<VisibleEffect, { effect: K }>;
+type Cond = Extract<Duration, { duration: 'as_long_as' }>['cond'];
+type Pred = NonNullable<Arm<'play_permission'>['filter']>;
+type Atom = Pred[number];
+type Ref = Extract<Atom, { atom: 'is' }>['object'];
+type PlayerExpr = Extract<Atom, { atom: 'controlled_by' }>['player'];
+type ZoneExpr = Arm<'move_replacement'>['from'];
+type Destination = Arm<'move_replacement'>['instead'];
+type Requirement = Arm<'combat_prohibition'>['restriction'];
+type Change = Arm<'continuous'>['changes'][number];
+type CardKind = Extract<Atom, { atom: 'type' }>['kind'];
+type Keyword = Extract<Atom, { atom: 'keyword' }>['keyword'];
+type Color = Extract<Atom, { atom: 'color' }>['color'];
+
+/** What the renderer may name: the table's players and the objects this
+ * viewer is permitted to see. */
+export interface EffectNames {
+  readonly viewer: number;
+  /** The current turn number. */
+  readonly turn: number;
+  /** The active player, or null before the first turn. */
+  readonly active: number | null;
+  /** Every player in the view. */
+  readonly players: readonly number[];
+  /** `You` or `Seat N`. */
+  player(player: number): string;
+  /** A visible object's name, or null when it is gone or unseen. */
+  object(handle: string): string | null;
+  /** An effect's source as the table shows it. */
+  source(origin: Origin): PlayEffect['source'];
+  /** The battlefield's creatures, for an effect on every creature. */
+  creatures(): readonly string[];
+  /** A handle's card on the table, for lighting. */
+  card?(handle: string): string;
+}
+
+/** The ongoing effects, as display rows. Every phrase comes from the
+ * structured effect; a shape that cannot be said exactly reads as a short
+ * generic phrase naming its source, never a guess. */
+export function liveEffects(effects: readonly VisibleEffect[], names: EffectNames): PlayEffect[] {
+  return effects.map((effect) => liveEffect(effect, names));
+}
+
+export function liveEffect(effect: VisibleEffect, names: EffectNames): PlayEffect {
+  const source = names.source(effect.origin);
+  const ends = effectDuration(effect, names, source.name);
+  const said = effectBody(effect, names, source.name);
+  const card = (handle: string) => names.card?.(handle) ?? handle;
+  return {
+    id: effect.handle,
+    text: said.text,
+    source,
+    affects: said.affects ?? null,
+    ends: ends.ends,
+    endsLabel: ends.label,
+    duration: ends.inline,
+    ...(effect.duration.duration === 'as_long_as' && effect.duration.pending ? { pending: true } : {}),
+    cards: (said.cards ?? []).map(card),
+    seats: (said.players ?? []).map((player) => `seat:${player}`),
+    ...(said.table ? { table: true } : {}),
+  };
+}
+
+interface Said {
+  readonly text: string;
+  readonly affects?: string | null;
+  readonly cards?: readonly string[];
+  readonly players?: readonly number[];
+  readonly table?: boolean;
+}
+
+/** The generic phrase for a shape the renderer does not say exactly. */
+export function fallback(kind: string, source: string): string {
+  return `${kind} from ${source}`;
+}
+
+function effectBody(effect: VisibleEffect, names: EffectNames, source: string): Said {
+  const one = (target: Target) => target.current ? { cards: [target.current], affects: names.object(target.current) } : { affects: null };
+  switch (effect.effect) {
+    case 'regeneration_shield':
+      return { text: 'Regeneration shield', ...one(effect.target) };
+    case 'activation_prohibition':
+      return { text: effect.abilities === 'all' ? 'Activated abilities can’t be activated' : 'Non-mana activated abilities can’t be activated',
+        ...one(effect.target) };
+    case 'move_replacement': {
+      const text = moveReplacement(effect, source);
+      return { text: text ?? fallback('Replacement', source), ...one(effect.target) };
+    }
+    case 'combat_prohibition': {
+      const scope = effect.affects;
+      if (scope.scope === 'target') return { text: capital(requirement(effect.restriction, false)), ...one(scope.target) };
+      const subject = scope.scope === 'creatures' ? 'Creatures' : 'Creatures without flying';
+      return { text: `${subject} ${requirement(effect.restriction, true)}`, affects: subject.toLowerCase(),
+        ...(scope.scope === 'creatures' ? { cards: names.creatures() } : {}) };
+    }
+    case 'continuous': {
+      const cards = effect.targets.flatMap((target) => target.current ? [target.current] : []);
+      // Verbs agree with how many objects the effect still applies to.
+      const parts = effect.changes.map((change) => changeText(change, names, effect.changes, cards.length > 1));
+      const text = parts.length > 0 && parts.every((part): part is string => part !== null)
+        ? capital(parts.join(', ')) : fallback('Effect', source);
+      return { text, cards, affects: cards.length === 1 ? names.object(cards[0]!) : cards.length ? `${cards.length} permanents` : null };
+    }
+    case 'prevent_damage': {
+      const by = effect.by_object
+        ? effect.by_object.current ? names.object(effect.by_object.current) : null
+        : effect.by_filter ? nounPhrase(effect.by_filter, 'sources', names, effect.origin.controller) : undefined;
+      if (by === null) return { text: fallback('Prevention', source) };
+      const amount = effect.remaining != null ? `the next ${effect.remaining}` : 'all';
+      const text = `Prevent ${amount} ${damageKind(effect.kind)}damage${by ? ` dealt by ${by}` : ''}`;
+      const players = effect.to_players ?? (effect.to_player != null ? [effect.to_player] : []);
+      if (effect.to_object) return { text, ...one(effect.to_object) };
+      // An empty player list protects objects the view does not name.
+      if (effect.to_players && effect.to_players.length === 0) return { text: fallback('Prevention', source) };
+      if (players.length) return { text, players, affects: playerList(players, names) };
+      return { text, affects: 'everyone', table: true };
+    }
+    case 'additional_land_plays': {
+      const who = effect.origin.controller, n = effect.count;
+      return { text: `${names.player(who)} may play ${n === '1' ? 'an additional land' : `${n} additional lands`}`, players: [who] };
+    }
+    case 'player_restriction': {
+      const every = names.players.length > 0 && names.players.every((player) => effect.players.includes(player));
+      const action = playerAction(effect.action);
+      return every ? { text: `Players ${action}`, players: effect.players, affects: 'everyone' }
+        : { text: capital(action), players: effect.players, affects: playerList(effect.players, names) };
+    }
+    case 'damage_cant_be_prevented':
+      return { text: capital(`${damageKind(effect.kind)}damage can’t be prevented`), affects: 'everyone', table: true };
+    case 'play_permission': {
+      const text = playPermission(effect, names);
+      return { text: text ?? fallback('Permission', source), cards: effect.targets.flatMap((t) => t.current ? [t.current] : []),
+        players: [effect.origin.controller] };
+    }
+  }
+}
+
+function effectDuration(effect: VisibleEffect, names: EffectNames, source: string): { ends: PlayEffectEnds; label: string; inline: string } {
+  const at = (ends: PlayEffectEnds, label: string) => ({ ends, label, inline: label === 'Ongoing' ? 'ongoing' : lower(label) });
+  const d: Duration = effect.duration;
+  switch (d.duration) {
+    case 'end_of_turn':
+      return at('turn', d.turn === names.turn ? 'This turn' : `Until end of turn ${d.turn}`);
+    case 'end_of_combat':
+      return at('combat', d.turn === names.turn ? 'This combat' : `Until end of combat, turn ${d.turn}`);
+    case 'until_turn_of':
+      return at('until', `Until ${possessive(d.player, names)} next turn`);
+    case 'through_turn_of':
+      // CR 611.2a: during that player's own turn the effect may end at this
+      // turn's cleanup or the next one's; the view does not say which.
+      return d.player === names.active ? at('until', 'Until a turn ends') : at('until', `Through ${possessive(d.player, names)} next turn`);
+    case 'as_long_as': {
+      const recipient = recipientOf(effect);
+      const said = condition(d.cond, { names, source, controller: effect.origin.controller, recipient });
+      return at('while', `While ${said ?? 'a condition holds'}`);
+    }
+    case 'indefinite':
+      return at('ongoing', 'Ongoing');
+  }
+}
+
+/** The one announced target an effect applies to, which a duration's
+ * `target` reference may name. A continuous effect's objects are its
+ * affected set, not necessarily what was announced, so it names none. */
+function recipientOf(effect: VisibleEffect): Target | null {
+  switch (effect.effect) {
+    case 'regeneration_shield': case 'activation_prohibition': case 'move_replacement': return effect.target;
+    case 'combat_prohibition': return effect.affects.scope === 'target' ? effect.affects.target : null;
+    default: return null;
+  }
+}
+
+interface CondContext {
+  readonly names: EffectNames;
+  readonly source: string;
+  readonly controller: number;
+  readonly recipient: Target | null;
+}
+
+/** CR 611.2b: the condition a "for as long as" effect lasts while, read
+ * with the effect's source and controller. Only shapes said exactly. */
+export function condition(cond: Cond, cx: CondContext): string | null {
+  switch (cond.cond) {
+    case 'exists': {
+      const set = cond.set;
+      if (set.set === 'matching' && set.zone.zone === 'battlefield' && set.filter.length === 1) {
+        const atom = set.filter[0]!;
+        if (atom.atom === 'is') {
+          const object = refName(atom.object, cx);
+          return object ? `${object} is on the battlefield` : null;
+        }
+      }
+      return null;
+    }
+    case 'satisfies': {
+      const object = refName(cond.object, cx);
+      if (!object || cond.filter.length === 0) return null;
+      const states: string[] = [];
+      for (const atom of cond.filter) {
+        if (atom.atom === 'tapped' || atom.atom === 'untapped' || atom.atom === 'attacking' || atom.atom === 'blocking') states.push(atom.atom);
+        else if (atom.atom === 'controlled_by' && cond.filter.length === 1) {
+          const who = controllerOf(atom.player, cx);
+          return who === null ? null : `${controls(who, cx.names)} ${object}`;
+        } else return null;
+      }
+      return `${object} is ${states.join(' and ')}`;
+    }
+    case 'all': {
+      const parts = cond.conditions.map((c) => condition(c, cx));
+      return parts.length > 0 && parts.every((p): p is string => p !== null) ? parts.join(' and ') : null;
+    }
+    default:
+      return null;
+  }
+}
+
+/** An object a condition names: the effect's source, or its one recipient. */
+function refName(ref: Ref, cx: CondContext): string | null {
+  if (ref.ref === 'source') return cx.source;
+  if (ref.ref === 'target' && ref.slot === 0 && cx.recipient?.current) return cx.names.object(cx.recipient.current);
+  return null;
+}
+
+/** The effect's controller, when the expression is exactly that player. */
+function controllerOf(player: PlayerExpr, cx: { readonly controller: number }): number | null {
+  if (player.player === 'is' && player.who.ref === 'controller' && YOU.has(player.who.role)) return cx.controller;
+  return null;
+}
+/** Roles that read as the controller of the effect's own ability or spell. */
+const YOU = new Set<string>(['spell_controller', 'ability_controller', 'static_controller']);
+
+/** CR 614.1a: "If [it] would [move], [instead]". */
+function moveReplacement(effect: Arm<'move_replacement'>, source: string): string | null {
+  const when = moveEvent(effect.from, effect.to);
+  const instead = destination(effect.instead, source);
+  return when && instead ? `If it would ${when}, ${instead} instead` : null;
+}
+
+function moveEvent(from: ZoneExpr, to: ZoneExpr): string | null {
+  const graveyard = to.zone === 'graveyards' || (to.zone === 'graveyard' && to.of.player === 'owner_of');
+  if (from.zone === 'battlefield' && graveyard) return 'die';
+  if (from.zone === 'battlefield' && to.zone === 'anywhere') return 'leave the battlefield';
+  if (from.zone === 'anywhere' && graveyard) return 'be put into a graveyard';
+  return null;
+}
+
+function destination(to: Destination, source: string): string | null {
+  switch (to.to) {
+    case 'exile': case 'exile_linked_to_source': return 'exile it';
+    case 'exile_until_source_leaves': return `exile it until ${source} leaves the battlefield`;
+    case 'owner_hand': return 'return it to its owner’s hand';
+    case 'owner_library_top': return 'put it on top of its owner’s library';
+    case 'owner_library_bottom': case 'owner_library_bottom_random': return 'put it on the bottom of its owner’s library';
+    case 'owner_library_shuffled': return 'shuffle it into its owner’s library';
+    case 'owner_graveyard': return 'put it into its owner’s graveyard';
+    default: return null;
+  }
+}
+
+/** CR 506.4, 508.1, 509.1: a combat rule, for one creature or (plural) a class. */
+export function requirement(rule: Requirement, plural: boolean): string {
+  if (typeof rule === 'object') {
+    const n = rule.additional_blocks;
+    return n === 1 ? 'can block an additional creature each combat' : `can block ${n} additional creatures each combat`;
+  }
+  switch (rule) {
+    case 'cant_attack': return 'can’t attack';
+    case 'cant_block': return 'can’t block';
+    case 'cant_attack_or_block': return 'can’t attack or block';
+    case 'cant_be_blocked': return 'can’t be blocked';
+    case 'can_block_only_flying': return 'can block only creatures with flying';
+    case 'attack_each_combat': return plural ? 'attack each combat if able' : 'attacks each combat if able';
+    case 'assign_combat_damage_with_toughness': return plural
+      ? 'assign combat damage equal to their toughness rather than their power'
+      : 'assigns combat damage equal to its toughness rather than its power';
+    case 'unlimited_blocks': return 'can block any number of creatures';
+    case 'attack_as_though_no_defender': return plural
+      ? 'can attack as though they didn’t have defender' : 'can attack as though it didn’t have defender';
+  }
+}
+
+/** CR 613.1: one layer change, or null when it cannot be said exactly. */
+export function changeText(change: Change, names: EffectNames, all: readonly Change[] = [change], plural = false): string | null {
+  const verb = (one: string, many: string) => plural ? many : one;
+  switch (change.change) {
+    case 'power_toughness': return `${signed(change.power)}/${signed(change.toughness)}`;
+    case 'set_power_toughness': {
+      const p = change.power, t = change.toughness;
+      return p != null && t != null ? `base power and toughness ${p}/${t}` : p != null ? `base power ${p}` : t != null ? `base toughness ${t}` : null;
+    }
+    case 'add_keywords':
+      return change.keywords.length ? `${verb('gains', 'gain')} ${list(change.keywords.map(keyword))}` : null;
+    case 'remove_all_abilities':
+      // Abilities this same effect grants stay (CR 613.1f).
+      return `${verb('loses', 'lose')} all ${change.except_own_grants && all.some((c) => c.change === 'add_keywords') ? 'other ' : ''}abilities`;
+    case 'set_colors':
+      return change.colors.length === 0 || (change.colors.length === 1 && change.colors[0] === 'C') ? `${verb('becomes', 'become')} colorless`
+        : change.colors.includes('C') ? null : `${verb('becomes', 'become')} ${list(change.colors.map(color))}`;
+    case 'add_types':
+      return change.kinds.length ? plural ? `are also ${list(change.kinds.map((kind) => PLURAL[kind]))}` : `is also ${list(change.kinds.map((kind) => article(kind)))}` : null;
+    case 'subtypes': {
+      if (!change.subtypes.length) return null;
+      const family = change.family === 'creature' ? 'creature' : 'land';
+      // Subtypes are not pluralized (Elf, Elves): several objects read "each".
+      return change.op === 'add' ? `${verb('is', 'each is')} also ${article(change.subtypes.join(' '))}`
+        : `${family} type${change.subtypes.length > 1 ? 's are' : ' is'} ${change.subtypes.join(' ')}`;
+    }
+    case 'all_creature_types': return `${verb('has', 'have')} all creature types`;
+    case 'controller': return change.player === names.viewer ? 'under your control' : `controlled by ${names.player(change.player)}`;
+  }
+}
+
+/** CR 601.2, 305.1: who may play which cards, and from where. */
+function playPermission(effect: Arm<'play_permission'>, names: EffectNames): string | null {
+  const who = effect.origin.controller;
+  const verb = effect.action === 'play' ? 'play' : 'cast';
+  const zone = effect.zone ?? 'exile';
+  const filter = effect.filter?.length ? effect.filter : null;
+  // Only cards still where the permission finds them count: one already
+  // played or moved away is gone (CR 400.7), and with none left the
+  // permission reads as generic text.
+  const n = effect.targets.filter((target) => target.current !== null).length;
+  const subject = `${names.player(who)} may ${verb}`;
+  if (effect.targets.length > 0 && !filter) {
+    if (n === 0) return null;
+    // CR 400.7: the permitted player's own graveyard (core casting.rs).
+    return zone === 'exile' ? `${subject} ${n === 1 ? 'an exiled card' : `${n} exiled cards`}`
+      : `${subject} ${n === 1 ? 'a card' : `${n} cards`} from ${own(who, names)} graveyard`;
+  }
+  if (effect.targets.length === 0 && filter) {
+    const noun = nounPhrase(filter, effect.action === 'cast' ? 'spells' : 'cards', names, who);
+    if (!noun) return null;
+    return `${subject} ${noun} from ${zone === 'exile' ? 'exile' : `${own(who, names)} graveyard`}`;
+  }
+  return null;
+}
+
+const PLURAL: Record<CardKind, string> = {
+  land: 'lands', creature: 'creatures', instant: 'instants', sorcery: 'sorceries',
+  enchantment: 'enchantments', artifact: 'artifacts', planeswalker: 'planeswalkers',
+};
+
+/** A plural noun phrase for a simple predicate ("green creatures", "instant
+ * or sorcery spells"), or null for any atom it cannot say exactly. `base`
+ * is the noun when no card type is named. */
+export function nounPhrase(pred: Pred, base: 'sources' | 'spells' | 'cards', names: EffectNames, controller: number): string | null {
+  const before: string[] = [], subtypes: string[] = [], after: string[] = [], kinds: CardKind[] = [];
+  let either: string | null = null, token = false;
+  for (const atom of pred) {
+    switch (atom.atom) {
+      case 'type': kinds.push(atom.kind); break;
+      case 'any_type': if (either !== null || !atom.kinds.length) return null; either = atom.kinds.join(' or '); break;
+      case 'not_type': before.push(`non${atom.kind}`); break;
+      case 'subtype': subtypes.push(atom.subtype); break;
+      case 'not_subtype': before.push(`non-${atom.subtype}`); break;
+      case 'legendary': case 'basic': case 'tapped': case 'untapped': case 'attacking': case 'blocking': before.push(atom.atom); break;
+      case 'not_legendary': before.push('nonlegendary'); break;
+      case 'not_basic': before.push('nonbasic'); break;
+      case 'color': before.push(color(atom.color)); break;
+      case 'not_color': if (atom.color === 'C') return null; before.push(`non${color(atom.color)}`); break;
+      case 'token': token = true; break;
+      case 'not_token': before.push('nontoken'); break;
+      case 'keyword': after.push(`with ${keyword(atom.keyword)}`); break;
+      case 'not_keyword': after.push(`without ${keyword(atom.keyword)}`); break;
+      case 'named': after.push(`named ${atom.name}`); break;
+      case 'controlled_by': {
+        const who = controllerOf(atom.player, { controller });
+        if (who === null) return null;
+        after.push(controls(who, names));
+        break;
+      }
+      default: return null;
+    }
+  }
+  // Several type atoms are one conjunction ("artifact creatures"); a
+  // disjunction beside them would not read as one noun.
+  if (either !== null && kinds.length) return null;
+  const head = [...subtypes, ...(either !== null ? [either] : []), ...kinds];
+  const last = kinds.at(-1);
+  const noun = token ? [...head, 'tokens'].join(' ')
+    : base === 'sources' && last && either === null ? [...subtypes, ...kinds.slice(0, -1), PLURAL[last]].join(' ')
+    : [...head, base].join(' ');
+  return [...before, noun, ...after].join(' ');
+}
+
+function playerAction(action: Arm<'player_restriction'>['action']): string {
+  switch (action) {
+    case 'gain_life': return 'can’t gain life';
+    case 'lose_life': return 'can’t lose life';
+    case 'lose_game': return 'can’t lose the game';
+    case 'win_game': return 'can’t win the game';
+  }
+}
+
+function damageKind(kind: Arm<'prevent_damage'>['kind']): string {
+  return kind === 'combat' ? 'combat ' : kind === 'noncombat' ? 'noncombat ' : '';
+}
+
+function keyword(name: Keyword): string {
+  if (name === 'protection_from_each_color') return 'protection from each color';
+  if (name === 'protection_from_everything') return 'protection from everything';
+  return name.replaceAll('_', ' ');
+}
+
+const COLORS: Record<Color, string> = { W: 'white', U: 'blue', B: 'black', R: 'red', G: 'green', C: 'colorless' };
+function color(c: Color): string { return COLORS[c]; }
+
+function playerList(players: readonly number[], names: EffectNames): string {
+  return players.map((player) => names.player(player)).join(', ');
+}
+
+/** "you control" / "Seat 2 controls", mid-sentence. */
+function controls(player: number, names: EffectNames): string {
+  return player === names.viewer ? 'you control' : `${names.player(player)} controls`;
+}
+
+/** The subject's own: "your" or "their". */
+function own(player: number, names: EffectNames): string {
+  return player === names.viewer ? 'your' : 'their';
+}
+
+function possessive(player: number, names: EffectNames): string {
+  return player === names.viewer ? 'your' : `${names.player(player)}’s`;
+}
+
+/** An exact integer with its sign: `+3`, `−2`, `+0`. */
+function signed(n: string): string {
+  return n.startsWith('-') ? `−${n.slice(1)}` : `+${n}`;
+}
+
+function article(noun: string): string {
+  return `${/^[aeiou]/i.test(noun) ? 'an' : 'a'} ${noun}`;
+}
+
+function list(items: readonly string[]): string {
+  return items.length <= 2 ? items.join(' and ') : `${items.slice(0, -1).join(', ')} and ${items.at(-1)}`;
+}
+
+function capital(text: string): string {
+  return text ? text[0]!.toUpperCase() + text.slice(1) : text;
+}
+
+function lower(text: string): string {
+  // Player names keep their capital: "until Seat 2's next turn".
+  return text ? text[0]!.toLowerCase() + text.slice(1) : text;
+}

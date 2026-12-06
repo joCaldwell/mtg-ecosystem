@@ -209,6 +209,8 @@ export interface PlayTableModel {
   /** `full` shows every hand card whole, such as while choosing a mulligan;
    * otherwise each card shows through its type line and rises on hover. */
   readonly handReveal?: 'peek' | 'full';
+  /** Ongoing effects the rules host reports, in its order. */
+  readonly effects?: readonly PlayEffect[];
 }
 
 /** Where a drop lands: a zone, optionally a lane, before a card or at the end. */
@@ -319,6 +321,85 @@ export interface PlaySettings {
   readonly activation: 'click' | 'double';
 }
 
+/** When an ongoing effect ends, for grouping: this turn, this combat, at a
+ * player's next turn, once a condition stops holding, or not on its own. */
+export type PlayEffectEnds = 'turn' | 'combat' | 'until' | 'while' | 'ongoing';
+
+/** The display order of effect groups. */
+export const PLAY_EFFECT_ENDS: readonly PlayEffectEnds[] = ['turn', 'combat', 'until', 'while', 'ongoing'];
+
+/** One ongoing effect, as plain display data the host renders from its
+ * rules source. */
+export interface PlayEffect {
+  readonly id: string;
+  /** What it does, tersely: `+3/+3`, `Can't attack or block`. */
+  readonly text: string;
+  /** Its source; `id` is the source's card on the table, when it is there. */
+  readonly source: { readonly name: string; readonly image?: string | null; readonly id?: string | null };
+  /** What it applies to, after the source's name: `Baneslayer Angel`, `everyone`. */
+  readonly affects?: string | null;
+  readonly ends: PlayEffectEnds;
+  /** Its group heading: `This turn`, `Until Seat 2's next turn`. */
+  readonly endsLabel: string;
+  /** The same, inline: `this turn`. */
+  readonly duration: string;
+  /** Applies nothing yet. */
+  readonly pending?: boolean;
+  /** The cards and seats it applies to. */
+  readonly cards?: readonly string[];
+  readonly seats?: readonly string[];
+  /** It applies to the whole table rather than to cards or players. */
+  readonly table?: boolean;
+}
+
+/** Effects by when they end, in display order: groups follow
+ * `PLAY_EFFECT_ENDS`, then each heading's first appearance. */
+export function groupEffects(effects: readonly PlayEffect[]): { readonly label: string; readonly effects: readonly PlayEffect[] }[] {
+  const groups = new Map<string, { ends: PlayEffectEnds; label: string; effects: PlayEffect[] }>();
+  for (const effect of effects) {
+    const key = `${effect.ends}\u0000${effect.endsLabel}`;
+    const group = groups.get(key) ?? { ends: effect.ends, label: effect.endsLabel, effects: [] };
+    group.effects.push(effect);
+    groups.set(key, group);
+  }
+  return [...groups.values()].sort((a, b) => PLAY_EFFECT_ENDS.indexOf(a.ends) - PLAY_EFFECT_ENDS.indexOf(b.ends))
+    .map(({ label, effects }) => ({ label, effects }));
+}
+
+/** The board that shows an effect: the first battlefield holding a card it
+ * applies to (or its source), else the first player it applies to. Null is
+ * the viewer's own board; undefined, no board. */
+export function effectBoard(model: PlayTableModel, effect: PlayEffect): string | null | undefined {
+  const boards = boardSeats(model);
+  for (const id of [...(effect.cards ?? []), ...(effect.source.id ? [effect.source.id] : [])]) {
+    const seat = boards.get(id);
+    if (seat !== undefined) return seat === ownSeat(model) ? null : seat;
+  }
+  const seats = model.opponents ?? [];
+  for (const id of effect.seats ?? []) {
+    if (id === ownSeat(model)) return null;
+    const seat = seats.find((s) => s.id === id);
+    if (seat?.battlefield && !seat.out) return seat.id;
+  }
+  return undefined;
+}
+
+/** The player's own chip id in the band. */
+function ownSeat(model: PlayTableModel): string {
+  return model.player.id ?? 'player';
+}
+
+/** Each battlefield card's board, by card id: the player's own chip id or a seat's. */
+export function boardSeats(model: PlayTableModel): Map<string, string> {
+  const boards = new Map<string, string>();
+  const add = (seat: string) => (card: PlayCard) => { boards.set(card.id, seat); card.attachments?.forEach(add(seat)); };
+  for (const row of model.battlefield) for (const lane of row) lane.cards.forEach(add(ownSeat(model)));
+  for (const seat of model.opponents ?? []) {
+    for (const row of seat.battlefield ?? []) for (const lane of row) lane.cards.forEach(add(seat.id));
+  }
+  return boards;
+}
+
 export interface PlayDrawer {
   readonly open: boolean;
   readonly title: string;
@@ -330,6 +411,8 @@ export interface PlayDrawer {
   /** The host's own controls name, switch and close the drawer: no head or
    * close button and no outline; its surface lifts it off the table. */
   readonly bare?: boolean;
+  /** The drawer's element id, for the control that opens it. */
+  readonly id?: string;
 }
 
 /** What a read-only seat offers: previews only. Clicks are handled as

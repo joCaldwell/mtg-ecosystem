@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { Decision } from '@multiverse/game-server-sdk';
-import { bindingKey, completeDecision, decisionSurface, draftError, emptyDraft, reconcileDraft, reorderDraft, toggleDraft, type DecisionRequest, type LocalControl } from '../web/src/decisions/controls.ts';
+import { bindingKey, completeDecision, triggerSaw, decisionSurface, draftError, emptyDraft, reconcileDraft, reorderDraft, toggleDraft, type DecisionRequest, type LocalControl } from '../web/src/decisions/controls.ts';
 import { parseQuantity } from '../web/src/decisions/quantity.ts';
 import { liveDecisionBinding, originalDecisionIntent, type LiveDecisionDraft } from '../web/src/session/live-decision.ts';
 
@@ -211,4 +211,17 @@ test('distribute and payment preserve exact quantities, bounds, gates and finish
   const spend: Decision = { ...pay, shape: { shape: 'pay', cost, pool, step: { step: 'spend' } } };
   assert.deepEqual(completeValues(spend, [['U', '1'], ['C', '9007199254740993']]), { answer: 'pay', pay: { step: 'spend', unrestricted: { U: '1', C: '9007199254740993' } } });
   assert.equal(completeValues(spend, [['U', '0'], ['C', '9007199254740994']]), null);
+});
+
+test('trigger choices say what each trigger saw from its event reads', () => {
+  type Label = NonNullable<Parameters<typeof triggerSaw>[0]>;
+  const label = (event_reads: unknown[]) => ({ text: 'Structural', event_reads }) as unknown as Label;
+  const nameOf = (handle: string) => ({ x: 'Placeholder X', s: 'Placeholder Spell' } as Record<string, string>)[handle] ?? null;
+  assert.equal(triggerSaw(label([{ kind: 'object', object: 'x', role: 'entered' }]), nameOf), 'saw Placeholder X enter');
+  assert.equal(triggerSaw(label([{ kind: 'object', object: 'gone', role: 'died', gone: true }]), nameOf), 'saw a card die');
+  assert.equal(triggerSaw(label([{ kind: 'object', object: 'x', role: 'entered' }, { kind: 'object', object: 'x', role: 'entered' },
+    { kind: 'player', player: 1, role: 'controller' }, { kind: 'amount', amount: '2' }, { kind: 'stack', stack: 's' }]), nameOf),
+    'saw Placeholder X enter, saw Placeholder Spell');
+  assert.equal(triggerSaw(label([]), nameOf), null);
+  assert.equal(triggerSaw(undefined, nameOf), null);
 });

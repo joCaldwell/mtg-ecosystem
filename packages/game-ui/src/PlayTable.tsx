@@ -1,7 +1,7 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from 'react';
 import { PLAY_DRAG_TYPE, PlayContext, usePlay, type PlayContextValue } from './play-context.ts';
 import { useDrop } from './play-drop.tsx';
-import { attachmentTree, bandSeats, decodeHandles, fitLane, groupCards, guardAdapter, liveSelection, viewerModel, type PlayAdapter, type PlayCard, type PlayDrawer, type PlayFace, type PlayLane, type PlayMenuItem, type PlayMenuTarget, type PlayPile, type PlaySeat, type PlaySettings, type PlayTableModel, type PlayZone } from './play-model.ts';
+import { attachmentTree, bandSeats, boardSeats, decodeHandles, fitLane, groupCards, guardAdapter, liveSelection, viewerModel, type PlayAdapter, type PlayCard, type PlayDrawer, type PlayEffect, type PlayFace, type PlayLane, type PlayMenuItem, type PlayMenuTarget, type PlayPile, type PlaySeat, type PlaySettings, type PlayTableModel, type PlayZone } from './play-model.ts';
 import { PlayCounterPanel } from './PlayCounters.tsx';
 import { PlayCardView, PlayFaceView, preloadFaces } from './PlayCard.tsx';
 import { PlaySeatView } from './PlaySeat.tsx';
@@ -53,6 +53,10 @@ export interface PlayTableProps {
    * only: the table never asks the host to keep it. */
   focus?: string | null | undefined;
   onFocusChange?: ((seat: string | null) => void) | undefined;
+  /** An effect to light: its source and the cards it applies to stand out
+   * and the rest of the table dims; a seat whose board is not shown lights
+   * its chip when it holds one of them or the effect applies to its player. */
+  highlight?: PlayEffect | null | undefined;
 }
 
 interface Hovered { card: PlayCard; element: HTMLElement; reference?: boolean | undefined }
@@ -66,7 +70,7 @@ interface MenuState {
  * panel, hover preview, card menu and side drawer. The host supplies the
  * model and decides what every gesture means. */
 export function PlayTable({ model: given, adapter: host, settings, selected, onSelectionChange, onHoverChange, alternate = false, renderText,
-  label = 'Table', prompt, overlay, overlayAnchor, overlayPlacement = 'pile', onOverlayDismiss, dockHeight = 320, drawer, focus, onFocusChange }: PlayTableProps) {
+  label = 'Table', prompt, overlay, overlayAnchor, overlayPlacement = 'pile', onOverlayDismiss, dockHeight = 320, drawer, focus, onFocusChange, highlight }: PlayTableProps) {
   // The table as this viewer may see and use it: each card by its own seat.
   const view = useMemo(() => viewerModel(host, given), [host, given]);
   const model = view.model, actable = view.actable;
@@ -233,10 +237,16 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
     setCounters({ id, ids, element: card });
   }, [actable]);
 
+  const effectLit = useMemo(() => {
+    if (!highlight) return undefined;
+    const roles = new Map<string, 'source' | 'target'>((highlight.cards ?? []).map((id) => [id, 'target']));
+    if (highlight.source.id) roles.set(highlight.source.id, 'source');
+    return (id: string) => roles.get(id);
+  }, [highlight]);
   const context = useMemo<PlayContextValue>(() => ({
     adapter, settings, selected, select, hover, openMenu, openPileMenu, dragging, draggingStack, setDragging, over, setOver, openCounters,
-    counting: counters?.id ?? null, renderText, actable,
-  }), [adapter, settings, selected, select, hover, openMenu, openPileMenu, dragging, draggingStack, setDragging, over, openCounters, counters, renderText, actable]);
+    counting: counters?.id ?? null, renderText, actable, lit: effectLit,
+  }), [adapter, settings, selected, select, hover, openMenu, openPileMenu, dragging, draggingStack, setDragging, over, openCounters, counters, renderText, actable, effectLit]);
 
   // Size cards from the measured layout box and what is on the table.
   const layout = useRef<HTMLDivElement>(null);
@@ -261,6 +271,18 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
   const shownSeat = opening ? undefined : access.find(({ seat }) => seat.id === focusId && seat.battlefield && !seat.out);
   const seats = useMemo(() => bandSeats(model, shownSeat?.seat.id, opening).map((entry) => ({ ...entry, readOnly: view.readOnly(entry.seat.id) })),
     [model, shownSeat, opening, view]);
+  // The chips an effect lights: its players', and each board not shown that
+  // holds its source or a card it applies to.
+  const litSeats = useMemo(() => {
+    if (!highlight) return null;
+    const boards = boardSeats(model), showing = shownSeat?.seat.id ?? model.player.id ?? 'player';
+    const seats = new Set(highlight.seats ?? []);
+    for (const id of [...(highlight.cards ?? []), ...(highlight.source.id ? [highlight.source.id] : [])]) {
+      const board = boards.get(id);
+      if (board !== undefined && board !== showing) seats.add(board);
+    }
+    return seats;
+  }, [highlight, model, shownSeat]);
   const fit = useMemo(() => {
     if (!box) return null;
     const rows = (shownSeat?.seat.battlefield ?? model.battlefield).map((row) => row.map((lane) => fitLane(lane.cards)));
@@ -297,9 +319,10 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
     // A card already shown about as large as its preview would be (often
     // the opening hand, a large look) gets none, judged by the measured
     // sizes, unless the preview adds something: counters, marks, facts,
-    // attachments, a face-down card's face the viewer may see or, with
+    // ongoing effects, attachments, a face-down card's face the viewer may see or, with
     // Shift, its other face. A reference shows no card, so always gets one.
-    const adds = Boolean(shown.reference || live.counters?.length || live.marks?.length || live.facts?.length || attachmentTree(live).length
+    const adds = Boolean(shown.reference || live.counters?.length || live.marks?.length || live.facts?.length
+      || model.effects?.some((effect) => effect.cards?.includes(live.id)) || attachmentTree(live).length
       || (live.faceDown && live.hiddenFace) || (alternate && live.otherFace));
     if (width < card.width * PREVIEW_GAIN && !adds) { setDock(null); return; }
     // Collisions use the rendered preview's height once it has one (measured
@@ -378,7 +401,8 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
   const hand = <HandView hand={model.hand} scroll={fit?.handScroll ?? false} inPlay={!opening} />;
   return <PlayContext.Provider value={context}>
     <div ref={root} tabIndex={-1} className={`${surface.surface} ${styles.table}`} role="region" aria-label={label} data-play-table=""
-      data-dragging={dragging ? '' : undefined} data-drawer={drawer?.open || undefined} onPointerOver={pointerOver}
+      data-dragging={dragging ? '' : undefined} data-drawer={drawer?.open || undefined} data-highlight={highlight ? '' : undefined}
+      onPointerOver={pointerOver}
       onKeyDown={(e) => {
         // Escape closes an open overlay first, then clears the selection,
         // then returns to the viewer's board.
@@ -398,7 +422,7 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
           style={{ '--game-seat': `var(--game-seat-${matTone.current})` } as CSSProperties} />
         {seats.length > 0 && <div className={styles.seats} role="group" aria-label="Players" data-scroll={fit?.seatScroll || undefined}>
           {seats.map(({ seat, shown, readOnly, self, player, handle }, i) => <PlaySeatView key={seat.id} seat={seat}
-            width={fit?.seatWidths[i]} lit={lit === seat.id} self={self} shown={shown} readOnly={readOnly} handle={handle}
+            width={fit?.seatWidths[i]} lit={lit === seat.id || Boolean(litSeats?.has(seat.id))} self={self} shown={shown} readOnly={readOnly} handle={handle}
             // The viewer's chip returns to their own board; another shown board's chip unshows it.
             onShow={shown && (self || player) ? undefined : self || shown ? () => setFocus(null) : seat.battlefield && !seat.out ? () => setFocus(seat.id) : undefined} />)}
         </div>}
@@ -429,7 +453,7 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
         {overlay && <div ref={overlayRef} className={styles.overlay} data-dock={overlayPlacement === 'dock' || undefined}
           style={overlayBox ?? { opacity: 0 }}>{overlay}</div>}
       </div>
-      {drawer?.open && <aside className={styles.drawer} aria-label={drawer.title} data-bare={drawer.bare || undefined}>
+      {drawer?.open && <aside id={drawer.id} className={styles.drawer} aria-label={drawer.title} data-bare={drawer.bare || undefined}>
         {!drawer.bare && <header className={styles.drawerHead}>
           <h2>{drawer.title}</h2>
           <button type="button" className={styles.close} aria-label={`Close ${drawer.title}`} onClick={drawer.onClose}><PlayIcon name="close" /></button>
@@ -437,7 +461,7 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
         <div className={styles.drawerBody} data-fill={drawer.fill || undefined}>{drawer.content}</div>
       </aside>}
       {live && dock && !dragging && !menu && !counters && <PlayPreview key={live.id} card={live} dock={dock} alternate={alternate}
-        textOnly={settings.textCards} onHold={hold}
+        textOnly={settings.textCards} effects={model.effects} onHold={hold}
         onMeasure={(height) => setFrameHeight((prev) => prev?.id === live.id && prev.height === height ? prev : { id: live.id, height })} />}
       {menu && menuItems.length > 0 && <PlayMenu key={`${menu.target.id}:${menu.x}:${menu.y}`} label={menuLabel}
         items={withPanels(menuItems, () => { pendingCounters.current = menu.target; })}

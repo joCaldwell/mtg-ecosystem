@@ -1,0 +1,121 @@
+import { expect, test, type Page } from '@playwright/test';
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { PRESENTATION_PRODUCER_SHA256, PRESENTATION_SCHEMA_SHA256 } from '../../node_modules/@multiverse/game-server-sdk/generated/presentation-identity.ts';
+import opening from '../current-opening.ts';
+import type { SeatResume } from '@multiverse/game-server-sdk';
+
+// Synthetic ongoing effects over the permitted opening capture, with two
+// commanders and a land moved onto the battlefield. Proves display and
+// lighting only, never that core would create these effects.
+test.use({ trace: 'off', screenshot: 'off', video: 'off' });
+const catalog = JSON.parse(readFileSync(new URL('../../../game-engine/tests/fixtures/expected-match-ir.json', import.meta.url), 'utf8'));
+const deck = { commander: catalog.definitions[0].oracle_id, cards: [{ oracle_id: catalog.definitions[0].oracle_id, count: 99 }] };
+const identity = { protocol_version: 2, match_id: opening.resume.match_id, engine_build_id: opening.resume.engine_build_id, server_build_id: opening.resume.server_build_id, catalog_sha256: opening.resume.catalog_sha256 };
+// The producer's exact metadata for this capture, so cards carry their names.
+const presentation = readFileSync(new URL('../../fixtures/foundations-opening/presentation.json', import.meta.url));
+const presentationSha = createHash('sha256').update(presentation).digest('hex');
+// EFFECTS_SHOTS=<dir> saves review screenshots (and lets card art load).
+const shots = process.env.EFFECTS_SHOTS;
+
+async function host(page: Page) {
+  const read = structuredClone(opening.resume) as SeatResume;
+  if (read.state.status !== 'available') throw Error('fixture');
+  const view = read.state.observation.view;
+  view.setup = null;
+  read.state.observation.decision = null;
+  read.state.observation.decision_context = null;
+  view.turn.step = 'precombat_main';
+  const mine = 'v0-o0', theirs = 'v0-o8', land = 'v0-o1';
+  for (const object of view.objects) if ([mine, theirs, land].includes(object.handle)) object.zone = { zone: 'battlefield' };
+  view.players[0]!.hand_count -= 1;
+  const by = (handle: string) => {
+    const object = view.objects.find((o) => o.handle === handle)!;
+    return { source: { announced: handle, current: handle }, oracle_id: object.oracle_id, controller: object.controller };
+  };
+  const now = view.turn.number;
+  view.effects = [
+    { effect: 'continuous', handle: 'fx-pump', origin: by(theirs), targets: [{ announced: mine, current: mine }],
+      changes: [{ change: 'power_toughness', power: '2', toughness: '2' }, { change: 'add_keywords', keywords: ['flying'] }],
+      duration: { duration: 'end_of_turn', turn: now } },
+    { effect: 'damage_cant_be_prevented', handle: 'fx-unpreventable', origin: by(theirs), kind: 'all', duration: { duration: 'end_of_turn', turn: now } },
+    { effect: 'prevent_damage', handle: 'fx-fog', origin: by(land), kind: 'combat', duration: { duration: 'end_of_combat', turn: now } },
+    { effect: 'combat_prohibition', handle: 'fx-pacify', origin: by(mine), affects: { scope: 'target', target: { announced: theirs, current: theirs } },
+      restriction: 'cant_block', duration: { duration: 'until_turn_of', player: 0 } },
+    { effect: 'regeneration_shield', handle: 'fx-shield', origin: by(land), target: { announced: mine, current: mine },
+      duration: { duration: 'as_long_as', pending: false, cond: { cond: 'satisfies', object: { ref: 'source' }, filter: [{ atom: 'untapped' }] } } },
+    { effect: 'player_restriction', handle: 'fx-life', origin: by(mine), players: [1, 2, 3], action: 'gain_life', duration: { duration: 'indefinite' } },
+  ];
+  await page.route('**/client-config.json', route => route.fulfill({ json: { client_config_version: 1, server_origin: 'http://127.0.0.1:18741' } }));
+  await page.route(`**/presentation/${presentationSha}.json`, route => route.fulfill({ body: presentation, contentType: 'application/json' }));
+  if (!shots) await page.route('https://cards.scryfall.io/**', route => route.fulfill({ status: 503 }));
+  await page.route('**/v1/**', async route => {
+    const incoming = route.request(), path = new URL(incoming.url()).pathname;
+    if (path.endsWith('/manifest')) { await route.fulfill({ json: { ...identity, profile: opening.profile, decks: [deck, deck, deck, deck], starting_player: 0, catalog } }); return; }
+    if (path.endsWith('/presentation')) {
+      await route.fulfill({ json: { catalog_sha256: read.catalog_sha256, path: `/presentation/${presentationSha}.json`, presentation_schema_sha256: PRESENTATION_SCHEMA_SHA256,
+        presentation_sha256: presentationSha, presentation_version: 1, producer_sha256: PRESENTATION_PRODUCER_SHA256 } }); return;
+    }
+    if (path.endsWith('/resume')) { await route.fulfill({ json: read }); return; }
+    if (path.endsWith('/events')) { await route.fulfill({ json: { protocol_version: 2, entries: [], next: new URL(incoming.url()).searchParams.get('after') ?? read.next, has_more: false } }); return; }
+    await route.fulfill({ status: 404, json: {} });
+  });
+  await page.goto('/join');
+  await page.getByLabel('Single-seat bootstrap file').setInputFiles({ name: 'synthetic-seat.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({ ...identity, bootstrap_version: 1, server_origin: 'http://127.0.0.1:18741', viewer: 0, capability: 'a'.repeat(64) })) });
+  await expect(page.getByRole('heading', { name: 'Connected · Seat 1', exact: true })).toBeVisible();
+  await page.getByRole('link', { name: 'Open live table' }).click();
+}
+
+test('the Effects tab groups ongoing effects, lights what each touches and shows its board', async ({ page }, info) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await host(page);
+  const toggle = page.getByRole('button', { name: 'Effects: 6', exact: true });
+  // The panel starts open, named by its control.
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  const panel = page.locator(`[id="${await toggle.getAttribute('aria-controls')}"]`);
+  await expect(panel).toHaveAttribute('aria-label', 'Effects');
+  await expect(page.getByRole('heading', { level: 3 })).toHaveText(['This turn', 'This combat', 'Until your next turn', 'While Plains is untapped', 'Ongoing']);
+  const pump = page.locator('[data-effect-id="fx-pump"]');
+  await expect(pump).toContainText('+2/+2, gains flying');
+  await expect(pump).toContainText('Yargle and Multani → Isamaru, Hound of Konda');
+  await expect(page.locator('[data-effect-id="fx-unpreventable"]')).toContainText('Damage can’t be prevented');
+  await expect(page.locator('[data-effect-id="fx-pacify"]')).toContainText('Can’t block');
+  await expect(page.locator('[data-effect-id="fx-life"]')).toContainText('Can’t gain lifeIsamaru, Hound of Konda → Seat 2, Seat 3, Seat 4');
+  // Settle transitions and art before each review shot.
+  const shoot = async (name: string) => { if (shots && info.project.name === 'chromium') { await page.waitForTimeout(400); await page.screenshot({ path: `${shots}/${name}.png` }); } };
+  await shoot('effects-tab');
+
+  // Hover lights the target on this board and the source's seat chip; the rest dims.
+  await pump.hover();
+  const isamaru = page.locator('[data-play-card][data-lit]');
+  await expect(isamaru).toHaveCount(1);
+  await expect(page.locator('[data-play-seat="seat:1"][data-lit]')).toHaveCount(1);
+  await expect(page.locator('[data-play-card]:not([data-lit])').first()).toHaveCSS('opacity', '0.28');
+  await shoot('effects-tab-hovered');
+
+  // Clicking an effect whose card is on another board shows that board.
+  await page.locator('[data-effect-id="fx-pacify"]').click();
+  await expect(page.getByRole('button', { name: 'Show Seat 2\'s board' })).toHaveAttribute('aria-pressed', 'true');
+
+  // Leaving the list clears the lighting.
+  await page.mouse.move(0, 0);
+  await expect(page.locator('[data-play-card][data-lit]')).toHaveCount(0);
+  await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  await expect(panel).toHaveCount(0);
+});
+
+test('the inspector lists a card\'s effects with source and duration', async ({ page }, info) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await host(page);
+  await page.locator('[data-play-card]').filter({ hasText: /Isamaru/ }).first().hover();
+  // The hover preview is presentational (aria-hidden); its list is found by label.
+  const lines = page.locator('ul[aria-label="Effects"]');
+  await expect(lines).toBeVisible();
+  await expect(lines.locator('li')).toHaveCount(2);
+  await expect(lines).toContainText('+2/+2, gains flying');
+  await expect(lines).toContainText('Yargle and Multani · this turn');
+  await expect(lines).toContainText('Regeneration shield');
+  await expect(lines).toContainText('Plains · while Plains is untapped');
+  if (shots && info.project.name === 'chromium') { await page.waitForTimeout(400); await page.screenshot({ path: `${shots}/inspector.png` }); }
+});
