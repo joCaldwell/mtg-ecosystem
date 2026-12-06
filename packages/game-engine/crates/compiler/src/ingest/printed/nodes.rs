@@ -122,7 +122,12 @@ impl<'a> BlockNodes<'a> {
                 let PrintedNode::Recorded(node) = node else {
                     return None;
                 };
-                let term = node.path.strip_prefix("/costs/")?.parse().ok()?;
+                let term = node
+                    .path
+                    .strip_prefix("/costs/")
+                    .or_else(|| node.path.strip_prefix("/keywords/0/cost/"))?
+                    .parse()
+                    .ok()?;
                 let [TokenRun([line, start, end])] = node.span.as_slice() else {
                     return None;
                 };

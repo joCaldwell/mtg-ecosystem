@@ -1,6 +1,7 @@
 /** How one account likes the live table shown, in this browser only and
  * keyed like phase stops (priority-stops.ts): whether the Effects panel
- * opens while there are effects (it does until closed) and whether ongoing
+ * opens by itself when effects begin (the Settings switch, on by default;
+ * stored as open or closed) and whether ongoing
  * effects are marked on cards and players (off by default). Without an
  * account, or with unreadable or blocked storage, a choice lasts for this
  * page only. */

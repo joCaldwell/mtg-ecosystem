@@ -114,7 +114,7 @@ fn lower_clause(
         return Ok(cond);
     }
     let history = match site.at {
-        ReadAt::Source => turn_facts::lower(clause),
+        ReadAt::Source => turn_facts::lower(clause, site.reject)?,
         ReadAt::Resolution => turn_facts::resolving(clause, || {
             site.resolved
                 .map(|resolved| resolved(&format!("{path}/who")))
@@ -127,17 +127,29 @@ fn lower_clause(
     };
     if let Some(turn_facts::Check { query, cmp, value }) = history {
         if site.at == ReadAt::Source
-            && matches!(
-                clause,
-                C::Attacked(_) | C::LifeChange(_) | C::PlayerActionHistory(_) | C::CastCount(_)
-            )
             && let Some(resolved) = site.resolved
         {
-            require(
-                site,
-                resolved(&format!("{path}/who"))? == Some(site.you.clone()),
-                "who",
-            )?;
+            let reading = match clause {
+                C::Attacked(_) | C::CastCount(_) => Some(("who", true)),
+                C::LifeChange(_) | C::PlayerActionHistory(_) => {
+                    Some(("who", query.player == kir::HistoryPlayer::Controller))
+                }
+                C::ZoneChangeHistory(move_) if move_.controller_at_move.is_some() => Some((
+                    "controllerAtMove",
+                    query.player == kir::HistoryPlayer::Controller,
+                )),
+                _ => None,
+            };
+            if let Some((field, controller)) = reading {
+                // The account binds "you". An existential names a domain
+                // of recorded actors, with no scalar player to bind.
+                let expected = controller.then(|| site.you.clone());
+                require(
+                    site,
+                    resolved(&format!("{path}/{field}"))? == expected,
+                    field,
+                )?;
+            }
         }
         return Ok(query.compare(cmp, value));
     }

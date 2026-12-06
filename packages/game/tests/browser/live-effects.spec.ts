@@ -23,7 +23,10 @@ async function host(page: Page, effects = true) {
   if (read.state.status !== 'available') throw Error('fixture');
   const view = read.state.observation.view;
   view.setup = null;
-  read.state.observation.decision = null;
+  // A discard asks from the row above the hand, so the row has a place to measure.
+  const discard = view.objects.find((object) => object.zone.zone === 'hand' && object.owner === 0)!.handle;
+  read.state.observation.decision = { player: 0, token: 'synthetic-effects', reason: { reason: 'discard' }, candidates: [{ candidate: 'object', object: discard }],
+    shape: { shape: 'pick', slots: [{ role: { role: 'choice' }, subject: null, allowed: [0], min: 1, max: 1, repeat: false }], rules: [] } };
   read.state.observation.decision_context = null;
   view.turn.step = 'precombat_main';
   const mine = 'v0-o0', theirs = 'v0-o8', land = 'v0-o1';
@@ -75,13 +78,24 @@ test('the Effects tab groups ongoing effects, lights what each touches and shows
   await expect(toggle).toHaveAttribute('aria-expanded', 'true');
   const panel = page.locator(`[id="${await toggle.getAttribute('aria-controls')}"]`);
   await expect(panel).toHaveAttribute('aria-label', 'Effects');
-  await expect(page.getByRole('heading', { level: 3 })).toHaveText(['This turn', 'This combat', 'Until your next turn', 'While Plains is untapped', 'Ongoing']);
+  // A row per group, its count beside it; each folds.
+  const groups = ['This turn', 'This combat', 'Until your next turn', 'While Plains is untapped', 'Ongoing'];
+  await expect(page.getByRole('heading', { level: 3 })).toHaveText(groups.map((group) => new RegExp(`^${group}\\d+ effects?$`)));
   const pump = page.locator('[data-effect-id="fx-pump"]');
   await expect(pump).toContainText('+2/+2, gains flying');
   await expect(pump).toContainText('Yargle and Multani → Isamaru, Hound of Konda');
   await expect(page.locator('[data-effect-id="fx-unpreventable"]')).toContainText('Damage can’t be prevented');
   await expect(page.locator('[data-effect-id="fx-pacify"]')).toContainText('Can’t block');
-  await expect(page.locator('[data-effect-id="fx-life"]')).toContainText('Can’t gain lifeIsamaru, Hound of Konda → Seat 2, Seat 3, Seat 4');
+  await expect(page.locator('[data-effect-id="fx-life"]')).toContainText('Can’t gain life Isamaru, Hound of Konda → Seat 2, Seat 3, Seat 4');
+  // Other players' names take their seat's colour.
+  await expect(page.locator('[data-effect-id="fx-life"] span[style*="--game-panel-seat"]')).toHaveText(['Seat 2', 'Seat 3', 'Seat 4']);
+  // A group folds under its row and opens again.
+  const combat = page.getByRole('button', { name: /^This combat/ });
+  await combat.click();
+  await expect(combat).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.locator(`[id="${await combat.getAttribute('aria-controls')}"]`)).toBeHidden();
+  await combat.click();
+  await expect(combat).toHaveAttribute('aria-expanded', 'true');
   // Settle transitions and art before each review shot.
   const shoot = async (name: string) => { if (shots && info.project.name === 'chromium') { await page.waitForTimeout(400); await page.screenshot({ path: `${shots}/${name}.png` }); } };
   await shoot('effects-tab');
@@ -125,13 +139,15 @@ test('effect marks are off until turned on, then mark cards and players with a t
   await page.setViewportSize({ width: 1440, height: 900 });
   await host(page);
   const shoot = async (name: string) => { if (shots && info.project.name === 'chromium') { await page.waitForTimeout(400); await page.screenshot({ path: `${shots}/${name}.png` }); } };
-  const toggle = page.getByRole('button', { name: 'Marks', exact: true });
-  await expect(toggle).toHaveAttribute('aria-pressed', 'false');
   await expect(page.locator('[data-effect-mark]')).toHaveCount(0);
   await shoot('marks-off');
 
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  const toggle = page.getByRole('menuitemcheckbox', { name: 'Effect marks on cards and life', exact: true });
+  await expect(toggle).toHaveAttribute('aria-checked', 'false');
   await toggle.click();
-  await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+  await expect(toggle).toHaveAttribute('aria-checked', 'true');
+  await page.keyboard.press('Escape');
   // Isamaru: a raise and a regeneration shield; the other seats: no life gain.
   const isamaru = page.locator('[data-play-slot]').filter({ has: page.locator('[data-play-card]', { hasText: /Isamaru/ }) }).first();
   await expect(isamaru.locator('[data-effect-mark]')).toHaveCount(2);
@@ -164,6 +180,7 @@ test('effect marks are off until turned on, then mark cards and players with a t
   await page.locator('[data-play-seat="seat:1"] [data-effect-mark="fx-life"]').blur();
   await expect(tip).toHaveCount(0);
 
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await toggle.click();
   await expect(page.locator('[data-effect-mark]')).toHaveCount(0);
 });
@@ -181,7 +198,9 @@ test('with no effects the panel stays shut until asked for, and opens bare', asy
   await expect(panel).toHaveAttribute('aria-label', 'Effects');
   await expect(panel.locator('[data-effect-id]')).toHaveCount(0);
   await expect(panel).not.toContainText('None');
-  await panel.getByRole('button', { name: 'Close Effects' }).click();
+  // Bare like the playtester's: the bar's control closes it.
+  await expect(panel.getByRole('button', { name: 'Close Effects' })).toHaveCount(0);
+  await toggle.click();
   await expect(toggle).toHaveAttribute('aria-expanded', 'false');
   await expect(panel).toHaveCount(0);
 });
@@ -190,7 +209,9 @@ for (const [width, height] of [[1280, 800], [1440, 900], [1920, 1080]] as const)
   test(`at ${width}×${height} the board, prompt and hand share the table without overlap`, async ({ page }) => {
     await page.setViewportSize({ width, height });
     await host(page);
-    await page.getByRole('button', { name: 'Marks', exact: true }).click();
+    await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    await page.getByRole('menuitemcheckbox', { name: 'Effect marks on cards and life', exact: true }).click();
+    await page.keyboard.press('Escape');
     await page.mouse.move(0, 0);
     // Measured in one pass, retried while the drawer's slide-in reflows the table.
     await expect.poll(() => page.evaluate(() => {
@@ -205,10 +226,10 @@ for (const [width, height] of [[1280, 800], [1440, 900], [1920, 1080]] as const)
       const last = hand.reduce((a, b) => (b.right > a.right ? b : a), hand[0]!);
       const middle = (count.top + count.bottom) / 2;
       const anchored = count.left < last.right && count.right > last.right && middle > (last.top + last.bottom) / 2 && middle < last.bottom;
-      // The drawer's foot meets the felt's.
-      const drawer = box('aside[aria-label="Effects"]'), felt = box('[data-play-felt]');
+      // Bare like the playtester's, the drawer runs past the felt to .5rem above the table's foot.
+      const drawer = box('aside[aria-label="Effects"]');
       return { board: board.every((card) => within(card, field)), prompt: prompt.top >= field.bottom,
-        hand: hand.length > 0 && hand.every((card) => within(card, table)), count: within(count, table) && anchored, foot: Math.round(Math.abs(drawer.bottom - felt.bottom)) };
-    })).toEqual({ board: true, prompt: true, hand: true, count: true, foot: 0 });
+        hand: hand.length > 0 && hand.every((card) => within(card, table)), count: within(count, table) && anchored, foot: Math.round(table.bottom - drawer.bottom) };
+    })).toEqual({ board: true, prompt: true, hand: true, count: true, foot: 8 });
   });
 }

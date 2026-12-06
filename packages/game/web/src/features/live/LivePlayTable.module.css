@@ -9,7 +9,16 @@
   vertical-align: middle;
 }
 
-/* The stops bar sits above the table, so it never covers a card. */
+/* The one bar sits above the table, so it never covers a card. */
 .live { block-size: 100%; display: flex; flex-direction: column; min-inline-size: 0; }
 .live > :first-child { flex: none; }
 .field { flex: 1; min-block-size: 0; }
+
+/* The row above the hand: what is asked, then its choices. */
+.row { padding-inline: var(--game-space-3); }
+.say { gap: .5em; min-inline-size: 0; }
+.line { overflow: hidden; max-inline-size: 22rem; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+/* A shape the table cannot answer by clicking: its compact form, scrolling
+   rather than pushing the hand off the table. */
+.form { max-block-size: 40vh; max-inline-size: 48rem; overflow: auto; }
+.row button > .thumb { inline-size: auto; block-size: 1.75rem; margin: 0 2px 0 -6px; }

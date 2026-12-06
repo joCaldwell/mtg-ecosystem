@@ -1,24 +1,24 @@
-.list { display: grid; gap: .5rem; }
-.group { display: grid; gap: .125rem; }
-.heading { margin: 0 0 .125rem; color: var(--game-muted); font-size: var(--game-text-small); font-weight: 600; }
-.rows, .lines { display: grid; gap: .125rem; margin: 0; padding: 0; list-style: none; }
-.row {
-  display: grid;
-  grid-template-columns: 2rem minmax(0, 1fr);
-  align-items: center;
-  gap: .5rem;
-  inline-size: 100%;
-  padding: .3125rem .375rem;
+/* An effect in the side panel: its line, lit when the table lights it. The
+   highlight reaches 4px past the text, inside the open group's tile. */
+.effect {
+  display: block;
+  inline-size: calc(100% + 8px);
+  margin-inline: -4px;
+  padding: 0 4px;
   border: 0;
-  border-radius: .5rem;
+  border-radius: 6px;
   background: transparent;
   color: inherit;
   font: inherit;
+  line-height: inherit;
   text-align: start;
   cursor: pointer;
 }
-.row:hover, .row:focus-visible, .row[data-active] { background: rgb(106 163 255 / .12); box-shadow: inset 0 0 0 1px rgb(106 163 255 / .45); }
-.row:focus-visible { outline: none; }
+.effect:hover { background: rgb(255 255 255 / .06); }
+.effect:focus-visible { outline: 2px solid var(--game-accent); outline-offset: -2px; }
+.effect[data-active] { background: rgb(106 163 255 / .12); box-shadow: inset 0 0 0 1px rgb(106 163 255 / .45); }
+/* The source's art in its chip, the size of a log chip's art crop. */
+.art.chipArt { flex: none; inline-size: 1.5rem; block-size: 1rem; aspect-ratio: auto; border-radius: 3px; }
 /* The art box of a card image: the image is scaled so its art fills the tile. */
 .art {
   position: relative;
@@ -39,8 +39,6 @@
 .body { display: grid; min-inline-size: 0; }
 .text { color: var(--game-text); line-height: 1.3; }
 .sub { color: var(--game-muted); font-size: var(--game-text-small); overflow-wrap: anywhere; }
-/* In the panel a subline takes at most two lines; its full text is its title. */
-.row .sub { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
 .pending {
   margin-inline-start: .375rem;
   padding: 0 .3125rem;

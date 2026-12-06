@@ -77,7 +77,8 @@ test('four authenticated seats: native identity, permitted hands, CSP, empty com
       await page.getByRole('link', { name: 'Open live table' }).click();
       await expect(page.getByRole('heading', { name: 'Commander table', exact: true })).toBeVisible();
       await expect(page.getByRole('region', { name: 'Your hand', exact: true }).getByRole('button')).toHaveCount(hand.length);
-      await expect(page.getByText('Choices are ready. Nothing is sent until you confirm.', { exact: true })).toBeVisible();
+      // The table's own controls say a choice is ready; the row adds no line for it.
+      await expect(page.getByText('Choices are ready. Nothing is sent until you confirm.', { exact: true })).toHaveCount(0);
       const decision = page.getByRole('region', { name: 'Opening hand', exact: true });
       if (read.state.observation.decision?.reason.reason === 'opening_hand') {
         const keep = decision.getByRole('radio', { name: 'Keep hand', exact: true });
@@ -139,11 +140,14 @@ test('closing owner releases lock; missing Web Locks stops before authenticated 
 test('missing metadata remains usable; mismatched metadata digest fails closed (injected HTTP faults)', async ({ page }) => {
   await page.route('**/v1/matches/*/presentation', route => route.fulfill({ status: 404, contentType: 'application/json', body: '{}' }));
   await join(page); await page.getByRole('link', { name: 'Open live table' }).click();
-  await expect(page.getByText('Printed card details unavailable.')).toBeVisible();
+  await page.getByRole('button', { name: 'Game', exact: true }).click();
+  await expect(page.getByText(/Printed card details unavailable/)).toBeVisible();
+  await page.keyboard.press('Escape');
   const card = page.getByRole('region', { name: 'Command zone', exact: true }).getByRole('button').first();
   await card.focus(); await page.keyboard.press('Enter');
   await expect(page.getByRole('complementary', { name: 'Card inspector' }).getByText('Power', { exact: true })).toBeVisible();
   await page.keyboard.press('Escape'); await expect(card).toBeFocused();
+  await page.getByRole('button', { name: 'Game', exact: true }).click();
   await page.getByRole('button', { name: 'Release seat and clear view' }).click();
   await page.unrouteAll();
   await page.route('**/presentation/*.json', route => route.fulfill({ status: 200, contentType: 'application/json', body: '{}' }));

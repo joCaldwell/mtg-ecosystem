@@ -316,6 +316,7 @@ test('native first turn: App keeps, discovers, pays, resolves commander and reim
     expect(await page.evaluate(() => localStorage.length === 0 && sessionStorage.length === 0 && location.search === '' && location.hash === '')).toBe(true);
     expect(errors === 0 && !protocolFailure && journalBeforeSend === sent.size && originalContexts === sent.size && completeResponses === sent.size && accepted.size === sent.size && consumed.size === sent.size).toBe(true);
     expect(['pick','pay'].every(kind => kinds.includes(kind))).toBe(true);
+    await page.getByRole('button', { name: 'Game', exact: true }).click();
     await page.getByRole('button', { name: 'Release seat and clear view' }).click();
   } finally {
     stopDriver();

@@ -187,6 +187,9 @@ export interface PlaySeat {
   readonly out?: { readonly label: string; readonly short: string } | null;
   /** This player takes the current turn. */
   readonly active?: boolean;
+  /** The table waits on this player now, such as for a priority answer:
+   * the chip carries an Acting tag in its colour. */
+  readonly acting?: boolean;
 }
 
 export type PlayIncoming =

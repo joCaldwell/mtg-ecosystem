@@ -20,6 +20,8 @@ export interface GameBrowserHost {
   gameHref(id: string): string;
   navigateGame(id: string): void;
   backHref: string;
+  /** Go to `backHref` in place; without it the page loads it. */
+  navigateBack?(): void;
   useSavedGames(): { data: { games: GameRecord[] } | null; error: string | null; loading: boolean; reload(): void };
   ui: {
     Button: ComponentType<{ children?: ReactNode; disabled?: boolean; onClick?: () => void; variant?: "primary"; "aria-describedby"?: string }>;

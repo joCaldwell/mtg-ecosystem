@@ -1178,7 +1178,8 @@ impl Strategy<'_> {
                     .iter()
                     .find(|index| {
                         matches!(d.candidates[**index as usize],
-                        Candidate::Modes { mask, .. } if modal.selected_cost(mask).is_none())
+                                Candidate::Modes { mask, .. }
+                                    if modal.selected_cost_terms(mask, false).is_ok_and(|terms| terms.is_empty()))
                     })
                     .ok_or("no free legal mode selection")?;
                 Answer::Pick {

@@ -11,6 +11,11 @@ export interface GameSessionProps {
   /** Same-origin card image route, such as `/api/card-images`; every zone,
    * private hand included, then shows images. Without it only public zones do. */
   readonly cardImages?: string;
+  /** The product account, keying browser-local preferences such as phase stops. */
+  readonly account?: string;
+  /** The way out of the game: a link at the start of the table's bar, and
+   * `go` for its ⋯ menu. */
+  readonly back?: { readonly label: string; readonly href?: string | undefined; readonly go: () => void } | undefined;
 }
 /** Real session through the host-selected authenticated game endpoint. Requires
  * the coordinator's human-only bootstrap; authorization stays in memory. */

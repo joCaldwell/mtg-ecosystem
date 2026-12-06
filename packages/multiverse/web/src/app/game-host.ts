@@ -9,6 +9,7 @@ export const gameBrowserHost: GameBrowserHost = {
   cardImages: "/api/card-images",
   gameHref: gameId => href({ page: "live-game", gameId }),
   navigateGame: gameId => navigate({ page: "live-game", gameId }),
+  navigateBack: () => navigate({ page: "play" }),
   useSavedGames: () => useQuery(() => api.listGames(), []),
   ui: { Button, ButtonLink, ErrorNote, Loading },
 };

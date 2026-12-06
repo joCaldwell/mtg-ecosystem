@@ -317,9 +317,15 @@ fn construct_spell_cost(
             .as_ref()
             .filter(|modal| modal.selections.contains_key(&mask))
             .ok_or("unknown mode selection for spell cost")?;
-        if let Some((mana, count)) = modal.selected_cost(mask) {
-            additional.extend(std::iter::repeat_n(mana.clone(), count as usize));
-        }
+        additional.extend(
+            modal
+                .selected_cost_terms(mask, false)?
+                .into_iter()
+                .filter_map(|term| match term {
+                    CostTerm::Mana { cost } => Some(cost),
+                    _ => None,
+                }),
+        );
     }
     // CR 118.9, 702.74a: an announced alternative cost replaces the
     // mana cost of a hand or command-zone cast.
