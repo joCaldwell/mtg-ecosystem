@@ -157,6 +157,91 @@ fn collect_linked_returns(txn: &mut RulesTxn) {
         txn.rules_mut().linked_returns.push(returning);
     }
 }
+impl RulesTxn {
+    #[inline]
+    pub(super) fn mana_sacrifice_released_links(
+        &self,
+        prior: &RulesTxn,
+        member: ObjectId,
+    ) -> Result<Vec<ExileLink>, String> {
+        mana_sacrifice_released_links(self, prior, member)
+    }
+
+    #[inline]
+    pub(super) fn valid_mana_sacrifice_links(
+        &self,
+        member: ObjectId,
+        event: &EventId,
+        links: &[ExileLink],
+    ) -> bool {
+        valid_mana_sacrifice_links(self, member, event, links)
+    }
+}
+
+fn mana_sacrifice_released_links(
+    txn: &RulesTxn,
+    prior: &RulesTxn,
+    member: ObjectId,
+) -> Result<Vec<ExileLink>, String> {
+    let released = prior
+        .state
+        .rules
+        .linked_exile
+        .iter()
+        .filter(|link| link.belongs_to(member) && !link.waits_for_trigger)
+        .filter(|link| !txn.state.rules.linked_exile.contains(link))
+        .cloned()
+        .collect::<Vec<_>>();
+    if released.iter().any(|link| {
+        !txn.state
+            .rules
+            .linked_returns
+            .iter()
+            .flatten()
+            .any(|row| row == link)
+    }) {
+        return Err("sacrifice did not settle its linked return".into());
+    }
+    Ok(released)
+}
+fn valid_mana_sacrifice_links(
+    txn: &RulesTxn,
+    member: ObjectId,
+    event: &EventId,
+    links: &[ExileLink],
+) -> bool {
+    let pending = txn.state.rules.linked_returns.iter().flatten().chain(
+        std::iter::once(&txn.state.rules.frame)
+            .chain(txn.state.rules.frames.iter())
+            .filter_map(|frame| match frame {
+                Frame::LinkedReturn { group } => Some(group.links.iter()),
+                _ => None,
+            })
+            .flatten(),
+    );
+    let pending = pending
+        .filter(|link| link.belongs_to(member) && !link.waits_for_trigger)
+        .collect::<Vec<_>>();
+    let mut exiled = BTreeSet::new();
+    pending.iter().all(|link| links.contains(link))
+        && links.iter().all(|link| {
+            link.belongs_to(member)
+                && !link.waits_for_trigger
+                && link.exiled.incarnation > 0
+                && link.exiled != member
+                && link.movement.batch < event.occurrence.batch
+                && exiled.insert(link.exiled)
+                && !txn.state.rules.linked_exile.contains(link)
+                && (!txn.linked_card_present(link.exiled) || pending.contains(&link))
+        })
+}
+
+impl ExileLink {
+    fn belongs_to(&self, object: ObjectId) -> bool {
+        self.source.card == object.card && self.source.incarnation == object.incarnation
+    }
+}
+
 fn release_linked_exile(txn: &mut RulesTxn, source: ObjectId) {
     let mut returning = Vec::new();
     txn.rules_mut().linked_exile.retain(|link| {

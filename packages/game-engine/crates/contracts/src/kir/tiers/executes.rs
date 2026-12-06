@@ -1401,22 +1401,16 @@ pub(crate) fn mana_production_supported(production: &ManaProduction) -> bool {
 fn mana_ability(d: &Definition, a: &ManaAbility) -> Result<(), String> {
     let sacrifices_source = a.costs.has_source_object_cost(ChosenCostAction::Sacrifice);
     if let Some(cost) = a.costs.chosen()
-        && (!match cost.action {
-            ChosenCostAction::Tap => {
-                matches!(
-                    a.production,
-                    ManaProduction::Fixed { .. } | ManaProduction::AnyColor
-                ) && a.costs.0.len() == 1 + usize::from(a.taps_source())
-            }
-            ChosenCostAction::Sacrifice => {
-                cost.count == 1
-                    && cost.filter == kir::Pred::creatures()
-                    && a.taps_source()
-                    && matches!(a.production, ManaProduction::Fixed { .. })
-                    && a.costs.0.len() == 2
-            }
-            _ => false,
-        } || cost.minimum_power.is_some()
+        && (!matches!(
+            cost.action,
+            ChosenCostAction::Tap | ChosenCostAction::Sacrifice
+        ) || cost.action == ChosenCostAction::Sacrifice && cost.count != 1
+            || !matches!(
+                a.production,
+                ManaProduction::Fixed { .. } | ManaProduction::AnyColor
+            )
+            || a.costs.0.len() != 1 + usize::from(a.taps_source())
+            || cost.minimum_power.is_some()
             || !a.hybrid_mana.is_empty()
             || a.condition.is_some()
             || a.restriction.is_some()

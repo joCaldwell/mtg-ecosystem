@@ -643,6 +643,11 @@ fn facts(
                 if let Some(o) = txn.state.rules.objects.get(&receipt.source.object.card) {
                     objects.insert(o.id);
                 }
+                if let Some(paid) = &receipt.chosen_sacrifice
+                    && let Some(o) = txn.state.rules.objects.get(&paid.object.card)
+                {
+                    objects.insert(o.id);
+                }
                 objects.extend(
                     receipt
                         .written_taps

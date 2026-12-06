@@ -1798,6 +1798,8 @@ fn activate_selected_intrinsic_mana(
         spent: BTreeMap::new(),
         spent_restricted: vec![],
         sacrificed: false,
+        sacrifice_handles: None,
+        chosen_sacrifice: None,
         written_taps: vec![],
         ability,
         cost_events: vec![own_tap],

@@ -2,11 +2,12 @@
 // node user; the operator pipes it through `railway ssh` (see OPERATIONS.md).
 // It reads SQLite read-only, refuses an unclaimed owner, writes a 0600 copy to
 // /data/backups and uploads it to archive/pre-promotion/ with overwrite
-// protection, then verifies the stored size. Errors print only a safe name/code.
+// protection, verifies the stored size, then deletes the local copy (kept on
+// failure). Errors print only a safe name/code.
 // Keep this file free of single quotes and of a line consisting of "JS": it is
 // embedded in a remote heredoc.
 import { Database, backup } from "node:sqlite";
-import { chmodSync, createReadStream, mkdirSync, statSync } from "node:fs";
+import { chmodSync, createReadStream, mkdirSync, statSync, unlinkSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { HeadObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
 
@@ -37,6 +38,8 @@ async function snapshot() {
     await s3.send(new PutObjectCommand({ Bucket, Key, Body: createReadStream(file), ContentLength: size, IfNoneMatch: "*" }));
     const head = await s3.send(new HeadObjectCommand({ Bucket, Key }));
     if (head.ContentLength !== size) throw new Error("Backup size mismatch");
+    // The archive holds it now; a local copy per release fills the volume.
+    unlinkSync(file);
     console.log(JSON.stringify({ key: Key, verified_bytes: head.ContentLength }));
   } finally {
     s3.destroy();

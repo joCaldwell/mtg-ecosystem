@@ -4,7 +4,9 @@
 use super::*;
 mod activate;
 mod children;
+mod chosen_sacrifice;
 pub(super) use children::ManaChildren;
+use chosen_sacrifice::ChosenSacrifice;
 mod query;
 mod resolve;
 use activation_payment::{BoundPayment, refresh_order, validate_order_representative};
@@ -118,18 +120,6 @@ impl ManaActivation {
         self.slot
     }
 
-    /// CR 733.1: a player may reverse a legal mana ability, so reversal is
-    /// offered only for an ability whose whole effect a receipt restores.
-    /// Life payments and riders (damage, life gain) are kept.
-    fn reversible(&self) -> bool {
-        self.ability.riders.is_empty()
-            && self.ability.costs.life().is_none()
-            // CR 733.1: a chosen permanent may have entered its owner's
-            // library instead of dying. The undo receipt has no inverse
-            // for a departure of a chosen object.
-            && !self.ability.costs.chosen().is_some_and(|cost| cost.action == ChosenCostAction::Sacrifice)
-    }
-
     fn cause(&self) -> BatchCause {
         BatchCause::ManaActivation {
             decision_id: self.decision_id,
@@ -219,6 +209,12 @@ testkit_fields! {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         pub spent_restricted: Vec<RestrictedMana>,
         pub sacrificed: bool,
+        /// Per-seat aliases already issued for the sacrificed incarnation.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub sacrifice_handles: Option<Box<[Option<publish::StoredObjectHandle>; 4]>>,
+        /// CR 701.21a, 733.1: the committed departure of a chosen permanent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub chosen_sacrifice: Option<Box<ChosenSacrifice>>,
         /// CR 602.2b, 605.3a: the exact simultaneous written tap payment.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         pub written_taps: Vec<WrittenTap>,
@@ -227,8 +223,8 @@ testkit_fields! {
         /// CR 733.1: every actual its costs published. A reversal removes
         /// the triggers and watcher firings of exactly these occurrences.
         pub cost_events: Vec<EventId>,
-        /// CR 733.1: the activation paid life or performed riders, so it is
-        /// kept rather than reversed.
+        /// CR 733.1: the settled activation includes a change without an
+        /// exact inverse, so reversal keeps the whole payment set.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         pub kept: bool,
         /// CR 733.1: the ledger change its costs published, whose exact
@@ -267,9 +263,7 @@ impl ManaActivationReceipt {
     // CR 701.21a, 733.1: the cost was a sacrifice even if a replacement
     // diverted its move. The published departure records the actual zone.
     fn sacrifice_destination(&self) -> Result<Option<Zone>, String> {
-        // A non-reversible chosen-permanent cost can happen to choose the
-        // source. It does not carry the automatic source-sacrifice flag.
-        if self.kept && !self.sacrificed {
+        if self.chosen_sacrifice.is_some() {
             return Ok(None);
         }
         let mut departures = self.ledger.records.iter().filter_map(|record| {
@@ -305,6 +299,22 @@ impl ManaActivationReceipt {
             return Err("mana receipt source sacrifice destination".into());
         }
         Ok(destination)
+    }
+
+    fn sacrificed_object(&self) -> Option<ObjectId> {
+        self.chosen_sacrifice
+            .as_deref()
+            .map(|paid| paid.object)
+            .or_else(|| self.sacrificed.then_some(self.source.object))
+    }
+
+    fn keeps_payment(&self, ability: &ManaAbility) -> bool {
+        ability.costs.life().is_some()
+            || !ability.riders.is_empty()
+            || self
+                .chosen_sacrifice
+                .as_ref()
+                .is_some_and(|paid| paid.keeps_departure(self))
     }
 
     fn printed_index(&self) -> Option<u32> {
@@ -430,9 +440,13 @@ fn validate_mana_receipt_ability(
                 && receipt.own_tap.is_some()
                 && !receipt.sacrificed
                 && receipt.written_taps.is_empty()
+                && receipt.chosen_sacrifice.is_none()
         }
         ManaAbilityIdentity::Granted { .. } => {
-            receipt.own_tap.is_some() && !receipt.sacrificed && receipt.written_taps.is_empty()
+            receipt.own_tap.is_some()
+                && !receipt.sacrificed
+                && receipt.written_taps.is_empty()
+                && receipt.chosen_sacrifice.is_none()
         }
         ManaAbilityIdentity::Printed { index } => {
             let before = &receipt.source;
@@ -448,6 +462,14 @@ fn validate_mana_receipt_ability(
                                     .has_source_object_cost(ChosenCostAction::Sacrifice)
                                     == receipt.sacrificed
                                 && txn.mana_receipt_tap_matches(ability, receipt)
+                                && if let Some(paid) = &receipt.chosen_sacrifice {
+                                    paid.matches_ability(txn, ability, receipt)
+                                } else {
+                                    ability.costs.chosen().is_none_or(|cost| {
+                                        cost.action != ChosenCostAction::Sacrifice
+                                    })
+                                }
+                                && receipt.kept == receipt.keeps_payment(ability)
                         })
                 }
                 // A ceased token keeps no definition to compare with.
