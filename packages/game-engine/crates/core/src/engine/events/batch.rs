@@ -445,6 +445,7 @@ fn facts(
                 match &effect.kind {
                     ResolvedEffectKind::Continuous { targets, .. } => objects.extend(targets),
                     ResolvedEffectKind::RegenerationShield { target }
+                    | ResolvedEffectKind::ActivationProhibition { target, .. }
                     | ResolvedEffectKind::CombatProhibition {
                         affects: mtg_contracts::kir::CombatProhibitionScope::Target { target },
                         ..

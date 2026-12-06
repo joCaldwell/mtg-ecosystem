@@ -444,6 +444,13 @@ fn group_leaf_shape(node: &kir::Node, member: u32) -> Option<Verb> {
         Verb::RestrictCombat {
             affects: CombatProhibitionScope::Target { target },
             ..
+        }
+        | Verb::InstallRule {
+            rule:
+                kir::InstallableRule::Activation(kir::ActivationProhibition {
+                    affects: target, ..
+                }),
+            ..
         } => target,
         Verb::PutCounters {
             on: SetExpr::One { object },
@@ -672,7 +679,16 @@ fn validate_target_bindings(
         // and the run's leaves are one action up to that slot, so a leaf that
         // reads only some members cannot silently skip the rest.
         let order_free = |node: &kir::Node| match node.verb() {
-            Some(kir::Verb::PutCounters { .. } | kir::Verb::RestrictCombat { .. }) => battlefield,
+            // CR 701.35a: each detained member's activation ban is its own
+            // rule change, so the run installs no ordering between members.
+            Some(
+                kir::Verb::PutCounters { .. }
+                | kir::Verb::RestrictCombat { .. }
+                | kir::Verb::InstallRule {
+                    rule: kir::InstallableRule::Activation(_),
+                    ..
+                },
+            ) => battlefield,
             Some(verb) if verb.temporary_modification().is_some() => battlefield,
             Some(kir::Verb::Damage { .. }) => battlefield && context == Some(Context::Spell),
             Some(kir::Verb::Move {

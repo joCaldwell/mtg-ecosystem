@@ -669,6 +669,14 @@ impl Node {
                     },
                 ..
             } => *slot,
+            Verb::InstallRule {
+                rule:
+                    InstallableRule::Activation(ActivationProhibition {
+                        affects: Ref::Target { slot },
+                        ..
+                    }),
+                ..
+            } => *slot,
             _ => return None,
         };
         (crate::kir::target_slots(self) == std::collections::BTreeSet::from([slot])).then_some(slot)

@@ -374,6 +374,15 @@ fn project_effect<
             target: target_view(*target)?,
             duration,
         },
+        ResolvedEffectKind::ActivationProhibition { target, abilities } => {
+            VisibleEffect::ActivationProhibition {
+                handle,
+                origin,
+                target: target_view(*target)?,
+                abilities: *abilities,
+                duration,
+            }
+        }
 
         ResolvedEffectKind::PreventDamage {
             kind,
