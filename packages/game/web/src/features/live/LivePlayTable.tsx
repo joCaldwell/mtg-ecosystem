@@ -1,3 +1,4 @@
+import type { QueuedCoin } from '../../presentation/coin-feed.ts';
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { effectBoard, PlayEffects, PlayPrompt, PlayTable, type PlayAdapter, type PlayBadge, type PlayCard, type PlayEffect, type PlayPromptAction, type PlaySettings, type PlayTableModel } from '@multiverse/game-ui';
 import { bindingKey, type DecisionCompletion, type DecisionRequest, type Label, type Option } from '../../decisions/controls.ts';
@@ -27,7 +28,7 @@ const NONE: ReadonlySet<string> = new Set();
  * Nothing here decides legality. */
 const NO_PRINTED: ReadonlyMap<string, PrintedSource> = new Map();
 
-export function LivePlayTable({ model, view, draft, request, enabled, onIntent, status, command, stops, onStopsChange, effectsOpen: initiallyOpen = true, onEffectsOpenChange, effectMarks = false, onEffectMarksChange, printed = NO_PRINTED, advise }: {
+export function LivePlayTable({ model, view, draft, request, enabled, onIntent, status, command, stops, onStopsChange, effectsOpen: initiallyOpen = true, onEffectsOpenChange, effectMarks = false, onEffectMarksChange, printed = NO_PRINTED, coin, coinSources, onCoinDone, advise }: {
   readonly model: PlayTableModel;
   readonly view: View;
   /** The decision captured with its command context; see LiveDecisionDraft. */
@@ -53,6 +54,9 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   readonly onEffectMarksChange?: ((on: boolean) => void) | undefined;
   /** Printed cards by oracle id, naming a decision source without an object. */
   readonly printed?: ReadonlyMap<string, PrintedSource>;
+  readonly coin?: QueuedCoin | undefined;
+  readonly coinSources?: ReadonlyMap<string, PrintedSource> | undefined;
+  readonly onCoinDone?: (id: number) => void;
   /** Core's payment advice for the current decision; none means manual payment only. */
   readonly advise?: Advise | undefined;
 }) {
@@ -66,6 +70,19 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   // A spell's object handle finds the stack card that shows it.
   const aliases = useMemo(() => stackAliases(view), [view]);
   const cardAt = (id: string) => cards.get(id) ?? cards.get(aliases.get(id) ?? '');
+  const flip = coin?.outcome;
+  const source = flip?.source;
+  const flipCard = source?.object && !source.gone ? cardAt(source.object) : undefined;
+  const flipPrinted = source?.oracle_id ? coinSources?.get(source.oracle_id) : undefined;
+  const flipSeat = flip ? seatHandle(flip.player) : '';
+  const flipPlayer = flipSeat === own ? model.player.name : model.opponents?.find((seat) => seat.id === flipSeat)?.name;
+  const coinNotice = coin && flip && onCoinDone ? {
+    outcome: { id: flip.id, coins: flip.coins, seat: flipSeat, player: flipPlayer ?? `Seat ${flip.player + 1}`,
+      source: { card: flipCard?.id ?? null, name: flipCard?.face.name ?? flipPrinted?.name ?? null,
+        image: decisionImage(flipCard, flipPrinted) } },
+    early: request?.player === view.viewer && request.token !== coin.prompt,
+    onDone: onCoinDone,
+  } : null;
   const reachable = useMemo(() => clickable(model), [model]);
   const labels = useMemo<Label[]>(() => [
     ...[...cards.values()].map((card) => ({ handle: card.id, name: card.face.name })),
@@ -388,7 +405,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     <div className={styles.field}>
       <PlayTable model={shown} adapter={adapter} settings={settings} label="Live table" prompt={prompt}
         selected={NONE} onSelectionChange={() => {}} drawer={drawer} highlight={effectsOpen ? lit : null}
-        focus={focus} onFocusChange={setFocus} />
+        focus={focus} onFocusChange={setFocus} coinNotice={coinNotice} />
     </div>
   </div>;
 }

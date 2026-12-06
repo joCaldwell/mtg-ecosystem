@@ -2,6 +2,7 @@ import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, use
 import { PLAY_DRAG_TYPE, PlayContext, usePlay, type PlayContextValue, type PlayTipAt } from './play-context.ts';
 import { useDrop } from './play-drop.tsx';
 import { attachmentTree, bandSeats, boardSeats, decodeHandles, fitLane, groupCards, guardAdapter, liveSelection, markGroups, viewerModel, type PlayAdapter, type PlayCard, type PlayDrawer, type PlayEffect, type PlayFace, type PlayLane, type PlayMenuItem, type PlayMenuTarget, type PlayPile, type PlaySeat, type PlaySettings, type PlayTableModel, type PlayZone } from './play-model.ts';
+import { PlayCoinNotice, type PlayCoinOutcome } from './PlayCoinNotice.tsx';
 import { PlayCounterPanel } from './PlayCounters.tsx';
 import { PlayCardView, PlayFaceView, preloadFaces } from './PlayCard.tsx';
 import { PlaySeatView } from './PlaySeat.tsx';
@@ -60,6 +61,7 @@ export interface PlayTableProps {
    * and the rest of the table dims; a seat whose board is not shown lights
    * its chip when it holds one of them or the effect applies to its player. */
   highlight?: PlayEffect | null | undefined;
+  coinNotice?: { outcome: PlayCoinOutcome; early: boolean; onDone: (id: number) => void } | null | undefined;
 }
 
 interface Hovered { card: PlayCard; element: HTMLElement; reference?: boolean | undefined }
@@ -73,7 +75,7 @@ interface MenuState {
  * panel, hover preview, card menu and side drawer. The host supplies the
  * model and decides what every gesture means. */
 export function PlayTable({ model: given, adapter: host, settings, selected, onSelectionChange, onHoverChange, alternate = false, renderText,
-  label = 'Table', prompt, overlay, overlayAnchor, overlayPlacement = 'pile', onOverlayDismiss, dockHeight = 320, drawer, focus, onFocusChange, highlight }: PlayTableProps) {
+  label = 'Table', prompt, overlay, overlayAnchor, overlayPlacement = 'pile', onOverlayDismiss, dockHeight = 320, drawer, focus, onFocusChange, highlight, coinNotice }: PlayTableProps) {
   // The table as this viewer may see and use it: each card by its own seat.
   const view = useMemo(() => viewerModel(host, given), [host, given]);
   const model = view.model, actable = view.actable;
@@ -331,6 +333,15 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
     }
     return seats;
   }, [highlight, model, shownSeat]);
+  const coinBoard = shownSeat?.seat.id ?? model.player.id ?? 'player';
+  const sourceCard = coinNotice?.outcome.source.card;
+  const sourceBoard = useMemo(() => sourceCard ? boardSeats(model).get(sourceCard) : undefined, [model, sourceCard]);
+  const coinAnchor = sourceCard && !opening && (sourceBoard === coinBoard || model.stack?.cards.some((card) => card.id === sourceCard))
+    ? sourceCard : null;
+  const [coinAnnouncement, setCoinAnnouncement] = useState<{ id: number; message: string } | null>(null);
+  const announceCoin = useCallback((id: number, message: string) => {
+    setCoinAnnouncement((previous) => previous?.id === id ? previous : { id, message });
+  }, []);
   const fit = useMemo(() => {
     if (!box) return null;
     const rows = (shownSeat?.seat.battlefield ?? model.battlefield).map((row) => row.map((lane) => fitLane(lane.cards)));
@@ -469,9 +480,9 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
         {/* The last shown seat's colour stays while the felt fades back. */}
         <div className={styles.felt} aria-hidden="true" data-seat={board ? '' : undefined}
           style={{ '--game-seat': `var(--game-seat-${matTone.current})` } as CSSProperties} />
-        {seats.length > 0 && <div className={styles.seats} role="group" aria-label="Players" data-scroll={fit?.seatScroll || undefined}>
+        {seats.length > 0 && <div className={styles.seats} role="group" aria-label="Players" data-play-seats="" data-scroll={fit?.seatScroll || undefined}>
           {seats.map(({ seat, shown, readOnly, self, player, handle }, i) => <PlaySeatView key={seat.id} seat={seat}
-            width={fit?.seatWidths[i]} lit={lit === seat.id || Boolean(litSeats?.has(seat.id))} self={self} shown={shown} readOnly={readOnly} handle={handle}
+            width={fit?.seatWidths[i]} lit={lit === seat.id || Boolean(litSeats?.has(seat.id)) || (!coinAnchor && coinNotice?.outcome.seat === seat.id)} self={self} shown={shown} readOnly={readOnly} handle={handle}
             // The viewer's chip returns to their own board; another shown board's chip unshows it.
             onShow={shown && (self || player) ? undefined : self || shown ? () => setFocus(null) : seat.battlefield && !seat.out ? () => setFocus(seat.id) : undefined} />)}
         </div>}
@@ -503,6 +514,11 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
           <div className={styles.piles} data-dim={board ? '' : undefined}>{model.piles.map((pile) => <PileView key={pile.id} pile={pile}
             open={Boolean(overlay) && overlayPlacement !== 'dock' && overlayAnchor === pile.id} />)}</div>
         </aside>
+        {coinNotice && <PlayCoinNotice key={coinNotice.outcome.id} frame={layout} outcome={coinNotice.outcome}
+          anchor={coinAnchor} early={coinNotice.early} announce={announceCoin} onDone={coinNotice.onDone} />}
+        {coinNotice !== undefined && <div className={styles.coinAnnouncement} role="status" aria-live="polite" aria-atomic="true">
+          {coinAnnouncement && <span key={coinAnnouncement.id}>{coinAnnouncement.message}</span>}
+        </div>}
         {overlay && overlayPlacement === 'pile' && <div className={styles.scrim} aria-hidden="true" />}
         {overlay && <div ref={overlayRef} className={styles.overlay} data-dock={overlayPlacement === 'dock' || undefined}
           style={overlayBox ?? { opacity: 0 }}>{overlay}</div>}
