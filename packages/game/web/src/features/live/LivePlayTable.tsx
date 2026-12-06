@@ -1,6 +1,6 @@
 import { coinPromptInterrupts, type QueuedCoin } from '../../presentation/coin-feed.ts';
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
-import { effectBoard, PlayEffects, PlayTable, TableAction, TableActionChip, TableActionNote, TableActions, useSpaceAction, type PlayAdapter, type PlayBadge, type PlayCard, type PlayEffect, type PlaySettings, type PlayTableModel, type TableMenuItem } from '@multiverse/game-ui';
+import { effectBoard, panelNames, PlayEffects, PlayLog, PlayTable, TableAction, TableActionChip, TableActionNote, TableActions, useSpaceAction, type PlayAdapter, type PlayBadge, type PlayCard, type PlayEffect, type PlaySettings, type PlayTableModel, type TableMenuItem } from '@multiverse/game-ui';
 import { bindingKey, type DecisionCompletion, type DecisionRequest, type Label, type Option } from '../../decisions/controls.ts';
 import { activateAnswer, adviceAt, answerText, autoPayMove, costText, finishAnswer, loadAdvice, paymentSources, paymentStack, poolText, startAutoPay, type AdviceRead, type Advise, type AutoPayRun, type PaymentSource } from '../../decisions/payment.ts';
 import { addYield, autoPass, autoPassStep, expireYields, priorityMoment, yieldHolds, yieldLabel, type PriorityStops, type PriorityYield } from '../../decisions/priority-stops.ts';
@@ -9,6 +9,7 @@ import { draftedPairs, pairTablePick, subjectSlots, tablePairing, type PairEnd, 
 import type { CommandSnapshot, DecisionIntent } from '../../session/command.ts';
 import { liveDecisionBinding, originalDecisionIntent, type LiveDecisionDraft } from '../../session/live-decision.ts';
 import { effectsPanel, effectsPanelAfter } from './effects-panel.ts';
+import type { LiveLogPanel } from '../../presentation/live-log.ts';
 import { decisionImage, stackAliases, type PrintedSource, type View } from '../../presentation/live-play.ts';
 import { LiveDecision } from './LiveDecision.tsx';
 import { LiveBar, type LiveBack, type LivePrimary } from './LiveBar.tsx';
@@ -29,7 +30,7 @@ const NONE: ReadonlySet<string> = new Set();
  * legality. */
 const NO_PRINTED: ReadonlyMap<string, PrintedSource> = new Map();
 
-export function LivePlayTable({ model, view, draft, request, enabled, onIntent, status, command, stops, onStopsChange, effectsAuto = true, onEffectsAutoChange, effectMarks = false, onEffectMarksChange, printed = NO_PRINTED, coin, coinSources, onCoinDone, advise, back, menu = [], menuNote }: {
+export function LivePlayTable({ model, view, draft, request, enabled, onIntent, status, command, stops, onStopsChange, effectsAuto = true, onEffectsAutoChange, effectMarks = false, onEffectMarksChange, log, printed = NO_PRINTED, coin, coinSources, onCoinDone, advise, back, menu = [], menuNote }: {
   readonly model: PlayTableModel;
   readonly view: View;
   /** The decision captured with its command context; see LiveDecisionDraft. */
@@ -54,6 +55,8 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   /** Ongoing effects show as marks on the table; the host keeps the choice. */
   readonly effectMarks?: boolean;
   readonly onEffectMarksChange?: ((on: boolean) => void) | undefined;
+  /** The game's log since this page opened the table (live-log.ts). */
+  readonly log: LiveLogPanel;
   /** Printed cards by oracle id, naming a decision source without an object. */
   readonly printed?: ReadonlyMap<string, PrintedSource>;
   readonly coin?: QueuedCoin | undefined;
@@ -71,11 +74,16 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const cards = useMemo(() => tableCards(model), [model]);
   // Opens by itself as effects begin when the setting is on; see effectsPanel.
   const anyEffects = (model.effects?.length ?? 0) > 0;
+  // Log and Effects share the side panel: opening one closes the other, and
+  // effects beginning never take it from a log the player opened.
+  const [logOpen, setLogOpen] = useState(false);
   const [panel, setPanel] = useState(() => effectsPanel(effectsAuto, anyEffects));
-  const nextPanel = effectsPanelAfter(panel, effectsAuto, anyEffects);
+  const nextPanel = effectsPanelAfter(panel, effectsAuto && !logOpen, anyEffects);
   if (nextPanel !== panel) setPanel(nextPanel);
-  const effectsOpen = nextPanel.open;
-  const setEffectsOpen = (open: boolean) => setPanel({ open, any: anyEffects });
+  const effectsOpen = nextPanel.open && !logOpen;
+  const setEffectsOpen = (open: boolean) => { setPanel({ open, any: anyEffects }); if (open) setLogOpen(false); };
+  const logId = useId();
+  const logNames = useMemo(() => panelNames(log.seats), [JSON.stringify(log.seats)]);
   const scope = useRef<HTMLDivElement>(null);
   const effectsId = useId();
   const [hot, setHot] = useState<string | null>(null);
@@ -448,7 +456,9 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   // The pointed-at row lights the table, as core now states that effect.
   const lit = hot ? effects.find((effect) => effect.id === hot) ?? null : null;
   // The playtester's side panel: bare, filled by its feed; the bar's Effects closes it.
-  const drawer = { open: effectsOpen, id: effectsId, title: 'Effects', bare: true, fill: true, onClose: () => { setEffectsOpen(false); setHot(null); },
+  const drawer = logOpen ? { open: true, id: logId, title: 'Log', bare: true, fill: true, onClose: () => setLogOpen(false),
+    content: <PlayLog turns={log.turns} names={logNames} follow={log.follow} empty={log.empty} totals={log.totals} /> }
+    : { open: effectsOpen, id: effectsId, title: 'Effects', bare: true, fill: true, onClose: () => { setEffectsOpen(false); setHot(null); },
     content: <PlayEffects effects={effects} active={lit?.id} seats={shown.opponents} onHover={(effect) => setHot(effect?.id ?? null)}
       onShow={(effect: PlayEffect) => { const board = effectBoard(shown, effect); if (board !== undefined) setFocus(board); }} /> };
   // The table waits on another seat: its chip says so.
@@ -462,6 +472,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     <LiveBar turn={view.turn.number} step={view.turn.step} own={view.turn_owner === view.viewer} setup={!!view.setup}
       owner={view.setup ? 'Opening hands' : owner ? `${owner.name}'s turn` : view.turn_owner === view.viewer ? 'Your turn' : `Seat ${view.turn_owner + 1}'s turn`}
       firstStrike={firstStrike === view.turn.number} stops={stops} onStopsChange={onStopsChange} primary={primary} back={back}
+      log={{ open: logOpen, id: logId, onToggle: () => { if (!logOpen) { setEffectsOpen(false); setHot(null); } setLogOpen(!logOpen); } }}
       effects={{ count: effects.length, open: effectsOpen, id: effectsId, onToggle: () => { setEffectsOpen(!effectsOpen); setHot(null); } }}
       effectMarks={effectMarks} onEffectMarksChange={onEffectMarksChange}
       effectsAuto={effectsAuto} onEffectsAutoChange={(on) => { onEffectsAutoChange?.(on); if (on && anyEffects) setEffectsOpen(true); }}

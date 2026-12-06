@@ -13,7 +13,7 @@ export function seatHandle(player: number): string {
 export type View = Observation['view'];
 type VisibleObject = View['objects'][number];
 type ZoneName = VisibleObject['zone']['zone'];
-type Printed = PresentationArtifact['cards'][number];
+export type Printed = PresentationArtifact['cards'][number];
 
 /** Which image a face may show. The product maps every printing to its own
  * origin; a host without one keeps external images to public zones, so a
@@ -34,6 +34,12 @@ export function ownOriginImages(route: string): CardImages {
   return (url) => { const path = SCRYFALL_IMAGE.exec(url)?.[1]; return path ? `${route}/${path}` : null; };
 }
 
+/** Each other player's colour on the table, by player: the seats in view
+ * order after the viewer's, five colours round. */
+export function seatTones(view: Pick<View, 'players' | 'viewer'>): ReadonlyMap<number, number> {
+  return new Map(view.players.filter((player) => player.player !== view.viewer).map((player, i) => [player.player, (i % 5) + 1]));
+}
+
 /** The permitted observation on the shared table, as this viewer sees it.
  * Core owns visibility, characteristics, combat and every legal choice; this
  * only places what it supplies. Seats are `seat:N`; cards are core handles. */
@@ -43,7 +49,7 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
   const { view, decision } = read.state.observation;
   const printed = new Map(metadata?.cards.map((card) => [card.oracle_id, card]));
   const others = view.players.filter((player) => player.player !== view.viewer);
-  const tones = new Map(others.map((player, i) => [player.player, (i % 5) + 1]));
+  const tones = seatTones(view);
   // The band after the viewer's chip: the engine's live turn order from the
   // viewer on, then seats that have left the game, which stay as pills.
   const live = view.live_turn_order, at = live.indexOf(view.viewer);
@@ -211,7 +217,7 @@ function counters(object: VisibleObject): PlayBadge[] {
 
 /** The face core names active, matched to producer faces only by that exact
  * name (CR 712.8); never guessed from text or array order. */
-function faceOf(object: VisibleObject | undefined, printed: ReadonlyMap<string, Printed>, images: CardImages): PlayFace {
+export function faceOf(object: VisibleObject | undefined, printed: ReadonlyMap<string, Printed>, images: CardImages): PlayFace {
   if (!object) return { name: 'Unavailable object' };
   const c = object.characteristics;
   // Only what core states: no characteristics leaves the face blank.
