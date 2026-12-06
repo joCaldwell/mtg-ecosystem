@@ -3960,6 +3960,7 @@ export interface ActivationCostChange {
  * via the `definition` "ModalSpell".
  */
 export interface ModalSpell {
+  conditional_count?: ConditionalModeCount | null;
   labels: string[];
   max: number;
   min: number;
@@ -3969,6 +3970,18 @@ export interface ModalSpell {
     [k: string]: SpellProgram;
   };
   source_block: number;
+}
+/**
+ * CR 601.2b, 700.2a: the inclusive range to use if the condition holds
+ * while the spell's modes are announced.
+ *
+ * This interface was referenced by `SeatResume`'s JSON-Schema
+ * via the `definition` "ConditionalModeCount".
+ */
+export interface ConditionalModeCount {
+  condition: Cond;
+  max: number;
+  min: number;
 }
 /**
  * CR 602.5b-d (2026-09-25): restrictions on an individual printed stack
