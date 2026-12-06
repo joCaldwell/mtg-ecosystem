@@ -2050,6 +2050,10 @@ export type ValueDomain =
   | {
       called: boolean;
       value: "coin";
+    }
+  | {
+      sides: number;
+      value: "die";
     };
 /**
  * CR 205.2a: the card types a Commander object can have, including those
@@ -2409,6 +2413,8 @@ export type Capability =
   | "split_v1"
   | "transform_source_v1"
   | "coin_flip_v1"
+  | "dice_roll_v1"
+  | "random_choice_v1"
   | "counted_target_group_v1"
   | "event_trigger_v1"
   | "trigger_turn_history_v1"
@@ -3123,11 +3129,6 @@ export interface SearchSpec {
    * choose as many matching cards as they can up to `maximum`.
    */
   optional?: boolean;
-  /**
-   * Graveyard only: the cards are selected at random among the matching
-   * cards rather than chosen (CR 608.2d), so no player decides.
-   */
-  random?: boolean;
   reveal?: boolean;
   to: Destination;
 }

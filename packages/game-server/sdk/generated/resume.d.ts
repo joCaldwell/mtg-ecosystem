@@ -2666,6 +2666,10 @@ export type ValueDomain =
   | {
       called: boolean;
       value: "coin";
+    }
+  | {
+      sides: number;
+      value: "die";
     };
 /**
  * CR 701.20a, 701.20e: the cards an [`Node::Inspect`] shows.
@@ -3064,14 +3068,23 @@ export type PlayerStatus = "live" | "left";
  * This interface was referenced by `SeatResume`'s JSON-Schema
  * via the `definition` "RandomOutcome".
  */
-export type RandomOutcome = {
-  coins: FlippedCoin[];
-  id: number;
-  kind: "coin";
-  player: number;
-  source: RandomOutcomeSource;
-  turn: number;
-};
+export type RandomOutcome =
+  | {
+      coins: FlippedCoin[];
+      id: number;
+      kind: "coin";
+      player: number;
+      source: RandomOutcomeSource;
+      turn: number;
+    }
+  | {
+      dice: RolledDie[];
+      id: number;
+      kind: "dice";
+      player: number;
+      source: RandomOutcomeSource;
+      turn: number;
+    };
 /**
  * CR 705.2: a face of a coin.
  *
@@ -3469,8 +3482,8 @@ export interface PermittedView {
   players: VisiblePlayer[];
   priority: number | null;
   /**
-   * CR 705: the coins flipped this turn and the previous one, oldest
-   * first, for every seat alike.
+   * CR 705, 706: the coins flipped and dice rolled this turn and the
+   * previous one, oldest first, for every seat alike.
    */
   random_outcomes?: RandomOutcome[];
   /**
@@ -3818,11 +3831,6 @@ export interface SearchSpec {
    * choose as many matching cards as they can up to `maximum`.
    */
   optional?: boolean;
-  /**
-   * Graveyard only: the cards are selected at random among the matching
-   * cards rather than chosen (CR 608.2d), so no player decides.
-   */
-  random?: boolean;
   reveal?: boolean;
   to: Destination;
 }
@@ -4184,6 +4192,23 @@ export interface RandomOutcomeSource {
   kind: DecisionSourceKind;
   object?: string | null;
   oracle_id?: string | null;
+}
+/**
+ * One die of a roll instruction (CR 706.1-706.2).
+ *
+ * This interface was referenced by `SeatResume`'s JSON-Schema
+ * via the `definition` "RolledDie".
+ */
+export interface RolledDie {
+  /**
+   * CR 706.2: the natural result, the face that landed. A later modifier
+   * or ignored roll never redefines it.
+   */
+  natural: number;
+  /**
+   * CR 706.1a: the die has `sides` equally likely faces, 1 to `sides`.
+   */
+  sides: number;
 }
 /**
  * CR 708.9: a face-down card revealed as its owner left the game, named by
