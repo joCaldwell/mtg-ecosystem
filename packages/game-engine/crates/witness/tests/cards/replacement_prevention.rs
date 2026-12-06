@@ -373,6 +373,58 @@ fn replacement_prevention_shield_keeps_remainder_and_rejects_forgery() {
     );
 }
 
+/// CR 615.1a: a shield's view sends its player recipients as one list, or
+/// one object recipient, and one named source object; its 4 saved handles
+/// follow one object. Rows the checker never admits are refused by their
+/// own invariant before provenance is read: two object recipients, a
+/// player with an object, and an object recipient with a named source.
+#[test]
+fn replacement_prevention_shield_names_at_most_one_object() {
+    let mut g = game(&[
+        ("Shieldmate's Blessing", 0, hand(P0)),
+        ("Plains", 0, bf()),
+        ("Grizzly Bears", 0, bf()),
+    ]);
+    cast(&mut g, 0, vec![TargetEntity::Player { player: P1 }]);
+    let [effect] = g.state.rules.effects.as_slice() else {
+        panic!("one shield")
+    };
+    let (plains, bears) = (object(&g, 1), object(&g, 2));
+    let entity = |entity: TargetEntity| serde_json::to_value(entity).unwrap();
+    let (plains, bears, player) = (
+        entity(TargetEntity::Object { object: plains }),
+        entity(TargetEntity::Object { object: bears }),
+        entity(TargetEntity::Player { player: P1 }),
+    );
+    let one_source = serde_json::json!({ "sources": "one", "object": bears["object"] });
+    let rows = [
+        (vec![plains.clone(), bears.clone()], None),
+        (vec![player, plains.clone()], None),
+        (vec![plains], Some(one_source)),
+    ];
+    let snapshot: serde_json::Value = serde_json::from_str(&g.snapshot().unwrap()).unwrap();
+    let mut kind = serde_json::to_value(&effect.kind).unwrap();
+    for (to, by) in rows {
+        kind["to"] = to.into();
+        if let Some(by) = by {
+            kind["by"] = by;
+        }
+        let mut forged = snapshot.clone();
+        forged["state"]["effects"][0]["kind"] = kind.clone();
+        forged["state_sha256"] = mtg_contracts::digest(&forged["state"]).unwrap().into();
+        let error = Game::restore(g.prepared.as_ref().clone(), &forged.to_string())
+            .err()
+            .expect("forged shield restored");
+        assert!(
+            error.contains(
+                "prevention shield invariant: the view sends to_players, to_object and \
+                 by_object, and 4 handles capture one object"
+            ),
+            "{error}"
+        );
+    }
+}
+
 /// CR 601.2c, 608.2b, 615.7: Argivian Blacksmith's recipient must be an
 /// artifact creature. Its shield absorbs two of Lightning Bolt's three damage.
 #[test]
