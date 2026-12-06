@@ -959,11 +959,11 @@ pub(crate) fn append_spell_effects(
                                 maximum: Amount::fixed(1),
                             },
                             body: Box::new(kir::Node::Seq(vec![
-                                kir::Node::Do(Verb::PutCounters {
-                                    on: chosen.clone(),
-                                    counter: kir::CounterKind::PlusOnePlusOne,
+                                kir::Node::Do(Verb::put_counters(
+                                    chosen.clone(),
+                                    kir::CounterKind::PlusOnePlusOne,
                                     amount,
-                                }),
+                                )),
                                 kir::Node::Do(continuous::effect(
                                     chosen,
                                     vec![kir::Change::Subtypes {

@@ -145,9 +145,9 @@ pub(super) fn fight(
             .last()
             .filter(|i| i.source_block() == cx.source_block)
             .and_then(Instruction::verb);
-        let prior = previous.and_then(|verb| match verb {
-            Verb::PutCounters { on, .. } => Some(on),
-            verb => verb.temporary_modification().map(|(what, _)| what),
+        let prior = previous.and_then(|verb| match verb.sole_counter_part() {
+            Some(part) => Some(&part.on),
+            None => verb.temporary_modification().map(|(what, _)| what),
         });
         if !matches!(prior, Some(SetExpr::One { object: prior }) if *prior == object) {
             return Err(step(

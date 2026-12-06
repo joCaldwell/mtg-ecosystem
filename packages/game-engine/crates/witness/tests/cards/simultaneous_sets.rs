@@ -342,11 +342,11 @@ fn the_checker_admits_only_canonical_unions() {
         ),
         (
             "counters on a union",
-            Node::Do(Verb::PutCounters {
-                on: union(parts.clone()),
-                counter: CounterKind::PlusOnePlusOne,
-                amount: Amount::fixed(1),
-            }),
+            Node::Do(Verb::put_counters(
+                union(parts.clone()),
+                CounterKind::PlusOnePlusOne,
+                Amount::fixed(1),
+            )),
         ),
         (
             "a host outside the battlefield",

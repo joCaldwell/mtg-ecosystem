@@ -54,11 +54,21 @@ impl Walk<'_, '_> {
                 Ok(Tiers::SEARCH_HOSTING)
             }
             Evaluated::Damage { source, hits } => self.audit_evaluated_damage(source, hits),
-            Evaluated::Counters {
-                on,
-                counter,
-                amount,
-            } => self.audit_evaluated_counters(on, counter, amount),
+            // CR 122.6, 608.2c: the placement is as hosted as its least
+            // hosted part.
+            Evaluated::Counters { parts } => {
+                let mut tiers = Tiers::HOSTING;
+                for CounterPart {
+                    on,
+                    counter,
+                    amount,
+                } in parts
+                {
+                    self.audit_quantity(amount)?;
+                    tiers = tiers.meet(self.audit_evaluated_counters(on, counter, amount)?);
+                }
+                Ok(tiers)
+            }
             // CR 701.34a: the chosen permanents and players (both bound by
             // enclosing choices) get a fixed number more of each kind.
             Evaluated::ExistingCounters { amount, .. } => {

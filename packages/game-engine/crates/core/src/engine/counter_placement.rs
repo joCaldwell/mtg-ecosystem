@@ -45,12 +45,11 @@ impl RulesTxn {
     pub(super) fn begin_kernel_counter_placements(
         &mut self,
         frame: Resolving,
-        counter: CounterKind,
-        allocations: Vec<(ObjectId, Quantity)>,
+        members: Vec<CounterPlacementMember>,
         cause: BatchCause,
         kernel: FrameLink,
     ) -> Result<(), String> {
-        begin_kernel_counter_placements(self, frame, counter, allocations, cause, kernel)
+        self.begin_counter_transaction(frame, members, vec![], cause, Some(kernel))
     }
 
     #[inline]
@@ -276,23 +275,44 @@ impl RulesTxn {
     }
 }
 
-fn begin_kernel_counter_placements(
-    txn: &mut RulesTxn,
-    frame: Resolving,
-    counter: CounterKind,
-    allocations: Vec<(ObjectId, Quantity)>,
-    cause: BatchCause,
-    kernel: FrameLink,
-) -> Result<(), String> {
-    let members = allocations
+/// CR 122.6, 608.2c: the members of one multi-part placement. Each
+/// holder gets one member per kind, its amount summed over every part that
+/// names the holder with that kind; holders keep first-seen order and kinds
+/// ascend within a holder, the order of the holder's one event.
+pub(super) fn folded_counter_members<'a>(
+    parts: impl IntoIterator<Item = (&'a CounterKind, &'a Quantity, &'a [ObjectId])>,
+) -> Vec<CounterPlacementMember> {
+    let mut holders: Vec<(ObjectId, Vec<(CounterKind, Quantity)>)> = vec![];
+    for (counter, amount, recipients) in parts {
+        if *amount <= Quantity::zero() {
+            continue;
+        }
+        for &object in recipients {
+            let kinds = match holders.iter().position(|(holder, _)| *holder == object) {
+                Some(index) => &mut holders[index].1,
+                None => {
+                    holders.push((object, vec![]));
+                    &mut holders.last_mut().expect("pushed holder").1
+                }
+            };
+            match kinds.binary_search_by(|(kind, _)| kind.cmp(counter)) {
+                Ok(index) => kinds[index].1.add(amount),
+                Err(index) => kinds.insert(index, (counter.clone(), amount.clone())),
+            }
+        }
+    }
+    holders
         .into_iter()
-        .map(|(object, amount)| CounterPlacementMember {
-            object,
-            counter: counter.clone(),
-            amount,
+        .flat_map(|(object, kinds)| {
+            kinds
+                .into_iter()
+                .map(move |(counter, amount)| CounterPlacementMember {
+                    object,
+                    counter,
+                    amount,
+                })
         })
-        .collect();
-    txn.begin_counter_transaction(frame, members, vec![], cause, Some(kernel))
+        .collect()
 }
 fn begin_counter_transaction(
     txn: &mut RulesTxn,

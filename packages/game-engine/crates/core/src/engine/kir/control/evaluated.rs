@@ -138,11 +138,13 @@ pub(super) enum StepProgress {
         amounts: Vec<Quantity>,
         recipients: Vec<TargetEntity>,
     },
-    /// CR 122.6: the step's one counter placement is being committed.
-    /// Existing counters (CR 701.34a) can also go to players.
+    /// CR 122.6, 608.2c: the step's one counter placement is being
+    /// committed. Each part's amount and recipients (in part order) were
+    /// read once at first read. Existing counters (CR 701.34a) are one part
+    /// and can also go to players.
     Counters {
-        recipients: Vec<ObjectId>,
-        amount: Quantity,
+        amounts: Vec<Quantity>,
+        recipients: Vec<Vec<ObjectId>>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         players: Vec<PlayerId>,
     },

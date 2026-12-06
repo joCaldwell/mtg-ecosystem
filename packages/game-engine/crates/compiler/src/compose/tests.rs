@@ -487,6 +487,27 @@ fn simultaneous_damage_from_two_sources_rejects() {
     );
 }
 
+/// CR 122.6, 608.2c: counter clauses join only other counter clauses; a
+/// counter clause beside a destruction is two actions, not one placement.
+#[test]
+fn simultaneous_counters_beside_another_verb_reject() {
+    let raw =
+        include_str!("../../../../tests/fixtures/cards/682eb224-cab4-4829-810b-72e63a9ceb5d.json");
+    lower_current(raw).unwrap();
+    let edited = edit_source(raw, |row| {
+        let result = &mut row["faces"][0]["result"];
+        let members = &mut result["abilities"][0]["effects"][0]["steps"][0]["steps"];
+        assert_eq!(members[1]["effect"], "put-counters");
+        let what = members[1]["on"].clone();
+        members[1] = json!({"effect": "destroy", "what": what});
+        result["lines"][0]["ability"] = result["abilities"][0].clone();
+    });
+    assert_eq!(
+        lower_current(&edited).unwrap_err().reason,
+        "verb:simultaneous:mixed_verbs"
+    );
+}
+
 #[test]
 fn lane_d_observed_triggers_require_complete_alternatives_and_intervening_operands() {
     let creature = card(CardKind::Creature);
@@ -2927,9 +2948,12 @@ fn combat_keywords_lower_their_defining_triggers() {
     );
     assert!(target.requires_source_power());
     assert!(
-        matches!(sole_node(mentor).verb(), Some(kir::Verb::PutCounters {
-        on, counter: kir::CounterKind::PlusOnePlusOne, amount,
-    }) if *on == kir::SetExpr::target(target.slot) && *amount == kir::Amount::fixed(1))
+        sole_node(mentor).verb()
+            == Some(&kir::Verb::put_counters(
+                kir::SetExpr::target(target.slot),
+                kir::CounterKind::PlusOnePlusOne,
+                kir::Amount::fixed(1),
+            ))
     );
     let you = kir::Atom::ControlledBy {
         player: kir::PlayerExpr::you(kir::Context::Triggered),
@@ -5450,20 +5474,20 @@ fn keleth_commander_attack_clause_lowers_with_event_time_control() {
     assert!(attacker.0.contains(&Atom::ControlledBy {
         player: PlayerExpr::you(Context::Triggered),
     }));
+    let [instruction] = ability.program.instructions.as_slice() else {
+        panic!("one instruction");
+    };
     assert!(matches!(
-        ability.program.instructions.as_slice(),
-        [Instruction::Kernel {
-            node: kir::Node::Do(Verb::PutCounters {
-                on: SetExpr::One {
-                    object: Ref::EventObject {
-                        role: kir::EventObjectRole::Attacked
-                    }
-                },
-                counter: kir::CounterKind::PlusOnePlusOne,
-                ..
-            }),
+        instruction.verb().and_then(Verb::sole_counter_part),
+        Some(kir::CounterPart {
+            on: SetExpr::One {
+                object: Ref::EventObject {
+                    role: kir::EventObjectRole::Attacked
+                }
+            },
+            counter: kir::CounterKind::PlusOnePlusOne,
             ..
-        }]
+        })
     ));
 }
 

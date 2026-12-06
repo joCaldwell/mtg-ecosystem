@@ -638,6 +638,28 @@ impl Node {
         }
     }
 
+    /// CR 608.2b-c: a counter placement whose every part naming `slot` puts
+    /// counters on that target alone, with an amount that does not read it.
+    /// Without that target those parts have no recipient and the other
+    /// parts still place, so the instruction is not skipped.
+    pub fn places_without_target(&self, slot: u32) -> bool {
+        let Node::Do(Verb::PutCounters { parts }) = self else {
+            return false;
+        };
+        let reads = |part: CounterPart| {
+            target_slots(&Node::Do(Verb::PutCounters { parts: vec![part] })).contains(&slot)
+        };
+        parts.len() > 1
+            && parts.iter().all(|part| {
+                !reads(part.clone())
+                    || (part.on == SetExpr::target(slot)
+                        && !reads(CounterPart {
+                            on: SetExpr::source(),
+                            ..part.clone()
+                        }))
+            })
+    }
+
     /// CR 608.2b: the one announced object a target-group leaf acts on.
     /// The leaf's whole action applies to that object, so it is skipped
     /// when the object was not chosen or is an illegal target.
@@ -652,8 +674,8 @@ impl Node {
             Verb::Destroy { what, .. }
             | Verb::Move { what, .. }
             | Verb::Tap { what }
-            | Verb::Untap { what }
-            | Verb::PutCounters { on: what, .. } => one(what)?,
+            | Verb::Untap { what } => one(what)?,
+            verb if let Some(part) = verb.sole_counter_part() => one(&part.on)?,
             verb if let Some((what, _)) = verb.temporary_modification() => one(what)?,
             Verb::Damage {
                 source: Ref::Source,
