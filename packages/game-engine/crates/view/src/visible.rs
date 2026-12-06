@@ -63,10 +63,14 @@ pub struct VisibleCommanderReturnChoice {
     pub to_command: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(
+    Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
+)]
 #[serde(transparent)]
 pub struct ObjectHandle(pub String);
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(
+    Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
+)]
 #[serde(transparent)]
 pub struct StackHandle(pub String);
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -691,7 +695,9 @@ pub struct VisibleSetup {
     pub phase: VisibleSetupPhase,
     pub players: Vec<VisibleSetupPlayer>,
 }
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(
+    Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum DecisionSourceKind {
     Spell,
@@ -700,7 +706,9 @@ pub enum DecisionSourceKind {
     ManaAbility,
     Effect,
 }
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(
+    Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
+)]
 #[serde(deny_unknown_fields)]
 pub struct DecisionSource {
     pub kind: DecisionSourceKind,
@@ -717,12 +725,73 @@ pub struct DecisionInstruction {
     pub source_block: u32,
     pub text: String,
 }
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+fn true_only_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    schemars::json_schema!({"type": "boolean", "const": true})
+}
+
+/// The exact object publicly bound to a granted trigger.
+#[derive(
+    Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
+)]
+#[serde(deny_unknown_fields)]
+pub struct TriggerSourceRef {
+    pub object: ObjectHandle,
+    /// Present exactly when the former handle has no row in this view.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[schemars(schema_with = "true_only_schema")]
+    pub gone: bool,
+}
+
+/// An event operand read by a trigger, as permitted for the chooser.
+#[derive(
+    Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
+)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum TriggerEventRead {
+    Object {
+        role: mtg_contracts::kir::EventObjectRole,
+        object: ObjectHandle,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        #[schemars(schema_with = "true_only_schema")]
+        gone: bool,
+    },
+    Player {
+        role: mtg_contracts::kir::EventPlayerRole,
+        player: PlayerId,
+    },
+    Amount {
+        amount: Quantity,
+    },
+    Stack {
+        stack: StackHandle,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        #[schemars(schema_with = "true_only_schema")]
+        gone: bool,
+    },
+}
+
+#[derive(
+    Clone,
+    Debug,
+    Default,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Serialize,
+    Deserialize,
+    schemars::JsonSchema,
+)]
 #[serde(deny_unknown_fields)]
 pub struct CandidateLabel {
     pub text: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<DecisionSource>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub event_reads: Vec<TriggerEventRead>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "TriggerSourceRef")]
+    pub trigger_source: Option<TriggerSourceRef>,
 }
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]

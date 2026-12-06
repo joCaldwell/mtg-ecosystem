@@ -542,18 +542,11 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
             {
                 return Err("snapshot casting frame invariant".into());
             }
-            let sources: BTreeSet<_> = cast
+            txn.validate_mana_receipt_conditions(&cast.mana_activations)?;
+            if cast
                 .mana_activations
                 .iter()
-                .map(|a| a.source.object)
-                .collect();
-            txn.validate_mana_receipt_conditions(&cast.mana_activations)?;
-            if sources.len() != cast.mana_activations.len()
-                || cast.mana_activations.len() > s.rules.cards.len()
-                || cast
-                    .mana_activations
-                    .iter()
-                    .any(|a| a.player != top.controller)
+                .any(|a| a.player != top.controller)
                 || (matches!(
                     txn.underlying_mana_frame(&s.rules.frame)?,
                     Frame::ChooseModes { .. }

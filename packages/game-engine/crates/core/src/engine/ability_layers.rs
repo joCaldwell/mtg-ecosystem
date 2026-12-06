@@ -51,6 +51,26 @@ impl StaticKey {
 /// recipient's current list.
 pub(crate) type GrantKey = mtg_view::GrantedAbilityId<ObjectId>;
 
+/// Order a published list of grants that already survived layer 6. The
+/// timestamp and APNAP rank come from the rules layer. A seat's handle
+/// breaks ties only when presenting the surviving abilities (CR 613.7m).
+pub(super) fn order_grant_offers<T, H: Ord>(
+    txn: &RulesTxn,
+    offers: &mut [T],
+    grant: impl Fn(&T) -> Option<(GrantKey, H)>,
+) {
+    if offers.len() < 2 {
+        return;
+    }
+    offers.sort_by_cached_key(|offer| {
+        let (key, handle) = grant(offer)?;
+        let time = txn.current(key.grantor).map_or((0, 0), |source| {
+            (source.keyword_timestamp.unwrap_or(0), source.keyword_rank)
+        });
+        Some((time, handle, key.static_ability, key.change))
+    });
+}
+
 /// CR 602.1, 113.10a: an activated ability of an object, printed or
 /// granted, with the grantor named by its incarnation.
 pub(crate) type ActivatedKey = mtg_view::ActivatedAbilityIdentity<ObjectId>;

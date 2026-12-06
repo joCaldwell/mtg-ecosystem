@@ -1811,16 +1811,41 @@ mod tests {
         assert_eq!(head, worker.head);
         assert_eq!(host, worker.host);
         assert_eq!(snapshot, worker.game.snapshot().unwrap());
-        let before = worker.resume(0).unwrap();
+        let (seat, _) = decision(&worker);
+        let before = worker.resume(seat).unwrap();
+        let ResumeState::Available { observation } = &before.state else {
+            panic!("expected the pending decision");
+        };
+        assert!(observation.decision.is_some());
+        assert!(
+            !observation
+                .decision_context
+                .as_ref()
+                .unwrap()
+                .candidates
+                .is_empty()
+        );
+        let streamed = worker
+            .stream_page(seat, 0, 32)
+            .unwrap()
+            .entries
+            .into_iter()
+            .rev()
+            .find_map(|entry| match entry.publication {
+                crate::protocol::Publication::ViewReplaced { observation } => Some(observation),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(&streamed, observation);
         worker.clock(ClockControl::Pause, now(&worker)).unwrap();
-        let paused = worker.resume(0).unwrap();
+        let paused = worker.resume(seat).unwrap();
         assert_eq!(before.state, paused.state);
         assert_eq!(paused.next.get(), before.next.get() + 1);
         assert_eq!(paused.lifecycle, Some(ExecutionStatus::ResourcePaused));
         assert!(paused.outcome.is_none());
         drop(worker);
         let worker = Worker::recover(&temp.pod(), catalog(), "a1", Instant::now()).unwrap();
-        assert_eq!(paused, worker.resume(0).unwrap());
+        assert_eq!(paused, worker.resume(seat).unwrap());
     }
     #[test]
     fn seat_resume_does_not_resolve_pending_command_or_publish_failed_transaction() {

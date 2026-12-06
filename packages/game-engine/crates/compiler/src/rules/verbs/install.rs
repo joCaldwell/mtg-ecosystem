@@ -26,10 +26,43 @@ pub(super) fn player_rule(
     let until = until("player-rule", &e.duration)?;
     let (who, action) = restricted_action(&e.rule).map_err(|code| step("player-rule", &code))?;
     let player = pilot_player(cx, who)?;
+    if reads_game_state(&player) {
+        return Err(step("player-rule", "conditional_players"));
+    }
     Ok(cx.act(Verb::InstallRule {
         rule: InstallableRule::Player(PlayerRestriction { player, action }),
         until,
     }))
+}
+
+/// CR 611.2c: a resolving effect that changes no object's characteristics
+/// or controller modifies the rules, so it is not locked to the players it
+/// first affects. The executor reads the players once, as the rule is
+/// installed (CR 608.2h). That equals a live read only for a set no game
+/// event can grow: one bound by references, every player, opponents, and
+/// membership in such sets ("each other player"). A set that tests the game
+/// state ("each player who controls a creature") rejects by name.
+fn reads_game_state(player: &PlayerExpr) -> bool {
+    match player {
+        PlayerExpr::Is { .. }
+        | PlayerExpr::ControllerOf { .. }
+        | PlayerExpr::OwnerOf { .. }
+        | PlayerExpr::EachPlayer => false,
+        PlayerExpr::OpponentsOf { player } => reads_game_state(player),
+        PlayerExpr::Union { members } => members.iter().any(reads_game_state),
+        PlayerExpr::Where {
+            players, condition, ..
+        } => reads_game_state(players) || !membership(condition),
+    }
+}
+
+/// A (negated) membership test over a set that reads no game state.
+fn membership(condition: &kir::Cond) -> bool {
+    match condition {
+        kir::Cond::Not { condition } => membership(condition),
+        kir::Cond::Among { players, .. } => !reads_game_state(players),
+        _ => false,
+    }
 }
 
 /// CR 615.12: "damage can't be prevented this turn". A qualified damage
@@ -60,4 +93,49 @@ pub(super) fn prohibit(
         other => return Err(step("prohibit", &variant(other))),
     };
     Ok(cx.act(Verb::InstallRule { rule, until }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn member(var: u32) -> PlayerExpr {
+        PlayerExpr::Is {
+            who: Ref::BoundVar { id: var },
+        }
+    }
+
+    fn where_(condition: kir::Cond) -> PlayerExpr {
+        PlayerExpr::Where {
+            players: Box::new(PlayerExpr::EachPlayer),
+            var: 0,
+            condition: Box::new(condition),
+        }
+    }
+
+    /// CR 611.2c, 608.2h: "each other player" is fixed membership; a set
+    /// that tests the game state (here, holding a designation) is not, so
+    /// the rule would read it live, which a snapshot at install cannot do.
+    #[test]
+    fn player_rules_admit_only_sets_no_event_can_grow() {
+        let you = PlayerExpr::you(Context::Spell);
+        let each_other = where_(kir::Cond::Not {
+            condition: Box::new(kir::Cond::Among {
+                player: member(0),
+                players: you.clone(),
+            }),
+        });
+        let holders = where_(kir::Cond::Designated {
+            designation: kir::PlayerDesignation::Monarch,
+            players: member(0),
+        });
+        assert!(!reads_game_state(&you));
+        assert!(!reads_game_state(&PlayerExpr::opponents_of(you.clone())));
+        assert!(!reads_game_state(&each_other));
+        assert!(reads_game_state(&holders));
+        assert!(reads_game_state(&PlayerExpr::Union {
+            members: vec![you, holders.clone()],
+        }));
+        assert!(reads_game_state(&PlayerExpr::opponents_of(holders)));
+    }
 }

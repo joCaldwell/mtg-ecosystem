@@ -687,3 +687,302 @@ fn simultaneous_occurrences_block_pairs_keep_both_creatures() {
         }
     }
 }
+
+#[test]
+fn cor14_private_library_amounts_order_public_trigger_options() {
+    use mtg_contracts::Instruction;
+    use mtg_contracts::kir::{
+        Amount, Context, Domain, InspectSource, InspectVisibility, Node, PlayerExpr, Pred, Ref,
+        SetExpr, Stat, Verb,
+    };
+    use mtg_core::{Budget, QueryResult, QueryValue, TriggerEventRead};
+
+    const NOURISH: &str = record!("9d5e82d3-79ac-4dbe-80e8-1db6dd6c8767");
+    const TALISMAN: &str = record!("1b3d7fce-e9fe-4176-9d9a-472415826cdd");
+    let mut definitions = compiled(&[VITO, NOURISH, TALISMAN], false);
+    let observer = &mut definitions[0];
+    observer.triggered[0].condition = TriggerCondition::on(EventPattern::GainsLife {
+        player: PlayerExpr::EachPlayer,
+    });
+    observer.source_labels = None;
+    observer.capabilities = observer.requirements();
+    assert_eq!(definition_tiers(observer).unwrap(), Tiers::EXECUTES);
+    let spell = &mut definitions[1];
+    let caster = PlayerExpr::you(Context::Spell);
+    spell.spell.as_mut().unwrap().instructions = vec![Instruction::Kernel {
+        source_block: 0,
+        node: Node::Inspect {
+            var: 0,
+            viewer: caster.clone(),
+            visibility: InspectVisibility::Private,
+            source: InspectSource::LibraryTop {
+                player: caster.clone(),
+                count: 2,
+                until: None,
+            },
+            body: Box::new(Node::ForEach {
+                var: 1,
+                over: Domain::Objects {
+                    set: SetExpr::Revealed {
+                        var: 0,
+                        filter: Pred::default(),
+                        except: None,
+                    },
+                },
+                body: Box::new(Node::Do(Verb::GainLife {
+                    player: caster,
+                    amount: Amount::StatOf {
+                        object: Ref::BoundVar { id: 1 },
+                        stat: Stat::ManaValue,
+                    },
+                })),
+            }),
+        },
+    }];
+    spell.source_labels = None;
+    spell.capabilities = spell.requirements();
+    assert_eq!(definition_tiers(spell).unwrap(), Tiers::EXECUTES);
+    let chooser = PlayerId(1);
+    let mut results = Vec::new();
+    for (top, next) in [
+        ("Grizzly Bears", "Pristine Talisman"),
+        ("Pristine Talisman", "Grizzly Bears"),
+    ] {
+        let mut g = Game::new(prepare(
+            board_with_replacements(definitions.clone(), TurnStep::PrecombatMain)
+                .seats(3)
+                .permanent_or_hand("Nourish", 0, 0, true)
+                .permanent_or_hand("Forest", 0, 0, false)
+                .permanent_or_hand("Forest", 0, 0, false)
+                .permanent_or_hand("Vito, Thorn of the Dusk Rose", 1, 1, false)
+                .library_card(top, 0)
+                .library_card(next, 0),
+        ));
+        let before = life(&g, 0);
+        let mut observations = Vec::new();
+        let mut observe = |g: &mut Game| {
+            let QueryResult::Complete(QueryValue::Observation(obs)) =
+                g.observe(chooser, Budget::unlimited())
+            else {
+                panic!()
+            };
+            observations.push(serde_json::to_vec(&obs).unwrap());
+        };
+        observe(&mut g);
+        Driver::cast(&mut g, CardId(0));
+        observe(&mut g);
+        Driver::pay(&mut g, &[1, 2]);
+        observe(&mut g);
+        let request = loop {
+            let d = Driver::request(&mut g, 1);
+            observe(&mut g);
+            if d.reason == Reason::OrderTriggers {
+                break d;
+            }
+            assert_eq!(d.reason, Reason::Priority);
+            Driver::pass(&mut g);
+        };
+        assert_eq!(request.player, chooser);
+        assert_eq!(request.candidates.len(), 2);
+        assert_eq!(life(&g, 0), plus(&before, 5));
+        let amounts = request
+            .candidates
+            .iter()
+            .map(|candidate| {
+                let Candidate::Trigger { trigger } = candidate else {
+                    panic!()
+                };
+                let row = g
+                    .state
+                    .rules
+                    .pending_triggers
+                    .iter()
+                    .find(|row| row.id == *trigger)
+                    .unwrap();
+                witnessed_gain(&row.witness).0
+            })
+            .collect::<Vec<_>>();
+        let QueryResult::Complete(QueryValue::Observation(obs)) =
+            g.observe(chooser, Budget::unlimited())
+        else {
+            panic!("missing chooser observation");
+        };
+        let labels = obs.decision_context.unwrap().candidates;
+        assert_eq!(labels.len(), 2);
+        for (label, amount) in labels.iter().zip(&amounts) {
+            assert!(label.event_reads.contains(&TriggerEventRead::Amount {
+                amount: amount.clone()
+            }));
+        }
+        assert_recoverable_pending(&g);
+        let before_losses = [life(&g, 0), life(&g, 2)];
+        g.respond(
+            request.player,
+            request.id,
+            Answer::Order { order: vec![0, 1] },
+        )
+        .unwrap();
+        for opponent in [PlayerId(0), PlayerId(2)] {
+            let d = Driver::request(&mut g, 1);
+            observe(&mut g);
+            let answer = d.pick_one(&Candidate::Player { player: opponent }).unwrap();
+            g.respond(d.player, d.id, answer).unwrap();
+        }
+        loop {
+            let d = Driver::request(&mut g, 1);
+            observe(&mut g);
+            assert_eq!(d.reason, Reason::Priority);
+            if g.state.rules.stack.is_empty() {
+                break;
+            }
+            Driver::pass(&mut g);
+        }
+        let losses = [life(&g, 0), life(&g, 2)];
+        assert_eq!(
+            losses,
+            [plus(&before_losses[0], -2), plus(&before_losses[1], -3)]
+        );
+        results.push((observations, amounts));
+    }
+    assert_eq!(results[0].0, results[1].0);
+    assert_eq!(results[0].1, [2.into(), 3.into()]);
+    assert_eq!(results[1].1, [2.into(), 3.into()]);
+}
+
+/// Damage to a visible recipient is known even when CR 119.8 prevents
+/// the recipient's life total from changing.
+#[test]
+fn cor14_combat_amount_is_known_when_life_cannot_change() {
+    use mtg_core::{Budget, QueryResult, QueryValue, TriggerEventRead};
+
+    const EMPERION: &str = record!("bcd2f70c-36c2-44b2-9d4b-1000e9bb62b6");
+    let mut definitions = compiled(&[VITO, EMPERION], false);
+    let observer = &mut definitions[0];
+    observer.triggered[0].condition = TriggerCondition::on(EventPattern::DealsDamage {
+        source: Pred::default(),
+        combat: true,
+        recipient: Some(PlayerExpr::EachPlayer),
+        permanent_recipient: None,
+    });
+    observer.source_labels = None;
+    observer.capabilities = observer.requirements();
+    let mut game = Game::new(prepare(
+        board_with_replacements(definitions, TurnStep::BeginningCombat)
+            .seats(3)
+            .permanent_or_hand("Grizzly Bears", 0, 0, false)
+            .permanent_or_hand("Colossal Dreadmaw", 0, 0, false)
+            .permanent_or_hand("Platinum Emperion", 1, 1, false)
+            .permanent_or_hand("Vito, Thorn of the Dusk Rose", 2, 2, false),
+    ));
+    let before = life(&game, 1);
+    let attackers = [0, 1].map(|card| Driver::object(&game, card));
+    drive(&mut game, &attackers, |g| {
+        matches!(g.state.rules.frame, Frame::TriggerOrder { .. })
+    });
+    let decision = Driver::request(&mut game, 1);
+    assert_eq!(decision.player, PlayerId(2));
+    assert_eq!(life(&game, 1), before);
+    let QueryResult::Complete(QueryValue::Observation(obs)) =
+        game.observe(decision.player, Budget::unlimited())
+    else {
+        panic!("expected observation");
+    };
+    let amounts = obs
+        .decision_context
+        .unwrap()
+        .candidates
+        .into_iter()
+        .flat_map(|label| label.event_reads)
+        .filter_map(|read| match read {
+            TriggerEventRead::Amount { amount } => Some(amount),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(amounts, [2.into(), 6.into()]);
+    assert_recoverable_pending(&game);
+}
+
+/// The dying objects' published identities survive the move to the
+/// graveyard. Neither successor's new handle can replace the event role.
+#[test]
+fn cor14_two_deaths_keep_the_disclosed_former_handles() {
+    use mtg_contracts::Instruction;
+    use mtg_contracts::kir::{Amount, Context, EventObjectRole, Ref, Stat, Verb};
+    use mtg_core::{Budget, QueryResult, QueryValue, TriggerEventRead};
+
+    const ARTIST: &str = record!("310f141c-7f37-4729-aed6-dd9c09db448d");
+    const DAY_OF_JUDGMENT: &str = record!("d057289d-5e28-43d5-8ff3-4a1bc723477d");
+    let mut definitions = compiled(&[ARTIST, DAY_OF_JUDGMENT], false);
+    let artist = &mut definitions[0];
+    let trigger = &mut artist.triggered[0];
+    trigger.program.targets.clear();
+    trigger.program.instructions = vec![Instruction::act(
+        Verb::GainLife {
+            player: PlayerExpr::you(Context::Triggered),
+            amount: Amount::StatOf {
+                object: Ref::EventObject {
+                    role: EventObjectRole::Died,
+                },
+                stat: Stat::ManaValue,
+            },
+        },
+        0,
+    )];
+    artist.source_labels = None;
+    artist.capabilities = artist.requirements();
+    let mut board = board_with_replacements(definitions, TurnStep::PrecombatMain)
+        .seats(3)
+        .permanent_or_hand("Day of Judgment", 0, 0, true)
+        .permanent_or_hand("Blood Artist", 1, 1, false)
+        .permanent_or_hand("Grizzly Bears", 1, 1, false);
+    for _ in 0..4 {
+        board = board.permanent_or_hand("Plains", 0, 0, false);
+    }
+    let mut game = Game::new(prepare(board));
+    let chooser = PlayerId(1);
+    let old = [1, 2].map(|id| game.handle_for(chooser, Driver::object(&game, id)).unwrap());
+    Driver::cast(&mut game, CardId(0));
+    Driver::pay(&mut game, &[3, 4, 5, 6]);
+    drive(&mut game, &[], |g| {
+        matches!(g.state.rules.frame, Frame::TriggerOrder { .. })
+    });
+    let request = Driver::request(&mut game, 1);
+    assert_eq!(request.player, chooser);
+    let QueryResult::Complete(QueryValue::Observation(obs)) =
+        game.observe(chooser, Budget::unlimited())
+    else {
+        panic!("expected the deaths' order");
+    };
+    let mut disclosed = obs
+        .decision_context
+        .unwrap()
+        .candidates
+        .into_iter()
+        .map(|label| {
+            let [
+                TriggerEventRead::Object {
+                    role: EventObjectRole::Died,
+                    object,
+                    gone: true,
+                },
+            ] = label.event_reads.as_slice()
+            else {
+                panic!("expected the exact departed object: {label:?}");
+            };
+            assert!(obs.view.objects.iter().all(|row| &row.handle != object));
+            object.clone()
+        })
+        .collect::<Vec<_>>();
+    disclosed.sort_unstable();
+    let mut expected = old;
+    expected.sort_unstable();
+    assert_eq!(disclosed, expected);
+    assert_recoverable_pending(&game);
+    game.respond(
+        request.player,
+        request.id,
+        Answer::Order { order: vec![0, 1] },
+    )
+    .unwrap();
+    settle(&mut game);
+}

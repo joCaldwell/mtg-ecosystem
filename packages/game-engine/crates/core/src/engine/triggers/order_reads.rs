@@ -1,0 +1,387 @@
+//! CR 603.3b, 608.2c: facts read by a pending ability, as known to its
+//! controller when choosing its position. These aliases grant no permission.
+use super::*;
+use kir::EventPlayerRole;
+use publish::{HandleId, StoredObjectHandle};
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct OrderReads {
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    objects: BTreeMap<EventObjectRole, Vec<ObjectRead>>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    players: BTreeMap<EventPlayerRole, PlayerId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    controller_object: Option<ObjectRead>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    amount: Option<AmountRead>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    stack: Option<StackRead>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    bearer: Option<ObjectRead>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ObjectRead {
+    object: ObjectId,
+    handles: [Option<StoredObjectHandle>; 4],
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AmountRead {
+    value: Quantity,
+    /// If the recipient is a player, its seat is public. A permanent's
+    /// event is disclosed only to a seat that knows that incarnation.
+    objects: Vec<ObjectRead>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StackRead {
+    id: StackId,
+    handles: [Option<HandleId<b's'>>; 4],
+}
+
+impl ObjectRead {
+    fn capture(txn: &RulesTxn, object: ObjectId) -> Self {
+        Self {
+            object,
+            handles: std::array::from_fn(|viewer| {
+                txn.disclosed_trigger_object(PlayerId(viewer as u8), object)
+                    .cloned()
+            }),
+        }
+    }
+
+    fn fill(&mut self, txn: &RulesTxn, viewer: PlayerId) {
+        let alias = &mut self.handles[usize::from(viewer.0)];
+        if alias.is_none() {
+            *alias = txn.disclosed_trigger_object(viewer, self.object).cloned();
+        }
+    }
+
+    fn known(&self, viewer: PlayerId) -> bool {
+        self.handles[usize::from(viewer.0)].is_some()
+    }
+
+    fn project(&self, txn: &RulesTxn, viewer: PlayerId) -> Option<TriggerSourceRef> {
+        let handle = self.handles[usize::from(viewer.0)].as_ref()?;
+        Some(TriggerSourceRef {
+            object: handle.into(),
+            gone: !txn
+                .current(self.object)
+                .is_ok_and(|o| txn.visible_to(viewer, o))
+                || txn.object_handle_id(viewer, self.object).as_ref() != Ok(&handle),
+        })
+    }
+}
+
+impl OrderReads {
+    pub(super) fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+
+    pub(super) fn capture(
+        txn: &RulesTxn,
+        (ability, source, face): (EffectiveTriggerAbility, Option<ObjectId>, CardFace),
+        (event, witness, binding): (&TriggerOccurrenceId, &TriggerEventWitness, &EventBinding),
+    ) -> Result<Self, String> {
+        let mut reads = kir::EventReads::default();
+        let mut add = |program: &SpellProgram| -> Result<(), String> {
+            let next = kir::event_reads(program).map_err(|err| err.to_string())?;
+            reads.objects.extend(next.objects);
+            reads.members.extend(next.members);
+            reads.players.extend(next.players);
+            reads.amount |= next.amount;
+            reads.stack |= next.stack;
+            Ok(())
+        };
+        match ability {
+            EffectiveTriggerAbility::Intrinsic { .. } | EffectiveTriggerAbility::Granted { .. } => {
+                let definition =
+                    txn.effective_trigger(source.ok_or("missing trigger bearer")?, face, ability)?;
+                for program in definition.programs() {
+                    add(program)?;
+                }
+            }
+            EffectiveTriggerAbility::Followup { creator } => {
+                add(txn.resolution_trigger_program(creator)?)?
+            }
+            EffectiveTriggerAbility::Rule { .. } => {}
+        }
+
+        let mut objects: BTreeMap<_, Vec<_>> = BTreeMap::new();
+        for role in reads.objects {
+            if let Some(row) = binding.objects.get(&role) {
+                objects
+                    .entry(role)
+                    .or_default()
+                    .push(ObjectRead::capture(txn, row.facts.object));
+            }
+        }
+        if let TriggerEventWitness::Grouped { members, .. } = witness {
+            for role in reads.members {
+                let ids: BTreeSet<_> = members
+                    .iter()
+                    .filter_map(|member| Some(member.witness.object_evidence(role)?.id))
+                    .collect();
+                let row = objects.entry(role).or_default();
+                for id in ids {
+                    if !row.iter().any(|read| read.object == id) {
+                        row.push(ObjectRead::capture(txn, id));
+                    }
+                }
+            }
+        }
+        let players: BTreeMap<_, _> = reads
+            .players
+            .into_iter()
+            .filter_map(|role| Some((role, binding.role_player(role)?)))
+            .collect();
+        let controller_object = players
+            .contains_key(&EventPlayerRole::ControllerOfEventObject)
+            .then(|| binding.controller_object(witness))
+            .flatten()
+            .map(|facts| ObjectRead::capture(txn, facts.object));
+        let amount = if reads.amount {
+            binding
+                .role_amount(EventAmountRole::Occurrence)
+                .map(|value| {
+                    let mut ids = BTreeSet::new();
+                    amount_objects(witness, &mut ids);
+                    AmountRead {
+                        value: value.clone(),
+                        objects: ids
+                            .into_iter()
+                            .map(|id| ObjectRead::capture(txn, id))
+                            .collect(),
+                    }
+                })
+        } else {
+            None
+        };
+        let stack = if reads.stack {
+            stack_operand::trigger_stack_operand(event, witness)
+                .ok()
+                .map(|operand| StackRead {
+                    id: operand.id,
+                    handles: std::array::from_fn(|viewer| {
+                        txn.published_trigger_stack(PlayerId(viewer as u8), operand.id)
+                            .cloned()
+                    }),
+                })
+        } else {
+            None
+        };
+        let bearer = source
+            .filter(|_| ability.granted().is_some())
+            .map(|id| ObjectRead::capture(txn, id));
+        Ok(Self {
+            objects,
+            players,
+            controller_object,
+            amount,
+            stack,
+            bearer,
+        })
+    }
+
+    fn object_reads_mut(&mut self) -> impl Iterator<Item = &mut ObjectRead> {
+        self.objects
+            .values_mut()
+            .flatten()
+            .chain(self.controller_object.iter_mut())
+            .chain(
+                self.amount
+                    .iter_mut()
+                    .flat_map(|amount| &mut amount.objects),
+            )
+            .chain(self.bearer.iter_mut())
+    }
+
+    fn check_witness(&mut self, txn: &RulesTxn) -> bool {
+        for read in self.object_reads_mut() {
+            for (viewer, handle) in read.handles.iter_mut().enumerate() {
+                let Some(handle) = handle.take() else {
+                    continue;
+                };
+                if !handle.issued_to(viewer as u8)
+                    || txn
+                        .resolve_handle(PlayerId(viewer as u8), &(&handle).into())
+                        .is_ok_and(|object| object != read.object)
+                {
+                    return false;
+                }
+            }
+        }
+        if let Some(stack) = &mut self.stack {
+            for (viewer, handle) in stack.handles.iter_mut().enumerate() {
+                let Some(handle) = handle.take() else {
+                    continue;
+                };
+                if !handle.issued_to(viewer as u8)
+                    || txn.state.rules.stack.iter().any(|entry| {
+                        entry.id != stack.id
+                            && txn.stack_handle_id(PlayerId(viewer as u8), entry.id) == Ok(&handle)
+                    })
+                {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
+    pub(super) fn validate(txn: &RulesTxn, trigger: &PendingTrigger) -> Result<(), String> {
+        let mut expected = Self::capture(
+            txn,
+            (trigger.ability, trigger.source, trigger.source_face),
+            (&trigger.event, &trigger.witness, &trigger.binding),
+        )?;
+        let mut saved = trigger.order_reads.clone();
+        // Compare the checked operands independently of publication. A
+        // departed alias has no live join; accepted-input replay proves
+        // that exact historical value.
+        if !expected.check_witness(txn) || !saved.check_witness(txn) || expected != saved {
+            return Err("snapshot trigger order read invariant".into());
+        }
+        Ok(())
+    }
+
+    fn fill(&mut self, txn: &RulesTxn, viewer: PlayerId) {
+        for object in self.object_reads_mut() {
+            object.fill(txn, viewer);
+        }
+        if let Some(stack) = &mut self.stack {
+            let alias = &mut stack.handles[usize::from(viewer.0)];
+            if alias.is_none() {
+                *alias = txn.stack_handle_id(viewer, stack.id).ok().cloned();
+            }
+        }
+    }
+
+    fn project(&self, txn: &RulesTxn, viewer: PlayerId, label: &mut CandidateLabel) {
+        for (&role, members) in &self.objects {
+            let mut read: Vec<_> = members
+                .iter()
+                .filter_map(|object| object.project(txn, viewer))
+                .collect();
+            read.sort_unstable_by(|a, b| a.object.cmp(&b.object));
+            label
+                .event_reads
+                .extend(read.into_iter().map(|entry| TriggerEventRead::Object {
+                    role,
+                    object: entry.object,
+                    gone: entry.gone,
+                }));
+        }
+        for (&role, &player) in &self.players {
+            if role != EventPlayerRole::ControllerOfEventObject
+                || self
+                    .controller_object
+                    .as_ref()
+                    .is_some_and(|object| object.known(viewer))
+            {
+                label
+                    .event_reads
+                    .push(TriggerEventRead::Player { role, player });
+            }
+        }
+        if let Some(amount) = &self.amount
+            && amount.objects.iter().all(|object| object.known(viewer))
+        {
+            label.event_reads.push(TriggerEventRead::Amount {
+                amount: amount.value.clone(),
+            });
+        }
+        if let Some(stack) = &self.stack
+            && let Some(handle) = &stack.handles[usize::from(viewer.0)]
+        {
+            label.event_reads.push(TriggerEventRead::Stack {
+                stack: handle.into(),
+                gone: txn.stack_handle_id(viewer, stack.id).as_ref() != Ok(&handle),
+            });
+        }
+        label.trigger_source = self
+            .bearer
+            .as_ref()
+            .and_then(|object| object.project(txn, viewer));
+    }
+}
+
+fn amount_objects(witness: &TriggerEventWitness, objects: &mut BTreeSet<ObjectId>) {
+    match witness {
+        TriggerEventWitness::DamageDealt { damage, .. } => {
+            if let DamageRecipient::Permanent { object } = damage.recipient {
+                objects.insert(object);
+            }
+        }
+        TriggerEventWitness::CounterChanged { holder, .. }
+        | TriggerEventWitness::PermanentDamaged {
+            recipient: holder, ..
+        } => {
+            objects.insert(holder.object);
+        }
+        TriggerEventWitness::Grouped { members, .. } => {
+            for member in members {
+                amount_objects(&member.witness, objects);
+            }
+        }
+        // A life gain and damage to a player are public whether or not
+        // a subsequent life-total change is allowed (CR 120.3a, 119.8).
+        _ => {}
+    }
+}
+
+impl RulesTxn {
+    #[inline]
+    pub(in crate::engine) fn fill_trigger_order_reads(&mut self) {
+        fill_trigger_order_reads(self)
+    }
+
+    #[inline]
+    pub(in crate::engine) fn trigger_option_label(
+        &self,
+        viewer: PlayerId,
+        trigger: &PendingTrigger,
+    ) -> CandidateLabel {
+        trigger_option_label(self, viewer, trigger)
+    }
+}
+
+fn fill_trigger_order_reads(txn: &mut RulesTxn) {
+    let updates: Vec<_> = txn
+        .state
+        .rules
+        .pending_triggers
+        .iter()
+        .enumerate()
+        .filter(|(_, trigger)| !trigger.order_reads.is_empty())
+        .filter_map(|(i, trigger)| {
+            let mut reads = trigger.order_reads.clone();
+            for viewer in (0..4).map(PlayerId) {
+                // The meaning of an offered index stays fixed until the
+                // decision is answered. Joining a saved handle is display.
+                if txn.trigger_handle(viewer, trigger.id).is_none() {
+                    reads.fill(txn, viewer);
+                }
+            }
+            (reads != trigger.order_reads).then_some((i, reads))
+        })
+        .collect();
+    for (i, reads) in updates {
+        txn.rules_mut().pending_triggers[i].order_reads = reads;
+    }
+}
+
+fn trigger_option_label(
+    txn: &RulesTxn,
+    viewer: PlayerId,
+    trigger: &PendingTrigger,
+) -> CandidateLabel {
+    let mut label = txn.trigger_order_source_label(viewer, trigger);
+    trigger.order_reads.project(txn, viewer, &mut label);
+    label
+}

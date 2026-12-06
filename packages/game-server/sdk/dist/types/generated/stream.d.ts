@@ -1480,6 +1480,33 @@ export type PayStep =
       step: "spend";
     };
 /**
+ * An event operand read by a trigger, as permitted for the chooser.
+ *
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "TriggerEventRead".
+ */
+export type TriggerEventRead =
+  | {
+      gone?: true;
+      kind: "object";
+      object: string;
+      role: EventObjectRole;
+    }
+  | {
+      kind: "player";
+      player: number;
+      role: EventPlayerRole;
+    }
+  | {
+      amount: ExactQuantity;
+      kind: "amount";
+    }
+  | {
+      gone?: true;
+      kind: "stack";
+      stack: string;
+    };
+/**
  * This interface was referenced by `StreamPage`'s JSON-Schema
  * via the `definition` "DecisionSourceKind".
  */
@@ -2511,7 +2538,9 @@ export type Scope =
  * CR 611.2a-c: a rule a resolving instruction installs for a duration.
  * Each arm carries the payload of the static rule it shares readers with
  * (`StaticRule::PlayerRestriction`, `DamageCantBePrevented`). The affected
- * players are fixed as the rule is installed (CR 611.2c).
+ * players are read once, as the rule is installed (CR 608.2h); the compiler
+ * admits only player sets no game event can grow, since a rules-changing
+ * effect is not locked to its first players (CR 611.2c).
  *
  * This interface was referenced by `StreamPage`'s JSON-Schema
  * via the `definition` "InstallableRule".
@@ -3332,8 +3361,10 @@ export interface DecisionContext {
  * via the `definition` "CandidateLabel".
  */
 export interface CandidateLabel {
+  event_reads?: TriggerEventRead[];
   source?: DecisionSource | null;
   text: string;
+  trigger_source?: TriggerSourceRef;
 }
 /**
  * This interface was referenced by `StreamPage`'s JSON-Schema
@@ -3345,6 +3376,19 @@ export interface DecisionSource {
   object?: string | null;
   oracle_id: string;
   text: string;
+}
+/**
+ * The exact object publicly bound to a granted trigger.
+ *
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "TriggerSourceRef".
+ */
+export interface TriggerSourceRef {
+  /**
+   * Present exactly when the former handle has no row in this view.
+   */
+  gone?: true;
+  object: string;
 }
 /**
  * This interface was referenced by `StreamPage`'s JSON-Schema
