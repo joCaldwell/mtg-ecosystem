@@ -36,6 +36,19 @@ pub enum CombatProhibitionScope<T> {
     CreaturesWithoutFlying {},
 }
 
+impl<T> CombatProhibitionScope<T> {
+    /// CR 611.2a, 514.2: the durations a resolving combat restriction is
+    /// admitted with; every admitted scope lasts until cleanup. The checker
+    /// and the stored-effect invariant read this one predicate.
+    pub fn admits_until(&self, until: &Until) -> bool {
+        match self {
+            Self::Target { .. } | Self::Creatures {} | Self::CreaturesWithoutFlying {} => {
+                *until == Until::EndOfTurn
+            }
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum FaceChange {
@@ -638,7 +651,9 @@ impl ReplacementRule {
 /// CR 611.2a-c: a rule a resolving instruction installs for a duration.
 /// Each arm carries the payload of the static rule it shares readers with
 /// (`StaticRule::PlayerRestriction`, `DamageCantBePrevented`). The affected
-/// players are fixed as the rule is installed (CR 611.2c).
+/// players are read once, as the rule is installed (CR 608.2h); the compiler
+/// admits only player sets no game event can grow, since a rules-changing
+/// effect is not locked to its first players (CR 611.2c).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "rule", rename_all = "snake_case", deny_unknown_fields)]
 pub enum InstallableRule {
