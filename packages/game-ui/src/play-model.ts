@@ -411,6 +411,8 @@ export interface PlayDrawer {
   /** The host's own controls name, switch and close the drawer: no head or
    * close button and no outline; its surface lifts it off the table. */
   readonly bare?: boolean;
+  /** The drawer's element id, for the control that opens it. */
+  readonly id?: string;
 }
 
 /** What a read-only seat offers: previews only. Clicks are handled as

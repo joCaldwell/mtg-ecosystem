@@ -26,6 +26,8 @@ export interface EffectNames {
   readonly viewer: number;
   /** The current turn number. */
   readonly turn: number;
+  /** The active player, or null before the first turn. */
+  readonly active: number | null;
   /** Every player in the view. */
   readonly players: readonly number[];
   /** `You` or `Seat N`. */
@@ -100,13 +102,12 @@ function effectBody(effect: VisibleEffect, names: EffectNames, source: string): 
         ...(scope.scope === 'creatures' ? { cards: names.creatures() } : {}) };
     }
     case 'continuous': {
-      const recipient = effect.targets.length === 1 ? effect.targets[0]! : null;
-      const parts = effect.changes.map((change) => changeText(change, names, effect.changes));
+      const cards = effect.targets.flatMap((target) => target.current ? [target.current] : []);
+      // Verbs agree with how many objects the effect still applies to.
+      const parts = effect.changes.map((change) => changeText(change, names, effect.changes, cards.length > 1));
       const text = parts.length > 0 && parts.every((part): part is string => part !== null)
         ? capital(parts.join(', ')) : fallback('Effect', source);
-      const cards = effect.targets.flatMap((target) => target.current ? [target.current] : []);
-      return { text, cards, affects: recipient ? recipient.current ? names.object(recipient.current) : null
-        : cards.length ? `${cards.length} permanents` : null };
+      return { text, cards, affects: cards.length === 1 ? names.object(cards[0]!) : cards.length ? `${cards.length} permanents` : null };
     }
     case 'prevent_damage': {
       const by = effect.by_object
@@ -117,6 +118,8 @@ function effectBody(effect: VisibleEffect, names: EffectNames, source: string): 
       const text = `Prevent ${amount} ${damageKind(effect.kind)}damage${by ? ` dealt by ${by}` : ''}`;
       const players = effect.to_players ?? (effect.to_player != null ? [effect.to_player] : []);
       if (effect.to_object) return { text, ...one(effect.to_object) };
+      // An empty player list protects objects the view does not name.
+      if (effect.to_players && effect.to_players.length === 0) return { text: fallback('Prevention', source) };
       if (players.length) return { text, players, affects: playerList(players, names) };
       return { text, affects: 'everyone', table: true };
     }
@@ -151,7 +154,9 @@ function effectDuration(effect: VisibleEffect, names: EffectNames, source: strin
     case 'until_turn_of':
       return at('until', `Until ${possessive(d.player, names)} next turn`);
     case 'through_turn_of':
-      return at('until', `Through ${possessive(d.player, names)} next turn`);
+      // CR 611.2a: during that player's own turn the effect may end at this
+      // turn's cleanup or the next one's; the view does not say which.
+      return d.player === names.active ? at('until', 'Until a turn ends') : at('until', `Through ${possessive(d.player, names)} next turn`);
     case 'as_long_as': {
       const recipient = recipientOf(effect);
       const said = condition(d.cond, { names, source, controller: effect.origin.controller, recipient });
@@ -162,11 +167,12 @@ function effectDuration(effect: VisibleEffect, names: EffectNames, source: strin
   }
 }
 
-/** The one object an effect applies to, which a duration may name. */
+/** The one announced target an effect applies to, which a duration's
+ * `target` reference may name. A continuous effect's objects are its
+ * affected set, not necessarily what was announced, so it names none. */
 function recipientOf(effect: VisibleEffect): Target | null {
   switch (effect.effect) {
     case 'regeneration_shield': case 'activation_prohibition': case 'move_replacement': return effect.target;
-    case 'continuous': return effect.targets.length === 1 ? effect.targets[0]! : null;
     case 'combat_prohibition': return effect.affects.scope === 'target' ? effect.affects.target : null;
     default: return null;
   }
@@ -282,7 +288,8 @@ export function requirement(rule: Requirement, plural: boolean): string {
 }
 
 /** CR 613.1: one layer change, or null when it cannot be said exactly. */
-export function changeText(change: Change, names: EffectNames, all: readonly Change[] = [change]): string | null {
+export function changeText(change: Change, names: EffectNames, all: readonly Change[] = [change], plural = false): string | null {
+  const verb = (one: string, many: string) => plural ? many : one;
   switch (change.change) {
     case 'power_toughness': return `${signed(change.power)}/${signed(change.toughness)}`;
     case 'set_power_toughness': {
@@ -290,23 +297,24 @@ export function changeText(change: Change, names: EffectNames, all: readonly Cha
       return p != null && t != null ? `base power and toughness ${p}/${t}` : p != null ? `base power ${p}` : t != null ? `base toughness ${t}` : null;
     }
     case 'add_keywords':
-      return change.keywords.length ? `gains ${list(change.keywords.map(keyword))}` : null;
+      return change.keywords.length ? `${verb('gains', 'gain')} ${list(change.keywords.map(keyword))}` : null;
     case 'remove_all_abilities':
       // Abilities this same effect grants stay (CR 613.1f).
-      return change.except_own_grants && all.some((c) => c.change === 'add_keywords') ? 'loses all other abilities' : 'loses all abilities';
+      return `${verb('loses', 'lose')} all ${change.except_own_grants && all.some((c) => c.change === 'add_keywords') ? 'other ' : ''}abilities`;
     case 'set_colors':
-      return change.colors.length === 0 || (change.colors.length === 1 && change.colors[0] === 'C') ? 'becomes colorless'
-        : change.colors.includes('C') ? null : `becomes ${list(change.colors.map(color))}`;
+      return change.colors.length === 0 || (change.colors.length === 1 && change.colors[0] === 'C') ? `${verb('becomes', 'become')} colorless`
+        : change.colors.includes('C') ? null : `${verb('becomes', 'become')} ${list(change.colors.map(color))}`;
     case 'add_types':
-      return change.kinds.length ? `is also ${list(change.kinds.map((kind) => article(kind)))}` : null;
+      return change.kinds.length ? plural ? `are also ${list(change.kinds.map((kind) => PLURAL[kind]))}` : `is also ${list(change.kinds.map((kind) => article(kind)))}` : null;
     case 'subtypes': {
       if (!change.subtypes.length) return null;
       const family = change.family === 'creature' ? 'creature' : 'land';
-      return change.op === 'add' ? `is also ${article(change.subtypes.join(' '))}`
+      // Subtypes are not pluralized (Elf, Elves): several objects read "each".
+      return change.op === 'add' ? `${verb('is', 'each is')} also ${article(change.subtypes.join(' '))}`
         : `${family} type${change.subtypes.length > 1 ? 's are' : ' is'} ${change.subtypes.join(' ')}`;
     }
-    case 'all_creature_types': return 'has all creature types';
-    case 'controller': return `controlled by ${names.player(change.player)}`;
+    case 'all_creature_types': return `${verb('has', 'have')} all creature types`;
+    case 'controller': return change.player === names.viewer ? 'under your control' : `controlled by ${names.player(change.player)}`;
   }
 }
 
@@ -316,14 +324,18 @@ function playPermission(effect: Arm<'play_permission'>, names: EffectNames): str
   const verb = effect.action === 'play' ? 'play' : 'cast';
   const zone = effect.zone ?? 'exile';
   const filter = effect.filter?.length ? effect.filter : null;
-  const n = effect.targets.length;
+  // Only cards still where the permission finds them count: one already
+  // played or moved away is gone (CR 400.7), and with none left the
+  // permission reads as generic text.
+  const n = effect.targets.filter((target) => target.current !== null).length;
   const subject = `${names.player(who)} may ${verb}`;
-  if (n > 0 && !filter) {
+  if (effect.targets.length > 0 && !filter) {
+    if (n === 0) return null;
     // CR 400.7: the permitted player's own graveyard (core casting.rs).
     return zone === 'exile' ? `${subject} ${n === 1 ? 'an exiled card' : `${n} exiled cards`}`
       : `${subject} ${n === 1 ? 'a card' : `${n} cards`} from ${own(who, names)} graveyard`;
   }
-  if (n === 0 && filter) {
+  if (effect.targets.length === 0 && filter) {
     const noun = nounPhrase(filter, effect.action === 'cast' ? 'spells' : 'cards', names, who);
     if (!noun) return null;
     return `${subject} ${noun} from ${zone === 'exile' ? 'exile' : `${own(who, names)} graveyard`}`;

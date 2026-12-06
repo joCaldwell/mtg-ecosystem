@@ -453,7 +453,7 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
         {overlay && <div ref={overlayRef} className={styles.overlay} data-dock={overlayPlacement === 'dock' || undefined}
           style={overlayBox ?? { opacity: 0 }}>{overlay}</div>}
       </div>
-      {drawer?.open && <aside className={styles.drawer} aria-label={drawer.title} data-bare={drawer.bare || undefined}>
+      {drawer?.open && <aside id={drawer.id} className={styles.drawer} aria-label={drawer.title} data-bare={drawer.bare || undefined}>
         {!drawer.bare && <header className={styles.drawerHead}>
           <h2>{drawer.title}</h2>
           <button type="button" className={styles.close} aria-label={`Close ${drawer.title}`} onClick={drawer.onClose}><PlayIcon name="close" /></button>

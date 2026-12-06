@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { effectsPanelKey, loadEffectsPanel, saveEffectsPanel } from '../web/src/session/effects/table-display.ts';
 import { changeText, condition, fallback, liveEffect, nounPhrase, requirement, type EffectNames, type VisibleEffect } from '../web/src/presentation/live-effects.ts';
 
 // Synthetic structural samples: handles and names are placeholders, not card
@@ -14,6 +15,7 @@ const OBJECTS: Record<string, string> = { a: 'Alpha', b: 'Bravo', c: 'Charlie', 
 const names: EffectNames = {
   viewer: 0,
   turn: 5,
+  active: 0,
   players: [0, 1, 2],
   player: (n) => n === 0 ? 'You' : `Seat ${n + 1}`,
   object: (handle) => OBJECTS[handle] ?? null,
@@ -177,6 +179,17 @@ test('changes say each layer, or null when one cannot be said exactly', () => {
   assert.equal(c({ change: 'subtypes', op: 'add', family: 'creature', subtypes: [] }), null);
   assert.equal(c({ change: 'all_creature_types' }), 'has all creature types');
   assert.equal(c({ change: 'controller', player: 2 }), 'controlled by Seat 3');
+  assert.equal(c({ change: 'controller', player: 0 }), 'under your control');
+  // Several objects: the verbs agree, and subtypes stay singular with "each".
+  const many = (change: Change) => changeText(change, names, [change], true);
+  assert.equal(many({ change: 'add_keywords', keywords: ['flying'] }), 'gain flying');
+  assert.equal(many({ change: 'remove_all_abilities', except_own_grants: false }), 'lose all abilities');
+  assert.equal(many({ change: 'set_colors', colors: ['U'] }), 'become blue');
+  assert.equal(many({ change: 'set_colors', colors: [] }), 'become colorless');
+  assert.equal(many({ change: 'add_types', kinds: ['artifact', 'creature'] }), 'are also artifacts and creatures');
+  assert.equal(many({ change: 'subtypes', op: 'add', family: 'creature', subtypes: ['Elf'] }), 'each is also an Elf');
+  assert.equal(many({ change: 'all_creature_types' }), 'have all creature types');
+  assert.equal(many({ change: 'power_toughness', power: '1', toughness: '1' }), '+1/+1');
 });
 
 test('combat requirements read singular and plural', () => {
@@ -222,4 +235,85 @@ test('unrenderable shapes read as a generic phrase naming the source', () => {
   assert.equal(say(effect('play_permission', { targets: [], action: 'cast' })).text, 'Permission from Source Card');
   assert.equal(say(effect('play_permission', { targets: [target('a')], action: 'cast', filter: [{ atom: 'type', kind: 'creature' }] })).text, 'Permission from Source Card');
   assert.equal(say(effect('play_permission', { targets: [], action: 'cast', filter: [{ atom: 'is', object: { ref: 'source' } }] })).text, 'Permission from Source Card');
+});
+
+test('review cases: unsure durations, spent permissions and object-only prevention read generically', () => {
+  // CR 611.2a: during the named player's own turn the effect may end this
+  // turn or next; the view does not carry the turn it began.
+  const through = (active: number) => liveEffect(effect('regeneration_shield', { target: target('a') }, { duration: 'through_turn_of', player: 1 }), { ...names, active });
+  assert.deepEqual([through(0).endsLabel, through(0).ends], ['Through Seat 2’s next turn', 'until']);
+  assert.deepEqual([through(1).endsLabel, through(1).duration, through(1).ends], ['Until a turn ends', 'until a turn ends', 'until']);
+
+  // Only cards still where the permission finds them count.
+  assert.equal(say(effect('play_permission', { targets: [target('a'), target(null)], action: 'play' })).text, 'You may play an exiled card');
+  assert.equal(say(effect('play_permission', { targets: [target('a'), target('b'), target(null)], action: 'cast', zone: 'own_graveyard' })).text,
+    'You may cast 2 cards from your graveyard');
+  const spent = say(effect('play_permission', { targets: [target(null), target(null)], action: 'play' }));
+  assert.equal(spent.text, 'Permission from Source Card');
+  assert.deepEqual(spent.cards, []);
+
+  // An empty player list protects objects the view does not name: no
+  // "everyone" and no table-wide pill.
+  const objects = say(effect('prevent_damage', { kind: 'all', to_players: [] }));
+  assert.equal(objects.text, 'Prevention from Source Card');
+  assert.equal(objects.table, undefined);
+  assert.equal(objects.affects, null);
+  assert.equal(say(effect('prevent_damage', { kind: 'combat', to_players: null })).table, true);
+
+  // One remaining object is named; several are counted, with plural verbs.
+  const one = say(effect('continuous', { targets: [target('a'), target(null)], changes: [{ change: 'add_keywords', keywords: ['flying'] }] }));
+  assert.deepEqual([one.text, one.affects], ['Gains flying', 'Alpha']);
+  const two = say(effect('continuous', { targets: [target('a'), target('b')], changes: [{ change: 'add_keywords', keywords: ['flying'] }] }));
+  assert.deepEqual([two.text, two.affects], ['Gain flying', '2 permanents']);
+  assert.equal(say(effect('continuous', { targets: [target('a')], changes: [{ change: 'controller', player: 0 }] })).text, 'Under your control');
+
+  // A continuous effect's object is not an announced target, so a
+  // condition on target slot 0 is not named from it.
+  const slot = { duration: 'as_long_as', pending: false, cond: { cond: 'satisfies', object: { ref: 'target', slot: 0 }, filter: [{ atom: 'tapped' }] } } as Duration;
+  assert.equal(say(effect('continuous', { targets: [target('a')], changes: [{ change: 'add_keywords', keywords: ['flying'] }] }, slot)).endsLabel, 'While a condition holds');
+  assert.equal(say(effect('regeneration_shield', { target: target('a') }, slot)).endsLabel, 'While Alpha is tapped');
+
+  // Prevention with a remaining amount, and extra blocks as an effect.
+  assert.equal(say(effect('prevent_damage', { kind: 'combat', to_player: 1, remaining: '2' })).text, 'Prevent the next 2 combat damage');
+  assert.equal(say(effect('combat_prohibition', { affects: { scope: 'target', target: target('a') }, restriction: { additional_blocks: 1 } })).text,
+    'Can block an additional creature each combat');
+  assert.equal(say(effect('combat_prohibition', { affects: { scope: 'creatures' }, restriction: { additional_blocks: 2 } })).text,
+    'Creatures can block 2 additional creatures each combat');
+});
+
+test('every replacement destination is said exactly or falls back', () => {
+  const dies = (instead: Arm<'move_replacement'>['instead']) =>
+    say(effect('move_replacement', { target: target('a'), from: { zone: 'battlefield' }, to: { zone: 'graveyards' }, instead })).text;
+  assert.deepEqual([
+    dies({ to: 'exile' }), dies({ to: 'exile_linked_to_source' }), dies({ to: 'exile_until_source_leaves' }), dies({ to: 'owner_hand' }),
+    dies({ to: 'owner_library_top' }), dies({ to: 'owner_library_bottom' }), dies({ to: 'owner_library_bottom_random' }),
+    dies({ to: 'owner_library_shuffled' }), dies({ to: 'owner_graveyard' }),
+  ], [
+    'If it would die, exile it instead', 'If it would die, exile it instead',
+    'If it would die, exile it until Source Card leaves the battlefield instead', 'If it would die, return it to its owner’s hand instead',
+    'If it would die, put it on top of its owner’s library instead', 'If it would die, put it on the bottom of its owner’s library instead',
+    'If it would die, put it on the bottom of its owner’s library instead', 'If it would die, shuffle it into its owner’s library instead',
+    'If it would die, put it into its owner’s graveyard instead',
+  ]);
+  // Destinations whose wording depends on more than the view states.
+  for (const instead of [{ to: 'one_tapped_rest_owner_hand' }, { to: 'battlefield', controller: { player: 'is', who: { ref: 'source' } } },
+    { to: 'battlefield_with_effects', exile_on_leave: true, haste: true }] as Arm<'move_replacement'>['instead'][])
+    assert.equal(dies(instead), 'Replacement from Source Card');
+});
+
+test('the Effects panel starts open and a close is kept per account in this browser only', () => {
+  const store = new Map<string, string>();
+  const storage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => { store.set(k, v); } };
+  assert.equal(loadEffectsPanel('1', storage), true);
+  saveEffectsPanel('1', false, storage);
+  saveEffectsPanel(undefined, false, storage);
+  assert.equal(loadEffectsPanel('1', storage), false);
+  assert.equal(loadEffectsPanel('2', storage), true);
+  assert.equal(loadEffectsPanel(undefined, storage), true);
+  assert.deepEqual([...store.keys()], [effectsPanelKey('1')]);
+  saveEffectsPanel('1', true, storage);
+  assert.equal(loadEffectsPanel('1', storage), true);
+  const broken = { getItem: () => { throw Error('blocked'); }, setItem: () => { throw Error('blocked'); } };
+  assert.equal(loadEffectsPanel('1', broken), true);
+  assert.doesNotThrow(() => saveEffectsPanel('1', false, broken));
 });

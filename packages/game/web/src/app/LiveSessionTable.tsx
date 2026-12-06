@@ -7,6 +7,7 @@ import { LivePlayTable } from '../features/live/LivePlayTable.tsx';
 import type { LiveDecisionDraft } from '../session/live-decision.ts';
 import { CommandStatus } from '../features/opening/CommandStatus.tsx';
 import { loadStops, saveStops } from '../session/effects/priority-stops.ts';
+import { loadEffectsPanel, saveEffectsPanel } from '../session/effects/table-display.ts';
 import styles from './LiveSessionTable.module.css';
 
 /** Shared standalone/product composition. Host owns routing; one session owns
@@ -17,7 +18,8 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   readonly interactive?: boolean;
   /** Where card images come from: the product's own origin, or public zones only. */
   readonly images?: CardImages;
-  /** The product account whose phase stops apply; none keeps every stop. */
+  /** The product account whose phase stops and Effects panel choice are
+   * kept; without one, every stop holds and the panel starts open. */
   readonly account?: string;
 }) {
   const Heading = headingLevel === 1 ? 'h1' : 'h2';
@@ -26,6 +28,7 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   const request = observation?.decision ?? null;
   const [captured, setCaptured] = useState<LiveDecisionDraft | null>(null);
   const [stops, setStops] = useState(() => loadStops(account));
+  const [effectsOpen] = useState(() => loadEffectsPanel(account));
   // Capture on draft creation, including build/catalog/schema and incarnation.
   // Never reconstruct context in a completion callback. Keep the disabled draft
   // across transient reads; identity changes reset DecisionPanel synchronously.
@@ -42,6 +45,7 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
     ? <div className={styles.table}><LivePlayTable model={model} view={observation.view} draft={draft} request={request} enabled={openingEnabled}
         status={command} command={snapshot.command} printed={printed} onIntent={intent => { void session.submitIntent(intent); }}
         stops={stops} onStopsChange={(next) => { setStops(next); saveStops(account, next); }}
+        effectsOpen={effectsOpen} onEffectsOpenChange={(open) => saveEffectsPanel(account, open)}
         advise={interactive ? session.paymentAdvice : undefined} /></div>
     : <section className={styles.page}><Heading>Live table</Heading><p>{snapshot.connection === 'pending' ? 'Waiting for the first committed observation.' : 'Import a single-seat file to open your permitted view.'}</p>{command}{emptyActions}</section>}</GameSurface>;
 }

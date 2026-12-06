@@ -70,9 +70,10 @@ test('the Effects tab groups ongoing effects, lights what each touches and shows
   await page.setViewportSize({ width: 1440, height: 900 });
   await host(page);
   const toggle = page.getByRole('button', { name: 'Effects: 6', exact: true });
-  await expect(toggle).toBeVisible();
-  await toggle.click();
+  // The panel starts open, named by its control.
   await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  const panel = page.locator(`[id="${await toggle.getAttribute('aria-controls')}"]`);
+  await expect(panel).toHaveAttribute('aria-label', 'Effects');
   await expect(page.getByRole('heading', { level: 3 })).toHaveText(['This turn', 'This combat', 'Until your next turn', 'While Plains is untapped', 'Ongoing']);
   const pump = page.locator('[data-effect-id="fx-pump"]');
   await expect(pump).toContainText('+2/+2, gains flying');
@@ -99,6 +100,9 @@ test('the Effects tab groups ongoing effects, lights what each touches and shows
   // Leaving the list clears the lighting.
   await page.mouse.move(0, 0);
   await expect(page.locator('[data-play-card][data-lit]')).toHaveCount(0);
+  await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  await expect(panel).toHaveCount(0);
 });
 
 test('the inspector lists a card\'s effects with source and duration', async ({ page }, info) => {

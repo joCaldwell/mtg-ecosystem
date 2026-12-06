@@ -153,7 +153,7 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
   const exile = view.objects.filter((object) => object.zone.zone === 'exile' && object.owner === view.viewer);
   const aliases = stackAliases(view);
   const effects = liveEffects(view.effects ?? [], {
-    viewer: view.viewer, turn: view.turn.number, players: view.players.map((player) => player.player), player: name,
+    viewer: view.viewer, turn: view.turn.number, active: view.active, players: view.players.map((player) => player.player), player: name,
     object: (handle) => byHandle.has(handle) ? named(handle) : null,
     source: (origin) => {
       const object = origin.source.current ? byHandle.get(origin.source.current) : undefined;
