@@ -200,11 +200,15 @@ for (const [width, height] of [[1280, 800], [1440, 900], [1920, 1080]] as const)
       const field = box('[data-play-field]'), prompt = box('[data-play-prompt]'), table = box('[data-play-table]');
       const board = [...document.querySelectorAll('[data-play-field] [data-play-card]')].map((card) => card.getBoundingClientRect());
       const hand = [...document.querySelectorAll('[data-play-hand] [data-play-card]')].map((card) => card.getBoundingClientRect());
-      const count = document.querySelector('[title$=" in hand"]')!.getBoundingClientRect();
+      const count = document.querySelector('[data-play-hand] > [title$=" in hand"]')!.getBoundingClientRect();
+      // The count straddles the last card's outer edge, centred on its lower half.
+      const last = hand.reduce((a, b) => (b.right > a.right ? b : a), hand[0]!);
+      const middle = (count.top + count.bottom) / 2;
+      const anchored = count.left < last.right && count.right > last.right && middle > (last.top + last.bottom) / 2 && middle < last.bottom;
       // The drawer's foot meets the felt's.
       const drawer = box('aside[aria-label="Effects"]'), felt = box('[data-play-felt]');
       return { board: board.every((card) => within(card, field)), prompt: prompt.top >= field.bottom,
-        hand: hand.length > 0 && hand.every((card) => within(card, table)), count: within(count, table), foot: Math.round(Math.abs(drawer.bottom - felt.bottom)) };
+        hand: hand.length > 0 && hand.every((card) => within(card, table)), count: within(count, table) && anchored, foot: Math.round(Math.abs(drawer.bottom - felt.bottom)) };
     })).toEqual({ board: true, prompt: true, hand: true, count: true, foot: 0 });
   });
 }

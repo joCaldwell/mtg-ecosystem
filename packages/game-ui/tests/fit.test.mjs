@@ -243,3 +243,17 @@ test("the prompt's row costs the board only its own height", () => {
   // No prompt, no row.
   assert.equal(fitCards({ ...at1440, rows: small, prompt: 0 }).card, fitCards({ ...at1440, rows: small }).card);
 });
+
+test("a prompt over a board that already overflows takes no more hand than its own height", () => {
+  const seats = [live, live, live, live];
+  const over = [[lane(10, 2, 3)], [lane(8, 0, 3, 4)], [lane(12, 3, 2)], [lane(6, 0, 2)]];
+  for (const box of [at1440, { ...at1920, height: 1000 }]) {
+    const without = fitCards({ ...box, rows: over, seats });
+    assert.equal(without.card, FIT.min);
+    for (const prompt of [8, 60]) {
+      const fit = fitCards({ ...box, rows: over, seats, prompt });
+      assert.equal(fit.hand, Math.max(FIT.handMin, without.hand - Math.ceil((prompt + FIT.rowGap) / RATIO)), `${box.width}x${box.height} ${prompt}: ${fit.hand}`);
+    }
+  }
+  assert.equal(fitCards({ ...at1440, rows: over, seats, prompt: 400 }).hand, FIT.handMin);
+});

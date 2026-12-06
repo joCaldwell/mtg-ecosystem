@@ -255,12 +255,15 @@ export function fitCards(input: FitInput): FitResult {
   let hand = handLayout(input, input.opening ? band : 0);
   if (input.opening) return { card: base, gaps: input.rows.map((row) => row.map(() => FIT.slotGap)), ...seatResult, hand: hand.hand, handStep: hand.step, handScroll: hand.scroll };
   // The prompt's row comes out of the board first; once the board's rows
-  // at FIT.min are still too tall, out of the hand, down to FIT.handMin.
+  // at FIT.min are still too tall, out of the hand, by at most the prompt's
+  // own height and never under FIT.handMin (a board that overflows without
+  // a prompt keeps overflowing; the prompt does not take the hand with it).
   const board = (h: number) => room - h * RATIO - band;
   const least = rowsHeight(input.rows, FIT.min);
   if (input.prompt && least > board(hand.hand)) {
+    const floor = Math.max(FIT.handMin, hand.hand - Math.ceil((input.prompt + FIT.rowGap) / RATIO));
     let most = hand.hand;
-    while (most > FIT.handMin && least > board(most)) most -= 1;
+    while (most > floor && least > board(most)) most -= 1;
     hand = handLayout(input, 0, most);
   }
   const result = { hand: hand.hand, handStep: hand.step, handScroll: hand.scroll };
