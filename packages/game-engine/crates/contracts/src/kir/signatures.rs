@@ -1320,3 +1320,22 @@ pub fn records_decision(node: &Node) -> bool {
         _ => false,
     }
 }
+
+/// CR 118.12, 608.2c: the decision step a later sibling's "if [player]
+/// does / doesn't" reads at `node`, with its address below `node`: the node
+/// itself, or the one decision step an `If` without an alternative
+/// performs when its condition holds ("If it's a permanent card, you may
+/// put it onto the battlefield. If you do, ..."). When that condition did
+/// not hold nothing was decided, and the read matches no decision: the
+/// player didn't take the action.
+pub fn decided_step(node: &Node) -> Option<(&Node, &'static [u32])> {
+    match node {
+        node if records_decision(node) => Some((node, &[])),
+        Node::If {
+            then,
+            otherwise: None,
+            ..
+        } if records_decision(then) => Some((then, &[0])),
+        _ => None,
+    }
+}

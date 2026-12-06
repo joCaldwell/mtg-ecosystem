@@ -272,9 +272,11 @@ impl Checker<'_> {
                 let absent = self.satisfies(object, filter)?;
                 require(!(absent && negated), "negated_absent")
             }
-            // CR 118.12: only a resolving instruction records decisions. The
-            // record is never absent once its earlier sibling has run, so a
-            // negation ("if you don't") is a definite reading.
+            // CR 118.12: only a resolving instruction records decisions. Once
+            // its earlier sibling has run, the record is present, or absent
+            // because a conditional step decided nothing
+            // ([`super::decided_step`]), which matches no decision; either
+            // way a negation ("if you don't") is a definite reading.
             Cond::Decision { step, .. } => match self.site {
                 CondSite::Resolution { scope } => scope.decision(*step),
                 _ => Err(unread("decision")),

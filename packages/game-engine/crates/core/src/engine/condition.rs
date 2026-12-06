@@ -614,7 +614,7 @@ impl Walk<'_, '_, '_> {
             }
             // CR 118.12: an earlier sibling's does / doesn't / can't.
             (CondCtx::Resolution { task }, Cond::Decision { step, is }) => {
-                Some(txn.read_decision(task, *step)? == *is)
+                Some(txn.read_decision(task, *step)? == Some(*is))
             }
             (_, Cond::Decision { .. }) => return Err("decision has no reader at this site".into()),
             (_, Cond::Among { player, players }) => {

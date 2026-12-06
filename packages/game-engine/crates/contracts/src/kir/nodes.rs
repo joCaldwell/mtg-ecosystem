@@ -496,6 +496,20 @@ pub enum Node {
         when: ReflexiveWhen,
         program: Box<SpellProgram>,
     },
+    /// CR 608.2c: "repeat this process". Performs the sequence `body`, then
+    /// reads `again` over that pass's own steps, as a condition printed
+    /// after the body's last step; while it holds, performs `body` again.
+    /// Each pass is a new iteration of the body's steps, so its results
+    /// and decisions are its own. `more`, read once on entry, caps the
+    /// repeats after the first pass ("repeat this process once"). Without
+    /// it the checker proves every continuing pass shrinks a library
+    /// ([`super::check`]); CR 104.4b: the engine never declares a draw.
+    Repeat {
+        body: Box<Node>,
+        again: Cond,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        more: Option<Amount>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -599,7 +613,8 @@ impl Node {
             | Self::UnlessPays { node, .. }
             | Self::IfPays { node, .. }
             | Self::ForEach { body: node, .. }
-            | Self::Inspect { body: node, .. } => node.any_node(wanted),
+            | Self::Inspect { body: node, .. }
+            | Self::Repeat { body: node, .. } => node.any_node(wanted),
             Self::Delayed { program, .. } | Self::Reflexive { program, .. } => program
                 .instructions
                 .iter()
@@ -631,6 +646,7 @@ impl Node {
             | Self::Optional { node: body, .. }
             | Self::UnlessPays { node: body, .. }
             | Self::IfPays { node: body, .. }
+            | Self::Repeat { body, .. }
                 if index == 0 =>
             {
                 Some(body.as_ref())
@@ -773,7 +789,8 @@ impl Node {
             | Self::Choose { .. }
             | Self::Inspect { .. }
             | Self::UnlessPays { .. }
-            | Self::IfPays { .. } => true,
+            | Self::IfPays { .. }
+            | Self::Repeat { .. } => true,
             Self::Reflexive { .. } => true,
             Self::Do(_) | Self::Delayed { .. } => false,
         }

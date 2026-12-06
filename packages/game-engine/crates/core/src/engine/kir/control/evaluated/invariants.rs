@@ -226,6 +226,14 @@ fn step_order(txn: &RulesTxn, task: &Task) -> Result<Vec<(u32, u32)>, String> {
                 }
                 ordinal
             }
+            // CR 608.2c: each pass of a repeat is its own iteration.
+            Node::Repeat { .. } => {
+                let ordinal = iterations.next().ok_or("missing step iteration")?;
+                if ordinal >= REPEAT_LIMIT {
+                    return Err("invalid repeat pass ordinal".into());
+                }
+                ordinal
+            }
             _ => 0,
         };
         order.push((index, iteration));
@@ -236,6 +244,11 @@ fn step_order(txn: &RulesTxn, task: &Task) -> Result<Vec<(u32, u32)>, String> {
     }
     if let Some(member) = member {
         order.push((u32::MAX, member));
+    }
+    // CR 608.2c: a repeat between passes follows every step of the pass it
+    // just performed and precedes the next pass.
+    if let Stage::Repeat { iteration, .. } = task.stage {
+        order.extend([(0, iteration), (u32::MAX, 0)]);
     }
     Ok(order)
 }

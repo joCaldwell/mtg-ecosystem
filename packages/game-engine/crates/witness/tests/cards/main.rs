@@ -69,6 +69,7 @@ mod r7_event_cut;
 mod r7_grammar_batch_two;
 mod ref_salience;
 mod removal_wipes;
+mod repeat_process;
 mod replacement_prevention;
 mod replacements;
 mod resolution_cast;

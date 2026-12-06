@@ -4923,7 +4923,8 @@ fn prefix_moves(node: &kir::Node, out: &mut Vec<(kir::SetExpr, kir::Destination)
         | kir::Node::ForEach { body, .. }
         | kir::Node::Inspect { body, .. }
         | kir::Node::UnlessPays { node: body, .. }
-        | kir::Node::IfPays { node: body, .. } => prefix_moves(body, out),
+        | kir::Node::IfPays { node: body, .. }
+        | kir::Node::Repeat { body, .. } => prefix_moves(body, out),
     }
 }
 
