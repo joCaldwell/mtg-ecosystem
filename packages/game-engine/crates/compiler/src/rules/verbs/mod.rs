@@ -876,10 +876,13 @@ pub(crate) fn append_spell_effects(
                 members = Some((players, member, cx.program.instructions.len()));
             }
             // CR 701.23a, 701.24a: a search run spans its reveal, move and
-            // shuffle steps. Neither run reads a bound X.
+            // shuffle steps. Only its count ("up to X ...") reads a bound X.
             if matches!(s, ast::Effect::Search(_)) {
+                if reads(at..at + 1) {
+                    cx.x = bound.clone();
+                }
                 let (instructions, consumed) = library::search(&mut cx, &sentence.steps[at..])?;
-                if reads(at..at + consumed) {
+                if (cx.x.is_some() && !cx.x_consumed) || reads(at + 1..at + consumed) {
                     return Err(unsupported("bindings", "unconsumed count binding"));
                 }
                 program.instructions.extend(instructions);
