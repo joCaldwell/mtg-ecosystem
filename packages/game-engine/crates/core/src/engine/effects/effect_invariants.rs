@@ -405,7 +405,7 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
                                     0
                                 }
                     }
-                    // CR 611.2c: the players fixed at resolution, in seat
+                    // CR 608.2h: the players read at resolution, in seat
                     // order; one who has since left stays named.
                     (
                         Node::Do(Verb::InstallRule {
@@ -453,7 +453,7 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
                         },
                     ) => {
                         use CombatProhibitionScope as S;
-                        once && e.duration.until == Until::EndOfTurn
+                        once && affects.admits_until(&e.duration.until)
                             && restriction == saved_restriction
                             && match (affects, saved_scope) {
                                 (

@@ -45,10 +45,11 @@ fn combat_prohibition_kind(
             let object = *txn
                 .bound_object_target(txn.entry(frame.stack_id)?, slot)
                 .ok_or("missing combat prohibition target")?;
-            // CR 608.2b: the checker admits only a creature target here
-            // (`check/modify.rs`), so a target that stopped being one
-            // is illegal on resolution.
-            if !txn.is_battlefield_creature(object)? {
+            // CR 608.2b, 400.7: the saved legality is the printed filter's
+            // recheck as resolution starts; the bound incarnation must still
+            // be on the battlefield. Whether it is a creature is read when
+            // it would attack or block (CR 611.2c, 508.1a, 509.1a).
+            if !txn.is_battlefield_object(object) {
                 return Ok(None);
             }
             Scope::Target { target: object }

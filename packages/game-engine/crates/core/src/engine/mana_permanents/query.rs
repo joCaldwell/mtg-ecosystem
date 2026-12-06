@@ -670,8 +670,23 @@ fn validate_mana_receipt_conditions(
     txn: &RulesTxn,
     receipts: &[ManaActivationReceipt],
 ) -> Result<(), String> {
-    for receipt in receipts {
+    // CR 605.3a: one source can activate again in the same payment.
+    // Each receipt proves its own source and ability, and each committed
+    // cost occurrence belongs to exactly one receipt in the list.
+    let mut paid_occurrences = BTreeMap::new();
+    for (index, receipt) in receipts.iter().enumerate() {
         txn.validate_mana_condition_receipt(receipt.player, receipt.source.object, receipt)?;
+        if receipt.cost_events.is_empty() {
+            return Err("mana receipt without a paid cost event".into());
+        }
+        for event in &receipt.cost_events {
+            if paid_occurrences
+                .insert(&event.occurrence, index)
+                .is_some_and(|previous| previous != index)
+            {
+                return Err("duplicate mana receipt cost event".into());
+            }
+        }
     }
     Ok(())
 }

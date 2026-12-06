@@ -27,9 +27,12 @@ impl RulesTxn {
     }
 }
 
-/// CR 611.2c, 800.4a: a player rule affects the players its expression
+/// CR 608.2h, 800.4a: a player rule affects the players its expression
 /// denotes now, in seat order, among those still in the game; with none,
-/// nothing is installed.
+/// nothing is installed. A rules-changing effect is not locked to its
+/// first players (CR 611.2c), so the compiler admits only sets no game
+/// event can grow (`compiler/src/rules/verbs/install.rs`), where reading
+/// them once equals reading them live.
 fn installed_rule_kind(
     txn: &RulesTxn,
     frame: &Resolving,

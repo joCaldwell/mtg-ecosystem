@@ -1147,7 +1147,7 @@ fn player_restrictions(
             _ => None,
         })
         .collect();
-    // CR 611.2c: an installed rule names the players fixed as it resolved.
+    // CR 608.2h: an installed rule names the players read as it resolved.
     actions.extend(
         txn.state
             .rules
