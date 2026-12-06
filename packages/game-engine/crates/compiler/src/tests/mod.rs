@@ -95,10 +95,9 @@ fn synthetic_cast_color_uses_spell_characteristics() {
 
 #[test]
 fn cast_predicates_audit_every_alternative() {
-    let filter: ast::ObjectFilter = serde_json::from_str(
-        r#"{"cls":"spell","anyOf":[{"types":["artifact"]},{"castForKeywordCost":"kicker"}]}"#,
-    )
-    .unwrap();
+    let filter: ast::ObjectFilter =
+        serde_json::from_str(r#"{"cls":"spell","anyOf":[{"types":["artifact"]},{"kicked":true}]}"#)
+            .unwrap();
     let rejected = lower_cast_filter(&filter).unwrap_err();
     assert_eq!(rejected.path, "abilities.trigger");
     assert_eq!(rejected.reason, "trigger:cast:what");

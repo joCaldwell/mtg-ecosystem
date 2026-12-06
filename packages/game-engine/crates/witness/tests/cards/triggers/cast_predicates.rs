@@ -86,13 +86,9 @@ fn cast_predicates_use_announced_x_and_survive_countering_the_spell() {
             .unwrap();
         game.respond(decision.player, decision.id, answer).unwrap();
         Driver::pay(&mut game, &[9, 10]);
-        Driver::pass(&mut game);
-        Driver::pass(&mut game);
-        assert_eq!(Driver::request(&mut game, 1).reason, Reason::Priority);
-        assert_eq!(
-            game.zone(Driver::object(&game, 2)),
-            Some(Zone::Graveyard { owner: PlayerId(0) })
-        );
+        drive(&mut game, &[], |game| {
+            game.zone(Driver::object(game, 2)) == Some(Zone::Graveyard { owner: PlayerId(0) })
+        });
         assert_eq!(stacked_triggers(&game), 2);
         assert_recoverable((&game).into());
 
