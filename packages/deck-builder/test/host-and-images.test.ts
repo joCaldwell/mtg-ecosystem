@@ -108,12 +108,17 @@ test("card images allow only exact Scryfall paths, isolate cache per account, re
   upstream.length = 0;
   const first = await fetch(`${base}${IMG_PATH}?1791578423`);
   assert.equal(first.status, 200);
+  assert.equal(first.headers.get("content-type"), "image/jpeg");
   assert.equal(first.headers.get("cache-control"), "no-store");
   assert.equal(first.headers.get("x-content-type-options"), "nosniff");
   assert.deepEqual(Buffer.from(await first.arrayBuffer()), JPEG);
+  assert.equal(upstream[0]!.url, `https://cards.scryfall.io/normal/front/0/9/${ID}.jpg?1791578423`);
   assert.equal(upstream[0]!.init.redirect, "error");
+  assert.ok(new Headers(upstream[0]!.init.headers).get("user-agent"));
   assert.equal(new Headers(upstream[0]!.init.headers).get("cookie"), null);
-  assert.equal((await fetch(`${base}${IMG_PATH}?1791578423`, { method: "HEAD" })).status, 200);
+  const head = await fetch(`${base}${IMG_PATH}?1791578423`, { method: "HEAD" });
+  assert.equal(head.status, 200);
+  assert.equal(head.headers.get("content-length"), String(JPEG.length));
   assert.equal(upstream.length, 1, "cached for same account");
   actorId = 99;
   assert.equal((await fetch(`${base}${IMG_PATH}?1791578423`)).status, 200);
@@ -121,6 +126,7 @@ test("card images allow only exact Scryfall paths, isolate cache per account, re
   actorId = OWNER.user_id;
   signedIn = false; assert.equal((await fetch(`${base}${IMG_PATH}?1791578423`)).status, 401); signedIn = true;
   assert.equal((await fetch(`${base}${IMG_PATH}`, { method: "POST" })).status, 405);
+  assert.equal((await fetch(`${base}/api/card-images/normal/front/1/9/${ID}.jpg`)).status, 404);
 
   const badCases: Array<() => Response> = [
     () => new Response("<html>", { headers: { "Content-Type": "text/html" } }),
@@ -133,6 +139,7 @@ test("card images allow only exact Scryfall paths, isolate cache per account, re
     reply = make; upstream.length = 0;
     const res = await fetch(`${base}${IMG_PATH}?${i + 1}`);
     assert.equal(res.status, 502);
+    assert.equal(res.headers.get("cache-control"), "no-store");
     await fetch(`${base}${IMG_PATH}?${i + 1}`);
     assert.equal(upstream.length, 2, "not cached");
   }
@@ -149,7 +156,12 @@ test("card images allow only exact Scryfall paths, isolate cache per account, re
     return images.serve({ method: "GET" } as never, res as never, new URL(`http://x${IMG_PATH}?${v}`), "1").then(() => out);
   };
   const f1 = serve(1), f2 = serve(2);
-  assert.equal((await serve(3)).status, 503);
+  const full = await serve(3);
+  assert.equal(full.status, 503);
+  assert.equal(full.headers["Retry-After"], "1");
   release.forEach(r => r());
   assert.equal((await f1).status, 200); assert.equal((await f2).status, 200);
+  const afterFree = serve(4);
+  release.at(-1)!();
+  assert.equal((await afterFree).status, 200, "request succeeds once in-flight budget frees");
 });

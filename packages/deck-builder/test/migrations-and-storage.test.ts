@@ -88,10 +88,12 @@ test("legacy schema migrations v2, v3, v4, v5, v7, v8, v9 preserve data and enfo
     assert.equal(getDeck(migrated, OWNER, id).deck.category, "theorycrafted");
     assert.deepEqual(getDeck(migrated, OWNER, id).cards, before.cards);
     assert.throws(() => migrated.prepare("UPDATE decks SET category = 'unknown' WHERE id = ?").run(id), /CHECK/);
+    assert.deepEqual(migrated.prepare("PRAGMA foreign_key_check").all(), []);
     setDeckCategory(migrated, OWNER, id, "archived");
     migrated.close();
     const reopened = openDb(path);
     assert.equal(getDeck(reopened, OWNER, id).deck.category, "archived");
+    assert.deepEqual(reopened.prepare("PRAGMA foreign_key_check").all(), []);
     reopened.close();
   }
 
@@ -111,6 +113,11 @@ test("legacy schema migrations v2, v3, v4, v5, v7, v8, v9 preserve data and enfo
     assert.throws(() => migrated.prepare("INSERT INTO deck_card_tags VALUES (?, ?, ?)").run(deck, "id-solring", foreign), /FOREIGN KEY/);
     assert.deepEqual(migrated.prepare("PRAGMA foreign_key_check").all(), []);
     migrated.close();
+    const reopened = openDb(path);
+    assert.deepEqual(getDeck(reopened, OWNER, deck), before);
+    reopened.prepare("DELETE FROM tags WHERE id = ?").run(tag);
+    assert.deepEqual(getDeck(reopened, OWNER, deck).cards[0].tag_ids, []);
+    reopened.close();
 
     const badPath = join(dir, "v3-bad.db"), bad = legacyDb(badPath);
     ingestCards(bad, FIXTURES);
@@ -122,6 +129,8 @@ test("legacy schema migrations v2, v3, v4, v5, v7, v8, v9 preserve data and enfo
     assert.throws(() => openDb(badPath), /FOREIGN KEY/);
     const unchanged = new Database(badPath);
     assert.equal((unchanged.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get() as { value: string }).value, "3");
+    assert.equal((unchanged.prepare("SELECT tag_id FROM deck_card_tags WHERE deck_id = ? AND oracle_id = ?").get(bd, "id-solring") as { tag_id: number }).tag_id, bt);
+    assert.equal(unchanged.prepare("SELECT 1 FROM sqlite_master WHERE name = 'deck_card_tags_v4'").get(), undefined);
     unchanged.close();
   }
 
@@ -138,10 +147,14 @@ test("legacy schema migrations v2, v3, v4, v5, v7, v8, v9 preserve data and enfo
     assert.equal(getPower(migrated, OWNER, id).game_changers.unknown_cards, 1);
     assert.equal(listDocumentEdits(migrated, OWNER, { deckId: id })[0].id, edit.edit_id);
     assert.equal(proposeDocumentEdit(migrated, AGENT, id, "power_target", { target: parseTarget({ profile: {} }) }, "Set.").edit_id, 101);
+    assert.deepEqual(migrated.prepare("PRAGMA foreign_key_check").all(), []);
     migrated.close();
+    const reopened = openDb(path);
+    assert.equal(listDocumentEdits(reopened, OWNER, { deckId: id }).length, 2);
+    reopened.close();
   }
 
-  // v5 -> current (discards in_paper, preserves cards/tags/undo)
+  // v5 -> current (discards in_paper, preserves cards/tags/undo, creates no replacement tag)
   {
     const path = join(dir, "v5.db"), old = legacyDb(path);
     ingestCards(old, FIXTURES);
@@ -159,43 +172,63 @@ test("legacy schema migrations v2, v3, v4, v5, v7, v8, v9 preserve data and enfo
     const migrated = openDb(path);
     assert.deepEqual(getDeck(migrated, OWNER, deck), before);
     assert.ok(!migrated.prepare("PRAGMA table_info(deck_cards)").all().some((c: any) => c.name === "in_paper"));
+    const snapshot = migrated.prepare("SELECT before_json FROM log_cards WHERE log_id = ?").get(entry) as { before_json: string };
+    assert.ok(!snapshot.before_json.includes("in_paper"), "before_json drops in_paper");
     undo(migrated, OWNER, entry);
     const restored = getDeck(migrated, OWNER, deck).cards.find(c => c.oracle_id === "id-solring")!;
     assert.deepEqual([restored.slot_id, restored.tag_ids], [slot, [tag]]);
+    assert.deepEqual(migrated.prepare("PRAGMA foreign_key_check").all(), []);
     migrated.close();
+    const reopened = openDb(path);
+    assert.deepEqual(getDeck(reopened, OWNER, deck).tags.map(t => ({ ...t })), [{ id: tag, name: "Need to get" }], "migration creates no replacement tag");
+    assert.equal(getDeck(reopened, OWNER, deck).cards.length, 2);
+    reopened.close();
   }
 
-  // v7 -> current (secondary purposes & historical undo)
+  // v7 -> current (secondary purposes & historical undo preserves slots and tags)
   {
     const path = join(dir, "v7.db"), old = legacyDb(path);
     ingestCards(old, FIXTURES);
     const deck = createDeck(old, OWNER, "Purposes"), primary = createSlot(old, OWNER, deck, "Ramp", 1, 2);
-    add(old, deck, "id-solring", { slotId: primary });
+    const tag = createTag(old, OWNER, deck, "Owned");
+    add(old, deck, "id-solring", { slotId: primary }); organizeCard(old, OWNER, deck, "id-solring", { tagIds: [tag] });
     const cutId = cut(old, deck, "id-solring")!;
     old.prepare("UPDATE log_cards SET before_json = json_remove(before_json, '$.secondary_slot_ids') WHERE log_id = ?").run(cutId);
     old.exec("DROP TRIGGER primary_slot_not_secondary; DROP TABLE deck_card_secondary_slots; ALTER TABLE proposal_items DROP COLUMN secondary_slot_ids_json; UPDATE meta SET value = '7' WHERE key = 'schema_version'");
     removeIdentity(old); old.close();
     const migrated = openDb(path);
     undo(migrated, OWNER, cutId);
-    assert.deepEqual(getDeck(migrated, OWNER, deck).cards[0].secondary_slot_ids, []);
+    const restored = getDeck(migrated, OWNER, deck).cards[0];
+    assert.deepEqual([restored.slot_id, restored.tag_ids, restored.secondary_slot_ids], [primary, [tag], []]);
+    assert.deepEqual(migrated.prepare("PRAGMA foreign_key_check").all(), []);
     migrated.close();
+    const reopened = openDb(path);
+    assert.deepEqual(getDeck(reopened, OWNER, deck).cards[0].tag_ids, [tag]);
+    reopened.close();
   }
 
-  // v8 -> current (drops Draft/Active status)
+  // v8 -> current (drops Draft/Active status, preserves slots/tags/cards)
   {
     const path = join(dir, "v8.db"), old = legacyDb(path);
     ingestCards(old, FIXTURES);
     const ids = (["paper", "theorycrafted", "archived"] as const).map((cat, i) => {
       const id = createDeck(old, OWNER, `Lifecycle ${i}`);
-      add(old, id, "id-solring"); setDeckCategory(old, OWNER, id, cat); return id;
+      const slot = createSlot(old, OWNER, id, "Ramp"), tag = createTag(old, OWNER, id, "Have");
+      add(old, id, "id-solring", { slotId: slot }); organizeCard(old, OWNER, id, "id-solring", { tagIds: [tag] });
+      setDeckCategory(old, OWNER, id, cat); return id;
     });
     const before = ids.map(id => getDeck(old, OWNER, id));
     old.exec("ALTER TABLE decks ADD COLUMN status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('draft', 'active')); UPDATE meta SET value = '8' WHERE key = 'schema_version'");
+    old.prepare("UPDATE decks SET status = 'draft' WHERE id = ?").run(ids[0]);
     removeIdentity(old); old.close();
     const migrated = openDb(path);
     assert.deepEqual(ids.map(id => getDeck(migrated, OWNER, id)), before);
     assert.ok(!migrated.prepare("PRAGMA table_info(decks)").all().some((c: any) => c.name === "status"));
+    assert.deepEqual(migrated.prepare("PRAGMA foreign_key_check").all(), []);
     migrated.close();
+    const reopened = openDb(path);
+    assert.deepEqual(ids.map(id => getDeck(reopened, OWNER, id)), before);
+    reopened.close();
   }
 
   // v9 -> current (Have evidence & proposal bases)
@@ -213,17 +246,22 @@ test("legacy schema migrations v2, v3, v4, v5, v7, v8, v9 preserve data and enfo
     const ev = migrated.prepare("SELECT status, quantity FROM ownership_evidence").all() as any[];
     assert.deepEqual(ev.map(r => ({ ...r })), [{ status: "owned", quantity: null }]);
     assert.equal(listDocumentEdits(migrated, OWNER, { deckId: id })[0].id, editId);
+    assert.deepEqual(migrated.prepare("PRAGMA foreign_key_check").all(), []);
     migrated.close();
+    const reopened = openDb(path);
+    assert.deepEqual(reopened.prepare("SELECT status, quantity FROM ownership_evidence").all().map((r: any) => ({ ...r })), [{ status: "owned", quantity: null }]);
+    reopened.close();
   }
 });
 
 test("v10 identity, v12 prices, v16 tokens and v18/v20 game-stop + playtest_unreadable migrations", async () => {
-  // v10 identity migration
+  // v10 identity migration + legacy FK rollback
   {
     const path = join(dir, "v10.db"), old = legacyDb(path);
     ingestCards(old, FIXTURES);
     const deck = createDeck(old, OWNER, "Tenant deck", { category: "paper" });
     add(old, deck, "id-forest", { quantity: 7 });
+    organizeCard(old, OWNER, deck, "id-forest", { tagIds: [createTag(old, OWNER, deck, "Have")] });
     setProfile(old, OWNER, "Profile"); setBudgets(old, OWNER, { global: 1234 }); setFocus(old, OWNER, deck);
     remember(old, OWNER, { scope: "global", text: "Global pref" });
     remember(old, AGENT, { scope: "deck", deck_id: deck, text: "Deck pref" });
@@ -235,6 +273,7 @@ test("v10 identity, v12 prices, v16 tokens and v18/v20 game-stop + playtest_unre
     const before = { deck: getDeck(old, OWNER, deck), profile: getProfile(old, OWNER), memories: listMemories(old, OWNER, { status: "any" }) };
     removeIdentity(old);
     old.exec("UPDATE meta SET value = '10' WHERE key = 'schema_version'; UPDATE sqlite_sequence SET seq = 100 WHERE name = 'decks'");
+    assert.equal(old.prepare("SELECT 1 FROM sqlite_master WHERE name = 'users'").get(), undefined, "fixture is truly v10");
     old.close();
     const db = openDb(path);
     try {
@@ -243,14 +282,42 @@ test("v10 identity, v12 prices, v16 tokens and v18/v20 game-stop + playtest_unre
       assert.deepEqual(listMemories(db, OWNER, { status: "any" }), before.memories);
       assert.equal(getBudgets(db, OWNER).global, 1234); assert.equal(getFocus(db, OWNER)!.deck_id, deck);
       assert.deepEqual(getPlaytest(db, OWNER, deck), session);
+      assert.equal((db.prepare("SELECT COUNT(*) n FROM meta WHERE key LIKE 'setting:%'").get() as { n: number }).n, 0);
+      for (const table of ["decks", "memories", "document_edits", "log", "activity", "ownership_evidence", "profile", "playtest_sessions"]) {
+        assert.equal((db.prepare(`SELECT COUNT(*) n FROM ${table} WHERE user_id != 1`).get() as { n: number }).n, 0, table);
+      }
+      for (const table of ["memories", "document_edits", "log", "ownership_evidence", "proposals", "power_targets", "power_assessments"]) {
+        const rows = db.prepare(`SELECT author, author_user_id, author_via, author_label FROM ${table}`).all() as any[];
+        assert.ok(rows.length, table);
+        for (const row of rows) assert.deepEqual({ ...row }, { author: row.author, author_user_id: 1, author_via: row.author === "owner" ? "ui" : "agent", author_label: row.author === "owner" ? "ui" : row.author });
+      }
+      const columns = db.prepare("PRAGMA table_info(playtest_sessions)").all() as { name: string; pk: number }[];
+      assert.deepEqual(columns.filter(c => c.pk).map(c => c.name), ["deck_id", "user_id"]);
       assert.ok(createDeck(db, OWNER, "Monotonic") > 100);
       db.exec("INSERT INTO users (id,handle,display_name) VALUES (2,'second','Second')");
       const second = { ...OWNER, user_id: 2 };
       createDeck(db, second, "Tenant deck");
       assert.equal(listDecks(db, second).length, 1);
       assert.equal(listMemories(db, second).length, 0);
+      assert.equal(getProfile(db, second).body_md, "");
+      setProfile(db, second, "Second profile");
+      assert.equal(getProfile(db, OWNER).body_md, before.profile.body_md);
       assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
     } finally { db.close(); }
+    openDb(path).close();
+
+    // v10 legacy FK failure rolls back identity tables and preserves original row
+    const badPath = join(dir, "v10-bad.db"), bad = legacyDb(badPath);
+    removeIdentity(bad);
+    bad.exec("PRAGMA foreign_keys = OFF; UPDATE meta SET value = '10' WHERE key = 'schema_version'; INSERT INTO memories(text,scope,deck_id,basis,author) VALUES ('Broken link','deck',999,'inferred','agent')");
+    bad.close();
+    assert.throws(() => openDb(badPath), /FOREIGN KEY/);
+    const unchanged = new Database(badPath);
+    assert.equal((unchanged.prepare("SELECT value FROM meta WHERE key='schema_version'").get() as { value: string }).value, "10");
+    assert.equal(unchanged.prepare("SELECT 1 FROM sqlite_master WHERE name = 'users'").get(), undefined);
+    assert.ok(!(unchanged.prepare("PRAGMA table_info(memories)").all() as { name: string }[]).some(c => c.name === "user_id"));
+    assert.equal((unchanged.prepare("SELECT deck_id FROM memories").get() as { deck_id: number }).deck_id, 999);
+    unchanged.close();
   }
 
   // v12 prices -> current
@@ -264,25 +331,35 @@ test("v10 identity, v12 prices, v16 tokens and v18/v20 game-stop + playtest_unre
     const migrated = openDb(file);
     assert.deepEqual(getDeck(migrated, OWNER, deck), before);
     assert.deepEqual(getPriceSource(migrated, OWNER), { currency: "USD", store: "lowest" });
-    assert.equal((migrated.prepare("SELECT cents FROM card_prices WHERE oracle_id='id-solring'").get() as { cents: number }).cents, 119);
+    assert.deepEqual({ ...migrated.prepare("SELECT * FROM card_prices").get() }, { oracle_id: "id-solring", store: "tcgplayer", currency: "USD", cents: 119, set_code: "test", collector_number: "1", finish: "nonfoil" });
+    assert.deepEqual(migrated.prepare("PRAGMA foreign_key_check").all(), []);
     migrated.close();
+    const reopened = openDb(file);
+    assert.deepEqual(getDeck(reopened, OWNER, deck), before);
+    reopened.close();
   }
 
-  // v15 -> v16 tokens catalog
+  // v15 -> v16 tokens catalog (preserves raw decks row & FKs)
   {
     const fixture = JSON.parse(readFileSync(new URL("./fixtures/deck-tokens.json", import.meta.url), "utf8")) as { producers: ScryfallCard[] };
     const path = join(dir, "v15.db"), old = legacyDb(path);
     ingestCards(old, fixture.producers);
     const deck = createDeck(old, OWNER, "Hosted"); add(old, deck, fixture.producers[2]!.oracle_id!, { role: "commander" });
+    const rawBefore = { ...(old.prepare("SELECT * FROM decks WHERE id = ?").get(deck) as Record<string, unknown>) };
     old.exec("DROP TABLE card_token_links; DROP TABLE token_catalog; UPDATE meta SET value = '15' WHERE key = 'schema_version'");
     removeCommands(old); old.close();
     const migrated = openDb(path);
+    assert.deepEqual({ ...(migrated.prepare("SELECT * FROM decks WHERE id = ?").get(deck) as Record<string, unknown>) }, rawBefore);
     assert.equal(deckState(migrated, OWNER, deck).cards[0]!.oracle_id, fixture.producers[2]!.oracle_id);
     assert.deepEqual(tokenStatus(migrated), { ready: false, as_of: null, source: "Scryfall" });
+    assert.deepEqual(migrated.prepare("PRAGMA foreign_key_check").all(), []);
     migrated.close();
+    const reopened = openDb(path);
+    assert.deepEqual({ ...(reopened.prepare("SELECT * FROM decks WHERE id = ?").get(deck) as Record<string, unknown>) }, rawBefore);
+    reopened.close();
   }
 
-  // v18 -> current (game_stop_jobs + playtest_unreadable)
+  // v18 -> current (game_stop_jobs + playtest_unreadable, preserves game_launches.record_json)
   {
     const path = join(dir, "v18.db"), old = openDb(path);
     const deck = createDeck(old, OWNER, "v18 deck"), before = getDeck(old, OWNER, deck);
@@ -293,11 +370,17 @@ test("v10 identity, v12 prices, v16 tokens and v18/v20 game-stop + playtest_unre
     old.close();
     const upgraded = openDb(path);
     assert.equal((upgraded.prepare("SELECT value FROM meta WHERE key='schema_version'").get() as { value: string }).value, String(SCHEMA_VERSION));
+    assert.equal((upgraded.prepare("SELECT record_json FROM game_launches WHERE id=?").get(record.id) as { record_json: string }).record_json, JSON.stringify(record));
     assert.deepEqual(getDeck(upgraded, OWNER, deck), before);
     assert.ok(upgraded.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='playtest_unreadable'").get());
     upgraded.prepare("DELETE FROM game_launches WHERE id=?").run(record.id);
     assert.deepEqual(JSON.parse((upgraded.prepare("SELECT target_json FROM game_stop_jobs WHERE id=?").get(record.id) as { target_json: string }).target_json), { id: record.id, identity });
+    assert.deepEqual(upgraded.prepare("PRAGMA foreign_key_check").all(), []);
     upgraded.close();
+    const reopened = openDb(path);
+    assert.ok(reopened.prepare("SELECT id FROM game_stop_jobs WHERE id=?").get(record.id));
+    assert.deepEqual(getDeck(reopened, OWNER, deck), before);
+    reopened.close();
   }
 });
 
@@ -326,6 +409,7 @@ test("frozen main v10 schema matches fresh sqlite_master, rolls back FK failures
     assert.equal(displayAuthor(migrated, { author_user_id: 1, author_via: "agent", author_label: "migration" }), "owner via migration");
     assert.ok(createDeck(migrated, OWNER, "Next list") > 100);
     assert.deepEqual(migrated.prepare("PRAGMA foreign_key_check").all(), []);
+    assert.deepEqual(migrated.prepare("PRAGMA integrity_check").all().map((r: any) => r.integrity_check), ["ok"]);
   } finally { migrated.close(); fresh.close(); }
 
   // FK failure rolls back schema/data and reports bounded rows
@@ -334,10 +418,12 @@ test("frozen main v10 schema matches fresh sqlite_master, rolls back FK failures
   const ins = fkOld.prepare("INSERT INTO memories(text,scope,deck_id,basis,author) VALUES (?,'deck',999,'inferred','agent')");
   for (let i = 0; i < 6; i++) ins.run(`Broken ${i}`);
   fkOld.close();
-  assert.throws(() => openDb(fkPath), (e: any) => /first 5 of 6/.test(e.message) && e.message.includes('"rowid":1') && !e.message.includes('"rowid":6'));
+  assert.throws(() => openDb(fkPath), (e: any) =>
+    /first 5 of 6/.test(e.message) && e.message.includes('"table":"memories"') && e.message.includes('"rowid":1') && e.message.includes('"parent":"decks"') && !e.message.includes('"rowid":6'));
   const unchanged = new Database(fkPath, { readOnly: true });
   assert.equal((unchanged.prepare("SELECT value FROM meta WHERE key='schema_version'").get() as { value: string }).value, "10");
   assert.equal(unchanged.prepare("SELECT name FROM sqlite_master WHERE name='users'").get(), undefined);
+  assert.equal((unchanged.prepare("SELECT count(*) n FROM memories").get() as { n: number }).n, 6);
   unchanged.close();
 
   // Concurrent openers wait on BEGIN IMMEDIATE and migrate once

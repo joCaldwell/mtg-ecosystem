@@ -35,7 +35,7 @@ const SUITE = [
   { file: "check-long-maybe.mjs", seed: "longNotes", mode: "shared" },
   { file: "check-playtest-table.mjs", seed: "default", mode: "isolated" },
   { file: "check-review-clarity.mjs", seed: "default", mode: "isolated" },
-  { file: "check-deck-workspace.mjs", seed: "default", mode: "shared" },
+  { file: "check-deck-workspace.mjs", seed: "default", mode: "isolated" },
   { file: "check-feature-modernization.mjs", seed: "default", mode: "isolated" },
   { file: "check-agent-workflows.mjs", seed: "default", mode: "isolated" },
   { file: "check-modern-primitives.mjs", seed: "default", mode: "shared" },
@@ -65,11 +65,13 @@ if (JSON.stringify(onDisk) !== JSON.stringify(registered)) {
 
 const only = arg("only") ? new RegExp(arg("only")) : null;
 const selected = SUITE.filter((entry) => !only || only.test(entry.file));
+if (selected.length === 0) throw new Error(`No browser checks matched --only ${arg("only")}`);
 for (const key of new Set(selected.map((e) => e.seed))) {
   if (!existsSync(SEEDS[key])) throw new Error(`Missing required seed (${key}): ${SEEDS[key]}`);
 }
 
 const concurrency = Math.max(1, Number(arg("concurrency", String(Math.min(4, availableParallelism())))));
+const checkTimeoutMs = Math.max(10_000, Number(arg("timeout-ms", "120000")));
 const stubImages = !flag("real-images");
 const totalStart = performance.now();
 
@@ -91,7 +93,7 @@ if (!dist) {
 }
 
 const activeServers = new Set();
-let nextPort = 18830;
+let nextPort = 18830 + (process.pid % 4000) * 10;
 async function startServer(seedPath) {
   const port = nextPort++;
   const origin = `http://127.0.0.1:${port}`;
@@ -102,12 +104,13 @@ async function startServer(seedPath) {
   activeServers.add(proc);
   await new Promise((done, reject) => {
     let err = "";
-    const timer = setTimeout(() => reject(new Error(`serve.ts (${port}) timed out: ${err}`)), 30_000);
+    const timer = setTimeout(() => { proc.kill("SIGKILL"); reject(new Error(`serve.ts (${port}) timed out: ${err}`)); }, 30_000);
     proc.stderr.on("data", (d) => {
       err += String(d);
       if (err.includes("CHECKS READY")) { clearTimeout(timer); done(); }
     });
-    proc.on("exit", (code) => { clearTimeout(timer); reject(new Error(`serve.ts (${port}) exited ${code}: ${err}`)); });
+    proc.once("error", (e) => { clearTimeout(timer); reject(e); });
+    proc.once("exit", (code) => { clearTimeout(timer); reject(new Error(`serve.ts (${port}) exited ${code}: ${err}`)); });
   });
   return {
     origin,
@@ -115,7 +118,10 @@ async function startServer(seedPath) {
       activeServers.delete(proc);
       if (proc.exitCode === null) {
         proc.kill("SIGTERM");
-        await new Promise((done) => proc.once("exit", done));
+        await new Promise((done) => {
+          const killer = setTimeout(() => { if (proc.exitCode === null) proc.kill("SIGKILL"); }, 3000);
+          proc.once("close", () => { clearTimeout(killer); done(); });
+        });
       }
     },
   };
@@ -132,11 +138,22 @@ function runCheck(entry, origin) {
       env,
       stdio: ["ignore", "pipe", "pipe"],
     });
-    let out = "", err = "";
+    let out = "", err = "", timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      child.kill("SIGTERM");
+      setTimeout(() => { if (child.exitCode === null) child.kill("SIGKILL"); }, 3000);
+    }, checkTimeoutMs);
     child.stdout.on("data", (d) => { out += String(d); });
     child.stderr.on("data", (d) => { err += String(d); });
-    child.on("exit", (code) => {
-      done({ file: entry.file, ok: code === 0, ms: Math.round(performance.now() - start), out, err });
+    child.once("error", (e) => {
+      clearTimeout(timer);
+      done({ file: entry.file, ok: false, ms: Math.round(performance.now() - start), out, err: `${err}${e.message}\n` });
+    });
+    child.once("close", (code) => {
+      clearTimeout(timer);
+      const suffix = timedOut ? `\nTimed out after ${checkTimeoutMs}ms` : "";
+      done({ file: entry.file, ok: !timedOut && code === 0, ms: Math.round(performance.now() - start), out, err: `${err}${suffix}` });
     });
   });
 }

@@ -39,6 +39,9 @@ const checkForecastSummary = async (page, state) => {
   if (state.computed.cost.as_of) {
     assert(text.includes(`Est. ${formatPrice(state.computed.cost.cents, state.computed.cost.currency)} → ${formatPrice(state.computed.pending.projected_cost.cents, state.computed.cost.currency)}`));
   }
+  if (state.computed.cost.unpriced || state.computed.pending.projected_cost.unpriced) {
+    assert(text.includes(`Unpriced ${state.computed.cost.unpriced} → ${state.computed.pending.projected_cost.unpriced}`));
+  }
   return summary;
 };
 
@@ -118,7 +121,12 @@ try {
   await settle(page, watch);
   assert.deepEqual(await currentIds(), firstIds, "k returns the review cursor");
 
-  // Mixed Maybe provenance: custom linked note + blank note leave remaining Sideboard count accurate.
+  // Mixed Maybe provenance: verify per-card aria-describedby before edits, then custom + blank note.
+  const maybeBefore = page.getByRole("region", { name: "Maybe list" });
+  await scrollUntilVisible(page, maybeBefore, vp);
+  const importedHit = maybeBefore.locator(`[data-oracle-id="${imported[0].oracle_id}"]`).getByRole("button", { name: imported[0].name, exact: true });
+  const descId = await importedHit.getAttribute("aria-describedby");
+  assert(descId && (await page.locator(`[id="${descId}"]`).textContent()) === originNote, "per-card provenance accessible via aria-describedby");
   const linked = before.cards.find((c) => !c.maybe && c.role === "card");
   await api(`/api/decks/2/cards/${imported[0].oracle_id}`, { method: "PATCH", body: JSON.stringify({ maybe_note: `Consider with [[${linked.name}]].` }) });
   const blankSeed = imported[1];
@@ -128,6 +136,7 @@ try {
     body: JSON.stringify({ oracle_id: blankSeed.oracle_id, maybe: true, slot_id: blankSeed.slot_id, secondary_slot_ids: blankSeed.secondary_slot_ids }),
   });
   const mixedBefore = (await api("/api/decks/2")).state;
+  assert.equal(mixedBefore.deck.revision, before.deck.revision, "maybe edits leave deck.revision unchanged");
   await page.goto(`${origin}/deck/2`);
   await settle(page, watch);
   const maybeRegion = page.getByRole("region", { name: "Maybe list" });

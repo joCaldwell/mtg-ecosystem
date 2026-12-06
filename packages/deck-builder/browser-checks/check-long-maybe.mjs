@@ -67,6 +67,7 @@ try {
     assert.deepEqual(await rows.evaluateAll((nodes) => nodes.map((n) => n.dataset.oracleId)), originalOrder);
     const heights = await rows.evaluateAll((nodes) => nodes.map((n) => n.getBoundingClientRect().height));
     assert(heights.every((h) => h <= 64), "note prose cannot make a shortlist row tall");
+    assert.equal(await maybe.locator('[class*="_purpose_"], [class*="_note_"]').count(), 0);
   }
 
   // Full multi-paragraph Maybe note reading, linked card navigation, Back focus & Thesis draft.
@@ -124,17 +125,27 @@ try {
   await search.fill(long.name);
   await settle(page, watch);
   assert.equal(await rows.count(), 1, "nonmatching maybe cards are hidden");
+  assert.equal(await list.locator("[data-filter-match]:not(button)").count(), 0, "only native row buttons carry match markers");
   assert.equal(await list.locator("button[data-oracle-id]").count(), 0, "nonmatching main-deck rows are hidden");
   const filteredBox = await rows.first().boundingBox();
   assert(Math.abs(filteredBox.width - normalWidth) <= 1, "single match keeps original column width");
   assert.equal(await maybe.getByText(`1 of ${notes.length} · outside the 100`, { exact: true }).count(), 1);
-  // Clicking the price end of the filtered row still opens the Maybe note.
+  // Clicking the price end of the filtered row still opens the Maybe note; ? and Space work on the filtered row.
   await page.mouse.click(filteredBox.x + filteredBox.width - 4, filteredBox.y + filteredBox.height / 2);
   await settle(page, watch);
   await note.waitFor();
   await panel.getByRole("button", { name: "Back to Brief", exact: true }).click();
   await settle(page, watch);
   assert.equal(await draft.inputValue(), "Keep this unsaved brief while browsing long shortlist notes.");
+  const filteredHit = rows.first().getByRole("button", { name: long.name, exact: true });
+  await filteredHit.focus();
+  await filteredHit.press("?");
+  await page.getByRole("dialog").waitFor();
+  await page.keyboard.press("Escape");
+  await page.getByRole("dialog").waitFor({ state: "detached" });
+  await filteredHit.press("Space");
+  await panel.getByRole("heading", { name: long.name, exact: true }).waitFor();
+  await panel.getByRole("button", { name: "Back to Brief", exact: true }).click();
 
   await search.focus();
   await search.press("Escape");

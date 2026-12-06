@@ -87,6 +87,7 @@ test("product package boundaries, lazy game loading, fetch isolation and side-ef
       problems.push(`${desc(imp)} bypasses hosted game surface`);
     }
   }
+  assert.ok(files.length > 0 && imports.length > 0, "source walker must find files and imports");
   assert.deepEqual(problems, []);
 
   for (const file of ["app/Session.tsx", "app/routes.ts", "app/Sidebar.tsx", "features/auth/SignInPage.tsx"]) {
@@ -95,6 +96,20 @@ test("product package boundaries, lazy game loading, fetch isolation and side-ef
   }
   assert.match(readFileSync(join(SRC, "app/SignedIn.tsx"), "utf8"), /lazy\(\(\) => import\("\.\.\/features\/game\/index\.ts"\)/);
   assert.deepEqual(imports.filter(i => i.spec === "@multiverse/game/preview").map(i => i.file), ["features/game/GamePreview.tsx"]);
+
+  // DESIGN.md inventory matches ui/index.ts exports (DESIGN.md:96-97)
+  const index = stripComments(readFileSync(join(SRC, "ui", "index.ts"), "utf8"));
+  const exported = new Set<string>();
+  for (const m of index.matchAll(/export\s*\{([^}]*)\}/g))
+    for (const name of m[1].split(","))
+      if (name.trim() && !/^type\s/.test(name.trim())) exported.add(name.trim().split(/\s+as\s+/).pop()!);
+  const design = readFileSync(join(PACKAGE, "web", "DESIGN.md"), "utf8");
+  const inventory = design.slice(design.indexOf("<!-- inventory:start -->"), design.indexOf("<!-- inventory:end -->"));
+  const listed = new Set<string>();
+  for (const row of inventory.split("\n").filter((l) => l.startsWith("| `")))
+    for (const m of row.split("|")[1].matchAll(/`([^`]+)`/g)) listed.add(m[1]);
+  assert.deepEqual([...exported].filter((n) => !listed.has(n)).sort(), [], "exported but not in DESIGN.md inventory");
+  assert.deepEqual([...listed].filter((n) => !exported.has(n)).sort(), [], "in DESIGN.md inventory but not exported");
 
   // fetch stays in api/; public barrels contain only re-exports; shells release window scroll
   assert.deepEqual(files.filter(f => /\.tsx$/.test(f) && /\bfetch\s*\(/.test(stripComments(readFileSync(f, "utf8")))).map(f => posix(relative(SRC, f))), []);

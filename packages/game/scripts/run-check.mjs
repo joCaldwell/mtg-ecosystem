@@ -12,7 +12,8 @@ function run(label, cmd, args) {
     let out = '', err = '';
     child.stdout.on('data', (d) => { out += d; });
     child.stderr.on('data', (d) => { err += d; });
-    child.on('exit', (code) => resolve({ label, code: code ?? 1, out, err }));
+    child.on('error', (e) => resolve({ label, code: 1, out, err: `${err}${e.message}\n` }));
+    child.on('close', (code) => resolve({ label, code: code ?? 1, out, err }));
   });
 }
 

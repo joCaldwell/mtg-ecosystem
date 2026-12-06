@@ -111,7 +111,7 @@ test("mutating and read capabilities enforce tenant 404, lifecycle and human-onl
           try {
             if (category === "archived") decks.setDeckCategory(f.db, t.ui, t.id, "archived");
             const other = { user_id: 2, via, label: via === "ui" ? "ui" : "test-agent" } as Actor;
-            assert.throws(() => c.run(f.db, other, t, f), (err: any) => err.status === 404 || (via === "agent" && c.agentBlocked === "all" && err instanceof PermissionError), `${name} (${category}) foreign ${via}`);
+            assert.throws(() => c.run(f.db, other, t, f), (err: any) => err.status === 404 || (via === "agent" && name === "setFocus" && err instanceof PermissionError), `${name} (${category}) foreign ${via}`);
             const own = via === "ui" ? t.ui : t.ag;
             const blocked = (via === "agent" && (c.agentBlocked === "all" || (category === "paper" && c.agentBlocked === "paper"))) ||
               (category === "archived" && c.kind !== "read" && !c.archived);
@@ -239,16 +239,23 @@ test("public-read allowlist, sharing controls and per-user feed/search/credentia
       }
       assert.ok(memory.memoriesForCards(db2, ag, ["id-forest"], own[0].id).get("id-forest")!.every(m => m.user_id === ui.user_id));
       assert.ok(memory.remember(db2, ag, { scope: "global", text: "A different private global preference" }).similar.every(m => m.user_id === ui.user_id));
-      assert.ok(proposals.listProposals(db2, ag).every(p => own.some(t => t.id === p.deck_id)));
+      const proposalsForUser = proposals.listProposals(db2, ag);
+      assert.equal(proposalsForUser.length, 2);
+      assert.ok(proposalsForUser.every(p => own.some(t => t.id === p.deck_id)));
       documents.proposeDocumentEdit(db2, ag, null, "profile", { content: "Pending profile" }, "Preference");
-      assert.ok(documents.listDocumentEdits(db2, ag).every(e => e.author_user_id === ui.user_id));
+      const edits = documents.listDocumentEdits(db2, ag);
+      assert.equal(edits.length, 3);
+      assert.ok(edits.every(e => e.author_user_id === ui.user_id));
+      for (const e of edits) assert.equal(e.author_display, `${ui.user_id === 1 ? "owner" : "second"} via test-agent`);
+      assert.equal(log.unreviewedCount(db2, ag), 1);
       assert.ok(log.listLog(db2, ag).every(e => own.some(t => t.id === e.deck_id)));
-      assert.ok(activity.listActivity(db2, ag).every(e => e.user_id === ui.user_id && e.actor_user_id === ui.user_id));
+      assert.ok(activity.listActivity(db2, ag).every(e => e.user_id === ui.user_id && e.actor_user_id === ui.user_id && e.actor_via === "agent"));
       assert.ok(sourcing.ownershipEvidence(db2, ag, "id-forest").every(e => e.source_deck_id != null && own.some(t => t.id === e.source_deck_id)));
       assert.throws(() => decks.setDeckParent(db2, ui, own[0].id, other[0].id), notFound);
       assert.throws(() => decks.createDeck(db2, ag, "Bad parent", { parentId: other[0].id }), notFound);
       assert.throws(() => memory.remember(db2, ag, { scope: "global", text: "Bad source", source_log_id: other[0].log }), notFound);
       assert.throws(() => log.markReviewed(db2, ag, { ids: [own[0].log, other[0].log] }), notFound);
+      assert.equal(log.unreviewedCount(db2, ag), 1, "mixed review IDs cannot partially write");
       const cred = tokens.createToken(db2, ui, "test-agent");
       assert.equal(tokens.verifyToken(db2, cred.token)!.user_id, ui.user_id);
       assert.ok(tokens.listTokens(db2, ui).every(t => t.user_id === ui.user_id));
@@ -260,6 +267,7 @@ test("public-read allowlist, sharing controls and per-user feed/search/credentia
     db2.prepare("UPDATE decks SET parent_id = ? WHERE id = ?").run(b.id, a.id);
     assert.ok(log.cardHistory(db2, a.ag, a.id, "id-forest").every(r => r.log_id !== b.log));
     assert.equal(decks.getDeck(db2, a.ag, a.id).deck.parent, null);
+    assert.equal(decks.listDecks(db2, a.ag).find(d => d.id === a.id)!.parent_id, null);
     assert.equal(isDeckOwner(db2, a.ag, a.id), true); assert.equal(isDeckOwner(db2, b.ag, a.id), false);
     assert.throws(() => requireDeckOwner(db2, b.ag, a.id), notFound); assert.throws(() => requireSelf(a.ag, 2), notFound);
   } finally { f2.db.close(); }

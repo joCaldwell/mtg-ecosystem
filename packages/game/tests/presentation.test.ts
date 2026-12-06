@@ -59,12 +59,12 @@ test('live table preserves exact totals, private hand image rules, and own-origi
   assert.equal(table.player.life, '9007199254740993');
   assert.equal(table.player.counters.find(b => b.key === 'mana-G')?.value, '9007199254740993');
   assert.equal(table.opponents?.[0]?.counters.find(b => b.key === 'poison')?.value, '9007199254740993');
-  assert.ok(table.hand.cards.every(c => !c.face.image));
+  assert.ok(table.hand.cards.length > 0 && table.hand.cards.every(c => !c.face.image));
   assert.ok(table.player.zones[0]!.cards[0]?.face.image);
 
   const route = ownOriginImages('/api/card-images');
   const own = livePlayModel(changed, metadata, route)!;
-  assert.ok(own.hand.cards.every(c => c.face.image?.startsWith('/api/card-images/normal/front/')));
+  assert.ok(own.hand.cards.length > 0 && own.hand.cards.every(c => c.face.image?.startsWith('/api/card-images/normal/front/')));
   assert.ok(![...own.hand.cards, ...own.player.zones.flatMap(z => z.cards)].some(c => c.face.image?.includes('scryfall')));
   const id = '09ac862f-0a51-44dd-b86f-9412b8218b13';
   assert.equal(route(`https://cards.scryfall.io/normal/front/0/9/${id}.jpg?1791578423`, 'hand'), `/api/card-images/normal/front/0/9/${id}.jpg?1791578423`);

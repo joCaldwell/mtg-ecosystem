@@ -201,12 +201,20 @@ test("status timing marks, deferred abort snapshot, closed sanitation and cleanu
   t.mock.method(performance, "now", () => clock);
   for (const phase of ["fetch", "resume"] as const) {
     const f = fixture(), controller = new AbortController(), entered = deferred<void>(), headers = deferred<Response>(), reading = deferred<void>();
-    let body!: ReadableStreamDefaultController<Uint8Array>;
+    let body!: ReadableStreamDefaultController<Uint8Array>, fileReads = 0;
     const response = new Response(new ReadableStream<Uint8Array>({ start(c) { body = c; } }), { headers: { "content-type": "application/json" } });
     t.mock.method(response, "clone", () => { assert.fail("must not clone Response"); });
     const origReader = response.body!.getReader.bind(response.body);
     t.mock.method(response.body!, "getReader", (() => { reading.resolve(); return origReader(); }) as typeof origReader);
-    const mocked = t.mock.method(globalThis, "fetch", () => { entered.resolve(); return headers.promise; });
+    f.input.readStatus = () => { fileReads++; assert.fail("no status read before SDK completion"); };
+    const mocked = t.mock.method(globalThis, "fetch", (url: string | URL | Request, init?: RequestInit) => {
+      assert.equal(init!.signal, controller.signal);
+      assert.equal(init!.credentials, "omit");
+      assert.equal(init!.redirect, "error");
+      assert.equal(init!.cache, "no-store");
+      assert.equal(String(url).endsWith(`/v1/matches/${game.id}/resume`), true);
+      entered.resolve(); return headers.promise;
+    });
     clock = 100;
     const op = f.read(controller.signal), rejected = assert.rejects(op); await entered.promise;
     if (phase === "resume") { clock = 130; headers.resolve(response); await reading.promise; }
@@ -214,7 +222,7 @@ test("status timing marks, deferred abort snapshot, closed sanitation and cleanu
     const snap = f.events.find(e => e.cause === "status_timing")!;
     assert.deepEqual(timingFields(snap), { timing_attempt: 1, timing_phase: phase, timing_request_ms: 0, ...(phase === "resume" ? { timing_headers_ms: 30 } : {}), timing_elapsed_ms: 80 });
     if (phase === "fetch") headers.resolve(response); else body.close();
-    await rejected; mocked.mock.restore();
+    await rejected; assert.equal(fileReads, 0); mocked.mock.restore();
   }
 
   // Closed sanitation drops nonfinite/out-of-range/extra fields and reads getters once

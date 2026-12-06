@@ -193,7 +193,61 @@ test('retries, cooldowns, partial revalidation and reconnect identity/auth failu
     (rec.transport as any)[stage] = async (sig: AbortSignal) => ({ ...await read(sig), catalog_sha256: 'changed-catalog' });
     rec.sleeps[0]!.done.resolve(); await flush(); rec.pollResults[0]!.reject(new SessionFailure('disconnected')); await flush();
     rec.sleeps[1]!.done.resolve(); await runRec;
-    assert.equal(rec.controller.getSnapshot().connection, 'incompatible', stage); assert.equal(rec.controller.getSnapshot().read, null);
+    assert.equal(rec.controller.getSnapshot().connection, 'incompatible', stage); assert.equal(rec.controller.getSnapshot().read, null); assert.equal(rec.controller.getSnapshot().metadata, null);
+
+    const auth = rig(), runAuth = auth.controller.join('seat0'); await flush();
+    (auth.transport as any)[stage] = async () => { throw new SessionFailure('unauthorized'); };
+    auth.sleeps[0]!.done.resolve(); await flush(); auth.pollResults[0]!.reject(new SessionFailure('unavailable')); await flush();
+    auth.sleeps[1]!.done.resolve(); await runAuth;
+    assert.equal(auth.controller.getSnapshot().connection, 'unauthorized', stage);
+    assert.equal(auth.controller.getSnapshot().read, null); assert.equal(auth.controller.getSnapshot().metadata, null);
+    assert.equal(auth.sleeps.length, 2); assert.equal(auth.stats().releases, 1);
+  }
+
+  // Hintless 429/503 discards partial revalidation from a hinted cooldown
+  for (const kind of ['rate-limited', 'unavailable'] as const) {
+    let hint = 35_000;
+    const hr = rig({ retryAfter: () => hint }), hRun = hr.controller.join('seat0'); await flush();
+    const readPres2 = hr.transport.presentation;
+    hr.transport.presentation = async () => { hr.transport.presentation = readPres2; hr.calls.push('presentation'); if (kind === 'rate-limited') hint = 0; throw new SessionFailure(kind); };
+    hr.sleeps[0]!.done.resolve(); await flush(); hr.pollResults[0]!.reject(new SessionFailure('rate-limited')); await flush();
+    assert.equal(hr.sleeps[1]!.milliseconds, 35_000); hr.sleeps[1]!.done.resolve(); await flush();
+    assert.equal(hr.sleeps[2]!.milliseconds, 1_000); assert.deepEqual(hr.calls.slice(3), ['manifest', 'presentation'], kind);
+    hr.sleeps[2]!.done.resolve(); await flush();
+    assert.deepEqual(hr.calls.slice(5), ['manifest', 'presentation', 'resume'], kind);
+    assert.equal(hr.controller.getSnapshot().connection, 'ready', kind);
+    hr.controller.stop(); hr.sleeps[3]!.done.resolve(); await hRun;
+  }
+
+  // Unhinted 429 exhausts budget even after intervening empty polls
+  {
+    const ur = rig(), uRun = ur.controller.join('seat0'); await flush();
+    let s = 0, p = 0;
+    for (let cycle = 0; cycle < 5; cycle++) {
+      ur.sleeps[s++]!.done.resolve(); await flush();
+      ur.pollResults[p++]!.reject(new SessionFailure('rate-limited')); await flush();
+      if (cycle === 4) break;
+      assert.equal(ur.sleeps[s]!.milliseconds, 500 * 2 ** cycle);
+      ur.sleeps[s++]!.done.resolve(); await flush();
+      ur.sleeps[s++]!.done.resolve(); await flush();
+      ur.pollResults[p++]!.resolve(emptyPage); await flush();
+    }
+    await uRun;
+    assert.equal(ur.controller.getSnapshot().connection, 'rate-limited');
+    assert.equal(ur.stats().releases, 1);
+  }
+
+  // Failed replacement reimport hides previous assets
+  {
+    const imp = rig(), first = imp.controller.join('seat0'); await flush();
+    assert.ok(imp.controller.getSnapshot().metadata);
+    imp.transport.manifest = async () => { throw new SessionFailure('unauthorized'); };
+    await imp.controller.join('replacement');
+    assert.equal(imp.controller.getSnapshot().connection, 'unauthorized');
+    assert.equal(imp.controller.getSnapshot().read, null);
+    assert.equal(imp.controller.getSnapshot().metadata, null);
+    imp.sleeps[0]!.done.resolve(); await first;
+    assert.equal(imp.stats().releases, 2);
   }
 });
 
@@ -229,7 +283,7 @@ test('real adapter body recovery handles recover, exhaust, malformed and schema 
   const prevTimeout = globalThis.setTimeout;
   const delays: number[] = [];
   Object.defineProperty(globalThis, 'window', { configurable: true, value: { location: { origin } } });
-  // Accelerate poll/backoff delays while preserving request timeouts and recording exact backoff durations.
+  // Accelerate poll/backoff delays while preserving SDK's 3000ms request timeouts and recording backoff durations.
   globalThis.setTimeout = ((cb: (...args: any[]) => void, ms?: number, ...args: any[]) => {
     if (ms && [500, 1000, 2000, 4000].includes(ms)) delays.push(ms);
     return prevTimeout(cb, ms && [100, 500, 1000, 2000, 4000].includes(ms) ? 0 : ms, ...args);
@@ -255,6 +309,10 @@ test('real adapter body recovery handles recover, exhaust, malformed and schema 
         const retries = snapshots.filter(s => s.connection === 'retrying');
         if (mode === 'recover' || mode === 'exhaust') {
           assert.deepEqual(retries.map(s => s.retry), mode === 'recover' ? [1] : [1, 2, 3, 4]);
+          for (const snapshot of retries) {
+            assert.equal(snapshot.failure, 'disconnected');
+            assert.deepEqual(snapshot.read, original, 'interrupted body must preserve the permitted view');
+          }
           assert.deepEqual(delays, mode === 'recover' ? [500] : [500, 1000, 2000, 4000]);
           assert.equal(polls, mode === 'recover' ? 1 : 5);
           assert.equal(resumes, mode === 'recover' ? 2 : 5);
@@ -302,7 +360,10 @@ test('account-scoped transport, bootstrap binding and SDK 429 Retry-After cooldo
       const url = new URL(String(input)); seen.push(url.pathname);
       assert.equal(init?.credentials, scoped ? 'same-origin' : 'omit');
       const json = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status, headers: { 'content-type': 'application/json' } });
-      if (url.pathname.endsWith('/client-config.json')) return json({ client_config_version: 1, server_origin: origin });
+      if (url.pathname.endsWith('/client-config.json')) {
+        assert.equal(new Headers(init?.headers).get('Authorization'), null);
+        return json({ client_config_version: 1, server_origin: origin });
+      }
       assert.equal(new Headers(init?.headers).get('Authorization'), `Bearer ${'a'.repeat(64)}`);
       if (url.pathname.endsWith('/manifest')) return json({ ...identity, profile: opening.profile, decks: [deck, deck, deck, deck], starting_player: 0, catalog });
       if (url.pathname.endsWith('/presentation')) return json({}, 404);

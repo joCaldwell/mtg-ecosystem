@@ -31,10 +31,12 @@ test('strict bounded journal decoder and IndexedDB failures fail closed without 
   assert.equal(record.binding.origin, b80.origin);
   assert.ok(Object.isFrozen(record.binding) && Object.isFrozen(record.envelope));
   assert.deepEqual(Object.keys(storedRecord(record) as object).sort(), ['binding', 'exactBody', 'version']);
-  const corrupt = (v: unknown) => assert.throws(() => decodeRecord(v, codec), (e: unknown) => e instanceof JournalFailure && e.kind === 'corrupt');
+  const corrupt = (v: unknown) => assert.throws(() => decodeRecord(v, codec), (e: unknown) => e instanceof JournalFailure && e.kind === 'corrupt' && !/secret|private/i.test(e.message));
   for (const v of [null, [], {}, { ...stored, version: 2 }, { ...stored, envelope: prepared.envelope }, { ...stored, capability: 'extra' },
+    { ...stored, observation: {} }, { ...stored, diagnostics: 'private' }, { ...stored, exactBody: 1 },
     { ...stored, exactBody: ' '.repeat(65537) }, { ...stored, exactBody: '{"command_id":"a","command_id":"b"}' }, { ...stored, exactBody: '[]' }]) corrupt(v);
-  for (const patch of [{ origin: 'http://user:password@localhost:80' }, { origin: 'http://localhost:80/path' }, { seat: '4' }, { match: 'wrong-match' }, { catalog: 'not-a-digest' }, { secret: 'extra' }]) {
+  for (const patch of [{ origin: 'http://user:password@localhost:80' }, { origin: 'http://localhost:80/path' }, { origin: 'http://localhost/?secret=a' },
+    { seat: '4' }, { match: 'wrong-match' }, { catalog: 'not-a-digest' }, { engineBuild: '' }, { protocol: '1' }, { secret: 'extra' }]) {
     corrupt({ ...stored, binding: { ...b80, ...patch } });
   }
   const origIdb = Object.getOwnPropertyDescriptor(globalThis, 'indexedDB');
@@ -154,11 +156,25 @@ test('command dispositions, stale rejection, cancellation, binding mismatch and 
     assert.equal(r.record(), bad); assert.deepEqual(r.events, ['scan']);
   }
 
-  // Bounded auto-reconcile, durable resolve failure, foreign status, synchronous stop cleanup
+  // Bounded auto-reconcile, late completion after stop, durable resolve failure, corrupt recovery, foreign status, synchronous stop cleanup
   const u = await pending(); for (let i = 0; i < 6; i++) await u.lifecycle.reconcile();
   assert.equal(u.events.filter(e => e === 'execution').length, 4);
-  u.effects.transport.execution = async () => ({ command_id: 'f'.repeat(32), status: { status: 'consumed_by_rules' } });
-  await u.lifecycle.reconcile(true); assert.equal(u.state().failure, 'transport');
+  const late = deferred<{ command_id: string; status: { status: 'consumed_by_rules' } }>();
+  u.effects.transport.execution = () => late.promise;
+  const lateOp = u.lifecycle.reconcile(true), snapBeforeStop = u.state(); u.stop();
+  late.resolve({ command_id: u.record()!.envelope.command_id, status: { status: 'consumed_by_rules' } }); await lateOp;
+  assert.equal(u.state(), snapBeforeStop); assert.ok(u.record(), 'late completion after stop cannot publish or resolve');
+
+  const df = await pending();
+  df.effects.transport.execution = async id => ({ command_id: id, status: { status: 'consumed_by_rules' } });
+  df.effects.journal.resolve = async () => { throw new JournalFailure('failed'); };
+  await df.lifecycle.reconcile(); assert.ok(df.record()); assert.equal(df.state().failure, 'failed');
+  df.effects.transport.execution = async () => ({ command_id: 'f'.repeat(32), status: { status: 'consumed_by_rules' } });
+  await df.lifecycle.reconcile(true); assert.ok(df.record()); assert.equal(df.state().failure, 'transport');
+
+  const cr = lifecycleRig(); cr.effects.journal.unresolved = async () => { throw new JournalFailure('corrupt'); };
+  await cr.lifecycle.recover(); await cr.lifecycle.submitIntent(intent); assert.equal(cr.bodies.length, 0);
+
   for (const phase of ['persisting', 'sending', 'rejection'] as const) {
     const s = lifecycleRig(); await s.lifecycle.recover();
     if (phase === 'rejection') s.effects.transport.submitExact = async body => ({ status: 'rejected', reason: 'stale_revision', command_id: parsePreparedCommand(body).envelope.command_id });
@@ -217,9 +233,24 @@ test('session orders lock->manifest->resume->scan, fences lifecycle cursors, and
   r.waits[0]!.resolve(); await flush();
   assert.equal(r.session.commandContext()!.revision, next);
   await r.session.submitIntent(origIntent);
-  assert.equal(r.stats().sends, 0, 'old revision cursor rejected before persist');
+  assert.ok(!r.events.includes('persist'), 'old revision cursor rejected before persist');
+  assert.equal(r.stats().sends, 0);
   r.waits[1]!.resolve(); await running;
   assert.equal(r.session.getSnapshot().read?.outcome?.outcome, 'draw');
+
+  // Denied lock or wrong current viewer never scans journal
+  const denied = sessionRig(); denied.effects.acquire = async () => null;
+  await denied.session.join('seat');
+  assert.equal(denied.session.getSnapshot().connection, 'blocked');
+  assert.ok(!denied.events.includes('scan'));
+  const wrongViewer = sessionRig(), origAuth = wrongViewer.effects.authorize;
+  wrongViewer.effects.authorize = async (input, sig) => {
+    const value = await origAuth(input, sig);
+    return { ...value, transport: { ...value.transport, async resume() { return { ...original, viewer: 1 }; } } };
+  };
+  await wrongViewer.session.join('wrong-viewer');
+  assert.equal(wrongViewer.session.getSnapshot().connection, 'incompatible');
+  assert.ok(!wrongViewer.events.includes('scan'));
 
   // Consumed commands reuse verified presentation within run and require fresh resume
   const c = sessionRig(metadata as PresentationArtifact), origResume = c.transport.resume;

@@ -183,6 +183,9 @@ test("real public host delivers only human bootstrap and proxies exact bytes und
       });
       assert.equal(status, 400);
     }
+    const records = await (await fetch(`${base}/api/games`)).text();
+    assert.equal(records.includes(seat.capability), false);
+    assert.equal(records.includes("operator"), false);
   } finally {
     await host.close();
     execFileSync(executable!, ["lifecycle-join", f.root], { timeout: 5000 });

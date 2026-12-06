@@ -110,6 +110,7 @@ test("deck state ordering prevents version rollback while allowing equal-version
   assert.equal(acceptsDeckState(7, current, st(7, 3, 9)), false);
   assert.equal(acceptsDeckState(7, current, st(7, 5, 7)), false);
   assert.equal(acceptsDeckState(7, current, st(7, 5, 9)), true);
+  assert.equal(acceptsDeckState(7, current, st(7, 4, 9)), true);
   assert.equal(acceptsDeckState(7, current, st(7, 4, 8)), true);
 
   const inbox = {
@@ -171,6 +172,7 @@ test("request budget paces game/account slots across long polls and honors Actor
   ac.abort(); await assertCancelled;
   await advance(277); assert.equal(calls.length, 1);
   await advance(1); await pending;
+  assert.equal(calls.length, 2, "aborted queued request is never sent");
   assert.deepEqual(calls[1], ["/api/games/01/native/v1/matches/01/commands", { method: "POST", body: '{"frozen":1}' }]);
   release(); finishPoll(new Response()); await events;
 

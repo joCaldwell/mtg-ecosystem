@@ -32,9 +32,9 @@ const canonical = (v: unknown): string => JSON.stringify(v, (_k, x) =>
 function table(mode: "commander" | "practice" = "commander") {
   const db = sharedDb, deck = newDeck(db), other = newDeck(db, "paper", "Opponent");
   add(db, deck, "id-atraxa", { role: "commander" });
-  add(db, deck, "id-forest", { quantity: 10 });
+  add(db, deck, "id-forest", { quantity: 20 });
   add(db, deck, "id-solring");
-  add(db, other, "id-forest", { quantity: 7 });
+  add(db, other, "id-forest", { quantity: 10 });
   add(db, other, "id-teferi", { role: "commander" });
   return { db, deck, other, view: startPlaytest(db, OWNER, deck, { mode }) };
 }
@@ -75,16 +75,16 @@ for (const asSteps of [true, false]) test(`a lean reply expands to exactly the t
   const steps: Array<{ step: (v: PlaytestView) => PlaytestAction | { ui: object }; verifyFull: boolean }> =
     distinctSteps.map((step) => ({ step, verifyFull: true }));
   // Enough tapping to trim the history past its hundred frames; verify full canonical
-  // equivalence before and across the 100-frame trim boundary without re-sorting keys 100 times.
-  for (let i = 0; i < 82; i++) {
+  // equivalence before and across the 100-frame trim boundary.
+  for (let i = 0; i < 105; i++) {
     steps.push({
       step: (v) => ({ type: "tap", ids: [v.session.frame.zones.battlefield[0]!], tapped: i % 2 === 0 }),
-      verifyFull: i < 2 || i >= 78,
+      verifyFull: i < 2 || i >= 80,
     });
   }
   steps.push({ step: () => ({ type: "new-game" }), verifyFull: true }, { step: () => ({ type: "undo" }), verifyFull: true });
 
-  let leanBytes = 0, fullBytes = 0;
+  let leanBytes = 0, fullBytes = 0, pastAtCap = 0;
   for (const { step, verifyFull } of steps) {
     const change = step(view), input = { session_id: view.session.id, expected_version: view.session.version };
     const reply = "ui" in change
@@ -95,6 +95,7 @@ for (const asSteps of [true, false]) test(`a lean reply expands to exactly the t
     const sent = JSON.parse(JSON.stringify(reply.playtest_lean)) as LeanPlaytest;
     const before = verifyFull ? JSON.stringify(view) : "";
     const expanded = expandView(view, sent);
+    if (expanded.session.past.length === 100) pastAtCap++;
     if (verifyFull) {
       const full = canonical(shown(getPlaytest(t.db, OWNER, t.deck)!));
       assert.equal(canonical(expanded), full, `${label} expands to the saved table`);
@@ -104,7 +105,8 @@ for (const asSteps of [true, false]) test(`a lean reply expands to exactly the t
     }
     view = wire(expanded);
   }
-  assert.ok(leanBytes * (asSteps ? 3 : 10) < fullBytes, `lean replies are a small part of whole tables (${leanBytes} of ${fullBytes})`);
+  assert.ok(pastAtCap >= 5, `history must reach and shift across the 100-frame cap (saw ${pastAtCap} steps at cap)`);
+  assert.ok(leanBytes * (asSteps ? 3 : 20) < fullBytes, `lean replies are a small part of whole tables (${leanBytes} of ${fullBytes})`);
 });
 
 test("lean reply guards, old-client full reply compatibility, and held reread", () => {
