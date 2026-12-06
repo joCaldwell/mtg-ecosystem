@@ -38,6 +38,8 @@ mod printed_keywords;
 pub(crate) mod probe;
 #[cfg(test)]
 mod quoted_trigger_tests;
+#[cfg(test)]
+mod repeat_tests;
 pub(super) mod resolution_triggers;
 mod sagas;
 #[cfg(test)]
@@ -655,6 +657,9 @@ fn trigger_event(
     // ([`events::pattern`]). The rules core keeps one condition read at the
     // event, so a gate never stands beside an intervening "if".
     let (pattern, match_if) = events::pattern(card, trigger)?;
+    if pattern.casts_source() && crate::references::effects_read_cast_source() {
+        return Err(trigger_field("cast", "source_read"));
+    }
     if match_if.is_some() && condition.is_some() {
         return Err(unsupported(
             "compose.block",
@@ -667,6 +672,7 @@ fn trigger_event(
         .map(|(clause, refs)| {
             let leaf = |path: &str, clause: &ast::Condition| {
                 Ok(turn_facts::entry_mana(Some(trigger), refs, path, clause)
+                    .or_else(|| turn_facts::trigger_cast(&pattern, refs, path, clause))
                     .map(|check| check.query.compare(check.cmp, check.value)))
             };
             events::intervening(clause, &pattern, Some(&leaf))
@@ -767,6 +773,8 @@ fn control_env<'a>(
     event: Option<&'a TriggerCondition>,
 ) -> kir::Env<'a> {
     kir::Env {
+        // Definition admission decides it, as for X.
+        in_combat: true,
         context,
         source_zone,
         targets,

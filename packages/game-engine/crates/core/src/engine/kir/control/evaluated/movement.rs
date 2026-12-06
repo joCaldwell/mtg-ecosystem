@@ -30,8 +30,8 @@ impl RulesTxn {
     /// Whether the step's members are graveyard cards rather than
     /// permanents, by the audited `what`.
     #[inline]
-    fn moves_graveyard_cards(&self, what: &SetExpr) -> Result<bool, String> {
-        moves_graveyard_cards(self, what)
+    fn moves_graveyard_cards(&self, task: &Task, what: &SetExpr) -> Result<bool, String> {
+        moves_graveyard_cards(self, task, what)
     }
 
     /// CR 400.7, 608.2b-c, 608.2h: the live incarnations `what` names as
@@ -166,7 +166,7 @@ fn move_event_successor_present(txn: &RulesTxn, id: ObjectId) -> bool {
                 && !txn.state.rules.tokens.contains_key(&id.card))
     })
 }
-fn moves_graveyard_cards(txn: &RulesTxn, what: &SetExpr) -> Result<bool, String> {
+fn moves_graveyard_cards(txn: &RulesTxn, task: &Task, what: &SetExpr) -> Result<bool, String> {
     let graveyard_target = |slot: usize| -> Result<bool, String> {
         let entry = txn.entry(txn.kernel_root()?.stack_id)?;
         let target = txn
@@ -193,6 +193,32 @@ fn moves_graveyard_cards(txn: &RulesTxn, what: &SetExpr) -> Result<bool, String>
         }
         SetExpr::Matching { zone, .. } => {
             matches!(zone, ZoneExpr::Graveyards | ZoneExpr::Graveyard { .. })
+        }
+        // CR 608.2d: the cards an enclosing object choice took, from the
+        // zone that choice read.
+        SetExpr::Pool {
+            pool: Ref::BoundVar { id },
+        } => {
+            let mut binder = task.clone();
+            while binder.path.pop().is_some() {
+                if let Node::Choose {
+                    var,
+                    domain:
+                        ChoiceDomain::Objects {
+                            set: SetExpr::Matching { zone, .. },
+                            ..
+                        },
+                    ..
+                } = txn.node_at(&binder)?.0
+                    && var == id
+                {
+                    return Ok(matches!(
+                        zone,
+                        ZoneExpr::Graveyards | ZoneExpr::Graveyard { .. }
+                    ));
+                }
+            }
+            false
         }
         _ => false,
     })
@@ -286,7 +312,7 @@ fn move_members(
     if let Some(spell) = stack_move_target(txn, what)? {
         return Ok(Resolved::Present(vec![spell.source_id()?]));
     }
-    let graveyard = txn.moves_graveyard_cards(what)?;
+    let graveyard = txn.moves_graveyard_cards(task, what)?;
     let frame = txn.kernel_root()?;
     let objects = match what {
         // CR 608.2c-d: the objects an enclosing choice named; one that
@@ -573,7 +599,7 @@ fn commit_moves(
     } else {
         None
     };
-    let mut live = surviving_move_members(rules_txn, &what, objects)?;
+    let mut live = surviving_move_members(rules_txn, task, &what, objects)?;
     let stack_move = stack_move_target(rules_txn, &what)?
         .filter(|spell| spell.source.is_some_and(|source| live.contains(&source)))
         .map(|spell| spell.id);
@@ -804,10 +830,11 @@ fn commit_moves(
 /// a player in the game (CR 800.4a).
 fn surviving_move_members(
     txn: &RulesTxn,
+    task: &Task,
     what: &SetExpr,
     objects: &[ObjectId],
 ) -> Result<Vec<ObjectId>, String> {
-    let graveyard = txn.moves_graveyard_cards(what)?;
+    let graveyard = txn.moves_graveyard_cards(task, what)?;
     let spell = stack_move_target(txn, what)?.and_then(|spell| spell.source);
     let captured = if matches!(
         what,
@@ -888,7 +915,7 @@ fn library_orders_owed(
         Destination::OwnerLibraryBottom => Reason::OrderLibraryBottom,
         _ => return Ok(None),
     };
-    let live = surviving_move_members(txn, what, objects)?;
+    let live = surviving_move_members(txn, task, what, objects)?;
     Ok(Some((
         reason,
         txn.apnap_players()

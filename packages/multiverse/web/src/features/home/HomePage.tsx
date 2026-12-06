@@ -16,7 +16,6 @@ export function HomePage() {
           <h2 id="home-play-title">Play Commander</h2>
           <div className={styles.actions}>
             <ButtonLink variant="primary" href={href({ page: "play" })}>Start a game</ButtonLink>
-            <ButtonLink href={href({ page: "game-preview" })}>Preview table</ButtonLink>
           </div>
         </div>
       </DeckArt>

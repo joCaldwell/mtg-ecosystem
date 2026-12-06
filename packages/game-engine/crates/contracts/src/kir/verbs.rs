@@ -20,10 +20,27 @@ pub enum DamageTo {
     Objects {
         set: SetExpr,
     },
-    /// CR 120.2: every listed recipient is dealt the damage simultaneously.
-    All {
-        parts: Vec<DamageTo>,
-    },
+}
+
+/// CR 115.3, 120.2: one damage clause. Each listed recipient part is dealt
+/// `amount` once; parts are of different kinds (one any-target `Ref`, one
+/// player expression, one object set), so a recipient in two parts is still
+/// dealt the clause's damage once.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DamageHit {
+    pub to: Vec<DamageTo>,
+    pub amount: Amount,
+}
+
+/// CR 122.6: one counter clause, `amount` counters of `counter` on each
+/// object `on` names.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CounterPart {
+    pub on: SetExpr,
+    pub counter: CounterKind,
+    pub amount: Amount,
 }
 
 /// CR 611.2c: a rules restriction can name one exact object or apply to a
@@ -37,14 +54,15 @@ pub enum CombatProhibitionScope<T> {
 }
 
 impl<T> CombatProhibitionScope<T> {
-    /// CR 611.2a, 514.2: the durations a resolving combat restriction is
-    /// admitted with; every admitted scope lasts until cleanup. The checker
-    /// and the stored-effect invariant read this one predicate.
+    /// CR 611.2a, 514.2, 800.4m: the durations a resolving combat
+    /// restriction is admitted with. A named object's restriction lasts until
+    /// cleanup or until its controller's next turn begins (detain, CR
+    /// 701.35a); a class lasts until cleanup. The checker, the stored-effect
+    /// invariant and restore read this one predicate.
     pub fn admits_until(&self, until: &Until) -> bool {
         match self {
-            Self::Target { .. } | Self::Creatures {} | Self::CreaturesWithoutFlying {} => {
-                *until == Until::EndOfTurn
-            }
+            Self::Target { .. } => matches!(until, Until::EndOfTurn | Until::ControllerNextTurn),
+            Self::Creatures {} | Self::CreaturesWithoutFlying {} => *until == Until::EndOfTurn,
         }
     }
 }
@@ -402,15 +420,44 @@ impl Change {
 }
 
 impl Verb {
-    /// A signed P/T change or a keyword grant, alone, until end of turn
-    /// (CR 611.2c, 613.1f, 613.4c, 514.2).
+    /// CR 120.2: one damage clause naming one recipient part.
+    pub fn damage(source: Ref, to: DamageTo, amount: Amount) -> Self {
+        Self::Damage {
+            source,
+            hits: vec![DamageHit {
+                to: vec![to],
+                amount,
+            }],
+        }
+    }
+
+    /// One counter clause (CR 122.6).
+    pub fn put_counters(on: SetExpr, counter: CounterKind, amount: Amount) -> Self {
+        Self::PutCounters {
+            parts: vec![CounterPart {
+                on,
+                counter,
+                amount,
+            }],
+        }
+    }
+
+    /// The one clause of a single-part placement.
+    pub fn sole_counter_part(&self) -> Option<&CounterPart> {
+        match self {
+            Self::PutCounters { parts } => match parts.as_slice() {
+                [part] => Some(part),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// A signed P/T change or a keyword grant, alone, for a duration its
+    /// [`ContinuousKind`] admits (CR 611.2a-c, 613.1f, 613.4c, 514.2).
     pub fn temporary_modification(&self) -> Option<(&SetExpr, &Change)> {
         match self {
-            Self::Continuous {
-                what,
-                changes,
-                until: Until::EndOfTurn,
-            } => match changes.as_slice() {
+            Self::Continuous { what, changes, .. } => match changes.as_slice() {
                 [change @ (Change::PowerToughness { .. } | Change::AddKeywords { .. })] => {
                     Some((what, change))
                 }
@@ -485,6 +532,123 @@ pub enum Until {
     Indefinite,
 }
 
+/// CR 613.1: how a resolving continuous effect groups its changes. Each kind
+/// has one rule for what it may last ([`Self::admits_until`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ContinuousKind {
+    /// CR 613.1b: control alone.
+    Control,
+    /// CR 613.4c: one signed power/toughness change alone.
+    Pump,
+    /// CR 613.1f: one keyword grant alone.
+    Grant,
+    /// CR 613.1d-f, 613.4b: fixed characteristic values over layers 4-7b.
+    Setter,
+    /// CR 608.2c, 701.47a: each member of a bound pool (Amass's Army) gains
+    /// creature subtypes for as long as it remains.
+    PoolSubtypes,
+}
+
+impl ContinuousKind {
+    pub fn of(what: &SetExpr, changes: &[Change]) -> Self {
+        if let SetExpr::Pool {
+            pool: Ref::BoundVar { .. },
+        } = what
+        {
+            return Self::PoolSubtypes;
+        }
+        match changes {
+            [Change::Controller { .. }] => Self::Control,
+            [Change::PowerToughness { .. }] => Self::Pump,
+            [Change::AddKeywords { .. }] => Self::Grant,
+            _ => Self::Setter,
+        }
+    }
+
+    /// CR 611.2a-b, 514.2, 800.4m: the durations each kind is admitted with.
+    /// An "as long as" bound is admitted here and then read by the checker
+    /// at [`super::CondSite::Duration`]. [`Self::duration_refusal`] reads
+    /// it.
+    pub fn admits_until(self, until: &Until) -> bool {
+        use Until as U;
+        match self {
+            Self::Control => matches!(until, U::EndOfTurn | U::Indefinite | U::AsLongAs { .. }),
+            // CR 500.5a, 511.2: "until end of combat" (Murk Dwellers).
+            Self::Pump => matches!(until, U::EndOfTurn | U::ControllerNextTurn | U::EndOfCombat),
+            Self::Grant => matches!(
+                until,
+                U::EndOfTurn | U::ControllerNextTurn | U::AsLongAs { .. }
+            ),
+            // CR 611.2a, 400.7: with no stated duration a setter lasts
+            // while its recipient remains the same object. CR 500.5a:
+            // "until end of combat" (Jade Statue).
+            Self::Setter => matches!(
+                until,
+                U::EndOfTurn
+                    | U::ControllerNextTurn
+                    | U::EndOfCombat
+                    | U::AsLongAs { .. }
+                    | U::Indefinite
+            ),
+            Self::PoolSubtypes => *until == U::Indefinite,
+        }
+    }
+
+    /// CR 611.2a-b: the named reason a continuous effect's duration is
+    /// refused, or `None` when it is admitted. The checker, the stored-effect
+    /// invariant and restore read this one rule.
+    pub fn duration_refusal(
+        what: &SetExpr,
+        changes: &[Change],
+        until: &Until,
+    ) -> Option<&'static str> {
+        let kind = Self::of(what, changes);
+        if !kind.admits_until(until) {
+            return Some(match kind {
+                Self::Control => "gain control duration",
+                Self::Pump => "pump duration",
+                Self::Grant => "keyword grant duration",
+                Self::Setter => "characteristic setter values or duration",
+                Self::PoolSubtypes => "bound characteristic setter type or duration",
+            });
+        }
+        // CR 205.3d, 613.1d,f: two setters keep no end-less form until a
+        // whole card consumes it: creature subtypes alone ("becomes a
+        // Vampire in addition to its other types") and losing all abilities.
+        if kind == Self::Setter && *until == Until::Indefinite {
+            if !changes.is_empty()
+                && changes
+                    .iter()
+                    .all(|c| matches!(c, Change::Subtypes { .. } | Change::AllCreatureTypes))
+            {
+                return Some("creature subtypes duration");
+            }
+            if changes
+                .iter()
+                .any(|c| matches!(c, Change::RemoveAllAbilities { .. }))
+            {
+                return Some("ability loss duration");
+            }
+        }
+        None
+    }
+}
+
+impl Verb {
+    /// A continuous effect's duration admitted by its kind; `None` for any
+    /// other verb.
+    pub fn continuous_admits_until(&self) -> Option<bool> {
+        match self {
+            Self::Continuous {
+                what,
+                changes,
+                until,
+            } => Some(ContinuousKind::duration_refusal(what, changes, until).is_none()),
+            _ => None,
+        }
+    }
+}
+
 /// CR 701.23: what a search looks for and where the found cards go. An
 /// empty filter is a search "simply for a quantity of cards": the searcher
 /// must find `maximum`, or as many as the library holds (CR 701.23d). With a
@@ -510,10 +674,6 @@ pub struct SearchSpec {
     /// choose as many matching cards as they can up to `maximum`.
     #[serde(default, skip_serializing_if = "is_false")]
     pub optional: bool,
-    /// Graveyard only: the cards are selected at random among the matching
-    /// cards rather than chosen (CR 608.2d), so no player decides.
-    #[serde(default, skip_serializing_if = "is_false")]
-    pub random: bool,
 }
 
 /// Additional criteria for the cards found in one hidden library search
@@ -650,7 +810,8 @@ impl ReplacementRule {
 
 /// CR 611.2a-c: a rule a resolving instruction installs for a duration.
 /// Each arm carries the payload of the static rule it shares readers with
-/// (`StaticRule::PlayerRestriction`, `DamageCantBePrevented`). The affected
+/// (`StaticRule::PlayerRestriction`, `DamageCantBePrevented`,
+/// `ActivationProhibition`). The affected
 /// players are read once, as the rule is installed (CR 608.2h); the compiler
 /// admits only player sets no game event can grow, since a rules-changing
 /// effect is not locked to its first players (CR 611.2c).
@@ -662,6 +823,24 @@ pub enum InstallableRule {
     Player(PlayerRestriction),
     /// CR 615.12: matching damage can't be prevented.
     DamageCantBePrevented { event: DamageEvent },
+    /// CR 602.5, 701.35a: the named permanent's activated abilities can't be
+    /// activated. The ban binds the incarnation the reference names as the
+    /// rule is installed (CR 400.7), whoever controls it later.
+    Activation(ActivationProhibition<Ref>),
+}
+
+impl InstallableRule {
+    /// CR 611.2a, 514.2, 800.4m: the durations each installed rule is
+    /// admitted with. A player or damage rule lasts until cleanup; an
+    /// activation ban lasts until its controller's next turn begins (detain,
+    /// CR 701.35a). The checker, the stored-effect invariant and restore read
+    /// this one predicate.
+    pub fn admits_until(&self, until: &Until) -> bool {
+        match self {
+            Self::Player(_) | Self::DamageCantBePrevented { .. } => *until == Until::EndOfTurn,
+            Self::Activation(_) => *until == Until::ControllerNextTurn,
+        }
+    }
 }
 
 /// One game action. A verb acts on every member of its operands as one
@@ -701,15 +880,15 @@ pub enum Verb {
         player: PlayerExpr,
         amount: Amount,
     },
-    /// CR 120: `source` deals `amount` damage to each recipient.
     Fight {
         first: Ref,
         second: Ref,
     },
+    /// CR 120.2, 120.4: `source` deals each hit's damage at once; a
+    /// recipient named by several hits is dealt their sum as one event.
     Damage {
         source: Ref,
-        to: DamageTo,
-        amount: Amount,
+        hits: Vec<DamageHit>,
     },
     /// CR 701.8.
     Destroy {
@@ -737,10 +916,11 @@ pub enum Verb {
         counter: PlayerCounterKind,
         amount: Amount,
     },
+    /// CR 122.6, 608.2c: each part puts its counters on each object it
+    /// names. The parts are one simultaneous placement; an object two parts
+    /// name gets both, one event per object carrying every kind.
     PutCounters {
-        on: SetExpr,
-        counter: CounterKind,
-        amount: Amount,
+        parts: Vec<CounterPart>,
     },
     /// CR 701.34a: each permanent in `on` and each player `players`
     /// denotes gets `amount` more counters of each kind already there.

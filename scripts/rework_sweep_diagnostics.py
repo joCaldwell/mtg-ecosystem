@@ -74,6 +74,9 @@ def families(code, kind, block, source, abilities):
     """Return independently required observed scopes. Ambiguous codes stay broad or unassigned."""
     if code.startswith(('resolution:', 'archive_excluded:', 'status:')) or code in {'not in archive', 'archive:missing'}:
         return set()
+    if (code == 'abilities.condition:unsupported_complete_intervening_if_condition'
+            or code.startswith('abilities.condition:intervening_if_')):
+        return {EVENT}
     if any(code.startswith(f'ref:{x}') for x in (
         'unsupported-', 'unresolved-', 'ambiguous-', 'missing-', 'cardinality-mismatch',
     )):
@@ -134,8 +137,6 @@ def families(code, kind, block, source, abilities):
             return {COUNTERS}
     if re.search(r'(verb:(return-to-hand|move-zone|exile)|compose\.step\.(exile-until|controller|entry)$|operand:destination:(battlefield|graveyard|exile)|operand:exile_zone_owner)', code):
         return {ZONE}
-    if code == 'abilities.condition:unsupported_complete_intervening_if_condition':
-        return {EVENT}
     if re.search(r'(ref:(event-object|event-player)|^trigger:|^cell:trigger|^abilities\.trigger|^compose\.block\.(enters|leaves|dies|blocks|discard|gains-life|player-attacks|counter-change|exile|move-zone|tap-objects|occurrence|create-token|draws|expends|casts|becomes-target|is-dealt-damage|discards|return|subtypes|taps?|state|put-into-zone|player-draws|event-gated)|^static:additional-triggers|^compose\.step:step_table_rows_require_a_table_event)', code):
         return {EVENT}
     if re.search(r'(ref:((source|evaluated|target):static|controller:[^:]+:static)|^static:|^cell:static|^static\.|^abilities\.static|^compose\.step\.(modify-characteristics|gain-control|become|cant|combat-rule|untap-step-suppression|player-gain-abilities)|^compose\.block\.player-combat-rule)', code):

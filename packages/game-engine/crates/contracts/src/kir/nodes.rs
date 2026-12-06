@@ -159,6 +159,40 @@ impl ResolutionCost {
     }
 }
 
+/// Who settles a resolving [`Node::Choose`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "by", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ChoiceBy {
+    /// CR 608.2d: `player` decides.
+    Decision { player: PlayerExpr },
+    /// CR 705.1-705.2, 706.1, 608.2d: the outcome is random. `player`
+    /// performs the random action (flips the coin, rolls the die, picks at
+    /// random); nobody is asked, and the result comes from the match's
+    /// seeded sampler.
+    Random { player: PlayerExpr },
+}
+
+impl ChoiceBy {
+    pub fn decision(player: PlayerExpr) -> Self {
+        Self::Decision { player }
+    }
+
+    /// The deciding player; a random outcome has none.
+    pub fn decider(&self) -> Option<&PlayerExpr> {
+        match self {
+            Self::Decision { player } => Some(player),
+            Self::Random { .. } => None,
+        }
+    }
+
+    /// The player who decides or performs the random action.
+    pub fn player(&self) -> &PlayerExpr {
+        match self {
+            Self::Decision { player } | Self::Random { player } => player,
+        }
+    }
+}
+
 /// CR 608.2d: what a resolving [`Node::Choose`] chooses from.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "domain", rename_all = "snake_case", deny_unknown_fields)]
@@ -194,13 +228,25 @@ pub enum ValueDomain {
     /// CR 205.2a: one card type among `among`; "a permanent type" is the
     /// CR 110.4 list.
     CardType { among: Vec<CardTypeName> },
+    /// CR 705.1-705.2: one coin flip. A called flip is won or lost; an
+    /// uncalled one ("if it comes up heads") has no winner. Its binding
+    /// reads as a number through [`Amount::Var`]: 1 for a won (or heads)
+    /// flip, 0 for a lost (or tails) one. Only a random chooser flips.
+    Coin { called: bool },
+    /// CR 706.1a: one roll of a die with `sides` equally likely outcomes,
+    /// numbered 1 to `sides`. Its binding reads as a number through
+    /// [`Amount::Var`]: the CR 706.2 result, which is the natural result
+    /// while no modifier is admitted. Only a random chooser rolls.
+    Die { sides: u32 },
 }
 
 impl ValueDomain {
-    pub fn kind(&self) -> ValueKind {
+    /// The kind a player names; a coin or a die is never named.
+    pub fn kind(&self) -> Option<ValueKind> {
         match self {
-            Self::CreatureType => ValueKind::CreatureType,
-            Self::CardType { .. } => ValueKind::CardType,
+            Self::CreatureType => Some(ValueKind::CreatureType),
+            Self::CardType { .. } => Some(ValueKind::CardType),
+            Self::Coin { .. } | Self::Die { .. } => None,
         }
     }
 }
@@ -404,7 +450,7 @@ pub enum Node {
     /// Targets never come from a choice (CR 601.2c, 115).
     Choose {
         var: u32,
-        chooser: PlayerExpr,
+        chooser: ChoiceBy,
         domain: ChoiceDomain,
         body: Box<Node>,
     },
@@ -449,6 +495,20 @@ pub enum Node {
     Reflexive {
         when: ReflexiveWhen,
         program: Box<SpellProgram>,
+    },
+    /// CR 608.2c: "repeat this process". Performs the sequence `body`, then
+    /// reads `again` over that pass's own steps, as a condition printed
+    /// after the body's last step; while it holds, performs `body` again.
+    /// Each pass is a new iteration of the body's steps, so its results
+    /// and decisions are its own. `more`, read once on entry, caps the
+    /// repeats after the first pass ("repeat this process once"). Without
+    /// it the checker proves every continuing pass shrinks a library
+    /// ([`super::check`]); CR 104.4b: the engine never declares a draw.
+    Repeat {
+        body: Box<Node>,
+        again: Cond,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        more: Option<Amount>,
     },
 }
 
@@ -553,7 +613,8 @@ impl Node {
             | Self::UnlessPays { node, .. }
             | Self::IfPays { node, .. }
             | Self::ForEach { body: node, .. }
-            | Self::Inspect { body: node, .. } => node.any_node(wanted),
+            | Self::Inspect { body: node, .. }
+            | Self::Repeat { body: node, .. } => node.any_node(wanted),
             Self::Delayed { program, .. } | Self::Reflexive { program, .. } => program
                 .instructions
                 .iter()
@@ -585,6 +646,7 @@ impl Node {
             | Self::Optional { node: body, .. }
             | Self::UnlessPays { node: body, .. }
             | Self::IfPays { node: body, .. }
+            | Self::Repeat { body, .. }
                 if index == 0 =>
             {
                 Some(body.as_ref())
@@ -602,9 +664,10 @@ impl Node {
     /// most once per performance of this root: a `Seq` member, an `If`
     /// branch, or the body of an optional or paid action. The root may
     /// also be a player-distributing `ForEach`, which the kernel performs
-    /// as one action across its members (CR 608.2e). Iterating and choice
-    /// bodies (`ForEach`, `Choose`, `Inspect`) bind per member and are
-    /// not addressed here. A durable result (a token or a resolved effect)
+    /// as one action across its members (CR 608.2e), or a coin flip's or
+    /// die roll's body, performed once (CR 705.1, 706.1). Other iterating
+    /// and choice bodies (`ForEach`, `Choose`, `Inspect`) bind per member
+    /// and are not addressed here. A durable result (a token or a resolved effect)
     /// records this address as its provenance (CR 111.1, 611.2).
     pub fn performed_once_at(&self, path: &[u32]) -> Option<&Self> {
         let mut node = self;
@@ -615,6 +678,12 @@ impl Node {
                 | Self::Optional { .. }
                 | Self::UnlessPays { .. }
                 | Self::IfPays { .. } => true,
+                // CR 705.1, 706.1: one flip or roll performs its body once.
+                Self::Choose {
+                    chooser: ChoiceBy::Random { .. },
+                    domain: ChoiceDomain::Value { .. },
+                    ..
+                } => true,
                 Self::ForEach {
                     var,
                     over: Domain::Players { .. },
@@ -638,6 +707,28 @@ impl Node {
         }
     }
 
+    /// CR 608.2b-c: a counter placement whose every part naming `slot` puts
+    /// counters on that target alone, with an amount that does not read it.
+    /// Without that target those parts have no recipient and the other
+    /// parts still place, so the instruction is not skipped.
+    pub fn places_without_target(&self, slot: u32) -> bool {
+        let Node::Do(Verb::PutCounters { parts }) = self else {
+            return false;
+        };
+        let reads = |part: CounterPart| {
+            target_slots(&Node::Do(Verb::PutCounters { parts: vec![part] })).contains(&slot)
+        };
+        parts.len() > 1
+            && parts.iter().all(|part| {
+                !reads(part.clone())
+                    || (part.on == SetExpr::target(slot)
+                        && !reads(CounterPart {
+                            on: SetExpr::source(),
+                            ..part.clone()
+                        }))
+            })
+    }
+
     /// CR 608.2b: the one announced object a target-group leaf acts on.
     /// The leaf's whole action applies to that object, so it is skipped
     /// when the object was not chosen or is an illegal target.
@@ -652,21 +743,36 @@ impl Node {
             Verb::Destroy { what, .. }
             | Verb::Move { what, .. }
             | Verb::Tap { what }
-            | Verb::Untap { what }
-            | Verb::PutCounters { on: what, .. } => one(what)?,
+            | Verb::Untap { what } => one(what)?,
+            verb if let Some(part) = verb.sole_counter_part() => one(&part.on)?,
             verb if let Some((what, _)) = verb.temporary_modification() => one(what)?,
             Verb::Damage {
                 source: Ref::Source,
-                to: DamageTo::Ref {
-                    who: Ref::Target { slot },
+                hits,
+            } => match hits.as_slice() {
+                [DamageHit { to, .. }] => match to.as_slice() {
+                    [
+                        DamageTo::Ref {
+                            who: Ref::Target { slot },
+                        },
+                    ] => *slot,
+                    _ => return None,
                 },
-                ..
-            } => *slot,
+                _ => return None,
+            },
             Verb::RestrictCombat {
                 affects:
                     CombatProhibitionScope::Target {
                         target: Ref::Target { slot },
                     },
+                ..
+            } => *slot,
+            Verb::InstallRule {
+                rule:
+                    InstallableRule::Activation(ActivationProhibition {
+                        affects: Ref::Target { slot },
+                        ..
+                    }),
                 ..
             } => *slot,
             _ => return None,
@@ -683,7 +789,8 @@ impl Node {
             | Self::Choose { .. }
             | Self::Inspect { .. }
             | Self::UnlessPays { .. }
-            | Self::IfPays { .. } => true,
+            | Self::IfPays { .. }
+            | Self::Repeat { .. } => true,
             Self::Reflexive { .. } => true,
             Self::Do(_) | Self::Delayed { .. } => false,
         }

@@ -226,6 +226,14 @@ fn step_order(txn: &RulesTxn, task: &Task) -> Result<Vec<(u32, u32)>, String> {
                 }
                 ordinal
             }
+            // CR 608.2c: each pass of a repeat is its own iteration.
+            Node::Repeat { .. } => {
+                let ordinal = iterations.next().ok_or("missing step iteration")?;
+                if ordinal >= REPEAT_LIMIT {
+                    return Err("invalid repeat pass ordinal".into());
+                }
+                ordinal
+            }
             _ => 0,
         };
         order.push((index, iteration));
@@ -236,6 +244,11 @@ fn step_order(txn: &RulesTxn, task: &Task) -> Result<Vec<(u32, u32)>, String> {
     }
     if let Some(member) = member {
         order.push((u32::MAX, member));
+    }
+    // CR 608.2c: a repeat between passes follows every step of the pass it
+    // just performed and precedes the next pass.
+    if let Stage::Repeat { iteration, .. } = task.stage {
+        order.extend([(0, iteration), (u32::MAX, 0)]);
     }
     Ok(order)
 }
@@ -286,6 +299,38 @@ fn validate_step_address(txn: &RulesTxn, task: &Task) -> Result<(), String> {
                 };
                 scope.insert(*var, kind);
             }
+            // CR 705.2: a flip binds a number; a called flip has a winner.
+            Node::Choose {
+                var,
+                domain:
+                    ChoiceDomain::Value {
+                        kind: kir::ValueDomain::Coin { called },
+                    },
+                ..
+            } => {
+                if !matches!(task.bindings.get(var), Some(Binding::Coin(flip))
+                    if flip.call.is_some() == *called && flip.is_consistent())
+                {
+                    return Err("invalid coin flip binding".into());
+                }
+                scope.insert(*var, kir::RefKind::Number);
+            }
+            // CR 706.1a: a roll binds a number among its die's sides.
+            Node::Choose {
+                var,
+                domain:
+                    ChoiceDomain::Value {
+                        kind: kir::ValueDomain::Die { sides },
+                    },
+                ..
+            } => {
+                if !matches!(task.bindings.get(var), Some(Binding::Die { sides: held, value })
+                    if held == sides && (1..=*sides).contains(value))
+                {
+                    return Err("invalid die roll binding".into());
+                }
+                scope.insert(*var, kir::RefKind::Number);
+            }
             Node::Choose {
                 var,
                 domain: ChoiceDomain::Value { .. },
@@ -295,9 +340,20 @@ fn validate_step_address(txn: &RulesTxn, task: &Task) -> Result<(), String> {
             }
             Node::Choose {
                 var,
-                domain: ChoiceDomain::Objects { set: from, .. },
+                chooser,
+                domain:
+                    ChoiceDomain::Objects {
+                        set: from, maximum, ..
+                    },
                 ..
             } => {
+                // CR 608.2d: a random pick takes at most its fixed count.
+                if matches!(chooser, kir::ChoiceBy::Random { .. })
+                    && !matches!(task.bindings.get(var), Some(Binding::Objects(objects))
+                        if maximum.as_fixed().is_some_and(|count| Quantity::from(objects.len() as i64) <= *count))
+                {
+                    return Err("invalid random pick binding".into());
+                }
                 let kind = if matches!(from, SetExpr::Revealed { .. }) {
                     kir::RefKind::Inspected
                 } else {
@@ -347,6 +403,7 @@ fn validate_step_address(txn: &RulesTxn, task: &Task) -> Result<(), String> {
                     && objects.iter().collect::<BTreeSet<_>>().len() == objects.len()
             }
             Some(Binding::Value(_)) => kind == kir::RefKind::ChosenValue,
+            Some(Binding::Coin(_) | Binding::Die { .. }) => kind == kir::RefKind::Number,
             None => false,
         };
         if !valid {

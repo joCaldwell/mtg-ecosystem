@@ -445,6 +445,7 @@ fn facts(
                 match &effect.kind {
                     ResolvedEffectKind::Continuous { targets, .. } => objects.extend(targets),
                     ResolvedEffectKind::RegenerationShield { target }
+                    | ResolvedEffectKind::ActivationProhibition { target, .. }
                     | ResolvedEffectKind::CombatProhibition {
                         affects: mtg_contracts::kir::CombatProhibitionScope::Target { target },
                         ..
@@ -640,6 +641,11 @@ fn facts(
                 players.insert(receipt.player);
                 players.extend(receipt.credits.iter().map(|credit| credit.player));
                 if let Some(o) = txn.state.rules.objects.get(&receipt.source.object.card) {
+                    objects.insert(o.id);
+                }
+                if let Some(paid) = &receipt.chosen_sacrifice
+                    && let Some(o) = txn.state.rules.objects.get(&paid.object.card)
+                {
                     objects.insert(o.id);
                 }
                 objects.extend(

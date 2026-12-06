@@ -100,7 +100,7 @@ pub(super) fn lower(
                 ast::PlayerRef::EachPlayer(_) => PlayerExpr::EachPlayer,
                 _ => return Err(reject("to")),
             };
-            Some(kir::DamageTo::Players { players })
+            Some(super::damage::player_recipient(players))
         }
         Some(_) => return Err(reject("to")),
     };

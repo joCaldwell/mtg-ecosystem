@@ -2,7 +2,7 @@ use super::*;
 
 impl RulesTxn {
     #[inline]
-    pub(super) fn validate_permanent_mana_costs(
+    pub(in crate::engine) fn validate_permanent_mana_costs(
         &self,
         player: PlayerId,
         source: ObjectId,
@@ -17,6 +17,14 @@ impl RulesTxn {
         activation: &ManaActivation,
     ) -> Result<Vec<ObjectId>, String> {
         next_mana_cost_objects(self, activation)
+    }
+
+    #[inline]
+    pub(in crate::engine) fn can_reserve_intrinsic_tap(
+        &self,
+        source: ObjectId,
+    ) -> Result<bool, String> {
+        can_reserve_intrinsic_tap(self, source)
     }
 
     #[inline]
@@ -127,6 +135,92 @@ impl RulesTxn {
     }
 }
 
+struct ModePaymentBudget {
+    action: ChosenCostAction,
+    eligible: Vec<ObjectId>,
+    required: usize,
+}
+
+impl ModePaymentBudget {
+    fn consumes(&self, action: ChosenCostAction, id: ObjectId) -> bool {
+        (action == ChosenCostAction::Sacrifice || action == self.action)
+            && self.eligible.binary_search(&id).is_ok()
+    }
+
+    fn reserve(&mut self, action: ChosenCostAction, id: ObjectId) {
+        if self.consumes(action, id)
+            && let Ok(index) = self.eligible.binary_search(&id)
+        {
+            self.eligible.remove(index);
+        }
+    }
+
+    fn reserve_source(&mut self, source: ObjectId, tap: bool, sacrifice: bool) {
+        if tap {
+            self.reserve(ChosenCostAction::Tap, source);
+        }
+        if sacrifice {
+            self.reserve(ChosenCostAction::Sacrifice, source);
+        }
+    }
+
+    fn available(&self) -> bool {
+        self.eligible.len() >= self.required
+    }
+}
+
+fn mode_payment_budget(txn: &RulesTxn, frame: &Frame) -> Result<Option<ModePaymentBudget>, String> {
+    let Frame::Mana { cast } = txn.underlying_mana_frame(frame)? else {
+        return Ok(None);
+    };
+    if !cast.origin.is_spell() {
+        return Ok(None);
+    }
+    let Some((cost, eligible)) = txn.mode_payment_objects(txn.top()?)? else {
+        return Ok(None);
+    };
+    let mut budget = ModePaymentBudget {
+        action: cost.action,
+        eligible,
+        required: cost.count as usize,
+    };
+    // A nested mana payment must also leave the payers already committed
+    // to its unfinished parent activations free for those activations.
+    let mut frame = frame;
+    loop {
+        match frame {
+            Frame::ManaAbility { activation } => {
+                if activation.paid.is_none() {
+                    let terms = &activation.ability.costs;
+                    budget.reserve_source(
+                        activation.source,
+                        terms.taps_source(),
+                        terms.has_source_object_cost(ChosenCostAction::Sacrifice),
+                    );
+                    if let Some(cost) = terms.chosen() {
+                        for &id in &activation.chosen_prefix {
+                            budget.reserve(cost.action, id);
+                        }
+                    }
+                }
+                frame = txn.saved_frame(activation.resume)?;
+            }
+            Frame::ManaSourceChoice { resume, .. } => frame = txn.saved_frame(*resume)?,
+            _ => break,
+        }
+    }
+    Ok(Some(budget))
+}
+
+fn can_reserve_intrinsic_tap(txn: &RulesTxn, source: ObjectId) -> Result<bool, String> {
+    Ok(
+        mode_payment_budget(txn, &txn.state.rules.frame)?.is_none_or(|mut budget| {
+            budget.reserve(ChosenCostAction::Tap, source);
+            budget.available()
+        }),
+    )
+}
+
 fn validate_permanent_mana_costs(
     txn: &RulesTxn,
     player: PlayerId,
@@ -160,7 +254,61 @@ fn validate_permanent_mana_costs(
     {
         return Err("no eligible object for mana cost".into());
     }
+    let frame = match &txn.state.rules.frame {
+        Frame::ManaAbility { activation } if activation.source == source => {
+            txn.saved_frame(activation.resume)?
+        }
+        frame => frame,
+    };
+    if let Some(budget) = remaining_mode_budget(txn, frame, source, &a.costs)? {
+        if !budget.available() {
+            return Err("mana source would consume a mode-cost payer".into());
+        }
+        if let Some(cost) = a.costs.chosen() {
+            let eligible = txn.eligible_cost_objects(player, source, cost, a.taps_source())?;
+            if !can_finish_mana_cohort(&budget, cost, &eligible, &[]) {
+                return Err("mana cost would consume a mode-cost payer".into());
+            }
+        }
+    }
     Ok(())
+}
+
+fn remaining_mode_budget(
+    txn: &RulesTxn,
+    frame: &Frame,
+    source: ObjectId,
+    terms: &ActivationCost,
+) -> Result<Option<ModePaymentBudget>, String> {
+    Ok(mode_payment_budget(txn, frame)?.map(|mut budget| {
+        budget.reserve_source(
+            source,
+            terms.taps_source(),
+            terms.has_source_object_cost(ChosenCostAction::Sacrifice),
+        );
+        budget
+    }))
+}
+
+fn can_finish_mana_cohort(
+    budget: &ModePaymentBudget,
+    cost: &ChosenObjectCost,
+    eligible: &[ObjectId],
+    prefix: &[ObjectId],
+) -> bool {
+    let remaining_budget = budget.eligible.len().saturating_sub(budget.required);
+    let spent = prefix
+        .iter()
+        .filter(|&&id| budget.consumes(cost.action, id))
+        .count();
+    let free_suffix = eligible
+        .iter()
+        .filter(|&&id| {
+            prefix.last().is_none_or(|last| id > *last) && !budget.consumes(cost.action, id)
+        })
+        .count();
+    let still_needed = (cost.count as usize).saturating_sub(prefix.len());
+    spent + still_needed.saturating_sub(free_suffix) <= remaining_budget
 }
 
 fn next_mana_cost_objects(
@@ -172,13 +320,30 @@ fn next_mana_cost_objects(
         .costs
         .chosen()
         .ok_or("missing chosen mana cost")?;
-    txn.next_chosen_objects(
+    let tap = activation.ability.taps_source();
+    let mut candidates = txn.next_chosen_objects(
         activation.player,
         activation.source,
         cost,
-        activation.ability.taps_source(),
+        tap,
         &activation.chosen_prefix,
-    )
+    )?;
+    let resume = txn.saved_frame(activation.resume)?;
+    if let Some(budget) =
+        remaining_mode_budget(txn, resume, activation.source, &activation.ability.costs)?
+    {
+        let eligible =
+            txn.eligible_cost_objects(activation.player, activation.source, cost, tap)?;
+        let mut prefix = activation.chosen_prefix.clone();
+        candidates.retain(|&id| {
+            prefix.push(id);
+            let possible =
+                budget.available() && can_finish_mana_cohort(&budget, cost, &eligible, &prefix);
+            prefix.pop();
+            possible
+        });
+    }
+    Ok(candidates)
 }
 
 fn mixed_mana_choices(
@@ -575,6 +740,16 @@ fn bound_mana_payment(
         )? {
             return Err("unpayable chosen mana cost".into());
         }
+        if let Some(mut budget) =
+            remaining_mode_budget(txn, txn.saved_frame(a.resume)?, a.source, &a.ability.costs)?
+        {
+            for &object in &selection.selected {
+                budget.reserve(cost.action, object);
+            }
+            if !budget.available() {
+                return Err("chosen mana cost would consume a mode-cost payer".into());
+            }
+        }
     } else if !selection.selected.is_empty() {
         return Err("unexpected subjects of chosen mana cost".into());
     }
@@ -621,6 +796,29 @@ fn settle_mana_ability(
         .chosen()
         .filter(|cost| cost.action == ChosenCostAction::Tap)
         .map_or(&[][..], |_| selection.selected.as_slice());
+    let sacrifice = a
+        .ability
+        .costs
+        .chosen()
+        .filter(|cost| cost.action == ChosenCostAction::Sacrifice)
+        .map(|_| {
+            let [member] = selection.selected.as_slice() else {
+                return Err("chosen mana sacrifice requires one member");
+            };
+            Ok((*member, rules_txn.fork()))
+        })
+        .transpose()?;
+    let sacrificed = a
+        .ability
+        .costs
+        .has_source_object_cost(ChosenCostAction::Sacrifice);
+    let sacrifice_handles = sacrifice
+        .as_ref()
+        .map(|(member, _)| *member)
+        .or_else(|| sacrificed.then_some(a.source))
+        .map(|member| rules_txn.issued_object_handles(member))
+        .filter(|handles| handles.iter().any(Option::is_some))
+        .map(Box::new);
     let mut receipt = ManaActivationReceipt {
         player: a.player,
         source: rules_txn.object_before(a.source)?,
@@ -652,14 +850,13 @@ fn settle_mana_ability(
         own_tap_facts: None,
         spent: selection.spending,
         spent_restricted: selection.restricted,
-        sacrificed: a
-            .ability
-            .costs
-            .has_source_object_cost(ChosenCostAction::Sacrifice),
+        sacrificed,
+        sacrifice_handles,
+        chosen_sacrifice: None,
         written_taps: vec![],
         ability: a.slot.identity(),
         cost_events: vec![],
-        kept: !a.reversible(),
+        kept: false,
         ledger: LedgerDelta::default(),
     };
     let chosen_before = written_taps
@@ -672,16 +869,8 @@ fn settle_mana_ability(
         .collect::<Result<Vec<_>, String>>()?;
     let history = rules_txn.state.rules.history.clone();
     let (_, journal) = rules_txn.with_actual_journal(|txn| payment.settle(txn, order))?;
-    // CR 733.1: `kept` is the rules flag set above from the ability
-    // alone, never inferred from what its costs wrote. A reversible
-    // activation keeps the ledger change its costs published, and a
-    // reversal applies its exact inverse; a reversible cost that changed
-    // any turn fact outside that delta has no exact inverse and is refused.
     let mut expected = history;
     journal.ledger.apply(&mut expected);
-    if !receipt.kept && expected != rules_txn.state.rules.history {
-        return Err("reversible mana cost changed an unrecorded turn fact".into());
-    }
     receipt.ledger = journal.ledger;
     let mut taps = BTreeMap::new();
     for actual in &journal.actuals {
@@ -720,7 +909,29 @@ fn settle_mana_ability(
     receipt.cost_events = journal.events;
     receipt.cost_events.sort();
     receipt.cost_events.dedup();
-    // CR 733.1: the actual sacrifice must have a reversible destination.
+    if let Some((member, prior)) = sacrifice {
+        receipt.chosen_sacrifice = Some(Box::new(ChosenSacrifice::from_settlement(
+            &prior,
+            rules_txn,
+            &receipt,
+            member,
+            &journal.actuals,
+        )?));
+        receipt.retain_pending(&rules_txn.state.rules.pending_triggers);
+        receipt.kept = receipt.keeps_payment(&a.ability);
+        if !receipt.kept && !resolve::has_exact_cost_inverse(&prior, rules_txn, &receipt) {
+            receipt
+                .chosen_sacrifice
+                .as_mut()
+                .expect("settled chosen sacrifice")
+                .keep_other_departure_changes();
+        }
+    }
+    receipt.kept = receipt.keeps_payment(&a.ability);
+    if !receipt.kept && expected != rules_txn.state.rules.history {
+        return Err("reversible mana cost changed an unrecorded turn fact".into());
+    }
+    // The own-source inverse supports graveyard and exile destinations.
     if receipt.sacrificed {
         receipt.sacrifice_destination()?;
     }

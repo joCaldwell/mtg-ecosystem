@@ -13,6 +13,7 @@
 //! | [`CondSite::Static`] | type-layer static reader | counts, counters, devotion, active player, member life totals, designation holders, command-zone casts |
 //! | [`CondSite::Trigger`] | current-state reader over derived facts | board, graveyard and hand-size counts, life, total power, greatest mana value, card types, designation holders, the source's facts and control interval, turn history, the committed cast on a self-entry |
 //! | [`CondSite::Activation`] | the same reader | the same, plus the activation measures |
+//! | [`CondSite::SpellAnnouncement`] | current-state reader for the caster | the existence of a commander they control |
 //! | [`CondSite::Entry`] | the pre-entry static reader | battlefield counts, the number of opponents and member life totals |
 //! | [`CondSite::Resolution`] | the resolving frame (`control_amount` / `control_objects`) | what its [`ResolutionScope`] admits: amounts, counted sets and bound objects; designation holders for "you" or a domain; an earlier sibling's decision (CR 118.12) |
 //! | [`CondSite::Duration`] | the current-state reader over layered facts, in the effect's context | the source's facts and battlefield sets, with the effect's controller as "you" |
@@ -51,8 +52,9 @@ pub trait ResolutionScope {
     /// Whether the frame reads `filter` on the object `object` names.
     fn object(&self, object: &Ref, filter: &Pred) -> Result<(), KirError>;
     /// CR 118.12: whether sibling `step`, earlier in the same sequence, is a
-    /// decision step whose record the resolving frame keeps.
-    fn decision(&self, step: u32) -> Result<(), KirError>;
+    /// decision step whose record the resolving frame keeps; `Ok(true)` when
+    /// an `If` guards that decision ([`super::decided_step`]).
+    fn decision(&self, step: u32) -> Result<bool, KirError>;
     /// Whether the frame can read both sides of a player membership test.
     fn membership(
         &self,
@@ -80,6 +82,8 @@ pub enum CondSite<'a> {
     /// where the condition can't read the ability's source (a mana
     /// replacement, CR 614.15).
     Activation { source: bool },
+    /// CR 601.2b, 903.3d: a mode range may depend on a commander the caster controls.
+    SpellAnnouncement,
     /// CR 614.12: read against the battlefield before the entrant enters.
     Entry,
     /// CR 608.2c: a resolving instruction's "if", read in its scope.
@@ -93,6 +97,17 @@ pub enum CondSite<'a> {
 
 /// Whether the site reads `cond`; see the module table.
 pub fn check_cond(site: CondSite<'_>, cond: &Cond) -> Result<(), KirError> {
+    if matches!(site, CondSite::SpellAnnouncement) {
+        return require(
+            matches!(cond, Cond::Exists {
+                set: SetExpr::Matching { zone: ZoneExpr::Battlefield, filter }
+            } if matches!(filter.0.as_slice(), [
+                Atom::ControlledBy { player: controller },
+                Atom::CommanderOf { player: owners },
+            ] if *controller == PlayerExpr::you(super::Context::Spell) && *owners == PlayerExpr::EachPlayer)),
+            "commander_at_announcement",
+        );
+    }
     if let CondSite::Trigger { pattern } = site
         && pattern
             .alternatives()
@@ -195,7 +210,7 @@ impl Checker<'_> {
                 if !matches!(self.site, CondSite::Resolution { .. })
                     && let Some((query, value)) = committed_cast(left, *cmp, right)
                 {
-                    return self.committed_cast(query, value);
+                    return self.committed_cast(query, value, negated);
                 }
                 for amount in [left, right] {
                     let absent = self.amount(amount)?;
@@ -249,19 +264,29 @@ impl Checker<'_> {
                     players.is_you() || designation_domain(players),
                     "designation",
                 ),
-                CondSite::Activation { .. } | CondSite::Entry | CondSite::Duration { .. } => {
-                    Err(unread("designation"))
-                }
+                CondSite::Activation { .. }
+                | CondSite::Entry
+                | CondSite::Duration { .. }
+                | CondSite::SpellAnnouncement => Err(unread("designation")),
             },
             Cond::Satisfies { object, filter } => {
                 let absent = self.satisfies(object, filter)?;
                 require(!(absent && negated), "negated_absent")
             }
-            // CR 118.12: only a resolving instruction records decisions. The
-            // record is never absent once its earlier sibling has run, so a
-            // negation ("if you don't") is a definite reading.
-            Cond::Decision { step, .. } => match self.site {
-                CondSite::Resolution { scope } => scope.decision(*step),
+            // CR 118.12: only a resolving instruction records decisions.
+            // When an `If` guards the decision ([`super::decided_step`]) and
+            // its condition did not hold, no choice was offered, and neither
+            // CR 118.12 nor 608.2c says what "doesn't" or "can't" means
+            // then. Only "does" is read through a guarded decision: a
+            // negated, declined or unable read of one is refused.
+            Cond::Decision { step, is } => match self.site {
+                CondSite::Resolution { scope } => {
+                    let guarded = scope.decision(*step)?;
+                    require(
+                        !guarded || (!negated && *is == StepDecision::Accepted),
+                        "guarded_decision_negative",
+                    )
+                }
                 _ => Err(unread("decision")),
             },
             Cond::Measured {
@@ -316,6 +341,7 @@ impl Checker<'_> {
         match self.site {
             CondSite::Resolution { scope } => scope.amount(amount, &self.vars),
             CondSite::Duration { .. } => Err(unread("duration_amount")),
+            CondSite::SpellAnnouncement => Err(unread("announcement_amount")),
             // CR 119.1, 614.12: each existential member is a live seat
             // with a public life total, including before the entrant moves.
             CondSite::Static | CondSite::Entry
@@ -400,6 +426,7 @@ impl Checker<'_> {
     fn set(&self, set: &SetExpr) -> Result<(), KirError> {
         match self.site {
             CondSite::Resolution { scope } => scope.set(set),
+            CondSite::SpellAnnouncement => Err(unread("announcement_set")),
             CondSite::Static => {
                 if let SetExpr::Matching { filter, .. } = set {
                     attachment_hosts(filter, Subject::Board)?;
@@ -528,9 +555,10 @@ impl Checker<'_> {
     fn history(&self, query: &HistoryQuery) -> Result<(), KirError> {
         match self.site {
             CondSite::Static => require(query.command_zone_casts(), "history"),
-            CondSite::Entry | CondSite::Resolution { .. } | CondSite::Duration { .. } => {
-                Err(unread("history"))
-            }
+            CondSite::Entry
+            | CondSite::Resolution { .. }
+            | CondSite::Duration { .. }
+            | CondSite::SpellAnnouncement => Err(unread("history")),
             CondSite::Trigger { .. } | CondSite::Activation { .. } => {
                 require(
                     matches!(
@@ -548,18 +576,31 @@ impl Checker<'_> {
         }
     }
 
-    /// CR 400.7d, 601.2, 603.4: on the source's own entry, read the
-    /// cast that became it, the evoke payment or one spent mana symbol.
-    fn committed_cast(&self, query: &HistoryQuery, value: &Quantity) -> Result<(), KirError> {
+    /// CR 400.7d, 601.2, 603.4: a cast trigger reads its event's cast;
+    /// a self-entry reads the cast that became its source, when present.
+    fn committed_cast(
+        &self,
+        query: &HistoryQuery,
+        value: &Quantity,
+        negated: bool,
+    ) -> Result<(), KirError> {
         let CondSite::Trigger { pattern } = self.site else {
             return Err(unread("committed_cast"));
         };
+        let own_entry = *pattern == EventPattern::self_enters()
+            && (*query == HistoryQuery::own_cast()
+                || (!negated
+                    && *query == HistoryQuery::own_cast_from(super::HistoryZone::OwnHand))
+                || *query == HistoryQuery::paid_cost(crate::EVOKE_COST)
+                || query.entry_mana_test(Cmp::AtLeast, value));
+        let event_paid = matches!(pattern, EventPattern::Cast { .. })
+            && !pattern.casts_source()
+            && !negated
+            && query
+                .paid_identity()
+                .is_some_and(|identity| *query == HistoryQuery::paid_cost(identity));
         require(
-            *pattern == EventPattern::self_enters()
-                && *value == Quantity::from(1)
-                && (*query == HistoryQuery::own_cast()
-                    || *query == HistoryQuery::paid_cost(crate::EVOKE_COST)
-                    || query.entry_mana_test(Cmp::AtLeast, value)),
+            *value == Quantity::from(1) && (own_entry || event_paid),
             "committed_cast",
         )?;
         query.check()

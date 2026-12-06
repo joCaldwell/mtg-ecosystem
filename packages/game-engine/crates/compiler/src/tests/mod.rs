@@ -80,8 +80,7 @@ fn rejects_hash_version_unknown_field_and_incomplete_face() {
 fn synthetic_cast_color_uses_spell_characteristics() {
     let filter: ast::ObjectFilter =
         serde_json::from_str(r#"{"cls":"spell","colors":["blue"]}"#).unwrap();
-    let predicate =
-        lower_type_predicate(&filter, Some(ast::ObjectFilterCls::Spell), true, 0).unwrap();
+    let predicate = lower_cast_filter(&filter).unwrap();
     let mut spell: Characteristics = serde_json::from_value(serde_json::json!({
         "kind":"instant", "subtypes":[], "basic":false, "legendary":false,
         "mana_cost":{"generic":"0","colored":[]}, "colors":["R"], "color_identity":["R","U"],
@@ -92,6 +91,16 @@ fn synthetic_cast_color_uses_spell_characteristics() {
     assert!(!spell.colors.contains(&Color::U));
     spell.colors.push(Color::U);
     assert!(spell.colors.contains(&Color::U));
+}
+
+#[test]
+fn cast_predicates_audit_every_alternative() {
+    let filter: ast::ObjectFilter =
+        serde_json::from_str(r#"{"cls":"spell","anyOf":[{"types":["artifact"]},{"kicked":true}]}"#)
+            .unwrap();
+    let rejected = lower_cast_filter(&filter).unwrap_err();
+    assert_eq!(rejected.path, "abilities.trigger");
+    assert_eq!(rejected.reason, "trigger:cast:what");
 }
 
 /// Every typed ability block encodes back to the archived JSON it decoded

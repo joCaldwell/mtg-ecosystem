@@ -47,6 +47,11 @@ pub struct Env<'a> {
     /// CR 113.10a, 201.5a: the program is an activated ability a static
     /// grants in quotes, so `Ref::Grantor` names the granting object.
     pub granted: bool,
+    /// CR 506.1, 500.2: the program runs only inside a combat phase: its
+    /// trigger event or activation window says so
+    /// ([`crate::kir::EventPattern::only_in_combat`],
+    /// [`crate::ActivationWindow::only_in_combat`]).
+    pub in_combat: bool,
 }
 
 /// What a reference denotes.
@@ -377,6 +382,7 @@ pub fn references_moved_object(instructions: &[Instruction], named: Ref) -> bool
 
 fn scan_env() -> Env<'static> {
     Env {
+        in_combat: false,
         granted: false,
         context: Context::Spell,
         source_zone: FunctioningZone::Stack,
@@ -422,6 +428,14 @@ fn resolution_trigger_shell(program: &SpellProgram) -> Result<(), KirError> {
     Ok(())
 }
 
+/// A read whose value can be absent when a step resolves (CR 608.2b, 608.2h).
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum AbsentRead {
+    Ref(Ref),
+    EventMembers(EventObjectRole),
+    Players(PlayerExpr),
+}
+
 struct Walk<'a, 'e> {
     env: &'a Env<'e>,
     /// Collect references only: no scope, kind or audit judgement.
@@ -436,11 +450,17 @@ struct Walk<'a, 'e> {
     /// Variables bound by enclosing `ForEach`/`Choose` nodes, with their kind.
     bound: Vec<(u32, RefKind)>,
     bound_reads: BTreeSet<u32>,
+    /// When scanning a part amount, the reads that can be absent
+    /// ([`Walk::part_reads`]).
+    absent_reads: Option<BTreeSet<AbsentRead>>,
     /// Player binder of the current action-wise sequence.
     player_group: Option<u32>,
     /// Variables of enclosing object `Choose` nodes whose domain is
     /// battlefield tokens only (CR 111.1), so a copy reads a token.
     token_choices: Vec<u32>,
+    /// CR 608.2d: object choices taken from the controller's graveyard,
+    /// whose cards may be put onto the battlefield.
+    graveyard_pools: Vec<u32>,
     /// Variables of enclosing object `Choose` nodes with fixed bounds of
     /// one: each names at most one object (CR 608.2d).
     single_choices: Vec<u32>,
@@ -451,9 +471,10 @@ struct Walk<'a, 'e> {
     player_filter: bool,
     /// Completed steps of the innermost enclosing `Seq`.
     steps: Vec<Option<StepProducer>>,
-    /// Whether each completed step of that `Seq` records a decision
-    /// (CR 118.12) a later `Cond::Decision` may read.
-    decisions: Vec<bool>,
+    /// For each completed step of that `Seq` that records a decision
+    /// (CR 118.12) a later `Cond::Decision` may read, whether an `If`
+    /// guards it ([`super::decided_step`]'s path is not empty).
+    decisions: Vec<Option<bool>>,
     /// Whether the node being checked is a member of that `Seq`, or inside
     /// one through single-child control bodies only, and so may read its
     /// earlier steps' results (core `enclosing_seq`).
@@ -464,6 +485,10 @@ struct Walk<'a, 'e> {
     /// address (`Node::performed_once_at`), so it is admitted outside such
     /// bodies only.
     iterated: bool,
+    /// Whether the node is inside a coin flip's or die roll's body, which
+    /// is performed once (`Node::performed_once_at`) but may read the bound
+    /// number; a token recipe there is fixed, an effect may not be.
+    random_value: bool,
     out: DerivedRequirements,
 }
 
@@ -590,8 +615,10 @@ impl<'a, 'e> Walk<'a, 'e> {
             event_reads: None,
             bound: vec![],
             bound_reads: BTreeSet::new(),
+            absent_reads: None,
             player_group: None,
             token_choices: vec![],
+            graveyard_pools: vec![],
             single_choices: vec![],
             own_library: vec![],
             player_filter: false,
@@ -599,6 +626,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             decisions: Vec::new(),
             direct_sequence_member: false,
             iterated: false,
+            random_value: false,
             step_reads: BTreeSet::new(),
             out: DerivedRequirements::default(),
         }
@@ -613,8 +641,10 @@ impl<'a, 'e> Walk<'a, 'e> {
             event_reads: None,
             bound: vec![],
             bound_reads: BTreeSet::new(),
+            absent_reads: None,
             player_group: None,
             token_choices: vec![],
+            graveyard_pools: vec![],
             single_choices: vec![],
             own_library: vec![],
             player_filter: false,
@@ -622,6 +652,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             decisions: Vec::new(),
             direct_sequence_member: false,
             iterated: false,
+            random_value: false,
             step_reads: BTreeSet::new(),
             out: DerivedRequirements::default(),
         }
@@ -675,6 +706,15 @@ impl<'a, 'e> Walk<'a, 'e> {
             .is_some_and(PermanentFilter::requires_creature))
     }
 
+    // CR 109.2, 608.2b: one announced battlefield permanent, its filter
+    // checked at both target boundaries.
+    fn permanent_target(&self, slot: u32) -> Result<bool, KirError> {
+        Ok(matches!(
+            self.domain(slot)?,
+            TargetDomain::BattlefieldPermanent | TargetDomain::ControlledBattlefieldPermanent
+        ))
+    }
+
     fn unqualified_creature_target(&self, slot: u32) -> Result<bool, KirError> {
         Ok(self.domain(slot)? == &TargetDomain::BattlefieldPermanent
             && self.env.targets[slot as usize]
@@ -701,6 +741,19 @@ impl<'a, 'e> Walk<'a, 'e> {
                     self.bound_reads.insert(*id);
                 }
                 _ => {}
+            }
+            if let Some(reads) = &mut self.absent_reads {
+                // Present for as long as the program resolves.
+                if !matches!(
+                    reference,
+                    Ref::Source
+                        | Ref::Grantor
+                        | Ref::Controller { .. }
+                        | Ref::ActivePlayer
+                        | Ref::AnnouncedX
+                ) {
+                    reads.insert(AbsentRead::Ref(*reference));
+                }
             }
             if let Some(reads) = &mut self.event_reads {
                 match reference {
@@ -948,6 +1001,10 @@ impl<'a, 'e> Walk<'a, 'e> {
                 var,
                 condition,
             } => {
+                // A filtered measure can match no player.
+                if let Some(reads) = &mut self.absent_reads {
+                    reads.insert(AbsentRead::Players(player.clone()));
+                }
                 self.player(players)?;
                 self.bind(*var, RefKind::Player)?;
                 let outer_filter = std::mem::replace(&mut self.player_filter, true);
@@ -1008,8 +1065,10 @@ impl<'a, 'e> Walk<'a, 'e> {
                 Atom::Power { value, .. }
                 | Atom::Toughness { value, .. }
                 | Atom::ManaValue { value, .. } => self.amount(value)?,
+                // CR 608.2c: "the rest" excludes an enclosing pick's pool;
+                // the set audit admits that pool only where core reads it.
                 Atom::IsNot { object } => {
-                    self.expect(object, &[RefKind::Object], "excluded object")?;
+                    self.expect(object, &[RefKind::Object, RefKind::Pool], "excluded object")?;
                 }
                 // CR 201.5: identity with a reference is an event pattern's
                 // comparison; a resolving set never names one object this way.
@@ -1064,6 +1123,9 @@ impl<'a, 'e> Walk<'a, 'e> {
         match set {
             SetExpr::EventMembers { role } if !self.scan => self.event_members(*role),
             SetExpr::EventMembers { role } => {
+                if let Some(reads) = &mut self.absent_reads {
+                    reads.insert(AbsentRead::EventMembers(*role));
+                }
                 if let Some(found) = &mut self.event_subject {
                     *found = true;
                 }
@@ -1310,15 +1372,76 @@ impl<'a, 'e> Walk<'a, 'e> {
                     "damage recipient",
                 )
                 .map(drop),
+            // CR 120.1: one player is one recipient, written as a reference
+            // for damage and prevention alike. A one-member player set would
+            // be a second form of it with another capability and tier.
+            DamageTo::Players {
+                players: PlayerExpr::Is { .. },
+            } => kind("one damaged player as a player set"),
             DamageTo::Players { players } => self.player(players),
             DamageTo::Objects { set } => self.set(set),
-            DamageTo::All { parts } => {
-                if parts.is_empty() {
-                    return kind("empty damage recipients");
-                }
-                parts.iter().try_for_each(|part| self.damage_to(part))
+        }
+    }
+
+    /// CR 115.3, 120.2: each hit names at least one recipient part, and at
+    /// most one part of each kind; same-kind parts fold into one union.
+    fn damage_hits(&mut self, hits: &[DamageHit]) -> Result<(), KirError> {
+        if hits.is_empty() {
+            return kind("empty damage hits");
+        }
+        for hit in hits {
+            if hit.to.is_empty() {
+                return kind("empty damage recipients");
+            }
+            let count =
+                |want: fn(&DamageTo) -> bool| hit.to.iter().filter(|part| want(part)).count();
+            if count(|part| matches!(part, DamageTo::Objects { .. })) > 1
+                || count(|part| matches!(part, DamageTo::Players { .. })) > 1
+                || count(|part| matches!(part, DamageTo::Ref { .. })) > 1
+            {
+                return kind("same-kind damage recipient parts");
+            }
+            hit.to.iter().try_for_each(|part| self.damage_to(part))?;
+            self.amount(&hit.amount)?;
+        }
+        self.part_reads(&hits.iter().map(|hit| &hit.amount).collect::<Vec<_>>())
+    }
+
+    /// CR 608.2b, 608.2h: in a step of several parts (damage hits, counter
+    /// clauses) the kernel reads an absent amount as the whole step not
+    /// performed. That is right only for a read every part's amount shares:
+    /// then no part has its information. A read only some parts make would
+    /// have to drop those parts alone, so it is refused, except the program's
+    /// only target, mandatory and a single choice, whose being illegal stops
+    /// the whole program. Every reason an amount can be absent comes from one
+    /// of these reads (core `evaluated_amount`).
+    fn part_reads(&self, amounts: &[&Amount]) -> Result<(), KirError> {
+        if self.scan || amounts.len() < 2 {
+            return Ok(());
+        }
+        let reads = amounts
+            .iter()
+            .map(|amount| {
+                let mut walk = Walk::scan(self.env, None);
+                walk.absent_reads = Some(BTreeSet::new());
+                Walk::amount(&mut walk, amount)
+                    .map_err(|_| KirError::Unaudited("part amount reads".into()))?;
+                Ok(walk.absent_reads.unwrap_or_default())
+            })
+            .collect::<Result<Vec<_>, KirError>>()?;
+        let only_target = match self.env.targets {
+            [only] if !only.announcement.optional => Some(only.slot),
+            _ => None,
+        };
+        for read in reads.iter().flatten() {
+            let shared = reads.iter().all(|part| part.contains(read));
+            let only =
+                matches!(read, AbsentRead::Ref(Ref::Target { slot }) if Some(*slot) == only_target);
+            if !shared && !only {
+                return kind("part amounts that differ in a read that can be absent (CR 608.2b)");
             }
         }
+        Ok(())
     }
 
     fn destination(&mut self, to: &Destination) -> Result<(), KirError> {
@@ -1466,6 +1589,11 @@ impl<'a, 'e> Walk<'a, 'e> {
             Amount::Var {
                 of: Ref::AnnouncedX,
             } => Ok(()),
+            // CR 705.2: the result a resolving coin flip bound (1 won or
+            // heads, else 0), settled before its body runs.
+            Amount::Var {
+                of: Ref::BoundVar { id },
+            } if self.bound_kind(*id) == Some(RefKind::Number) => Ok(()),
             Amount::Count {
                 set: SetExpr::Result { .. },
             } => Ok(()),
@@ -1752,14 +1880,13 @@ impl<'a, 'e> Walk<'a, 'e> {
                 self.expect(second, &[RefKind::Object], "second fighter")
                     .map(|_| ())
             }
-            Verb::Damage { source, to, amount } => {
+            Verb::Damage { source, hits } => {
                 // CR 120.1: a spell can deal damage as its own source. This
                 // attribution does not select the spell as a permanent.
                 if *source != Ref::Source {
                     self.expect(source, &[RefKind::Object], "damage source")?;
                 }
-                self.damage_to(to)?;
-                self.amount(amount)
+                self.damage_hits(hits)
             }
             Verb::Destroy { what, .. }
             | Verb::Tap { what }
@@ -1851,16 +1978,34 @@ impl<'a, 'e> Walk<'a, 'e> {
                 self.player(players)?;
                 self.amount(amount)
             }
-            Verb::PutCounters {
-                on,
-                counter,
-                amount,
-            } => {
-                if matches!(counter, CounterKind::Named { name } if name.is_empty()) {
-                    return kind("empty counter name");
+            // CR 122.6, 608.2c: each clause is one part; a repeated
+            // (recipients, kind) pair is one clause written twice.
+            Verb::PutCounters { parts } => {
+                if parts.is_empty() {
+                    return kind("empty counter parts");
                 }
-                self.set(on)?;
-                self.amount(amount)
+                for (
+                    index,
+                    CounterPart {
+                        on,
+                        counter,
+                        amount,
+                    },
+                ) in parts.iter().enumerate()
+                {
+                    if matches!(counter, CounterKind::Named { name } if name.is_empty()) {
+                        return kind("empty counter name");
+                    }
+                    if parts[..index]
+                        .iter()
+                        .any(|earlier| earlier.on == *on && earlier.counter == *counter)
+                    {
+                        return kind("repeated counter part");
+                    }
+                    self.set(on)?;
+                    self.amount(amount)?;
+                }
+                self.part_reads(&parts.iter().map(|part| &part.amount).collect::<Vec<_>>())
             }
             Verb::CreateTokens {
                 controller,
@@ -1939,6 +2084,9 @@ impl<'a, 'e> Walk<'a, 'e> {
             Verb::InstallRule { rule, .. } => match rule {
                 InstallableRule::Player(PlayerRestriction { player, .. }) => self.player(player),
                 InstallableRule::DamageCantBePrevented { .. } => Ok(()),
+                InstallableRule::Activation(ActivationProhibition { affects, .. }) => self
+                    .expect(affects, &[RefKind::Object], "activation-banned permanent")
+                    .map(drop),
             },
             Verb::RestrictCombat { affects, .. } => match affects {
                 CombatProhibitionScope::Target { target } => self
@@ -2030,15 +2178,181 @@ impl<'a, 'e> Walk<'a, 'e> {
     /// checks member by member; any other performs its nodes per member or
     /// choice.
     fn nested(&mut self, node: &Node, in_control: bool) -> Result<(), KirError> {
+        self.nested_with(node, in_control, in_control)
+    }
+
+    /// [`Self::nested`]; `iterates` when the body may be performed more than
+    /// once per performance of its parent.
+    fn nested_with(
+        &mut self,
+        node: &Node,
+        in_control: bool,
+        iterates: bool,
+    ) -> Result<(), KirError> {
         let steps = std::mem::take(&mut self.steps);
         let decisions = std::mem::take(&mut self.decisions);
         let iterated = self.iterated;
-        self.iterated |= in_control;
+        self.iterated |= iterates;
         let result = self.node(node, in_control);
         self.steps = steps;
         self.decisions = decisions;
         self.iterated = iterated;
         result
+    }
+
+    /// A `Seq`'s members, each reading the steps and decisions completed
+    /// before it; `again`, a repeat's condition, reads them all.
+    fn sequence(
+        &mut self,
+        nodes: &[Node],
+        in_control: bool,
+        again: Option<&Cond>,
+    ) -> Result<(), KirError> {
+        let steps = std::mem::take(&mut self.steps);
+        let decisions = std::mem::take(&mut self.decisions);
+        let direct = self.direct_sequence_member;
+        let mut own_until: Option<&Until> = None;
+        let result = nodes.iter().enumerate().try_for_each(|(index, node)| {
+            let final_followup = !in_control
+                && index + 1 == nodes.len()
+                && (matches!(
+                    node,
+                    Node::Reflexive {
+                        when: ReflexiveWhen::Performed { .. },
+                        ..
+                    }
+                ) || matches!(node, Node::IfPays { .. }) && node.reflexive_payment().is_some());
+            // CR 608.2c, 611.2c: a direct sequence's first member
+            // may be a continuous instruction over a battlefield
+            // query; later members read the set it captured.
+            let own_effect = !in_control
+                && index == 0
+                && matches!(
+                    node,
+                    Node::Do(Verb::Continuous {
+                        what: SetExpr::Matching {
+                            zone: ZoneExpr::Battlefield,
+                            ..
+                        },
+                        ..
+                    })
+                );
+            if own_effect && let Node::Do(Verb::Continuous { until, .. }) = node {
+                own_until = Some(until);
+            }
+            // CR 608.2c, 611.2c: a later member may be a continuous
+            // instruction over the set that first member captured
+            // ("... Untap them. They gain haste ..."), lasting as
+            // long. Core proves it at restore by that sibling effect.
+            let reads_own_effect = !in_control
+                && index > 0
+                && matches!(
+                    node,
+                    Node::Do(Verb::Continuous {
+                        what: SetExpr::Pool {
+                            pool: Ref::StepResult {
+                                step: 0,
+                                role: StepRole::Objects,
+                            },
+                        },
+                        until,
+                        ..
+                    }) if own_until == Some(until)
+                );
+            // CR 608.2c: a member reads earlier steps directly or
+            // through single-child control bodies (`control_body`);
+            // an object choice reads them in its domain only (its
+            // body is walked `nested`, without them).
+            self.direct_sequence_member = final_followup
+                || matches!(
+                    node,
+                    Node::Do(_)
+                        | Node::If { .. }
+                        | Node::Optional { .. }
+                        | Node::IfPays { .. }
+                        | Node::UnlessPays { .. }
+                        | Node::Choose {
+                            domain: ChoiceDomain::Objects { .. },
+                            ..
+                        }
+                );
+            self.node(node, !(final_followup || own_effect || reads_own_effect))?;
+            self.steps.push(StepProducer::of(node));
+            self.decisions
+                .push(super::decided_step(node).map(|(_, path)| !path.is_empty()));
+            Ok(())
+        });
+        // CR 608.2c: a repeat's `again` is read after the body's
+        // last step, over this pass's steps and decisions.
+        let result = result.and_then(|()| match again {
+            Some(again) => {
+                self.direct_sequence_member = true;
+                self.condition(again)
+            }
+            None => Ok(()),
+        });
+        self.steps = steps;
+        self.decisions = decisions;
+        self.direct_sequence_member = direct;
+        result
+    }
+
+    /// CR 104.4b, 608.2c: an uncapped repeat must end. It continues only
+    /// on its body's accepted decision whose action acts on what the
+    /// body's first step moved off the top of a library, and no step of
+    /// the body puts a card into a library, so every continuing pass
+    /// leaves one library a card smaller.
+    /// Any other uncapped repeat rejects as `repeat:unbounded`.
+    fn repeat_terminates(nodes: &[Node], again: &Cond) -> Result<(), KirError> {
+        let library = |to: &Destination| {
+            matches!(
+                to,
+                Destination::OwnerLibraryTop
+                    | Destination::OwnerLibraryBottom
+                    | Destination::OwnerLibraryBottomRandom
+                    | Destination::OwnerLibraryShuffled
+            )
+        };
+        let takes_top = matches!(
+            nodes.first(),
+            Some(Node::Do(
+                Verb::ExileLibraryTop { until: None, .. } | Verb::Mill { .. }
+            ))
+        );
+        // CR 400.7: the accepted action moves the very cards the first step
+        // took, so it was performed only if that step moved one.
+        let acts_on_taken = |node: &Node| match node {
+            Node::Optional { node, .. } => matches!(node.as_ref(), Node::Do(Verb::Move {
+                what: SetExpr::LiveResult { step: 0, .. },
+                to,
+            }) if !library(to)),
+            _ => false,
+        };
+        let continues_on_taken = matches!(again, Cond::Decision { step, is: StepDecision::Accepted }
+            if nodes.get(*step as usize).and_then(super::decided_step)
+                .is_some_and(|(decided, _)| acts_on_taken(decided)));
+        // Only these steps run in the body, and none of them puts a card
+        // into a library.
+        let keeps_libraries = |node: &Node| match node {
+            Node::Seq(_) | Node::If { .. } | Node::Optional { .. } => true,
+            Node::Do(Verb::Move { to, .. }) => !library(to),
+            Node::Do(
+                Verb::ExileLibraryTop { .. }
+                | Verb::Mill { .. }
+                | Verb::Draw { .. }
+                | Verb::GainLife { .. }
+                | Verb::LoseLife { .. },
+            ) => true,
+            _ => false,
+        };
+        let fills = nodes
+            .iter()
+            .any(|node| node.any_node(&mut |node| !keeps_libraries(node)));
+        if takes_top && continues_on_taken && !fills {
+            Ok(())
+        } else {
+            unaudited("repeat:unbounded")
+        }
     }
 
     fn node(&mut self, node: &Node, in_control: bool) -> Result<(), KirError> {
@@ -2056,90 +2370,47 @@ impl<'a, 'e> Walk<'a, 'e> {
                     }
                     self.out.tiers = self.out.tiers.meet(self.check_verb(verb)?);
                     if in_control {
-                        Self::audit_control_verb(verb, self.iterated)?;
+                        Self::audit_control_verb(verb, self.iterated, self.random_value)?;
                     }
                     verb_capabilities(verb, &mut self.out.capabilities);
                 }
                 Ok(())
             }
-            Node::Seq(nodes) => {
-                let steps = std::mem::take(&mut self.steps);
-                let decisions = std::mem::take(&mut self.decisions);
-                let direct = self.direct_sequence_member;
-                let mut own_until: Option<&Until> = None;
-                let result = nodes.iter().enumerate().try_for_each(|(index, node)| {
-                    let final_followup = !in_control
-                        && index + 1 == nodes.len()
-                        && (matches!(
-                            node,
-                            Node::Reflexive {
-                                when: ReflexiveWhen::Performed { .. },
-                                ..
-                            }
-                        ) || matches!(node, Node::IfPays { .. })
-                            && node.reflexive_payment().is_some());
-                    // CR 608.2c, 611.2c: a direct sequence's first member
-                    // may be a continuous instruction over a battlefield
-                    // query; later members read the set it captured.
-                    let own_effect = !in_control
-                        && index == 0
-                        && matches!(
-                            node,
-                            Node::Do(Verb::Continuous {
-                                what: SetExpr::Matching {
-                                    zone: ZoneExpr::Battlefield,
-                                    ..
-                                },
-                                ..
-                            })
-                        );
-                    if own_effect && let Node::Do(Verb::Continuous { until, .. }) = node {
-                        own_until = Some(until);
+            Node::Seq(nodes) => self.sequence(nodes, in_control, None),
+            // CR 608.2c: "repeat this process" is a whole instruction, never
+            // inside another iteration, choice or control body, and its
+            // passes create no trigger (CR 603.7, 603.12 read one
+            // performance). Each pass is an iteration of `body`.
+            Node::Repeat { body, again, more } => {
+                if in_control || self.iterated || self.random_value {
+                    return unaudited("repeat inside another body");
+                }
+                let Node::Seq(nodes) = body.as_ref() else {
+                    return unaudited("repeat body is not a sequence");
+                };
+                if body.any_node(&mut |node| {
+                    matches!(
+                        node,
+                        Node::Delayed { .. } | Node::Reflexive { .. } | Node::Repeat { .. }
+                    )
+                }) {
+                    return unaudited("repeat body creates a trigger or repeats");
+                }
+                match more {
+                    // CR 608.2c, 107.1b: "repeat this process N times" caps
+                    // the passes at a printed count of at least one; a
+                    // computed, zero or negative count is unaudited.
+                    Some(more) => {
+                        if !more.as_fixed().is_some_and(|n| *n >= Quantity::from(1)) {
+                            return unaudited("repeat count is not a fixed count of at least one");
+                        }
                     }
-                    // CR 608.2c, 611.2c: a later member may be a continuous
-                    // instruction over the set that first member captured
-                    // ("... Untap them. They gain haste ..."), lasting as
-                    // long. Core proves it at restore by that sibling effect.
-                    let reads_own_effect = !in_control
-                        && index > 0
-                        && matches!(
-                            node,
-                            Node::Do(Verb::Continuous {
-                                what: SetExpr::Pool {
-                                    pool: Ref::StepResult {
-                                        step: 0,
-                                        role: StepRole::Objects,
-                                    },
-                                },
-                                until,
-                                ..
-                            }) if own_until == Some(until)
-                        );
-                    // CR 608.2c: a member reads earlier steps directly or
-                    // through single-child control bodies (`control_body`);
-                    // an object choice reads them in its domain only (its
-                    // body is walked `nested`, without them).
-                    self.direct_sequence_member = final_followup
-                        || matches!(
-                            node,
-                            Node::Do(_)
-                                | Node::If { .. }
-                                | Node::Optional { .. }
-                                | Node::IfPays { .. }
-                                | Node::UnlessPays { .. }
-                                | Node::Choose {
-                                    domain: ChoiceDomain::Objects { .. },
-                                    ..
-                                }
-                        );
-                    self.node(node, !(final_followup || own_effect || reads_own_effect))?;
-                    self.steps.push(StepProducer::of(node));
-                    self.decisions.push(super::records_decision(node));
-                    Ok(())
-                });
-                self.steps = steps;
-                self.decisions = decisions;
-                self.direct_sequence_member = direct;
+                    None if !self.scan => Self::repeat_terminates(nodes, again)?,
+                    None => {}
+                }
+                let iterated = std::mem::replace(&mut self.iterated, true);
+                let result = self.sequence(nodes, true, Some(again));
+                self.iterated = iterated;
                 result
             }
             Node::If {
@@ -2329,9 +2600,87 @@ impl<'a, 'e> Walk<'a, 'e> {
                 self.bound.pop();
                 result
             }
+            // CR 705.1-705.2, 706.1a, 608.2d: a random outcome asks nobody.
+            // The controller flips a coin, rolls a die (CAP-10 slices
+            // 5.5-5.6), or picks objects at random from a public set. A
+            // flip or roll reads as a number, never as a value an object
+            // has; a pick binds the objects it took.
             Node::Choose {
                 var,
-                chooser,
+                chooser: ChoiceBy::Random { player },
+                domain,
+                body,
+            } => {
+                self.control_player(player, true)?;
+                let bound = match domain {
+                    ChoiceDomain::Value {
+                        kind: ValueDomain::Coin { .. },
+                    } => RefKind::Number,
+                    ChoiceDomain::Value {
+                        kind: ValueDomain::Die { sides },
+                    } => {
+                        if *sides < 2 {
+                            return kind("a die has two or more sides");
+                        }
+                        RefKind::Number
+                    }
+                    ChoiceDomain::Objects {
+                        set,
+                        minimum,
+                        maximum,
+                    } => {
+                        self.set(set)?;
+                        self.nonnegative_control_amount(minimum)?;
+                        self.nonnegative_control_amount(maximum)?;
+                        if !self.scan {
+                            self.audit_random_pick(set, minimum, maximum)?;
+                        }
+                        RefKind::Pool
+                    }
+                    _ => return unaudited("random choice domain"),
+                };
+                if !player.is_you() {
+                    return unaudited("random outcome needs its controller");
+                }
+                let graveyard = matches!(
+                    domain,
+                    ChoiceDomain::Objects {
+                        set: SetExpr::Matching {
+                            zone: ZoneExpr::Graveyard { .. },
+                            ..
+                        },
+                        ..
+                    }
+                );
+                self.bind(*var, bound)?;
+                if graveyard {
+                    self.graveyard_pools.push(*var);
+                }
+                // CR 705.1, 706.1: one flip or roll performs its body once.
+                let result = if matches!(domain, ChoiceDomain::Value { .. }) {
+                    let outer = std::mem::replace(&mut self.random_value, true);
+                    let result = self.nested_with(body, true, false);
+                    self.random_value = outer;
+                    result
+                } else {
+                    self.nested(body, true)
+                };
+                if graveyard {
+                    self.graveyard_pools.pop();
+                }
+                self.bound.pop();
+                result
+            }
+            Node::Choose {
+                domain:
+                    ChoiceDomain::Value {
+                        kind: ValueDomain::Coin { .. } | ValueDomain::Die { .. },
+                    },
+                ..
+            } => kind("a coin is flipped and a die rolled, not chosen"),
+            Node::Choose {
+                var,
+                chooser: ChoiceBy::Decision { player: chooser },
                 domain: ChoiceDomain::Value { kind: value },
                 body,
             } => {
@@ -2357,7 +2706,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                 result
             }
             Node::Choose {
-                chooser,
+                chooser: ChoiceBy::Decision { player: chooser },
                 domain: ChoiceDomain::Instructions { options },
                 body,
                 ..
@@ -2396,7 +2745,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             }
             Node::Choose {
                 var,
-                chooser,
+                chooser: ChoiceBy::Decision { player: chooser },
                 domain:
                     ChoiceDomain::Objects {
                         set: from,
@@ -2472,7 +2821,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             // resolves, bound as one set the body reads by `var`.
             Node::Choose {
                 var,
-                chooser,
+                chooser: ChoiceBy::Decision { player: chooser },
                 domain:
                     ChoiceDomain::Players {
                         players,
@@ -2837,6 +3186,7 @@ impl<'a, 'e> Walk<'a, 'e> {
     ) -> Result<(), KirError> {
         super::tiers::validate_resolution_targets(program).map_err(KirError::Unaudited)?;
         let env = Env {
+            in_combat: event.is_some_and(TriggerCondition::only_in_combat),
             granted: false,
             context: Context::Triggered,
             source_zone: self.env.source_zone,
@@ -2918,7 +3268,7 @@ impl<'a, 'e> Walk<'a, 'e> {
         unaudited("choice can suspend with stale candidates")
     }
 
-    fn audit_control_verb(verb: &Verb, iterated: bool) -> Result<(), KirError> {
+    fn audit_control_verb(verb: &Verb, iterated: bool, random_value: bool) -> Result<(), KirError> {
         match verb {
             Verb::Move {
                 to: Destination::OwnerLibraryShuffled,
@@ -2951,14 +3301,18 @@ impl<'a, 'e> Walk<'a, 'e> {
             // that performed it (core `TokenOrigin`, `EffectOrigin`). That
             // names one performance only outside iteration and choice bodies
             // (`Node::performed_once_at`); inside one, its member or choice
-            // would be part of the provenance.
-            Verb::CreateTokens { .. }
-            | Verb::Continuous { .. }
+            // would be part of the provenance. A flip's or roll's body is
+            // performed once and a token recipe reads no binding, so its
+            // tokens are admitted there; an effect may read the number.
+            Verb::CreateTokens { .. } if iterated => {
+                unaudited("durable result inside an iteration or choice body")
+            }
+            Verb::Continuous { .. }
             | Verb::RestrictCombat { .. }
             | Verb::InstallReplacement { .. }
             | Verb::InstallRule { .. }
             | Verb::AdditionalLandPlays { .. }
-                if iterated =>
+                if iterated || random_value =>
             {
                 unaudited("durable result inside an iteration or choice body")
             }
@@ -2985,10 +3339,6 @@ impl<'a, 'e> Walk<'a, 'e> {
                 unaudited("keyword action needs a top-level instruction")
             }
             Verb::RemoveCounters { .. } => unaudited("counter removal needs a direct instruction"),
-            // The seeded sampler suspends the owning resolution instruction.
-            Verb::Search { search, .. } if search.random => {
-                unaudited("random card selection needs a top-level instruction")
-            }
             Verb::CopySpell { .. } => Ok(()),
             _ if verb.is_evaluated() => Ok(()),
             _ => unaudited("nested verb requires an evaluated signature"),
@@ -3295,6 +3645,45 @@ impl<'a, 'e> Walk<'a, 'e> {
         without_attachment_host(filter)
     }
 
+    /// CR 608.2d, 400.2: a random pick takes a fixed number of objects,
+    /// as many as possible, from a public set: the battlefield or the
+    /// controller's graveyard. Nothing publishes which objects a pick
+    /// took, so a pick from a hidden zone is rejected rather than left
+    /// unpublished.
+    fn audit_random_pick(
+        &self,
+        set: &SetExpr,
+        minimum: &Amount,
+        maximum: &Amount,
+    ) -> Result<(), KirError> {
+        match set {
+            SetExpr::Matching {
+                zone: ZoneExpr::Battlefield,
+                filter,
+            } => self.bound_filter(
+                &ZoneExpr::Battlefield,
+                &self.without_source_exclusion(filter)?,
+            )?,
+            SetExpr::Matching {
+                zone: zone @ ZoneExpr::Graveyard { of },
+                filter,
+            } if of.is_you() => self.bound_filter(zone, filter)?,
+            SetExpr::Matching {
+                zone: ZoneExpr::Hand { .. } | ZoneExpr::Library { .. } | ZoneExpr::Exile,
+                ..
+            } => return unaudited("random pick from a hidden zone"),
+            _ => return unaudited("random pick set"),
+        }
+        if minimum != maximum
+            || !minimum
+                .as_fixed()
+                .is_some_and(|count| *count >= Quantity::from(1))
+        {
+            return unaudited("random pick needs a fixed count");
+        }
+        Ok(())
+    }
+
     pub(super) fn without_source_exclusion(&self, filter: &Pred) -> Result<Pred, KirError> {
         let other = Atom::IsNot {
             object: Ref::Source,
@@ -3367,7 +3756,21 @@ impl<'a, 'e> Walk<'a, 'e> {
                         return unaudited("computed set comparison");
                     }
                 }
+                // CR 608.2c: "the rest" excludes what an enclosing object
+                // choice took (core `pool_exclusions`), read at top level.
+                Atom::IsNot {
+                    object: Ref::BoundVar { id },
+                } if *zone == ZoneExpr::Battlefield
+                    && bound.iter().any(|(var, kind)| var == id && *kind == RefKind::Pool) => {}
                 Atom::AnyOf { alternatives } => {
+                    if alternatives.iter().any(|alternative| {
+                        alternative
+                            .0
+                            .iter()
+                            .any(|atom| matches!(atom, Atom::IsNot { object: Ref::BoundVar { .. } }))
+                    }) {
+                        return unaudited("set filter atom");
+                    }
                     alternatives
                         .iter()
                         .try_for_each(|alternative| Self::audit_set_filter(zone, alternative, read_x, bound))?;
@@ -3471,11 +3874,10 @@ impl ResolutionScope for Walk<'_, '_> {
 
     /// CR 118.12: an earlier sibling of the innermost sequence that records
     /// its decision (`core` `kir::control`, `decide`).
-    fn decision(&self, step: u32) -> Result<(), KirError> {
-        if self.decisions.get(step as usize) == Some(&true) {
-            Ok(())
-        } else {
-            scope("decision step does not precede its reader")
+    fn decision(&self, step: u32) -> Result<bool, KirError> {
+        match self.decisions.get(step as usize) {
+            Some(Some(guarded)) => Ok(*guarded),
+            _ => scope("decision step does not precede its reader"),
         }
     }
 }
@@ -3505,7 +3907,7 @@ fn verb_capabilities(verb: &Verb, out: &mut BTreeSet<Capability>) {
         Verb::Fight { .. } => {
             out.extend([Capability::FightV1, Capability::NoncombatDamageV1]);
         }
-        Verb::Damage { to, amount, .. } => damage::capabilities(to, amount, out),
+        Verb::Damage { hits, .. } => damage::capabilities(hits, out),
         Verb::Destroy { what, .. } => destroy::capabilities(what, out),
         Verb::Counter { .. } => {
             out.insert(Capability::CounterStackObjectV1);
@@ -3529,9 +3931,11 @@ fn verb_capabilities(verb: &Verb, out: &mut BTreeSet<Capability>) {
         }
         Verb::Untap { what } => tap::untap_capabilities(what, out),
         Verb::CreateTokens { token, .. } => tokens::capabilities(token, out),
-        Verb::PutCounters {
-            counter, amount, ..
-        } => counters::capabilities(counter, amount, out),
+        Verb::PutCounters { parts } => {
+            for part in parts {
+                counters::capabilities(&part.counter, &part.amount, out);
+            }
+        }
         Verb::RemoveCounters {
             counter: CounterKind::Lore,
             ..
@@ -3553,6 +3957,7 @@ fn verb_capabilities(verb: &Verb, out: &mut BTreeSet<Capability>) {
             out.insert(match rule {
                 InstallableRule::Player(_) => Capability::PlayerRestrictionV1,
                 InstallableRule::DamageCantBePrevented { .. } => Capability::UnpreventableDamageV1,
+                InstallableRule::Activation(_) => Capability::ActivationProhibitionV1,
             });
         }
         Verb::InstallReplacement {
@@ -3650,13 +4055,44 @@ pub fn node_capabilities(node: &Node) -> BTreeSet<Capability> {
     if node.resolution_followup().is_some() {
         out.insert(Capability::ResolutionTriggerV1);
     }
-    // CR 608.2d: a choice among public objects as the instruction resolves.
-    if node.any_node(&mut |node| {
-        matches!(node, Node::Choose { domain: ChoiceDomain::Objects { set, .. }, .. }
-            if !matches!(set, SetExpr::Revealed { .. }))
-    }) {
-        out.insert(Capability::ResolutionObjectChoiceV1);
-    }
+    // CR 608.2d: a choice among public objects a player makes as the
+    // instruction resolves; CR 705.1, 706.1, 608.2d: a coin flip, a die roll
+    // or a random pick the match's seeded sampler settles.
+    node.any_node(&mut |node| {
+        if let Node::Choose {
+            chooser, domain, ..
+        } = node
+        {
+            match (chooser, domain) {
+                (ChoiceBy::Decision { .. }, ChoiceDomain::Objects { set, .. })
+                    if !matches!(set, SetExpr::Revealed { .. }) =>
+                {
+                    out.insert(Capability::ResolutionObjectChoiceV1);
+                }
+                (
+                    ChoiceBy::Random { .. },
+                    ChoiceDomain::Value {
+                        kind: ValueDomain::Coin { .. },
+                    },
+                ) => {
+                    out.insert(Capability::CoinFlipV1);
+                }
+                (
+                    ChoiceBy::Random { .. },
+                    ChoiceDomain::Value {
+                        kind: ValueDomain::Die { .. },
+                    },
+                ) => {
+                    out.insert(Capability::DiceRollV1);
+                }
+                (ChoiceBy::Random { .. }, ChoiceDomain::Objects { .. }) => {
+                    out.insert(Capability::RandomChoiceV1);
+                }
+                _ => {}
+            }
+        }
+        false
+    });
     if node.uses_continuation() {
         out.insert(Capability::KernelControlV1);
     }
@@ -3695,9 +4131,10 @@ fn visit_verbs_in<'a>(node: &'a Node, enter_triggers: bool, visit: &mut impl FnM
             }
             visit_verbs_in(body, enter_triggers, visit)
         }
-        Node::ForEach { body, .. } | Node::Choose { body, .. } | Node::Inspect { body, .. } => {
-            visit_verbs_in(body, enter_triggers, visit)
-        }
+        Node::ForEach { body, .. }
+        | Node::Choose { body, .. }
+        | Node::Inspect { body, .. }
+        | Node::Repeat { body, .. } => visit_verbs_in(body, enter_triggers, visit),
         Node::Delayed { program, .. } | Node::Reflexive { program, .. } if enter_triggers => {
             for Instruction::Kernel { node, .. } in &program.instructions {
                 visit_verbs_in(node, enter_triggers, visit);

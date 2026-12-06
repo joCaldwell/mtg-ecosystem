@@ -406,6 +406,13 @@ pub enum Capability {
     RetargetSpellV1,
     RegenerationShieldV1,
     ResolvedMoveReplacementV1,
+    /// CR 705: a resolving coin flip settled by the match's seeded sampler.
+    CoinFlipV1,
+    /// CR 706: a resolving die roll settled by the match's seeded sampler.
+    DiceRollV1,
+    /// CR 608.2d: objects of a public zone selected at random as the
+    /// instruction resolves, by the match's seeded sampler.
+    RandomChoiceV1,
 
     ControlledCreatureSpellCopyV1,
     TapSourceCostV1,
@@ -1222,16 +1229,73 @@ pub struct ModalSpell {
     pub repeat: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mode_cost: Option<ModeCost>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conditional_count: Option<ConditionalModeCount>,
     pub selections: BTreeMap<u8, SpellProgram>,
 }
 
-/// Mana added to the spell's total for its mode announcement (CR 601.2b,
+/// CR 601.2b, 700.2a: the inclusive range to use if the condition holds
+/// while the spell's modes are announced.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ConditionalModeCount {
+    pub condition: kir::Cond,
+    pub min: u32,
+    pub max: u32,
+}
+
+/// Cost added to the spell's total for its mode announcement (CR 601.2b,
 /// 601.2f, 702.42, 702.120).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "for", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ModeCost {
-    All { mana: ManaCost },
-    EachBeyondFirst { mana: ManaCost },
+    All { terms: Vec<CostTerm> },
+    EachBeyondFirst { terms: Vec<CostTerm> },
+}
+
+impl ModeCost {
+    pub fn validate_terms(terms: &[CostTerm]) -> Result<(), String> {
+        let refuse = |kind| Err(format!("cell:modal:mode_cost_term:{kind}"));
+        match terms {
+            [] => refuse("empty"),
+            [CostTerm::Mana { cost }] => {
+                if cost.generic.is_negative() || cost.colored.contains(&Color::C) {
+                    return refuse("mana");
+                }
+                Ok(())
+            }
+            [
+                CostTerm::Object {
+                    cost: ObjectCost::Chosen(cost),
+                },
+            ] => {
+                match cost.action {
+                    ChosenCostAction::Tap | ChosenCostAction::Sacrifice => {}
+                    ChosenCostAction::Discard => return refuse("discard"),
+                    ChosenCostAction::ExileFromGraveyard => return refuse("exile_from_graveyard"),
+                }
+                if cost.minimum_power.is_some() {
+                    return refuse("minimum_power");
+                }
+                if cost.another {
+                    return refuse("another");
+                }
+                if cost.count == 0 {
+                    return refuse("count");
+                }
+                if !cost.valid() {
+                    return refuse("filter");
+                }
+                Ok(())
+            }
+            [CostTerm::TapSource] => refuse("tap_source"),
+            [CostTerm::Object { .. }] => refuse("object_source"),
+            [CostTerm::PayLife { .. }] => refuse("pay_life"),
+            [CostTerm::RemoveSourceCounters { .. }] => refuse("remove_source_counters"),
+            [CostTerm::Loyalty { .. }] => refuse("loyalty"),
+            _ => refuse("multiple"),
+        }
+    }
 }
 
 impl ModalSpell {
@@ -1276,22 +1340,59 @@ impl ModalSpell {
     pub fn announced_choices(&self) -> BTreeMap<u8, Vec<usize>> {
         let count = self.labels.len();
         let mut choices = Self::choices(count, self.min, self.max, self.repeat);
+        if let Some(range) = &self.conditional_count {
+            choices.extend(Self::choices(count, range.min, range.max, false));
+        }
         if matches!(self.mode_cost, Some(ModeCost::All { .. })) && count <= Self::MAX_MODES {
             choices.insert((1 << count) - 1, (0..count).collect());
         }
         choices
     }
 
-    pub fn selected_cost(&self, mask: u8) -> Option<(&ManaCost, u32)> {
-        match self.mode_cost.as_ref()? {
-            ModeCost::All { mana } if mask.count_ones() as usize == self.labels.len() => {
-                Some((mana, 1))
-            }
-            ModeCost::EachBeyondFirst { mana } if mask.count_ones() > 1 => {
-                Some((mana, mask.count_ones() - 1))
-            }
-            _ => None,
+    /// The caller has already checked that the key names a selection.
+    pub fn allows_selection(&self, key: u8, condition_holds: bool) -> bool {
+        let Some(range) = &self.conditional_count else {
+            return true;
+        };
+        let (min, max) = if condition_holds {
+            (range.min, range.max)
+        } else {
+            (self.min, self.max)
+        };
+        (min..=max).contains(&key.count_ones())
+    }
+
+    /// CR 601.2f–h, 700.2g, 707.10: the selected modes fix the terms on the
+    /// original cast. A copy inherits the announcement and pays nothing.
+    pub fn selected_cost_terms(&self, mask: u8, is_copy: bool) -> Result<Vec<CostTerm>, String> {
+        if is_copy {
+            return Ok(vec![]);
         }
+        let count = mask.count_ones();
+        let (terms, copies) = match self.mode_cost.as_ref() {
+            Some(ModeCost::All { terms }) if count as usize == self.labels.len() => (terms, 1),
+            Some(ModeCost::EachBeyondFirst { terms }) if count > 1 => (terms, count - 1),
+            _ => return Ok(vec![]),
+        };
+        let mut folded = terms.clone();
+        for term in &mut folded {
+            match term {
+                CostTerm::Mana { cost } if copies > 1 => {
+                    cost.generic.multiply(&Quantity::from(i64::from(copies)));
+                    cost.colored = cost.colored.repeat(copies as usize);
+                }
+                CostTerm::Object {
+                    cost: ObjectCost::Chosen(cost),
+                } => {
+                    cost.count = cost
+                        .count
+                        .checked_mul(copies)
+                        .ok_or("cell:modal:mode_cost_term:count")?;
+                }
+                _ => {}
+            }
+        }
+        Ok(folded)
     }
 }
 /// CR 118.3, 122.1, 602.2b: remove exactly this many counters from the source.
@@ -1491,6 +1592,18 @@ pub enum ActivationWindow {
     /// CR 102.1: a turn whose active player is another player.
     NotYourTurn,
 }
+impl ActivationWindow {
+    /// CR 506.1, 602.1b: the activation window lies inside a combat phase.
+    pub fn only_in_combat(self) -> bool {
+        match self {
+            Self::Combat | Self::EndOfCombat => true,
+            Self::YourTurn
+            | Self::YourUpkeep
+            | Self::YourTurnBeforeAttackers
+            | Self::NotYourTurn => false,
+        }
+    }
+}
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ActivatedAbility {
@@ -1544,6 +1657,14 @@ impl ActivationRestriction {
     }
 }
 impl ActivatedAbility {
+    /// CR 506.1, 602.1b: the ability can be activated only during a combat
+    /// phase.
+    pub fn only_in_combat(&self) -> bool {
+        self.restriction
+            .as_ref()
+            .and_then(|r| r.window)
+            .is_some_and(ActivationWindow::only_in_combat)
+    }
     /// CR 107.3a, 107.4e-f, 601.2f, 602.2b: the total mana cost of an
     /// activation: its fixed mana, each announced hybrid color (a 2-life
     /// Phyrexian payment adds none) and its announced X.
@@ -1615,6 +1736,10 @@ impl TriggerCondition {
             Self::Event { pattern, .. } => pattern,
         }
     }
+    /// CR 506.1: the ability triggers only during a combat phase.
+    pub fn only_in_combat(&self) -> bool {
+        self.pattern().only_in_combat()
+    }
     pub fn intervening_if(&self) -> Option<&kir::Cond> {
         match self {
             Self::Event { intervening_if, .. } => intervening_if.as_ref(),
@@ -1651,6 +1776,17 @@ pub enum BeginningStep {
     BeginningOfCombat,
     EndOfCombat,
     PostcombatMain,
+}
+impl BeginningStep {
+    /// CR 506.1: the step is part of a combat phase.
+    pub fn in_combat(self) -> bool {
+        match self {
+            Self::BeginningOfCombat | Self::EndOfCombat => true,
+            Self::PrecombatMain | Self::Upkeep | Self::Draw | Self::End | Self::PostcombatMain => {
+                false
+            }
+        }
+    }
 }
 /// CR 110.5: only battlefield permanents have tapped/untapped status.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -2264,14 +2400,35 @@ impl Definition {
             .hybrid_mana
             .iter()
             .any(|symbol| symbol.colors.contains(&HybridPayment::PayTwoLife));
-        if self.spell_programs().any(|p| {
-            p.additional_costs.len() + self.graveyard_costs.len() > 1
-                || phyrexian
-                    && (!p.additional_costs.is_empty()
-                        || self.retrace
-                        || self.has_graveyard_discard())
-        }) {
+        let may_order = |printed: &[CostTerm], mode: &[CostTerm]| {
+            let count = printed
+                .iter()
+                .chain(mode)
+                .filter(|term| !matches!(term, CostTerm::Mana { .. }))
+                .count();
+            count + self.graveyard_costs.len() > 1
+                || phyrexian && (count != 0 || self.retrace || self.has_graveyard_discard())
+        };
+        let modal_terms = self.modal_spell.iter().flat_map(|modal| {
+            modal.selections.iter().filter_map(|(&mask, program)| {
+                let terms = modal.selected_cost_terms(mask, false).ok()?;
+                Some((program, terms))
+            })
+        });
+        if self
+            .spell_programs()
+            .any(|p| may_order(&p.additional_costs, &[]))
+            || modal_terms
+                .clone()
+                .any(|(p, terms)| may_order(&p.additional_costs, &terms))
+        {
             set.insert(Capability::OrderCostsV1);
+        }
+        if modal_terms.flat_map(|(_, terms)| terms).any(|term| {
+            term.chosen_object()
+                .is_some_and(|cost| cost.action == ChosenCostAction::Tap)
+        }) {
+            set.insert(Capability::ChosenObjectCostV1);
         }
         if self.characteristics.subtypes == ["Vehicle"] {
             set.insert(Capability::VehicleV1);
@@ -2625,6 +2782,7 @@ pub fn supported_temporary_keywords(keywords: &[KeywordAbility]) -> bool {
     !keywords.is_empty()
         && keywords.iter().enumerate().all(|(index, keyword)| {
             (supported_keyword_counter(*keyword)
+                || keyword.fixed_protection_color().is_some()
                 || matches!(
                     keyword,
                     KeywordAbility::Shroud | KeywordAbility::Fear | KeywordAbility::Intimidate

@@ -859,6 +859,9 @@ fn access(
                     .iter()
                     .map(|tap| FactKey::Object(tap.object.card)),
             );
+            if let Some(paid) = &receipt.chosen_sacrifice {
+                keys.insert(FactKey::Object(paid.object.card));
+            }
             keys.insert(FactKey::PendingTriggers);
             (keys.clone(), keys)
         }
@@ -873,7 +876,14 @@ fn access(
             ]
         }
         ProposedEvent::ReverseManaActivation { receipt } => {
-            vec![FactKey::ManaAbilityUse(receipt.source.object.card)]
+            let mut keys = vec![FactKey::ManaAbilityUse(receipt.source.object.card)];
+            if let Some(paid) = &receipt.chosen_sacrifice {
+                keys.extend([
+                    FactKey::ManaAbilityUse(paid.object.card),
+                    FactKey::ActivationUse(paid.object.card),
+                ]);
+            }
+            keys
         }
         ProposedEvent::TurnTransition { .. } => game
             .state

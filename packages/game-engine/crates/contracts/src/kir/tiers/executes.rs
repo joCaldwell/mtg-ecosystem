@@ -168,6 +168,12 @@ fn cost_conditions<'a>(node: &'a kir::Node, out: &mut Vec<&'a str>) -> Result<()
         kir::Node::ForEach { body, .. }
         | kir::Node::Choose { body, .. }
         | kir::Node::Inspect { body, .. } => cost_conditions(body, out),
+        // Later passes run only while `again` holds, so a paid-cost read in it
+        // gates the body like an If condition does.
+        kir::Node::Repeat { body, again, .. } => {
+            cond(again, out);
+            cost_conditions(body, out)
+        }
         kir::Node::Delayed { .. } | kir::Node::Reflexive { .. } => Ok(()),
     }
 }
@@ -201,7 +207,17 @@ fn program(
     event: Option<&TriggerCondition>,
     announced_x: bool,
 ) -> Result<(), String> {
-    validate_program(p, context, source_zone, event, announced_x, false, false)
+    let in_combat = event.is_some_and(TriggerCondition::only_in_combat);
+    validate_program(
+        p,
+        context,
+        source_zone,
+        event,
+        announced_x,
+        false,
+        false,
+        in_combat,
+    )
 }
 
 fn validate_program(
@@ -212,6 +228,7 @@ fn validate_program(
     announced_x: bool,
     modal: bool,
     single_cost_object: bool,
+    in_combat: bool,
 ) -> Result<(), String> {
     if p.functioning_zone != FunctioningZone::Stack
         || p.resolution != SpellResolution::Instructions
@@ -277,6 +294,7 @@ fn validate_program(
     }
     validate_target_bindings(p, Some(context), modal)?;
     let env = kir::Env {
+        in_combat,
         granted: false,
         context,
         source_zone,
@@ -431,11 +449,13 @@ fn group_leaf_shape(node: &kir::Node, member: u32) -> Option<Verb> {
     }
     let mut verb = node.verb()?.clone();
     let recipient = match &mut verb {
-        Verb::Damage {
-            to: DamageTo::Ref { who },
-            amount,
-            ..
-        } => {
+        Verb::Damage { hits, .. } => {
+            let [kir::DamageHit { to, amount }] = hits.as_mut_slice() else {
+                return None;
+            };
+            let [DamageTo::Ref { who }] = to.as_mut_slice() else {
+                return None;
+            };
             if !normalize_group_amount(amount) {
                 return None;
             }
@@ -444,17 +464,29 @@ fn group_leaf_shape(node: &kir::Node, member: u32) -> Option<Verb> {
         Verb::RestrictCombat {
             affects: CombatProhibitionScope::Target { target },
             ..
-        } => target,
-        Verb::PutCounters {
-            on: SetExpr::One { object },
-            amount,
-            ..
-        } => {
-            if !normalize_group_amount(amount) {
-                return None;
-            }
-            object
         }
+        | Verb::InstallRule {
+            rule:
+                kir::InstallableRule::Activation(kir::ActivationProhibition {
+                    affects: target, ..
+                }),
+            ..
+        } => target,
+        Verb::PutCounters { parts } => match parts.as_mut_slice() {
+            [
+                kir::CounterPart {
+                    on: SetExpr::One { object },
+                    amount,
+                    ..
+                },
+            ] => {
+                if !normalize_group_amount(amount) {
+                    return None;
+                }
+                object
+            }
+            _ => return None,
+        },
         Verb::Continuous {
             what: SetExpr::One { object },
             changes,
@@ -646,8 +678,10 @@ fn validate_target_bindings(
         let placement = |node: &kir::Node| {
             battlefield
                 && matches!(node,
-                    kir::Node::Do(kir::Verb::PutCounters { on: kir::SetExpr::Targets { slots }, .. })
-                        if slots.iter().copied().eq(0..count as u32))
+                    kir::Node::Do(verb @ kir::Verb::PutCounters { .. })
+                        if matches!(verb.sole_counter_part(),
+                            Some(kir::CounterPart { on: kir::SetExpr::Targets { slots }, .. })
+                                if slots.iter().copied().eq(0..count as u32)))
         };
         // CR 400.7, 608.2b-c: whole-group instructions in turn ("tap them and
         // put a stun counter on each of them"). Every one before the last
@@ -672,7 +706,16 @@ fn validate_target_bindings(
         // and the run's leaves are one action up to that slot, so a leaf that
         // reads only some members cannot silently skip the rest.
         let order_free = |node: &kir::Node| match node.verb() {
-            Some(kir::Verb::PutCounters { .. } | kir::Verb::RestrictCombat { .. }) => battlefield,
+            // CR 701.35a: each detained member's activation ban is its own
+            // rule change, so the run installs no ordering between members.
+            Some(
+                kir::Verb::PutCounters { .. }
+                | kir::Verb::RestrictCombat { .. }
+                | kir::Verb::InstallRule {
+                    rule: kir::InstallableRule::Activation(_),
+                    ..
+                },
+            ) => battlefield,
             Some(verb) if verb.temporary_modification().is_some() => battlefield,
             Some(kir::Verb::Damage { .. }) => battlefield && context == Some(Context::Spell),
             Some(kir::Verb::Move {
@@ -705,14 +748,16 @@ fn validate_target_bindings(
             || p.instructions.iter().any(|Instruction::Kernel { node, .. }| {
                 let slots = kir::target_slots(node);
                 let slot = optional as u32;
-                slots.contains(&slot) && !p.whole_target_set(node) && (slots.len() != 1
+                slots.contains(&slot) && !p.whole_target_set(node)
+                    && !node.places_without_target(slot) && (slots.len() != 1
                     || !matches!(node, kir::Node::Do(
                         kir::Verb::Destroy { what, .. }
                         | kir::Verb::Tap { what }
                         | kir::Verb::Untap { what }
                         | kir::Verb::Move { what, .. }
-                        | kir::Verb::PutCounters { on: what, .. }
                     ) if *what == kir::SetExpr::target(slot))
+                        && !matches!(node, kir::Node::Do(verb)
+                            if verb.sole_counter_part().is_some_and(|part| part.on == kir::SetExpr::target(slot)))
                         && !matches!(node, kir::Node::Do(verb)
                             if verb.temporary_modification().is_some_and(|(what, _)| *what == kir::SetExpr::target(slot)))
                         && !(optional == 0 && skips_on_absent_target(node))
@@ -1162,6 +1207,7 @@ fn activated(d: &Definition, a: &ActivatedAbility) -> Result<(), String> {
                 a.x_mana_cost,
                 false,
                 super::activation_cost_object(a),
+                a.only_in_combat(),
             )?;
         }
     }
@@ -1385,22 +1431,16 @@ pub(crate) fn mana_production_supported(production: &ManaProduction) -> bool {
 fn mana_ability(d: &Definition, a: &ManaAbility) -> Result<(), String> {
     let sacrifices_source = a.costs.has_source_object_cost(ChosenCostAction::Sacrifice);
     if let Some(cost) = a.costs.chosen()
-        && (!match cost.action {
-            ChosenCostAction::Tap => {
-                matches!(
-                    a.production,
-                    ManaProduction::Fixed { .. } | ManaProduction::AnyColor
-                ) && a.costs.0.len() == 1 + usize::from(a.taps_source())
-            }
-            ChosenCostAction::Sacrifice => {
-                cost.count == 1
-                    && cost.filter == kir::Pred::creatures()
-                    && a.taps_source()
-                    && matches!(a.production, ManaProduction::Fixed { .. })
-                    && a.costs.0.len() == 2
-            }
-            _ => false,
-        } || cost.minimum_power.is_some()
+        && (!matches!(
+            cost.action,
+            ChosenCostAction::Tap | ChosenCostAction::Sacrifice
+        ) || cost.action == ChosenCostAction::Sacrifice && cost.count != 1
+            || !matches!(
+                a.production,
+                ManaProduction::Fixed { .. } | ManaProduction::AnyColor
+            )
+            || a.costs.0.len() != 1 + usize::from(a.taps_source())
+            || cost.minimum_power.is_some()
             || !a.hybrid_mana.is_empty()
             || a.condition.is_some()
             || a.restriction.is_some()
@@ -2102,9 +2142,9 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
         .triggered
         .iter()
         .filter(|t| {
-            matches!(
+            *t.condition.pattern() == kir::EventPattern::self_enters() && matches!(
                 t.condition.intervening_if(),
-                Some(condition) if kir::HistoryQuery::compared(condition).is_some_and(|(query, _, _)| query.paid_identity().is_some())
+                Some(condition) if kir::HistoryQuery::compared(condition).is_some_and(|(query, _, _)| query.paid_identity() == Some(crate::EVOKE_COST))
             )
         })
         .collect::<Vec<_>>();
@@ -2249,6 +2289,16 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
                 modal,
                 false,
             )?;
+            for &mask in modal.selections.keys() {
+                if modal
+                    .selected_cost_terms(mask, false)?
+                    .iter()
+                    .any(|term| term.chosen_object().is_some())
+                    && (chosen_graveyard_cost || d.convoke || d.improvise)
+                {
+                    return cell("modal", "combined_object_cost");
+                }
+            }
         }
         for variant in d.spell_programs() {
             if d.modal_spell.as_ref().and_then(|m| m.selections.get(&0)) != Some(variant) {
@@ -2260,6 +2310,7 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
                     d.x_mana_cost,
                     d.modal_spell.is_some(),
                     super::spell_cost_object(variant),
+                    false,
                 )?;
             }
         }
@@ -2377,6 +2428,21 @@ fn mana_spent_triggers(d: &Definition) -> Result<(), String> {
 /// Fixed spell selections can also announce independent player and permanent slots.
 fn modal_shape(base: &SpellProgram, modal: &ModalSpell, ability: bool) -> Result<(), String> {
     let count = modal.labels.len();
+    if let Some(range) = &modal.conditional_count {
+        if ability {
+            return cell("modal", "conditional-count-context");
+        }
+        if modal.repeat
+            || modal.mode_cost.is_some()
+            || range.min > range.max
+            || range.max as usize > count
+            || (range.min, range.max) == (modal.min, modal.max)
+        {
+            return cell("modal", "conditional-count-shape");
+        }
+        kir::check_cond(kir::CondSite::SpellAnnouncement, &range.condition)
+            .map_err(|error| format!("cell:modal:conditional-count-condition:{error}"))?;
+    }
     let choices = modal.announced_choices();
     if !(2..=ModalSpell::MAX_MODES).contains(&count)
         || modal.labels.iter().any(|label| label.trim().is_empty())
@@ -2397,14 +2463,15 @@ fn modal_shape(base: &SpellProgram, modal: &ModalSpell, ability: bool) -> Result
         return cell("modal", "announcement_shape");
     }
     if let Some(cost) = &modal.mode_cost {
-        let mana = match cost {
-            crate::ModeCost::All { mana } if (modal.max as usize) < count => mana,
-            crate::ModeCost::EachBeyondFirst { mana } if modal.max as usize == count => mana,
+        let terms = match cost {
+            crate::ModeCost::All { terms } if (modal.max as usize) < count => terms,
+            crate::ModeCost::EachBeyondFirst { terms } if modal.max as usize == count => terms,
             _ => return cell("modal", "mode_cost_shape"),
         };
-        if ability || modal.repeat || modal.min != 1 || mana.generic.is_negative() {
+        if ability || modal.repeat || modal.min != 1 {
             return cell("modal", "mode_cost_shape");
         }
+        crate::ModeCost::validate_terms(terms)?;
     }
     for (&mask, variant) in &modal.selections {
         if mask == 0 {
@@ -2509,10 +2576,12 @@ mod tests {
         Instruction::act(
             kir::Verb::Damage {
                 source: kir::Ref::Source,
-                to: kir::DamageTo::Ref {
-                    who: kir::Ref::Target { slot: 0 },
-                },
-                amount: kir::Amount::fixed(1),
+                hits: vec![kir::DamageHit {
+                    to: vec![kir::DamageTo::Ref {
+                        who: kir::Ref::Target { slot: 0 },
+                    }],
+                    amount: kir::Amount::fixed(1),
+                }],
             },
             0,
         )
@@ -2621,7 +2690,6 @@ mod tests {
                                 reveal: from == kir::SelectionZone::Library,
                                 from,
                                 optional: false,
-                                random: false,
                             },
                         },
                         0,
@@ -2724,10 +2792,12 @@ mod tests {
         );
         let damage = kir::Node::Do(Verb::Damage {
             source: kir::Ref::Source,
-            to: kir::DamageTo::Ref {
-                who: kir::Ref::controller(Context::Activated),
-            },
-            amount: kir::Amount::Fixed { value: 1.into() },
+            hits: vec![kir::DamageHit {
+                to: vec![kir::DamageTo::Ref {
+                    who: kir::Ref::controller(Context::Activated),
+                }],
+                amount: kir::Amount::Fixed { value: 1.into() },
+            }],
         });
         let pain = mana(
             ManaProduction::Choose {
@@ -3154,10 +3224,12 @@ mod tests {
         assert!(admit_spell(&program(leaf(enter, 2), cards), false).is_err());
         // Order-free leaves need one identical action per member: a follow-up
         // leaf on member zero alone would skip the other member.
-        let counter = |slot| Verb::PutCounters {
-            on: kir::SetExpr::target(slot),
-            counter: kir::CounterKind::PlusOnePlusOne,
-            amount: kir::Amount::fixed(1),
+        let counter = |slot| {
+            Verb::put_counters(
+                kir::SetExpr::target(slot),
+                kir::CounterKind::PlusOnePlusOne,
+                kir::Amount::fixed(1),
+            )
         };
         let both = program(leaf(counter, 2), creatures.clone());
         admit_spell(&both, false).unwrap();
@@ -3172,18 +3244,20 @@ mod tests {
         mismatched.instructions[1] = Instruction::act(destroy(1), 0);
         assert!(admit_spell(&mismatched, false).is_err());
         // Erase the member slot in both the recipient and the nested amount.
-        let measured = |slot, observed| Verb::PutCounters {
-            on: kir::SetExpr::target(slot),
-            counter: kir::CounterKind::PlusOnePlusOne,
-            amount: kir::Amount::Sum {
-                terms: vec![
-                    kir::Amount::fixed(1),
-                    kir::Amount::StatOf {
-                        object: kir::Ref::Target { slot: observed },
-                        stat: kir::Stat::Power,
-                    },
-                ],
-            },
+        let measured = |slot, observed| {
+            Verb::put_counters(
+                kir::SetExpr::target(slot),
+                kir::CounterKind::PlusOnePlusOne,
+                kir::Amount::Sum {
+                    terms: vec![
+                        kir::Amount::fixed(1),
+                        kir::Amount::StatOf {
+                            object: kir::Ref::Target { slot: observed },
+                            stat: kir::Stat::Power,
+                        },
+                    ],
+                },
+            )
         };
         let mut measured_group = program(
             vec![
@@ -3201,15 +3275,17 @@ mod tests {
         );
         // A resolution-time count is never re-read once per member, even
         // when it is nested in an otherwise valid amount.
-        let counted = |slot| Verb::PutCounters {
-            on: kir::SetExpr::target(slot),
-            counter: kir::CounterKind::PlusOnePlusOne,
-            amount: kir::Amount::Half {
-                of: Box::new(kir::Amount::Count {
-                    set: kir::SetExpr::battlefield(kir::Pred::creatures()),
-                }),
-                round_up: false,
-            },
+        let counted = |slot| {
+            Verb::put_counters(
+                kir::SetExpr::target(slot),
+                kir::CounterKind::PlusOnePlusOne,
+                kir::Amount::Half {
+                    of: Box::new(kir::Amount::Count {
+                        set: kir::SetExpr::battlefield(kir::Pred::creatures()),
+                    }),
+                    round_up: false,
+                },
+            )
         };
         assert!(
             admit_spell(&program(leaf(counted, 2), creatures.clone()), false)

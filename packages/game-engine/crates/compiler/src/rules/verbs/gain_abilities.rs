@@ -4,6 +4,17 @@
 use super::*;
 
 pub(super) fn keyword(grant: &ast::GainedAbility) -> Result<KeywordAbility, Failure> {
+    let keyword = bare_keyword(grant, None)?;
+    serde::Deserialize::deserialize(
+        serde::de::value::StrDeserializer::<serde::de::value::Error>::new(keyword),
+    )
+    .map_err(|_| operand("granted_keyword", keyword))
+}
+
+fn bare_keyword<'a>(
+    grant: &'a ast::GainedAbility,
+    read_from: Option<&[ast::ProtectionScope]>,
+) -> Result<&'a str, Failure> {
     let grant = match grant {
         ast::GainedAbility::Keyword(keyword) => keyword,
         ast::GainedAbility::KeywordChoice(_)
@@ -29,7 +40,7 @@ pub(super) fn keyword(grant: &ast::GainedAbility) -> Result<KeywordAbility, Fail
         amount: None,
         bindings: None,
         variable_constraints: None,
-        from: None,
+        from,
         filter: None,
         materials: None,
         companion: None,
@@ -42,10 +53,10 @@ pub(super) fn keyword(grant: &ast::GainedAbility) -> Result<KeywordAbility, Fail
     else {
         return Err(step("gain-abilities", "parameterized_keyword"));
     };
-    serde::Deserialize::deserialize(
-        serde::de::value::StrDeserializer::<serde::de::value::Error>::new(keyword),
-    )
-    .map_err(|_| operand("granted_keyword", keyword))
+    if from.as_deref() != read_from {
+        return Err(step("gain-abilities", "parameterized_keyword"));
+    }
+    Ok(keyword)
 }
 
 pub(super) fn lower(
@@ -55,24 +66,37 @@ pub(super) fn lower(
     duration: &ast::Duration,
 ) -> Result<Instruction, Failure> {
     uncounted(cx)?;
-    let until = match duration {
-        ast::Duration::AsLongAs(_) => None,
-        _ => continuous::until(cx, Some(duration), None),
+    // CR 611.2a-c: the one duration mapping; an "as long as" bound that may
+    // name the captured recipient is read again with it. The checker admits
+    // a grant's durations (`ContinuousKind::admits_until`).
+    let unread = || operand("granted_ability_duration", variant(duration));
+    let early = continuous::early_until(cx, Some(duration), &unread)?;
+    let mut keywords = Vec::new();
+    for ability in abilities {
+        if let ast::GainedAbility::Keyword(grant) = ability
+            && grant.keyword.keyword == "protection"
+            && let Some(from) = &grant.keyword.from
+            && !from.is_empty()
+        {
+            bare_keyword(ability, Some(from))?;
+            keywords.extend(
+                crate::compose::keywords::fixed_color_grant(from)
+                    .map_err(|reason| operand("granted_protection", reason))?,
+            );
+        } else {
+            keywords.push(keyword(ability)?);
+        }
     }
-    .ok_or_else(|| operand("granted_ability_duration", variant(duration)))?;
-    let keywords = abilities
-        .iter()
-        .map(keyword)
-        .collect::<Result<Vec<_>, _>>()?;
     if !mtg_contracts::supported_temporary_keywords(&keywords) {
         return Err(step("gain-abilities", "unsupported_keyword_list"));
     }
     let what = match what {
-        ast::EffectGainAbilitiesWhat::ObjectRef(what) => object_recipient(cx, what)?,
+        ast::EffectGainAbilitiesWhat::ObjectRef(what) => object_recipient(cx, what),
         // CR 611.2c, 608.2c: "they" is the set an earlier step captured.
-        ast::EffectGainAbilitiesWhat::Recipient(_) => card_result::recipient_result(cx, what)?
-            .ok_or_else(|| operand("grant_recipient", "step_result"))?,
+        ast::EffectGainAbilitiesWhat::Recipient(_) => card_result::recipient_result(cx, what)
+            .and_then(|set| set.ok_or_else(|| operand("grant_recipient", "step_result"))),
     };
+    let (what, until) = continuous::late_until(cx, Some(duration), early, what, &unread)?;
     Ok(cx.act(continuous::effect(
         what,
         vec![kir::Change::AddKeywords { keywords }],

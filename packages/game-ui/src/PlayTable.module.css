@@ -40,6 +40,16 @@
   grid-template-rows: auto minmax(0, 1fr) auto;
   grid-template-areas: 'seats seats' 'field rail' 'hand hand';
 }
+/* In play the prompt takes a row of its own under the battlefield, beside
+   the rail and over the hand: play-fit.ts sizes the cards to what it leaves. */
+.layout[data-prompt] {
+  grid-template-rows: minmax(0, 1fr) auto auto;
+  grid-template-areas: 'field rail' 'prompt rail' 'hand hand';
+}
+.layout[data-seats][data-prompt] {
+  grid-template-rows: auto minmax(0, 1fr) auto auto;
+  grid-template-areas: 'seats seats' 'field rail' 'prompt rail' 'hand hand';
+}
 /* The table is felt: the seats, board and rail sit on it, and it ends in a
    lit rim over a bare shelf, where the hand is held off the table. */
 .felt {
@@ -233,12 +243,15 @@
   --game-fan-turn: 0deg;
   --game-fan-drop: calc(var(--game-fan-h) * -.1);
 }
-/* How many cards are in hand, just after the last one. */
+/* How many cards are in hand, on the last one's lower corner: raised with
+   the fan, less the end card's turn and drop. */
 .handCount {
+  position: relative;
+  z-index: 1;
   align-self: flex-end;
   flex: none;
-  margin-inline-start: .5rem;
-  margin-block-end: .25rem;
+  margin-inline-start: -.375rem;
+  margin-block-end: max(.25rem, calc(var(--game-marker-bottom) - .5rem));
   min-inline-size: 1.75rem;
   padding: .25rem .4375rem;
   border: 1px solid rgb(255 255 255 / .2);
@@ -250,12 +263,13 @@
   text-align: center;
 }
 .prompt {
-  grid-area: field;
-  align-self: end;
+  grid-area: prompt;
   justify-self: center;
-  z-index: 5;
-  margin-block-end: .75rem;
+  min-inline-size: 0;
   max-inline-size: 100%;
+  /* Clear of the hand's fan, which rises 13px over the shelf's rim; a
+     pointed-at hand card stands over this margin, never under the prompt. */
+  padding-block-end: .5rem;
 }
 
 /* Choosing an opening hand: the seven cards in the middle, the choice under them. */
@@ -319,7 +333,6 @@
   gap: .3125rem;
   inline-size: var(--game-pile-w);
   border-radius: .375rem;
-  transition: background var(--game-fast), outline-color var(--game-fast);
 }
 .stackHead {
   display: flex;
@@ -335,9 +348,27 @@
 .stackLabel { overflow: hidden; text-overflow: ellipsis; }
 .stackCount { color: var(--game-text); font-weight: 700; font-variant-numeric: tabular-nums; }
 .stack[data-empty] .stackCount { color: var(--game-muted); }
-/* During a drag, places a card could go are faintly ringed; the one under the pointer takes the accent. */
-.stack[data-eligible] { outline: 1px solid rgb(255 255 255 / .18); outline-offset: .25rem; }
-.stack[data-target] { outline: 2px solid var(--game-accent); outline-offset: .25rem; background: var(--game-selection); }
+/* During a drag only the pile under the pointer shows a cue: the hand's dashed
+   accent band, drawn round the label and card with clear space. It sits in
+   the rail's .375rem block padding and its side slack, so nothing clips it
+   and nothing moves. The target isolates, so the fill lies under its cards
+   and over the felt; at rest the stacking is untouched. */
+.stack::before {
+  content: '';
+  position: absolute;
+  inset: -.375rem -.875rem;
+  z-index: -1;
+  border: 1px dashed transparent;
+  border-radius: .625rem;
+  pointer-events: none;
+  transition: background var(--game-fast), border-color var(--game-fast);
+}
+.stack[data-target] { isolation: isolate; }
+.stack[data-target]::before {
+  border-color: color-mix(in srgb, var(--game-accent) 70%, transparent);
+  background: color-mix(in srgb, var(--game-accent) 9%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--game-accent) 25%, transparent);
+}
 .stack[data-target] .stackHead { color: var(--game-text); }
 .cascade { display: flex; flex-direction: column; }
 .cascade > [data-play-slot] + [data-play-slot] { margin-block-start: calc(var(--game-title) - var(--game-pile-w) * 1.396); }
@@ -443,6 +474,8 @@
      same time and easing, so its edge leads the cards instead of covering them. */
   transition: translate var(--game-fast) ease-out;
 }
+/* Its foot meets the felt's: the shelf's height (.layout's padding and the hand's row) under it. */
+.drawer:not([data-bare]) { inset-block-end: var(--game-felt-end, .5rem); }
 @starting-style { .drawer { translate: calc(100% + .5rem) 0; } }
 .drawerHead {
   display: flex;
@@ -481,6 +514,11 @@
 }
 .drawer[data-bare] > .drawerBody { padding: .5rem; }
 
+/* A lit effect: its source and the cards it applies to stand out, the rest dims. */
+.layout [data-play-card][data-lit] { outline-color: var(--game-accent); box-shadow: 0 0 0 3px rgb(106 163 255 / .3), 0 0 1.125rem rgb(106 163 255 / .45); }
+.layout [data-play-card][data-lit='source'] { outline-style: double; outline-width: 4px; }
+.table[data-highlight] .layout [data-play-card]:not([data-lit]) { opacity: .28; filter: saturate(.4); }
+
 /* From 1280px the table reflows beside the drawer (cards fit the narrower
    board); narrower tables let it overlay. */
 @container (min-width: 80rem) {
@@ -490,4 +528,15 @@
 @media (prefers-reduced-motion: reduce) {
   .lane, .pileCard, .layout, .drawer, .felt, .hand[data-fan] > [data-play-slot] > [data-play-card],
   .hand[data-fan] > [data-play-slot] > [data-play-card]::before { transition: none; }
+}
+
+/* The marks' tip sits over everything but menus. */
+.tip { position: absolute; z-index: 40; pointer-events: none; }
+.coinAnnouncement {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }

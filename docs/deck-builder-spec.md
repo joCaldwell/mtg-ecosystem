@@ -726,7 +726,7 @@ or decisions, and agents cannot change visibility.
 ## 19. Unified product shell and game setup
 
 One account hosts deck building and game setup; Commander legality and product
-sign-in establish no launch authority. Multiverse owns the preview and
+sign-in establish no launch authority. Multiverse owns the
 [launch contract](../packages/multiverse/web/ARCHITECTURE.md#game-launch).
 
 ## Compatibility and product ownership

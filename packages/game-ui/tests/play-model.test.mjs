@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { attachmentTree, bandSeats, candidateCount, decodeHandles, encodeHandles, groupCards, guardAdapter, liveSelection, readOnlyAdapter, viewerModel } from "../src/play-model.ts";
+import { attachmentTree, bandSeats, effectBoard, groupEffects, markGroups, candidateCount, decodeHandles, encodeHandles, groupCards, guardAdapter, liveSelection, readOnlyAdapter, viewerModel } from "../src/play-model.ts";
 
 const card = (id, attachments = []) => ({ id, face: { name: id }, attachments });
 
@@ -26,6 +26,9 @@ test("a chip counts the host's candidates on its board, attachments included", (
   // A card holding two of the host's choices, such as two triggers of one permanent, counts both.
   const two = { candidate(id) { return id === "E" ? { label: "2 choices", count: 2 } : null; } };
   assert.equal(candidateCount(cards, two), 2);
+  // A quiet offer, such as a land that only taps for mana, is not counted.
+  const quiet = { candidate(id) { return id === "E" ? { label: "Activate mana ability", quiet: true } : id === "D" ? { label: "Activate" } : null; } };
+  assert.equal(candidateCount(cards, quiet), 1);
 });
 
 test("every chip carries its board's permanents, the viewer's own too, so each can count its candidates", () => {
@@ -226,4 +229,28 @@ test("Space takes the prompt's primary action only inside the table, bare and wi
 test("exact string amounts count as zero only when they are zero", async () => {
   const { amountIsZero } = await import("../src/play-model.ts");
   assert.deepEqual([undefined, 0, "0", 1, "9007199254740993", "-1"].map(amountIsZero), [true, true, true, false, false, false]);
+});
+
+test("effects group by when they end, in a fixed order, and find the board that shows them", () => {
+  const fx = (id, ends, endsLabel, more = {}) => ({ id, text: id, source: { name: "S" }, ends, endsLabel, duration: endsLabel, ...more });
+  const groups = groupEffects([fx("a", "ongoing", "Ongoing"), fx("b", "turn", "This turn"), fx("c", "until", "Until your next turn"),
+    fx("d", "turn", "This turn"), fx("e", "turn", "Until end of turn 6")]);
+  assert.deepEqual(groups.map(({ label, effects }) => [label, effects.map(({ id }) => id)]),
+    [["This turn", ["b", "d"]], ["Until end of turn 6", ["e"]], ["Until your next turn", ["c"]], ["Ongoing", ["a"]]]);
+  const lane = (...cards) => [{ key: "l", cards }];
+  const model = { player: { id: "seat:0" }, battlefield: [lane(card("mine", [card("aura")]))], opponents: [
+    { id: "seat:1", battlefield: [lane(card("theirs"))] }, { id: "seat:2", battlefield: [lane()], out: true }, { id: "seat:3" }] };
+  assert.equal(effectBoard(model, fx("x", "turn", "This turn", { cards: ["theirs"] })), "seat:1");
+  assert.equal(effectBoard(model, fx("x", "turn", "This turn", { cards: ["aura"] })), null);
+  assert.equal(effectBoard(model, fx("x", "turn", "This turn", { source: { name: "S", id: "theirs" } })), "seat:1");
+  assert.equal(effectBoard(model, fx("x", "turn", "This turn", { seats: ["seat:2", "seat:1"] })), "seat:1");
+  assert.equal(effectBoard(model, fx("x", "turn", "This turn", { seats: ["seat:0"] })), null);
+  assert.equal(effectBoard(model, fx("x", "turn", "This turn", { seats: ["seat:3"] })), undefined);
+});
+
+test("effect marks group by glyph and tone in first-seen order", () => {
+  const fx = (id, mark) => ({ id, text: id, source: { name: "S" }, ends: "turn", endsLabel: "This turn", duration: "this turn", ...(mark ? { mark } : {}) });
+  const up = { icon: "up", tone: "good" }, lock = { icon: "lock", tone: "bad" };
+  const groups = markGroups([fx("a", up), fx("b", lock), fx("c", up), fx("d")]);
+  assert.deepEqual(groups.map((g) => [g.key, g.effects.map((e) => e.id)]), [["up:good", ["a", "c"]], ["lock:bad", ["b"]], ["more:neutral", ["d"]]]);
 });

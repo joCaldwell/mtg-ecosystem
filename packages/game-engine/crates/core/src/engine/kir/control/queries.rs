@@ -348,6 +348,7 @@ fn bound_set(
 ) -> Result<Vec<ObjectId>, String> {
     let mut owners = vec![];
     let mut rest = bound_values(task, filter)?;
+    let excluded = super::pool_exclusions(task, &mut rest)?;
     rest.0.retain(|atom| match atom {
         Atom::OwnedBy {
             player: PlayerExpr::Is {
@@ -360,6 +361,7 @@ fn bound_set(
         _ => true,
     });
     let mut objects = txn.kernel_set(txn.kernel_root()?, zone, &rest)?.0;
+    objects.retain(|object| !excluded.contains(object));
     for id in owners {
         let Some(Binding::Players(owners)) = task.bindings.get(&id) else {
             return Err("missing kernel owner binding".into());
@@ -567,6 +569,11 @@ fn control_amount(txn: &RulesTxn, task: &Task, amount: &Amount) -> Result<Quanti
         };
     }
     match amount {
+        // CR 705.2, 706.2: a coin flip or die roll an enclosing choice
+        // bound.
+        Amount::Var {
+            of: Ref::BoundVar { id },
+        } => bound_number(task, *id),
         Amount::Count { set } => Ok(Quantity::from(txn.control_objects(task, set)?.len() as i64)),
         // CR 608.2c: the players the control expression denotes now, as the
         // choice over them reads them.
@@ -719,7 +726,11 @@ fn kernel_request(txn: &RulesTxn, task: &Task) -> Result<Option<Decision<Rules>>
                     .map(|index| Candidate::Instruction { index })
                     .collect(),
             ),
-            ChoiceDomain::Objects { .. } | ChoiceDomain::Players { .. } => {
+            ChoiceDomain::Objects { .. }
+            | ChoiceDomain::Players { .. }
+            | ChoiceDomain::Value {
+                kind: ValueDomain::Coin { .. } | ValueDomain::Die { .. },
+            } => {
                 return Err("missing value choice node".into());
             }
         };

@@ -131,13 +131,12 @@ impl OperandClass {
         set.parts().iter().map(Self::set).collect()
     }
 
-    /// Every recipient part of a damage step (CR 120.2).
-    pub fn recipients(to: &DamageTo) -> Vec<Option<Self>> {
+    /// One recipient part of a damage step (CR 120.2).
+    pub fn recipient(to: &DamageTo) -> Option<Self> {
         match to {
-            DamageTo::Ref { who } => vec![Self::reference(who)],
-            DamageTo::Players { players } => vec![Self::player(players)],
-            DamageTo::Objects { set } => vec![Self::set(set)],
-            DamageTo::All { parts } => parts.iter().flat_map(Self::recipients).collect(),
+            DamageTo::Ref { who } => Self::reference(who),
+            DamageTo::Players { players } => Self::player(players),
+            DamageTo::Objects { set } => Self::set(set),
         }
     }
 }
@@ -260,6 +259,8 @@ const PLAYER_CLASSES: &[OperandClass] = &[
 const QUANTITY_CLASSES: &[OperandClass] = &[
     OperandClass::Fixed,
     OperandClass::AnnouncedX,
+    // CR 705.2, 706.2: a number an enclosing random choice bound.
+    OperandClass::Bound,
     OperandClass::Measure,
     OperandClass::StepResult,
     OperandClass::CostResult,
@@ -641,15 +642,15 @@ pub enum Evaluated<'a> {
         player: &'a PlayerExpr,
         amount: &'a Amount,
     },
+    /// CR 120.2, 120.4: each hit has its own amount.
     Damage {
         source: &'a Ref,
-        to: &'a DamageTo,
-        amount: &'a Amount,
+        hits: &'a [DamageHit],
     },
+    /// CR 122.6, 608.2c: each part has its own recipients, kind and
+    /// amount; the parts are one simultaneous placement.
     Counters {
-        on: &'a SetExpr,
-        counter: &'a CounterKind,
-        amount: &'a Amount,
+        parts: &'a [CounterPart],
     },
     ExistingCounters {
         on: &'a SetExpr,
@@ -720,12 +721,12 @@ pub enum Evaluated<'a> {
 }
 
 impl<'a> Evaluated<'a> {
-    /// The quantity read at step start, when the verb names one.
+    /// The quantity read at step start, when the verb names one. Damage
+    /// names one per hit (`Damage::hits`) and counters one per part
+    /// (`Counters::parts`), so they have none here.
     pub fn amount(&self) -> Option<&'a Amount> {
         match *self {
             Self::PlayerAmount { amount, .. }
-            | Self::Damage { amount, .. }
-            | Self::Counters { amount, .. }
             | Self::ExistingCounters { amount, .. }
             | Self::Tokens { count: amount, .. }
             | Self::PartitionLibrary { amount, .. } => Some(amount),
@@ -738,6 +739,8 @@ impl<'a> Evaluated<'a> {
             | Self::Counter { .. }
             | Self::Shuffle { .. }
             | Self::GrantPlay { .. }
+            | Self::Damage { .. }
+            | Self::Counters { .. }
             | Self::Play { .. } => None,
         }
     }
@@ -790,20 +793,27 @@ impl<'a> Evaluated<'a> {
                 }
                 out
             }
-            Self::Damage { source, to, amount } => {
+            Self::Damage { source, hits } => {
                 let mut out = vec![(slot(0), OperandClass::reference(source))];
-                out.extend(
-                    OperandClass::recipients(to)
-                        .into_iter()
-                        .map(|c| (slot(1), c)),
-                );
-                out.push((slot(2), OperandClass::amount(amount)));
+                for hit in hits {
+                    out.extend(
+                        hit.to
+                            .iter()
+                            .map(|to| (slot(1), OperandClass::recipient(to))),
+                    );
+                    out.push((slot(2), OperandClass::amount(&hit.amount)));
+                }
                 out
             }
-            Self::Counters { on, amount, .. } => vec![
-                (slot(0), OperandClass::set(on)),
-                (slot(1), OperandClass::amount(amount)),
-            ],
+            Self::Counters { parts } => parts
+                .iter()
+                .flat_map(|part| {
+                    [
+                        (slot(0), OperandClass::set(&part.on)),
+                        (slot(1), OperandClass::amount(&part.amount)),
+                    ]
+                })
+                .collect(),
             Self::ExistingCounters {
                 on,
                 players,
@@ -960,21 +970,8 @@ impl Verb {
             Self::LoseLife { player, amount } => {
                 Some((&LOSS, Evaluated::PlayerAmount { player, amount }))
             }
-            Self::Damage { source, to, amount } => {
-                Some((&DAMAGE, Evaluated::Damage { source, to, amount }))
-            }
-            Self::PutCounters {
-                on,
-                counter,
-                amount,
-            } => Some((
-                &COUNTERS,
-                Evaluated::Counters {
-                    on,
-                    counter,
-                    amount,
-                },
-            )),
+            Self::Damage { source, hits } => Some((&DAMAGE, Evaluated::Damage { source, hits })),
+            Self::PutCounters { parts } => Some((&COUNTERS, Evaluated::Counters { parts })),
             Self::AddExistingCounters {
                 on,
                 players,
@@ -1089,7 +1086,7 @@ pub fn distributes_player_actions(var: u32, body: &Node) -> bool {
                             .as_ref()
                             .is_none_or(|amount| amount.as_fixed().is_some())
                 }
-                Verb::Damage { amount, .. } => amount.as_fixed().is_some(),
+                Verb::Damage { hits, .. } => hits.iter().all(|hit| hit.amount.as_fixed().is_some()),
                 Verb::GainLife { player, amount }
                 | Verb::LoseLife { player, amount }
                 | Verb::Mill { player, amount, .. } => {
@@ -1321,5 +1318,25 @@ pub fn records_decision(node: &Node) -> bool {
         Node::Optional { chooser, .. } => !chooser.is_group(),
         Node::IfPays { .. } | Node::UnlessPays { .. } => true,
         _ => false,
+    }
+}
+
+/// CR 118.12, 608.2c: the decision step a later sibling's "if [player]
+/// does / doesn't" reads at `node`, with its address below `node`: the node
+/// itself, or the one decision step an `If` without an alternative
+/// performs when its condition holds ("If it's a permanent card, you may
+/// put it onto the battlefield. If you do, ..."). A non-empty address
+/// means a condition guards the decision; when it did not hold nothing was
+/// offered, so the checker admits only a positive "does" read of such a
+/// step (`condition:guarded_decision_negative`).
+pub fn decided_step(node: &Node) -> Option<(&Node, &'static [u32])> {
+    match node {
+        node if records_decision(node) => Some((node, &[])),
+        Node::If {
+            then,
+            otherwise: None,
+            ..
+        } if records_decision(then) => Some((then, &[0])),
+        _ => None,
     }
 }

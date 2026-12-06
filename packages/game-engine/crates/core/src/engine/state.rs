@@ -180,6 +180,12 @@ state_layout! {
         next_effect_id: u64,
         #[serde(default, skip_serializing_if = "triggers::is_zero")]
         next_damage_transaction_id: u64,
+        /// CR 705: the public record of resolved coin flips, oldest first:
+        /// this turn's and the previous turn's. No rule reads it.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        random_outcomes: Vec<random_outcomes::RandomOutcomeRecord>,
+        #[serde(default, skip_serializing_if = "triggers::is_zero")]
+        next_random_outcome: u64,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         pending_triggers: Vec<PendingTrigger>,
         /// CR 106.6, 603.7e, 608.2h: the last-known facts of a departed

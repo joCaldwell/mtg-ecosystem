@@ -53,14 +53,22 @@ impl Walk<'_, '_> {
                 }
                 Ok(Tiers::SEARCH_HOSTING)
             }
-            Evaluated::Damage { source, to, amount } => {
-                self.audit_evaluated_damage(source, to, amount)
+            Evaluated::Damage { source, hits } => self.audit_evaluated_damage(source, hits),
+            // CR 122.6, 608.2c: the placement is as hosted as its least
+            // hosted part.
+            Evaluated::Counters { parts } => {
+                let mut tiers = Tiers::HOSTING;
+                for CounterPart {
+                    on,
+                    counter,
+                    amount,
+                } in parts
+                {
+                    self.audit_quantity(amount)?;
+                    tiers = tiers.meet(self.audit_evaluated_counters(on, counter, amount)?);
+                }
+                Ok(tiers)
             }
-            Evaluated::Counters {
-                on,
-                counter,
-                amount,
-            } => self.audit_evaluated_counters(on, counter, amount),
             // CR 701.34a: the chosen permanents and players (both bound by
             // enclosing choices) get a fixed number more of each kind.
             Evaluated::ExistingCounters { amount, .. } => {
@@ -95,8 +103,9 @@ impl Walk<'_, '_> {
                 Ok(Tiers::EXECUTES)
             }
             // CR 611.2a-b, 400.7: the permission names only the exact exiled
-            // successors of an earlier step and lasts through a stated turn
-            // or while that card remains exiled.
+            // successors of an earlier step and lasts through a stated turn,
+            // while that card remains exiled, or for as long as a bound on
+            // the source or its controller holds.
             Evaluated::GrantPlay {
                 what,
                 action,
@@ -108,10 +117,14 @@ impl Walk<'_, '_> {
                         zone: ResultZone::Exile,
                         ..
                     }
-                ) && matches!(
-                    until,
-                    Until::EndOfTurn | Until::EndOfControllerNextTurn | Until::Indefinite
-                );
+                ) && match until {
+                    Until::EndOfTurn | Until::EndOfControllerNextTurn | Until::Indefinite => true,
+                    Until::AsLongAs { cond } => {
+                        self.audit_play_permission_bound(cond)?;
+                        true
+                    }
+                    _ => false,
+                };
                 let graveyard = *until == Until::EndOfTurn
                     && match what {
                         SetExpr::One {
@@ -413,12 +426,58 @@ impl Walk<'_, '_> {
     /// CR 120.1-120.3, 608.2b, 608.2h: the source deals damage to every
     /// recipient in one event. A recipient that is not a player, planeswalker
     /// or creature cannot be dealt damage.
-    fn audit_evaluated_damage(
+    fn audit_evaluated_damage(&self, source: &Ref, hits: &[DamageHit]) -> Result<Tiers, KirError> {
+        if hits.is_empty() {
+            return kind("empty damage hits");
+        }
+        let mut tiers = Tiers::SEARCH_HOSTING;
+        for DamageHit { to, amount } in hits {
+            self.audit_quantity(amount)?;
+            self.audit_damage_source(source, amount)?;
+            if to.is_empty() {
+                return kind("empty damage recipients");
+            }
+            for part in to {
+                self.audit_damage_part(part)?;
+            }
+            // CR 115.3: every hit must be a reviewed directed path for the
+            // step to keep Search and Hosting.
+            if !self.reviewed_damage_hit(source, to, amount)? {
+                tiers = Tiers::EXECUTES;
+            }
+        }
+        Ok(tiers)
+    }
+
+    fn reviewed_damage_hit(
         &self,
         source: &Ref,
-        to: &DamageTo,
+        to: &[DamageTo],
         amount: &Amount,
-    ) -> Result<Tiers, KirError> {
+    ) -> Result<bool, KirError> {
+        if *source != Ref::Source || !amount.as_fixed().is_some_and(|n| *n >= Quantity::from(1)) {
+            return Ok(false);
+        }
+        Ok(match to {
+            [
+                DamageTo::Ref {
+                    who: Ref::Target { slot },
+                },
+            ] => self.reviewed_damage_target(*slot)?,
+            [
+                DamageTo::Ref {
+                    who:
+                        Ref::Controller { .. }
+                        | Ref::EventPlayer {
+                            role: EventPlayerRole::ActivatingPlayer,
+                        },
+                },
+            ] => true,
+            _ => false,
+        })
+    }
+
+    fn audit_damage_source(&self, source: &Ref, amount: &Amount) -> Result<(), KirError> {
         match source {
             Ref::Source | Ref::BoundVar { .. } => {}
             Ref::Target { slot } if self.creature_target(*slot)? => {}
@@ -462,39 +521,7 @@ impl Walk<'_, '_> {
             }
             _ => return unaudited("damage source"),
         }
-        let parts = match to {
-            DamageTo::All { parts } => parts.as_slice(),
-            part => std::slice::from_ref(part),
-        };
-        if parts.is_empty() {
-            return kind("empty damage recipients");
-        }
-        for part in parts {
-            self.audit_damage_part(part)?;
-        }
-        if *source == Ref::Source {
-            if let DamageTo::Ref {
-                who: Ref::Target { slot },
-            } = to
-                && amount.as_fixed().is_some_and(|n| *n >= Quantity::from(1))
-                && self.reviewed_damage_target(*slot)?
-            {
-                return Ok(Tiers::SEARCH_HOSTING);
-            }
-            if matches!(
-                to,
-                DamageTo::Ref {
-                    who: Ref::Controller { .. }
-                        | Ref::EventPlayer {
-                            role: EventPlayerRole::ActivatingPlayer
-                        }
-                }
-            ) && amount.as_fixed().is_some_and(|n| *n >= Quantity::from(1))
-            {
-                return Ok(Tiers::SEARCH_HOSTING);
-            }
-        }
-        Ok(Tiers::EXECUTES)
+        Ok(())
     }
 
     /// The target domains whose directed-damage path earned Search and Hosting.
@@ -529,13 +556,7 @@ impl Walk<'_, '_> {
     fn audit_damage_part(&self, part: &DamageTo) -> Result<(), KirError> {
         match part {
             DamageTo::Ref { who } => self.audit_damage_ref(who),
-            DamageTo::Players { players } => {
-                self.audit_evaluated_player(players)?;
-                match players {
-                    PlayerExpr::Is { who } => self.audit_damage_ref(who),
-                    _ => Ok(()),
-                }
-            }
+            DamageTo::Players { players } => self.audit_evaluated_player(players),
             DamageTo::Objects { set } => match set {
                 SetExpr::One { object } => self.audit_damage_ref(object),
                 SetExpr::Matching {
@@ -545,9 +566,13 @@ impl Walk<'_, '_> {
                 SetExpr::Pool {
                     pool: Ref::BoundVar { .. } | Ref::StepResult { .. },
                 } => Ok(()),
+                // CR 120.2: one object part of a hit can join sets of
+                // different shapes; each must be a damage recipient set.
+                SetExpr::Union { parts } => parts.iter().try_for_each(|set| {
+                    self.audit_damage_part(&DamageTo::Objects { set: set.clone() })
+                }),
                 _ => unaudited("set damage recipient"),
             },
-            DamageTo::All { .. } => unaudited("nested damage recipients"),
         }
     }
 
@@ -719,12 +744,17 @@ impl Walk<'_, '_> {
     }
 }
 
-/// CR 120.3: a board set whose every member can be dealt damage.
+/// CR 120.3: a board set whose every member can be dealt damage. A
+/// conjunct proves it for the whole filter; a disjunction needs every
+/// alternative to prove it (CR 120.1a, 120.3h: battles are not admitted).
 fn damageable_set(filter: &Pred) -> bool {
     let damageable = |kind: &CardKind| matches!(kind, CardKind::Creature | CardKind::Planeswalker);
     filter.0.iter().any(|atom| match atom {
         Atom::Type { kind } => damageable(kind),
         Atom::AnyType { kinds } => !kinds.is_empty() && kinds.iter().all(damageable),
+        Atom::AnyOf { alternatives } => {
+            !alternatives.is_empty() && alternatives.iter().all(damageable_set)
+        }
         _ => false,
     })
 }

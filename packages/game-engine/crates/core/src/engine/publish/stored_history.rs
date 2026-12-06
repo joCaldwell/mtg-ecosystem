@@ -251,6 +251,8 @@ pub struct StoredViewData {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(in crate::engine) effects:
         Vec<VisibleEffect<super::HandleId<b'e'>, super::StoredObjectHandle>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    random_outcomes: Vec<RandomOutcome>,
     pub(in crate::engine) combat: Vec<VisibleAttacker<super::StoredObjectHandle>>,
     pub(in crate::engine) viewer: PlayerId,
     pub(in crate::engine) active: Option<PlayerId>,
@@ -348,6 +350,7 @@ impl From<PermittedView> for StoredPermittedView {
             known_library_positions,
             revealed_library_cards,
             revealed_face_down,
+            random_outcomes,
             sacrifice_choices,
             setup,
             effects,
@@ -382,6 +385,7 @@ impl From<PermittedView> for StoredPermittedView {
                 known_library_positions,
                 revealed_library_cards,
                 revealed_face_down,
+                random_outcomes,
                 sacrifice_choices: sacrifice_choices
                     .iter()
                     .map(|(p, h)| (*p, h.into()))
@@ -432,6 +436,7 @@ impl StoredPermittedView {
             known_library_positions,
             revealed_library_cards,
             revealed_face_down,
+            random_outcomes,
             sacrifice_choices,
             setup,
             effects: _,
@@ -510,6 +515,7 @@ impl StoredPermittedView {
                 known_library_positions,
                 revealed_library_cards,
                 revealed_face_down,
+                random_outcomes,
                 sacrifice_choices,
                 setup,
                 effects,
@@ -551,6 +557,7 @@ impl StoredPermittedView {
             known_library_positions,
             revealed_library_cards,
             revealed_face_down,
+            random_outcomes,
             sacrifice_choices,
             setup,
             effects,
@@ -571,6 +578,7 @@ impl StoredPermittedView {
             known_library_positions: known_library_positions.clone(),
             revealed_library_cards: revealed_library_cards.clone(),
             revealed_face_down: revealed_face_down.clone(),
+            random_outcomes: random_outcomes.clone(),
             sacrifice_choices: sacrifice_choices
                 .iter()
                 .map(|(p, h)| (*p, h.into()))
@@ -608,6 +616,7 @@ impl StoredPermittedView {
             known_library_positions,
             revealed_library_cards,
             revealed_face_down,
+            random_outcomes,
             sacrifice_choices,
             setup,
             effects,
@@ -628,6 +637,7 @@ impl StoredPermittedView {
             known_library_positions: positions,
             revealed_library_cards: revealed,
             revealed_face_down: departed,
+            random_outcomes: flips,
             sacrifice_choices: sc,
             setup: s,
             effects: e,
@@ -647,6 +657,7 @@ impl StoredPermittedView {
             && positions == known_library_positions
             && revealed == revealed_library_cards
             && departed == revealed_face_down
+            && flips == random_outcomes
             && sc
                 .iter()
                 .map(|(p, h)| (*p, ObjectHandle::from(h)))

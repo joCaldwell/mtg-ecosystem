@@ -101,7 +101,7 @@ impl RulesTxn {
     }
 
     #[inline]
-    fn activation_limit(
+    pub(super) fn activation_limit(
         &self,
         source: ObjectId,
         face: CardFace,
@@ -387,7 +387,7 @@ fn validate_activation_uses(txn: &RulesTxn) -> Result<(), String> {
     }
     Ok(())
 }
-fn activation_limit(
+pub(super) fn activation_limit(
     txn: &RulesTxn,
     source: ObjectId,
     face: CardFace,
@@ -627,6 +627,7 @@ fn announce_ability(
         target_update: None,
         target_triggers: vec![],
         mode_mask: None,
+        mode_condition: None,
         hybrid_colors: vec![],
         cost_lock,
         selected_additional_costs: None,

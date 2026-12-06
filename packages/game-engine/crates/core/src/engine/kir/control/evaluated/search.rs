@@ -15,6 +15,9 @@ use mtg_contracts::kir::{SearchSpec, SelectionZone};
 pub(in crate::engine::kir::control) struct SearchProgress {
     pub(in crate::engine::kir::control) chooser: PlayerId,
     from: SelectionZone,
+    /// CR 608.2h: the most cards the search may find, determined once when
+    /// it began and read from here for the rest of the search.
+    maximum: u32,
     phase: SearchPhase,
 }
 
@@ -90,9 +93,10 @@ impl RulesTxn {
         task: Task,
         chooser: PlayerId,
         from: SelectionZone,
+        maximum: u32,
         phase: SearchPhase,
     ) -> Result<(), String> {
-        suspend_search(self, task, chooser, from, phase)
+        suspend_search(self, task, chooser, from, maximum, phase)
     }
 
     #[inline]
@@ -118,9 +122,10 @@ impl RulesTxn {
         &mut self,
         task: Task,
         chooser: PlayerId,
+        maximum: u32,
         found: Vec<ObjectId>,
     ) -> Result<(), String> {
-        complete_search(self, task, chooser, found)
+        complete_search(self, task, chooser, maximum, found)
     }
 
     #[inline]
@@ -148,10 +153,11 @@ impl RulesTxn {
         &mut self,
         task: Task,
         chooser: PlayerId,
+        maximum: u32,
         search: &SearchSpec,
         found: Vec<ObjectId>,
     ) -> Result<(), String> {
-        route_found_cards(self, task, chooser, search, found)
+        route_found_cards(self, task, chooser, maximum, search, found)
     }
 
     /// CR 701.23a, e, 110.2, 303.4f, 614.1c, 903.9b: move the (already
@@ -189,11 +195,12 @@ impl RulesTxn {
         &mut self,
         task: Task,
         chooser: PlayerId,
+        maximum: u32,
         search: &SearchSpec,
         found: Vec<ObjectId>,
         answers: EntryAnswers,
     ) -> Result<(), String> {
-        continue_search_entry(self, task, chooser, search, found, answers)
+        continue_search_entry(self, task, chooser, maximum, search, found, answers)
     }
 
     #[inline]
@@ -260,16 +267,28 @@ fn begin_search(
             );
         }
     };
-    let bounds = txn.search_bounds(chooser, search)?;
+    // CR 608.2h: a counted maximum ("up to X ..., where X is the number of
+    // lands you control") is determined once, now, and kept for the search.
+    // An absent operand counts nothing, so the search finds nothing.
+    let maximum = match txn.evaluated_amount(&task, &search.maximum)? {
+        Resolved::Present(count) => RulesTxn::search_count(&count),
+        Resolved::Absent(_) => 0,
+    };
+    let bounds = txn.search_bounds(chooser, search, maximum)?;
     // CR 701.23a, d: nothing to choose when every card must be found,
-    // including from an empty library.
+    // including from an empty library. A search for zero cards finds none;
+    // its maximum is public, so skipping the choice reveals nothing.
+    if maximum == 0 {
+        return txn.complete_search(task, chooser, maximum, vec![]);
+    }
     if !bounds.needs_choice() {
-        return txn.complete_search(task, chooser, bounds.candidates);
+        return txn.complete_search(task, chooser, maximum, bounds.candidates);
     }
     txn.suspend_search(
         task,
         chooser,
         search.from,
+        maximum,
         SearchPhase::Pick { found: vec![] },
     )
 }
@@ -308,12 +327,14 @@ fn suspend_search(
     mut task: Task,
     chooser: PlayerId,
     from: SelectionZone,
+    maximum: u32,
     phase: SearchPhase,
 ) -> Result<(), String> {
     task.stage = Stage::Step(StepProgress::Search {
         search: SearchProgress {
             chooser,
             from,
+            maximum,
             phase,
         },
     });
@@ -335,7 +356,7 @@ fn search_request(
     };
     Ok(match &progress.phase {
         SearchPhase::Pick { found } => {
-            let mut bounds = txn.search_bounds(chooser, search)?;
+            let mut bounds = txn.search_bounds(chooser, search, progress.maximum)?;
             if let Some(group) = &search.group {
                 txn.grouped_search_offer(chooser, group, found, &mut bounds)?;
             }
@@ -369,6 +390,7 @@ fn step_search(txn: &mut RulesTxn, task: Task, progress: SearchProgress) -> Resu
     let SearchProgress {
         chooser,
         from,
+        maximum,
         phase,
     } = progress;
     let input = txn.rules_mut().pending.take();
@@ -388,14 +410,20 @@ fn step_search(txn: &mut RulesTxn, task: Task, progress: SearchProgress) -> Resu
             let chosen = input.ok_or("missing search choice")?.objects()?;
             let stop = chosen.is_empty();
             found.extend(chosen);
-            let bounds = txn.search_bounds(chooser, &search)?;
+            let bounds = txn.search_bounds(chooser, &search, maximum)?;
             if !txn.valid_search_answer(chooser, &search, &bounds, &found)? {
                 return Err("invalid search answer".into());
             }
             if search.group.is_some() && !stop && found.len() < bounds.maximum {
-                return txn.suspend_search(task, chooser, from, SearchPhase::Pick { found });
+                return txn.suspend_search(
+                    task,
+                    chooser,
+                    from,
+                    maximum,
+                    SearchPhase::Pick { found },
+                );
             }
-            txn.complete_search(task, chooser, found)
+            txn.complete_search(task, chooser, maximum, found)
         }
         SearchPhase::Split { mut found } => {
             let chosen = input.ok_or("missing search split")?.object()?;
@@ -403,7 +431,7 @@ fn step_search(txn: &mut RulesTxn, task: Task, progress: SearchProgress) -> Resu
                 Some(index) => found.swap(0, index),
                 None => return Err("search split answer is outside the found cards".into()),
             }
-            txn.route_found_cards(task, chooser, &search, found.to_vec())
+            txn.route_found_cards(task, chooser, maximum, &search, found.to_vec())
         }
         SearchPhase::Settle { found } => {
             txn.settle_found_cards(&task, chooser, &search, &found, &EntryAnswers::default())
@@ -421,7 +449,7 @@ fn step_search(txn: &mut RulesTxn, task: Task, progress: SearchProgress) -> Resu
                     &mut answers.revealed,
                 )?;
             }
-            txn.continue_search_entry(task, chooser, &search, found, answers)
+            txn.continue_search_entry(task, chooser, maximum, &search, found, answers)
         }
     }
 }
@@ -429,6 +457,7 @@ fn complete_search(
     txn: &mut RulesTxn,
     task: Task,
     chooser: PlayerId,
+    maximum: u32,
     found: Vec<ObjectId>,
 ) -> Result<(), String> {
     let search = txn.search_operands(&task)?.1.clone();
@@ -473,12 +502,13 @@ fn complete_search(
             task,
             chooser,
             search.from,
+            maximum,
             SearchPhase::Split {
                 found: [*first, *second],
             },
         );
     }
-    txn.route_found_cards(task, chooser, &search, found)
+    txn.route_found_cards(task, chooser, maximum, &search, found)
 }
 
 fn order_found_cards(
@@ -525,13 +555,27 @@ fn route_found_cards(
     txn: &mut RulesTxn,
     task: Task,
     chooser: PlayerId,
+    maximum: u32,
     search: &SearchSpec,
     found: Vec<ObjectId>,
 ) -> Result<(), String> {
     if RulesTxn::search_enters(&search.to) {
-        txn.continue_search_entry(task, chooser, search, found, EntryAnswers::default())
+        txn.continue_search_entry(
+            task,
+            chooser,
+            maximum,
+            search,
+            found,
+            EntryAnswers::default(),
+        )
     } else {
-        txn.suspend_search(task, chooser, search.from, SearchPhase::Settle { found })
+        txn.suspend_search(
+            task,
+            chooser,
+            search.from,
+            maximum,
+            SearchPhase::Settle { found },
+        )
     }
 }
 
@@ -645,6 +689,7 @@ fn continue_search_entry(
     txn: &mut RulesTxn,
     task: Task,
     chooser: PlayerId,
+    maximum: u32,
     search: &SearchSpec,
     found: Vec<ObjectId>,
     answers: EntryAnswers,
@@ -658,6 +703,7 @@ fn continue_search_entry(
             task,
             chooser,
             search.from,
+            maximum,
             SearchPhase::Entry { found, answers },
         );
     }
@@ -731,13 +777,24 @@ fn validate_search(txn: &RulesTxn, task: &Task, progress: &SearchProgress) -> Re
     let chooser = progress.chooser;
     let live = txn.is_live(chooser);
     let invalid = || "snapshot search continuation invariant".to_owned();
-    if txn.captured_chooser(task, player)? != Some(chooser) || search.from != progress.from {
+    // CR 608.2h: a printed maximum is locked as printed. A counted one was
+    // determined when the search began; a search for zero cards never waits.
+    let maximum = progress.maximum;
+    let locked = match search.maximum.as_fixed() {
+        Some(printed) => printed.to_u32() == Some(maximum),
+        None => maximum > 0,
+    };
+    if txn.captured_chooser(task, player)? != Some(chooser)
+        || search.from != progress.from
+        || !locked
+    {
         return Err(invalid());
     }
+    let locked = mtg_contracts::kir::Amount::fixed(i64::from(maximum));
     let valid_found =
-        |found: &[ObjectId]| txn.valid_looked(txn.kernel_root()?, chooser, found, &search.maximum);
+        |found: &[ObjectId]| txn.valid_looked(txn.kernel_root()?, chooser, found, &locked);
     let bounds = live
-        .then(|| txn.search_bounds(chooser, search))
+        .then(|| txn.search_bounds(chooser, search, maximum))
         .transpose()?;
     let lawful_answer = |found: &[ObjectId]| match &bounds {
         Some(bounds) => txn.valid_search_answer(chooser, search, bounds, found),
@@ -745,17 +802,12 @@ fn validate_search(txn: &RulesTxn, task: &Task, progress: &SearchProgress) -> Re
     };
     let valid = match &progress.phase {
         SearchPhase::Pick { found } => {
-            !search.random
-                && bounds.as_ref().is_none_or(|bounds| bounds.needs_choice())
+            bounds.as_ref().is_none_or(|bounds| bounds.needs_choice())
                 && (found.is_empty()
                     || (search.group.is_some()
                         && match &bounds {
                             Some(bounds) => found.len() < bounds.maximum,
-                            None => search
-                                .maximum
-                                .as_fixed()
-                                .and_then(Quantity::to_u32)
-                                .is_some_and(|max| found.len() < max as usize),
+                            None => found.len() < maximum as usize,
                         }
                         && lawful_answer(found)?))
         }
@@ -781,12 +833,6 @@ fn validate_search(txn: &RulesTxn, task: &Task, progress: &SearchProgress) -> Re
                 && found.windows(2).all(|w| w[0] < w[1])
         }
         SearchPhase::Entry { found, answers } => {
-            let maximum = search
-                .maximum
-                .as_fixed()
-                .and_then(Quantity::to_u32)
-                .ok_or("search maximum has no audited evaluation")?
-                as usize;
             // Found cards stay in their origin zone until entry choices
             // finish. Host and other entry answers are saved separately.
             RulesTxn::search_enters(&search.to)
@@ -795,7 +841,7 @@ fn validate_search(txn: &RulesTxn, task: &Task, progress: &SearchProgress) -> Re
                     || order_found_cards(txn, search, found.clone()) == *found)
                 && txn.valid_entry_answers(
                     chooser,
-                    maximum,
+                    maximum as usize,
                     RulesTxn::entry_cards(&search.to, found),
                     &answers.hosts,
                     &answers.paid,

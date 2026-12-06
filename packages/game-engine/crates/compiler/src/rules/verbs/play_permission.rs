@@ -84,7 +84,7 @@ pub(super) fn lower(
     let ast::PlayerRef::You(_) = **who else {
         return Err(operand("play_permission_holder", variant(&**who)));
     };
-    let until = until(duration)?;
+    let until = until(cx, duration)?;
     let action = match action {
         ast::CardPlayInstructionAction::Play => kir::PlayAction::Play,
         ast::CardPlayInstructionAction::Cast => kir::PlayAction::Cast,
@@ -105,13 +105,11 @@ pub(super) fn lower(
     if !own_library {
         return Err(operand("play_permission_subject", "not_own_library"));
     }
-    if let ast::EffectGrantPlayPermissionDuration::AsLongAs(remains) = &**duration {
-        let ast::Condition::Remains(remains) = &*remains.condition else {
-            unreachable!("until() admits only a remains-in-exile condition");
-        };
-        if card_result::movement_mention(&remains.what, kir::ResultZone::Exile).is_none() {
-            return Err(operand("play_permission_duration", "remains_subject"));
-        }
+    if let ast::EffectGrantPlayPermissionDuration::AsLongAs(bound) = &**duration
+        && let ast::Condition::Remains(remains) = &*bound.condition
+        && card_result::movement_mention(&remains.what, kir::ResultZone::Exile).is_none()
+    {
+        return Err(operand("play_permission_duration", "remains_subject"));
     }
     Ok(cx.act(Verb::GrantPlay {
         what: set,
@@ -176,8 +174,11 @@ fn from_graveyard(
     }))
 }
 
-/// CR 514.2, 611.2a: the permission's end.
-fn until(duration: &ast::EffectGrantPlayPermissionDuration) -> Result<kir::Until, Failure> {
+/// CR 514.2, 611.2a-b: the permission's end.
+fn until(
+    cx: &StepCx<'_>,
+    duration: &ast::EffectGrantPlayPermissionDuration,
+) -> Result<kir::Until, Failure> {
     use ast::EffectGrantPlayPermissionDuration as D;
     match duration {
         D::ThisTurn(_) | D::EndOfTurn(_) => Ok(kir::Until::EndOfTurn),
@@ -192,7 +193,11 @@ fn until(duration: &ast::EffectGrantPlayPermissionDuration) -> Result<kir::Until
             {
                 Ok(kir::Until::Indefinite)
             }
-            other => Err(operand("play_permission_duration", variant(other))),
+            // CR 611.2b: a bound on the source or its controller ("for as
+            // long as you control [this]"), never on the permitted card.
+            other => continuous::as_long_as(cx, other, None)
+                .map(|cond| kir::Until::AsLongAs { cond })
+                .ok_or_else(|| operand("play_permission_duration", variant(other))),
         },
         other => Err(operand("play_permission_duration", variant(other))),
     }

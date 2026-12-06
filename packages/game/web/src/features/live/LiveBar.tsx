@@ -1,0 +1,274 @@
+import { useEffect, useState, type ReactNode } from 'react';
+import {
+  TableBar, TableBarBack, TableBarButton, TableBarChip, TableBarLabel, TableBarPrimary, TableBarPrimaryMore, TableBarRule, TableBarStatus,
+  TableMenu, TableSteps, useTableMenu, type TableMenuItem, type TableStep,
+} from '@multiverse/game-ui';
+import {
+  COMBAT_STEPS, CONDITION_LABELS, STOP_STEPS, presetName, stepName, stopConditionOf, toggleStop, yieldLabel,
+  type PriorityStops, type PriorityYield, type StopStep, type TurnStep,
+} from '../../decisions/priority-stops.ts';
+import { StopsDialog, type StopsRules } from './StopsDialog.tsx';
+import styles from './LiveBar.module.css';
+
+/** The way out of the game: a link where the host has one, and the same
+ * place as a command for the ⋯ menu. */
+export interface LiveBack {
+  readonly label: string;
+  readonly href?: string | undefined;
+  readonly go: () => void;
+}
+
+/** One row of Pass ▾: a yield, Always pass for the top trigger, or Full
+ * control this turn, each with its letter. */
+export interface PassOffer {
+  readonly id: string;
+  readonly group: 'yield' | 'rule' | 'full';
+  readonly label: string;
+  readonly key: string;
+  readonly media?: ReactNode;
+  readonly onSelect: () => void;
+}
+
+/** What the bar's middle offers now: Pass (Space), named for what it
+ * answers, with its offers; a yield in force with its Cancel; or what the
+ * table waits on. `cue` marks a move that just became the viewer's. */
+export type LivePrimary =
+  | { readonly kind: 'pass'; /** The decision it answers: a new one starts closed. */ readonly id: string; readonly label: string;
+    readonly onPass: () => void; readonly disabled: boolean; readonly offers: readonly PassOffer[] }
+  | { readonly kind: 'yield'; readonly held: PriorityYield; readonly onCancel: () => void }
+  | { readonly kind: 'status'; readonly text: ReactNode; readonly title?: string | undefined;
+    /** Another seat acts: the bar takes its colour. */
+    readonly seat?: number | undefined; readonly busy?: boolean | undefined;
+    /** The viewer's own decision, answered in the row above the hand. */
+    readonly move?: string | undefined };
+
+/** What the client passed for the viewer: the ↷ chip and its list. */
+export interface LivePassed {
+  /** Passes under the running yield, or null with none. */
+  readonly running: number | null;
+  /** The last thing passed this turn, for the chip without a yield. */
+  readonly last: { readonly name: string; readonly media?: ReactNode; readonly times: number; readonly title: string } | null;
+  readonly entries: readonly {
+    readonly id: string; readonly name: string; readonly sub: string; readonly media?: ReactNode;
+    readonly action?: { readonly label: string; readonly run: () => void } | undefined;
+  }[];
+}
+
+const TURN: readonly TurnStep[] = ['untap', 'upkeep', 'draw', 'precombat_main', ...COMBAT_STEPS, 'postcombat_main', 'end', 'cleanup'];
+const LABELS: Record<StopStep, string> = {
+  upkeep: 'Upkeep', draw: 'Draw', precombat_main: 'Main', beginning_combat: 'Begin', declare_attackers: 'Attack',
+  declare_blockers: 'Block', first_strike_damage: 'First strike', combat_damage: 'Damage', end_combat: 'End',
+  postcombat_main: 'Main 2', end: 'End',
+};
+
+/** The live table's one top bar, built like the playtester's: the way back;
+ * the turn with its steps, where a dot marks a stop for this side of the
+ * turn and a click toggles it, and Combat ▾ holds combat's stops; the
+ * primary command with what was passed; then Log, Effects, Settings and ⋯.
+ * Combat opens into its steps while it lasts. */
+export function LiveBar({ turn, owner, step, own, setup, firstStrike, stops, onStopsChange, rules, primary, passed, notice, full, onCancelFull,
+  back, log, effects, effectMarks, onEffectMarksChange, effectsAuto, onEffectsAutoChange, moveSound, onMoveSoundChange, menu, menuNote }: {
+  readonly turn: number;
+  /** Whose turn it is, as the bar says it, such as "Your turn". */
+  readonly owner: string;
+  readonly step: TurnStep;
+  /** The viewer takes this turn: the track shows its own-turn stops. */
+  readonly own: boolean;
+  /** Opening hands: no step is current yet. */
+  readonly setup: boolean;
+  /** This combat has a first-strike damage step. */
+  readonly firstStrike: boolean;
+  readonly stops: PriorityStops;
+  readonly onStopsChange: (stops: PriorityStops) => void;
+  /** The trigger rules, listed and edited in the stops dialog. */
+  readonly rules: StopsRules;
+  readonly primary: LivePrimary;
+  readonly passed?: LivePassed | null | undefined;
+  /** Why the table stopped although something would have passed, such as
+   * "Targets your Isamaru". */
+  readonly notice?: { readonly text: string; readonly media?: ReactNode } | null | undefined;
+  /** Full control: every priority stops. */
+  readonly full?: boolean | undefined;
+  /** Ends Full control this turn: the chip is then its button. */
+  readonly onCancelFull?: (() => void) | null | undefined;
+  readonly back?: LiveBack | undefined;
+  /** The Log and Effects drawers share the table's side panel. */
+  readonly log: { readonly open: boolean; readonly id: string; readonly onToggle: () => void };
+  readonly effects: { readonly count: number; readonly open: boolean; readonly id: string; readonly onToggle: () => void };
+  readonly effectMarks: boolean;
+  readonly onEffectMarksChange?: ((on: boolean) => void) | undefined;
+  readonly effectsAuto: boolean;
+  readonly onEffectsAutoChange: (on: boolean) => void;
+  readonly moveSound?: boolean | undefined;
+  readonly onMoveSoundChange?: ((on: boolean) => void) | undefined;
+  /** The host's session commands for ⋯, such as Release seat. */
+  readonly menu: readonly TableMenuItem[];
+  /** A line above them, such as the connection. */
+  readonly menuNote?: ReactNode;
+}) {
+  const side = own ? 'own' as const : 'others' as const;
+  const at = setup ? -1 : TURN.indexOf(step);
+  const combat = !setup && (COMBAT_STEPS as readonly string[]).includes(step);
+  const [editing, setEditing] = useState(false);
+  const dot = (on: boolean) => on ? <span className={styles.dot} /> : null;
+  const item = (s: StopStep): TableStep => {
+    const on = stops[side].includes(s);
+    return { id: s, label: LABELS[s], name: stepName(s), current: TURN.indexOf(s) === at, passed: TURN.indexOf(s) < at, marker: dot(on), pressed: on,
+      title: `${stepName(s)}: ${on ? 'stop here' : 'pass with an empty stack'} on ${own ? 'your turn' : "others' turns"}. Click to change.` };
+  };
+  const combatStops = useTableMenu();
+  const combatMenu = { label: `Combat stops: ${own ? 'your turn' : "others' turns"}`, ...combatStops.trigger };
+  const combatSome = COMBAT_STEPS.some((s) => stops[side].includes(s));
+  const steps: TableStep[] = [
+    ...STOP_STEPS.filter((s) => TURN.indexOf(s) < TURN.indexOf('beginning_combat')).map(item),
+    combat
+      ? { id: 'combat', label: 'Combat', partsLabel: 'Combat', menu: combatMenu,
+        parts: COMBAT_STEPS.filter((s) => s !== 'first_strike_damage' || firstStrike).map(item) }
+      : { id: 'combat', label: 'Combat', passed: at > TURN.indexOf('end_combat'), marker: dot(combatSome), menu: combatMenu },
+    ...STOP_STEPS.filter((s) => TURN.indexOf(s) > TURN.indexOf('end_combat')).map(item),
+  ];
+  const onStep = (id: string) => { if (id !== 'combat') onStopsChange(toggleStop(stops, side, id as StopStep)); };
+  const settings = useTableMenu();
+  const more = useTableMenu();
+  const passedMenu = useTableMenu();
+  const preset = presetName(stops);
+  const chip = passed && (passed.running !== null || passed.last) ? <>
+    <TableBarChip {...passedMenu.trigger}
+      aria-label={`Passed for you: ${passed.running ?? passed.last!.times}`} title={passed.running === null ? passed.last!.title : 'Passed for you'}
+      media={passed.running === null ? passed.last!.media : undefined}>
+      <span aria-hidden="true">↷</span>
+      {passed.running !== null ? passed.running : <>{passed.last!.name}{passed.last!.times > 1 && ` ×${passed.last!.times}`}</>}
+    </TableBarChip>
+    <TableMenu label="Passed for you" {...passedMenu.menu} items={passed.entries.length ? [
+      { kind: 'heading', id: 'passed', label: 'Passed for you · This turn' },
+      ...passed.entries.map((e): TableMenuItem => e.action
+        ? { kind: 'action', id: e.id, label: e.name, sub: e.sub, media: e.media, detail: e.action.label, detailTone: 'link', onSelect: e.action.run }
+        : { kind: 'text', id: e.id, label: e.name, sub: e.sub, media: e.media }),
+    ] : [{ kind: 'text', id: 'none', label: 'Nothing this turn' }]} />
+  </> : null;
+  return <>
+    <TableBar seat={primary.kind === 'status' ? primary.seat : undefined}
+      start={back && <LiveBackControl back={back} />}
+      center={<>
+        <TableBarLabel><span className={styles.turn}><span>Turn <b>{turn}</b></span><small>{owner}</small></span></TableBarLabel>
+        {full && (onCancelFull
+          ? <TableBarChip tone="warn" className={styles.full} aria-label="Full control this turn: cancel" title="Cancel Full control this turn"
+            onClick={onCancelFull}>Full control</TableBarChip>
+          : <TableBarChip tone="warn" className={styles.full}>Full control</TableBarChip>)}
+        <TableSteps label={own ? 'Steps of your turn: dots are your stops' : "Steps of this turn: dots are your stops on others' turns"} steps={steps} onStep={onStep} />
+        <TableBarRule />
+        {notice && <TableBarChip tone="warn" media={notice.media}>{notice.text}</TableBarChip>}
+        <Primary primary={primary} full={!!full} />
+        {chip}
+      </>}
+      end={<>
+        <TableBarButton icon="log" label="Log" aria-expanded={log.open} aria-controls={log.open ? log.id : undefined} onClick={log.onToggle} />
+        <TableBarButton icon="sparkle" label={`Effects: ${effects.count}`} title="Effects" badge={effects.count || undefined}
+          aria-expanded={effects.open} aria-controls={effects.open ? effects.id : undefined} onClick={effects.onToggle} />
+        <TableBarRule />
+        <TableBarButton icon="gear" label="Settings" {...settings.trigger} />
+        <TableBarButton icon="more" label="Game" {...more.trigger} />
+      </>} />
+    <TableMenu label={combatMenu.label} {...combatStops.menu} align="start" items={[
+      { kind: 'heading', id: 'combat', label: `Combat · ${own ? 'Your turn' : "Others' turns"}` },
+      ...COMBAT_STEPS.map((s): TableMenuItem => {
+        const on = stops[side].includes(s);
+        const condition = on ? stopConditionOf(side, s, stops) : null;
+        return { kind: 'switch', id: s, label: stepName(s), checked: on, onToggle: () => onStopsChange(toggleStop(stops, side, s)),
+          sub: condition === 'me' || condition === 'attacked' ? CONDITION_LABELS[condition] : undefined };
+      }),
+      { kind: 'separator', id: 'rule' },
+      { kind: 'action', id: 'all', label: 'All stops…', detail: preset, onSelect: () => setEditing(true) },
+    ]} />
+    <TableMenu label="Settings" {...settings.menu} variant="settings" items={[
+      { kind: 'heading', id: 'table', label: 'Table' },
+      ...(onEffectMarksChange ? [{ kind: 'switch', id: 'marks', label: 'Effect marks on cards and life', checked: effectMarks,
+        onToggle: () => onEffectMarksChange(!effectMarks) } as const] : []),
+      { kind: 'switch', id: 'auto', label: 'Open Effects when there are effects', checked: effectsAuto, onToggle: () => onEffectsAutoChange(!effectsAuto) },
+      ...(onMoveSoundChange ? [{ kind: 'switch', id: 'sound', label: "Sound when it's your move", checked: !!moveSound,
+        onToggle: () => onMoveSoundChange(!moveSound) } as const] : []),
+      { kind: 'separator', id: 'rule' },
+      { kind: 'heading', id: 'stops', label: 'Stops' },
+      { kind: 'action', id: 'edit', label: 'Edit all stops…', detail: preset, onSelect: () => setEditing(true) },
+    ]} />
+    <TableMenu label="Game" {...more.menu} note={menuNote} items={[
+      ...menu,
+      ...(back ? [{ kind: 'action', id: 'leave', label: 'Leave game', onSelect: back.go } as const] : []),
+    ]} />
+    {editing && <StopsDialog stops={stops} onChange={onStopsChange} rules={rules} current={setup ? null : { side, step }}
+      onClose={() => setEditing(false)} />}
+  </>;
+}
+
+/** The way back as the bar's start; also the whole bar before a table shows. */
+export function LiveBackControl({ back }: { readonly back: LiveBack }) {
+  return back.href !== undefined ? <TableBarBack label={back.label} href={back.href} /> : <TableBarBack label={back.label} onClick={back.go} />;
+}
+
+function Primary({ primary, full }: { primary: LivePrimary; full: boolean }) {
+  if (primary.kind === 'status') return <Status key={primary.move ?? 'wait'} primary={primary} />;
+  if (primary.kind === 'yield') return <TableBarStatus tone="good"
+    action={<button type="button" onClick={primary.onCancel} aria-label={`Cancel: ${yieldLabel(primary.held)}`}>Cancel</button>}>
+    {yieldLabel(primary.held)}
+  </TableBarStatus>;
+  return <PassPrimary key={primary.id} primary={primary} full={full} />;
+}
+
+/** True for a moment after mount: a move that just became the viewer's. */
+function useCue(on: boolean) {
+  const [cue, setCue] = useState(on);
+  useEffect(() => {
+    if (!cue) return;
+    const timer = setTimeout(() => setCue(false), 1200);
+    return () => clearTimeout(timer);
+  }, [cue]);
+  return cue;
+}
+
+function Status({ primary }: { primary: Extract<LivePrimary, { kind: 'status' }> }) {
+  const cue = useCue(primary.move !== undefined);
+  return <TableBarStatus busy={primary.busy} title={primary.title} seat={primary.seat !== undefined} cue={cue}>{primary.text}</TableBarStatus>;
+}
+
+/** Pass and its menu. Its own component, so the menu's open state ends
+ * whenever Pass gives way to a status or a yield, and each decision cues
+ * once. Y opens the menu from anywhere on the page but a text field. */
+function PassPrimary({ primary, full }: { primary: Extract<LivePrimary, { kind: 'pass' }>; full: boolean }) {
+  const offers = useTableMenu();
+  const { open, setOpen, menu } = offers;
+  const cue = useCue(true);
+  const offered = primary.offers.length > 0 && !primary.disabled;
+  useEffect(() => { if (open && !offered) setOpen(false); }, [open, offered, setOpen]);
+  useEffect(() => {
+    if (!offered) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key.toLowerCase() !== 'y' || e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented || e.repeat) return;
+      const target = e.target as HTMLElement | null;
+      if (target?.closest('input, textarea, select, [contenteditable=""], [contenteditable="true"], [role="menu"], [popover], dialog')) return;
+      e.preventDefault();
+      // From the trigger, as a keyboard open: focus enters the menu.
+      menu.anchor?.focus({ preventScroll: true });
+      menu.enter.current = 'first';
+      setOpen(true);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [offered, menu.enter, menu.anchor, setOpen]);
+  const group = (name: PassOffer['group']) => primary.offers.filter((o) => o.group === name).map((o): TableMenuItem => ({
+    kind: 'action', id: o.id, label: o.label, keys: [o.key], media: o.media, onSelect: o.onSelect,
+  }));
+  const yields = group('yield'), rule = group('rule'), control = group('full');
+  const items: TableMenuItem[] = [
+    ...(yields.length ? [{ kind: 'heading', id: 'until', label: 'Pass until' } as const, ...yields] : []),
+    ...(rule.length ? [{ kind: 'separator', id: 'rule-line' } as const, ...rule] : []),
+    ...(control.length ? [{ kind: 'separator', id: 'full-line' } as const, ...control] : []),
+  ];
+  return <>
+    <TableBarPrimary keys={['Space']} aria-keyshortcuts="Space" disabled={primary.disabled} onClick={primary.onPass} cue={cue}
+      tone={full ? 'warn' : undefined}>{primary.label}</TableBarPrimary>
+    {primary.offers.length > 0 && <>
+      <TableBarPrimaryMore label="Pass until" aria-keyshortcuts="Y" disabled={primary.disabled} tone={full ? 'warn' : undefined} {...offers.trigger} />
+      <TableMenu label="Pass until" {...offers.menu} items={items} />
+    </>}
+  </>;
+}

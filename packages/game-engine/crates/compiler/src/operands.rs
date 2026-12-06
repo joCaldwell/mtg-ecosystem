@@ -50,7 +50,7 @@ pub(crate) fn lower_damage_subject(
                     "unsupported damage source controller",
                 ));
             }
-            let mut pred = lower_type_predicate(filter, None, true, 0)?;
+            let mut pred = lower_type_predicate(filter)?;
             pred.0.push(Atom::ControlledBy {
                 player: PlayerExpr::you(Context::Triggered),
             });
@@ -65,13 +65,11 @@ pub(crate) fn lower_damage_subject(
 
 /// The type tree of a printed event filter before it becomes a [`Pred`]:
 /// fields conjunctive, `allOf` conjunctive and `anyOf` disjunctive
-/// (packages/oracle-parser/src/ast.ts ObjectFilter; CR 205.2b, 601.2i).
+/// (packages/oracle-parser/src/ast.ts ObjectFilter; CR 205.2b).
 enum TypeTerm {
     /// The empty conjunction: any object.
     Any,
-    Color(Color),
     Type(CardKind),
-    Subtype(String),
     NotType(CardKind),
     All(Vec<TypeTerm>),
     AnyOf(Vec<TypeTerm>),
@@ -79,28 +77,25 @@ enum TypeTerm {
 
 impl TypeTerm {
     /// The structural bound of a printed type predicate: depth 8 and 32
-    /// terms in all; a color stands alone at the root.
+    /// terms in all.
     fn bounded(&self) -> bool {
-        fn visit(t: &TypeTerm, depth: usize, remaining: &mut usize, root: bool) -> bool {
+        fn visit(t: &TypeTerm, depth: usize, remaining: &mut usize) -> bool {
             if depth > 8 || *remaining == 0 {
                 return false;
             }
             *remaining -= 1;
             match t {
-                TypeTerm::Color(_) => root,
                 TypeTerm::All(terms) | TypeTerm::AnyOf(terms) => {
-                    !terms.is_empty() && terms.iter().all(|t| visit(t, depth + 1, remaining, false))
+                    !terms.is_empty() && terms.iter().all(|t| visit(t, depth + 1, remaining))
                 }
                 _ => true,
             }
         }
-        visit(self, 0, &mut 32, true)
+        visit(self, 0, &mut 32)
     }
     fn atoms(self, out: &mut Vec<Atom>) {
         match self {
             Self::Any => {}
-            Self::Color(color) => out.push(Atom::Color { color }),
-            Self::Subtype(subtype) => out.push(Atom::Subtype { subtype }),
             Self::Type(kind) => out.push(Atom::Type { kind }),
             Self::NotType(kind) => out.push(Atom::NotType { kind }),
             Self::All(terms) => terms.into_iter().for_each(|t| t.atoms(out)),
@@ -118,16 +113,9 @@ impl TypeTerm {
     }
 }
 
-/// CR 205.2b, 601.2i: the type and color terms of an event's filtered
-/// object as one predicate, its fields conjunctive and `anyOf` an
-/// alternative.
-pub(crate) fn lower_type_predicate(
-    f: &ast::ObjectFilter,
-    class: Option<ast::ObjectFilterCls>,
-    root: bool,
-    depth: usize,
-) -> Result<Pred, Failure> {
-    let term = type_term(f, class, root, depth)?;
+/// CR 205.2b: the type terms of an attack or damage subject.
+fn lower_type_predicate(f: &ast::ObjectFilter) -> Result<Pred, Failure> {
+    let term = type_term(f, 0)?;
     if !term.bounded() {
         return Err(unsupported(
             "trigger.what",
@@ -140,39 +128,15 @@ pub(crate) fn lower_type_predicate(
 }
 
 /// The type tree of one filter.
-fn type_term(
-    f: &ast::ObjectFilter,
-    class: Option<ast::ObjectFilterCls>,
-    root: bool,
-    depth: usize,
-) -> Result<TypeTerm, Failure> {
-    let spell = class == Some(ast::ObjectFilterCls::Spell);
-    if depth > 8 || (root && f.cls != class) || (f.cls.is_some() && f.cls != class) {
+fn type_term(f: &ast::ObjectFilter, depth: usize) -> Result<TypeTerm, Failure> {
+    if depth > 8 || f.cls.is_some() {
         return Err(unsupported("trigger.what", "unsupported spell class/depth"));
     }
-    if let Some(colors) = &f.colors {
-        if !root
-            || !spell
-            || colors.len() != 1
-            || f.subtypes.is_some()
-            || f.types.is_some()
-            || f.non_types.is_some()
-            || f.all_of.is_some()
-            || f.any_of.is_some()
-        {
-            return Err(unsupported(
-                "trigger.what.colors",
-                "expected one standalone spell color",
-            ));
-        }
-        let color = match colors[0] {
-            ast::Color::White => Color::W,
-            ast::Color::Blue => Color::U,
-            ast::Color::Black => Color::B,
-            ast::Color::Red => Color::R,
-            ast::Color::Green => Color::G,
-        };
-        return Ok(TypeTerm::Color(color));
+    if f.colors.is_some() {
+        return Err(unsupported(
+            "trigger.what.colors",
+            "expected one standalone spell color",
+        ));
     }
     let kind = |s: &str| match s {
         "creature" => Ok(CardKind::Creature),
@@ -184,14 +148,11 @@ fn type_term(
         _ => Err(unsupported("trigger.what.types", "unsupported spell type")),
     };
     let mut terms = vec![];
-    if let Some(subtypes) = &f.subtypes {
-        if !spell || subtypes.is_empty() {
-            return Err(unsupported(
-                "trigger.what.subtypes",
-                "unsupported spell subtype",
-            ));
-        }
-        terms.extend(subtypes.iter().cloned().map(TypeTerm::Subtype));
+    if f.subtypes.is_some() {
+        return Err(unsupported(
+            "trigger.what.subtypes",
+            "unsupported spell subtype",
+        ));
     }
     for (values, negative) in [(&f.types, false), (&f.non_types, true)] {
         if let Some(values) = values {
@@ -215,7 +176,7 @@ fn type_term(
             }
             let children = children
                 .iter()
-                .map(|c| type_term(c, class, false, depth + 1))
+                .map(|c| type_term(c, depth + 1))
                 .collect::<Result<Vec<_>, _>>()?;
             terms.push(if disjunction {
                 TypeTerm::AnyOf(children)
@@ -254,7 +215,7 @@ pub(crate) fn lower_attack_subject(
                     ));
                 }
             };
-            let mut pred = lower_type_predicate(filter, None, true, 0)?;
+            let mut pred = lower_type_predicate(filter)?;
             if let Some(player) = controller {
                 pred.0.push(Atom::ControlledBy { player });
             }
@@ -437,8 +398,8 @@ pub(crate) fn cast_object(what: &ast::TriggerCastWhatObjectFilter) -> ast::Objec
 }
 
 /// A filter of class, type, subtype and color terms only, nested to any
-/// depth, as a cast trigger's spell prints (CR 601.2i).
-pub(crate) fn type_terms_only(filter: &ast::ObjectFilter) -> bool {
+/// depth (CR 205.2b).
+fn type_terms_only(filter: &ast::ObjectFilter) -> bool {
     const TERMS: [&str; 7] = [
         "subtypes",
         "colors",
@@ -748,6 +709,9 @@ pub(crate) fn variant<T: std::fmt::Debug>(value: &T) -> String {
 /// ([`Resolution::source_exclusions`](crate::resolution::Resolution::source_exclusions)); a spell's "other"
 /// names an antecedent instead and rejects here.
 pub(crate) fn lower_board_set(what: &ast::ObjectRef, context: Context) -> Result<SetExpr, Failure> {
+    if let Some(rest) = picked_rest(what) {
+        return Ok(rest);
+    }
     let filter = match what {
         ast::ObjectRef::All(set) => &set.filter,
         ast::ObjectRef::Each(set) => &set.filter,
@@ -852,36 +816,58 @@ pub(crate) fn lower_object_filter(
     lower_filter_for(filter, you, false)
 }
 
+/// What a resolution choice binds for the steps lowered after it.
+#[derive(Clone)]
+pub(crate) enum Chosen {
+    /// CR 608.2c-d: a chosen type, read by "the chosen type".
+    Type,
+    /// CR 706.2: a rolled die's result, read by "the result".
+    Die,
+    /// CR 608.2c-d: objects picked at random from the battlefield objects
+    /// `pool` matches, read by "the rest" (the pool without them).
+    Pool(Pred),
+}
+
 thread_local! {
-    /// CR 608.2c-d: the variable a resolution choice of a value binds while
-    /// the steps after it lower, and whether one of them read it.
-    static CHOSEN_VALUE: std::cell::Cell<Option<(u32, bool)>> = const { std::cell::Cell::new(None) };
+    /// CR 608.2c-d: the variable a resolution choice binds while the steps
+    /// after it lower, what it binds, and whether one of them read it.
+    static CHOSEN: std::cell::RefCell<Option<(u32, Chosen, bool)>> = const { std::cell::RefCell::new(None) };
 }
 
 /// Restores the enclosing chosen value when the choice's steps end.
 pub(crate) struct ChosenValueScope {
-    previous: Option<(u32, bool)>,
+    previous: Option<(u32, Chosen, bool)>,
 }
 
 impl ChosenValueScope {
     /// One of the choice's steps read the chosen value.
     pub(crate) fn read(&self) -> bool {
-        CHOSEN_VALUE.get().is_some_and(|(_, read)| read)
+        CHOSEN.with_borrow(|chosen| chosen.as_ref().is_some_and(|(_, _, read)| *read))
     }
 }
 
 impl Drop for ChosenValueScope {
     fn drop(&mut self) {
-        CHOSEN_VALUE.set(self.previous);
+        CHOSEN.set(self.previous.take());
     }
 }
 
-/// Offer `var`, the value a resolution choice binds, to "the chosen type"
-/// while the returned scope lives.
-pub(crate) fn bind_chosen_value(var: u32) -> ChosenValueScope {
+/// Offer `var`, what a resolution choice binds, to the steps lowered while
+/// the returned scope lives.
+pub(crate) fn bind_chosen(var: u32, chosen: Chosen) -> ChosenValueScope {
     ChosenValueScope {
-        previous: CHOSEN_VALUE.replace(Some((var, false))),
+        previous: CHOSEN.replace(Some((var, chosen, false))),
     }
+}
+
+/// The variable of the enclosing choice when it binds what `wanted`
+/// accepts, marked read.
+fn read_chosen(wanted: impl Fn(&Chosen) -> bool) -> Option<(u32, Chosen)> {
+    CHOSEN.with_borrow_mut(|chosen| {
+        let (var, kind, read) = chosen.as_mut().filter(|(_, kind, _)| wanted(kind))?;
+        *read = true;
+        Some((*var, kind.clone()))
+    })
 }
 
 /// CR 608.2c-d: "the chosen type" names the value an enclosing resolution
@@ -890,16 +876,54 @@ pub(crate) fn read_chosen_value(chosen: &ast::ObjectFilterChosenType) -> Result<
     if chosen.kind.is_some() {
         return Err(operand("filter", "chosen-type:kind"));
     }
-    let Some((var, _)) = CHOSEN_VALUE.get() else {
-        return Err(operand("filter", "chosen_type"));
-    };
-    CHOSEN_VALUE.set(Some((var, true)));
+    let (var, _) = read_chosen(|kind| matches!(kind, Chosen::Type))
+        .ok_or_else(|| operand("filter", "chosen_type"))?;
     Ok(Atom::ChosenValue { var })
 }
 
-/// A resolution choice's value is in scope.
+/// A resolution choice's type is in scope.
 pub(crate) fn chosen_value_bound() -> bool {
-    CHOSEN_VALUE.get().is_some()
+    CHOSEN.with_borrow(|chosen| matches!(chosen, Some((_, Chosen::Type, _))))
+}
+
+/// CR 706.2: "the result" of the die an enclosing roll binds.
+pub(crate) fn read_die_result(result: &ast::AmountDiceResult) -> Result<Amount, Failure> {
+    if result.measure != ast::AmountDiceResultMeasure::Result {
+        return Err(operand(
+            "amount",
+            format!("dice-result:{}", result.measure.as_str()),
+        ));
+    }
+    let (var, _) = read_chosen(|kind| matches!(kind, Chosen::Die))
+        .ok_or_else(|| operand("amount", "dice-result:unbound"))?;
+    Ok(Amount::Var {
+        of: Ref::BoundVar { id: var },
+    })
+}
+
+/// CR 608.2c: "the rest" after a random pick: the battlefield objects its
+/// pool matches, without the picked ones. None when no pick is in scope or
+/// `what` names another rest.
+pub(crate) fn picked_rest(what: &ast::ObjectRef) -> Option<SetExpr> {
+    let ast::ObjectRef::Rest(rest) = what else {
+        return None;
+    };
+    if !matches!(
+        rest.as_ref(),
+        ast::ObjectRefRest {
+            of: None,
+            exclude: None
+        }
+    ) {
+        return None;
+    }
+    let (var, Chosen::Pool(mut pool)) = read_chosen(|kind| matches!(kind, Chosen::Pool(_)))? else {
+        return None;
+    };
+    pool.0.push(Atom::IsNot {
+        object: Ref::BoundVar { id: var },
+    });
+    Some(SetExpr::battlefield(pool))
 }
 
 fn lower_filter_for(
@@ -1386,12 +1410,57 @@ fn lower_counter_constraints(
 /// comparisons, their conjunctions ("all of") and alternatives ("any of").
 /// A card has no controller, status or permanent keywords in a library.
 pub(crate) fn lower_card_filter(filter: &ast::ObjectFilter) -> Result<Pred, Failure> {
+    lower_printed_filter(filter, None)
+}
+
+/// CR 601.2i: the cast pattern supplies the stack zone. Its spell filter
+/// reads only frozen characteristics and fixed stack mana value comparisons.
+pub(crate) fn lower_cast_filter(filter: &ast::ObjectFilter) -> Result<Pred, Failure> {
+    lower_printed_filter(filter, Some(0))
+}
+
+fn lower_printed_filter(
+    filter: &ast::ObjectFilter,
+    spell_depth: Option<usize>,
+) -> Result<Pred, Failure> {
+    if let Some(depth) = spell_depth {
+        let error = || unsupported("abilities.trigger", "trigger:cast:what");
+        if depth > 8
+            || (depth == 0 && filter.cls != Some(ast::ObjectFilterCls::Spell))
+            || filter
+                .cls
+                .is_some_and(|class| class != ast::ObjectFilterCls::Spell)
+            || filter
+                .properties
+                .iter()
+                .flatten()
+                .any(|property| property.property != ast::PropertyConstraintProperty::ManaValue)
+            || present_fields(filter).into_iter().any(|field| {
+                !matches!(
+                    field,
+                    "cls"
+                        | "types"
+                        | "non_types"
+                        | "subtypes"
+                        | "supertypes"
+                        | "colors"
+                        | "colorless"
+                        | "properties"
+                        | "all_of"
+                        | "any_of"
+                )
+            })
+        {
+            return Err(error());
+        }
+    }
     let mut plain = filter.clone();
     let each = plain.all_of.take();
     let any = plain.any_of.take();
     let permanent = plain.permanent.take().map(|_| Atom::permanent_card());
     match plain.cls.take() {
         None | Some(ast::ObjectFilterCls::Card) => {}
+        Some(ast::ObjectFilterCls::Spell) if spell_depth.is_some() => {}
         Some(other) => return Err(operand("filter", format!("cls:{}", variant(&other)))),
     }
     if let Some(field) = present_fields(&plain).into_iter().find(|field| {
@@ -1405,22 +1474,26 @@ pub(crate) fn lower_card_filter(filter: &ast::ObjectFilter) -> Result<Pred, Fail
     // Context only names "you" for a control atom, which is rejected above.
     let mut pred = lower_filter_for(&plain, PlayerExpr::you(Context::Spell), false)?;
     pred.0.extend(permanent);
+    if spell_depth.is_some() {
+        // Keep the established cast predicate order for existing definitions.
+        pred.0
+            .sort_by_key(|atom| !matches!(atom, Atom::Subtype { .. }));
+    }
+    let nested =
+        |child: &ast::ObjectFilter| lower_printed_filter(child, spell_depth.map(|depth| depth + 1));
     if let Some(children) = each {
         if children.is_empty() {
             return Err(operand("filter", "all_of:empty"));
         }
         for child in &children {
-            pred.0.extend(lower_card_filter(child)?.0);
+            pred.0.extend(nested(child)?.0);
         }
     }
     if let Some(children) = any {
         if children.is_empty() {
             return Err(operand("filter", "any_of:empty"));
         }
-        let alternatives = children
-            .iter()
-            .map(lower_card_filter)
-            .collect::<Result<_, _>>()?;
+        let alternatives = children.iter().map(nested).collect::<Result<_, _>>()?;
         pred.0.push(Atom::AnyOf { alternatives });
     }
     Ok(pred)
@@ -2203,9 +2276,10 @@ pub(crate) fn lower_target_filter(
 
 /// CR 205.2b, 608.2b: the `allOf` groups of a target filter. One group of
 /// single card types gives the type alternatives; every other group of
-/// alternatives is one `AnyOf` conjunct. Planeswalker and battle faces are
-/// not admitted card types (see mechanics), so beside an admitted type
-/// those alternatives name no object (CR 115.1, 306, 310).
+/// alternatives is one `AnyOf` conjunct. Battle cards are not admitted
+/// (`Atom::permanent_card`), so beside an admitted type a battle
+/// alternative names no object (CR 115.1, 310); a damage recipient that
+/// names a battle rejects in `bind_printed_target` instead.
 fn target_alternative_groups(
     groups: &[ast::ObjectFilter],
     types: &mut Vec<CardKind>,
@@ -2511,6 +2585,12 @@ pub(crate) fn bind_printed_target(
         target.filter = filter;
         return Ok(slot);
     }
+    // CR 120.1a, 120.3h: a battle is a damage recipient of its own kind.
+    // Battle cards are not admitted, so a printed battle alternative is
+    // rejected here rather than dropped from the recipient filter.
+    if requirement == TargetRequirement::DamageRecipient && names_battle(printed) {
+        return Err(operand("damage_recipient", "battle"));
+    }
     // CR 115.1, 120.3: "target player or planeswalker" is an entity domain.
     if requirement == TargetRequirement::DamageRecipient
         && !optional
@@ -2554,6 +2634,17 @@ pub(crate) fn bind_printed_target(
     target.filter = Some(filter);
     target.announcement.distinct_from = distinct_from.into_iter().collect();
     Ok(slot)
+}
+
+/// The filter or one of its `allOf`/`anyOf` children prints the battle type.
+fn names_battle(filter: &ast::ObjectFilter) -> bool {
+    filter.types.iter().flatten().any(|kind| kind == "battle")
+        || filter
+            .all_of
+            .iter()
+            .chain(&filter.any_of)
+            .flatten()
+            .any(names_battle)
 }
 
 /// CR 109.2–b: the spell arm is bare. A permanent predicate must belong to
@@ -3203,15 +3294,6 @@ pub(crate) fn lower_zone_destination(zone: &ast::ZoneRef) -> Result<kir::Destina
     }
 }
 
-/// CR 611.2a, 514.2: "until end of turn", the one duration the
-/// until-end-of-turn cells execute.
-pub(crate) fn until_end_of_turn(duration: &ast::Duration) -> Result<(), Failure> {
-    match duration {
-        ast::Duration::EndOfTurn(_) => Ok(()),
-        other => Err(operand("duration", variant(other))),
-    }
-}
-
 /// The archive spellings of a player filter's present fields, in spelling
 /// order. The destructure is exhaustive, so a new filter field must be named
 /// here before any count can read it.
@@ -3269,7 +3351,14 @@ pub(crate) fn object(what: &serde_json::Value) -> Result<ast::ObjectRef, Failure
 
 /// An "all"/"each" set operand.
 pub(crate) fn is_set(what: &ast::ObjectRef) -> bool {
-    matches!(what, ast::ObjectRef::All(_) | ast::ObjectRef::Each(_))
+    matches!(what, ast::ObjectRef::All(_) | ast::ObjectRef::Each(_)) || rest_of_pick(what)
+}
+
+/// "The rest" while an enclosing random pick binds its pool.
+fn rest_of_pick(what: &ast::ObjectRef) -> bool {
+    matches!(what, ast::ObjectRef::Rest(rest)
+        if matches!(rest.as_ref(), ast::ObjectRefRest { of: None, exclude: None }))
+        && CHOSEN.with_borrow(|chosen| matches!(chosen, Some((_, Chosen::Pool(_), _))))
 }
 
 pub(crate) fn is_other_creature(subject: &Subject<'_>) -> bool {

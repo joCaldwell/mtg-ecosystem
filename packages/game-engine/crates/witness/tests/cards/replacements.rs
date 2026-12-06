@@ -360,11 +360,11 @@ fn counted_counter_targets_lower_to_one_placement() {
         };
         assert_eq!(
             node.verb(),
-            Some(&kir::Verb::PutCounters {
-                on: kir::SetExpr::Targets { slots: vec![0, 1] },
-                counter: kir::CounterKind::PlusOnePlusOne,
-                amount: kir::Amount::fixed(1),
-            }),
+            Some(&kir::Verb::put_counters(
+                kir::SetExpr::Targets { slots: vec![0, 1] },
+                kir::CounterKind::PlusOnePlusOne,
+                kir::Amount::fixed(1)
+            )),
             "{}",
             d.name
         );

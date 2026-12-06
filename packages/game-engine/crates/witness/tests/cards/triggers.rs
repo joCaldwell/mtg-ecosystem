@@ -21,6 +21,8 @@ macro_rules! record {
 
 mod annihilator_mentor;
 mod attack_destinations;
+mod cast_facts;
+mod cast_predicates;
 mod combat_keywords;
 mod departed_objects;
 mod designation_reads;
@@ -35,6 +37,7 @@ mod keyword_triggers;
 mod object_events;
 mod object_roles;
 mod observed_events;
+mod own_cast;
 mod pending_death_watches;
 mod pending_step_watches;
 mod performed_reflexives;

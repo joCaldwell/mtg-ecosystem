@@ -1,32 +1,39 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { PlayPrompt, PlayTable, type PlayAdapter, type PlayBadge, type PlayCard, type PlayPromptAction, type PlaySettings, type PlayTableModel } from '@multiverse/game-ui';
+import { coinPromptInterrupts, type QueuedCoin } from '../../presentation/coin-feed.ts';
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import { effectBoard, panelNames, PlayEffects, PlayLog, PlayTable, TableAction, TableActionChip, TableActionNote, TableActions, TableMenu, useSpaceAction, type PlayAdapter, type PlayBadge, type PlayCard, type PlayEffect, type PlaySettings, type PlayTableModel, type TableMenuItem } from '@multiverse/game-ui';
 import { bindingKey, type DecisionCompletion, type DecisionRequest, type Label, type Option } from '../../decisions/controls.ts';
 import { activateAnswer, adviceAt, answerText, autoPayMove, costText, finishAnswer, loadAdvice, paymentSources, paymentStack, poolText, startAutoPay, type AdviceRead, type Advise, type AutoPayRun, type PaymentSource } from '../../decisions/payment.ts';
-import { addYield, autoPass, autoPassStep, expireYields, priorityMoment, toggleStop, yieldHolds, type PriorityStops, type PriorityYield } from '../../decisions/priority-stops.ts';
-import { admitsTablePick, chooseTablePick, draftedTablePicks, emptyTableDraft, offeredPass, onTableHandles, promptTableOptions, removeTablePick, seatHandle, tableAnswer, tableDraftError, tablePick, targetPrompt, type TableDraft, type TableOption } from '../../decisions/table-choice.ts';
+import { addYield, autoPass, autoPassStep, dropRule, expireYields, priorityMoment, putRule, sameKey, stepName, toggleStop, yieldHolds, yieldLabel, type PassRule, type PassWhy, type PriorityStops, type PriorityYield, type RuleWhose, type StopStep, type TriggerKey } from '../../decisions/priority-stops.ts';
+import { passLabel } from '../../presentation/your-move.ts';
+import { useCtrlHeld, useMoveTitle, useMoveTone } from './your-move.ts';
+import { admitsTablePick, cardOffers, chooseTablePick, draftedTablePicks, emptyTableDraft, offeredPass, onTableHandles, optionText, promptTableOptions, removeTablePick, seatHandle, tableAnswer, tableDraftError, tablePick, targetPrompt, type TableDraft, type TableOption } from '../../decisions/table-choice.ts';
 import { draftedPairs, pairTablePick, subjectSlots, tablePairing, type PairEnd, type PairSlot, type TablePairing } from '../../decisions/table-pairing.ts';
 import type { CommandSnapshot, DecisionIntent } from '../../session/command.ts';
 import { liveDecisionBinding, originalDecisionIntent, type LiveDecisionDraft } from '../../session/live-decision.ts';
+import { effectsPanel, effectsPanelAfter } from './effects-panel.ts';
+import type { LiveLogPanel } from '../../presentation/live-log.ts';
 import { decisionImage, stackAliases, type PrintedSource, type View } from '../../presentation/live-play.ts';
 import { LiveDecision } from './LiveDecision.tsx';
-import { LiveStops } from './LiveStops.tsx';
+import { LiveBar, type LiveBack, type LivePassed, type LivePrimary, type PassOffer } from './LiveBar.tsx';
 import styles from './LivePlayTable.module.css';
 
 const SETTINGS: PlaySettings = { textCards: false, activation: 'click' };
 /** Live cards are chosen through core's candidates, never selected. */
 const NONE: ReadonlySet<string> = new Set();
 
-/** The live game on the shared table. Core supplies every choice: the table
- * lights exactly the candidates it offers, a click on one chooses it, and
- * the prompt bar holds the choices that name nothing on the table, passing
- * (Space) and confirming. Combat declarations pair by clicking a creature,
- * then what it attacks or blocks. Phase stops and yields answer an offered
- * priority decision with its offered pass, and nothing else. Shapes the
- * table cannot answer by clicking use the compact form in the prompt bar.
- * Nothing here decides legality. */
+/** The live game on the shared table under one top bar. Core supplies
+ * every choice: the table lights exactly the candidates it offers, a click
+ * on one chooses it, and the row above the hand holds the choices that name
+ * nothing on the table, with confirming. Pass (Space) and the yields sit in
+ * the bar. Combat declarations pair by clicking a creature, then what it
+ * attacks or blocks. Phase stops and yields answer an offered priority
+ * decision with its offered pass, and nothing else. Shapes the table cannot
+ * answer by clicking use the compact form in the row. Nothing here decides
+ * legality. */
 const NO_PRINTED: ReadonlyMap<string, PrintedSource> = new Map();
 
-export function LivePlayTable({ model, view, draft, request, enabled, onIntent, status, command, stops, onStopsChange, printed = NO_PRINTED, advise }: {
+export function LivePlayTable({ model, view, draft, request, enabled, onIntent, status, command, stops, onStopsChange, rules = NO_RULES, onRulesChange,
+  moveSound = false, onMoveSoundChange, effectsAuto = true, onEffectsAutoChange, effectMarks = false, onEffectMarksChange, log, printed = NO_PRINTED, coin, coinSources, onCoinDone, advise, back, menu = [], menuNote }: {
   readonly model: PlayTableModel;
   readonly view: View;
   /** The decision captured with its command context; see LiveDecisionDraft. */
@@ -35,7 +42,8 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   readonly request: DecisionRequest | null;
   readonly enabled: boolean;
   readonly onIntent: (intent: DecisionIntent) => void;
-  /** Command progress, such as a choice being saved or sent. */
+  /** Notes for the row above the hand, such as a choice being saved or
+   * sent, or the connection; none when there is nothing to say. */
   readonly status?: ReactNode;
   /** The command lifecycle, so an automatic pass is sent once per decision
    * and a refused one hands the decision back to the player. */
@@ -43,13 +51,52 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   /** The viewer's phase stops, kept by the host in this browser only. */
   readonly stops: PriorityStops;
   readonly onStopsChange: (stops: PriorityStops) => void;
+  /** Always pass rules: every game's and this game's, kept by the host. */
+  readonly rules?: TableRules;
+  readonly onRulesChange?: ((rules: TableRules) => void) | undefined;
+  /** A short tone when it becomes the viewer's move; the host keeps the choice. */
+  readonly moveSound?: boolean;
+  readonly onMoveSoundChange?: ((on: boolean) => void) | undefined;
+  /** Whether the Effects panel opens by itself when effects begin (a
+   * setting the host keeps); the Effects button opens or closes it now. */
+  readonly effectsAuto?: boolean;
+  readonly onEffectsAutoChange?: ((on: boolean) => void) | undefined;
+  /** Ongoing effects show as marks on the table; the host keeps the choice. */
+  readonly effectMarks?: boolean;
+  readonly onEffectMarksChange?: ((on: boolean) => void) | undefined;
+  /** The game's log since this page opened the table (live-log.ts). */
+  readonly log: LiveLogPanel;
   /** Printed cards by oracle id, naming a decision source without an object. */
   readonly printed?: ReadonlyMap<string, PrintedSource>;
+  readonly coin?: QueuedCoin | undefined;
+  readonly coinSources?: ReadonlyMap<string, PrintedSource> | undefined;
+  readonly onCoinDone?: (id: number) => void;
   /** Core's payment advice for the current decision; none means manual payment only. */
   readonly advise?: Advise | undefined;
+  /** The way out of the game, at the bar's start and in ⋯. */
+  readonly back?: LiveBack | undefined;
+  /** The host's session commands in ⋯, such as Release seat, and a line above them. */
+  readonly menu?: readonly TableMenuItem[];
+  readonly menuNote?: ReactNode;
 }) {
   const own = seatHandle(view.viewer);
   const cards = useMemo(() => tableCards(model), [model]);
+  // Opens by itself as effects begin when the setting is on; see effectsPanel.
+  const anyEffects = (model.effects?.length ?? 0) > 0;
+  // Log and Effects share the side panel: opening one closes the other, and
+  // effects beginning never take it from a log the player opened.
+  const [logOpen, setLogOpen] = useState(false);
+  const [panel, setPanel] = useState(() => effectsPanel(effectsAuto, anyEffects));
+  const nextPanel = effectsPanelAfter(panel, effectsAuto && !logOpen, anyEffects);
+  if (nextPanel !== panel) setPanel(nextPanel);
+  const effectsOpen = nextPanel.open && !logOpen;
+  const setEffectsOpen = (open: boolean) => { setPanel({ open, any: anyEffects }); if (open) setLogOpen(false); };
+  const logId = useId();
+  const logNames = useMemo(() => panelNames(log.seats), [JSON.stringify(log.seats)]);
+  const scope = useRef<HTMLDivElement>(null);
+  const effectsId = useId();
+  const [hot, setHot] = useState<string | null>(null);
+  const [focus, setFocus] = useState<string | null>(null);
   // A spell's object handle finds the stack card that shows it.
   const aliases = useMemo(() => stackAliases(view), [view]);
   const cardAt = (id: string) => cards.get(id) ?? cards.get(aliases.get(id) ?? '');
@@ -79,6 +126,11 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const state = local.identity === identity ? local : fresh();
   if (state !== local) setLocal(state);
 
+  const picture = (image: string | null | undefined) =>
+    image ? <img className={styles.thumb} src={image} alt="" referrerPolicy="no-referrer" decoding="async" /> : null;
+  const thumb = (object: string | null | undefined, oracle: string | null | undefined) =>
+    picture(decisionImage(object ? cardAt(object) : undefined, oracle ? printed.get(oracle) : undefined));
+
   function send(picks: TableDraft) {
     if (!asked || tableDraftError(asked, picks)) return;
     respond(tableAnswer(asked, picks));
@@ -91,32 +143,150 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     return !!intent;
   }
 
-  // Stops and yields: judged on the decision's own view, they answer only a
-  // priority decision with the pass it offers, at most once per decision token.
+  // Stops, rules and yields: judged on the decision's own view, they answer
+  // only a priority decision with the pass it offers, at most once per token.
   const [yields, setYields] = useState<readonly PriorityYield[]>([]);
-  const moment = useMemo(() => view.setup ? null : priorityMoment(view), [view]);
+  const moment = useMemo(() => view.setup ? null : priorityMoment(view, request), [view, request]);
+  const ruleList = useMemo(() => [...rules.game, ...rules.every], [rules]);
   // Every observation expires yields whose condition has ended, so none revives.
-  useEffect(() => { if (moment) setYields((held) => expireYields(held, moment)); }, [moment]);
+  useEffect(() => { if (moment) setYields((held) => expireYields(held, moment, ruleList)); }, [moment, ruleList]);
+  // Full control: Ctrl held, or chosen for this turn. A decision met under
+  // it keeps it, so letting go of Ctrl never passes what the player saw.
+  const ctrl = useCtrlHeld();
+  const [fullTurn, setFullTurn] = useState<number | null>(null);
+  const full = ctrl || fullTurn === view.turn.number;
+  const requestKey = request ? `${request.player}:${request.token}` : '';
+  const latched = useRef(new Set<string>());
+  if (full && requestKey) latched.current.add(requestKey);
+  const judged = moment && request && request.player === view.viewer && offeredPass(request) !== null
+    ? autoPass(moment, stops, yields, ruleList, latched.current.has(requestKey)) : null;
   const passIndex = current && asked ? offeredPass(asked) : null;
-  const auto = passIndex !== null && moment ? autoPass(moment, stops, yields) : null;
   const sent = useRef(new Set<string>());
   const passKey = asked ? `${asked.player}:${asked.token}` : '';
+  const auto = passIndex !== null && passKey === requestKey ? judged : null;
   const inFlight = command.phase === 'persisting' || command.phase === 'sending' || command.phase === 'unresolved';
   const step = auto?.pass ? autoPassStep(passKey, sent.current, { ready: command.phase === 'ready', settled: inFlight ? null : command.disposition }) : null;
   const passing = !!auto?.pass && step !== 'player';
+  // The safety valve ended the yields: the bar says why while that decision is open.
+  const [broken, setBroken] = useState<string | null>(null);
+  const valve = judged?.why.kind === 'valve';
   useEffect(() => {
-    if (step !== 'send' || passIndex === null) return;
-    sent.current.add(passKey);
-    send([[passIndex]]);
+    if (!judged) return;
+    if (judged.yields !== yields) setYields(judged.yields);
+    if (judged.why.kind === 'valve' && judged.why.broke && broken !== requestKey) setBroken(requestKey);
   });
-  const shownYields = moment ? yields.filter((y) => yieldHolds(y, moment)) : yields;
-  // Yields the open priority decision can take; taking one passes now and keeps passing.
-  const offers: PriorityYield[] = passIndex === null || !moment || passing ? [] : [
-    { kind: 'turn', turn: moment.turn },
-    ...(moment.stack.length ? [{ kind: 'stack' } as const] : []),
-    ...[...new Set(moment.stack.filter((id): id is string => id !== null))]
-      .map((id): PriorityYield => ({ kind: 'object', id, name: cardAt(id)?.face.name ?? 'this object' })),
+  // What was passed for the player this turn, for the ↷ chip.
+  const [passLog, setPassLog] = useState<{ readonly entries: readonly PassEntry[]; readonly running: number }>({ entries: [], running: 0 });
+  const flip = coin?.outcome;
+  const source = flip?.source;
+  const flipCard = source?.object && !source.gone ? cardAt(source.object) : undefined;
+  const flipPrinted = source?.oracle_id ? coinSources?.get(source.oracle_id) : undefined;
+  const flipSeat = flip ? seatHandle(flip.player) : '';
+  const flipPlayer = flipSeat === own ? model.player.name : model.opponents?.find((seat) => seat.id === flipSeat)?.name;
+  const coinNotice = coin && flip && onCoinDone ? {
+    outcome: { id: flip.id, coins: flip.coins, seat: flipSeat, player: flipPlayer ?? `Seat ${flip.player + 1}`,
+      source: { card: flipCard?.id ?? null, name: flipCard?.face.name ?? flipPrinted?.name ?? null,
+        image: decisionImage(flipCard, flipPrinted) } },
+    early: coinPromptInterrupts(coin.prompt, current && request?.player === view.viewer ? request.token : null, passing),
+    onDone: onCoinDone,
+  } : null;
+  const seatName = (player: number) => player === view.viewer ? 'You'
+    : model.opponents?.find((seat) => seat.id === seatHandle(player))?.name ?? `Seat ${player + 1}`;
+  const topEntry = view.stack.at(-1);
+  const top = moment?.top ?? null;
+  const topCard = top?.id ? cardAt(top.id) : undefined;
+  const topOracle = topEntry ? topEntry.triggered?.oracle_id ?? topEntry.ability?.oracle_id
+    ?? view.objects.find((o) => o.handle === topEntry.spell)?.oracle_id ?? null : null;
+  /** A trigger's name for its rule: the rule's label, or its source card. */
+  const ruleName = (key: TriggerKey, card: PlayCard | undefined) => key.origin === 'rule' ? key.label
+    : printed.get(key.oracle)?.name ?? sourceName(card?.face.name) ?? 'Trigger';
+  /** Sends the offered pass for the open decision, once per token, and logs it. */
+  const passFor = (why: PassWhy) => {
+    if (passIndex === null || !moment || sent.current.has(passKey)) return;
+    sent.current.add(passKey);
+    const entry = passEntry(why, moment, topCard, decisionImage(topCard, topOracle ? printed.get(topOracle) : undefined), seatName(view.turn_owner));
+    setPassLog((was) => ({
+      running: why.kind === 'yield' ? was.running + 1 : was.running,
+      entries: [...was.entries.filter((e) => e.turn === moment.turn && e.id !== entry.id),
+        { ...entry, times: (was.entries.find((e) => e.turn === moment.turn && e.id === entry.id)?.times ?? 0) + 1 }],
+    }));
+    send([[passIndex]]);
+  };
+  useEffect(() => { if (step === 'send' && auto?.pass) passFor(auto.why); });
+  const shownYields = moment ? yields.filter((y) => yieldHolds(y, moment, ruleList)) : yields;
+  // The running count starts again with each new yield.
+  if (!shownYields.length && passLog.running) setPassLog({ ...passLog, running: 0 });
+  const saveRule = (rule: PassRule, keep: 'game' | 'every') => onRulesChange?.({
+    every: keep === 'every' ? putRule(rules.every, rule) : dropRule(rules.every, rule.key),
+    game: keep === 'game' ? putRule(rules.game, rule) : dropRule(rules.game, rule.key),
+  });
+  const removeRule = (key: TriggerKey) => onRulesChange?.({ every: dropRule(rules.every, key), game: dropRule(rules.game, key) });
+  // Taking a yield passes this decision now, even at a forced stop (the
+  // valve, Ctrl, Full control, cleanup); only later forced stops interrupt it.
+  const takeYield = (y: PriorityYield) => {
+    setYields(addYield(yields, { ...y, at: asked?.token ?? null }));
+    setBroken(null);
+    if (passKey === requestKey && command.phase === 'ready') passFor({ kind: 'yield', yield: y });
+  };
+  const covers = moment?.stack.map((item) => item.id) ?? [];
+  const topName = sourceName(topCard?.face.name) ?? 'This object';
+  // What Pass ▾ offers the open priority decision: yields (taking one passes
+  // now and keeps passing), Always pass for a trigger on top, Full control.
+  const offers: PassOffer[] = passIndex === null || !moment || passing ? [] : [
+    ...(moment.stack.length ? [{ id: 'stack', group: 'yield', label: 'The stack is empty', key: 'S', onSelect: () => takeYield({ kind: 'stack', covers }) } as const] : []),
+    ...(top?.id ? [{ id: 'object', group: 'yield', label: `${topName} leaves the stack`, key: 'O',
+      onSelect: () => takeYield({ kind: 'object', id: top.id!, name: topName, covers }) } as const] : []),
+    { id: 'turn', group: 'yield', label: 'End of turn', key: 'T', onSelect: () => takeYield({ kind: 'turn', turn: moment.turn }) },
+    { id: 'next', group: 'yield', label: 'My next turn', key: 'N', onSelect: () => takeYield({ kind: 'next', turn: moment.turn }) },
+    ...(top?.key && onRulesChange ? [{ id: 'rule', group: 'rule', label: `Always pass ${ruleName(top.key, topCard)}`, key: 'A',
+      media: thumb(top.id, topOracle),
+      onSelect: () => saveRule({ key: top.key!, name: ruleName(top.key!, topCard), whose: 'anyone', stopIfTargeted: true }, 'game') } as const] : []),
+    ...(fullTurn !== view.turn.number ? [{ id: 'full', group: 'full', label: 'Full control this turn', key: 'F', onSelect: () => setFullTurn(view.turn.number) } as const] : []),
   ];
+  // A stack object's own menu (its ⋯ or right-click): pass until it leaves,
+  // and Always pass for a trigger that can be keyed.
+  const [stackMenu, setStackMenu] = useState<{ readonly id: string; readonly anchor: HTMLElement; readonly draft: RuleDraft } | null>(null);
+  const stackEnter = useRef<'first' | 'last' | null>(null);
+  const stackEntry = (id: string) => view.stack.find((e) => (e.handle ?? e.spell) === id);
+  const stackKey = (id: string) => {
+    const entry = stackEntry(id);
+    return entry && moment ? priorityMoment({ ...view, stack: [entry] }).top?.key ?? null : null;
+  };
+  const canYield = passIndex !== null && !passing;
+  const stackItems = (): TableMenuItem[] => {
+    if (!stackMenu) return [];
+    const { id, draft: ruleDraft } = stackMenu;
+    const key = onRulesChange ? stackKey(id) : null, card = cardAt(id), entry = stackEntry(id);
+    const saved = key && ruleList.find((r) => sameKey(r.key, key));
+    const set = (next: Partial<RuleDraft>) => setStackMenu({ ...stackMenu, draft: { ...ruleDraft, ...next } });
+    const oracle = entry?.triggered?.oracle_id ?? null;
+    return [
+      ...(canYield ? [{ kind: 'action', id: 'until', label: 'Pass until it leaves the stack', keys: ['O'],
+        onSelect: () => takeYield({ kind: 'object', id, name: sourceName(card?.face.name) ?? 'This object', covers }) } as const] : []),
+      ...(canYield && key ? [{ kind: 'separator', id: 'line' } as const] : []),
+      ...(key ? [
+        { kind: 'heading', id: 'always', label: 'Always pass this trigger' } as const,
+        { kind: 'text', id: 'name', label: ruleName(key, card), media: thumb(id, oracle) } as const,
+        { kind: 'radio', id: 'whose', label: 'Whose', value: ruleDraft.whose, options: WHOSE, onChange: (v: string) => set({ whose: v as RuleWhose }) } as const,
+        { kind: 'switch', id: 'targeted', label: 'Stop if it targets me', checked: ruleDraft.stopIfTargeted,
+          onToggle: () => set({ stopIfTargeted: !ruleDraft.stopIfTargeted }) } as const,
+        { kind: 'radio', id: 'keep', label: 'Keep for', value: ruleDraft.keep, options: KEEP, onChange: (v: string) => set({ keep: v as RuleDraft['keep'] }) } as const,
+        { kind: 'button', id: 'save', label: saved ? 'Save' : 'Always pass',
+          onSelect: () => saveRule({ key, name: ruleName(key, card), whose: ruleDraft.whose, stopIfTargeted: ruleDraft.stopIfTargeted }, ruleDraft.keep) } as const,
+      ] : []),
+    ];
+  };
+  const openStackMenu = (id: string, anchor: HTMLElement) => {
+    const key = stackKey(id);
+    const saved = key ? rules.game.find((r) => sameKey(r.key, key)) : undefined;
+    const every = key ? rules.every.find((r) => sameKey(r.key, key)) : undefined;
+    const rule = saved ?? every;
+    stackEnter.current = anchor.matches(':focus-visible') ? 'first' : null;
+    setStackMenu({ id, anchor, draft: rule ? { whose: rule.whose, stopIfTargeted: rule.stopIfTargeted, keep: saved ? 'game' : 'every' }
+      : { whose: 'anyone', stopIfTargeted: true, keep: 'game' } });
+  };
+  // The menu closes once its object has left the stack.
+  if (stackMenu && !stackEntry(stackMenu.id)) setStackMenu(null);
   // Paying a spell's cost: offered mana abilities light their objects and a
   // click activates one. Core's advice previews an auto-pay, which runs only
   // when the player confirms it, one checked decision at a time.
@@ -175,6 +345,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     // Live cards move only by core's answers: no drag, menu or manual edit.
     activate: () => true,
     menu: () => [],
+    stackMenu: { has: (id) => !!stackEntry(id) && (canYield || (!!onRulesChange && stackKey(id) !== null)), open: openStackMenu },
     canDrag: () => false,
     move: () => {},
     candidate: (id) => {
@@ -200,8 +371,10 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       const places = pick.ordered ? here.flatMap((option) => { const at = state.picks[0]?.indexOf(option.index) ?? -1; return at < 0 ? [] : [at + 1]; }) : [];
       // Each distinct candidate on this handle is one choice; a slot repeat is not.
       const count = new Set(here.map((option) => option.index)).size;
+      // A mana-only source stays clickable but unlit; the preview lists each action.
+      const { quiet, offers } = cardOffers(asked!, here);
       return { label: places.length ? `Order ${places.join(', ')}` : verbs.length === 1 ? verbs[0]! : `${here.length} choices`, picked,
-        ...(count > 1 ? { count } : {}) };
+        ...(count > 1 ? { count } : {}), ...(quiet ? { quiet } : {}), ...(offers.length ? { offers: offers.map(({ label, mana }) => ({ label, quiet: mana })) } : {}) };
     },
     choose: (id) => {
       if (run) return;
@@ -222,65 +395,62 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       if (new Set(here.map((option) => option.index)).size > 1) { setLocal({ ...state, focus: id }); return; }
       take(here);
     },
-  }), [own, current, pick, pairing, asked, state, draft, binding, sources, run, offeredAdvice]);
+  }), [own, current, pick, pairing, asked, state, draft, binding, sources, run, offeredAdvice, view, canYield, rules, onRulesChange]);
 
-  const thumb = (object: string | null | undefined, oracle: string | null | undefined) => {
-    const image = decisionImage(object ? cardAt(object) : undefined, oracle ? printed.get(oracle) : undefined);
-    return image ? <img className={styles.thumb} src={image} alt="" referrerPolicy="no-referrer" decoding="async" /> : null;
-  };
   const media = (option: Option) => thumb(option.object, option.oracle);
-  const prompt = (() => {
-    if (!request || !asked) return <PlayPrompt title={waitingTitle(view)} detail={turnLine(view)} status={status} actions={[]} />;
-    if (!draft || !binding) return <PlayPrompt title="Checking your choice" detail="Checking the saved choice and table identity before showing controls." status={status} actions={[]} />;
+  const stepNote = step === 'player' ? 'Auto-pass not accepted' : null;
+  const row: Row | null = (() => {
+    if (!request || !asked || !draft || !binding || passing) return null;
     const title = reasonTitle(asked);
-    const instruction = explanation?.instruction?.text ?? explanation?.source?.text ?? null;
-    if (run) return runPrompt(run);
-    if (passing) return <PlayPrompt title="Passing priority" detail={auto?.why ?? turnLine(view)} status={status} actions={[]} busy />;
-    if (pairing) return pairPrompt();
-    if (sources || payStack) return payPrompt(title, instruction);
-    if (!pick) return <PlayPrompt title={title} detail={instruction ?? turnLine(view)} status={status} actions={[]}>
-      <LiveDecision draft={draft} request={request} labels={labels} enabled={enabled} media={media} onIntent={onIntent} />
-    </PlayPrompt>;
+    const instruction = explanation?.instruction?.text ?? null;
+    if (run) return runRow(run);
+    if (pairing) return pairRow();
+    if (sources || payStack) return payRow(title, instruction);
+    if (!pick) return { title, note: instruction, actions: [], busy: !current,
+      form: <LiveDecision draft={draft} request={request} labels={labels} enabled={enabled} media={media} onIntent={onIntent} /> };
     const focused = state.focus ? offered(state.focus) : null;
     const picked = (option: TableOption) => state.picks[option.slot]?.includes(option.index) ?? false;
-    const named = (option: TableOption) => option.sourceName ? `${option.label} — ${option.sourceName}` : option.label;
-    const button = (option: TableOption): PlayPromptAction => ({
-      id: String(option.index), label: named(option), disabled: !current, media: thumb(option.object, option.oracle),
+    const button = (option: TableOption): RowAction => ({
+      id: String(option.index), label: optionText(option), disabled: !current, media: thumb(option.object, option.oracle),
       ...(pick.single ? {} : { pressed: picked(option) }), onSelect: () => take([option]),
     });
-    const onTable = pick.options.some((option) => option.handle !== null && reachable.has(option.handle));
-    // Each drafted pick has its own remove chip, so a click on a card can
-    // add it again where core allows repeats.
-    const chips = pick.single ? [] : draftedTablePicks(pick, state.picks).map(({ slot, position, option }): PlayPromptAction => ({
-      id: `remove:${slot}:${position}`, label: `Remove: ${pick.ordered ? `${position + 1}. ` : ''}${named(option)}`, disabled: !current, title: 'Remove this choice',
-      onSelect: () => setLocal({ ...state, picks: removeTablePick(state.picks, slot, position) }),
-    }));
     const error = pick.single ? null : tableDraftError(asked, state.picks);
     const targets = pick.single ? null : targetPrompt(asked, pick, state.picks);
-    const actions: PlayPromptAction[] = focused?.length
+    // Each drafted pick has its own remove chip, so a click on a card can
+    // add it again where core allows repeats.
+    const chips = pick.single ? [] : draftedTablePicks(pick, state.picks).map(({ slot, position, option }): RowChip => {
+      const text = `${pick.ordered ? `${position + 1}. ` : ''}${optionText(option)}`;
+      const of = targets?.names[slot];
+      return { id: `remove:${slot}:${position}`, text, label: `Remove ${of ? `${of.toLowerCase()}: ` : ''}${text}`, title: of ? `${of}: ${text}` : text,
+        disabled: !current,
+        onRemove: () => setLocal({ ...state, picks: removeTablePick(state.picks, slot, position) }) };
+    });
+    // The bar's Pass answers a priority decision; the row keeps the rest.
+    const barPass = passIndex !== null && pick.pass === passIndex;
+    const actions: RowAction[] = focused?.length
       ? [...focused.map(button), { id: 'back', label: 'Back', onSelect: () => setLocal({ ...state, focus: null }) }]
       : [
-        ...promptTableOptions(pick, (handle) => reachable.has(handle)).map(button),
-        ...chips,
+        ...promptTableOptions(pick, (handle) => reachable.has(handle)).filter((option) => !barPass || option.index !== passIndex).map(button),
         ...(pick.single ? [] : [
           { id: 'clear', label: 'Clear', disabled: !current || state.picks.every((slot) => !slot.length), onSelect: () => setLocal({ ...state, picks: emptyTableDraft(asked) }) },
           { id: 'confirm', label: 'Confirm', disabled: !current || error !== null, ...(error ? { title: error } : {}), onSelect: () => send(state.picks) },
         ]),
       ];
     const chosen = state.picks.reduce((n, slot) => n + slot.length, 0);
-    const line = targets && targets.slots.length > 1 ? targets.slots.join(' · ')
-      : !pick.single && chosen > 0 ? `${chosen} chosen${error ? ` · ${error}` : ''}` : null;
-    const detail = focused?.length ? `Choose what to do with ${cards.get(state.focus!)?.face.name ?? 'this card'}.`
-      : [step === 'player' ? 'The automatic pass was not accepted; choose what to do.' : null, instruction, targets?.next ?? null, onTable ? (pick.single ? 'Click a highlighted card or player.' : pick.ordered ? 'Click highlighted cards in order.' : 'Click highlighted cards or players to choose them.') : null].filter(Boolean).join(' ');
-    const primary = focused?.length ? null : pick.single ? (pick.pass !== null ? String(pick.pass) : null) : error === null ? 'confirm' : null;
-    return <PlayPrompt title={title} detail={detail || turnLine(view)} actions={actions} primary={primary} busy={!current}
-      status={line || status ? <>{line && <span>{line}</span>}{status}</> : null} />;
+    const progress = focused?.length ? cards.get(state.focus!)?.face.name ?? null
+      : targets && targets.total > 1 ? targets.progress : !pick.single && chosen > 0 ? `${chosen} chosen` : null;
+    // A priority decision answered from the table and the bar needs no row.
+    if (barPass && !actions.length && !stepNote) return null;
+    const primary = focused?.length ? null : pick.single ? (pick.pass !== null && !barPass ? String(pick.pass) : null) : error === null ? 'confirm' : null;
+    return { title, note: progress ?? instruction, about: instruction && progress ? instruction : null,
+      // Targets show their progress; other picks say why Confirm waits.
+      alert: stepNote ?? (chosen > 0 && !targets ? error : null), chips: focused?.length ? [] : chips, actions, primary, busy: !current };
   })();
 
   /** Declaring attackers or blockers: click a creature, then what it attacks
    * or blocks. Pairs show on the table, where clicking them again undoes
-   * them; the prompt stays narrow so it covers as little of the table as it can. */
-  function pairPrompt() {
+   * them; the row holds only what the table cannot show. */
+  function pairRow(): Row | null {
     if (!pairing || !asked) return null;
     const armed = state.armed !== null ? pairing.slots[state.armed] ?? null : null;
     const error = tableDraftError(asked, state.picks);
@@ -288,12 +458,12 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     const words = PAIR_WORDS[pairing.role];
     const set = (next: TableDraft | null, armedSlot: number | null) => { if (next) setLocal({ ...state, picks: next, armed: armedSlot }); };
     const unreachable = (end: PairEnd) => end.handle === null || !reachable.has(end.handle);
-    const actions: PlayPromptAction[] = [
-      ...(armed ? armed.allowed.filter(unreachable).map((end): PlayPromptAction => ({
+    const actions: RowAction[] = [
+      ...(armed ? armed.allowed.filter(unreachable).map((end): RowAction => ({
         id: `pair:${armed.slot}:${end.index}`, label: `${words.partner}: ${end.label}`, disabled: !current,
         pressed: state.picks[armed.slot]?.includes(end.index) ?? false,
         onSelect: () => set(pairTablePick(asked, state.picks, armed.slot, end.index), armed.slot),
-      })) : pairing.slots.filter((slot) => unreachable(slot.subject)).map((slot): PlayPromptAction => ({
+      })) : pairing.slots.filter((slot) => unreachable(slot.subject)).map((slot): RowAction => ({
         id: `arm:${slot.slot}`, label: `${words.subject}: ${slot.subject.label}`, disabled: !current,
         onSelect: () => setLocal({ ...state, armed: slot.slot }),
       }))),
@@ -301,68 +471,205 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       { id: 'clear', label: 'Clear', disabled: !current || !pairs.length, onSelect: () => setLocal({ ...state, picks: emptyTableDraft(asked), armed: null }) },
       { id: 'confirm', label: pairs.length ? 'Confirm' : words.none, disabled: !current || error !== null, ...(error ? { title: error } : {}), onSelect: () => send(state.picks) },
     ];
-    const detail = armed ? `${words.subject} with ${armed.subject.label}: click ${words.what}.`
-      : [instruction(), `Click a creature, then ${words.what}.`].filter(Boolean).join(' ');
-    const line = pairs.length ? `${pairs.length} ${pairs.length === 1 ? words.one : words.many}${error ? ` · ${error}` : ''}` : error;
-    return <PlayPrompt title={reasonTitle(asked)} detail={detail} actions={actions} primary={error === null ? 'confirm' : null} busy={!current}
-      status={line || status ? <>{line && <span>{line}</span>}{status}</> : null} />;
+    const count = pairs.length ? `${pairs.length} ${pairs.length === 1 ? words.one : words.many}` : null;
+    return { title: reasonTitle(asked), note: armed ? `${words.subject} with ${armed.subject.label}` : count ?? instruction(),
+      about: instruction(), alert: pairs.length ? error : null, actions, primary: error === null ? 'confirm' : null, busy: !current };
   }
   /** Paying mana: the cost and pool, core's auto-pay preview when it gives
    * one, the sources the table cannot show and the finishing answers. */
-  function payPrompt(title: string, instruction: string | null) {
+  function payRow(title: string, instruction: string | null): Row | null {
     if (!asked || !draft || !request || asked.shape.shape !== 'pay') return null;
     const shape = asked.shape;
     const nameOf = (handle: string) => cardAt(handle)?.face.name ?? 'a source';
     const plan = offeredAdvice?.kind === 'plan' ? offeredAdvice.activations : null;
-    const auto: PlayPromptAction[] = offeredAdvice && offeredAdvice.kind !== 'none' ? [{ id: 'auto', label: 'Auto-pay', disabled: !current,
-      onSelect: () => { const next = startAutoPay(offeredAdvice, asked, view, revision); if (next) { setNote(null); setRun(next); } } }] : [];
     // pool_after is the pool once the plan has produced, before any is spent.
-    const preview = plan ? `Auto-pay: ${plan.map((step) => `${nameOf(step.source)}${step.color ? ` (${step.color})` : ''}`).join(' → ')}; pool before spending ${poolText(plan.at(-1)!.pool_after)}.`
-      : offeredAdvice?.kind === 'answer' ? `Auto-pay: ${answerText(offeredAdvice.answer)}.` : null;
+    const preview = plan ? `${plan.map((step) => `${nameOf(step.source)}${step.color ? ` (${step.color})` : ''}`).join(' → ')}; pool before spending ${poolText(plan.at(-1)!.pool_after)}`
+      : offeredAdvice?.kind === 'answer' ? answerText(offeredAdvice.answer) : null;
+    const auto: RowAction[] = offeredAdvice && offeredAdvice.kind !== 'none' ? [{ id: 'auto', label: 'Auto-pay', disabled: !current,
+      ...(preview ? { title: `Auto-pay: ${preview}` } : {}),
+      onSelect: () => { const next = startAutoPay(offeredAdvice, asked, view, revision); if (next) { setNote(null); setRun(next); } } }] : [];
     const stopped = note && note.stack === payStack ? note.text : null;
-    const line = `Cost ${costText(shape.cost)} · pool ${poolText(shape.pool)}`;
-    if (!sources) return <PlayPrompt title={title} detail={[stopped, instruction, preview].filter(Boolean).join(' ') || line}
-      status={<><span>{line}</span>{status}</>} actions={auto} primary={auto.length ? 'auto' : null}>
-      <LiveDecision draft={draft} request={request} labels={labels} enabled={enabled} media={media} onIntent={onIntent} />
-    </PlayPrompt>;
-    const onTable = sources.some((source) => source.handle !== null && reachable.has(source.handle));
-    const actions: PlayPromptAction[] = [
+    const line = `${costText(shape.cost)} · pool ${poolText(shape.pool)}`;
+    if (!sources) return { title, note: line, about: instruction, alert: stopped, actions: auto,
+      primary: auto.length ? 'auto' : null, busy: false,
+      form: <LiveDecision draft={draft} request={request} labels={labels} enabled={enabled} media={media} onIntent={onIntent} /> };
+    const actions: RowAction[] = [
       ...auto,
-      ...sources.filter((source) => source.handle === null || !reachable.has(source.handle)).map((source): PlayPromptAction => ({
+      ...sources.filter((source) => source.handle === null || !reachable.has(source.handle)).map((source): RowAction => ({
         id: `source:${source.index}`, label: source.label, disabled: !current, media: thumb(source.object, source.oracle),
         onSelect: () => respond(activateAnswer(source.index)) })),
       { id: 'finish-undo', label: 'Finish payment and undo mana if it fails', disabled: !current, onSelect: () => respond(finishAnswer(true)) },
       { id: 'finish', label: 'Finish payment and keep mana if it fails', disabled: !current, onSelect: () => respond(finishAnswer(false)) },
     ];
-    const detail = [stopped, instruction, preview, onTable ? 'Click a highlighted source to activate it.' : null].filter(Boolean).join(' ');
-    return <PlayPrompt title={title} detail={detail || line} actions={actions} primary={auto.length ? 'auto' : null} busy={!current}
-      status={<><span>{line}</span>{status}</>} />;
+    return { title, note: line, about: instruction, alert: stopped, actions, primary: auto.length ? 'auto' : null, busy: !current };
   }
   /** A running auto-pay, over every decision it answers (sources, mana
    * abilities, colors, finishing and spending): only Stop is offered. */
-  function runPrompt(running: AutoPayRun) {
+  function runRow(running: AutoPayRun): Row {
     const nameOf = (handle: string) => cardAt(handle)?.face.name ?? 'a source';
     const at = running.plan[running.done];
-    const detail = at ? `Step ${running.done + 1} of ${running.plan.length}: ${nameOf(at.source)}${at.color ? ` for ${at.color}` : ''}.` : 'Finishing the payment.';
-    return <PlayPrompt title="Auto-paying" detail={detail} status={status}
-      actions={[{ id: 'stop', label: 'Stop auto-pay', onSelect: () => stopRun(running, 'Auto-pay stopped.') }]} />;
+    const note = at ? `${running.done + 1} of ${running.plan.length} · ${nameOf(at.source)}${at.color ? ` (${at.color})` : ''}` : 'Finishing';
+    return { title: 'Auto-paying', note, actions: [{ id: 'stop', label: 'Stop auto-pay', onSelect: () => stopRun(running, 'Auto-pay stopped.') }], busy: false };
   }
   function instruction(): string | null {
     return explanation?.instruction?.text ?? explanation?.source?.text ?? null;
   }
 
+  // The bar's middle: Pass while a priority decision is open, a yield in
+  // force, or what the table waits on.
+  const held = shownYields.at(-1);
+  const yieldPrimary = held ? { kind: 'yield', held, onCancel: () => setYields(yields.filter((other) => other !== held)) } as const : null;
+  const waiting = !request || !asked;
+  // Another seat holds priority, or declares its attackers (a turn-based
+  // action, CR 508.1, with no priority): the bar names it and takes its colour.
+  const declaring = view.priority === null && view.turn.step === 'declare_attackers';
+  const acting = !waiting || view.setup ? null
+    : view.priority !== null ? (view.priority === view.viewer ? null : view.priority)
+    : declaring && view.turn_owner !== view.viewer ? view.turn_owner : null;
+  const seatOf = (player: number) => model.opponents?.find((seat) => seat.id === seatHandle(player));
+  const actingSeat = acting === null ? undefined : seatOf(acting);
+  // A held yield stays in the bar while it answers priority for the player,
+  // its pass in flight included.
+  const priorityAsked = !!asked && offeredPass(asked) !== null;
+  const holding = !!yieldPrimary && (waiting || !draft || !binding || (priorityAsked && (passing || !current)));
+  const primary: LivePrimary = holding ? yieldPrimary! : waiting ? (actingSeat
+      ? { kind: 'status', busy: true, seat: actingSeat.tone ?? 1, title: declaring ? undefined : `${actingSeat.name} has priority`,
+        text: <><b>{actingSeat.name}</b>{actingSeat.commander && ` · ${actingSeat.commander}`} is {declaring ? 'declaring attackers' : 'deciding'}</> }
+      : { kind: 'status', busy: true, text: waitingTitle(view) })
+    : !draft || !binding ? { kind: 'status', busy: true, text: 'Checking your choice', title: 'Checking the saved choice and table identity before showing controls.' }
+    : run ? { kind: 'status', busy: true, text: 'Auto-paying' }
+    : passing ? { kind: 'status', busy: true, text: 'Passing' }
+    : passIndex !== null ? { kind: 'pass', id: identity, label: passLabel(topCard?.face.name), disabled: !current, onPass: () => send([[passIndex]]), offers }
+    : { kind: 'status', busy: !current, text: reasonTitle(asked), move: identity };
+  const rowPrimary = row?.primary ? row.actions.find((action) => action.id === row.primary && !action.disabled) : undefined;
+  // A card with several choices is open in the row: Space waits for one.
+  // Space with Ctrl held counts too, so holding Ctrl steps through stops.
+  useSpaceAction(scope, state.focus !== null ? null : row && !row.busy && rowPrimary ? rowPrimary.onSelect
+    : primary.kind === 'pass' && !primary.disabled ? primary.onPass : null, { ctrl: true });
+  // A yield the bar does not show, as another decision is open: its Cancel stays in reach.
+  const yieldNote = yieldPrimary && !holding && <TableActionNote key="yield">{yieldLabel(yieldPrimary.held)}
+    <TableAction tone="plain" aria-label={`Cancel: ${yieldLabel(yieldPrimary.held)}`} onClick={yieldPrimary.onCancel}>Cancel</TableAction></TableActionNote>;
+  const notes = yieldNote || status ? <>{yieldNote}{status}</> : null;
+  const prompt = row ? <TableActions className={styles.row} label={row.title} busy={row.busy}>
+    <TableActionNote className={styles.say} divided={row.actions.length > 0 || !!row.chips?.length}>
+      <b title={row.about ?? undefined}>{row.title}</b>{row.note && <span className={styles.line} title={row.note} role="status">{row.note}</span>}
+    </TableActionNote>
+    {row.alert && <TableActionNote alert><b role="status">{row.alert}</b></TableActionNote>}
+    {row.chips?.map((chip) => <TableActionChip key={chip.id} label={chip.label} title={chip.title}
+      disabled={row.busy || chip.disabled} onRemove={chip.onRemove}>{chip.text}</TableActionChip>)}
+    {row.form && <div className={styles.form}>{row.form}</div>}
+    {row.actions.map((action) => {
+      const main = action === rowPrimary;
+      return <TableAction key={action.id} tone={main ? 'go' : 'quiet'} keys={main ? ['Space'] : undefined} disabled={row.busy || action.disabled}
+        title={action.title} aria-pressed={action.pressed} onClick={action.onSelect}>{action.media}{action.label}</TableAction>;
+    })}
+    {notes}
+  </TableActions> : notes && <TableActions className={styles.row} label="Table status">{notes}</TableActions>;
+
   // Pairs are drawn only while their decision is current.
   const shown = useMemo(() => current && pairing && asked ? withPairs(model, pairing, asked, state.picks) : model, [current, model, pairing, asked, state.picks]);
-  return <div className={styles.live}>
-    <LiveStops stops={stops} moment={moment} yields={shownYields} offers={offers}
-      onToggle={(side, step) => onStopsChange(toggleStop(stops, side, step))}
-      onCancel={(y) => setYields(yields.filter((other) => other !== y))}
-      onYield={(y) => setYields(addYield(yields, y))} />
+  const effects = model.effects ?? [];
+  const settings = useMemo(() => effectMarks ? { ...SETTINGS, effectMarks } : SETTINGS, [effectMarks]);
+  // The pointed-at row lights the table, as core now states that effect.
+  const lit = hot ? effects.find((effect) => effect.id === hot) ?? null : null;
+  // The playtester's side panel: bare, filled by its feed; the bar's Effects closes it.
+  const drawer = logOpen ? { open: true, id: logId, title: 'Log', bare: true, fill: true, onClose: () => setLogOpen(false),
+    content: <PlayLog turns={log.turns} names={logNames} follow={log.follow} empty={log.empty} totals={log.totals} /> }
+    : { open: effectsOpen, id: effectsId, title: 'Effects', bare: true, fill: true, onClose: () => { setEffectsOpen(false); setHot(null); },
+    content: <PlayEffects effects={effects} active={lit?.id} seats={shown.opponents} onHover={(effect) => setHot(effect?.id ?? null)}
+      onShow={(effect: PlayEffect) => { const board = effectBoard(shown, effect); if (board !== undefined) setFocus(board); }} /> };
+  // The table waits on another seat: its chip says so. While the viewer
+  // holds priority, the top of the stack is what Pass answers: it is ringed.
+  const ringed = canYield ? top?.id ?? null : null;
+  const table = useMemo(() => {
+    const waits = acting === null || !shown.opponents ? shown
+      : { ...shown, opponents: shown.opponents.map((seat) => seat.id === seatHandle(acting) ? { ...seat, acting: true } : seat) };
+    return ringed && waits.stack ? { ...waits, stack: { ...waits.stack, cards: waits.stack.cards.map((card) => card.id === ringed ? { ...card, current: true } : card) } } : waits;
+  }, [shown, acting, ringed]);
+  // The viewer's move: any decision of theirs the client does not answer.
+  const yourMove = !!request && request.player === view.viewer && !(judged?.pass && !(requestKey === passKey && step === 'player'));
+  useMoveTitle(yourMove);
+  useMoveTone(yourMove, moveSound);
+  const target = valve && broken === requestKey && top ? top.targetsMe : null;
+  const notice = target ? target.objects.length
+    ? { text: `Targets your ${sourceName(cardAt(target.objects[0]!)?.face.name) ?? 'permanent'}`, media: thumb(target.objects[0], null) }
+    : { text: 'Targets you' } : null;
+  const turnLog = moment ? passLog.entries.filter((e) => e.turn === moment.turn) : [];
+  const last = turnLog.at(-1);
+  const passed: LivePassed | null = shownYields.length || last ? {
+    running: shownYields.length ? passLog.running : null,
+    last: last ? { name: last.name, media: picture(last.image), times: last.times, title: last.sub } : null,
+    entries: [...turnLog].reverse().map((e) => ({ id: e.id, name: e.times > 1 ? `${e.name} ×${e.times}` : e.name, sub: e.sub,
+      media: picture(e.image), action: e.rule ? { label: 'Remove', run: () => removeRule(e.rule!) }
+        : e.stop && !stops[e.stop.side].includes(e.stop.step) ? { label: 'Stop here', run: () => onStopsChange(toggleStop(stops, e.stop!.side, e.stop!.step)) }
+        : undefined })),
+  } : null;
+  const owner = view.turn_owner === view.viewer ? null : seatOf(view.turn_owner);
+  // First-strike damage shows in a combat only once core reaches it (CR 510.4).
+  const [firstStrike, setFirstStrike] = useState<number | null>(null);
+  if (view.turn.step === 'first_strike_damage' && firstStrike !== view.turn.number) setFirstStrike(view.turn.number);
+  return <div ref={scope} className={styles.live}>
+    <LiveBar turn={view.turn.number} step={view.turn.step} own={view.turn_owner === view.viewer} setup={!!view.setup}
+      owner={view.setup ? 'Opening hands' : owner ? `${owner.name}'s turn` : view.turn_owner === view.viewer ? 'Your turn' : `Seat ${view.turn_owner + 1}'s turn`}
+      firstStrike={firstStrike === view.turn.number} stops={stops} onStopsChange={onStopsChange} primary={primary} back={back}
+      rules={{ every: rules.every, game: rules.game, onChange: (next) => onRulesChange?.(next),
+        image: (rule) => rule.key.origin === 'rule' ? null : printed.get(rule.key.oracle)?.image ?? null }}
+      passed={passed} notice={notice} full={full || fullTurn === view.turn.number}
+      onCancelFull={fullTurn === view.turn.number ? () => setFullTurn(null) : null}
+      moveSound={moveSound} onMoveSoundChange={onMoveSoundChange}
+      log={{ open: logOpen, id: logId, onToggle: () => { if (!logOpen) { setEffectsOpen(false); setHot(null); } setLogOpen(!logOpen); } }}
+      effects={{ count: effects.length, open: effectsOpen, id: effectsId, onToggle: () => { setEffectsOpen(!effectsOpen); setHot(null); } }}
+      effectMarks={effectMarks} onEffectMarksChange={onEffectMarksChange}
+      effectsAuto={effectsAuto} onEffectsAutoChange={(on) => { onEffectsAutoChange?.(on); if (on && anyEffects) setEffectsOpen(true); }}
+      menu={menu} menuNote={menuNote} />
     <div className={styles.field}>
-      <PlayTable model={shown} adapter={adapter} settings={SETTINGS} label="Live table" prompt={prompt}
-        selected={NONE} onSelectionChange={() => {}} />
+      <PlayTable model={table} adapter={adapter} settings={settings} label="Live table" prompt={prompt}
+        selected={NONE} onSelectionChange={() => {}} drawer={drawer} highlight={effectsOpen ? lit : null}
+        focus={focus} onFocusChange={setFocus} coinNotice={coinNotice} />
     </div>
+    <TableMenu label="Stack object" open={stackMenu !== null} anchor={stackMenu?.anchor ?? null} enter={stackEnter} align="start"
+      onClose={() => setStackMenu(null)} items={stackItems()} />
   </div>;
+}
+
+/** One choice in the row above the hand. */
+interface RowAction {
+  readonly id: string;
+  readonly label: string;
+  readonly disabled?: boolean;
+  /** Why the action is unavailable, or what it does. */
+  readonly title?: string;
+  /** A toggle, such as a candidate drafted into the answer. */
+  readonly pressed?: boolean;
+  /** A small picture before the label, such as the card the action names. */
+  readonly media?: ReactNode;
+  readonly onSelect: () => void;
+}
+/** A drafted pick as a removable chip. */
+interface RowChip {
+  readonly id: string;
+  readonly text: string;
+  /** Its accessible name, such as "Remove target 2: Seat 3". */
+  readonly label: string;
+  readonly title: string;
+  readonly disabled: boolean;
+  readonly onRemove: () => void;
+}
+/** What the row above the hand asks now, kept short (no help prose): a
+ * title, a quiet note (progress, cost, the step), an alert (why Confirm
+ * waits), the drafted chips, the choices (the primary one is Space) and the
+ * compact form a shape needs. `about` is core's instruction, as the title's
+ * tooltip. `busy` while an answer is on its way. */
+interface Row {
+  readonly title: string;
+  readonly note?: string | null;
+  readonly about?: string | null;
+  readonly alert?: string | null;
+  readonly chips?: readonly RowChip[];
+  readonly actions: readonly RowAction[];
+  readonly primary?: string | null;
+  readonly busy: boolean;
+  readonly form?: ReactNode;
 }
 
 const PAIR_WORDS = {
@@ -496,9 +803,46 @@ function waitingTitle(view: View): string {
   if (view.priority === null) return 'Waiting for the game';
   return view.priority === view.viewer ? 'Waiting for the table' : `Seat ${view.priority + 1} has priority`;
 }
-function turnLine(view: View): string {
-  if (view.setup) return 'Opening hands';
-  const step = view.turn.step.replaceAll('_', ' ');
-  const owner = view.turn_owner === view.viewer ? 'your turn' : `Seat ${view.turn_owner + 1}'s turn`;
-  return `Turn ${view.turn.number} · ${step[0]!.toUpperCase()}${step.slice(1)} · ${owner}`;
+
+/** Trigger rules as the host keeps them: every game's and this game's. */
+export interface TableRules {
+  readonly every: readonly PassRule[];
+  readonly game: readonly PassRule[];
+}
+const NO_RULES: TableRules = { every: [], game: [] };
+interface RuleDraft { readonly whose: RuleWhose; readonly stopIfTargeted: boolean; readonly keep: 'game' | 'every' }
+const WHOSE = [{ value: 'anyone', label: "Anyone's" }, { value: 'opponents', label: "Opponents'" }, { value: 'mine', label: 'Mine' }] as const;
+const KEEP = [{ value: 'game', label: 'This game' }, { value: 'every', label: 'Every game' }] as const;
+const WHOSE_WORDS: Record<RuleWhose, string> = { anyone: "anyone's", opponents: "opponents'", mine: 'mine' };
+
+/** A stack card's name without its kind: "Impact Tremors: trigger" is Impact Tremors. */
+function sourceName(name: string | undefined): string | undefined {
+  return name?.replace(/: (trigger|ability)$/, '');
+}
+
+/** One line of what was passed this turn: by its cause, counted. */
+interface PassEntry {
+  readonly id: string;
+  readonly turn: number;
+  readonly name: string;
+  readonly sub: string;
+  /** The object's picture as it was passed: it has usually left since. */
+  readonly image: string | null;
+  readonly times: number;
+  /** A rule's key: Remove drops the rule. */
+  readonly rule?: TriggerKey;
+  /** A step without a stop: Stop here adds it. */
+  readonly stop?: { readonly side: 'own' | 'others'; readonly step: StopStep };
+}
+function passEntry(why: PassWhy, moment: ReturnType<typeof priorityMoment>, card: PlayCard | undefined, image: string | null | undefined, owner: string): PassEntry {
+  const top = moment.top;
+  const named = top ? sourceName(card?.face.name) ?? 'Stack object' : `${owner} · ${stepName(moment.step)}`;
+  const base = { turn: moment.turn, image: top ? image ?? null : null, times: 0 };
+  if (why.kind === 'rule') return { ...base, id: `rule:${JSON.stringify(why.rule.key)}`, name: why.rule.name,
+    sub: `Always pass · ${WHOSE_WORDS[why.rule.whose]}`, rule: why.rule.key };
+  const id = top ? `object:${top.id}` : `step:${moment.turn}:${moment.step}`;
+  if (why.kind === 'yield') return { ...base, id, name: named, sub: yieldLabel(why.yield).replace(/^Passing until/, 'Until') };
+  if (why.kind === 'own') return { ...base, id, name: named, sub: 'Yours' };
+  const sub = why.kind === 'step' ? 'No stop' : why.kind === 'idle' ? 'Nothing to play' : 'No attack on you';
+  return { ...base, id, name: named, sub, ...(why.kind === 'step' ? { stop: { side: moment.own ? 'own' : 'others', step: moment.step as StopStep } } : {}) };
 }

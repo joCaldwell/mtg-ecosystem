@@ -254,6 +254,7 @@ fn the_checker_admits_only_canonical_unions() {
     let card = lowered(WORD_OF_UNDOING);
     let spell = card.spell.as_ref().unwrap();
     let env = kir::Env {
+        in_combat: false,
         context: Context::Spell,
         source_zone: spell.functioning_zone,
         targets: &spell.targets,
@@ -342,11 +343,11 @@ fn the_checker_admits_only_canonical_unions() {
         ),
         (
             "counters on a union",
-            Node::Do(Verb::PutCounters {
-                on: union(parts.clone()),
-                counter: CounterKind::PlusOnePlusOne,
-                amount: Amount::fixed(1),
-            }),
+            Node::Do(Verb::put_counters(
+                union(parts.clone()),
+                CounterKind::PlusOnePlusOne,
+                Amount::fixed(1),
+            )),
         ),
         (
             "a host outside the battlefield",

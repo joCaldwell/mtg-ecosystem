@@ -281,6 +281,41 @@ impl EventPattern {
         }
     }
 
+    /// CR 506.1: the event happens only during a combat phase. A step never
+    /// ends with an object on the stack (CR 500.2), so an ability this event
+    /// triggers also resolves in that combat phase.
+    pub fn only_in_combat(&self) -> bool {
+        match self {
+            // CR 508.1, 509.1, 510.1: declarations and combat damage.
+            Self::Attacks { .. }
+            | Self::AttackDeclaration { .. }
+            | Self::AttacksAlone { .. }
+            | Self::AttacksWithGreaterPower { .. }
+            | Self::AttacksUnblocked { .. }
+            | Self::Blocks { .. }
+            | Self::BecomesBlocked { .. }
+            | Self::BlockingPair { .. } => true,
+            Self::IsDealtDamage { combat, .. } | Self::DealsDamage { combat, .. } => *combat,
+            Self::StepBegins { step, .. } => step.in_combat(),
+            Self::Grouped { pattern, .. } => pattern.only_in_combat(),
+            Self::AnyOf { first, second } => first.only_in_combat() && second.only_in_combat(),
+            Self::CounterThreshold { .. }
+            | Self::CountersPlaced { .. }
+            | Self::Enters { .. }
+            | Self::Dies { .. }
+            | Self::BecomesTapped { .. }
+            | Self::TurnedFaceUp { .. }
+            | Self::Cast { .. }
+            | Self::ManaSpent { .. }
+            | Self::BecomesTarget { .. }
+            | Self::Draws { .. }
+            | Self::GainsLife { .. }
+            | Self::Sacrifices { .. }
+            | Self::Discards { .. }
+            | Self::LeavesBattlefield { .. } => false,
+        }
+    }
+
     /// The source must be in the zone from which this event's ability functions.
     /// An ability has one functioning zone, so all its alternatives agree.
     pub fn functioning_zone(&self) -> Option<crate::FunctioningZone> {

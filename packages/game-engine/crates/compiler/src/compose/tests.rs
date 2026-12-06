@@ -275,8 +275,12 @@ fn frozen_temporal_operands_carry_their_exact_window_and_fields() {
         panic!("triggered block");
     };
     let dragster = dragster.condition.as_deref().unwrap();
+    let query = turn_facts::lower(dragster, &|what| unsupported("condition", what))
+        .unwrap()
+        .unwrap()
+        .query;
     assert_eq!(
-        turn_facts::lower(dragster).unwrap().query.event,
+        query.event,
         kir::HistoryEvent::CombatDeclaration {
             role: kir::HistoryCombatRole::Either,
             participant: kir::Pred::source(),
@@ -285,10 +289,7 @@ fn frozen_temporal_operands_carry_their_exact_window_and_fields() {
             candidate: false,
         }
     );
-    assert_eq!(
-        turn_facts::lower(dragster).unwrap().query.window,
-        kir::HistoryWindow::Combat
-    );
+    assert_eq!(query.window, kir::HistoryWindow::Combat);
 
     let phase = condition(
         include_str!("../../../../tests/fixtures/cards/3029df1d-d02a-4fed-8ab4-000a2096f823.json"),
@@ -333,6 +334,94 @@ fn frozen_temporal_operands_carry_their_exact_window_and_fields() {
 /// CR 603.2 and 725.3: a source attack can read the monarch at match time.
 /// The opponent attack in Emberwilde Captain and cast events keep their
 /// located gate rejections.
+#[test]
+fn move_history_checks_the_shared_filter_and_route() {
+    let lower = |value| {
+        let clause = ast::Condition::deserialize(value).unwrap();
+        turn_facts::lower(&clause, &|what| unsupported("abilities.condition", what))
+    };
+    let mut archive = json!({
+        "condition": "zone-change-history", "event": "put-into-zone",
+        "subject": {
+            "match": "filter",
+            "filter": {"allOf": [{"anyOf": [{"types": ["artifact"]}, {"types": ["creature"]}]}]},
+            "comparison": {"op": "ge", "value": {"amount": "fixed", "value": 2}}
+        },
+        "from": {"zone": "battlefield"}, "to": {"zone": "graveyard", "owner": "any"},
+        "during": "last-turn"
+    });
+    // Both disjuncts are in one predicate over one move, even when the
+    // moving permanent has both types (CR 205.2b, 603.10a).
+    let check = lower(archive.clone()).unwrap().unwrap();
+    assert_eq!(check.query.window, kir::HistoryWindow::PreviousTurn);
+    assert_eq!(check.query.aggregate, kir::HistoryAggregate::Count {});
+    let kir::HistoryEvent::Move { from, to, object } = check.query.event else {
+        panic!("expected a single move query");
+    };
+    assert_eq!(
+        (from, to),
+        (kir::HistoryZone::Battlefield, kir::HistoryZone::Graveyard)
+    );
+    assert!(matches!(
+        object.0.as_slice(),
+        [kir::Atom::AnyOf { alternatives }] if alternatives.len() == 2
+    ));
+
+    archive["subject"]["filter"]["allOf"][0]["anyOf"][1]["status"] = json!(["tapped"]);
+    let Err(error) = lower(archive.clone()) else {
+        panic!("history cannot read whether the departing object was tapped");
+    };
+    assert_eq!(error.path, "abilities.condition");
+    assert!(
+        error
+            .reason
+            .ends_with("predicate needs facts absent from retained appearance: Tapped")
+    );
+
+    archive["to"]["owner"] = json!("your");
+    let Err(error) = lower(archive) else {
+        panic!("a graveyard owner's relationship is not the move actor");
+    };
+    assert_eq!(error.reason, "zone_change_history:route");
+}
+
+#[test]
+fn action_history_requires_an_unqualified_subject_and_exact_player_aggregate() {
+    let lower = |value| {
+        let clause = ast::Condition::deserialize(value).unwrap();
+        turn_facts::lower(&clause, &|what| unsupported("abilities.condition", what))
+    };
+    let mut archive = json!({
+        "condition": "player-action-history", "who": {"player": "an-opponent"},
+        "action": {"action": "discard", "what": {"cls": "card"}},
+        "comparison": {"op": "ge", "value": {"amount": "fixed", "value": 2}},
+        "during": "last-turn"
+    });
+    let check = lower(archive.clone()).unwrap().unwrap();
+    assert_eq!(check.query.window, kir::HistoryWindow::PreviousTurn);
+    assert_eq!(check.query.player, kir::HistoryPlayer::Opponents);
+    assert_eq!(
+        check.query.aggregate,
+        kir::HistoryAggregate::MaxCountPerPlayer {}
+    );
+    assert_eq!(
+        check.query.event,
+        kir::HistoryEvent::Discard { cycled: false }
+    );
+
+    archive["comparison"]["op"] = json!("eq");
+    let Err(error) = lower(archive.clone()) else {
+        panic!("a maximum cannot establish one player's exact count");
+    };
+    assert_eq!(error.reason, "player_action_history:per_player_count");
+
+    archive["action"]["what"]["types"] = json!(["creature"]);
+    let Err(error) = lower(archive) else {
+        panic!("a discard row cannot read its card's type");
+    };
+    assert_eq!(error.reason, "player_action_history:subject");
+}
+
 #[test]
 fn event_gates_read_designations_on_supported_events() {
     let creature = card(CardKind::Creature);
@@ -465,6 +554,49 @@ fn battle_defenders_reject_at_their_printed_field() {
     }
 }
 
+/// CR 115.3, 120.2: clauses of one simultaneous instruction become hits of
+/// one damage event only when one source deals them all. Chandra's Outrage
+/// with its second clause dealt by the target creature instead has two
+/// sources and rejects.
+#[test]
+fn simultaneous_damage_from_two_sources_rejects() {
+    let raw =
+        include_str!("../../../../tests/fixtures/cards/47437865-0032-4f47-b0ab-034cc841bb84.json");
+    lower_current(raw).unwrap();
+    let edited = edit_source(raw, |row| {
+        let result = &mut row["faces"][0]["result"];
+        let members = &mut result["abilities"][0]["effects"][0]["steps"][0]["steps"];
+        assert_eq!(members[1]["effect"], "damage");
+        members[1]["source"] = json!({"ref": "that", "filter": {"types": ["creature"]}});
+        result["lines"][0]["ability"] = result["abilities"][0].clone();
+    });
+    assert_eq!(
+        lower_current(&edited).unwrap_err().reason,
+        "verb:simultaneous:mixed_sources"
+    );
+}
+
+/// CR 122.6, 608.2c: counter clauses join only other counter clauses; a
+/// counter clause beside a destruction is two actions, not one placement.
+#[test]
+fn simultaneous_counters_beside_another_verb_reject() {
+    let raw =
+        include_str!("../../../../tests/fixtures/cards/682eb224-cab4-4829-810b-72e63a9ceb5d.json");
+    lower_current(raw).unwrap();
+    let edited = edit_source(raw, |row| {
+        let result = &mut row["faces"][0]["result"];
+        let members = &mut result["abilities"][0]["effects"][0]["steps"][0]["steps"];
+        assert_eq!(members[1]["effect"], "put-counters");
+        let what = members[1]["on"].clone();
+        members[1] = json!({"effect": "destroy", "what": what});
+        result["lines"][0]["ability"] = result["abilities"][0].clone();
+    });
+    assert_eq!(
+        lower_current(&edited).unwrap_err().reason,
+        "verb:simultaneous:mixed_verbs"
+    );
+}
+
 #[test]
 fn lane_d_observed_triggers_require_complete_alternatives_and_intervening_operands() {
     let creature = card(CardKind::Creature);
@@ -537,6 +669,34 @@ fn read_intervening(raw: &serde_json::Value, pattern: &EventPattern) -> Result<k
     let condition = ast::Condition::deserialize(raw)
         .map_err(|error| unsupported("abilities.condition", error.to_string()))?;
     events::intervening(&condition, pattern, None)
+}
+
+#[test]
+fn intervening_conditions_locate_the_first_unread_leaf() {
+    let own_cast = json!({
+        "condition": "was-cast", "what": {"ref": "it"}, "by": {"player": "you"}
+    });
+    let unread = json!({
+        "condition": "status", "what": {"ref": "this", "noun": "creature"}, "status": "flipped"
+    });
+    let pattern = EventPattern::self_dies();
+    let both = |first, second| json!({"condition": "all-of", "conditions": [first, second]});
+    let first = read_intervening(&both(own_cast.clone(), unread.clone()), &pattern).unwrap_err();
+    assert_eq!(first.path, "abilities.condition");
+    assert!(
+        first.reason.starts_with("intervening_if:was_cast:"),
+        "{first:?}"
+    );
+    assert!(
+        first.reason.ends_with("condition:committed_cast"),
+        "{first:?}"
+    );
+    assert_eq!(
+        read_intervening(&both(unread, own_cast), &pattern)
+            .unwrap_err()
+            .reason,
+        "intervening_if:status"
+    );
 }
 
 fn read_activation_restriction(
@@ -2905,9 +3065,12 @@ fn combat_keywords_lower_their_defining_triggers() {
     );
     assert!(target.requires_source_power());
     assert!(
-        matches!(sole_node(mentor).verb(), Some(kir::Verb::PutCounters {
-        on, counter: kir::CounterKind::PlusOnePlusOne, amount,
-    }) if *on == kir::SetExpr::target(target.slot) && *amount == kir::Amount::fixed(1))
+        sole_node(mentor).verb()
+            == Some(&kir::Verb::put_counters(
+                kir::SetExpr::target(target.slot),
+                kir::CounterKind::PlusOnePlusOne,
+                kir::Amount::fixed(1),
+            ))
     );
     let you = kir::Atom::ControlledBy {
         player: kir::PlayerExpr::you(kir::Context::Triggered),
@@ -3023,10 +3186,12 @@ fn unlowered_mirror_shapes_reject_at_their_owner() {
     };
     let archive = accepted_manifest(CURRENT).unwrap();
     for (raw, expected) in [
-        // Archangel Elspeth: "becomes an artifact in addition to its other types".
+        // Archangel Elspeth: "becomes an artifact in addition to its other
+        // types" with no end. The end-less duration is read (CAP-30); the
+        // artifact-only type addition is not.
         (
             card_fixture!("0b2481d6-97a0-4f92-b7e5-3451863fd7fb"),
-            "verb:become:duration",
+            "verb:become:type_operation",
         ),
         // Counterlash: the free cast's "shares a card type with it" relation.
         (
@@ -4522,13 +4687,9 @@ fn trigger_dispatch_pins_subjects_precedence_intervening_and_rejections() {
             casts(kir::Cmp::AtLeast, 1.into())
         )
     );
-    let unsupported = (
-        "abilities.condition".into(),
-        "unsupported complete intervening-if condition".into(),
-    );
     assert_eq!(
         failure(&ability(mine, 0, |a| a["condition"]["status"] = json!("flipped"))),
-        unsupported
+        ("abilities.condition".into(), "intervening_if:status".into())
     );
     assert_eq!(
         failure(&ability(
@@ -4536,7 +4697,10 @@ fn trigger_dispatch_pins_subjects_precedence_intervening_and_rejections() {
             0,
             |a| a["condition"]["what"]["count"]["value"] = json!(2)
         )),
-        unsupported
+        (
+            "abilities.condition".into(),
+            "intervening_if:control".into()
+        )
     );
 }
 
@@ -4848,7 +5012,8 @@ fn prefix_moves(node: &kir::Node, out: &mut Vec<(kir::SetExpr, kir::Destination)
         | kir::Node::ForEach { body, .. }
         | kir::Node::Inspect { body, .. }
         | kir::Node::UnlessPays { node: body, .. }
-        | kir::Node::IfPays { node: body, .. } => prefix_moves(body, out),
+        | kir::Node::IfPays { node: body, .. }
+        | kir::Node::Repeat { body, .. } => prefix_moves(body, out),
     }
 }
 
@@ -5370,10 +5535,13 @@ fn designation_reads_admit_one_holder_test_and_reject_each_and_unread_designatio
             };
         })
     };
-    // The trigger site names every intervening-if rejection with one code.
-    const INTERVENING: &str = "abilities.condition:unsupported_complete_intervening_if_condition";
     for (raw, condition, each, initiative) in [
-        (WARDEN, &["0", "condition"][..], INTERVENING, INTERVENING),
+        (
+            WARDEN,
+            &["0", "condition"][..],
+            "abilities.condition:intervening_if_designation_each",
+            "abilities.condition:intervening_if_designation_initiative",
+        ),
         (
             REGENT,
             &["1", "effect", "condition"],
@@ -5428,20 +5596,20 @@ fn keleth_commander_attack_clause_lowers_with_event_time_control() {
     assert!(attacker.0.contains(&Atom::ControlledBy {
         player: PlayerExpr::you(Context::Triggered),
     }));
+    let [instruction] = ability.program.instructions.as_slice() else {
+        panic!("one instruction");
+    };
     assert!(matches!(
-        ability.program.instructions.as_slice(),
-        [Instruction::Kernel {
-            node: kir::Node::Do(Verb::PutCounters {
-                on: SetExpr::One {
-                    object: Ref::EventObject {
-                        role: kir::EventObjectRole::Attacked
-                    }
-                },
-                counter: kir::CounterKind::PlusOnePlusOne,
-                ..
-            }),
+        instruction.verb().and_then(Verb::sole_counter_part),
+        Some(kir::CounterPart {
+            on: SetExpr::One {
+                object: Ref::EventObject {
+                    role: kir::EventObjectRole::Attacked
+                }
+            },
+            counter: kir::CounterKind::PlusOnePlusOne,
             ..
-        }]
+        })
     ));
 }
 
@@ -5523,7 +5691,7 @@ fn value_choice_binds_exactly_the_reader_of_the_chosen_type() {
                 },
             body,
         } => {
-            assert!(chooser.is_you());
+            assert!(chooser.decider().is_some_and(PlayerExpr::is_you));
             assert_eq!(offered.as_slice(), among);
             // The body reads this choice's value and no other (CR 608.2c).
             serde_json::to_string(body)
@@ -5968,4 +6136,47 @@ fn an_installed_move_cannot_choose_among_multiple_antecedents_or_slots() {
     };
     assert_eq!(failure.path, "account");
     assert_eq!(failure.reason, "account:ref:ambiguous");
+}
+
+/// CR 705.1-705.2: Boompile's flip lowers; one coin, flipped by its
+/// controller, with outcomes all called or all uncalled and none repeated,
+/// is the whole of the supported flip. Each other shape rejects at its field.
+#[test]
+fn coin_flips_reject_every_unsupported_shape() {
+    let raw =
+        include_str!("../../../../tests/fixtures/cards/85b8902f-2515-4ded-b28a-a83334f089f1.json");
+    lower_current(raw).unwrap();
+    let flip = |edit: fn(&mut serde_json::Value)| {
+        let edited = edit_source(raw, |row| {
+            let result = &mut row["faces"][0]["result"];
+            let step = &mut result["abilities"][0]["effects"][0]["steps"][0];
+            assert_eq!(step["effect"], "flip-coin");
+            edit(step);
+            result["lines"][0]["ability"] = result["abilities"][0].clone();
+        });
+        lower_current(&edited).unwrap_err().reason
+    };
+    assert_eq!(
+        flip(|step| step["count"]["value"] = json!(2)),
+        "verb:flip-coin:count"
+    );
+    assert_eq!(
+        flip(|step| step["who"] = json!({"player": "each-opponent"})),
+        "verb:flip-coin:flipper"
+    );
+    assert_eq!(
+        flip(|step| {
+            let mut other = step["outcomes"][0].clone();
+            other["result"] = json!("heads");
+            step["outcomes"].as_array_mut().unwrap().push(other);
+        }),
+        "verb:flip-coin:mixed_outcomes"
+    );
+    assert_eq!(
+        flip(|step| {
+            let other = step["outcomes"][0].clone();
+            step["outcomes"].as_array_mut().unwrap().push(other);
+        }),
+        "verb:flip-coin:repeated_outcome"
+    );
 }

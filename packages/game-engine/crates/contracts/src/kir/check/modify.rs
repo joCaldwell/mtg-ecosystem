@@ -2,11 +2,12 @@
 use super::*;
 
 impl Walk<'_, '_> {
-    /// CR 611.2a-c, 613: one resolving continuous effect. Each group of
-    /// changes keeps its own recipient and duration rule:
+    /// CR 611.2a-c, 613: one resolving continuous effect. Each
+    /// [`ContinuousKind`] keeps its own recipient rule and lasts as
+    /// [`ContinuousKind::admits_until`] says:
     /// - control (layer 2) alone;
-    /// - a signed power/toughness change (7c) alone, until end of turn;
-    /// - a keyword grant (6) alone, until end of turn;
+    /// - a signed power/toughness change (7c) alone;
+    /// - a keyword grant (6) alone;
     /// - otherwise a characteristic setter over layers 4-7b.
     pub(super) fn audit_continuous(
         &self,
@@ -38,6 +39,15 @@ impl Walk<'_, '_> {
         {
             return unaudited("repeated continuous change");
         }
+        if let Some(refusal) = ContinuousKind::duration_refusal(what, changes, until) {
+            return unaudited(refusal);
+        }
+        // CR 500.5a, 511.2: an effect "until end of combat" ends as its
+        // combat phase ends. It is made only where the program runs inside
+        // a combat phase, so the turn it names is the one combat it ends in.
+        if *until == Until::EndOfCombat && !self.env.in_combat {
+            return unaudited("end of combat outside a combat phase");
+        }
         // CR 608.2c, 701.47a: each member of a bound pool (Amass's Army)
         // gains one creature subtype for as long as it remains.
         if let SetExpr::Pool {
@@ -51,18 +61,29 @@ impl Walk<'_, '_> {
                         family: SubtypeFamily::Creature,
                         subtypes,
                     },
-                ] if creature_subtypes(subtypes) && *until == Until::Indefinite => {
-                    Ok(Tiers::EXECUTES)
-                }
+                ] if creature_subtypes(subtypes) => Ok(Tiers::EXECUTES),
                 _ => unaudited("bound characteristic setter type or duration"),
             };
         }
-        match Shape::of(changes, until) {
+        match Shape::of(changes) {
             Shape::Control(controller) => self
                 .audit_gain_control(what, controller, until)
                 .map(|()| Tiers::EXECUTES),
-            Shape::Pump(power, toughness) => self.audit_pump(what, power, toughness),
-            Shape::Grant(keywords) => self.audit_temporary_grant(what, keywords),
+            // CR 611.2a, 800.4m: a pump that outlives its turn is reviewed
+            // for execution only.
+            Shape::Pump(power, toughness) => {
+                let tiers = self.audit_pump(what, power, toughness)?;
+                Ok(match until {
+                    Until::EndOfTurn => tiers,
+                    _ => tiers.meet(Tiers::EXECUTES),
+                })
+            }
+            Shape::Grant(keywords) => {
+                if let Until::AsLongAs { cond } = until {
+                    self.audit_grant_bound(cond, what)?;
+                }
+                self.audit_temporary_grant(what, keywords)
+            }
             Shape::Setter => self
                 .audit_characteristic_set(what, changes, until)
                 .map(|()| Tiers::EXECUTES),
@@ -87,18 +108,43 @@ impl Walk<'_, '_> {
         check_cond(CondSite::Duration { recipient }, cond)
     }
 
+    /// CR 611.2b: a keyword grant's bound reads only the source or the
+    /// effect's controller. A bound that reads its recipient is refused by
+    /// name until a grant with one is proven to survive its source leaving.
+    fn audit_grant_bound(&self, cond: &Cond, what: &SetExpr) -> Result<(), KirError> {
+        const WHAT: &str = "keyword grant duration";
+        if self.env.context == Context::Spell {
+            return unaudited(WHAT);
+        }
+        match check_cond(CondSite::Duration { recipient: None }, cond) {
+            Ok(()) => Ok(()),
+            Err(err) => match self.audit_as_long_as(cond, what, WHAT) {
+                Ok(()) => unaudited("keyword grant bound reads its recipient"),
+                Err(_) => Err(err),
+            },
+        }
+    }
+
+    /// CR 611.2b: a play permission's bound reads only the source or the
+    /// effect's controller ("for as long as you control [this]"). A bound
+    /// that reads the permitted card or any other object is refused by name:
+    /// its card stops being the same object when it leaves exile (CR 400.7).
+    pub(super) fn audit_play_permission_bound(&self, cond: &Cond) -> Result<(), KirError> {
+        const WHAT: &str = "play permission bound";
+        if self.env.context == Context::Spell {
+            return unaudited(WHAT);
+        }
+        check_cond(CondSite::Duration { recipient: None }, cond).or_else(|_| unaudited(WHAT))
+    }
+
     fn audit_gain_control(
         &self,
         what: &SetExpr,
         controller: &PlayerExpr,
         until: &Until,
     ) -> Result<(), KirError> {
-        match until {
-            Until::EndOfTurn | Until::Indefinite => {}
-            Until::AsLongAs { cond } => {
-                self.audit_as_long_as(cond, what, "gain control duration")?
-            }
-            _ => return unaudited("gain control duration"),
+        if let Until::AsLongAs { cond } = until {
+            self.audit_as_long_as(cond, what, "gain control duration")?;
         }
         if *controller != PlayerExpr::you(self.env.context)
             && !matches!(controller, PlayerExpr::Is { who: Ref::Target { slot } }
@@ -125,12 +171,8 @@ impl Walk<'_, '_> {
         changes: &[Change],
         until: &Until,
     ) -> Result<(), KirError> {
-        match until {
-            Until::EndOfTurn | Until::ControllerNextTurn => {}
-            Until::AsLongAs { cond } => {
-                self.audit_as_long_as(cond, what, "characteristic setter values or duration")?;
-            }
-            _ => return unaudited("characteristic setter values or duration"),
+        if let Until::AsLongAs { cond } = until {
+            self.audit_as_long_as(cond, what, "characteristic setter values or duration")?;
         }
         let mut animation = None;
         let mut subtypes = None;
@@ -228,7 +270,8 @@ impl Walk<'_, '_> {
         Ok(())
     }
 
-    /// CR 611.2c, 613.1f, 514.2: admitted keywords until end of turn on the
+    /// CR 611.2c, 613.1f, 514.2: admitted keywords, for as long as
+    /// [`ContinuousKind::admits_until`] says, on the
     /// source of an ability that functions on the battlefield (the
     /// incarnation it names, CR 400.7), one announced permanent, the
     /// source's host or a checked board set. The keyword's own rules govern
@@ -346,10 +389,15 @@ impl Walk<'_, '_> {
         );
         match (&prevention.shield, &prevention.to, &prevention.by) {
             (PreventionShield::All, None, None) if any_kind => Ok(()),
-            (PreventionShield::All, Some(DamageTo::Players { players }), None)
-                if any_kind
-                    && (*players == PlayerExpr::EachPlayer
-                        || *players == PlayerExpr::you(self.env.context)) =>
+            (
+                PreventionShield::All,
+                Some(DamageTo::Players {
+                    players: PlayerExpr::EachPlayer,
+                }),
+                None,
+            ) if any_kind => Ok(()),
+            (PreventionShield::All, Some(DamageTo::Ref { who }), None)
+                if any_kind && *who == Ref::controller(self.env.context) =>
             {
                 Ok(())
             }
@@ -402,14 +450,17 @@ impl Walk<'_, '_> {
             return unaudited("combat prohibition duration");
         }
         match (affects, restriction) {
-            // CR 608.2b: one announced creature with any printed
-            // qualifier; the filter is rechecked as resolution starts.
+            // CR 608.2b, 611.2c: one announced permanent with any printed
+            // qualifier; the filter is rechecked as resolution starts, and
+            // whether it is a creature is read as it would attack or block
+            // (CR 508.1a, 509.1a), so a noncreature target is restricted
+            // once it becomes one (detain, CR 701.35a).
             (
                 CombatProhibitionScope::Target {
                     target: Ref::Target { slot },
                 },
                 R::CantAttack | R::CantBlock | R::CantAttackOrBlock | R::CantBeBlocked,
-            ) if self.creature_target(*slot)? => Ok(()),
+            ) if self.permanent_target(*slot)? => Ok(()),
             // CR 508.1d, 609.4: "attacks this turn if able" and "can attack
             // this turn as though it didn't have defender" on one announced
             // creature or the ability's own source.
@@ -448,17 +499,25 @@ impl Walk<'_, '_> {
         }
     }
 
-    /// CR 611.2a-c: a resolving rule lasts until cleanup (CR 514.2). An
-    /// unpreventable-damage rule names no source or recipient (CR 615.12).
+    /// CR 611.2a-c: each installed rule lasts as
+    /// [`InstallableRule::admits_until`] says. An unpreventable-damage rule
+    /// names no source or recipient (CR 615.12). An activation ban names one
+    /// announced permanent and forbids all its activated abilities (detain,
+    /// CR 701.35a); no resolving producer forbids only nonmana abilities.
     pub(super) fn audit_installed_rule(
         &self,
         rule: &InstallableRule,
         until: &Until,
     ) -> Result<(), KirError> {
-        if *until != Until::EndOfTurn {
+        if !rule.admits_until(until) {
             return unaudited("installed rule duration");
         }
         match rule {
+            InstallableRule::Activation(ActivationProhibition {
+                affects: Ref::Target { slot },
+                abilities: ActivationBan::All,
+            }) if self.permanent_target(*slot)? => Ok(()),
+            InstallableRule::Activation(_) => unaudited("installed activation ban scope"),
             InstallableRule::Player(_) => Ok(()),
             InstallableRule::DamageCantBePrevented {
                 event:
@@ -476,7 +535,8 @@ impl Walk<'_, '_> {
     }
 
     /// CR 208.3a, 611.2c, 613.4c, 514.2: a signed P/T change captures the
-    /// printed permanent recipients until end of turn. Layer 7 applies
+    /// printed permanent recipients for as long as
+    /// [`ContinuousKind::admits_until`] says. Layer 7 applies
     /// the change while a captured permanent is a creature.
     fn audit_pump(
         &self,
@@ -621,15 +681,13 @@ enum Shape<'a> {
 }
 
 impl<'a> Shape<'a> {
-    fn of(changes: &'a [Change], until: &Until) -> Self {
+    /// The operands of [`ContinuousKind::of`], whose duration rule the
+    /// caller has already applied.
+    fn of(changes: &'a [Change]) -> Self {
         match changes {
             [Change::Controller { player }] => Self::Control(player),
-            [Change::PowerToughness { power, toughness }] if *until == Until::EndOfTurn => {
-                Self::Pump(power, toughness)
-            }
-            [Change::AddKeywords { keywords }] if *until == Until::EndOfTurn => {
-                Self::Grant(keywords)
-            }
+            [Change::PowerToughness { power, toughness }] => Self::Pump(power, toughness),
+            [Change::AddKeywords { keywords }] => Self::Grant(keywords),
             _ => Self::Setter,
         }
     }
@@ -665,9 +723,14 @@ pub(super) fn capabilities(
             grant_capabilities(keywords, out);
         }
     }
-    match (Shape::of(changes, until), what) {
+    match (Shape::of(changes), what) {
         (Shape::Control(_), _) => {
             out.insert(Capability::ResolvedControlV1);
+        }
+        // CR 611.2a-b: a pump or grant that outlives its turn names the
+        // lasting resolved-characteristics surface.
+        (Shape::Pump(..) | Shape::Grant(_), _) if *until != Until::EndOfTurn => {
+            out.insert(Capability::ResolvedCharacteristicsV1);
         }
         (Shape::Pump(power, toughness), _)
             if power.as_fixed().is_none() || toughness.as_fixed().is_none() =>

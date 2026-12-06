@@ -402,8 +402,12 @@ fn perform_mana_riders(txn: &mut RulesTxn, mut a: ManaActivation) -> Result<(), 
                     a.cause(),
                 )?;
             }
-            Node::Do(Verb::Damage { amount: n, .. }) => {
-                let amount = amount(n)?;
+            // CR 605.1a: the checked rider is one hit to its controller.
+            Node::Do(Verb::Damage { hits, .. }) => {
+                let [hit] = hits.as_slice() else {
+                    return Err("unaudited mana rider".into());
+                };
+                let amount = amount(&hit.amount)?;
                 return txn.begin_mana_rider_damage(a, amount);
             }
             _ => return Err("unaudited mana rider".into()),
@@ -512,7 +516,10 @@ fn validate_mana_rider_damage(
         .rider
         .checked_sub(1)
         .and_then(|i| a.ability.riders.get(i as usize));
-    let Some(Node::Do(Verb::Damage { amount, .. })) = rider else {
+    let Some(Node::Do(Verb::Damage { hits, .. })) = rider else {
+        return Err("unbound mana rider damage".into());
+    };
+    let [mtg_contracts::kir::DamageHit { amount, .. }] = hits.as_slice() else {
         return Err("unbound mana rider damage".into());
     };
     if a.paid.is_none()
@@ -600,12 +607,32 @@ fn undo_mana_receipts(
     Ok(true)
 }
 
+/// CR 733.1: the inverse must recover the exact pre-cost rules. IDs and
+/// charged journal space remain allocated when an action is reversed.
+pub(super) fn has_exact_cost_inverse(
+    prior: &RulesTxn,
+    settled: &RulesTxn,
+    receipt: &ManaActivationReceipt,
+) -> bool {
+    let mut trial = settled.fork();
+    if apply_mana_reversal(&mut trial, receipt).is_err() {
+        return false;
+    }
+    let before = &prior.state.rules;
+    let after = trial.rules_mut();
+    after.next_batch_id = before.next_batch_id;
+    after.next_event_sequence = before.next_event_sequence;
+    after.next_trigger_id = before.next_trigger_id;
+    after.retained_auxiliary_charge = before.retained_auxiliary_charge;
+    trial.state.rules == *before
+}
+
 fn reverse_mana_activation(
     txn: &mut RulesTxn,
     r: &ManaActivationReceipt,
 ) -> Result<EventFacts, String> {
-    if r.sacrificed {
-        // Restoring a sacrificed source can reconcile control and emit a
+    if r.sacrificed || r.chosen_sacrifice.is_some() {
+        // Restoring a sacrificed permanent can reconcile control and emit a
         // further movement. Publish that inverse only if it all succeeds.
         let mut staged = txn.fork();
         staged.in_rule_step = txn.in_rule_step;
@@ -751,6 +778,17 @@ fn apply_mana_reversal(
             .objects
             .insert(successor.card, r.source.restored_object());
         txn.reconcile_controllers()?;
+    }
+    if let Some(paid) = &r.chosen_sacrifice {
+        paid.restore_departure(txn, r)?;
+    }
+    if let Some(handles) = &r.sacrifice_handles
+        && let Some(object) = r.sacrificed_object()
+        && txn
+            .current(object)
+            .is_ok_and(|row| row.zone == Zone::Battlefield)
+    {
+        txn.restore_issued_object_handles(object, handles)?;
     }
     // The ledger inverse was checked by validate_mana_condition_receipt.
     r.ledger.revert(&mut txn.rules_mut().history)?;
@@ -991,7 +1029,9 @@ fn validate_nested_mana_frame(txn: &RulesTxn, frame: &Frame) -> Result<(), Strin
         // ability: it carries evidence exactly when that ability has a
         // condition.
         if let Some(paid) = &a.paid {
-            if !txn.mana_receipt_tap_matches(&a.ability, paid) || paid.kept == a.reversible() {
+            if !txn.mana_receipt_tap_matches(&a.ability, paid)
+                || paid.kept != paid.keeps_payment(&a.ability)
+            {
                 return Err("snapshot mana tap evidence invariant".into());
             }
             if a.ability.condition.is_some()

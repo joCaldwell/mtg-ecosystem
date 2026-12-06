@@ -376,13 +376,21 @@ fn split_development_plays_a_land_first_and_retries_only_the_other_half() {
 
 #[test]
 fn selective_set_damage_uses_the_stack_controller_and_scores_lethal_recipients() {
-    for (players, hits_controller, score) in [
+    for (to, hits_controller, score) in [
         (
-            kir::PlayerExpr::opponents(kir::Context::Spell),
+            kir::DamageTo::Players {
+                players: kir::PlayerExpr::opponents(kir::Context::Spell),
+            },
             false,
             i64::MAX,
         ),
-        (kir::PlayerExpr::you(kir::Context::Spell), true, i64::MIN),
+        (
+            kir::DamageTo::Ref {
+                who: kir::Ref::controller(kir::Context::Spell),
+            },
+            true,
+            i64::MIN,
+        ),
     ] {
         let mut catalog = mtg_compiler::catalog::embedded_catalog("match").unwrap();
         let card = catalog
@@ -393,11 +401,7 @@ fn selective_set_damage_uses_the_stack_controller_and_scores_lethal_recipients()
         let program = card.spell.as_mut().unwrap();
         program.targets.clear();
         program.instructions = vec![I::act(
-            kir::Verb::Damage {
-                source: kir::Ref::Source,
-                to: kir::DamageTo::Players { players },
-                amount: kir::Amount::fixed(2),
-            },
+            kir::Verb::damage(kir::Ref::Source, to, kir::Amount::fixed(2)),
             0,
         )];
         let mut view = board::view();
@@ -556,23 +560,23 @@ fn optional_effect_uses_the_bound_target_slot_and_entity_targets_spread() {
     let p = bolt.spell.as_mut().unwrap();
     p.instructions = vec![
         I::act(
-            kir::Verb::Damage {
-                source: kir::Ref::Source,
-                to: kir::DamageTo::Ref {
+            kir::Verb::damage(
+                kir::Ref::Source,
+                kir::DamageTo::Ref {
                     who: kir::Ref::Target { slot: 0 },
                 },
-                amount: kir::Amount::fixed(3),
-            },
+                kir::Amount::fixed(3),
+            ),
             0,
         ),
         I::act(
-            kir::Verb::Damage {
-                source: kir::Ref::Source,
-                to: kir::DamageTo::Ref {
+            kir::Verb::damage(
+                kir::Ref::Source,
+                kir::DamageTo::Ref {
                     who: kir::Ref::Target { slot: 1 },
                 },
-                amount: kir::Amount::fixed(3),
-            },
+                kir::Amount::fixed(3),
+            ),
             0,
         ),
     ];

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import { GameSurface, PlayTable } from "@multiverse/game-ui";
+import { GameSurface, PlayTable, TableAction, TableActionGroup, TableActionNote, TableActions } from "@multiverse/game-ui";
 import type { DeckState, PlaytestAction, PlaytestView, Zone } from "../../api/client.ts";
 import { faceOf } from "../../domain/table.ts";
 import { pressesFocusedControl, useHotkeys, useLocalStorage, useToast } from "../../ui/index.ts";
@@ -13,7 +13,7 @@ import { playtestActions, type Destination } from "./playAdapter.ts";
 import {
   PLAYER_SEAT, allKept, buildModel, cardMaker, openingOf, openingStateOf, opponentsOf, ownedIds, playsDeck, seatId, seatName, seatOf, type ModelOptions,
 } from "./playModel.ts";
-import { RuleMenu, TableBar, type TableSettings } from "./PlaytestBar.tsx";
+import { PlaytestBar, RuleMenu, type TableSettings } from "./PlaytestBar.tsx";
 import { PlaytestLog } from "./PlaytestLog.tsx";
 import { PlaytestNotes } from "./PlaytestNotes.tsx";
 import { ProliferateDialog } from "./ProliferateDialog.tsx";
@@ -352,34 +352,33 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
   const waiting = playing ? [0, ...opponentsOf(v).map((_, i) => i + 1)].filter((seat) => openingOf(v, seat)?.stage === "choosing") : [];
   const bottomNote = `${seatId(side)}-bottom`;
   const prompt = !playing ? (
-    <section className={styles.opening} aria-label={side ? `${seatName(v, side)}: opening hand` : "Opening hand"}>
+    <TableActions label={side ? `${seatName(v, side)}: opening hand` : "Opening hand"}>
       {/* The rule is the table's, changeable until your own hand is kept. */}
-      {!started && <span className={styles.ruleSlot}><RuleMenu className={styles.rule} view={v} busy={busy} act={act} /></span>}
-      {opening.mulligans > 0 && <span className={styles.setAside}>
+      {!started && <TableActionGroup className={styles.ruleSlot} divided><RuleMenu className={styles.rule} view={v} busy={busy} act={act} /></TableActionGroup>}
+      {opening.mulligans > 0 && <TableActionGroup className={styles.setAside} divided>
         <span className={styles.backs} aria-hidden="true">
           {Array.from({ length: Math.min(opening.mulligans, 3) }, (_, i) => <span key={i} style={{ "--i": i } as CSSProperties} />)}
         </span>
-        <span className={styles.note}><b>{opening.mulligans}</b> {mode === "practice" ? "redraw" : "mulligan"}{opening.mulligans === 1 ? "" : "s"}</span>
-      </span>}
-      {required > 0 && <span id={bottomNote} className={styles.note} data-short={opening.bottom.length < required || undefined}>
-        Bottom <b>{opening.bottom.length} of {required}</b></span>}
-      <button type="button" className={styles.mulligan} disabled={busy || !openingState?.can_mulligan}
-        onClick={() => act({ type: "mulligan", ...mine })}>
+        <TableActionNote><b>{opening.mulligans}</b> {mode === "practice" ? "redraw" : "mulligan"}{opening.mulligans === 1 ? "" : "s"}</TableActionNote>
+      </TableActionGroup>}
+      {required > 0 && <TableActionNote id={bottomNote} divided alert={opening.bottom.length < required}>
+        Bottom <b>{opening.bottom.length} of {required}</b></TableActionNote>}
+      <TableAction disabled={busy || !openingState?.can_mulligan} onClick={() => act({ type: "mulligan", ...mine })}>
         <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13 8a5 5 0 1 1-1.5-3.6M13 2.5v3h-3" /></svg>
         {mode === "practice" ? "Redraw seven" : "Mulligan"}
         {/* CR 103.5c: the first mulligan in multiplayer is free. */}
         {mode === "commander" && opening.mulligans === 0 && <small>free</small>}
-      </button>
-      <button type="button" className={styles.keep} disabled={busy || !openingState?.can_keep}
+      </TableAction>
+      <TableAction tone="go" disabled={busy || !openingState?.can_keep}
         aria-describedby={required > 0 ? bottomNote : undefined} onClick={() => act({ type: "keep", ...mine })}>
         Keep <span>{ownedIds(v, "hand", side).length - required}</span>
-      </button>
-    </section>
+      </TableAction>
+    </TableActions>
   ) : waiting.length > 0 && (
-    <section className={styles.opening} aria-label="Opening hands">
-      {waiting.map((seat) => <button key={seat} type="button" className={styles.mulligan} onClick={showSeat(seat)}>
-        {seat ? `${seatName(v, seat)}'s opening hand` : "Your opening hand"}</button>)}
-    </section>
+    <TableActions label="Opening hands">
+      {waiting.map((seat) => <TableAction key={seat} onClick={showSeat(seat)}>
+        {seat ? `${seatName(v, seat)}'s opening hand` : "Your opening hand"}</TableAction>)}
+    </TableActions>
   );
 
   const closeViewer = useCallback(() => setViewer(null), []);
@@ -400,7 +399,7 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
   const lookHeight = Math.round(Math.min(410, Math.max(300, innerHeight * .38)));
   return (
     <GameSurface className={styles.page} data-toast-rail="">
-      <TableBar view={v} commanders={deck.cards.filter((x) => x.role === "commander" && !x.maybe)} deckRevision={deck.deck.revision}
+      <PlaytestBar view={v} commanders={deck.cards.filter((x) => x.role === "commander" && !x.maybe)} deckRevision={deck.deck.revision}
         side={side} live={live} busy={busy} status={c.status} error={c.error} failure={c.failure} landed={c.landed}
         onRetrySave={() => void c.retrySave()} onReload={() => void c.reload()} won={won}
         settings={settings} onSettings={setSettings} toggles={toggles} onToggles={setToggles}

@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 const sdk = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const route = (value, operation) => value.routes.find(row => row.operation === operation);
-const source = JSON.parse(fs.readFileSync(path.join(sdk, 'generated/protocol.schema.json'), 'utf8'));
+const source = JSON.parse(fs.readFileSync(path.join(sdk, 'schema/protocol.schema.json'), 'utf8'));
 
 test('generation is repeatable and rejects future, unconstrained and external-reference schemas without publishing partial declarations', () => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'mtg-sdk-generator-'));
@@ -16,7 +16,7 @@ test('generation is repeatable and rejects future, unconstrained and external-re
     const run = value => {
       fs.writeFileSync(input, JSON.stringify(value));
       return spawnSync(process.execPath, [path.join(sdk, 'scripts/generate.mjs')], {
-        encoding: 'utf8', env: { ...process.env, MTG_SERVER_SCHEMA: input, MTG_SERVER_BOOTSTRAP_SCHEMA: path.join(sdk, 'generated/bootstrap.schema.json'), MTG_SERVER_OUTPUT: output },
+        encoding: 'utf8', env: { ...process.env, MTG_SERVER_SCHEMA: input, MTG_SERVER_BOOTSTRAP_SCHEMA: path.join(sdk, 'schema/bootstrap.schema.json'), MTG_SERVER_OUTPUT: output },
       });
     };
     assert.equal(run(source).status, 0);
@@ -56,5 +56,21 @@ test('generation is repeatable and rejects future, unconstrained and external-re
     const movedRoute = structuredClone(source); route(movedRoute, 'submit_command').path = '/v1/pods/{match_id}/submit';
     assert.equal(run(movedRoute).status, 0);
     assert(fs.readFileSync(path.join(output, 'routes.ts'), 'utf8').includes('/v1/pods/{match_id}/submit'));
+  } finally { fs.rmSync(directory, { recursive: true, force: true }); }
+});
+
+test('a schema override never writes the real generated tree', () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'mtg-sdk-override-'));
+  try {
+    const input = path.join(directory, 'source.json');
+    fs.writeFileSync(input, JSON.stringify(source));
+    for (const output of [undefined, path.join(sdk, 'generated'), path.join(sdk, 'generated/nested')]) {
+      const env: NodeJS.ProcessEnv = { ...process.env, MTG_SERVER_SCHEMA: input };
+      delete env.MTG_SERVER_OUTPUT;
+      if (output) env.MTG_SERVER_OUTPUT = output;
+      const result = spawnSync(process.execPath, [path.join(sdk, 'scripts/generate.mjs')], { encoding: 'utf8', env });
+      assert.notEqual(result.status, 0);
+      assert.match(result.stderr, /MTG_SERVER_OUTPUT outside sdk\/generated/);
+    }
   } finally { fs.rmSync(directory, { recursive: true, force: true }); }
 });

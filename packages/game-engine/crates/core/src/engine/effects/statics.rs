@@ -1109,6 +1109,21 @@ fn activation_ban(
     if !target.present_on_battlefield() {
         return Ok(None);
     }
+    // CR 611.2c, 701.35a, 400.7: a resolved ban stays on the incarnation it
+    // was installed on, whoever controls it. It is not a static ability, so
+    // `sources` (which limits the statics read) does not filter it.
+    let resolved = txn
+        .state
+        .rules
+        .effects
+        .iter()
+        .filter_map(|effect| match effect.kind {
+            ResolvedEffectKind::ActivationProhibition { target, abilities } if target == object => {
+                Some(abilities)
+            }
+            _ => None,
+        })
+        .max();
     let mut rules = txn
         .live_static_rules(txn.battlefield_statics(sources)?)?
         .into_iter()
@@ -1120,7 +1135,7 @@ fn activation_ban(
         })
         .peekable();
     if rules.peek().is_none() {
-        return Ok(None);
+        return Ok(resolved);
     }
     let facts = txn.color_layer_with_sources(target.id, sources)?;
     Ok(rules
@@ -1128,6 +1143,7 @@ fn activation_ban(
             txn.static_matches(affects, source, target, &facts, target.controller)
         })
         .map(|(_, _, ban)| ban)
+        .chain(resolved)
         .max())
 }
 

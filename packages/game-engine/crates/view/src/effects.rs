@@ -41,18 +41,29 @@ pub enum ResolvedChange {
     /// Layer 2.
     Controller { player: PlayerId },
 }
-/// How long a resolved effect lasts (CR 611.2a-b, 514.2).
+/// How long a resolved effect lasts (CR 611.2a-b, 514.2). In every member
+/// that carries it, `turn` is the turn the effect was made in; each member
+/// states its own end from it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "duration", rename_all = "snake_case", deny_unknown_fields)]
 pub enum VisibleDuration {
-    /// Ends in the cleanup step of `turn`.
+    /// `turn` is the turn the effect was made in. It ends in the cleanup
+    /// step of that turn (CR 514.2).
     EndOfTurn { turn: u64 },
-    /// Ends at the end of combat of `turn`.
+    /// `turn` is the turn the effect was made in. It ends as that turn's
+    /// combat phase ends (CR 500.5a, 511.2).
     EndOfCombat { turn: u64 },
-    /// Ends as `player`'s next turn begins.
+    /// Ends as `player`'s next turn begins, or would have begun if `player`
+    /// has left the game (CR 611.2a, 800.4m). A seat never sees one that
+    /// should already have ended: one made before `player`'s present turn
+    /// ended as that turn began. This holds while no extra turns exist.
     UntilTurnOf { player: PlayerId },
-    /// Ends in the cleanup step of `player`'s next turn.
-    ThroughTurnOf { player: PlayerId },
+    /// `turn` is the turn the effect was made in. It ends in the cleanup
+    /// step of `player`'s first turn numbered after `turn` (CR 514.2). If
+    /// `player` leaves during that turn, the turn continues and its cleanup
+    /// step still ends it (CR 800.4j); if `player` leaves before that turn
+    /// begins, it ends as that turn would have begun (CR 800.4m).
+    ThroughTurnOf { player: PlayerId, turn: u64 },
     /// CR 611.2b: lasts while `cond` holds, read with the effect's source
     /// and controller. A `pending` effect was created during the current
     /// resolution while `cond` was false and applies nothing yet; it starts
@@ -168,6 +179,14 @@ visible_effects! {
     RegenerationShield(handle) {
         origin: VisibleEffectSource<O> => nested,
         target: VisibleTarget<O> => nested,
+        duration: VisibleDuration,
+    },
+    // CR 602.5, 701.35a, 400.7: a resolved ban on activating `abilities`
+    // of the announced incarnation. Shaped like `RegenerationShield`.
+    ActivationProhibition(handle) {
+        origin: VisibleEffectSource<O> => nested,
+        target: VisibleTarget<O> => nested,
+        abilities: mtg_contracts::kir::ActivationBan,
         duration: VisibleDuration,
     },
     // CR 614.1a, 400.7: a move of the announced incarnation is redirected.

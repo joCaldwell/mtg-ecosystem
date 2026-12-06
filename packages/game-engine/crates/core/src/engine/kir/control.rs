@@ -14,12 +14,13 @@ mod execution;
 mod inspect;
 mod queries;
 use mtg_contracts::kir::{
-    ChoiceDomain, ChosenValue, Cond, CreatureType, Domain, ManaRequirement, ResolutionCost,
-    Resolved, StepDecision, ValueDomain, ValueKind,
+    ChoiceBy, ChoiceDomain, ChosenValue, Cond, CreatureType, Domain, ManaRequirement,
+    ResolutionCost, Resolved, StepDecision, ValueDomain, ValueKind,
 };
 mod evaluated;
 pub(super) use evaluated::denoted_players_in_frame;
 mod procedure;
+use super::capacities::REPEAT_LIMIT;
 use evaluated::{StepDecisions, StepProgress, StepResults};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -36,6 +37,56 @@ enum Binding {
     },
     /// CR 608.2d: a named value, not an object.
     Value(ChosenValue),
+    /// CR 705.1-705.2: a coin flip's result, read as a number.
+    Coin(CoinFlip),
+    /// CR 706.1a-706.2: one rolled die. `value` is the result the rules
+    /// read (CR 706.2), equal to the natural result while no modifier is
+    /// admitted; always `1..=sides`.
+    Die {
+        sides: u32,
+        value: u32,
+    },
+}
+
+/// CR 705.2: how a flipped coin came up and, for a called flip, the call
+/// and whether the flipper won. The seeded sampler settles all three; the
+/// call is sampled rather than asked, since a fair coin makes winning
+/// independent of it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(in crate::engine) struct CoinFlip {
+    pub heads: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub call: Option<mtg_view::CoinFace>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub won: Option<bool>,
+}
+
+impl CoinFlip {
+    /// The number the flip reads as: 1 for a won flip, or for heads when
+    /// nobody called it; otherwise 0.
+    fn reading(self) -> Quantity {
+        Quantity::from(i64::from(self.won.unwrap_or(self.heads)))
+    }
+
+    /// CR 705.2: a called flip is won exactly when it lands on the call;
+    /// an uncalled one has no winner (no CR 705.3 consumer yet).
+    pub(in crate::engine) fn is_consistent(self) -> bool {
+        let landed = if self.heads {
+            mtg_view::CoinFace::Heads
+        } else {
+            mtg_view::CoinFace::Tails
+        };
+        self.won == self.call.map(|call| call == landed)
+    }
+
+    pub(in crate::engine) fn public(self) -> mtg_view::FlippedCoin {
+        mtg_view::FlippedCoin {
+            heads: self.heads,
+            call: self.call,
+            won: self.won,
+        }
+    }
 }
 
 /// CR 701.20a, 701.20e: who sees an inspection's cards while its body is
@@ -77,6 +128,40 @@ fn bound_values(task: &Task, filter: &Pred) -> Result<Pred, String> {
     Ok(pred)
 }
 
+/// CR 705.2, 706.2: the number a coin flip or die roll an enclosing choice
+/// bound to `id`.
+pub(super) fn bound_number(task: &Task, id: u32) -> Result<Quantity, String> {
+    match task.bindings.get(&id) {
+        Some(Binding::Coin(flip)) => Ok(flip.reading()),
+        Some(Binding::Die { value, .. }) => Ok(Quantity::from(i64::from(*value))),
+        _ => Err("amount variable has no number binding".into()),
+    }
+}
+
+/// CR 608.2c: "the rest" of a set is the set without the objects an
+/// enclosing object choice picked. Removes each top-level
+/// `IsNot{BoundVar}` from `filter` and returns the objects it excludes.
+fn pool_exclusions(task: &Task, filter: &mut Pred) -> Result<Vec<ObjectId>, String> {
+    let mut excluded = Vec::new();
+    let mut pools = Vec::new();
+    filter.0.retain(|atom| match atom {
+        Atom::IsNot {
+            object: Ref::BoundVar { id },
+        } => {
+            pools.push(*id);
+            false
+        }
+        _ => true,
+    });
+    for id in pools {
+        let Some(Binding::Objects(objects)) = task.bindings.get(&id) else {
+            return Err("missing excluded pool binding".into());
+        };
+        excluded.extend(objects.iter().copied());
+    }
+    Ok(excluded)
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "stage", rename_all = "snake_case", deny_unknown_fields)]
 enum Stage {
@@ -93,6 +178,13 @@ enum Stage {
         first_batch: u64,
     },
     Step(StepProgress),
+    /// CR 608.2c: a repeat between passes. Pass `iteration` of its body
+    /// was just performed; `more` repeats are left when it is capped.
+    Repeat {
+        iteration: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        more: Option<u32>,
+    },
     #[serde(untagged)]
     Ask(AskKind),
 }
@@ -274,7 +366,7 @@ impl Task {
                     sampling: Some(progress),
                     ..
                 }
-                | StepProgress::SampleCards {
+                | StepProgress::RandomChoice {
                     sampling: progress, ..
                 },
             ) => Some(progress.stream),
@@ -314,7 +406,11 @@ impl Task {
             Stage::Step(StepProgress::Collect { ref remaining, .. }) => remaining.first().copied(),
             Stage::Step(StepProgress::Plays { ref play }) => Some(play.chooser),
             Stage::Step(StepProgress::Moves { controller, .. }) => controller,
-            Stage::Run | Stage::AwaitProcedure | Stage::Complete { .. } | Stage::Step(_) => None,
+            Stage::Run
+            | Stage::AwaitProcedure
+            | Stage::Complete { .. }
+            | Stage::Step(_)
+            | Stage::Repeat { .. } => None,
             Stage::Ask(AskKind::Optional { chooser })
             | Stage::Ask(AskKind::Value { chooser })
             | Stage::Ask(AskKind::Pick { chooser, .. })

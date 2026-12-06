@@ -615,6 +615,7 @@ fn create_resolved_effect(
         }
         ResolvedEffectKind::RegenerationShield { target }
         | ResolvedEffectKind::MoveReplacement { target, .. }
+        | ResolvedEffectKind::ActivationProhibition { target, .. }
         | ResolvedEffectKind::CombatProhibition {
             affects: CombatProhibitionScope::Target { target },
             ..
@@ -625,8 +626,14 @@ fn create_resolved_effect(
                 None => vec![],
             }
         }
-
-        _ => vec![],
+        ResolvedEffectKind::CombatProhibition {
+            affects:
+                CombatProhibitionScope::Creatures {} | CombatProhibitionScope::CreaturesWithoutFlying {},
+            ..
+        }
+        | ResolvedEffectKind::AdditionalLandPlays { .. }
+        | ResolvedEffectKind::PlayerRestriction { .. }
+        | ResolvedEffectKind::DamageCantBePrevented { .. } => vec![],
     };
     let effect = ResolvedEffect {
         target_handles,

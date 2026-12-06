@@ -5,12 +5,7 @@
   "type": "module",
   "exports": {
     "./session": "./session.ts",
-    "./session-qualification": "./session-qualification.ts",
-    "./preview": "./preview.ts",
-    "./verify-preview": {
-      "types": "./verify-preview.d.mts",
-      "default": "./verify-preview.mjs"
-    }
+    "./session-qualification": "./session-qualification.ts"
   },
   "dependencies": {
     "@multiverse/game": "file:../game"

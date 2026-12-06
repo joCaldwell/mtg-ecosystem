@@ -68,8 +68,8 @@ fn an_acted_on_target_outranks_the_trigger_subject() {
     assert_eq!(steps[0]["verb"], "tap");
     assert_eq!(steps[0]["what"], target());
     assert_eq!(steps[1]["verb"], "put_counters");
-    assert_eq!(steps[1]["counter"]["counter"], "stun");
-    assert_eq!(steps[1]["on"], target());
+    assert_eq!(steps[1]["parts"][0]["counter"]["counter"], "stun");
+    assert_eq!(steps[1]["parts"][0]["on"], target());
 }
 
 /// A demonstrative names the target, not the spell's own source: the 2
@@ -81,11 +81,11 @@ fn a_demonstrative_names_the_target_not_the_spell() {
     assert_eq!(steps[1]["verb"], "damage");
     assert_eq!(steps[1]["source"], json!({"ref": "source"}));
     assert_eq!(
-        steps[1]["to"],
-        json!({"to": "players", "players": {
+        steps[1]["hits"][0]["to"],
+        json!([{"to": "players", "players": {
             "player": "controller_of",
             "object": {"ref": "target", "slot": 0}
-        }})
+        }}])
     );
 }
 

@@ -19,7 +19,8 @@
 //! proliferate on a replacement order, crosses a departure and commits
 //! its lineage; a ninth suspends an evaluated move on a commander owner's
 //! choice. Damage settlement samples retain positive hits, resulting balances,
-//! replacement proofs and cancelled recipients.
+//! replacement proofs and cancelled recipients; a kernel damage step held
+//! at its batch saves each recipient's hits.
 //! A restricted mana pool retains its purchase predicates and spend effect.
 //! A mana child awaiting a color holds the parent credit, an earlier child
 //! credit and the frozen occurrence that caused both matches.
@@ -27,7 +28,9 @@
 //! The delayed death sample retains its watched battlefield incarnation.
 //! A graveyard cast keeps its original slot and a nonempty pile.
 //! A written mana tap saves an in-progress choice and the settled member receipts.
+//! A chosen mana sacrifice retains its departure proof and retired handles.
 //! A resolving move replacement retains the announced permanent incarnation.
+//! An original modal cast retains the condition read during announcement.
 use super::*;
 use mtg_contracts::kir::{Atom, Pred};
 use mtg_contracts::{canonical, sha256};
@@ -37,11 +40,11 @@ use std::collections::BTreeSet;
 
 const OBSERVATION_PIN: (u32, &str) = (
     119,
-    "8de9f9f9c9738b759ea6a5bd2ab2a56fb1d111990d7bb3b416de9d0a031ebdfd",
+    "068b2bba26d6b5695eaabe6ddd25f16dc4b9b3b88a19162e9364e550d61bf081",
 );
 const SNAPSHOT_PIN: (u32, &str) = (
     151,
-    "1995cd4a89933c4499178f174e22192935c8e73025c8c59323b9fe188bf44525",
+    "aa2cd6752bead7c159f1bee97ace7dc86be963e88e968a76a88e14103712bb01",
 );
 const WORK_PIN: (u32, &str) = (
     71,
@@ -570,7 +573,7 @@ fn library_entry_shapes() -> Vec<String> {
             "search",
             "search",
             serde_json::json!({
-                "chooser": PlayerId(0), "from": "library", "phase": phase,
+                "chooser": PlayerId(0), "from": "library", "maximum": 1, "phase": phase,
             }),
         )
     };
@@ -780,6 +783,50 @@ fn written_mana_tap_shapes() -> [Game; 3] {
     ));
     assert_restorable(&game);
     [empty, partial, game]
+}
+
+/// The chosen sacrifice is committed before choosing the mana color.
+fn chosen_mana_sacrifice_shape() -> Game {
+    let mut catalog = FixtureCatalog::Witness.get().clone();
+    let ring = catalog
+        .definitions
+        .iter_mut()
+        .find(|d| d.name == "Sol Ring")
+        .unwrap();
+    ring.source_labels = None;
+    ring.mana_abilities[0].costs = ActivationCost(vec![CostTerm::Object {
+        cost: ObjectCost::Chosen(ChosenObjectCost {
+            minimum_power: None,
+            action: ChosenCostAction::Sacrifice,
+            filter: Pred(vec![Atom::Type {
+                kind: CardKind::Artifact,
+            }]),
+            count: 1,
+            another: false,
+        }),
+    }]);
+    ring.mana_abilities[0].production = ManaProduction::AnyColor;
+    ring.capabilities = ring.requirements();
+    let mut game = Game::new(
+        Board::new(catalog, "snapshot-chosen-mana-sacrifice")
+            .step(TurnStep::PrecombatMain)
+            .permanent_or_hand("Sol Ring", 0, 0, false)
+            .permanent_or_hand("Sol Ring", 0, 0, false)
+            .prepare(),
+    );
+    let [source, other] = [0, 1].map(|card| Driver::object(&game, card));
+    Driver::action(&mut game, Action::ActivateMana { object: source });
+    assert_eq!(
+        Driver::request(&mut game, u64::MAX).reason,
+        Reason::SacrificeCost
+    );
+    Driver::pick_object(&mut game, other);
+    assert!(matches!(
+        Driver::request(&mut game, u64::MAX).reason,
+        Reason::ManaColor { .. }
+    ));
+    assert_restorable(&game);
+    game
 }
 
 /// CR 602.5: a conditioned mana ability's receipt in an open mana window,
@@ -1031,7 +1078,7 @@ fn proliferate() -> Instruction {
         source_block: 0,
         node: Node::Choose {
             var: 0,
-            chooser: you.clone(),
+            chooser: mtg_contracts::kir::ChoiceBy::decision(you.clone()),
             domain: ChoiceDomain::Objects {
                 set: holders.clone(),
                 minimum: Amount::fixed(0),
@@ -1039,7 +1086,7 @@ fn proliferate() -> Instruction {
             },
             body: Box::new(Node::Choose {
                 var: 1,
-                chooser: you,
+                chooser: mtg_contracts::kir::ChoiceBy::decision(you),
                 domain: ChoiceDomain::Players {
                     players: holding.clone(),
                     minimum: Amount::fixed(0),
@@ -2667,10 +2714,13 @@ fn snapshot_shape_fingerprint_is_pinned_to_snapshot_version() {
             registered_death_watch(),
             installed_move_replacement_shape(false),
             restricted_mana_pool(),
-            suspended_copy_targets(),
+            suspended_copy_targets(false),
+            copied_mode_cost_spell(),
             suspended_repeated_mana(),
+            chosen_mana_sacrifice_shape(),
             suspended_attack_payment(),
             source_grouped_damage_shape(),
+            suspended_damage_step(),
             crate::search_work::search::shared_history_tests::block_history_shape(),
         ]))
         .chain(Vec::from(suspended_replacement_order()))
@@ -2691,10 +2741,10 @@ fn snapshot_shape_fingerprint_is_pinned_to_snapshot_version() {
         .chain([settled_action_shapes(), damage_settlement_shape(false), damage_settlement_shape(true)])
         .chain([
             pending_batch_shape(),
-            suspended_random_selection_shape(),
             suspended_evaluated_procedure_shape(),
             trigger_event_binding_shape(),
         ])
+        .chain(suspended_random_choice_shapes())
         .chain(new_trigger_evidence_shapes())
         .chain(retarget_shapes())
         .chain(linked_return_shapes())
@@ -2735,6 +2785,12 @@ fn snapshot_shape_fingerprint_is_pinned_to_snapshot_version() {
                     observed: vec![Observed::Value(2.into())],
                 })
                 .unwrap();
+            sample["state"]["stack"][0]["mode_condition"] =
+                serde_json::to_value(ConditionEvidence {
+                    passed: true,
+                    observed: vec![Observed::Value(1.into())],
+                })
+                .unwrap();
             serde_json::to_string(&sample).unwrap()
         }])
         .chain([
@@ -2761,7 +2817,7 @@ fn snapshot_shape_fingerprint_is_pinned_to_snapshot_version() {
 /// CR 603.7c: created tokens record their producing instruction.
 fn token_identity_shapes() -> String {
     use mtg_core::testkit::tokens::{TokenIdentity, TokenOrigin, TokenTemplate};
-    let game = suspended_copy_targets();
+    let game = suspended_copy_targets(false);
     let original = game.state.rules.stack[0].source.unwrap();
     let mut value: Value = serde_json::from_str(&game.snapshot().unwrap()).unwrap();
     value["state"]["tokens"] = serde_json::json!({
@@ -2802,9 +2858,43 @@ fn spell_capture_shape() -> String {
     canonical(&value).unwrap()
 }
 
+/// CR 707.10: even a copied spell with an unselected mode surcharge carries
+/// the whole copiable definition in its token identity.
+fn copied_mode_cost_spell() -> Game {
+    let mut game = suspended_copy_targets(true);
+    let decision = Driver::request(&mut game, 1);
+    game.respond(
+        decision.player,
+        decision.id,
+        decision
+            .pick_one(&Candidate::Player {
+                player: PlayerId(0),
+            })
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(Driver::request(&mut game, 1).reason, Reason::Priority);
+    let copy = game.state.rules.stack.last().unwrap();
+    let id = copy.source.unwrap();
+    let definition = &game.state.rules.tokens[&id.card].definition;
+    let cost = definition
+        .modal_spell
+        .as_ref()
+        .unwrap()
+        .mode_cost
+        .as_ref()
+        .unwrap();
+    assert!(matches!(cost, mtg_contracts::ModeCost::All { terms }
+        if terms.len() == 1 && terms[0].chosen_object().is_some()));
+    assert_eq!(copy.mode_mask, Some(1));
+    assert!(copy.paid.is_none());
+    assert_restorable(&game);
+    game
+}
+
 /// CR 707.10c: a saved retargeting decision keeps the choices already made
 /// separately from the original spell's frozen cast occurrence.
-fn suspended_copy_targets() -> Game {
+fn suspended_copy_targets(with_mode_cost: bool) -> Game {
     use mtg_contracts::TriggerCondition;
     use mtg_contracts::kir::{Context, EventPattern, Node, PlayerExpr, Pred};
     let mut catalog = FixtureCatalog::Witness.get().clone();
@@ -2814,6 +2904,35 @@ fn suspended_copy_targets() -> Game {
         .find(|d| d.name == "Lightning Bolt")
         .unwrap();
     let mut copy_source = original.clone();
+    if with_mode_cost {
+        use mtg_contracts::{
+            ChosenCostAction, ChosenObjectCost, CostTerm, ModalSpell, ModeCost, ObjectCost,
+        };
+        let mode = copy_source
+            .spell
+            .replace(SpellProgram::instructions(SpellTiming::Instant))
+            .unwrap();
+        copy_source.modal_spell = Some(ModalSpell {
+            source_block: mode.instructions[0].source_block(),
+            min: 1,
+            max: 1,
+            labels: vec!["First mode".into(), "Second mode".into()],
+            repeat: false,
+            mode_cost: Some(ModeCost::All {
+                terms: vec![CostTerm::Object {
+                    cost: ObjectCost::Chosen(ChosenObjectCost {
+                        action: ChosenCostAction::Sacrifice,
+                        filter: Pred::default(),
+                        count: 2,
+                        minimum_power: None,
+                        another: false,
+                    }),
+                }],
+            }),
+            conditional_count: None,
+            selections: BTreeMap::from([(1, mode.clone()), (2, mode.clone()), (3, mode)]),
+        });
+    }
     copy_source.name = "Copy Source".into();
     copy_source.oracle_id = "c6f805c0-7d5a-4b31-a6e8-0a0000000000".into();
     copy_source.source_labels = None;
@@ -2877,6 +2996,20 @@ fn suspended_copy_targets() -> Game {
     );
     for card in 0..3 {
         Driver::cast(&mut game, CardId(card));
+        if with_mode_cost && card == 2 {
+            let decision = Driver::request(&mut game, 1);
+            let selected = decision
+                .candidates
+                .iter()
+                .find(|candidate| matches!(candidate, Candidate::Modes { mask: 1, .. }))
+                .unwrap();
+            game.respond(
+                decision.player,
+                decision.id,
+                decision.pick_one(selected).unwrap(),
+            )
+            .unwrap();
+        }
         let decision = Driver::request(&mut game, 1);
         game.respond(
             decision.player,
@@ -3092,24 +3225,36 @@ fn linked_return_shapes() -> [String; 2] {
     [retained, serde_json::to_string(&sample).unwrap()]
 }
 
-// Cover the captured evaluator step even for a catalog without a
-// random-search fixture in this fingerprint suite.
-fn suspended_random_selection_shape() -> String {
+// Cover both suspended random-choice pools (a captured public pick and a
+// die roll) even for a catalog without a random fixture in this suite.
+fn suspended_random_choice_shapes() -> [String; 2] {
     let game = mid_resolution();
-    let mut sample: Value = serde_json::from_str(&game.snapshot().unwrap()).unwrap();
     let objects = [0, 1, 2].map(|card| Driver::object(&game, card));
-    let mut frame = serde_json::to_value(&game.state.rules.frame).unwrap();
-    frame["task"]["stage"] = serde_json::json!({
-        "stage": "step",
-        "progress": "sample_cards",
-        "player": PlayerId(0),
-        "pool": objects,
-        "sampling": { "stream": 5, "selected": [objects[0]] },
-    });
-    let decoded: Frame = serde_json::from_value(frame.clone()).unwrap();
-    assert_eq!(frame, serde_json::to_value(decoded).unwrap());
-    sample["state"]["frame"] = frame;
-    serde_json::to_string(&sample).unwrap()
+    let shape = |pool: Value, selected: Value| {
+        let mut sample: Value = serde_json::from_str(&game.snapshot().unwrap()).unwrap();
+        let mut frame = serde_json::to_value(&game.state.rules.frame).unwrap();
+        frame["task"]["stage"] = serde_json::json!({
+            "stage": "step",
+            "progress": "random_choice",
+            "player": PlayerId(0),
+            "pool": pool,
+            "sampling": { "stream": 5, "selected": selected },
+        });
+        let decoded: Frame = serde_json::from_value(frame.clone()).unwrap();
+        assert_eq!(frame, serde_json::to_value(decoded).unwrap());
+        sample["state"]["frame"] = frame;
+        serde_json::to_string(&sample).unwrap()
+    };
+    [
+        shape(
+            serde_json::json!({ "objects": objects }),
+            serde_json::json!([objects[0]]),
+        ),
+        shape(
+            serde_json::json!({ "die": { "sides": 20 } }),
+            serde_json::json!([]),
+        ),
+    ]
 }
 
 /// A native procedure continues the checked step in its parent frame.
@@ -3632,6 +3777,34 @@ fn saved_work_shape_fingerprint_is_pinned_to_work_version() {
         WORK_PIN,
         &shape_digest(&samples),
     );
+}
+
+/// CR 120.4: a kernel damage step held at its pending damage batch saves,
+/// per recipient, the hits it is dealt.
+fn suspended_damage_step() -> Game {
+    let mut catalog = FixtureCatalog::Witness.get().clone();
+    let bears = catalog
+        .definitions
+        .iter_mut()
+        .find(|d| d.name == "Grizzly Bears")
+        .unwrap();
+    Driver::add_damage_activation(bears, 2.into());
+    let mut g = Game::new(
+        Board::new(catalog, "suspended-damage-step")
+            .card("Grizzly Bears", 0, 0, Zone::Battlefield)
+            .prepare(),
+    );
+    let source = Driver::object(&g, 0);
+    Driver::prepare_damage_activation(
+        &mut g,
+        source,
+        ActivatedAbilityIdentity::Printed { index: 0 },
+        DamageRecipient::Player {
+            player: PlayerId(1),
+        },
+    );
+    assert!(g.snapshot().unwrap().contains(r#""progress":"damage""#));
+    g
 }
 
 /// CR 120.9 and 603.2c: one group retains both kinds of committed recipient

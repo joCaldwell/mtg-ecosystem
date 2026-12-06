@@ -1,31 +1,68 @@
-import { useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import type { ReadSession, ReadSnapshot } from '../session/controller.ts';
 import { livePlayModel, printedSources, publicZoneImages, type CardImages } from '../presentation/live-play.ts';
 import { SessionStatus } from '../features/table/SessionStatus.tsx';
-import { GameSurface } from '@multiverse/game-ui';
+import { GameSurface, TableActionNote, TableBar } from '@multiverse/game-ui';
 import { LivePlayTable } from '../features/live/LivePlayTable.tsx';
+import { LiveBackControl, type LiveBack } from '../features/live/LiveBar.tsx';
+import { connectionDetail, connectionLabel, waitingTitle } from '../session/status.ts';
 import type { LiveDecisionDraft } from '../session/live-decision.ts';
-import { CommandStatus } from '../features/opening/CommandStatus.tsx';
-import { loadStops, saveStops } from '../session/effects/priority-stops.ts';
+import { CommandStatus, commandMessage } from '../features/opening/CommandStatus.tsx';
+import { loadRules, loadStops, saveRules, saveStops, type PassRules } from '../session/effects/priority-stops.ts';
+import { loadEffectMarks, loadEffectsPanel, loadMoveSound, saveEffectMarks, saveEffectsPanel, saveMoveSound } from '../session/effects/table-display.ts';
+import { observeCoins, type CoinFeed } from '../presentation/coin-feed.ts';
+import { liveLogPanel, observeLog, type LiveLog } from '../presentation/live-log.ts';
 import styles from './LiveSessionTable.module.css';
 
 /** Shared standalone/product composition. Host owns routing; one session owns
  * all authorization, reads, discovery, journal and command effects. */
-export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyActions, diagnostics = false, interactive = true, images = publicZoneImages, account }: {
+export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyActions, diagnostics = false, interactive = true, images = publicZoneImages, account, back }: {
   readonly session: ReadSession<File>; readonly snapshot: ReadSnapshot;
   readonly headingLevel?: 1 | 2; readonly emptyActions?: ReactNode; readonly diagnostics?: boolean;
   readonly interactive?: boolean;
   /** Where card images come from: the product's own origin, or public zones only. */
   readonly images?: CardImages;
-  /** The product account whose phase stops apply; none keeps every stop. */
+  /** The product account whose phase stops and table settings are kept;
+   * without one, every stop holds, Effects opens by itself, marks start off
+   * and changes last for this page only. */
   readonly account?: string;
+  /** The way out of the game, at the start of the table's bar. */
+  readonly back?: LiveBack | undefined;
 }) {
   const Heading = headingLevel === 1 ? 'h1' : 'h2';
   const currentContext = session.commandContext();
   const observation = snapshot.read?.state.status === 'available' ? snapshot.read.state.observation : null;
   const request = observation?.decision ?? null;
+  const coinPrompt = observation && request?.player === observation.view.viewer ? request.token : null;
+  const [coinFeed, setCoinFeed] = useState<CoinFeed | null>(null);
+  const coinScope = snapshot.read && observation ? JSON.stringify([snapshot.read.match_id, observation.view.viewer]) : null;
+  useEffect(() => {
+    setCoinFeed((feed) => coinScope && observation
+      ? observeCoins(feed, coinScope, observation.view.random_outcomes ?? [], coinPrompt)
+      : feed?.queue.length ? { ...feed, queue: [] } : feed);
+  }, [observation, coinScope, coinPrompt]);
+  const coin = coinFeed?.scope === coinScope ? coinFeed.queue[0] : undefined;
+  // The log reads every committed view since this page opened the table.
+  const [log, setLog] = useState<LiveLog | null>(null);
+  useEffect(() => { if (coinScope) setLog((was) => observeLog(was, coinScope, snapshot.trail)); }, [snapshot.trail, coinScope]);
+  const view = observation?.view;
+  const logPanel = useMemo(() => view ? liveLogPanel(log?.scope === coinScope ? log : null, view, snapshot.metadata, images) : null,
+    [log, coinScope, view, snapshot.metadata, images]);
+  function dismissCoin(id: number) {
+    setCoinFeed((feed) => feed?.queue[0]?.outcome.id === id ? { ...feed, queue: feed.queue.slice(1) } : feed);
+  }
   const [captured, setCaptured] = useState<LiveDecisionDraft | null>(null);
   const [stops, setStops] = useState(() => loadStops(account));
+  const [effectsAuto, setEffectsAuto] = useState(() => loadEffectsPanel(account));
+  const [effectMarks, setEffectMarks] = useState(() => loadEffectMarks(account));
+  const [moveSound, setMoveSound] = useState(() => loadMoveSound(account));
+  // Always pass rules: every game's, and this game's by its match id. A
+  // game that has an outcome drops its own rules from storage.
+  const game = snapshot.read?.match_id ?? null;
+  const ended = !!snapshot.read?.outcome;
+  const [rules, setRules] = useState<{ readonly game: string | null; readonly rules: PassRules }>(() => ({ game, rules: loadRules(account, game) }));
+  if (rules.game !== game) setRules({ game, rules: loadRules(account, game) });
+  useEffect(() => { if (ended) saveRules(account, game, rules.rules, true); }, [ended, account, game]);
   // Capture on draft creation, including build/catalog/schema and incarnation.
   // Never reconstruct context in a completion callback. Keep the disabled draft
   // across transient reads; identity changes reset DecisionPanel synchronously.
@@ -37,11 +74,38 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   const openingEnabled = interactive && currentContext !== null && JSON.stringify(currentContext) === JSON.stringify(draft?.context);
   const model = useMemo(() => snapshot.read ? livePlayModel(snapshot.read, snapshot.metadata, images) : null, [snapshot.read, snapshot.metadata, images]);
   const printed = useMemo(() => printedSources(snapshot.metadata, images), [snapshot.metadata, images]);
-  const command = <CommandStatus command={snapshot.command} connected={interactive && snapshot.connection === 'ready'} onRetry={() => { if (interactive) void session.retryCommand(); }} />;
-  return <GameSurface className={styles.liveSurface}><SessionStatus diagnostics={diagnostics} snapshot={snapshot} onStop={session.stop} />{model && observation
-    ? <div className={styles.table}><LivePlayTable model={model} view={observation.view} draft={draft} request={request} enabled={openingEnabled}
-        status={command} command={snapshot.command} printed={printed} onIntent={intent => { void session.submitIntent(intent); }}
+  const coinSources = useMemo(() => coin ? printedSources(snapshot.metadata, images, 'battlefield') : undefined,
+    [coin, snapshot.metadata, images]);
+  const connected = interactive && snapshot.connection === 'ready';
+  const onRetry = () => { if (interactive) void session.retryCommand(); };
+  const outcome = snapshot.read?.outcome;
+  // Before a table shows: still on the way to one, or stopped.
+  const busy = waitingTitle(snapshot).endsWith('…');
+  // The row above the hand says what needs saying: a connection that is not
+  // ready, the rules outcome and the choice status. The rest sits in ⋯.
+  const notes = [
+    snapshot.connection !== 'ready' && <TableActionNote key="connection" className={styles.note}><b>{connectionLabel(snapshot)}</b> · {connectionDetail(snapshot)}</TableActionNote>,
+    outcome && <TableActionNote key="outcome">Rules outcome: <b>{outcome.outcome === 'draw' ? 'Draw' : `Seat ${outcome.player + 1} wins`}</b></TableActionNote>,
+    commandMessage(snapshot.command, connected, true) !== null && <CommandStatus key="command" table command={snapshot.command} connected={connected} onRetry={onRetry} />,
+  ].filter(Boolean);
+  const menuNote = <>
+    {connectionLabel(snapshot)}
+    {diagnostics && snapshot.read?.lifecycle && <> · Host status: {snapshot.read.lifecycle.status.replaceAll('_', ' ')}</>}
+    {snapshot.metadataMissing && <> · Printed card details unavailable</>}
+  </>;
+  return <GameSurface className={styles.liveSurface}>{model && observation && logPanel
+    ? <div className={styles.table}><div className={styles.hidden} role="status" aria-live="polite"><h2>{connectionLabel(snapshot)}</h2></div><LivePlayTable model={model} view={observation.view} draft={draft} request={request} enabled={openingEnabled}
+        status={notes.length ? notes : null} command={snapshot.command} printed={printed}
+        coin={coin} coinSources={coinSources} onCoinDone={dismissCoin} onIntent={intent => { void session.submitIntent(intent); }}
         stops={stops} onStopsChange={(next) => { setStops(next); saveStops(account, next); }}
-        advise={interactive ? session.paymentAdvice : undefined} /></div>
-    : <section className={styles.page}><Heading>Live table</Heading><p>{snapshot.connection === 'pending' ? 'Waiting for the first committed observation.' : 'Import a single-seat file to open your permitted view.'}</p>{command}{emptyActions}</section>}</GameSurface>;
+        rules={rules.rules} onRulesChange={(next) => { setRules({ game, rules: next }); saveRules(account, game, next, ended); }}
+        moveSound={moveSound} onMoveSoundChange={(on) => { setMoveSound(on); saveMoveSound(account, on); }}
+        effectsAuto={effectsAuto} onEffectsAutoChange={(on) => { setEffectsAuto(on); saveEffectsPanel(account, on); }}
+        effectMarks={effectMarks} onEffectMarksChange={(on) => { setEffectMarks(on); saveEffectMarks(account, on); }} log={logPanel}
+        advise={interactive ? session.paymentAdvice : undefined} back={back} menuNote={menuNote}
+        menu={snapshot.connection === 'idle' ? [] : [{ kind: 'action', id: 'release', label: 'Release seat and clear view', onSelect: session.stop }]} /></div>
+    : diagnostics
+      // The operator's harness keeps the session's own terms.
+      ? <><SessionStatus diagnostics snapshot={snapshot} onStop={session.stop} /><section className={styles.page}><Heading>Live table</Heading><p>{snapshot.connection === 'pending' ? 'Waiting for the first committed observation.' : 'Import a single-seat file to open your permitted view.'}</p><CommandStatus command={snapshot.command} connected={connected} onRetry={onRetry} />{emptyActions}</section></>
+      : <>{back && <TableBar start={<LiveBackControl back={back} />} />}<section className={styles.waiting} role="status" aria-live="polite" data-busy={busy || undefined}><Heading>{waitingTitle(snapshot)}</Heading>{emptyActions}</section></>}</GameSurface>;
 }

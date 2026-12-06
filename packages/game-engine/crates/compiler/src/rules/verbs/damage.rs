@@ -131,27 +131,29 @@ fn lower_damage(cx: &mut StepCx<'_>, damage: &ast::EffectDamage) -> Result<Instr
     cx.subject = None;
     let amount = amount?;
     let to = match to.as_ref() {
-        ast::DamageTarget::AnyTarget(target) if target.random.is_none() => kir::DamageTo::Ref {
-            who: Ref::Target {
-                slot: bind_target(
-                    cx.program,
-                    cx.slots,
-                    target.selection_id.as_deref().unwrap_or(""),
-                    TargetDomain::AnyDamageTarget,
-                )?,
-            },
-        },
-        ast::DamageTarget::Object(to) => recipient_object(cx, &to.r#ref)?,
-        ast::DamageTarget::Player(to) => match relative {
-            Some(players) => kir::DamageTo::Players { players },
+        ast::DamageTarget::AnyTarget(target) if target.random.is_none() => {
+            vec![kir::DamageTo::Ref {
+                who: Ref::Target {
+                    slot: bind_target(
+                        cx.program,
+                        cx.slots,
+                        target.selection_id.as_deref().unwrap_or(""),
+                        TargetDomain::AnyDamageTarget,
+                    )?,
+                },
+            }]
+        }
+        ast::DamageTarget::Object(to) => vec![recipient_object(cx, &to.r#ref)?],
+        ast::DamageTarget::Player(to) => vec![match relative {
+            Some(players) => player_recipient(players),
             None => recipient_player(cx, &to.r#ref)?,
-        },
+        }],
         // CR 608.2c: the printed "them" is no player node the block account
         // resolves.
         ast::DamageTarget::Them(_) => return Err(operand("damage_recipient", "them")),
         ast::DamageTarget::Each(to) => {
             use ast::AmountCounterCountOn::{ObjectRef, PlayerRef};
-            let mut parts = to
+            let parts = to
                 .refs
                 .iter()
                 .map(|part| match part {
@@ -159,15 +161,14 @@ fn lower_damage(cx: &mut StepCx<'_>, damage: &ast::EffectDamage) -> Result<Instr
                     ObjectRef(object) => recipient_object(cx, object),
                 })
                 .collect::<Result<Vec<_>, _>>()?;
-            if parts.len() == 1 {
-                parts.pop().expect("one damage recipient")
-            } else {
-                kir::DamageTo::All { parts }
-            }
+            fold_parts(parts)?
         }
         to => return Err(operand("damage_recipient", variant(to))),
     };
-    let verb = Verb::Damage { source, to, amount };
+    let verb = Verb::Damage {
+        source,
+        hits: vec![kir::DamageHit { to, amount }],
+    };
     if optional.is_some() {
         Ok(Instruction::Kernel {
             node: kir::Node::Optional {
@@ -179,6 +180,66 @@ fn lower_damage(cx: &mut StepCx<'_>, damage: &ast::EffectDamage) -> Result<Instr
     } else {
         Ok(cx.act(verb))
     }
+}
+
+/// CR 120.2: "N damage to each of A and B" is one hit. Parts of one kind
+/// fold into the existing unions, so each kind is one part: object sets
+/// into one canonical set, players into one `PlayerExpr::Union`. An
+/// any-target or single-object `Ref` stays its own part.
+fn fold_parts(parts: Vec<kir::DamageTo>) -> Result<Vec<kir::DamageTo>, Failure> {
+    #[derive(PartialEq)]
+    enum Kind {
+        Objects,
+        Players,
+        Ref,
+    }
+    let (mut objects, mut players, mut refs, mut order) = (vec![], vec![], vec![], vec![]);
+    for part in parts {
+        let kind = match part {
+            kir::DamageTo::Objects { set } => {
+                objects.push(set);
+                Kind::Objects
+            }
+            kir::DamageTo::Players { players: each } => {
+                players.push(each);
+                Kind::Players
+            }
+            part @ kir::DamageTo::Ref { .. } => {
+                refs.push(part);
+                Kind::Ref
+            }
+        };
+        if !order.contains(&kind) {
+            order.push(kind);
+        }
+    }
+    if refs.len() > 1 {
+        return Err(step("damage", "recipient_refs"));
+    }
+    let mut out = Vec::with_capacity(order.len());
+    for kind in order {
+        out.push(match kind {
+            Kind::Objects => kir::DamageTo::Objects {
+                set: if objects.len() == 1 {
+                    objects.pop().expect("one object part")
+                } else {
+                    super::simultaneous::combine(std::mem::take(&mut objects))
+                        .ok_or_else(|| step("damage", "recipient_union"))?
+                },
+            },
+            Kind::Players => kir::DamageTo::Players {
+                players: if players.len() == 1 {
+                    players.pop().expect("one player part")
+                } else {
+                    PlayerExpr::Union {
+                        members: std::mem::take(&mut players),
+                    }
+                },
+            },
+            Kind::Ref => refs.pop().expect("one ref part"),
+        });
+    }
+    Ok(out)
 }
 
 fn names_controller(filter: &ast::ObjectFilter) -> bool {
@@ -236,11 +297,15 @@ fn recipient_player(
     cx: &mut StepCx<'_>,
     player: &ast::PlayerRef,
 ) -> Result<kir::DamageTo, Failure> {
-    let players = pilot_player(cx, player)?;
-    Ok(match players {
-        PlayerExpr::Is {
-            who: who @ Ref::Target { .. },
-        } => kir::DamageTo::Ref { who },
+    Ok(player_recipient(pilot_player(cx, player)?))
+}
+
+/// CR 120.1: one player is one recipient, written as a reference for
+/// damage and prevention alike; only an expression that can name several
+/// players is a player set.
+pub(super) fn player_recipient(players: PlayerExpr) -> kir::DamageTo {
+    match players {
+        PlayerExpr::Is { who } => kir::DamageTo::Ref { who },
         players => kir::DamageTo::Players { players },
-    })
+    }
 }

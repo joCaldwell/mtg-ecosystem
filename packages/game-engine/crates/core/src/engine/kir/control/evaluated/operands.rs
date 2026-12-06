@@ -46,14 +46,15 @@ impl RulesTxn {
         record_decision(self, task, decision)
     }
 
-    /// CR 118.12: an earlier sibling decision step's record. A reader that
-    /// runs before its decision settled is an invariant error.
+    /// CR 118.12: an earlier sibling decision step's record, `None` when a
+    /// conditional step decided nothing. A reader that runs before its
+    /// decision settled is an invariant error.
     #[inline]
     pub(in crate::engine) fn read_decision(
         &self,
         task: &Task,
         step: u32,
-    ) -> Result<StepDecision, String> {
+    ) -> Result<Option<StepDecision>, String> {
         read_decision(self, task, step)
     }
 
@@ -406,7 +407,10 @@ fn record_decision(txn: &mut RulesTxn, task: &Task, decision: StepDecision) -> R
     Ok(())
 }
 
-fn read_decision(txn: &RulesTxn, task: &Task, step: u32) -> Result<StepDecision, String> {
+/// CR 118.12: the decision step `step` of the reader's sequence recorded.
+/// `None` when that step is conditional and its condition did not hold, so
+/// nothing was decided (`kir::decided_step`).
+fn read_decision(txn: &RulesTxn, task: &Task, step: u32) -> Result<Option<StepDecision>, String> {
     let (mut parent, current) = txn.enclosing_seq(task).ok_or("decision outside sequence")?;
     let (Node::Seq(nodes), _) = txn.node_at(&parent)? else {
         return Err("decision outside sequence".into());
@@ -414,21 +418,22 @@ fn read_decision(txn: &RulesTxn, task: &Task, step: u32) -> Result<StepDecision,
     if step >= current {
         return Err("decision does not precede its reader".into());
     }
-    if !nodes.get(step as usize).is_some_and(kir::records_decision) {
+    let Some((_, below)) = nodes.get(step as usize).and_then(kir::decided_step) else {
         return Err("missing decision step".into());
-    }
+    };
     parent.path.push(step);
+    parent.path.extend_from_slice(below);
     let Some(Frame::Kernel { task: root }) = txn.state.rules.frames.get(1) else {
         return Err("missing step collector".into());
     };
     let Stage::Complete { decisions, .. } = &root.stage else {
         return Err("invalid step collector".into());
     };
-    decisions
-        .0
-        .get(&(parent.path, parent.iterations))
-        .copied()
-        .ok_or_else(|| "decision step was not decided".into())
+    match decisions.0.get(&(parent.path, parent.iterations)) {
+        Some(decision) => Ok(Some(*decision)),
+        None if !below.is_empty() => Ok(None),
+        None => Err("decision step was not decided".into()),
+    }
 }
 
 fn enclosing_seq(txn: &RulesTxn, task: &Task) -> Option<(Task, u32)> {
@@ -1197,7 +1202,8 @@ fn evaluated_set(
     let mut controllers: Option<Vec<PlayerId>> = None;
     let mut hosts = Vec::new();
     let mut rest = Vec::new();
-    let filter = &super::bound_values(task, filter)?;
+    let mut filter = super::bound_values(task, filter)?;
+    let excluded = super::pool_exclusions(task, &mut filter)?;
     for atom in &filter.0 {
         match atom {
             // CR 301.5, 303.4, 608.2c: "attached to it" reads the one
@@ -1251,6 +1257,7 @@ fn evaluated_set(
                 .values()
                 .filter(|object| {
                     object.zone == at
+                        && !excluded.contains(&object.id)
                         && crate::query::matches_pred(&txn.object_facts(object), you, &rest)
                             .is_yes()
                 })
@@ -1260,10 +1267,11 @@ fn evaluated_set(
     }
     let (mut objects, _) = txn.kernel_set(txn.kernel_root()?, zone, &Pred(rest))?;
     objects.retain(|id| {
-        hosts.iter().all(|host| {
-            txn.current(*id)
-                .is_ok_and(|object| object.is_attached_to(*host))
-        })
+        !excluded.contains(id)
+            && hosts.iter().all(|host| {
+                txn.current(*id)
+                    .is_ok_and(|object| object.is_attached_to(*host))
+            })
     });
     Ok(Resolved::Present(match controllers {
         Some(players) => objects
@@ -1314,6 +1322,9 @@ fn evaluated_amount(
             Resolved::Present(objects) => Quantity::from(objects.len() as i64),
             Resolved::Absent(reason) => return Ok(Resolved::Absent(reason)),
         },
+        Amount::Var {
+            of: Ref::BoundVar { id },
+        } => super::super::bound_number(task, *id)?,
         Amount::Var {
             of: Ref::EventAmount,
         } => match txn
@@ -1506,10 +1517,58 @@ fn evaluated_amount(
     Ok(Resolved::Present(value))
 }
 
+/// Whether the step can be performed, answered before any choice. An absent
+/// amount in any damage hit or counter part makes the whole step not
+/// performable; that reading holds because the KIR checker refuses a part
+/// amount that reads a target when another target can stay legal (CR 608.2b),
+/// so no admitted step drops one part while performing others. This is not
+/// the "if you do" reader (CR 118.12), which asks whether the player chose
+/// the step or began paying it.
 fn evaluated_performable(txn: &RulesTxn, task: &Task, verb: &Verb) -> Result<bool, String> {
     let (signature, operands) = verb.evaluated().ok_or("missing verb signature")?;
     if let Evaluated::Move { what, to } = operands {
         return txn.move_performable(task, what, to);
+    }
+    // CR 120.4: the step deals damage when every hit's amount is present
+    // and some hit has a positive amount and a live recipient.
+    if let Evaluated::Damage { source, hits } = operands {
+        let mut positive = vec![];
+        for hit in hits {
+            let Resolved::Present(n) = txn.evaluated_amount(task, &hit.amount)? else {
+                return Ok(false);
+            };
+            if n > Quantity::zero() {
+                positive.push(hit);
+            }
+        }
+        if txn.damage_source_facts(task, source)?.is_none() {
+            return Ok(false);
+        }
+        for hit in positive {
+            if !txn.evaluated_recipients(task, &hit.to)?.is_empty() {
+                return Ok(true);
+            }
+        }
+        return Ok(false);
+    }
+    // CR 122.6, 608.2c: the step places counters when every part's amount
+    // is present and some part has a positive amount and a recipient.
+    if let Evaluated::Counters { parts } = operands {
+        let mut positive = vec![];
+        for part in parts {
+            let Resolved::Present(n) = txn.evaluated_amount(task, &part.amount)? else {
+                return Ok(false);
+            };
+            if n > Quantity::zero() {
+                positive.push(part);
+            }
+        }
+        for part in positive {
+            if !txn.counter_recipients(task, &part.on)?.is_empty() {
+                return Ok(true);
+            }
+        }
+        return Ok(false);
     }
     let amount = match operands.amount() {
         Some(amount) => match txn.evaluated_amount(task, amount)? {
@@ -1554,11 +1613,8 @@ fn evaluated_performable(txn: &RulesTxn, task: &Task, verb: &Verb) -> Result<boo
         } => {
             matches!(txn.evaluated_players(task, player)?, Resolved::Present(players) if !players.is_empty())
         }
-        Evaluated::Damage { source, to, .. } => {
-            txn.damage_source_facts(task, source)?.is_some()
-                && !txn.evaluated_recipients(task, to)?.is_empty()
-        }
-        Evaluated::Counters { on, .. } => !txn.counter_recipients(task, on)?.is_empty(),
+        Evaluated::Damage { .. } => unreachable!("damage returns early"),
+        Evaluated::Counters { .. } => unreachable!("counters return early"),
         Evaluated::ExistingCounters { on, players, .. } => {
             let (objects, players) = txn.existing_counter_holders(task, on, players)?;
             !objects.is_empty() || !players.is_empty()
@@ -1650,11 +1706,7 @@ fn evaluate_step(txn: &mut RulesTxn, task: Task, verb: &Verb, block: u32) -> Res
         return txn.begin_move(task, what, to, block);
     }
     if let Evaluated::Search { player, search } = operands {
-        return if search.random {
-            txn.begin_sampled_cards(task, player, search)
-        } else {
-            txn.begin_search(task, player, search)
-        };
+        return txn.begin_search(task, player, search);
     }
     if let Evaluated::Shuffle { player } = operands {
         return txn.evaluate_shuffle(task, player, block);

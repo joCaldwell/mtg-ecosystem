@@ -9,24 +9,28 @@ pub(crate) fn trigger_field(name: &str, field: &str) -> Failure {
 
 /// One trigger field read through the narrower operand form its lowerer
 /// takes; a shape that form does not hold rejects at that field.
-/// The cast spell a `cast` trigger prints, when its caster is a player
-/// relation and the spell prints only type and color terms (CR 601.2i).
-pub(crate) fn cast_operands(cast: &ast::TriggerCast) -> Result<ast::ObjectFilter, Failure> {
+/// The frozen spell predicate and player relation a cast trigger prints
+/// (CR 601.2i).
+pub(crate) fn cast_operands(cast: &ast::TriggerCast) -> Result<Pred, Failure> {
     let field = |field| trigger_field("cast", field);
     selector(&cast.who).ok_or_else(|| field("who"))?;
-    let ast::TriggerCastWhat::ObjectFilter(what) = cast.what.as_ref() else {
-        return Err(field("what"));
-    };
-    let what = cast_object(what);
-    if !type_terms_only(&what) {
-        return Err(field("what"));
+    match cast.what.as_ref() {
+        ast::TriggerCastWhat::ObjectFilter(what) => lower_cast_filter(&cast_object(what)),
+        // CR 113.6k, 601.2i: this source's own cast, from the stack.
+        ast::TriggerCastWhat::ObjectRef(object)
+            if matches!(object.as_ref(), ast::ObjectRef::This(this) if this.noun == "spell")
+                && matches!(cast.who.as_ref(), ast::PlayerRef::You(_))
+                && crate::references::names_source(object) =>
+        {
+            Ok(Pred::source())
+        }
+        _ => Err(field("what")),
     }
-    Ok(what)
 }
 
 /// CR 601.2i: the event of a reviewed `cast` trigger.
 pub(crate) fn cast_trigger(cast: &ast::TriggerCast) -> Result<EventPattern, Failure> {
-    let what = cast_operands(cast)?;
+    let spell = cast_operands(cast)?;
     if selector(&cast.who) == Some(true) {
         return Err(unsupported("trigger.who", "unsupported caster qualifier"));
     }
@@ -44,7 +48,7 @@ pub(crate) fn cast_trigger(cast: &ast::TriggerCast) -> Result<EventPattern, Fail
     }
     Ok(EventPattern::Cast {
         caster,
-        spell: lower_type_predicate(&what, Some(ast::ObjectFilterCls::Spell), true, 0)?,
+        spell,
         targets_source: false,
         target: Pred::default(),
     })

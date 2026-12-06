@@ -1,5 +1,5 @@
 import { createContext, useContext, type ReactNode } from 'react';
-import type { PlayAdapter, PlayCard, PlayFace, PlayMenuTarget, PlaySettings } from './play-model.ts';
+import type { PlayAdapter, PlayCard, PlayEffect, PlayFace, PlayMenuTarget, PlaySettings } from './play-model.ts';
 
 /** The drag payload type for table objects: a JSON array of handles. */
 export const PLAY_DRAG_TYPE = 'application/x-play-objects';
@@ -15,6 +15,8 @@ export interface PlayContextValue {
   readonly openMenu: (target: PlayMenuTarget, x: number, y: number, element: HTMLElement) => void;
   /** Opens a pile's menu, when the host offers one. */
   readonly openPileMenu: (id: string, x: number, y: number, element: HTMLElement) => void;
+  /** The stack zone's id, when the table shows a stack. */
+  readonly stackZone: string | null;
   /** The handles being dragged, or null. Drop targets ask the adapter about them. */
   readonly dragging: readonly string[] | null;
   /** Every card in the dragged card's stack, when one stacked card is dragged. */
@@ -31,7 +33,22 @@ export interface PlayContextValue {
    * host's, decides. A card it may not act on previews only. */
   readonly actable: (id: string) => boolean;
   readonly renderText?: ((face: PlayFace) => ReactNode) | undefined;
+  /** How a card takes part in the effect the host lights: its source or a
+   * card it applies to. Undefined while no effect is lit. */
+  readonly lit?: ((id: string) => 'source' | 'target' | undefined) | undefined;
+  /** The effects marked on a card or a seat, while the host shows effect
+   * marks (PlaySettings.effectMarks). Table-wide effects are never here. */
+  readonly marks?: { readonly card: (id: string) => readonly PlayEffect[]; readonly seat: (id: string) => readonly PlayEffect[] } | undefined;
+  /** Shows the tip for the mark at `at` beside `element`; null hides it.
+   * The table finds the mark's effects again on every render. */
+  readonly tip: (at: PlayTipAt | null, element?: HTMLElement | null) => void;
 }
+
+/** What a tip points at: one mark group (markGroups' key) on a card's stack
+ * or a seat. */
+export type PlayTipAt =
+  | { readonly cards: readonly string[]; readonly group: string }
+  | { readonly seat: string; readonly group: string };
 
 export const PlayContext = createContext<PlayContextValue | null>(null);
 

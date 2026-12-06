@@ -60,6 +60,10 @@ pub enum RuleFault {
         created: u32,
         requested: u32,
     },
+    RepeatCapacityExceeded {
+        capacity: u32,
+        requested: u32,
+    },
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -393,6 +397,7 @@ fn capacity_error(txn: &mut RulesTxn, fault: RuleFault) -> String {
             "restricted mana bucket capacity exceeded"
         }
         RuleFault::EventGroupCapacityExceeded { .. } => "event group capacity exceeded",
+        RuleFault::RepeatCapacityExceeded { .. } => "repeat capacity exceeded",
     };
     txn.rules_mut().typed_fault = Some(fault);
     reason.into()

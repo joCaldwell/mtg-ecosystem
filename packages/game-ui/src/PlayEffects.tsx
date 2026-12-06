@@ -1,0 +1,112 @@
+import { useMemo, useState, type CSSProperties } from 'react';
+import { groupEffects, markGroups, type PlayEffect } from './play-model.ts';
+import { PlayIcon } from './PlayIcon.tsx';
+import { PlayPanel, PlayPanelCard, PlayPanelCount, PlayPanelCounts, PlayPanelFeed, PlayPanelGroup, PlayPanelWords, panelNames } from './PlayPanel.tsx';
+import styles from './PlayEffects.module.css';
+
+/** A source's art, cropped from its card image to the art box. Without an
+ * image it is a blank tile, never stand-in art. */
+export function PlayEffectArt({ image, className }: { image?: string | null | undefined; className?: string | undefined }) {
+  return <span className={className ? `${styles.art} ${className}` : styles.art} aria-hidden="true">
+    {image && <img src={image} alt="" loading="lazy" decoding="async" draggable={false} />}
+  </span>;
+}
+
+/** The subline: the source, then what the effect applies to. */
+export function effectSubline(effect: PlayEffect): string {
+  return effect.affects ? `${effect.source.name} → ${effect.affects}` : effect.source.name;
+}
+
+/** The ongoing effects on the table's side panel, grouped by when they end,
+ * each group folding under its count. An effect is one line: what it does,
+ * its source as a chip, then what it applies to, players in their seat's
+ * colour. Pointing at or focusing a line reports it (the host lights it on
+ * the table); pressing it reports it to show its board. */
+export function PlayEffects({ effects, active, seats, onHover, onShow }: {
+  effects: readonly PlayEffect[];
+  /** The line the table lights. */
+  active?: string | null | undefined;
+  /** Other players, for their names' colours. */
+  seats?: readonly { readonly name: string; readonly tone?: number | undefined }[] | undefined;
+  onHover?: ((effect: PlayEffect | null) => void) | undefined;
+  onShow?: ((effect: PlayEffect) => void) | undefined;
+}) {
+  const [folded, setFolded] = useState<Record<string, boolean>>({});
+  const tones = (seats ?? []).map((seat) => `${seat.name}\u0000${seat.tone ?? 1}`).join('\n');
+  const names = useMemo(() => panelNames((seats ?? []).map((seat) => [seat.name, seat.tone ?? 1] as const)), [tones]);
+  // With none the panel stays bare: the count beside its control says so.
+  if (effects.length === 0) return null;
+  return <PlayPanel fit>
+    <PlayPanelFeed label="Effects" onPointerLeave={() => onHover?.(null)}>
+      {groupEffects(effects).map((group) => {
+        const open = !folded[group.label], n = group.effects.length;
+        return <PlayPanelGroup key={group.label} aria-label={group.label} label={group.label} open={open}
+          onToggle={() => setFolded((f) => ({ ...f, [group.label]: open }))}
+          summary={<PlayPanelCounts><PlayPanelCount count={n} word={n === 1 ? 'effect' : 'effects'} /></PlayPanelCounts>}>
+          <ol>{group.effects.map((effect) => <li key={effect.id}>
+            <button type="button" className={styles.effect} data-active={active === effect.id || undefined} data-effect-id={effect.id}
+              onPointerEnter={() => onHover?.(effect)} onFocus={() => onHover?.(effect)} onBlur={() => onHover?.(null)}
+              onClick={() => onShow?.(effect)}>
+              {effect.text}{effect.pending && <span className={styles.pending}>Pending</span>}{' '}
+              <PlayPanelCard name={effect.source.name} art={<PlayEffectArt image={effect.source.image} className={styles.chipArt} />} />
+              {effect.affects && <> → <PlayPanelWords text={effect.affects} names={names} /></>}
+            </button>
+          </li>)}</ol>
+        </PlayPanelGroup>;
+      })}
+    </PlayPanelFeed>
+  </PlayPanel>;
+}
+
+/** A card's effects, for its preview: art, text, then source and duration. */
+export function PlayEffectLines({ effects, className }: { effects: readonly PlayEffect[]; className?: string | undefined }) {
+  return <ul className={className ? `${styles.lines} ${className}` : styles.lines} aria-label="Effects">
+    {effects.map((effect) => <li key={effect.id} className={styles.line}>
+      <PlayEffectArt image={effect.source.image} />
+      <span className={styles.body}>
+        <span className={styles.text}>{effect.text}{effect.pending && <span className={styles.pending}>Pending</span>}</span>
+        <span className={styles.sub}>{effect.source.name} · {effect.duration}</span>
+      </span>
+    </li>)}
+  </ul>;
+}
+
+/** Shows the tip for a mark group (by key), or hides it with null. */
+type Tip = (group: string | null, element?: HTMLElement | null) => void;
+
+/** The marks for the effects on one card or player: one pill per glyph and
+ * tone, counted when several effects share it. Pointing at or focusing a
+ * pill shows the table's tip; the card's preview lists the same effects. */
+export function PlayEffectMarks({ effects, place, onTip }: { effects: readonly PlayEffect[]; place: 'card' | 'seat'; onTip: Tip }) {
+  return <>{markGroups(effects).map((group) => <span key={group.key} className={styles.mark} data-place={place} data-tone={group.mark.tone}
+    data-effect-mark={group.effects.map((effect) => effect.id).join(' ')} tabIndex={0}
+    role="img" aria-label={`Effects: ${group.effects.map((effect) => effect.text).join('; ')}`}
+    onPointerEnter={(e) => onTip(group.key, e.currentTarget)} onPointerLeave={() => onTip(null)}
+    onFocus={(e) => onTip(group.key, e.currentTarget)} onBlur={() => onTip(null)}>
+    <PlayIcon name={group.mark.icon} />
+    {group.effects.length > 1 && <span className={styles.markCount} aria-hidden="true">{group.effects.length}</span>}
+  </span>)}</>;
+}
+
+/** The tip for a pointed-at mark: each source's art and name over its
+ * effects' lines, then when they end. */
+export function PlayEffectTip({ effects, style }: { effects: readonly PlayEffect[]; style?: CSSProperties | undefined }) {
+  const groups = new Map<string, PlayEffect[]>();
+  for (const effect of effects) {
+    const key = `${effect.source.id ?? effect.source.name}\u0000${effect.duration}`;
+    groups.set(key, [...groups.get(key) ?? [], effect]);
+  }
+  return <div className={styles.tip} role="tooltip" style={style}>
+    {[...groups.entries()].map(([key, [first, ...rest]]) => first && <section key={key} className={styles.tipGroup}>
+      <header className={styles.tipHead}><PlayEffectArt image={first.source.image} />{first.source.name}</header>
+      <ul className={styles.tipLines}>{[first, ...rest].map((effect) => <li key={effect.id}>
+        {effect.text}{effect.pending && <span className={styles.pending}>Pending</span>}
+      </li>)}</ul>
+      <p className={styles.tipEnds}>{capital(first.duration)}</p>
+    </section>)}
+  </div>;
+}
+
+function capital(text: string): string {
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}

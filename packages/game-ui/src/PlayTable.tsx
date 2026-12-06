@@ -1,10 +1,12 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from 'react';
-import { PLAY_DRAG_TYPE, PlayContext, usePlay, type PlayContextValue } from './play-context.ts';
+import { PLAY_DRAG_TYPE, PlayContext, usePlay, type PlayContextValue, type PlayTipAt } from './play-context.ts';
 import { useDrop } from './play-drop.tsx';
-import { attachmentTree, bandSeats, decodeHandles, fitLane, groupCards, guardAdapter, liveSelection, viewerModel, type PlayAdapter, type PlayCard, type PlayDrawer, type PlayFace, type PlayLane, type PlayMenuItem, type PlayMenuTarget, type PlayPile, type PlaySeat, type PlaySettings, type PlayTableModel, type PlayZone } from './play-model.ts';
+import { attachmentTree, bandSeats, boardSeats, decodeHandles, fitLane, groupCards, guardAdapter, liveSelection, markGroups, viewerModel, type PlayAdapter, type PlayCard, type PlayDrawer, type PlayEffect, type PlayFace, type PlayLane, type PlayMenuItem, type PlayMenuTarget, type PlayPile, type PlaySeat, type PlaySettings, type PlayTableModel, type PlayZone } from './play-model.ts';
+import { PlayCoinNotice, type PlayCoinOutcome } from './PlayCoinNotice.tsx';
 import { PlayCounterPanel } from './PlayCounters.tsx';
 import { PlayCardView, PlayFaceView, preloadFaces } from './PlayCard.tsx';
 import { PlaySeatView } from './PlaySeat.tsx';
+import { PlayEffectTip } from './PlayEffects.tsx';
 import { PlayIcon } from './PlayIcon.tsx';
 import { PlayMenu } from './PlayMenu.tsx';
 import { useOverlayDismiss } from './play-dismiss.ts';
@@ -12,6 +14,8 @@ import { PlayPreview, PREVIEW_STRIPS, PREVIEW_W, type PreviewDock } from './Play
 import { fitCards, FIT, RATIO } from './play-fit.ts';
 import surface from './surface.module.css';
 import styles from './PlayTable.module.css';
+
+const NO_EFFECTS: readonly PlayEffect[] = [];
 
 const HOVER_DELAY_MS = 150;
 const HOVER_LINGER_MS = 80;
@@ -32,7 +36,8 @@ export interface PlayTableProps {
   alternate?: boolean;
   renderText?: ((face: PlayFace) => ReactNode) | undefined;
   label?: string;
-  /** A short prompt over the bottom of the battlefield, such as the opening hand. */
+  /** A short prompt: under the opening hand, or in play in its own row
+   * between the battlefield and the hand, so it never covers a card. */
   prompt?: ReactNode;
   /** A host panel over the table, such as a zone viewer. */
   overlay?: ReactNode;
@@ -53,6 +58,11 @@ export interface PlayTableProps {
    * only: the table never asks the host to keep it. */
   focus?: string | null | undefined;
   onFocusChange?: ((seat: string | null) => void) | undefined;
+  /** An effect to light: its source and the cards it applies to stand out
+   * and the rest of the table dims; a seat whose board is not shown lights
+   * its chip when it holds one of them or the effect applies to its player. */
+  highlight?: PlayEffect | null | undefined;
+  coinNotice?: { outcome: PlayCoinOutcome; early: boolean; onDone: (id: number) => void } | null | undefined;
 }
 
 interface Hovered { card: PlayCard; element: HTMLElement; reference?: boolean | undefined }
@@ -66,7 +76,7 @@ interface MenuState {
  * panel, hover preview, card menu and side drawer. The host supplies the
  * model and decides what every gesture means. */
 export function PlayTable({ model: given, adapter: host, settings, selected, onSelectionChange, onHoverChange, alternate = false, renderText,
-  label = 'Table', prompt, overlay, overlayAnchor, overlayPlacement = 'pile', onOverlayDismiss, dockHeight = 320, drawer, focus, onFocusChange }: PlayTableProps) {
+  label = 'Table', prompt, overlay, overlayAnchor, overlayPlacement = 'pile', onOverlayDismiss, dockHeight = 320, drawer, focus, onFocusChange, highlight, coinNotice }: PlayTableProps) {
   // The table as this viewer may see and use it: each card by its own seat.
   const view = useMemo(() => viewerModel(host, given), [host, given]);
   const model = view.model, actable = view.actable;
@@ -233,10 +243,56 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
     setCounters({ id, ids, element: card });
   }, [actable]);
 
+  const effectLit = useMemo(() => {
+    if (!highlight) return undefined;
+    const roles = new Map<string, 'source' | 'target'>((highlight.cards ?? []).map((id) => [id, 'target']));
+    if (highlight.source.id) roles.set(highlight.source.id, 'source');
+    return (id: string) => roles.get(id);
+  }, [highlight]);
+  // Effect marks, while the host shows them: per card and per seat. A
+  // table-wide effect has no mark; the host's list shows it.
+  const marked = settings.effectMarks ? model.effects ?? NO_EFFECTS : NO_EFFECTS;
+  const marks = useMemo(() => {
+    if (!marked.length) return undefined;
+    const cards = new Map<string, PlayEffect[]>(), seats = new Map<string, PlayEffect[]>();
+    const add = (map: Map<string, PlayEffect[]>, id: string, effect: PlayEffect) => map.set(id, [...map.get(id) ?? [], effect]);
+    for (const effect of marked) {
+      if (effect.table) continue;
+      for (const id of effect.cards ?? []) add(cards, id, effect);
+      for (const id of effect.seats ?? []) add(seats, id, effect);
+    }
+    return { card: (id: string) => cards.get(id) ?? NO_EFFECTS, seat: (id: string) => seats.get(id) ?? NO_EFFECTS };
+  }, [marked]);
+  // The tip keeps where it points, never the effects: they are found again
+  // from the current marks on every render, and a mark that is gone (or an
+  // element that left the page) drops the tip.
+  const [tip, setTip] = useState<{ at: PlayTipAt; element: HTMLElement } | null>(null);
+  const showTip = useCallback((at: PlayTipAt | null, element?: HTMLElement | null) =>
+    setTip(at && element ? { at, element } : null), []);
+  const tipEffects = useMemo(() => {
+    if (!tip) return null;
+    const { at } = tip;
+    if (!marks) return null;
+    const effects = 'seat' in at ? marks.seat(at.seat) : [...new Set(at.cards.flatMap(marks.card))];
+    return markGroups(effects).find((group) => group.key === at.group)?.effects ?? null;
+  }, [tip, marks]);
+  const stackZone = model.stack?.id ?? null;
   const context = useMemo<PlayContextValue>(() => ({
-    adapter, settings, selected, select, hover, openMenu, openPileMenu, dragging, draggingStack, setDragging, over, setOver, openCounters,
-    counting: counters?.id ?? null, renderText, actable,
-  }), [adapter, settings, selected, select, hover, openMenu, openPileMenu, dragging, draggingStack, setDragging, over, openCounters, counters, renderText, actable]);
+    adapter, settings, selected, select, hover, openMenu, openPileMenu, stackZone, dragging, draggingStack, setDragging, over, setOver, openCounters,
+    counting: counters?.id ?? null, renderText, actable, lit: effectLit, marks, tip: showTip,
+  }), [adapter, settings, selected, select, hover, openMenu, openPileMenu, stackZone, dragging, draggingStack, setDragging, over, openCounters, counters, renderText, actable, effectLit, marks, showTip]);
+  // The tip sits above its mark (below, without room), inside the table.
+  const tipRef = useRef<HTMLDivElement>(null);
+  const [tipBox, setTipBox] = useState<CSSProperties | null>(null);
+  useLayoutEffect(() => {
+    const frame = root.current, own = tipRef.current;
+    if (tip && (!tipEffects || !tip.element.isConnected)) { setTip(null); return; }
+    if (!tip || !frame || !own) { setTipBox(null); return; }
+    const at = tip.element.getBoundingClientRect(), box = frame.getBoundingClientRect(), size = own.getBoundingClientRect();
+    const left = Math.max(8, Math.min(at.left + at.width / 2 - size.width / 2 - box.left, box.width - size.width - 8));
+    const above = at.top - box.top - size.height - 6;
+    setTipBox({ left, top: above >= 8 ? above : at.bottom - box.top + 6 });
+  }, [tip, tipEffects]);
 
   // Size cards from the measured layout box and what is on the table.
   const layout = useRef<HTMLDivElement>(null);
@@ -256,17 +312,54 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
     return () => observer.disconnect();
   }, []);
   const opening = model.handReveal === 'full';
+  // In play the prompt takes a row of its own; the cards are fitted to what
+  // it leaves, as measured, so none sits under it.
+  const prompted = Boolean(prompt) && !opening;
+  const promptRef = useRef<HTMLDivElement>(null);
+  const [promptHeight, setPromptHeight] = useState(0);
+  useLayoutEffect(() => {
+    const element = promptRef.current;
+    if (!prompted || !element) { setPromptHeight(0); return; }
+    const measure = () => setPromptHeight(Math.ceil(element.getBoundingClientRect().height));
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [prompted]);
   // Every player has a chip in the band, the viewer's among them, in an order
   // that never changes: showing another seat's board only marks its chip.
   const shownSeat = opening ? undefined : access.find(({ seat }) => seat.id === focusId && seat.battlefield && !seat.out);
   const seats = useMemo(() => bandSeats(model, shownSeat?.seat.id, opening).map((entry) => ({ ...entry, readOnly: view.readOnly(entry.seat.id) })),
     [model, shownSeat, opening, view]);
+  // The chips an effect lights: its players', and each board not shown that
+  // holds its source or a card it applies to.
+  const litSeats = useMemo(() => {
+    if (!highlight) return null;
+    const boards = boardSeats(model), showing = shownSeat?.seat.id ?? model.player.id ?? 'player';
+    const seats = new Set(highlight.seats ?? []);
+    for (const id of [...(highlight.cards ?? []), ...(highlight.source.id ? [highlight.source.id] : [])]) {
+      const board = boards.get(id);
+      if (board !== undefined && board !== showing) seats.add(board);
+    }
+    return seats;
+  }, [highlight, model, shownSeat]);
+  const coinBoard = shownSeat?.seat.id ?? model.player.id ?? 'player';
+  const sourceCard = coinNotice?.outcome.source.card;
+  const sourceBoard = useMemo(() => sourceCard ? boardSeats(model).get(sourceCard) : undefined, [model, sourceCard]);
+  const coinSeat = sourceBoard ?? coinNotice?.outcome.seat;
+  const coinAnchor = sourceCard && !opening && (sourceBoard === coinBoard || model.stack?.cards.some((card) => card.id === sourceCard))
+    ? sourceCard : null;
+  const [coinAnnouncement, setCoinAnnouncement] = useState<{ id: number; message: string } | null>(null);
+  const announceCoin = useCallback((id: number, message: string) => {
+    setCoinAnnouncement((previous) => previous?.id === id ? previous : { id, message });
+  }, []);
   const fit = useMemo(() => {
     if (!box) return null;
     const rows = (shownSeat?.seat.battlefield ?? model.battlefield).map((row) => row.map((lane) => fitLane(lane.cards)));
     if (model.stack?.cards.length) rows[0] = [...(rows[0] ?? []), fitLane(model.stack.cards)];
-    return fitCards({ ...box, rows, hand: model.hand.cards.length, opening, seats: seats.map(({ seat }) => ({ out: Boolean(seat.out) })) });
-  }, [box, model, opening, seats, shownSeat]);
+    return fitCards({ ...box, rows, hand: model.hand.cards.length, opening, seats: seats.map(({ seat }) => ({ out: Boolean(seat.out) })),
+      prompt: prompted ? promptHeight : 0 });
+  }, [box, model, opening, seats, shownSeat, prompted, promptHeight]);
   const sizing = (fit ? {
     '--game-card-w': `${fit.card}px`, '--game-hand-w': `${fit.hand}px`, '--game-hand-step': `${fit.handStep}px`,
   } : {}) as CSSProperties;
@@ -297,9 +390,10 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
     // A card already shown about as large as its preview would be (often
     // the opening hand, a large look) gets none, judged by the measured
     // sizes, unless the preview adds something: counters, marks, facts,
-    // attachments, a face-down card's face the viewer may see or, with
+    // ongoing effects, attachments, a face-down card's face the viewer may see or, with
     // Shift, its other face. A reference shows no card, so always gets one.
-    const adds = Boolean(shown.reference || live.counters?.length || live.marks?.length || live.facts?.length || attachmentTree(live).length
+    const adds = Boolean(shown.reference || live.counters?.length || live.marks?.length || live.facts?.length
+      || model.effects?.some((effect) => effect.cards?.includes(live.id)) || attachmentTree(live).length
       || (live.faceDown && live.hiddenFace) || (alternate && live.otherFace));
     if (width < card.width * PREVIEW_GAIN && !adds) { setDock(null); return; }
     // Collisions use the rendered preview's height once it has one (measured
@@ -378,7 +472,8 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
   const hand = <HandView hand={model.hand} scroll={fit?.handScroll ?? false} inPlay={!opening} />;
   return <PlayContext.Provider value={context}>
     <div ref={root} tabIndex={-1} className={`${surface.surface} ${styles.table}`} role="region" aria-label={label} data-play-table=""
-      data-dragging={dragging ? '' : undefined} data-drawer={drawer?.open || undefined} onPointerOver={pointerOver}
+      data-dragging={dragging ? '' : undefined} data-drawer={drawer?.open || undefined} data-highlight={highlight ? '' : undefined}
+      onPointerOver={pointerOver}
       onKeyDown={(e) => {
         // Escape closes an open overlay first, then clears the selection,
         // then returns to the viewer's board.
@@ -392,13 +487,13 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
         }
         else if (!e.defaultPrevented && moveFocus(e.currentTarget, e.target as HTMLElement, e.key)) e.preventDefault();
       }}>
-      <div ref={layout} className={styles.layout} style={sizing} data-reveal={model.handReveal ?? 'peek'} data-seats={seats.length > 0 || undefined}>
+      <div ref={layout} className={styles.layout} style={sizing} data-reveal={model.handReveal ?? 'peek'} data-seats={seats.length > 0 || undefined} data-prompt={prompted || undefined}>
         {/* The last shown seat's colour stays while the felt fades back. */}
-        <div className={styles.felt} aria-hidden="true" data-seat={board ? '' : undefined}
+        <div className={styles.felt} aria-hidden="true" data-play-felt="" data-seat={board ? '' : undefined}
           style={{ '--game-seat': `var(--game-seat-${matTone.current})` } as CSSProperties} />
-        {seats.length > 0 && <div className={styles.seats} role="group" aria-label="Players" data-scroll={fit?.seatScroll || undefined}>
+        {seats.length > 0 && <div className={styles.seats} role="group" aria-label="Players" data-play-seats="" data-scroll={fit?.seatScroll || undefined}>
           {seats.map(({ seat, shown, readOnly, self, player, handle }, i) => <PlaySeatView key={seat.id} seat={seat}
-            width={fit?.seatWidths[i]} lit={lit === seat.id} self={self} shown={shown} readOnly={readOnly} handle={handle}
+            width={fit?.seatWidths[i]} lit={lit === seat.id || Boolean(litSeats?.has(seat.id)) || (!coinAnchor && coinSeat === seat.id)} self={self} shown={shown} readOnly={readOnly} handle={handle}
             // The viewer's chip returns to their own board; another shown board's chip unshows it.
             onShow={shown && (self || player) ? undefined : self || shown ? () => setFocus(null) : seat.battlefield && !seat.out ? () => setFocus(seat.id) : undefined} />)}
         </div>}
@@ -412,7 +507,7 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
             ...rest.map((row, r) => row.map((lane, i) => <LaneView key={lane.id} lane={lane} seat={board?.id} gap={fit?.gaps[r + 1]?.[i]} />))]
               .map((row, index) => <div key={index} className={styles.row} data-play-row="">{row}</div>)}
           </Battlefield>
-          {prompt && <div className={styles.prompt}>{prompt}</div>}
+          {prompted && <div ref={promptRef} className={styles.prompt} data-play-prompt="">{prompt}</div>}
           <div className={styles.handRow}>{hand}</div>
         </>}
         <aside className={styles.rail} aria-label={`${model.player.name}: command zone and piles`} data-play-rail=""
@@ -425,19 +520,27 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
           <div className={styles.piles} data-dim={board ? '' : undefined}>{model.piles.map((pile) => <PileView key={pile.id} pile={pile}
             open={Boolean(overlay) && overlayPlacement !== 'dock' && overlayAnchor === pile.id} />)}</div>
         </aside>
+        {coinNotice && <PlayCoinNotice key={coinNotice.outcome.id} frame={layout} outcome={coinNotice.outcome}
+          anchor={coinAnchor} dockSeat={coinSeat ?? coinNotice.outcome.seat} early={coinNotice.early} announce={announceCoin} onDone={coinNotice.onDone} />}
+        {coinNotice !== undefined && <div className={styles.coinAnnouncement} role="status" aria-live="polite" aria-atomic="true">
+          {coinAnnouncement && <span key={coinAnnouncement.id}>{coinAnnouncement.message}</span>}
+        </div>}
         {overlay && overlayPlacement === 'pile' && <div className={styles.scrim} aria-hidden="true" />}
         {overlay && <div ref={overlayRef} className={styles.overlay} data-dock={overlayPlacement === 'dock' || undefined}
           style={overlayBox ?? { opacity: 0 }}>{overlay}</div>}
       </div>
-      {drawer?.open && <aside className={styles.drawer} aria-label={drawer.title} data-bare={drawer.bare || undefined}>
+      {drawer?.open && <aside id={drawer.id} className={styles.drawer} aria-label={drawer.title} data-bare={drawer.bare || undefined}
+        // In play it ends with the felt, over the hand's shelf (as .handRow sizes it).
+        style={fit && !opening ? { '--game-felt-end': `calc(${fit.hand}px * 1.396 + 1.75rem)` } as CSSProperties : undefined}>
         {!drawer.bare && <header className={styles.drawerHead}>
           <h2>{drawer.title}</h2>
           <button type="button" className={styles.close} aria-label={`Close ${drawer.title}`} onClick={drawer.onClose}><PlayIcon name="close" /></button>
         </header>}
         <div className={styles.drawerBody} data-fill={drawer.fill || undefined}>{drawer.content}</div>
       </aside>}
+      {tip && tipEffects && <div ref={tipRef} className={styles.tip} style={tipBox ?? { opacity: 0 }}><PlayEffectTip effects={tipEffects} /></div>}
       {live && dock && !dragging && !menu && !counters && <PlayPreview key={live.id} card={live} dock={dock} alternate={alternate}
-        textOnly={settings.textCards} onHold={hold}
+        textOnly={settings.textCards} effects={model.effects} offers={adapter.candidate?.(live.id)?.offers} onHold={hold}
         onMeasure={(height) => setFrameHeight((prev) => prev?.id === live.id && prev.height === height ? prev : { id: live.id, height })} />}
       {menu && menuItems.length > 0 && <PlayMenu key={`${menu.target.id}:${menu.x}:${menu.y}`} label={menuLabel}
         items={withPanels(menuItems, () => { pendingCounters.current = menu.target; })}

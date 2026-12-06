@@ -70,6 +70,7 @@
 .card[data-candidate='picked'] { outline: 3px solid var(--game-good); box-shadow: 0 0 0 6px rgb(74 222 128 / .45), 0 .5rem 1.25rem rgb(0 0 0 / .55); }
 /* A chosen candidate reads at thumbnail size too: the whole face tints. */
 .card[data-candidate='picked']::after { content: ''; position: absolute; inset: 0; border-radius: inherit; background: rgb(74 222 128 / .28); pointer-events: none; }
+.card[data-current]:not([data-candidate]) { outline-color: var(--game-accent); box-shadow: 0 0 0 4px rgb(106 163 255 / .35), 0 .5rem 1.25rem rgb(0 0 0 / .55); }
 .card[data-counting] { outline-color: var(--game-accent); box-shadow: 0 0 0 4px rgb(106 163 255 / .28), 0 .5rem 1.25rem rgb(0 0 0 / .55); }
 
 /* Stacked identical permanents show the cards beneath as two offset edges,
@@ -168,6 +169,19 @@
    power/toughness in the lower-right. */
 .slot[data-tapped] > .badges { inset-block-end: calc((var(--game-h) - var(--game-w)) / 2 + .25rem); max-inline-size: calc(var(--game-h) - 3.25rem); }
 .slot[data-size='tucked'] > .badges { display: none; }
+/* On a card's art the column grows up from the art's lower-left corner,
+   clear of the type line and text box; a text-only face keeps it low. */
+.slot:not([data-tapped], [data-size='mini']):has(> .card:not([data-text])) > .badges,
+.card:not([data-text]) > .badges { inset-block-end: calc(var(--game-h) * .45); }
+/* Badges scale with the card: every length in the column is in em. */
+.badges { font-size: clamp(.625rem, calc(var(--game-w) * .085), .75rem); }
+.badges .mark, .badges .badge, .badges .count, .badges > [data-effect-mark] { font-size: 1em; }
+.badges .mark, .badges > [data-effect-mark] { min-block-size: 1.6em; }
+.badges .badge { min-block-size: 1.8em; }
+.badges .badgeBody, .badges .mark .badgeBody { padding: .25em .6em; }
+.badges .badgeIcon { font-size: 1.15em; }
+.badges > [data-effect-mark] { padding: .15em .4em; }
+.badges .count { padding: .15em .5em; }
 /* In the command zone the marks sit under the card. */
 .slot[data-size='mini']:has(> .badges) { margin-block-end: 1.75rem; }
 .slot[data-size='mini'] > .badges { inset-block-end: auto; inset-block-start: calc(100% + .3125rem); inset-inline: 0; align-items: center; max-inline-size: none; }
@@ -382,4 +396,5 @@ button.counters:hover .badge { border-color: rgb(255 255 255 / .6); }
   .card[data-selected] { outline-color: Highlight; }
   .card[data-candidate] { outline-color: LinkText; }
   .card[data-candidate='picked'] { outline-color: Highlight; }
+  .card[data-current]:not([data-candidate]) { outline-color: Highlight; }
 }

@@ -17,82 +17,12 @@
   position: relative;
 }
 
-/* The opening hand's choice: one quiet row under the cards. Keep is the
-   felt's own green, never the accent. */
-.opening {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: center;
-  gap: var(--s-4) var(--s-5);
-  min-block-size: 2.75rem;
-}
-.opening button {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--s-3);
-  block-size: 2.5rem;
-  padding: 0 var(--s-6);
-  border: 0;
-  border-radius: .5625rem;
-  font: 600 .875rem/1 var(--game-sans);
-  white-space: nowrap;
-  cursor: pointer;
-  transition: background-color var(--game-fast), box-shadow var(--game-fast);
-}
-.opening button:focus-visible { outline: 2px solid var(--game-text); outline-offset: 2px; }
-.opening svg {
-  inline-size: 1rem;
-  block-size: 1rem;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.6;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-.opening small { font: 500 .75rem/1 var(--game-sans); opacity: .7; }
-.opening .mulligan {
-  background: rgb(0 0 0 / .28);
-  color: var(--game-soft);
-  box-shadow: inset 0 0 0 1px rgb(255 255 255 / .14);
-  font-weight: 500;
-}
-.opening .mulligan:hover:not(:disabled) { background: rgb(255 255 255 / .06); }
-.opening .keep {
-  background: var(--playtest-keep);
-  color: var(--playtest-keep-ink);
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / .12), inset 0 0 0 1px var(--playtest-keep-line), 0 2px 8px rgb(0 0 0 / .4);
-}
-.opening .keep:hover:not(:disabled) { background: var(--playtest-keep-hover); }
-.keep > span { font-variant-numeric: tabular-nums; }
-.opening button:disabled, .opening .mulligan:disabled {
-  background: rgb(255 255 255 / .05);
-  color: var(--disabled-ink);
-  box-shadow: inset 0 0 0 1px rgb(255 255 255 / .08);
-  cursor: default;
-}
-.note { display: inline-flex; align-items: center; gap: .3em; color: var(--game-muted); font: 500 .8125rem/1 var(--game-sans); white-space: nowrap; }
-.note b { color: var(--game-text); font-weight: 650; font-variant-numeric: tabular-nums; }
-.note[data-short] b { color: var(--cut); }
-/* A thin rule after the history and the bottom count, before the buttons. */
-.opening > .ruleSlot::after,
-.opening > .setAside::after,
-.opening > .note::after {
-  content: "";
-  inline-size: 1px;
-  block-size: 1.625rem;
-  margin-inline-start: var(--s-5);
-  background: rgb(255 255 255 / .1);
-}
-/* The mulligan rule leads the row: a quiet menu button with one chevron. */
-.ruleSlot { display: inline-flex; align-items: center; }
-.opening .rule {
-  background: transparent;
-  color: var(--game-soft);
-  font-weight: 500;
-}
-.opening .rule:hover, .opening .rule[aria-expanded="true"] { background: rgb(255 255 255 / .06); }
-.opening .rule svg { inline-size: var(--chevron-size); block-size: var(--chevron-size); opacity: .7; }
+/* The opening hand's row is game-ui's TableActions. The mulligan rule leads
+   it: a plain menu button with one chevron. */
+/* The shared Chevron rule (button:has(> .chevron)) narrows a menu button's end;
+   the row keeps its even padding. */
+.ruleSlot .rule { padding-right: var(--s-6); }
+.ruleSlot .rule svg { inline-size: var(--chevron-size); block-size: var(--chevron-size); opacity: .7; }
 /* Each mulligan sets a face-down card aside; three show the pile. */
 .setAside { display: inline-flex; align-items: center; gap: var(--s-4); margin-inline-end: var(--s-3); }
 .backs { position: relative; inline-size: 3.25rem; block-size: 3.25rem; }

@@ -137,6 +137,8 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
             return Err("effect origin grant invariant".into());
         }
 
+        prevention_fits_its_view(&e.kind)?;
+
         let programs = txn.origin_programs(&e.origin)?;
         let instructions = programs
             .iter()
@@ -296,7 +298,12 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
                                 }
                                 _ => false,
                             };
-                        direct || pooled || per_player
+                        // CR 611.2a-b: the kind admits the stored duration.
+                        let admitted = mtg_contracts::kir::ContinuousKind::duration_refusal(
+                            what, changes, until,
+                        )
+                        .is_none();
+                        admitted && (direct || pooled || per_player)
                     }
                     // CR 400.7: a permitted card that has since left exile is
                     // a new object; the record stays and no longer applies.
@@ -364,7 +371,7 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
                                         TargetEntity::Object { object } => known(object),
                                     }
                                 }
-                                (Some(DamageTo::Players { players }), Some(seats)) if players.is_you() => {
+                                (Some(DamageTo::Ref { who: Ref::Controller { .. } }), Some(seats)) => {
                                     seats == [TargetEntity::Player { player: e.origin.controller }]
                                 }
                                 (Some(DamageTo::Players { players: PlayerExpr::EachPlayer }), Some(seats)) => {
@@ -410,10 +417,10 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
                     (
                         Node::Do(Verb::InstallRule {
                             rule:
-                                mtg_contracts::kir::InstallableRule::Player(
+                                rule @ mtg_contracts::kir::InstallableRule::Player(
                                     mtg_contracts::kir::PlayerRestriction { action, .. },
                                 ),
-                            until: Until::EndOfTurn,
+                            until,
                         }),
                         ResolvedEffectKind::PlayerRestriction {
                             players,
@@ -421,7 +428,8 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
                         },
                     ) => {
                         let mut seats = txn.state.rules.original_seating.iter();
-                        once && e.duration.until == Until::EndOfTurn
+                        once && *until == e.duration.until
+                            && rule.admits_until(until)
                             && action == saved
                             && !players.is_empty()
                             && players
@@ -432,20 +440,47 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
                     (
                         Node::Do(Verb::InstallRule {
                             rule:
-                                mtg_contracts::kir::InstallableRule::DamageCantBePrevented { event },
-                            until: Until::EndOfTurn,
+                                rule @ mtg_contracts::kir::InstallableRule::DamageCantBePrevented {
+                                    event,
+                                },
+                            until,
                         }),
                         ResolvedEffectKind::DamageCantBePrevented { kind },
                     ) => {
-                        once && e.duration.until == Until::EndOfTurn
+                        once && *until == e.duration.until
+                            && rule.admits_until(until)
                             && *kind == event.kind
                             && e.target_handles.is_empty()
+                    }
+                    // CR 602.5, 701.35a, 400.7: a ban on the announced
+                    // incarnation, read at resolution.
+                    (
+                        Node::Do(Verb::InstallRule {
+                            rule:
+                                rule @ mtg_contracts::kir::InstallableRule::Activation(
+                                    mtg_contracts::kir::ActivationProhibition {
+                                        affects: Ref::Target { .. },
+                                        abilities,
+                                    },
+                                ),
+                            until,
+                        }),
+                        ResolvedEffectKind::ActivationProhibition {
+                            target,
+                            abilities: saved,
+                        },
+                    ) => {
+                        once && *until == e.duration.until
+                            && rule.admits_until(until)
+                            && abilities == saved
+                            && e.target_handles.len() == 4
+                            && txn.state.rules.cards.contains_key(&target.card)
                     }
                     (
                         Node::Do(Verb::RestrictCombat {
                             affects,
                             restriction,
-                            ..
+                            until,
                         }),
                         ResolvedEffectKind::CombatProhibition {
                             affects: saved_scope,
@@ -453,7 +488,8 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
                         },
                     ) => {
                         use CombatProhibitionScope as S;
-                        once && affects.admits_until(&e.duration.until)
+                        once && *until == e.duration.until
+                            && affects.admits_until(until)
                             && restriction == saved_restriction
                             && match (affects, saved_scope) {
                                 (
@@ -491,6 +527,36 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
         }
     }
 
+    Ok(())
+}
+
+/// The whole precondition of a prevention shield's view (`projection.rs`)
+/// and of its saved handles: a `to` of two or more entities holds only
+/// players (`to_players`), and the row names at most one object across `to`
+/// and `by` (`to_object` or `by_object`), the one object whose 4 handles
+/// `prevention_object` captures. It holds for every row, independently of
+/// the provenance match below; the checker admits no other shape
+/// (`kir::check::modify`, `audit_resolved_prevention`).
+///
+/// A PR that admits a multi-object, mixed or recipient-plus-named-source
+/// shield replaces this check and owes, together: saved handles for each
+/// object (4 per object, in announced order), the view's object list, and
+/// real-card witnesses.
+pub(super) fn prevention_fits_its_view(kind: &ResolvedEffectKind) -> Result<(), String> {
+    let ResolvedEffectKind::PreventDamage { to, by, .. } = kind else {
+        return Ok(());
+    };
+    let to = to.as_deref().unwrap_or_default();
+    let to_objects = to
+        .iter()
+        .filter(|entity| matches!(entity, TargetEntity::Object { .. }))
+        .count();
+    let by_object = matches!(by, Some(damage_rules::PreventedSources::One { .. }));
+    if (to.len() > 1 && to_objects > 0) || to_objects + usize::from(by_object) > 1 {
+        return Err("prevention shield invariant: the view sends to_players, \
+                    to_object and by_object, and 4 handles capture one object"
+            .into());
+    }
     Ok(())
 }
 
@@ -537,6 +603,15 @@ fn validate_durations(txn: &RulesTxn) -> Result<(), String> {
             .map(Some),
         _ => Ok(None),
     };
+    // CR 500.5a, 511.2: an effect "until end of combat" exists only inside
+    // the one combat phase of its turn; the checker admits it only from a
+    // program that runs there, and the phase's end removes it.
+    let in_combat = rules.turn.step.phase() == Phase::Combat;
+    for effect in rules.effects.iter().chain(&rules.pending_effects) {
+        if effect.duration.until == Until::EndOfCombat && !in_combat {
+            return Err("end of combat duration invariant".into());
+        }
+    }
     for effect in &rules.effects {
         if holds(effect)? == Some(false) {
             return Err("ended duration invariant".into());

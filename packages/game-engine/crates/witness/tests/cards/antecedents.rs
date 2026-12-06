@@ -247,11 +247,11 @@ fn jet_puts_counters_on_each_of_several_targets_as_one_placement() {
     else {
         panic!("Jet, Freedom Fighter did not lower");
     };
-    let placement = mtg_contracts::kir::Verb::PutCounters {
-        on: mtg_contracts::kir::SetExpr::Targets { slots: vec![0, 1] },
-        counter: mtg_contracts::kir::CounterKind::PlusOnePlusOne,
-        amount: mtg_contracts::kir::Amount::fixed(1),
-    };
+    let placement = mtg_contracts::kir::Verb::put_counters(
+        mtg_contracts::kir::SetExpr::Targets { slots: vec![0, 1] },
+        mtg_contracts::kir::CounterKind::PlusOnePlusOne,
+        mtg_contracts::kir::Amount::fixed(1),
+    );
     assert!(
         definition.triggered.iter().any(|t| {
             t.program.target_group() == Some(2)

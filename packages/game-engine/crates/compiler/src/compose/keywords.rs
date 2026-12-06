@@ -1,6 +1,6 @@
 //! Keyword table for complete printed keyword rules.
 //!
-//! CR 702 (pinned 2026-09-25). Entwine and escalate add fixed mana for
+//! CR 702 (pinned 2026-09-25). Entwine and escalate add checked cost terms for
 //! the chosen modes. Overload switches one simple battlefield target to
 //! a matching set. Affinity and escape share their existing lowerers'
 //! printed operand proof. Devoid's all-zone color is part of the copiable
@@ -31,7 +31,6 @@
 //!   payments into spell copies with independent optional retargeting.
 //! - Splice (702.47) needs a private hand reveal during announcement and
 //!   rules-text composition before targets and the cost lock.
-//! - Nonmana entwine and escalate need mode-dependent nonmana payment.
 //! - Nonmana flashback beyond fixed life payment or sacrificing a fixed
 //!   number of creatures or lands of one basic land type needs a broader
 //!   graveyard-cast payment contract.
@@ -65,8 +64,6 @@ pub(super) fn unproved_form(keyword: &ast::KeywordInstance) -> Option<String> {
         .as_deref()
         .is_some_and(|cost| cost.iter().any(|part| !matches!(part, ast::Cost::Mana(_))));
     match keyword.keyword.as_str() {
-        "entwine" if nonmana => Some("keyword:entwine:mode-dependent-nonmana-payment".into()),
-        "escalate" if nonmana => Some("keyword:escalate:mode-dependent-nonmana-payment".into()),
         "flashback" if nonmana => Some("keyword:flashback:compound-graveyard-cast-payment".into()),
         "enchant" if keyword.enchant_player.is_some() => {
             Some("keyword:enchant-player:attachment-host".into())
@@ -593,6 +590,30 @@ fn protection_colors(from: &[ast::ProtectionScope]) -> Option<Vec<&'static str>>
         .collect()
 }
 
+/// CR 702.16a, 702.16h: expand independent fixed-colour protection
+/// qualities for static and resolving grants.
+pub(crate) fn fixed_color_grant(
+    from: &[ast::ProtectionScope],
+) -> Result<Vec<KeywordAbility>, String> {
+    use ast::ProtectionScope as P;
+    use mtg_contracts::fixed_color_protection::{KEYWORDS, keyword_for_name};
+    if matches!(from, [P::AllColors(_)]) {
+        return Ok(KEYWORDS.to_vec());
+    }
+    let mut keywords = Vec::new();
+    for scope in from {
+        let P::Color(color) = scope else {
+            return Err(variant(scope));
+        };
+        let keyword = keyword_for_name(color.color.as_str()).ok_or("color")?;
+        if keywords.contains(&keyword) {
+            return Err("repeated".into());
+        }
+        keywords.push(keyword);
+    }
+    Ok(keywords)
+}
+
 // CR 702.16a,g,h: each printed color is an independent protection ability.
 fn fixed_color_protection(
     kind: CardKind,
@@ -811,13 +832,13 @@ pub(super) fn outlast(
     let mana = keyword_mana(keyword, "Outlast", text)?;
     let mut program = SpellProgram::instructions(SpellTiming::MainPhase);
     program.instructions.push(kernel(
-        kir::Node::Do(kir::Verb::PutCounters {
-            on: kir::SetExpr::One {
+        kir::Node::Do(kir::Verb::put_counters(
+            kir::SetExpr::One {
                 object: kir::Ref::Source,
             },
-            counter: kir::CounterKind::PlusOnePlusOne,
-            amount: kir::Amount::fixed(1),
-        }),
+            kir::CounterKind::PlusOnePlusOne,
+            kir::Amount::fixed(1),
+        )),
         block,
     ));
     Ok(ActivatedAbility {
@@ -895,7 +916,7 @@ pub(super) fn token_equipment(
             }),
             Node::Choose {
                 var: host,
-                chooser: PlayerExpr::you(Context::Triggered),
+                chooser: kir::ChoiceBy::decision(PlayerExpr::you(Context::Triggered)),
                 domain: kir::ChoiceDomain::Objects {
                     set: kir::SetExpr::LiveResult {
                         step: 0,
@@ -1103,7 +1124,6 @@ pub(super) fn typecycling(
                     reveal: true,
                     from: mtg_contracts::kir::SelectionZone::Library,
                     optional: false,
-                    random: false,
                 },
             },
             block,
@@ -1391,12 +1411,11 @@ pub(super) fn alternative_mana(
     })
 }
 
-/// CR 702.42a, 702.120a: a fixed mana cost applies to the selected modes.
+/// CR 702.42a, 702.120a: one qualified cost applies to the selected modes.
 pub(super) fn mode_cost(
     blocks: &[ast::Ability],
     lines: &[crate::ingest::SourceLine],
 ) -> Result<Option<mtg_contracts::ModeCost>, Failure> {
-    use mtg_contracts::ModeCost;
     let mut found = None;
     for (block, line) in blocks.iter().zip(lines) {
         let ast::Ability::Keywords(block) = block else {
@@ -1412,17 +1431,100 @@ pub(super) fn mode_cost(
         if found.is_some() || block.keywords.len() != 1 {
             return Err(unsupported("keyword", "keyword:mode-cost:multiple"));
         }
-        found = Some(match keyword.keyword.as_str() {
-            "entwine" => ModeCost::All {
-                mana: keyword_mana(keyword, "Entwine", &line.text)?,
-            },
-            "escalate" => ModeCost::EachBeyondFirst {
-                mana: keyword_mana(keyword, "Escalate", &line.text)?,
-            },
-            _ => unreachable!("matched mode cost"),
-        });
+        found = mode_cost_instance(keyword, line)?;
     }
     Ok(found)
+}
+
+pub(super) fn mode_cost_instance(
+    keyword: &ast::KeywordInstance,
+    line: &SourceLine,
+) -> Result<Option<mtg_contracts::ModeCost>, Failure> {
+    use mtg_contracts::ModeCost;
+    let name = match keyword.keyword.as_str() {
+        "entwine" => "Entwine",
+        "escalate" => "Escalate",
+        _ => return Ok(None),
+    };
+    let path = "keywords[0].cost";
+    let refuse = |kind: &str| unsupported(path, format!("cell:modal:mode_cost_term:{kind}"));
+    let [printed] = keyword.cost.as_deref().unwrap_or_default() else {
+        return Err(refuse(if keyword.cost.as_ref().is_none_or(Vec::is_empty) {
+            "empty"
+        } else {
+            "multiple"
+        }));
+    };
+    if parameters(keyword) != ["cost"] {
+        return Err(unsupported(path, "keyword:mode-cost:printed"));
+    }
+    let term = match printed {
+        ast::Cost::Mana(_) => CostTerm::Mana {
+            cost: keyword_mana(keyword, name, &line.text).map_err(|_| refuse("mana"))?,
+        },
+        ast::Cost::Sacrifice(_) | ast::Cost::TapObjects(_) => {
+            let prefix = format!("{name}—");
+            let (action, what) = match printed {
+                ast::Cost::TapObjects(cost) => ("Tap ", cost.what.as_ref()),
+                ast::Cost::Sacrifice(cost) => ("Sacrifice ", cost.what.as_ref()),
+                _ => unreachable!(),
+            };
+            let end = line.text.strip_suffix('.').map(str::len);
+            if !line
+                .text
+                .strip_prefix(&prefix)
+                .is_some_and(|text| text.starts_with(action))
+                || !line
+                    .recorded_costs
+                    .get(&0)
+                    .is_some_and(|span| span.start == prefix.len() && Some(span.end) == end)
+            {
+                return Err(unsupported(path, "keyword:mode-cost:printed"));
+            }
+            let ast::ObjectRef::Filter(cohort) = what else {
+                return Err(refuse(if matches!(what, ast::ObjectRef::SelfObject(_)) {
+                    "object_source"
+                } else {
+                    "filter"
+                }));
+            };
+            if cohort.group_constraints.iter().flatten().any(|constraint| {
+                matches!(constraint, ast::GroupConstraint::AttributeSum(sum)
+                    if sum.attribute == ast::ObjectFilterImplicitComparisonAttribute::Power)
+            }) {
+                return Err(refuse("minimum_power"));
+            }
+            if cohort.filter.other == Some(true) {
+                return Err(refuse("another"));
+            }
+            if cohort.up_to.is_some() || fixed_count(&cohort.count).is_none_or(|count| count == 0) {
+                return Err(refuse("count"));
+            }
+            CostTerm::Object {
+                cost: ObjectCost::Chosen(
+                    costs::chosen::lower(printed).map_err(|_| refuse("filter"))?,
+                ),
+            }
+        }
+        ast::Cost::TapSelf(_) => return Err(refuse("tap_source")),
+        ast::Cost::RemoveCounters(_) => return Err(refuse("remove_source_counters")),
+        ast::Cost::Exile(cost) => {
+            return Err(refuse(
+                if matches!(*cost.what, ast::ObjectRef::SelfObject(_)) {
+                    "object_source"
+                } else {
+                    "exile_from_graveyard"
+                },
+            ));
+        }
+        other => return Err(refuse(&variant(other))),
+    };
+    let terms = vec![term];
+    ModeCost::validate_terms(&terms).map_err(|reason| unsupported(path, reason))?;
+    Ok(Some(match name {
+        "Entwine" => ModeCost::All { terms },
+        _ => ModeCost::EachBeyondFirst { terms },
+    }))
 }
 
 /// CR 702.37a-b: "Morph [cost]" or "Megamorph [cost]" with one fixed mana
@@ -2533,11 +2635,11 @@ pub(super) fn triggered(
         // attack, put a +1/+1 counter on this creature."
         "dethrone" | "training" if creature => {
             program.instructions.push(kernel(
-                Node::Do(Verb::PutCounters {
-                    on: this,
-                    counter: kir::CounterKind::PlusOnePlusOne,
-                    amount: kir::Amount::fixed(1),
-                }),
+                Node::Do(Verb::put_counters(
+                    this,
+                    kir::CounterKind::PlusOnePlusOne,
+                    kir::Amount::fixed(1),
+                )),
                 block,
             ));
             let attacker = Pred::source();
@@ -2674,11 +2776,11 @@ pub(super) fn triggered(
                     ),
             );
             program.instructions.push(kernel(
-                Node::Do(Verb::PutCounters {
-                    on: SetExpr::target(0),
-                    counter: kir::CounterKind::PlusOnePlusOne,
-                    amount: kir::Amount::fixed(1),
-                }),
+                Node::Do(Verb::put_counters(
+                    SetExpr::target(0),
+                    kir::CounterKind::PlusOnePlusOne,
+                    kir::Amount::fixed(1),
+                )),
                 block,
             ));
             EventPattern::Attacks {

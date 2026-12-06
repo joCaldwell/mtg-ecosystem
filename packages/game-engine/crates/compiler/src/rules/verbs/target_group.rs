@@ -54,6 +54,7 @@ fn field(step: &mut ast::Effect) -> Option<&mut ast::ObjectRef> {
             _ => return None,
         },
         ast::Effect::Cant(cant) => &mut cant.what,
+        ast::Effect::Detain(detain) => &mut detain.what,
         ast::Effect::Become(becoming) => &mut becoming.what,
         ast::Effect::GainControl(control) => &mut control.what,
         ast::Effect::ModifyCharacteristics(modify) => &mut modify.what,
@@ -239,19 +240,36 @@ pub(super) fn lower(
     for target in &mut cx.program.targets {
         target.announcement.optional = false;
     }
-    let mut out = vec![];
+    // CR 701.35a: a detained member is two leaves, each on its own slot.
+    // The leaves are emitted in runs of one per member (every combat half,
+    // then every ban), so each run is one order-free action over the group.
+    let mut runs: Vec<Vec<Instruction>> = vec![];
     for (index, member) in steps.iter().enumerate() {
-        let instruction = lower_step(cx, member)?;
-        // Each member reads exactly its own slot as one independent leaf.
-        let Instruction::Kernel { node, .. } = &instruction;
-        if node.group_leaf_slot() != Some(index as u32)
-            || cx.program.targets.len() <= index
-            || cx.program.targets[index].selection_id != identities[index]
-        {
+        let instructions = match &**member {
+            ast::Effect::Detain(detain) => {
+                reads_only(member, &["what"])?;
+                super::combat::detain(cx, &detain.what)?
+            }
+            _ => vec![lower_step(cx, member)?],
+        };
+        if index == 0 {
+            runs.resize_with(instructions.len(), Vec::new);
+        } else if instructions.len() != runs.len() {
             return Err(operand("target", format!("{}:leaf", group.code())));
         }
-        out.push(instruction);
+        // Each member reads exactly its own slot as independent leaves.
+        for (run, instruction) in runs.iter_mut().zip(instructions) {
+            let Instruction::Kernel { node, .. } = &instruction;
+            if node.group_leaf_slot() != Some(index as u32)
+                || cx.program.targets.len() <= index
+                || cx.program.targets[index].selection_id != identities[index]
+            {
+                return Err(operand("target", format!("{}:leaf", group.code())));
+            }
+            run.push(instruction);
+        }
     }
+    let out: Vec<Instruction> = runs.into_iter().flatten().collect();
     if cx.program.targets.len() != group.count as usize || cx.program.target_group().is_none() {
         return Err(operand("target", format!("{}:shape", group.code())));
     }
@@ -269,15 +287,11 @@ pub(super) fn lower(
 fn placement(cx: &StepCx<'_>, members: &[Instruction]) -> Result<Instruction, Failure> {
     let mut shape = None;
     for (index, instruction) in members.iter().enumerate() {
-        let Instruction::Kernel {
-            node:
-                kir::Node::Do(Verb::PutCounters {
-                    on,
-                    counter,
-                    amount,
-                }),
-            ..
-        } = instruction
+        let Some(kir::CounterPart {
+            on,
+            counter,
+            amount,
+        }) = instruction.verb().and_then(Verb::sole_counter_part)
         else {
             return Err(operand("target", "group:counters:leaf"));
         };
@@ -290,13 +304,13 @@ fn placement(cx: &StepCx<'_>, members: &[Instruction]) -> Result<Instruction, Fa
     }
     let (counter, amount) = shape.ok_or_else(|| operand("target", "group:counters:leaf"))?;
     Ok(Instruction::Kernel {
-        node: kir::Node::Do(Verb::PutCounters {
-            on: SetExpr::Targets {
+        node: kir::Node::Do(Verb::put_counters(
+            SetExpr::Targets {
                 slots: (0..members.len() as u32).collect(),
             },
-            counter: counter.clone(),
-            amount: amount.clone(),
-        }),
+            counter.clone(),
+            amount.clone(),
+        )),
         source_block: cx.source_block,
     })
 }

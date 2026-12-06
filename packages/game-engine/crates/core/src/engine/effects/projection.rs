@@ -263,7 +263,7 @@ fn project_effect<
             Until::EndOfTurn => VisibleDuration::EndOfTurn { turn },
             Until::EndOfCombat => VisibleDuration::EndOfCombat { turn },
             Until::ControllerNextTurn => VisibleDuration::UntilTurnOf { player },
-            Until::EndOfControllerNextTurn => VisibleDuration::ThroughTurnOf { player },
+            Until::EndOfControllerNextTurn => VisibleDuration::ThroughTurnOf { player, turn },
             Until::AsLongAs { cond } => VisibleDuration::AsLongAs {
                 cond: cond.clone(),
                 pending,
@@ -374,6 +374,15 @@ fn project_effect<
             target: target_view(*target)?,
             duration,
         },
+        ResolvedEffectKind::ActivationProhibition { target, abilities } => {
+            VisibleEffect::ActivationProhibition {
+                handle,
+                origin,
+                target: target_view(*target)?,
+                abilities: *abilities,
+                duration,
+            }
+        }
 
         ResolvedEffectKind::PreventDamage {
             kind,

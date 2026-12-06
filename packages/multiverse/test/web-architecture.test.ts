@@ -82,7 +82,7 @@ test("product package boundaries, lazy game loading, fetch isolation and side-ef
     if (imp.spec.startsWith("@multiverse/game/") && !(
       (imp.typeOnly && imp.spec === "@multiverse/game/contracts" && layerOf(imp.file) === "api") ||
       (imp.typeOnly && imp.spec === "@multiverse/game/browser-host" && imp.file === "app/game-host.ts") ||
-      ({ "@multiverse/game/preview": "features/game/GamePreview.tsx", "@multiverse/game/live-page": "features/live-game/LiveGamePage.tsx", "@multiverse/game/launch": "features/play/GameLaunch.tsx", "@multiverse/game/saved-games": "features/play/SavedGames.tsx" } as Record<string, string>)[imp.spec] === imp.file
+      ({ "@multiverse/game/live-page": "features/live-game/LiveGamePage.tsx", "@multiverse/game/launch": "features/play/GameLaunch.tsx", "@multiverse/game/saved-games": "features/play/SavedGames.tsx" } as Record<string, string>)[imp.spec] === imp.file
     )) {
       problems.push(`${desc(imp)} bypasses hosted game surface`);
     }
@@ -94,8 +94,6 @@ test("product package boundaries, lazy game loading, fetch isolation and side-ef
     assert.ok(existsSync(join(SRC, file)), `product must own ${file}`);
     assert.equal(existsSync(resolve(PACKAGE, "../deck-builder/web/src", file)), false);
   }
-  assert.match(readFileSync(join(SRC, "app/SignedIn.tsx"), "utf8"), /lazy\(\(\) => import\("\.\.\/features\/game\/index\.ts"\)/);
-  assert.deepEqual(imports.filter(i => i.spec === "@multiverse/game/preview").map(i => i.file), ["features/game/GamePreview.tsx"]);
 
   // DESIGN.md inventory matches ui/index.ts exports (DESIGN.md:96-97)
   const index = stripComments(readFileSync(join(SRC, "ui", "index.ts"), "utf8"));

@@ -3,8 +3,9 @@
 //! and 611.3a static conditions, CR 614.1d entry replacements; rules of
 //! 2026-09-25). The site supplies only who "you" is, how a printed player
 //! and a printed counted set bind there, and the code a rejection carries.
-//! Lowering admits nothing: each call site admits the result with
-//! [`kir::check_cond`] against its own [`kir::CondSite`].
+//! Each call site admits the result with [`kir::check_cond`] against its
+//! own [`kir::CondSite`]. A trigger checks each part as it lowers so a later
+//! unread clause can't hide the first one.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
 use kir::{Atom, Cmp, Cond};
@@ -37,6 +38,8 @@ pub(crate) enum ReadAt {
     /// CR 608.2c: a resolving condition reads the block's operands,
     /// life gained this turn, and the supported origin of casts and activations.
     Resolution,
+    /// CR 601.2b: a spell's mode count is chosen before its targets or payment.
+    SpellAnnouncement,
     /// CR 611.2b: a duration condition reads the live game state.
     Duration,
 }
@@ -67,6 +70,42 @@ pub(crate) struct Site<'a> {
 /// Lower `clause`, printed at `path`. Every field of each form is read; any
 /// other form rejects through the site.
 pub(crate) fn lower(site: &Site<'_>, path: &str, clause: &ast::Condition) -> Result<Cond, Failure> {
+    lower_part(site, path, clause, None)
+}
+
+pub(super) fn lower_checked(
+    site: &Site<'_>,
+    path: &str,
+    clause: &ast::Condition,
+    checker: kir::CondSite<'_>,
+) -> Result<Cond, Failure> {
+    lower_part(site, path, clause, Some((checker, false)))
+}
+
+fn lower_part(
+    site: &Site<'_>,
+    path: &str,
+    clause: &ast::Condition,
+    audit: Option<(kir::CondSite<'_>, bool)>,
+) -> Result<Cond, Failure> {
+    let cond = lower_clause(site, path, clause, audit)?;
+    if let Some((checker, negated)) = audit {
+        let checked = if negated {
+            kir::check_cond(checker, &not(cond.clone()))
+        } else {
+            kir::check_cond(checker, &cond)
+        };
+        checked.map_err(|error| (site.reject)(&format!("{}:{error}", variant(clause))))?;
+    }
+    Ok(cond)
+}
+
+fn lower_clause(
+    site: &Site<'_>,
+    path: &str,
+    clause: &ast::Condition,
+    audit: Option<(kir::CondSite<'_>, bool)>,
+) -> Result<Cond, Failure> {
     use ast::Condition as C;
     let reject = |what: &str| (site.reject)(what);
     if let Some(leaf) = site.leaf
@@ -75,7 +114,7 @@ pub(crate) fn lower(site: &Site<'_>, path: &str, clause: &ast::Condition) -> Res
         return Ok(cond);
     }
     let history = match site.at {
-        ReadAt::Source => turn_facts::lower(clause),
+        ReadAt::Source => turn_facts::lower(clause, site.reject)?,
         ReadAt::Resolution => turn_facts::resolving(clause, || {
             site.resolved
                 .map(|resolved| resolved(&format!("{path}/who")))
@@ -84,21 +123,33 @@ pub(crate) fn lower(site: &Site<'_>, path: &str, clause: &ast::Condition) -> Res
                 .map(|player| player.is_you())
                 .ok_or_else(|| unsupported("compose.control", "unbound_player"))
         })?,
-        ReadAt::Duration => None,
+        ReadAt::Duration | ReadAt::SpellAnnouncement => None,
     };
     if let Some(turn_facts::Check { query, cmp, value }) = history {
         if site.at == ReadAt::Source
-            && matches!(
-                clause,
-                C::Attacked(_) | C::LifeChange(_) | C::PlayerActionHistory(_) | C::CastCount(_)
-            )
             && let Some(resolved) = site.resolved
         {
-            require(
-                site,
-                resolved(&format!("{path}/who"))? == Some(site.you.clone()),
-                "who",
-            )?;
+            let reading = match clause {
+                C::Attacked(_) | C::CastCount(_) => Some(("who", true)),
+                C::LifeChange(_) | C::PlayerActionHistory(_) => {
+                    Some(("who", query.player == kir::HistoryPlayer::Controller))
+                }
+                C::ZoneChangeHistory(move_) if move_.controller_at_move.is_some() => Some((
+                    "controllerAtMove",
+                    query.player == kir::HistoryPlayer::Controller,
+                )),
+                _ => None,
+            };
+            if let Some((field, controller)) = reading {
+                // The account binds "you". An existential names a domain
+                // of recorded actors, with no scalar player to bind.
+                let expected = controller.then(|| site.you.clone());
+                require(
+                    site,
+                    resolved(&format!("{path}/{field}"))? == expected,
+                    field,
+                )?;
+            }
         }
         return Ok(query.compare(cmp, value));
     }
@@ -116,7 +167,12 @@ pub(crate) fn lower(site: &Site<'_>, path: &str, clause: &ast::Condition) -> Res
             player: PlayerExpr::active(),
             players: turn_player(site, &format!("{path}/who"), &turn.who)?,
         },
-        C::Not(negated) => not(lower(site, &format!("{path}/of"), &negated.of)?),
+        C::Not(negated) => not(lower_part(
+            site,
+            &format!("{path}/of"),
+            &negated.of,
+            audit.map(|(checker, _)| (checker, true)),
+        )?),
         C::Conditions(group) => {
             let ast::ConditionConditions {
                 condition: kind,
@@ -147,8 +203,13 @@ pub(crate) fn lower(site: &Site<'_>, path: &str, clause: &ast::Condition) -> Res
                 .iter()
                 .enumerate()
                 .map(|(i, part)| {
-                    lower(site, &format!("{path}/conditions/{i}"), part)
-                        .map(|cond| if any { not(cond) } else { cond })
+                    lower_part(
+                        site,
+                        &format!("{path}/conditions/{i}"),
+                        part,
+                        audit.map(|(checker, negated)| (checker, negated || any)),
+                    )
+                    .map(|cond| if any { not(cond) } else { cond })
                 })
                 .collect::<Result<Vec<_>, _>>()?;
             // "A or B": at least one holds.
@@ -416,6 +477,11 @@ fn control_one(
     what: &ast::ObjectRef,
 ) -> Result<Cond, Failure> {
     let reject = || (site.reject)("control");
+    if site.at == ReadAt::SpellAnnouncement
+        && !matches!(what, ast::ObjectRef::Filter(what) if what.filter.commander.is_some())
+    {
+        return Err((site.reject)("commander_at_announcement"));
+    }
     match what {
         ast::ObjectRef::Filter(what) => {
             let ast::ObjectRefFilter {
@@ -430,6 +496,32 @@ fn control_one(
             };
             if fixed(count) != Some(1) {
                 return Err(reject());
+            }
+            if filter.commander.is_some() {
+                if site.at != ReadAt::SpellAnnouncement {
+                    return Err((site.reject)("commander_at_announcement"));
+                }
+                // CR 903.3, 903.3d: the permanent's controller and its
+                // designation as a commander are independent.
+                let designation = crate::operands::lower_event_filter(filter)?;
+                if !matches!(who, ast::PlayerRef::You(_))
+                    || designation.0
+                        != [Atom::CommanderOf {
+                            player: PlayerExpr::EachPlayer,
+                        }]
+                {
+                    return Err((site.reject)("commander_at_announcement"));
+                }
+                return Ok(Cond::Exists {
+                    set: kir::SetExpr::battlefield(kir::Pred(vec![
+                        Atom::ControlledBy {
+                            player: player(site, &format!("{path}/who"), who)?,
+                        },
+                        Atom::CommanderOf {
+                            player: PlayerExpr::EachPlayer,
+                        },
+                    ])),
+                });
             }
             // CR 102.2-102.3: one opponent's permanents.
             if matches!(who, ast::PlayerRef::AnOpponent(_)) {

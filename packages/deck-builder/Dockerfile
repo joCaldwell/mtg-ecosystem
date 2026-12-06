@@ -11,6 +11,19 @@ COPY packages/game/package.json packages/game/package.json
 COPY packages/game-server/sdk/package.json packages/game-server/sdk/package.json
 RUN npm ci --workspace=packages/multiverse --include-workspace-root
 
+# The game SDK is built from its tracked Rust export with its own lock: no native
+# build. Its node_modules stay in this stage; only dist/ and generated/ leave it.
+FROM node:26-slim@sha256:36793bcbb160a6a16cede1e62b93f84e26b78a972a8a4c0b879c1c12f22761ec AS sdk
+WORKDIR /app/packages/game-server/sdk
+COPY packages/game-server/sdk/package.json packages/game-server/sdk/package-lock.json ./
+RUN npm ci --ignore-scripts --no-audit --no-fund
+COPY packages/game-server/sdk/tsconfig.json ./
+COPY packages/game-server/sdk/schema schema
+COPY packages/game-server/sdk/src src
+COPY packages/game-server/sdk/scripts/build.mjs packages/game-server/sdk/scripts/build-browser.mjs packages/game-server/sdk/scripts/generate.mjs packages/game-server/sdk/scripts/numeric-formats.mjs packages/game-server/sdk/scripts/protocol-schema.mjs packages/game-server/sdk/scripts/standalone.mjs scripts/
+COPY packages/game-server/tools/client-artifacts.ts packages/game-server/tools/presentation.schema.json ../tools/
+RUN npm run build
+
 FROM dependencies AS build
 COPY packages/deck-builder/src packages/deck-builder/src
 COPY packages/multiverse/src packages/multiverse/src
@@ -21,15 +34,16 @@ COPY packages/game/web/src packages/game/web/src
 COPY packages/game/server packages/game/server
 COPY packages/game/shared packages/game/shared
 COPY packages/game/generated/sdk-identity.ts packages/game/generated/sdk-identity.ts
-# Explicitly prepared/qualified SDK bytes: no native build or SDK generation in
-# this image. Source policies retain their standalone validator runtime closure.
-COPY packages/game-server/sdk/dist packages/game-server/sdk/dist
+COPY packages/game/sdk-qualification.json packages/game/sdk-qualification.json
+# The SDK built above must be the qualified build (sdk-qualification.json), and
+# the tracked export must be the qualified schema. Source policies retain their
+# standalone validator runtime closure.
+COPY packages/game-server/sdk/schema packages/game-server/sdk/schema
 COPY packages/game-server/sdk/src packages/game-server/sdk/src
-COPY packages/game-server/sdk/generated packages/game-server/sdk/generated
+COPY --from=sdk /app/packages/game-server/sdk/dist packages/game-server/sdk/dist
+COPY --from=sdk /app/packages/game-server/sdk/generated packages/game-server/sdk/generated
 COPY packages/game/scripts/check-sdk-runtime.mjs packages/game/scripts/check-sdk-runtime.mjs
-RUN node packages/game/scripts/check-sdk-runtime.mjs
-COPY packages/game/fixtures/foundations-opening packages/game/fixtures/foundations-opening
-COPY packages/game/scripts/verify-preview.mjs packages/game/scripts/verify-preview.mjs
+RUN node packages/game/scripts/check-sdk-runtime.mjs --tracked-schema
 COPY packages/deck-builder/scripts/check-runtime.mjs packages/deck-builder/scripts/check-runtime.mjs
 RUN npm exec --workspace=packages/multiverse -- vite build \
     && node packages/deck-builder/scripts/check-runtime.mjs --manifest \
@@ -68,10 +82,11 @@ COPY --from=build /app/packages/game/package.json ./packages/game/package.json
 COPY --from=build /app/packages/game/web/src/session/qualification.ts ./packages/game/web/src/session/qualification.ts
 COPY --from=build /app/packages/game/web/src/session/qualification-public.d.ts ./packages/game/web/src/session/qualification-public.d.ts
 COPY packages/game/scripts/check-sdk-runtime.mjs ./packages/game/scripts/check-sdk-runtime.mjs
+COPY packages/game/sdk-qualification.json ./packages/game/sdk-qualification.json
 COPY packages/deck-builder/scripts/container-entrypoint.sh /usr/local/bin/deck-builder-entrypoint
 COPY packages/deck-builder/scripts/check-runtime.mjs ./packages/deck-builder/scripts/check-runtime.mjs
-# Qualified SDK outputs may be owner-only in the source archive. The app
-# imports this public closure after the entrypoint switches to the node user.
+# The app imports this public SDK closure after the entrypoint switches to the
+# node user.
 RUN chmod -R a+rX packages/game-server/sdk/dist packages/game-server/sdk/generated \
     && node packages/deck-builder/scripts/check-runtime.mjs \
     && node packages/deck-builder/scripts/check-runtime.mjs --package packages/multiverse \

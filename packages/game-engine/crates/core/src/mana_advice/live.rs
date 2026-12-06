@@ -218,7 +218,18 @@ fn mana_only_cast(
     {
         return Some(false);
     }
-    // The quote already includes announced X, modes and any mana costs.
+    // The quote already includes announced X and the mana component.
+    if let Some(modal) = &definition.modal_spell {
+        let mask = entry.mode_mask?;
+        let terms = modal.selected_cost_terms(mask, entry.spell_copy).ok()?;
+        work.charge(1 + terms.len())?;
+        if terms
+            .iter()
+            .any(|term| !matches!(term, CostTerm::Mana { .. }))
+        {
+            return Some(false);
+        }
+    }
     // Prove that every possible selected program has no other term left.
     for program in definition
         .spell
@@ -424,8 +435,10 @@ fn stable_production(
             }
             // CR 101.2, 119.8: a resolved player rule reads no object
             // state a tap changes; each life payment it forbids is already
-            // unoffered.
+            // unoffered. A resolved activation ban is fixed to one
+            // incarnation and published on it (`activation_ban`).
             VisibleEffect::RegenerationShield { .. }
+            | VisibleEffect::ActivationProhibition { .. }
             | VisibleEffect::MoveReplacement { .. }
             | VisibleEffect::CombatProhibition { .. }
             | VisibleEffect::PreventDamage { .. }
@@ -516,6 +529,10 @@ fn static_interference(
             // (`VisibleObject::activation_ban`); the plan relies on that
             // proof only while the ban's reach can't change as sources tap.
             // A conditional ban may switch on mid-sequence, so it interferes.
+            // Only statics are enumerated here: a resolved ban
+            // (`ResolvedEffectKind::ActivationProhibition`, CR 701.35a) is
+            // fixed to one incarnation and doesn't change as sources tap, so
+            // the published `activation_ban` already covers it.
             StaticRule::ActivationProhibition(ActivationProhibition { affects, .. }) => {
                 condition.is_some()
                     || match affects {

@@ -1,6 +1,7 @@
-import { useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from 'react';
+import { useId, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from 'react';
 import { PLAY_DRAG_TYPE, usePlay } from './play-context.ts';
 import { amountIsZero, attachmentTree, encodeHandles, type PlayAttackCount, type PlayBadge, type PlayCandidate, type PlayCard, type PlayFace } from './play-model.ts';
+import { PlayEffectMarks } from './PlayEffects.tsx';
 import { PlayIcon } from './PlayIcon.tsx';
 import styles from './PlayCard.module.css';
 
@@ -137,16 +138,23 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, style
   const play = usePlay();
   const ids = group && group.length > 1 ? group : [card.id];
   const selected = ids.some((id) => play.selected.has(id));
+  const lit = play.lit ? ids.map(play.lit).find(Boolean) : undefined;
   // The host's offer for its current choice, such as a legal target.
   const candidate = play.adapter.candidate?.(card.id) ?? null;
+  // What choosing it does, for assistive tech: the hover list is hidden from it.
+  const offersId = useId();
+  const offers = candidate?.offers?.map((offer) => offer.label).join('; ');
   const press = useRef<{ x: number; y: number; timer: ReturnType<typeof setTimeout> } | null>(null);
   const suppressClick = useRef(false);
   const cardRef = useRef<HTMLDivElement>(null);
   const draggable = play.adapter.canDrag(card.id, zone);
   const showText = play.settings.textCards || !card.face.image;
   const menuIds = () => (play.selected.has(card.id) ? [...play.selected] : [card.id]);
+  // The host's own menu on a stack object replaces the card menu there.
+  const stackMenu = zone === play.stackZone && (play.adapter.stackMenu?.has(card.id) ?? false);
   function openMenu(element: HTMLElement, x: number, y: number) {
     play.hover(null, null);
+    if (stackMenu) { play.adapter.stackMenu!.open(card.id, element); return; }
     play.openMenu({ id: card.id, ids: menuIds(), group: ids, zone }, x, y, element);
   }
   function click(e: MouseEvent<HTMLElement>) {
@@ -194,11 +202,13 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, style
     press.current = null;
   }
   const counters = card.counters ?? [], marks = card.marks ?? [];
+  // Effect marks for every card in the stack, each effect once.
+  const effects = play.marks ? [...new Set(ids.flatMap(play.marks.card))] : [];
   const stats = card.liveStats ?? card.manualStats;
   // Attachments tuck under their host on the battlefield, peeking out above
   // it; a chain (A on B on C) tucks every link so each keeps its handle.
   const tucked = size === 'field' ? attachmentTree(card) : [];
-  const counterButton = size === 'field' && play.adapter.counterKinds !== undefined && play.actable(card.id);
+  const counterButton = size === 'field' && !stackMenu && play.adapter.counterKinds !== undefined && play.actable(card.id);
   const counting = play.counting === card.id;
   function editCounters() {
     play.hover(null, null);
@@ -230,11 +240,13 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, style
       </span>
       : attack && <span className={styles.attack} title={attack.label}><span aria-hidden="true">{attack.short}</span></span>}
     {card.token && <span className={styles.token} title="Token" aria-hidden="true" />}
-    {(ids.length > 1 || marks.length > 0 || counters.length > 0) && <div className={styles.badges} data-above={stats ? '' : undefined}>
+    {(ids.length > 1 || marks.length > 0 || effects.length > 0 || counters.length > 0) && <div className={styles.badges} data-above={stats ? '' : undefined}>
       {ids.length > 1 && <span className={styles.mark} data-identity="">
         <span className={styles.count} aria-hidden="true">×{ids.length}</span>
       </span>}
       {marks.map((badge) => <PlayBadgeView key={badge.key} badge={badge} className={styles.mark} />)}
+      {effects.length > 0 && <PlayEffectMarks effects={effects} place="card"
+        onTip={(group, element) => play.tip(group ? { cards: ids, group } : null, element)} />}
       {counters.length > 0 && (counterButton
         ? <button type="button" className={styles.counters} aria-haspopup="dialog" aria-expanded={counting} tabIndex={-1}
           aria-label={`Counters on ${card.face.name}: ${counters.map((c) => `${c.value ?? ''} ${c.label}`.trim()).join(', ')}`}
@@ -253,10 +265,12 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, style
     {tucked.map((attached, index) => <PlayCardView key={attached.id} card={attached} zone={zone} size="tucked"
       style={{ '--game-tuck': tucked.length - index } as CSSProperties} />)}
     {children}
+    {offers && <span id={offersId} hidden>{offers}</span>}
     <div className={styles.card} data-play-card="" data-play-id={card.id} data-selected={selected || undefined} data-text={showText || undefined}
-      data-candidate={candidate ? candidate.picked ? 'picked' : '' : undefined}
-      data-counting={counting || undefined} ref={cardRef}
+      data-candidate={candidate?.picked ? 'picked' : candidate && !candidate.quiet ? '' : undefined}
+      data-counting={counting || undefined} data-lit={lit} data-current={card.current || undefined} ref={cardRef}
       role="button" tabIndex={0} aria-label={cardLabel(card, selected, ids.length, attacks, candidate)}
+      aria-describedby={offers ? offersId : undefined}
       draggable={draggable}
       onClick={click} onDoubleClick={doubleClick} onKeyDown={keyDown}
       onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); openMenu(e.currentTarget, e.clientX, e.clientY); }}
@@ -282,6 +296,10 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, style
     {counterButton && <button type="button" className={styles.corner} aria-label={`Counters on ${card.face.name}`} aria-haspopup="dialog"
       aria-expanded={counting} onClick={(e) => { e.stopPropagation(); editCounters(); }}>
       <PlayIcon name="plus" />
+    </button>}
+    {stackMenu && <button type="button" className={styles.corner} data-more="" aria-label={`Options for ${card.face.name}`} aria-haspopup="menu"
+      onClick={(e) => { e.stopPropagation(); play.hover(null, null); play.adapter.stackMenu!.open(card.id, e.currentTarget); }}>
+      <PlayIcon name="more" />
     </button>}
     {/* What is attached, counted in the host's top-right corner. */}
     {tucked.length > 0 && <span className={styles.chain} title={`${tucked.length} attached`} aria-hidden="true">

@@ -376,13 +376,41 @@ impl RulesTxn {
         visible_player_indexed(self, viewer, player, index)
     }
 
+    /// Keep only aliases already issued for this incarnation. CR 733.1:
+    /// an exact reversal restores the old object and its disclosed identity.
+    #[inline]
+    pub(in crate::engine) fn issued_object_handles(
+        &self,
+        object: ObjectId,
+    ) -> [Option<publish::StoredObjectHandle>; 4] {
+        issued_object_handles(self, object)
+    }
+
+    #[inline]
+    pub(in crate::engine) fn check_issued_object_handles(
+        &self,
+        object: ObjectId,
+        handles: &[Option<publish::StoredObjectHandle>; 4],
+    ) -> Result<(), String> {
+        check_issued_object_handles(self, object, handles)
+    }
+
+    #[inline]
+    pub(in crate::engine) fn restore_issued_object_handles(
+        &mut self,
+        object: ObjectId,
+        handles: &[Option<publish::StoredObjectHandle>; 4],
+    ) -> Result<(), String> {
+        restore_issued_object_handles(self, object, handles)
+    }
+
     #[inline]
     pub(crate) fn object_handle_id(
         &self,
         viewer: PlayerId,
         id: ObjectId,
     ) -> Result<&HandleId<b'o'>, String> {
-        object_handle_id(self, viewer, id)
+        object_handle_id_impl(self, viewer, id)
     }
 
     #[inline]
@@ -564,6 +592,71 @@ impl RulesTxn {
     ) -> Result<(), String> {
         validate_player_token(self, viewer, token)
     }
+}
+
+#[inline]
+fn issued_object_handles(
+    txn: &RulesTxn,
+    object: ObjectId,
+) -> [Option<publish::StoredObjectHandle>; 4] {
+    std::array::from_fn(|seat| {
+        txn.object_handle_id(PlayerId(seat as u8), object)
+            .ok()
+            .cloned()
+    })
+}
+fn check_issued_object_handles(
+    txn: &RulesTxn,
+    object: ObjectId,
+    handles: &[Option<publish::StoredObjectHandle>; 4],
+) -> Result<(), String> {
+    for (seat, (knowledge, handle)) in txn
+        .state
+        .knowledge
+        .visibility
+        .iter()
+        .zip(handles)
+        .enumerate()
+    {
+        let Some(handle) = handle else { continue };
+        if !handle.issued_before(
+            seat as u8,
+            knowledge.next_handle,
+            knowledge.namespace.as_deref(),
+        ) || knowledge
+            .handles
+            .entries
+            .get(handle)
+            .is_some_and(|&id| id != object)
+            || knowledge
+                .handles
+                .handle_for(object)
+                .is_some_and(|current| current != handle)
+        {
+            return Err("invalid retired mana sacrifice alias".into());
+        }
+    }
+    Ok(())
+}
+fn restore_issued_object_handles(
+    txn: &mut RulesTxn,
+    object: ObjectId,
+    handles: &[Option<publish::StoredObjectHandle>; 4],
+) -> Result<(), String> {
+    txn.check_issued_object_handles(object, handles)?;
+    for (knowledge, handle) in txn.state.knowledge.visibility.iter_mut().zip(handles) {
+        if let Some(handle) = handle {
+            knowledge.handles.insert(handle.clone(), object);
+        }
+    }
+    Ok(())
+}
+fn object_handle_id_impl(
+    txn: &RulesTxn,
+    viewer: PlayerId,
+    id: ObjectId,
+) -> Result<&HandleId<b'o'>, String> {
+    object_handle_id(txn, viewer, id)
 }
 
 fn trigger_handle(txn: &RulesTxn, viewer: PlayerId, id: TriggerId) -> Option<&TriggerHandle> {
@@ -1654,6 +1747,7 @@ fn view_header<O: for<'a> From<&'a HandleId<b'o'>>>(
         },
         setup: txn.visible_setup(),
         effects: vec![],
+        random_outcomes: txn.random_outcomes(viewer)?,
         combat: txn
             .state
             .rules
@@ -2131,4 +2225,38 @@ fn validate_player_token(
         return Err("stale or foreign decision token".into());
     }
     Ok(())
+}
+
+#[cfg(all(test, feature = "testkit"))]
+mod tests {
+    use super::*;
+    use crate::testkit::{Board, Driver, FixtureCatalog};
+
+    #[test]
+    fn reversing_an_object_departure_restores_only_issued_aliases() {
+        let game = Game::new(
+            Board::new(
+                FixtureCatalog::Witness.get().clone(),
+                "retired-object-aliases",
+            )
+            .permanent_or_hand("Sol Ring", 0, 0, false)
+            .prepare(),
+        );
+        let object = Driver::object(&game, 0);
+        let mut txn = RulesTxn::fork(&game);
+        // Model a member whose departure occurs before one seat's disclosure.
+        txn.state.knowledge.visibility[1]
+            .handles
+            .retain_objects(&BTreeSet::new());
+        let issued = txn.issued_object_handles(object);
+        let original = issued[0].as_ref().expect("first seat had an alias");
+        assert!(issued[1].is_none());
+
+        txn.state.knowledge.visibility[0]
+            .handles
+            .retain_objects(&BTreeSet::new());
+        txn.restore_issued_object_handles(object, &issued).unwrap();
+        assert_eq!(txn.object_handle_id(PlayerId(0), object), Ok(original));
+        assert!(txn.object_handle_id(PlayerId(1), object).is_err());
+    }
 }

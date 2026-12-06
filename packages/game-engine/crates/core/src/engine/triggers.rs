@@ -1339,6 +1339,39 @@ pub(super) fn holds<F: ObjectFacts>(
     })
 }
 
+/// CR 601.2i, 202.3e, 708.2: use the spell's frozen appearance and the
+/// mana value of the committed cast, including announced X.
+fn cast_spell_holds(
+    txn: &RulesTxn,
+    spell: &Pred,
+    cast: &CastOccurrence,
+    you: PlayerId,
+    live: bool,
+    identity: &impl Fn(&Ref) -> Option<ObjectId>,
+) -> bool {
+    let mana_value = txn
+        .state
+        .rules
+        .history
+        .cast(cast.stack_id)
+        .map(|cast| &cast.mana_value);
+    let facts = Frozen {
+        facts: &cast.spell,
+        token: false,
+        commander: None,
+        live,
+    };
+    predicate_holds(
+        spell,
+        Some(cast.spell.object),
+        identity,
+        &|atom| match atom {
+            Atom::ManaValue { cmp, value } => query::compare(mana_value, *cmp, value),
+            atom => query::matches_atom(&facts, you, atom) == Tri::Yes,
+        },
+    )
+}
+
 /// CR 122.6, 603.2c, 614.6: the settled placement has its own actor and
 /// quantity. A threshold checks the old and new balances of the same member.
 fn counter_pattern_holds(

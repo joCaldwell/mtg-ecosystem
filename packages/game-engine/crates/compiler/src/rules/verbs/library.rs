@@ -59,7 +59,6 @@ pub(super) fn search(
     cx: &mut StepCx<'_>,
     steps: &[ast::Effect],
 ) -> Result<(Vec<Instruction>, usize), Failure> {
-    uncounted(cx)?;
     let Some(first @ ast::Effect::Search(searched)) = steps.first() else {
         return Err(search_error("shape"));
     };
@@ -81,6 +80,13 @@ pub(super) fn search(
         up_to,
         group,
     } = found(&searched.r#for)?;
+    // CR 107.3, 608.2h: "up to X ..., where X is ..." reads the sentence's
+    // bound X (or the announced X) once, when the search begins.
+    let maximum = match maximum {
+        Some(printed) => Amount::fixed(printed),
+        None => cx.bound_x().unwrap_or_else(Amount::announced_x),
+    };
+    let fixed = maximum.as_fixed().and_then(|n| n.to_u32());
     // CR 701.23d: a search simply for a quantity must find that many.
     if up_to && filter.0.is_empty() {
         return Err(search_error("up_to_quantity"));
@@ -104,7 +110,7 @@ pub(super) fn search(
         ..,
     ] = &steps[at..]
     {
-        if !you || maximum != 1 || group.is_some() || !top_after_shuffle(movement, who) {
+        if !you || fixed != Some(1) || group.is_some() || !top_after_shuffle(movement, who) {
             return Err(search_error("found_cards"));
         }
         validate_search_shuffle(shuffle, who)?;
@@ -119,7 +125,6 @@ pub(super) fn search(
                     reveal,
                     from: kir::SelectionZone::Library,
                     optional: false,
-                    random: false,
                 },
             })],
             at + 2,
@@ -131,7 +136,7 @@ pub(super) fn search(
         && reveal
         && up_to
         && group.is_none()
-        && maximum == 2
+        && fixed == Some(2)
         && matches!(cx.context, Context::Spell | Context::Activated)
         && matches!(steps.get(1), Some(ast::Effect::Reveal(revealed))
             if matches!(revealed.what.as_ref(), ast::ObjectRef::Them(_))
@@ -163,12 +168,11 @@ pub(super) fn search(
             search: kir::SearchSpec {
                 group: None,
                 filter,
-                maximum: Amount::fixed(maximum),
+                maximum,
                 to: Destination::OneTappedRestOwnerHand,
                 reveal,
                 from: kir::SelectionZone::Library,
                 optional: false,
-                random: false,
             },
         });
         return Ok((vec![search, cx.act(Verb::Shuffle { player })], at + 2));
@@ -195,12 +199,11 @@ pub(super) fn search(
         search: kir::SearchSpec {
             group,
             filter,
-            maximum: Amount::fixed(maximum),
+            maximum,
             to,
             reveal,
             from: kir::SelectionZone::Library,
             optional: false,
-            random: false,
         },
     });
     let shuffle = cx.act(Verb::Shuffle { player });
@@ -416,7 +419,8 @@ fn found(find: &ast::ObjectRef) -> Result<Found, Failure> {
         return Err(search_error("for"));
     }
     let maximum = match &*found.count {
-        ast::Amount::Fixed(n) if n.value >= 1 && u32::try_from(n.value).is_ok() => n.value,
+        ast::Amount::Fixed(n) if n.value >= 1 && u32::try_from(n.value).is_ok() => Some(n.value),
+        ast::Amount::X(_) if group.is_none() => None,
         other => return Err(operand("amount", variant(other))),
     };
     let up_to = match found.up_to {
@@ -471,7 +475,7 @@ fn extraction_group(group: &ast::ObjectRefCardExtractionGroup) -> Result<Found, 
         .collect::<Result<Vec<_>, _>>()?;
     Ok(Found {
         filter: kir::Pred::default(),
-        maximum: slots.len() as i64,
+        maximum: Some(slots.len() as i64),
         up_to: false,
         group: Some(kir::SearchGroup::Separate { slots }),
     })
@@ -479,7 +483,8 @@ fn extraction_group(group: &ast::ObjectRefCardExtractionGroup) -> Result<Found, 
 
 struct Found {
     filter: kir::Pred,
-    maximum: i64,
+    /// The printed number of cards, or `None` for a printed X.
+    maximum: Option<i64>,
     up_to: bool,
     group: Option<kir::SearchGroup>,
 }
@@ -586,7 +591,7 @@ mod tests {
         let decode = |find: Value| serde_json::from_value::<ast::ObjectRef>(find).unwrap();
         let lowered = found(&decode(find.clone())).unwrap();
         assert_eq!(lowered.group, Some(kir::SearchGroup::SharedLandType));
-        assert_eq!((lowered.maximum, lowered.up_to), (2, true));
+        assert_eq!((lowered.maximum, lowered.up_to), (Some(2), true));
         let shared = find["groupConstraints"][0].clone();
         for constraints in [
             json!([{"constraint": "shared-value", "characteristic": "creature-type"}]),

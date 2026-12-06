@@ -4,7 +4,7 @@ mod draw;
 mod invariants;
 mod operands;
 use mtg_contracts::kir::{
-    self, Absent, AbsentReason, Atom, DamageTo, Distribution, Evaluated, EvaluatedVerb,
+    self, Absent, AbsentReason, Atom, DamageHit, DamageTo, Distribution, Evaluated, EvaluatedVerb,
     OperandSlot, PlayAction, QuantityDomain, Resolved, ResultZone, Stat, StepDecision, StepRole,
     Until,
 };
@@ -17,7 +17,7 @@ use partition::CapturedPartition;
 mod perform;
 mod play;
 use play::PlayProgress;
-mod sampled_cards;
+mod random_choice;
 mod search;
 pub(super) use search::SearchProgress;
 
@@ -110,6 +110,17 @@ impl TryFrom<Vec<(StepKey, StepDecision)>> for StepDecisions {
     }
 }
 
+/// CR 120.4, 800.4a: one merged damage recipient and the hits (indices in
+/// hit order) whose sum it is dealt. Saved so a recipient that has left,
+/// whose entry a redirect may have moved to a live one (CR 615), is still
+/// checked against its own hits.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct DamageRow {
+    pub(super) recipient: TargetEntity,
+    pub(super) hits: Vec<u32>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "progress", rename_all = "snake_case", deny_unknown_fields)]
 pub(super) enum StepProgress {
@@ -131,17 +142,21 @@ pub(super) enum StepProgress {
         result: StepResult,
         last: Option<InstructionOutcome>,
     },
-    /// CR 120.3: the step's one damage event is resolving in its damage
-    /// transaction. The recipients and amount were read once at first read.
+    /// CR 120.3, 120.4: the step's one damage event is resolving in its
+    /// damage transaction. Each hit's amount (in hit order) and the merged
+    /// recipients (first-seen order) were read once at first read; row n
+    /// is batch entry n.
     Damage {
-        recipients: Vec<TargetEntity>,
-        amount: Quantity,
+        amounts: Vec<Quantity>,
+        recipients: Vec<DamageRow>,
     },
-    /// CR 122.6: the step's one counter placement is being committed.
-    /// Existing counters (CR 701.34a) can also go to players.
+    /// CR 122.6, 608.2c: the step's one counter placement is being
+    /// committed. Each part's amount and recipients (in part order) were
+    /// read once at first read. Existing counters (CR 701.34a) are one part
+    /// and can also go to players.
     Counters {
-        recipients: Vec<ObjectId>,
-        amount: Quantity,
+        amounts: Vec<Quantity>,
+        recipients: Vec<Vec<ObjectId>>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         players: Vec<PlayerId>,
     },
@@ -161,10 +176,11 @@ pub(super) enum StepProgress {
         count: Quantity,
         sampling: Option<crate::engine::seat_sample::SeatSampleProgress>,
     },
-    /// CR 608.2d: use the same seeded seat stream with a once-read pool.
-    SampleCards {
+    /// CR 608.2d, 706.1: a random choice's bounded draws on the chooser's
+    /// seeded seat stream, one word per step, over a pool read once.
+    RandomChoice {
         player: PlayerId,
-        pool: Vec<ObjectId>,
+        pool: random_choice::RandomPool,
         sampling: crate::engine::seat_sample::SeatSampleProgress,
     },
     /// Members read before settling a move (CR 608.2c, 616.1), with
