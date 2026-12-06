@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import type { ReadSession, ReadSnapshot } from '../session/controller.ts';
 import { livePlayModel, printedSources, publicZoneImages, type CardImages } from '../presentation/live-play.ts';
 import { SessionStatus } from '../features/table/SessionStatus.tsx';
@@ -8,6 +8,7 @@ import type { LiveDecisionDraft } from '../session/live-decision.ts';
 import { CommandStatus } from '../features/opening/CommandStatus.tsx';
 import { loadStops, saveStops } from '../session/effects/priority-stops.ts';
 import { loadEffectMarks, loadEffectsPanel, saveEffectMarks, saveEffectsPanel } from '../session/effects/table-display.ts';
+import { observeCoins, type CoinFeed } from '../presentation/coin-feed.ts';
 import styles from './LiveSessionTable.module.css';
 
 /** Shared standalone/product composition. Host owns routing; one session owns
@@ -27,6 +28,18 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   const currentContext = session.commandContext();
   const observation = snapshot.read?.state.status === 'available' ? snapshot.read.state.observation : null;
   const request = observation?.decision ?? null;
+  const coinPrompt = observation && request?.player === observation.view.viewer ? request.token : null;
+  const [coinFeed, setCoinFeed] = useState<CoinFeed | null>(null);
+  const coinScope = snapshot.read && observation ? JSON.stringify([snapshot.read.match_id, observation.view.viewer]) : null;
+  useEffect(() => {
+    setCoinFeed((feed) => coinScope && observation
+      ? observeCoins(feed, coinScope, observation.view.random_outcomes ?? [], coinPrompt)
+      : feed?.queue.length ? { ...feed, queue: [] } : feed);
+  }, [observation, coinScope, coinPrompt]);
+  const coin = coinFeed?.scope === coinScope ? coinFeed.queue[0] : undefined;
+  function dismissCoin(id: number) {
+    setCoinFeed((feed) => feed?.queue[0]?.outcome.id === id ? { ...feed, queue: feed.queue.slice(1) } : feed);
+  }
   const [captured, setCaptured] = useState<LiveDecisionDraft | null>(null);
   const [stops, setStops] = useState(() => loadStops(account));
   const [effectsOpen] = useState(() => loadEffectsPanel(account));
@@ -42,10 +55,13 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   const openingEnabled = interactive && currentContext !== null && JSON.stringify(currentContext) === JSON.stringify(draft?.context);
   const model = useMemo(() => snapshot.read ? livePlayModel(snapshot.read, snapshot.metadata, images) : null, [snapshot.read, snapshot.metadata, images]);
   const printed = useMemo(() => printedSources(snapshot.metadata, images), [snapshot.metadata, images]);
+  const coinSources = useMemo(() => coin ? printedSources(snapshot.metadata, images, 'battlefield') : undefined,
+    [coin, snapshot.metadata, images]);
   const command = <CommandStatus command={snapshot.command} connected={interactive && snapshot.connection === 'ready'} onRetry={() => { if (interactive) void session.retryCommand(); }} />;
   return <GameSurface className={styles.liveSurface}><SessionStatus diagnostics={diagnostics} snapshot={snapshot} onStop={session.stop} />{model && observation
     ? <div className={styles.table}><LivePlayTable model={model} view={observation.view} draft={draft} request={request} enabled={openingEnabled}
-        status={command} command={snapshot.command} printed={printed} onIntent={intent => { void session.submitIntent(intent); }}
+        status={command} command={snapshot.command} printed={printed}
+        coin={coin} coinSources={coinSources} onCoinDone={dismissCoin} onIntent={intent => { void session.submitIntent(intent); }}
         stops={stops} onStopsChange={(next) => { setStops(next); saveStops(account, next); }}
         effectsOpen={effectsOpen} onEffectsOpenChange={(open) => saveEffectsPanel(account, open)}
         effectMarks={effectMarks} onEffectMarksChange={(on) => { setEffectMarks(on); saveEffectMarks(account, on); }}

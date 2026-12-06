@@ -1,0 +1,22 @@
+.panel {
+  position: absolute;
+  z-index: 28;
+  box-sizing: border-box;
+  inline-size: 15.5rem;
+  max-inline-size: calc(100% - 16px);
+  display: grid;
+  gap: .6rem;
+  padding: .75rem;
+  background: color-mix(in srgb, var(--game-surface) 94%, transparent);
+  color: var(--game-text);
+  border: 1px solid var(--game-control-line);
+  border-radius: .875rem;
+  box-shadow: 0 14px 40px rgb(0 0 0 / .6);
+}
+.panel[data-fading] { opacity: 0; }
+.source { display: flex; align-items: center; gap: .5rem; color: var(--game-muted); font-size: .75rem; }
+.source b { color: var(--game-text); }
+.source img { inline-size: 30px; block-size: 22px; border-radius: 4px; object-fit: cover; object-position: center 31%; }
+@media (prefers-reduced-motion: no-preference) {
+  .panel { transition: opacity 180ms ease-out; }
+}

@@ -1,4 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent } from "react";
+import { PlayCoins, coinSummary, coinTossDuration, type CoinFace, type CoinResult } from "@multiverse/game-ui";
 import { createPortal } from "react-dom";
 import {
   addDie, decodePool, DIE_SIDES, poolDice, poolNotation, poolSize, removeDie, rollPool, subtotals,
@@ -9,17 +10,18 @@ import { Icon, IconButton, pressesFocusedControl, useLocalStorage } from "../../
 import { DieShape } from "./Die.tsx";
 import styles from "./RollDialog.module.css";
 
-/** A table roll: dice or an inclusive number range. Rolls stay in the browser:
+/** A table roll: dice, a coin flip or an inclusive number range. Rolls stay in the browser:
  * they are table aids, not game actions, so they are not saved with the
  * session and game undo cannot reroll them. */
 export type TableRoll =
   | { kind: "dice"; id: number; pool: DicePool; dice: Die[]; total: number }
-  | { kind: "number"; id: number; min: number; max: number; value: number };
+  | { kind: "number"; id: number; min: number; max: number; value: number }
+  | { kind: "coin"; id: number; call: CoinFace | null; coins: CoinResult[] };
 
 type Mode = TableRoll["kind"];
 
-interface Saved { mode: Mode; pool: DicePool }
-const DEFAULT_SAVED: Saved = { mode: "dice", pool: { 6: 1 } };
+interface Saved { mode: Mode; pool: DicePool; call: CoinFace | null; count: number }
+const DEFAULT_SAVED: Saved = { mode: "dice", pool: { 6: 1 }, call: null, count: 1 };
 const DEFAULT_RANGE = { lower: "1", upper: "6" };
 
 /** How long one die tumbles, and the most the whole pool's stagger adds. */
@@ -33,12 +35,18 @@ function decodeSaved(raw: string | null): Saved {
   try {
     const value = raw ? JSON.parse(raw) : null;
     return {
-      mode: value?.mode === "number" ? "number" : "dice",
+      mode: value?.mode === "number" || value?.mode === "coin" ? value.mode : "dice",
+      call: value?.call === "heads" || value?.call === "tails" ? value.call : null,
+      count: Number.isInteger(value?.count) && value.count >= 1 && value.count <= 8 ? value.count : 1,
       pool: value && "pool" in value ? decodePool(value.pool) : DEFAULT_SAVED.pool,
     };
   } catch {
     return DEFAULT_SAVED;
   }
+}
+
+function coinNotation(count: number, call: CoinFace | null) {
+  return `${count} ${count === 1 ? "coin" : "coins"}${call ? ` · call ${call}` : ""}`;
 }
 
 function decodeRange(raw: string | null) {
@@ -143,7 +151,7 @@ export function RollDialog({ rolls, onRoll, onClose }: {
   const [savedRange, setSavedRange] = useLocalStorage("playtest.randomRange", decodeRange, (v) => JSON.stringify(v));
   const [lower, setLower] = useState(savedRange.lower), [upper, setUpper] = useState(savedRange.upper);
   const [rolling, setRolling] = useState<{ id: number; plan: Choreography } | null>(null);
-  const { mode, pool } = saved;
+  const { mode, pool, call, count } = saved;
   const range = parseRange(lower, upper);
   const notation = poolNotation(pool);
 
@@ -162,6 +170,7 @@ export function RollDialog({ rolls, onRoll, onClose }: {
   const latest = rolls.find((r) => r.kind === mode);
   const stage = !latest ? null
     : latest.kind === "dice" ? (poolNotation(latest.pool) === notation ? latest : null)
+    : latest.kind === "coin" ? latest.coins.length === count && latest.call === call ? latest : null
     : !("error" in range) && latest.min === range.min && latest.max === range.max ? latest : null;
   const history = rolls.filter((r) => r !== stage);
   const plan = rolling && stage?.id === rolling.id ? rolling.plan : null;
@@ -173,10 +182,10 @@ export function RollDialog({ rolls, onRoll, onClose }: {
   }, [plan, elapsed]);
 
   function setMode(next: Mode) {
-    if (next !== mode) setSaved({ mode: next, pool });
+    if (next !== mode) setSaved({ ...saved, mode: next });
   }
   function setPool(next: DicePool) {
-    if (next !== pool) setSaved({ mode, pool: next });
+    if (next !== pool) setSaved({ ...saved, pool: next });
   }
   // The order dice went into the pool, for Backspace. A pool restored from
   // storage or a past roll has none; its largest dice go first.
@@ -206,14 +215,14 @@ export function RollDialog({ rolls, onRoll, onClose }: {
       return;
     }
     const plan = roll.kind === "dice" ? choreograph(roll.id, count)
-      : { delays: [0], lands: [NUMBER_MS], duration: NUMBER_MS, style: [] };
+      : { delays: [0], lands: [], duration: roll.kind === "coin" ? coinTossDuration(count) : NUMBER_MS, style: [] };
     setRolling({ id: roll.id, plan });
   }
 
   function rollDice(next: DicePool = pool) {
     if (poolSize(next) === 0) return;
     if (next !== pool) added.current = [];
-    if (next !== pool || mode !== "dice") setSaved({ mode: "dice", pool: next });
+    if (next !== pool || mode !== "dice") setSaved({ ...saved, mode: "dice", pool: next });
     const result = rollPool(next);
     start({ kind: "dice", id: ++lastRollId, ...result }, result.dice.length);
   }
@@ -222,8 +231,17 @@ export function RollDialog({ rolls, onRoll, onClose }: {
     start({ kind: "number", id: ++lastRollId, min, max, value: rollInRange({ min, max }) }, 1);
   }
 
+  function flipCoins(amount = count, called = call) {
+    const coins = Array.from({ length: amount }, (): CoinResult => {
+      const heads = rollInRange({ min: 0, max: 1 }) === 1;
+      return called ? { heads, call: called, won: heads === (called === "heads") } : { heads };
+    });
+    start({ kind: "coin", id: ++lastRollId, call: called, coins }, amount);
+  }
+
   function roll() {
     if (mode === "dice") rollDice();
+    else if (mode === "coin") flipCoins();
     else if (!("error" in range)) {
       setSavedRange({ lower, upper });
       rollNumber(range.min, range.max);
@@ -232,11 +250,14 @@ export function RollDialog({ rolls, onRoll, onClose }: {
 
   function again(r: TableRoll) {
     if (r.kind === "dice") rollDice(r.pool);
-    else {
+    else if (r.kind === "coin") {
+      setSaved({ ...saved, mode: "coin", count: r.coins.length, call: r.call });
+      flipCoins(r.coins.length, r.call);
+    } else {
       setLower(String(r.min));
       setUpper(String(r.max));
       setSavedRange({ lower: String(r.min), upper: String(r.max) });
-      if (mode !== "number") setSaved({ mode: "number", pool });
+      if (mode !== "number") setSaved({ ...saved, mode: "number" });
       rollNumber(r.min, r.max);
     }
   }
@@ -267,6 +288,7 @@ export function RollDialog({ rolls, onRoll, onClose }: {
     if (key === "r") roll();
     else if (key === "d") setMode("dice");
     else if (key === "n") setMode("number");
+    else if (key === "c") setMode("coin");
     else if (mode === "dice" && digit) {
       const sides = DIE_SIDES[Number(digit[1]) - 1];
       if (e.shiftKey) remove(sides);
@@ -290,16 +312,18 @@ export function RollDialog({ rolls, onRoll, onClose }: {
     return event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom;
   }
 
-  const ready = mode === "dice" ? poolSize(pool) > 0 : !("error" in range);
+  const ready = mode === "dice" ? poolSize(pool) > 0 : mode === "coin" || !("error" in range);
   const announce = !stage || !landed ? ""
-    : stage.kind === "dice" ? `${poolNotation(stage.pool)}: ${stage.total}` : `${stage.min} to ${stage.max}: ${stage.value}`;
+    : stage.kind === "dice" ? `${poolNotation(stage.pool)}: ${stage.total}`
+    : stage.kind === "coin" ? coinSummary(stage.coins).text : `${stage.min} to ${stage.max}: ${stage.value}`;
 
   return createPortal(
     <dialog
       ref={panel}
-      aria-label={mode === "dice" ? "Dice" : "Random number"}
+      aria-label={mode === "dice" ? "Dice" : mode === "coin" ? "Coin" : "Random number"}
       {...({ closedby: "any" } as Record<string, string>)}
       className={styles.tray}
+      data-mode={mode}
       tabIndex={-1}
       onCancel={(event) => { event.preventDefault(); onClose(); }}
       onClose={(event) => { if (!event.currentTarget.open) onClose(); }}
@@ -325,6 +349,13 @@ export function RollDialog({ rolls, onRoll, onClose }: {
               <path d="M6.5 2.5L5 13.5 M11 2.5L9.5 13.5 M2.5 5.75h11 M2 10.25h11" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
             </svg>
             Number
+          </button>
+          <button type="button" className={styles.mode} aria-pressed={mode === "coin"} aria-keyshortcuts="C" onClick={() => setMode("coin")}>
+            <svg viewBox="0 0 16 16" aria-hidden="true" className={styles.modeIcon}>
+              <circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" strokeWidth="1.4" />
+              <circle cx="8" cy="8" r="3.3" fill="none" stroke="currentColor" strokeWidth="1.1" opacity=".6" />
+            </svg>
+            Coin
           </button>
         </div>
         <IconButton label="Close" size="sm" className={styles.close} onClick={onClose}>
@@ -365,6 +396,9 @@ export function RollDialog({ rolls, onRoll, onClose }: {
               <span className={styles.vacant} aria-hidden="true"><DieShape sides={20} value={null} variant="outline" /></span>
             )
           )
+        ) : mode === "coin" ? (
+          <PlayCoins key={stage?.id ?? "idle"} coins={stage?.kind === "coin" ? stage.coins : undefined}
+            count={count} animate={Boolean(plan)} landed={landed} />
         ) : (
           <NumberResult roll={stage?.kind === "number" ? stage : null} elapsed={plan ? elapsed : Infinity} />
         )}
@@ -394,6 +428,24 @@ export function RollDialog({ rolls, onRoll, onClose }: {
             );
           })}
         </div>
+        {mode === "coin" && <div className={styles.coinControls}>
+          <div className={styles.call}>
+            <span>Call</span>
+            <div className={styles.modes} role="group" aria-label="Call">
+              {([null, "heads", "tails"] as const).map((face) => <button key={face ?? "none"} type="button"
+                className={styles.mode} aria-pressed={call === face} onClick={() => setSaved({ ...saved, call: face })}>
+                {face === "heads" ? "Heads" : face === "tails" ? "Tails" : "None"}
+              </button>)}
+            </div>
+          </div>
+          <div className={styles.stepper} role="group" aria-label="Coin count">
+            <button type="button" aria-label="Remove a coin" aria-disabled={count === 1}
+              onClick={() => { if (count > 1) setSaved({ ...saved, count: count - 1 }); }}>−</button>
+            <span>{coinNotation(count, null)}</span>
+            <button type="button" aria-label="Add a coin" aria-disabled={count === 8}
+              onClick={() => { if (count < 8) setSaved({ ...saved, count: count + 1 }); }}>+</button>
+          </div>
+        </div>}
         <form id={rangeForm} className={styles.range} inert={mode !== "number"} onSubmit={(e) => { e.preventDefault(); roll(); }}>
           <input className={styles.bound} aria-label="Lowest number" inputMode="numeric" autoComplete="off" spellCheck={false}
             value={lower} aria-invalid={"error" in range} onChange={(e) => setLower(e.target.value)} />
@@ -415,9 +467,9 @@ export function RollDialog({ rolls, onRoll, onClose }: {
             either field rolls. */}
         <button ref={rollButton} className={styles.roll} aria-disabled={!ready || undefined} aria-keyshortcuts="R"
           {...(mode === "number" ? { type: "submit" as const, form: rangeForm } : { type: "button" as const, onClick: roll })}>
-          <span>Roll</span>
+          <span>{mode === "coin" ? "Flip" : "Roll"}</span>
           <span className={styles.rollWhat}>
-            {mode === "dice" ? notation : "error" in range ? "" : `${range.min}–${range.max}`}
+            {mode === "dice" ? notation : mode === "coin" ? coinNotation(count, call) : "error" in range ? "" : `${range.min}–${range.max}`}
           </span>
         </button>
       </div>
@@ -425,11 +477,11 @@ export function RollDialog({ rolls, onRoll, onClose }: {
       {history.length > 0 && (
         <ol className={styles.history} aria-label="Earlier rolls">
           {history.map((r) => {
-            const what = r.kind === "dice" ? poolNotation(r.pool) : `${r.min}–${r.max}`;
-            const value = r.kind === "dice" ? r.total : r.value;
+            const what = r.kind === "dice" ? poolNotation(r.pool) : r.kind === "coin" ? coinNotation(r.coins.length, r.call) : `${r.min}–${r.max}`;
+            const value = r.kind === "dice" ? r.total : r.kind === "coin" ? coinSummary(r.coins).text : r.value;
             return (
               <li key={r.id}>
-                <button type="button" className={styles.past} aria-label={`Roll ${what} again (last ${value})`} onClick={() => again(r)}>
+                <button type="button" className={styles.past} aria-label={`${r.kind === "coin" ? "Flip" : "Roll"} ${what} again (last ${value})`} onClick={() => again(r)}>
                   <span className={styles.pastWhat}>{what}</span>
                   <span className={styles.pastValue}>{value}</span>
                 </button>

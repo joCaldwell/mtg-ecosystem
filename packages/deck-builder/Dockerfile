@@ -28,8 +28,6 @@ COPY packages/game-server/sdk/src packages/game-server/sdk/src
 COPY packages/game-server/sdk/generated packages/game-server/sdk/generated
 COPY packages/game/scripts/check-sdk-runtime.mjs packages/game/scripts/check-sdk-runtime.mjs
 RUN node packages/game/scripts/check-sdk-runtime.mjs
-COPY packages/game/fixtures/foundations-opening packages/game/fixtures/foundations-opening
-COPY packages/game/scripts/verify-preview.mjs packages/game/scripts/verify-preview.mjs
 COPY packages/deck-builder/scripts/check-runtime.mjs packages/deck-builder/scripts/check-runtime.mjs
 RUN npm exec --workspace=packages/multiverse -- vite build \
     && node packages/deck-builder/scripts/check-runtime.mjs --manifest \

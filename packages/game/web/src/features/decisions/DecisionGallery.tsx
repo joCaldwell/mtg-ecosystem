@@ -1,5 +1,4 @@
 import { useRef, useState } from 'react';
-import { Link } from 'react-router';
 import type { CardView } from '@multiverse/game-ui';
 import { CardFace, GameSurface } from '@multiverse/game-ui';
 import { CardInspector as Inspector } from '@multiverse/game-ui';
@@ -36,7 +35,6 @@ export function DecisionGallery({ request, labels, binding, source, cards }: {
   return <GameSurface className={styles.gallery}>
     <h1>Decision drafts</h1>
     <p className={styles.intro}>Review and confirm local drafts without sending game actions. Live opening choices are available separately on the live table.</p>
-    <p><Link to="/fixtures/decisions#table">Try opening choices on the table</Link></p>
     <nav aria-label="Gallery sections"><a href="#captured">Captured opening</a><a href="#structural">Structural exercises</a></nav>
     <div className={styles.galleryLayout}><div>
     <section id="captured" className={styles.section} aria-labelledby="captured-title"><h2 id="captured-title">Captured foundation choice</h2>

@@ -22,10 +22,7 @@ export function PlayPage({ deckId }: { deckId?: number }) {
               options={decks.data.map(deck => ({ value: String(deck.id), label: deck.name }))}
               onChange={value => navigate({ page: "play", deckId: Number(value) })} />
           </div>)}
-        <div className={styles.format}>
-          <p><strong>Commander</strong><span>3 automated opponents</span></p>
-          <ButtonLink href={href({ page: "game-preview", deckId })}>Preview table</ButtonLink>
-        </div>
+        <p className={styles.format}><strong>Commander</strong><span>3 automated opponents</span></p>
       </div>
       <section className={styles.deck} aria-label="Selected deck">
         {deckId !== undefined ? <SelectedDeck deckId={deckId} key={deckId} /> :

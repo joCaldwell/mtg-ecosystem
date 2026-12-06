@@ -20,7 +20,7 @@ sh scripts/engine-env.sh npm --prefix packages/multiverse run dev --workspaces=f
 
 Backend launch commands delegate to the product manager, preserving backend `.dev`
 lease/log and storage defaults. Use explicit disposable DB/DATA paths for tests.
-Product builds verify preview provenance without generated native/SDK artifacts.
+Product builds need no generated native/SDK artifacts.
 
 ## Native admission configuration
 
