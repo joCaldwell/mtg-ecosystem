@@ -119,3 +119,37 @@ test('the inspector lists a card\'s effects with source and duration', async ({ 
   await expect(lines).toContainText('Plains · while Plains is untapped');
   if (shots && info.project.name === 'chromium') { await page.waitForTimeout(400); await page.screenshot({ path: `${shots}/inspector.png` }); }
 });
+
+test('effect marks are off until turned on, then mark cards, players and the board with a tip', async ({ page }, info) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await host(page);
+  const shoot = async (name: string) => { if (shots && info.project.name === 'chromium') { await page.waitForTimeout(400); await page.screenshot({ path: `${shots}/${name}.png` }); } };
+  const toggle = page.getByRole('button', { name: 'Marks', exact: true });
+  await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+  await expect(page.locator('[data-effect-mark]')).toHaveCount(0);
+  await shoot('marks-off');
+
+  await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+  // Isamaru: a raise and a regeneration shield; the other seats: no life gain.
+  const isamaru = page.locator('[data-play-slot]').filter({ has: page.locator('[data-play-card]', { hasText: /Isamaru/ }) }).first();
+  await expect(isamaru.locator('[data-effect-mark]')).toHaveCount(2);
+  for (const seat of ['seat:1', 'seat:2', 'seat:3']) await expect(page.locator(`[data-play-seat="${seat}"] [data-effect-mark="fx-life"]`)).toHaveCount(1);
+  await expect(page.locator('[data-play-seat="seat:0"] [data-effect-mark]')).toHaveCount(0);
+  // Table-wide effects float on the board instead of marking every card.
+  const rules = page.locator('[data-play-rules] [data-effect-mark]');
+  await expect(rules).toHaveText(['Damage can’t be prevented· this turn', 'Prevent all combat damage· this combat']);
+  await shoot('marks-on');
+
+  await isamaru.locator('[data-effect-mark="fx-pump"]').hover();
+  const tip = page.getByRole('tooltip');
+  await expect(tip).toContainText('Yargle and Multani');
+  await expect(tip).toContainText('+2/+2, gains flying');
+  await expect(tip).toContainText('This turn');
+  await shoot('marks-tooltip');
+  await page.mouse.move(0, 0);
+  await expect(tip).toHaveCount(0);
+
+  await toggle.click();
+  await expect(page.locator('[data-effect-mark]')).toHaveCount(0);
+});

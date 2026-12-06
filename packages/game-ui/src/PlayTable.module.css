@@ -249,14 +249,20 @@
   font-variant-numeric: tabular-nums;
   text-align: center;
 }
-.prompt {
+.foot {
   grid-area: field;
   align-self: end;
   justify-self: center;
   z-index: 5;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: .375rem;
   margin-block-end: .75rem;
   max-inline-size: 100%;
+  pointer-events: none;
 }
+.prompt { max-inline-size: 100%; pointer-events: auto; }
 
 /* Choosing an opening hand: the seven cards in the middle, the choice under them. */
 .opening {
@@ -496,3 +502,8 @@
   .lane, .pileCard, .layout, .drawer, .felt, .hand[data-fan] > [data-play-slot] > [data-play-card],
   .hand[data-fan] > [data-play-slot] > [data-play-card]::before { transition: none; }
 }
+
+/* Table-wide effects float at the bottom of the board (in .foot); the
+   marks' tip sits over everything but menus. */
+.rules { display: flex; flex-wrap: wrap; justify-content: center; gap: .375rem; }
+.tip { position: absolute; z-index: 40; pointer-events: none; }

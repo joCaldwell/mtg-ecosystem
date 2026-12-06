@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { effectsPanelKey, loadEffectsPanel, saveEffectsPanel } from '../web/src/session/effects/table-display.ts';
-import { changeText, condition, fallback, liveEffect, nounPhrase, requirement, type EffectNames, type VisibleEffect } from '../web/src/presentation/live-effects.ts';
+import { effectMarksKey, effectsPanelKey, loadEffectMarks, loadEffectsPanel, saveEffectMarks, saveEffectsPanel } from '../web/src/session/effects/table-display.ts';
+import { changeText, condition, effectMark, fallback, liveEffect, nounPhrase, requirement, type EffectNames, type VisibleEffect } from '../web/src/presentation/live-effects.ts';
 
 // Synthetic structural samples: handles and names are placeholders, not card
 // facts. Each test pins the phrase the renderer says for one shape.
@@ -55,6 +55,7 @@ test('every effect arm is said from its structure', () => {
   const all = say(effect('combat_prohibition', { affects: { scope: 'creatures' }, restriction: 'cant_block' }));
   assert.equal(all.text, 'Creatures can’t block');
   assert.deepEqual(all.cards, ['card-a', 'card-b']);
+  assert.equal(all.table, true);
   const ground = say(effect('combat_prohibition', { affects: { scope: 'creatures_without_flying' }, restriction: 'cant_attack' }));
   assert.equal(ground.text, 'Creatures without flying can’t attack');
   assert.deepEqual(ground.cards, []);
@@ -89,6 +90,7 @@ test('every effect arm is said from its structure', () => {
   const everyone = say(effect('player_restriction', { players: [0, 1, 2], action: 'gain_life' }));
   assert.equal(everyone.text, 'Players can’t gain life');
   assert.equal(everyone.affects, 'everyone');
+  assert.equal(everyone.table, true);
   const some = say(effect('player_restriction', { players: [1], action: 'lose_game' }));
   assert.equal(some.text, 'Can’t lose the game');
   assert.equal(some.affects, 'Seat 2');
@@ -316,4 +318,53 @@ test('the Effects panel starts open and a close is kept per account in this brow
   const broken = { getItem: () => { throw Error('blocked'); }, setItem: () => { throw Error('blocked'); } };
   assert.equal(loadEffectsPanel('1', broken), true);
   assert.doesNotThrow(() => saveEffectsPanel('1', false, broken));
+});
+
+test('each arm takes a mark from its shape: raises, lowers, locks, bans, shields, moves or permits', () => {
+  const mark = (e: VisibleEffect) => { const m = effectMark(e); return `${m.icon}/${m.tone}`; };
+  const changes = (...list: Change[]) => mark(effect('continuous', { targets: [target('a')], changes: list }));
+  assert.equal(changes({ change: 'power_toughness', power: '2', toughness: '2' }, { change: 'add_keywords', keywords: ['flying'] }), 'up/good');
+  assert.equal(changes({ change: 'power_toughness', power: '-1', toughness: '0' }), 'down/bad');
+  assert.equal(changes({ change: 'remove_all_abilities', except_own_grants: false }), 'down/bad');
+  assert.equal(changes({ change: 'controller', player: 1 }), 'link/accent');
+  // Mixed or directionless changes are a neutral change mark.
+  assert.equal(changes({ change: 'power_toughness', power: '2', toughness: '-1' }), 'shift/neutral');
+  assert.equal(changes({ change: 'power_toughness', power: 'X', toughness: '1' }), 'shift/neutral');
+  assert.equal(changes({ change: 'power_toughness', power: '1', toughness: '1' }, { change: 'remove_all_abilities', except_own_grants: false }), 'shift/neutral');
+  assert.equal(changes({ change: 'set_colors', colors: ['C'] }), 'shift/neutral');
+  assert.equal(changes(), 'shift/neutral');
+
+  assert.equal(mark(effect('regeneration_shield', { target: target('a') })), 'shield/accent');
+  assert.equal(mark(effect('prevent_damage', { kind: 'combat' })), 'shield/good');
+  assert.equal(mark(effect('activation_prohibition', { target: target('a'), abilities: 'all' })), 'lock/bad');
+  assert.equal(mark(effect('move_replacement', { target: target('a'), from: { zone: 'battlefield' }, to: { zone: 'graveyards' }, instead: { to: 'exile' } })), 'shift/accent');
+  assert.equal(mark(effect('additional_land_plays', { count: '1' })), 'plus/good');
+  assert.equal(mark(effect('damage_cant_be_prevented', { kind: 'all' })), 'bolt/bad');
+  assert.equal(mark(effect('play_permission', { targets: [target('c')], action: 'play' })), 'play/accent');
+  const restricted = (action: Arm<'player_restriction'>['action']) => mark(effect('player_restriction', { players: [1], action }));
+  assert.deepEqual(['gain_life', 'win_game', 'lose_life', 'lose_game'].map((a) => restricted(a as Arm<'player_restriction'>['action'])),
+    ['nolife/bad', 'close/bad', 'shield/good', 'shield/good']);
+  const combat = (restriction: Arm<'combat_prohibition'>['restriction']) => mark(effect('combat_prohibition', { affects: { scope: 'target', target: target('a') }, restriction }));
+  assert.deepEqual((['cant_attack', 'cant_block', 'cant_attack_or_block', 'can_block_only_flying'] as const).map(combat), ['ban/bad', 'ban/bad', 'ban/bad', 'ban/bad']);
+  assert.deepEqual((['cant_be_blocked', 'unlimited_blocks', 'attack_as_though_no_defender'] as const).map(combat), ['attack/good', 'attack/good', 'attack/good']);
+  assert.equal(combat({ additional_blocks: 1 }), 'attack/good');
+  assert.equal(combat('attack_each_combat'), 'attack/bad');
+  assert.equal(combat('assign_combat_damage_with_toughness'), 'shift/neutral');
+  // The table model carries the mark.
+  assert.deepEqual(say(effect('regeneration_shield', { target: target('a') })).mark, { icon: 'shield', tone: 'accent' });
+});
+
+test('effect marks are off by default and kept per account in this browser only', () => {
+  const store = new Map<string, string>();
+  const storage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => { store.set(k, v); } };
+  assert.equal(loadEffectMarks('1', storage), false);
+  saveEffectMarks('1', true, storage);
+  saveEffectMarks(undefined, true, storage);
+  assert.equal(loadEffectMarks('1', storage), true);
+  assert.equal(loadEffectMarks('2', storage), false);
+  assert.equal(loadEffectMarks(undefined, storage), false);
+  assert.deepEqual([...store.keys()], [effectMarksKey('1')]);
+  const broken = { getItem: () => { throw Error('blocked'); }, setItem: () => { throw Error('blocked'); } };
+  assert.equal(loadEffectMarks('1', broken), false);
+  assert.doesNotThrow(() => saveEffectMarks('1', true, broken));
 });

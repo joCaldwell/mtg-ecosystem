@@ -1,5 +1,5 @@
 import { createContext, useContext, type ReactNode } from 'react';
-import type { PlayAdapter, PlayCard, PlayFace, PlayMenuTarget, PlaySettings } from './play-model.ts';
+import type { PlayAdapter, PlayCard, PlayEffect, PlayFace, PlayMenuTarget, PlaySettings } from './play-model.ts';
 
 /** The drag payload type for table objects: a JSON array of handles. */
 export const PLAY_DRAG_TYPE = 'application/x-play-objects';
@@ -34,6 +34,11 @@ export interface PlayContextValue {
   /** How a card takes part in the effect the host lights: its source or a
    * card it applies to. Undefined while no effect is lit. */
   readonly lit?: ((id: string) => 'source' | 'target' | undefined) | undefined;
+  /** The effects marked on a card or a seat, while the host shows effect
+   * marks (PlaySettings.effectMarks). Table-wide effects are never here. */
+  readonly marks?: { readonly card: (id: string) => readonly PlayEffect[]; readonly seat: (id: string) => readonly PlayEffect[] } | undefined;
+  /** Shows the marks' tip for `effects` beside `element`; null hides it. */
+  readonly tip: (effects: readonly PlayEffect[] | null, element?: HTMLElement | null) => void;
 }
 
 export const PlayContext = createContext<PlayContextValue | null>(null);

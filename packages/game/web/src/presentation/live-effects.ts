@@ -1,4 +1,4 @@
-import type { PlayEffect, PlayEffectEnds } from '@multiverse/game-ui';
+import type { PlayEffect, PlayEffectEnds, PlayEffectMark } from '@multiverse/game-ui';
 import type { View } from './live-play.ts';
 
 /** Ongoing effects as core states them (CR 611, 613, 614, 615). */
@@ -66,7 +66,54 @@ export function liveEffect(effect: VisibleEffect, names: EffectNames): PlayEffec
     cards: (said.cards ?? []).map(card),
     seats: (said.players ?? []).map((player) => `seat:${player}`),
     ...(said.table ? { table: true } : {}),
+    mark: effectMark(effect),
   };
+}
+
+/** The glyph and tone an effect's mark takes, from its shape alone: whether
+ * it raises, lowers, locks, bans, shields, moves or permits. A shape with no
+ * clear direction is a neutral change mark. */
+export function effectMark(effect: VisibleEffect): PlayEffectMark {
+  const mark = (icon: PlayEffectMark['icon'], tone: PlayEffectMark['tone']): PlayEffectMark => ({ icon, tone });
+  switch (effect.effect) {
+    case 'regeneration_shield': return mark('shield', 'accent');
+    case 'prevent_damage': return mark('shield', 'good');
+    case 'activation_prohibition': return mark('lock', 'bad');
+    case 'move_replacement': return mark('shift', 'accent');
+    case 'additional_land_plays': return mark('plus', 'good');
+    case 'damage_cant_be_prevented': return mark('bolt', 'bad');
+    case 'play_permission': return mark('play', 'accent');
+    case 'player_restriction':
+      return effect.action === 'gain_life' ? mark('nolife', 'bad') : effect.action === 'win_game' ? mark('close', 'bad') : mark('shield', 'good');
+    case 'combat_prohibition': {
+      const rule = effect.restriction;
+      if (typeof rule === 'object' || rule === 'unlimited_blocks' || rule === 'cant_be_blocked' || rule === 'attack_as_though_no_defender') return mark('attack', 'good');
+      if (rule === 'attack_each_combat') return mark('attack', 'bad');
+      if (rule === 'assign_combat_damage_with_toughness') return mark('shift', 'neutral');
+      return mark('ban', 'bad');
+    }
+    case 'continuous': {
+      const ways = new Set(effect.changes.map(direction));
+      const [only] = ways;
+      if (ways.size !== 1) return mark('shift', 'neutral');
+      return only === 'up' ? mark('up', 'good') : only === 'down' ? mark('down', 'bad') : only === 'control' ? mark('link', 'accent') : mark('shift', 'neutral');
+    }
+  }
+}
+
+/** Which way one layer change moves its object, where that is plain. */
+function direction(change: Change): 'up' | 'down' | 'control' | 'other' {
+  switch (change.change) {
+    case 'power_toughness': {
+      const p = Number(change.power), t = Number(change.toughness);
+      if (!Number.isFinite(p) || !Number.isFinite(t)) return 'other';
+      return p >= 0 && t >= 0 && p + t > 0 ? 'up' : p <= 0 && t <= 0 && p + t < 0 ? 'down' : 'other';
+    }
+    case 'add_keywords': return change.keywords.length ? 'up' : 'other';
+    case 'remove_all_abilities': return 'down';
+    case 'controller': return 'control';
+    default: return 'other';
+  }
 }
 
 interface Said {
@@ -98,7 +145,7 @@ function effectBody(effect: VisibleEffect, names: EffectNames, source: string): 
       const scope = effect.affects;
       if (scope.scope === 'target') return { text: capital(requirement(effect.restriction, false)), ...one(scope.target) };
       const subject = scope.scope === 'creatures' ? 'Creatures' : 'Creatures without flying';
-      return { text: `${subject} ${requirement(effect.restriction, true)}`, affects: subject.toLowerCase(),
+      return { text: `${subject} ${requirement(effect.restriction, true)}`, affects: subject.toLowerCase(), table: true,
         ...(scope.scope === 'creatures' ? { cards: names.creatures() } : {}) };
     }
     case 'continuous': {
@@ -130,7 +177,7 @@ function effectBody(effect: VisibleEffect, names: EffectNames, source: string): 
     case 'player_restriction': {
       const every = names.players.length > 0 && names.players.every((player) => effect.players.includes(player));
       const action = playerAction(effect.action);
-      return every ? { text: `Players ${action}`, players: effect.players, affects: 'everyone' }
+      return every ? { text: `Players ${action}`, players: effect.players, affects: 'everyone', table: true }
         : { text: capital(action), players: effect.players, affects: playerList(effect.players, names) };
     }
     case 'damage_cant_be_prevented':

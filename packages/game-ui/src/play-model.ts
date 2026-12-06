@@ -5,7 +5,8 @@ import type { FitLane } from './play-fit.ts';
  * whatever it is allowed to show; the table reads no card text for meaning and
  * decides nothing about legality. Ids are opaque handles. */
 
-export type PlayIconName = 'poison' | 'energy' | 'experience' | 'rad' | 'monarch' | 'initiative' | 'tax' | 'plus' | 'minus' | 'close' | 'loyalty' | 'shield' | 'link' | 'day' | 'night' | 'eye' | 'attack' | 'target' | 'more' | 'token';
+export type PlayIconName = 'poison' | 'energy' | 'experience' | 'rad' | 'monarch' | 'initiative' | 'tax' | 'plus' | 'minus' | 'close' | 'loyalty' | 'shield' | 'link' | 'day' | 'night' | 'eye' | 'attack' | 'target' | 'more' | 'token'
+  | 'up' | 'down' | 'lock' | 'ban' | 'nolife' | 'bolt' | 'play' | 'shift';
 
 /** A count or total. A string is an exact value the host supplies, such as
  * an engine's arbitrary-precision decimal: shown as given, never stepped. */
@@ -319,6 +320,9 @@ export interface PlaySettings {
   readonly textCards: boolean;
   /** Which click performs a card's primary action. */
   readonly activation: 'click' | 'double';
+  /** Ongoing effects show as marks on their cards, beside their players'
+   * life and, for table-wide rules, on the board. Off unless the host sets it. */
+  readonly effectMarks?: boolean;
 }
 
 /** When an ongoing effect ends, for grouping: this turn, this combat, at a
@@ -350,6 +354,26 @@ export interface PlayEffect {
   readonly seats?: readonly string[];
   /** It applies to the whole table rather than to cards or players. */
   readonly table?: boolean;
+  /** How the effect shows as a mark: a glyph and whether it helps or hinders. */
+  readonly mark?: PlayEffectMark;
+}
+
+export interface PlayEffectMark {
+  readonly icon: PlayIconName;
+  readonly tone: 'good' | 'bad' | 'accent' | 'neutral';
+}
+
+/** One mark per glyph and tone, in first-seen order, holding its effects. */
+export function markGroups(effects: readonly PlayEffect[]): { readonly key: string; readonly mark: PlayEffectMark; readonly effects: readonly PlayEffect[] }[] {
+  const groups = new Map<string, { key: string; mark: PlayEffectMark; effects: PlayEffect[] }>();
+  for (const effect of effects) {
+    const mark = effect.mark ?? { icon: 'more', tone: 'neutral' };
+    const key = `${mark.icon}:${mark.tone}`;
+    const group = groups.get(key) ?? { key, mark, effects: [] };
+    group.effects.push(effect);
+    groups.set(key, group);
+  }
+  return [...groups.values()];
 }
 
 /** Effects by when they end, in display order: groups follow
