@@ -943,7 +943,7 @@ export type Node =
   | {
       choose: {
         body: Node;
-        chooser: PlayerExpr;
+        chooser: ChoiceBy;
         domain: ChoiceDomain;
         var: number;
       };
@@ -1992,6 +1992,21 @@ export type Domain =
       set: SetExpr;
     };
 /**
+ * Who settles a resolving [`Node::Choose`].
+ *
+ * This interface was referenced by `PublicManifest`'s JSON-Schema
+ * via the `definition` "ChoiceBy".
+ */
+export type ChoiceBy =
+  | {
+      by: "decision";
+      player: PlayerExpr;
+    }
+  | {
+      by: "random";
+      player: PlayerExpr;
+    };
+/**
  * CR 608.2d: what a resolving [`Node::Choose`] chooses from.
  *
  * This interface was referenced by `PublicManifest`'s JSON-Schema
@@ -2031,6 +2046,10 @@ export type ValueDomain =
   | {
       among: CardTypeName[];
       value: "card_type";
+    }
+  | {
+      called: boolean;
+      value: "coin";
     };
 /**
  * CR 205.2a: the card types a Commander object can have, including those
@@ -2389,6 +2408,7 @@ export type Capability =
   | "adventurer_v1"
   | "split_v1"
   | "transform_source_v1"
+  | "coin_flip_v1"
   | "counted_target_group_v1"
   | "event_trigger_v1"
   | "trigger_turn_history_v1"
