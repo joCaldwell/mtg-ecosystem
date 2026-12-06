@@ -1325,9 +1325,10 @@ pub fn records_decision(node: &Node) -> bool {
 /// does / doesn't" reads at `node`, with its address below `node`: the node
 /// itself, or the one decision step an `If` without an alternative
 /// performs when its condition holds ("If it's a permanent card, you may
-/// put it onto the battlefield. If you do, ..."). When that condition did
-/// not hold nothing was decided, and the read matches no decision: the
-/// player didn't take the action.
+/// put it onto the battlefield. If you do, ..."). A non-empty address
+/// means a condition guards the decision; when it did not hold nothing was
+/// offered, so the checker admits only a positive "does" read of such a
+/// step (`condition:guarded_decision_negative`).
 pub fn decided_step(node: &Node) -> Option<(&Node, &'static [u32])> {
     match node {
         node if records_decision(node) => Some((node, &[])),
