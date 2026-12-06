@@ -53,7 +53,8 @@ Saved playtest sessions stay readable across every phase: new fields get
 defaults, older sessions are migrated or explicitly restarted, never misread.
 
 3. **Live client on the table.** The live game renders on the shared table:
-   supplied candidates light up, a click casts or targets, and an action row
+   supplied candidates light up (mana-only sources don't), hover lists a card's
+   actions, a click casts or targets, and an action row
    above the hand holds the rest with a contextual Space action; attackers and
    blockers pair by clicking, and mana is paid by clicking sources or a
    confirmed auto-pay of core's advice. One top bar, as the playtester's: Back;

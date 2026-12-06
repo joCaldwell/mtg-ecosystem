@@ -4,7 +4,7 @@ import { effectBoard, panelNames, PlayEffects, PlayLog, PlayTable, TableAction, 
 import { bindingKey, type DecisionCompletion, type DecisionRequest, type Label, type Option } from '../../decisions/controls.ts';
 import { activateAnswer, adviceAt, answerText, autoPayMove, costText, finishAnswer, loadAdvice, paymentSources, paymentStack, poolText, startAutoPay, type AdviceRead, type Advise, type AutoPayRun, type PaymentSource } from '../../decisions/payment.ts';
 import { addYield, autoPass, autoPassStep, expireYields, priorityMoment, yieldHolds, yieldLabel, type PriorityStops, type PriorityYield } from '../../decisions/priority-stops.ts';
-import { admitsTablePick, chooseTablePick, draftedTablePicks, emptyTableDraft, offeredPass, onTableHandles, promptTableOptions, removeTablePick, seatHandle, tableAnswer, tableDraftError, tablePick, targetPrompt, type TableDraft, type TableOption } from '../../decisions/table-choice.ts';
+import { admitsTablePick, cardOffers, chooseTablePick, draftedTablePicks, emptyTableDraft, offeredPass, onTableHandles, optionText, promptTableOptions, removeTablePick, seatHandle, tableAnswer, tableDraftError, tablePick, targetPrompt, type TableDraft, type TableOption } from '../../decisions/table-choice.ts';
 import { draftedPairs, pairTablePick, subjectSlots, tablePairing, type PairEnd, type PairSlot, type TablePairing } from '../../decisions/table-pairing.ts';
 import type { CommandSnapshot, DecisionIntent } from '../../session/command.ts';
 import { liveDecisionBinding, originalDecisionIntent, type LiveDecisionDraft } from '../../session/live-decision.ts';
@@ -251,8 +251,10 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       const places = pick.ordered ? here.flatMap((option) => { const at = state.picks[0]?.indexOf(option.index) ?? -1; return at < 0 ? [] : [at + 1]; }) : [];
       // Each distinct candidate on this handle is one choice; a slot repeat is not.
       const count = new Set(here.map((option) => option.index)).size;
+      // A mana-only source stays clickable but unlit; the preview lists each action.
+      const { quiet, offers } = cardOffers(asked!, here);
       return { label: places.length ? `Order ${places.join(', ')}` : verbs.length === 1 ? verbs[0]! : `${here.length} choices`, picked,
-        ...(count > 1 ? { count } : {}) };
+        ...(count > 1 ? { count } : {}), ...(quiet ? { quiet } : {}), ...(offers.length ? { offers: offers.map(({ label, mana }) => ({ label, quiet: mana })) } : {}) };
     },
     choose: (id) => {
       if (run) return;
@@ -292,9 +294,8 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       form: <LiveDecision draft={draft} request={request} labels={labels} enabled={enabled} media={media} onIntent={onIntent} /> };
     const focused = state.focus ? offered(state.focus) : null;
     const picked = (option: TableOption) => state.picks[option.slot]?.includes(option.index) ?? false;
-    const named = (option: TableOption) => option.sourceName ? `${option.label} — ${option.sourceName}` : option.label;
     const button = (option: TableOption): RowAction => ({
-      id: String(option.index), label: named(option), disabled: !current, media: thumb(option.object, option.oracle),
+      id: String(option.index), label: optionText(option), disabled: !current, media: thumb(option.object, option.oracle),
       ...(pick.single ? {} : { pressed: picked(option) }), onSelect: () => take([option]),
     });
     const error = pick.single ? null : tableDraftError(asked, state.picks);
@@ -302,7 +303,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     // Each drafted pick has its own remove chip, so a click on a card can
     // add it again where core allows repeats.
     const chips = pick.single ? [] : draftedTablePicks(pick, state.picks).map(({ slot, position, option }): RowChip => {
-      const text = `${pick.ordered ? `${position + 1}. ` : ''}${named(option)}`;
+      const text = `${pick.ordered ? `${position + 1}. ` : ''}${optionText(option)}`;
       const of = targets?.names[slot];
       return { id: `remove:${slot}:${position}`, text, label: `Remove ${of ? `${of.toLowerCase()}: ` : ''}${text}`, title: of ? `${of}: ${text}` : text,
         disabled: !current,

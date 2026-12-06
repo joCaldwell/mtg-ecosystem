@@ -1244,13 +1244,58 @@ pub struct ConditionalModeCount {
     pub max: u32,
 }
 
-/// Mana added to the spell's total for its mode announcement (CR 601.2b,
+/// Cost added to the spell's total for its mode announcement (CR 601.2b,
 /// 601.2f, 702.42, 702.120).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "for", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ModeCost {
-    All { mana: ManaCost },
-    EachBeyondFirst { mana: ManaCost },
+    All { terms: Vec<CostTerm> },
+    EachBeyondFirst { terms: Vec<CostTerm> },
+}
+
+impl ModeCost {
+    pub fn validate_terms(terms: &[CostTerm]) -> Result<(), String> {
+        let refuse = |kind| Err(format!("cell:modal:mode_cost_term:{kind}"));
+        match terms {
+            [] => refuse("empty"),
+            [CostTerm::Mana { cost }] => {
+                if cost.generic.is_negative() || cost.colored.contains(&Color::C) {
+                    return refuse("mana");
+                }
+                Ok(())
+            }
+            [
+                CostTerm::Object {
+                    cost: ObjectCost::Chosen(cost),
+                },
+            ] => {
+                match cost.action {
+                    ChosenCostAction::Tap | ChosenCostAction::Sacrifice => {}
+                    ChosenCostAction::Discard => return refuse("discard"),
+                    ChosenCostAction::ExileFromGraveyard => return refuse("exile_from_graveyard"),
+                }
+                if cost.minimum_power.is_some() {
+                    return refuse("minimum_power");
+                }
+                if cost.another {
+                    return refuse("another");
+                }
+                if cost.count == 0 {
+                    return refuse("count");
+                }
+                if !cost.valid() {
+                    return refuse("filter");
+                }
+                Ok(())
+            }
+            [CostTerm::TapSource] => refuse("tap_source"),
+            [CostTerm::Object { .. }] => refuse("object_source"),
+            [CostTerm::PayLife { .. }] => refuse("pay_life"),
+            [CostTerm::RemoveSourceCounters { .. }] => refuse("remove_source_counters"),
+            [CostTerm::Loyalty { .. }] => refuse("loyalty"),
+            _ => refuse("multiple"),
+        }
+    }
 }
 
 impl ModalSpell {
@@ -1317,16 +1362,37 @@ impl ModalSpell {
         (min..=max).contains(&key.count_ones())
     }
 
-    pub fn selected_cost(&self, mask: u8) -> Option<(&ManaCost, u32)> {
-        match self.mode_cost.as_ref()? {
-            ModeCost::All { mana } if mask.count_ones() as usize == self.labels.len() => {
-                Some((mana, 1))
-            }
-            ModeCost::EachBeyondFirst { mana } if mask.count_ones() > 1 => {
-                Some((mana, mask.count_ones() - 1))
-            }
-            _ => None,
+    /// CR 601.2f–h, 700.2g, 707.10: the selected modes fix the terms on the
+    /// original cast. A copy inherits the announcement and pays nothing.
+    pub fn selected_cost_terms(&self, mask: u8, is_copy: bool) -> Result<Vec<CostTerm>, String> {
+        if is_copy {
+            return Ok(vec![]);
         }
+        let count = mask.count_ones();
+        let (terms, copies) = match self.mode_cost.as_ref() {
+            Some(ModeCost::All { terms }) if count as usize == self.labels.len() => (terms, 1),
+            Some(ModeCost::EachBeyondFirst { terms }) if count > 1 => (terms, count - 1),
+            _ => return Ok(vec![]),
+        };
+        let mut folded = terms.clone();
+        for term in &mut folded {
+            match term {
+                CostTerm::Mana { cost } if copies > 1 => {
+                    cost.generic.multiply(&Quantity::from(i64::from(copies)));
+                    cost.colored = cost.colored.repeat(copies as usize);
+                }
+                CostTerm::Object {
+                    cost: ObjectCost::Chosen(cost),
+                } => {
+                    cost.count = cost
+                        .count
+                        .checked_mul(copies)
+                        .ok_or("cell:modal:mode_cost_term:count")?;
+                }
+                _ => {}
+            }
+        }
+        Ok(folded)
     }
 }
 /// CR 118.3, 122.1, 602.2b: remove exactly this many counters from the source.
@@ -2334,14 +2400,35 @@ impl Definition {
             .hybrid_mana
             .iter()
             .any(|symbol| symbol.colors.contains(&HybridPayment::PayTwoLife));
-        if self.spell_programs().any(|p| {
-            p.additional_costs.len() + self.graveyard_costs.len() > 1
-                || phyrexian
-                    && (!p.additional_costs.is_empty()
-                        || self.retrace
-                        || self.has_graveyard_discard())
-        }) {
+        let may_order = |printed: &[CostTerm], mode: &[CostTerm]| {
+            let count = printed
+                .iter()
+                .chain(mode)
+                .filter(|term| !matches!(term, CostTerm::Mana { .. }))
+                .count();
+            count + self.graveyard_costs.len() > 1
+                || phyrexian && (count != 0 || self.retrace || self.has_graveyard_discard())
+        };
+        let modal_terms = self.modal_spell.iter().flat_map(|modal| {
+            modal.selections.iter().filter_map(|(&mask, program)| {
+                let terms = modal.selected_cost_terms(mask, false).ok()?;
+                Some((program, terms))
+            })
+        });
+        if self
+            .spell_programs()
+            .any(|p| may_order(&p.additional_costs, &[]))
+            || modal_terms
+                .clone()
+                .any(|(p, terms)| may_order(&p.additional_costs, &terms))
+        {
             set.insert(Capability::OrderCostsV1);
+        }
+        if modal_terms.flat_map(|(_, terms)| terms).any(|term| {
+            term.chosen_object()
+                .is_some_and(|cost| cost.action == ChosenCostAction::Tap)
+        }) {
+            set.insert(Capability::ChosenObjectCostV1);
         }
         if self.characteristics.subtypes == ["Vehicle"] {
             set.insert(Capability::VehicleV1);

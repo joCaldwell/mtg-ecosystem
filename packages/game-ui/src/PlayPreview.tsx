@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
-import { attachmentTree, type PlayCard, type PlayEffect } from './play-model.ts';
+import { attachmentTree, type PlayCandidate, type PlayCard, type PlayEffect } from './play-model.ts';
 import { PlayBadgeView, PlayFaceView } from './PlayCard.tsx';
 import { PlayEffectLines } from './PlayEffects.tsx';
 import styles from './PlayPreview.module.css';
@@ -22,7 +22,7 @@ export interface PreviewDock {
  * image, then the attached cards' names as chips: pointing at a chip shows
  * that card here, and `onHold` keeps the preview open meanwhile. It is not a
  * popover, so host shortcuts keep working on the hovered card. */
-export function PlayPreview({ card, dock, alternate, textOnly, effects, onHold, onMeasure }: {
+export function PlayPreview({ card, dock, alternate, textOnly, effects, offers, onHold, onMeasure }: {
   card: PlayCard;
   dock: PreviewDock;
   /** Show the other face (Shift held). */
@@ -30,6 +30,8 @@ export function PlayPreview({ card, dock, alternate, textOnly, effects, onHold, 
   textOnly: boolean;
   /** The table's ongoing effects: those on the shown card are listed. */
   effects?: readonly PlayEffect[] | undefined;
+  /** What choosing the card does now, as the host words it (PlayCandidate.offers). */
+  offers?: PlayCandidate['offers'];
   onHold?: ((held: boolean) => void) | undefined;
   /** The frame's rendered height while it shows `card` itself, before paint. */
   onMeasure?: ((height: number) => void) | undefined;
@@ -57,6 +59,9 @@ export function PlayPreview({ card, dock, alternate, textOnly, effects, onHold, 
         {down && <span className={styles.downMark}>Face-down</span>}
         {stats && (down || face === shown) && <span className={styles.stats}>{stats}</span>}
       </div>
+      {current === card && (offers?.length ?? 0) > 0 && <ul className={styles.offers} data-play-offers="">
+        {offers!.map((offer, i) => <li key={i} data-quiet={offer.quiet || undefined}>{offer.label}</li>)}
+      </ul>}
       {(counters.length > 0 || marks.length > 0) && <div className={styles.state}>
         {counters.map((badge) => <PlayBadgeView key={badge.key} badge={badge} />)}
         {marks.map((badge) => <PlayBadgeView key={badge.key} badge={badge} />)}

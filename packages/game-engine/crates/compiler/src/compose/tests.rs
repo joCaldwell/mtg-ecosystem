@@ -275,8 +275,12 @@ fn frozen_temporal_operands_carry_their_exact_window_and_fields() {
         panic!("triggered block");
     };
     let dragster = dragster.condition.as_deref().unwrap();
+    let query = turn_facts::lower(dragster, &|what| unsupported("condition", what))
+        .unwrap()
+        .unwrap()
+        .query;
     assert_eq!(
-        turn_facts::lower(dragster).unwrap().query.event,
+        query.event,
         kir::HistoryEvent::CombatDeclaration {
             role: kir::HistoryCombatRole::Either,
             participant: kir::Pred::source(),
@@ -285,10 +289,7 @@ fn frozen_temporal_operands_carry_their_exact_window_and_fields() {
             candidate: false,
         }
     );
-    assert_eq!(
-        turn_facts::lower(dragster).unwrap().query.window,
-        kir::HistoryWindow::Combat
-    );
+    assert_eq!(query.window, kir::HistoryWindow::Combat);
 
     let phase = condition(
         include_str!("../../../../tests/fixtures/cards/3029df1d-d02a-4fed-8ab4-000a2096f823.json"),
@@ -333,6 +334,94 @@ fn frozen_temporal_operands_carry_their_exact_window_and_fields() {
 /// CR 603.2 and 725.3: a source attack can read the monarch at match time.
 /// The opponent attack in Emberwilde Captain and cast events keep their
 /// located gate rejections.
+#[test]
+fn move_history_checks_the_shared_filter_and_route() {
+    let lower = |value| {
+        let clause = ast::Condition::deserialize(value).unwrap();
+        turn_facts::lower(&clause, &|what| unsupported("abilities.condition", what))
+    };
+    let mut archive = json!({
+        "condition": "zone-change-history", "event": "put-into-zone",
+        "subject": {
+            "match": "filter",
+            "filter": {"allOf": [{"anyOf": [{"types": ["artifact"]}, {"types": ["creature"]}]}]},
+            "comparison": {"op": "ge", "value": {"amount": "fixed", "value": 2}}
+        },
+        "from": {"zone": "battlefield"}, "to": {"zone": "graveyard", "owner": "any"},
+        "during": "last-turn"
+    });
+    // Both disjuncts are in one predicate over one move, even when the
+    // moving permanent has both types (CR 205.2b, 603.10a).
+    let check = lower(archive.clone()).unwrap().unwrap();
+    assert_eq!(check.query.window, kir::HistoryWindow::PreviousTurn);
+    assert_eq!(check.query.aggregate, kir::HistoryAggregate::Count {});
+    let kir::HistoryEvent::Move { from, to, object } = check.query.event else {
+        panic!("expected a single move query");
+    };
+    assert_eq!(
+        (from, to),
+        (kir::HistoryZone::Battlefield, kir::HistoryZone::Graveyard)
+    );
+    assert!(matches!(
+        object.0.as_slice(),
+        [kir::Atom::AnyOf { alternatives }] if alternatives.len() == 2
+    ));
+
+    archive["subject"]["filter"]["allOf"][0]["anyOf"][1]["status"] = json!(["tapped"]);
+    let Err(error) = lower(archive.clone()) else {
+        panic!("history cannot read whether the departing object was tapped");
+    };
+    assert_eq!(error.path, "abilities.condition");
+    assert!(
+        error
+            .reason
+            .ends_with("predicate needs facts absent from retained appearance: Tapped")
+    );
+
+    archive["to"]["owner"] = json!("your");
+    let Err(error) = lower(archive) else {
+        panic!("a graveyard owner's relationship is not the move actor");
+    };
+    assert_eq!(error.reason, "zone_change_history:route");
+}
+
+#[test]
+fn action_history_requires_an_unqualified_subject_and_exact_player_aggregate() {
+    let lower = |value| {
+        let clause = ast::Condition::deserialize(value).unwrap();
+        turn_facts::lower(&clause, &|what| unsupported("abilities.condition", what))
+    };
+    let mut archive = json!({
+        "condition": "player-action-history", "who": {"player": "an-opponent"},
+        "action": {"action": "discard", "what": {"cls": "card"}},
+        "comparison": {"op": "ge", "value": {"amount": "fixed", "value": 2}},
+        "during": "last-turn"
+    });
+    let check = lower(archive.clone()).unwrap().unwrap();
+    assert_eq!(check.query.window, kir::HistoryWindow::PreviousTurn);
+    assert_eq!(check.query.player, kir::HistoryPlayer::Opponents);
+    assert_eq!(
+        check.query.aggregate,
+        kir::HistoryAggregate::MaxCountPerPlayer {}
+    );
+    assert_eq!(
+        check.query.event,
+        kir::HistoryEvent::Discard { cycled: false }
+    );
+
+    archive["comparison"]["op"] = json!("eq");
+    let Err(error) = lower(archive.clone()) else {
+        panic!("a maximum cannot establish one player's exact count");
+    };
+    assert_eq!(error.reason, "player_action_history:per_player_count");
+
+    archive["action"]["what"]["types"] = json!(["creature"]);
+    let Err(error) = lower(archive) else {
+        panic!("a discard row cannot read its card's type");
+    };
+    assert_eq!(error.reason, "player_action_history:subject");
+}
+
 #[test]
 fn event_gates_read_designations_on_supported_events() {
     let creature = card(CardKind::Creature);

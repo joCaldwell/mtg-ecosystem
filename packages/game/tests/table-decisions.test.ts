@@ -3,7 +3,7 @@ import test from 'node:test';
 import type { Decision, Observation } from '@multiverse/game-server-sdk';
 import { adviceAt, autoPayMove, costText, loadAdvice, paymentSources, paymentStack, poolText, samePool, startAutoPay, type AdviceRead, type AutoPayMove, type AutoPayNow, type AutoPayRun, type PaymentAdviceResponse } from '../web/src/decisions/payment.ts';
 import { ALL_STOPS, addYield, autoPass, autoPassStep, expireYields, parseStops, priorityMoment, toggleStop, yieldHolds, type PriorityMoment, type PriorityStops, type PriorityYield } from '../web/src/decisions/priority-stops.ts';
-import { admitsTablePick, chooseTablePick, draftedTablePicks, emptyTableDraft, offeredPass, onTableHandles, promptTableOptions, removeTablePick, seatHandle, tableAnswer, tableDraftError, tablePick, targetPrompt, type TableDraft } from '../web/src/decisions/table-choice.ts';
+import { admitsTablePick, cardOffers, chooseTablePick, draftedTablePicks, emptyTableDraft, offeredPass, onTableHandles, optionText, promptTableOptions, removeTablePick, seatHandle, tableAnswer, tableDraftError, tablePick, targetPrompt, type TableDraft } from '../web/src/decisions/table-choice.ts';
 import { draftedPairs, pairTablePick, subjectSlots, tablePairing } from '../web/src/decisions/table-pairing.ts';
 import { seatHandle as tableSeat } from '../web/src/presentation/live-play.ts';
 import { loadStops, saveStops, stopsKey } from '../web/src/session/effects/priority-stops.ts';
@@ -50,6 +50,52 @@ test('priority lights castable cards, keeps pass in bar, routes unreachable/ambi
   assert.equal(tablePick(twoAb, labels, { candidates: [same, same, { text: 'Pass' }] }), null);
   assert.equal(offeredPass(twoAb), 2);
   assert.equal(offeredPass({ ...twoAb, reason: { reason: 'targets', specs: [] } as unknown as Decision['reason'] }), null);
+});
+
+test('a card glows unless every action it offers activates a mana ability; its hover lists each action, mana last', () => {
+  const mana = (object: string) => ({ candidate: 'action', action: { action: 'activate_mana', object } }) as const;
+  const ability = (object: string, index: number) => ({ candidate: 'action', action: { action: 'activate_ability', object, ability: { ability: 'printed', index } } }) as const;
+  const request: Decision = {
+    reason: { reason: 'priority' }, player: 0, token: 'glow',
+    candidates: [
+      { candidate: 'action', action: { action: 'pass' } },
+      mana('h-a'),
+      mana('b-c'), ability('b-c', 0),
+      ability('h-b', 0),
+      { candidate: 'action', action: { action: 'cast', card: 'h-b' } },
+    ],
+    shape: { shape: 'pick', slots: [{ role: { role: 'choice' }, subject: null, allowed: [0, 1, 2, 3, 4, 5], min: 1, max: 1, repeat: false }], rules: [] },
+  };
+  // h-a is painland-like: core's one candidate per mana source describes only
+  // its first ability, so that line would hide "{T}: Add {W} or {U}. …".
+  const painland = { text: 'Activate mana ability', source: { kind: 'mana_ability', oracle_id: 'p', text: '{T}: Add {C}.' } };
+  const ctx = { candidates: [{ text: 'Pass' }, painland, { text: 'Activate mana ability', source: { kind: 'mana_ability', oracle_id: 'o', text: '{T}: Add {C}.' } },
+    { text: 'Activate ability', source: { kind: 'activated', oracle_id: 'o', text: '{T}, Sacrifice a creature: Scry 1.' } },
+    { text: 'Activate ability' }, { text: 'Cast' }] } as never;
+  const pick = tablePick(request, labels, ctx)!;
+  const on = (handle: string) => cardOffers(request, pick.options.filter(o => o.handle === handle));
+  // Mana only: offered, unlit, listed quietly.
+  assert.deepEqual(on('h-a'), { quiet: true, offers: [{ label: 'Activate mana ability · Card A', mana: true }] });
+  // An ability says what it does, in the row and the hover alike.
+  assert.equal(optionText(pick.options.find(o => o.index === 3)!), 'Activate ability · Card C: {T}, Sacrifice a creature: Scry 1.');
+  // A mana source names no single ability unless two choices would read the same.
+  assert.equal(optionText(pick.options.find(o => o.index === 1)!), 'Activate mana ability · Card A');
+  assert.equal(optionText(pick.options.find(o => o.index === 2)!), 'Activate mana ability · Card C');
+  // A mana ability beside another ability: lit, the other listed first, each with the row's text.
+  const mixed = on('b-c');
+  assert.equal(mixed.quiet, false);
+  assert.deepEqual(mixed.offers.map(o => o.mana), [false, true]);
+  const row = (index: number) => optionText(pick.options.find(o => o.index === index)!);
+  assert.deepEqual(mixed.offers.map(o => o.label), [row(3), row(2)]);
+  // No mana ability: lit, every action listed in offered order.
+  assert.deepEqual(on('h-b'), { quiet: false, offers: [{ label: row(4), mana: false }, { label: row(5), mana: false }] });
+  assert.deepEqual(on('nothing'), { quiet: false, offers: [] });
+  // Outside priority a mana ability is the choice itself and stays lit.
+  assert.equal(cardOffers({ ...request, reason: { reason: 'mana', source: null } as unknown as Decision['reason'] }, pick.options.filter(o => o.handle === 'h-a')).quiet, false);
+  // A target or other choice lists no actions.
+  const target: Decision = { reason: { reason: 'targets', specs: [] } as unknown as Decision['reason'], player: 0, token: 't',
+    candidates: [{ candidate: 'object', object: 'h-a' }], shape: { shape: 'pick', slots: [{ role: { role: 'target', spec: 0 }, subject: null, allowed: [0], min: 1, max: 1, repeat: false }], rules: [] } };
+  assert.deepEqual(cardOffers(target, tablePick(target, labels, null)!.options), { quiet: false, offers: [] });
 });
 
 test('targets draft into slots, honor distinct/repeat/picked_at_most, and prompt names the next filled slot', () => {
