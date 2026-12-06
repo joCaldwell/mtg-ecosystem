@@ -53,6 +53,7 @@ impl ActionVerb {
 enum Quantity<'a> {
     Fixed(i64),
     X,
+    TwiceX,
     Hand,
     PerCounter(i64, &'a str),
     PerPlayer(i64),
@@ -66,6 +67,7 @@ impl<'a> From<&'a ast::Amount> for Quantity<'a> {
         match amount {
             Fixed(number) => Self::Fixed(number.value),
             X(_) => Self::X,
+            Twice(twice) if matches!(twice.of.as_ref(), X(_)) => Self::TwiceX,
             Product(product) => match product.factors.as_slice() {
                 [Fixed(factor), CounterCount(amount)] => match &*amount.counter {
                     ast::ObjectFilterCounterConstraintsItemCounter::CounterSpec(counter) => {
@@ -327,6 +329,11 @@ fn printed_quantity(action: &Action<'_>, tail: &[&str]) -> (Quantity<'static>, u
         if hand {
             return (Quantity::Hand, lead + 2);
         }
+    }
+    if let ["twice", "x", noun, ..] = tail
+        && *noun == verb.noun(false)
+    {
+        return (Quantity::TwiceX, 3);
     }
     if let [count, noun, ..] = tail {
         if *count == "x" && *noun == verb.noun(false) {

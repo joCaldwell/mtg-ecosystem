@@ -627,6 +627,7 @@ fn announce_ability(
         target_update: None,
         target_triggers: vec![],
         mode_mask: None,
+        mode_condition: None,
         hybrid_colors: vec![],
         cost_lock,
         selected_additional_costs: None,
