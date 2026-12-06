@@ -437,8 +437,8 @@ limitation that prevents it.
 From the repository root, run `scripts/pre-promotion-snapshot.mjs` inside the
 production container as UID 1000. It opens SQLite read-only, requires a claimed
 user 1, uploads to a unique `archive/pre-promotion/` key (outside pruned
-`backups/`) with overwrite protection and verifies the stored size. Keep the
-printed key; do not promote if it fails.
+`backups/`) with overwrite protection, verifies the stored size and deletes the local copy. Keep the
+printed key; never promote after failure.
 
 ```sh
 railway ssh --project 2c9c40a2-4b69-4d5e-a2c4-188a6f5894b8 --environment production --service deck-builder -- "setpriv --reuid=node --regid=node --init-groups node --input-type=module <<'JS'
