@@ -1417,7 +1417,12 @@ fn project_visible_object<H: Clone + Ord>(
             .collect(),
         restrictions,
         activation_ban,
-        token,
+        // CR 708.2a: the printed card a copy shows goes with identity, like
+        // `oracle_id` and `faces`.
+        token: token.map(|token| VisibleToken {
+            copied_oracle_id: token.copied_oracle_id.filter(|_| identified),
+            ..token
+        }),
         mana_ability_used,
         plus_one_counters: object.plus_one_counters.clone(),
         loyalty_counters: object.loyalty_counters.clone(),
@@ -1500,6 +1505,7 @@ fn object_core(
             name: token.definition.name.clone(),
             keywords: token.definition.keywords.clone(),
             mana_template,
+            copied_oracle_id: token.spec.copied_oracle_id().map(str::to_owned),
         })
     } else {
         None

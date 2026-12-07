@@ -548,6 +548,7 @@ fn treasure(mut object: VisibleObject) -> VisibleObject {
         mana_template: None,
         name: "Treasure".into(),
         keywords: vec![],
+        copied_oracle_id: None,
     });
     object
 }
