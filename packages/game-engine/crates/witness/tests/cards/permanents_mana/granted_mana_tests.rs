@@ -776,6 +776,41 @@ fn a_grant_keeps_its_id_when_an_earlier_grantor_leaves() {
     checked(&g);
 }
 
+/// CR 113.7a, 608.2h, 800.4a: an activated granted mana ability exists
+/// apart from its grant. Seat 1 owns the Cryptolith Rite that seat 0
+/// controls. Seat 0 taps Grizzly Bears for the Rite's granted mana, and
+/// seat 1 concedes while seat 0 chooses the color. The Rite leaves the
+/// game, and the activation still adds the chosen mana.
+#[test]
+fn a_granted_mana_activation_outlives_its_departed_grantor() {
+    let board = Board::new(catalog(), "granted-mana-witness")
+        .step(TurnStep::PrecombatMain)
+        .permanent_or_hand("Cryptolith Rite", 1, 0, false)
+        .permanent_or_hand("Grizzly Bears", 0, 0, false);
+    let mut g = Game::with_trace(board.libraries("Forest", 4).prepare(), TraceMode::Detailed);
+    Driver::request(&mut g, u64::MAX);
+    let (rite, bears) = (Driver::object(&g, 0), Driver::object(&g, 1));
+    assert_eq!(
+        g.granted_mana_abilities(bears)
+            .into_iter()
+            .map(|(key, _)| key)
+            .collect::<Vec<_>>(),
+        vec![grant_of(&g, 0)]
+    );
+    let answer = g.next_test_decision().activate_mana(bears);
+    Driver::answer(&mut g, u64::MAX, answer);
+    assert_eq!(Driver::request(&mut g, u64::MAX).candidates, any_color());
+
+    g.concede(PlayerId(1)).unwrap();
+    pick(&mut g, &any_color(), Candidate::Color { color: Color::G });
+    Driver::request(&mut g, u64::MAX);
+    assert!(!g.is_live(PlayerId(1)));
+    assert!(g.current(rite).is_err());
+    assert_eq!(pool(&g, 0), BTreeMap::from([(Color::G, 1.into())]));
+    assert!(g.current(bears).unwrap().tapped);
+    checked(&g);
+}
+
 /// CR 707.10, 111.1, 113.10a: Jin-Gitaxias copies a Chromatic Lantern
 /// spell, and the copy resolves into a noncreature token Lantern whose grant
 /// reaches the same lands. The token's published Oracle ID names no catalog
