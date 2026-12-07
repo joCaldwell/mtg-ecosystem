@@ -2046,10 +2046,19 @@ pub(crate) fn lower_creature_token(
             return Err(unsupported("effects.token.keywords", "repeated changeling"));
         }
     };
+    // CR 702.16a: a token's fixed-colour protection lowers through the
+    // printed creature's mapping (each colour an independent ability).
     let keywords = keywords
         .iter()
         .filter(|k| !changeling(k))
         .map(|k| {
+            if k.keyword == "protection" && crate::compose::keywords::parameters(k) == ["from"] {
+                return crate::compose::keywords::fixed_color_protection(
+                    CardKind::Creature,
+                    k.from.as_deref().unwrap_or_default(),
+                    None,
+                );
+            }
             if !crate::compose::keywords::bare(k) {
                 return Err(unsupported(
                     "effects.token.keywords",
@@ -2059,9 +2068,11 @@ pub(crate) fn lower_creature_token(
             KeywordAbility::deserialize(
                 serde::de::value::StrDeserializer::<serde::de::value::Error>::new(&k.keyword),
             )
+            .map(|k| vec![k])
             .map_err(|_| unsupported("effects.token.keywords", "unsupported keyword"))
         })
-        .collect::<Result<Vec<_>, _>>()?;
+        .collect::<Result<Vec<_>, _>>()?
+        .concat();
     let token = CreatureToken {
         additional_types,
         colors,

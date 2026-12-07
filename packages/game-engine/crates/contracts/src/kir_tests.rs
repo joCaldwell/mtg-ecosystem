@@ -4340,6 +4340,43 @@ fn an_announced_player_creates_tokens() {
     );
 }
 
+/// CR 702.16a: a creature token recipe may carry fixed-colour protection,
+/// which needs the printed keyword's capability; protection from each colour
+/// and from everything stay outside the recipe.
+#[test]
+fn a_creature_token_carries_fixed_color_protection() {
+    let centaur = |keywords| crate::CreatureToken {
+        additional_types: vec![],
+        colors: vec![Color::G],
+        subtypes: vec!["Centaur".into()],
+        all_creature_types: false,
+        power: 3.into(),
+        toughness: 3.into(),
+        keywords,
+    };
+    let node = Node::Do(Verb::CreateTokens {
+        controller: PlayerExpr::you(Context::Spell),
+        count: Amount::fixed(2),
+        token: TokenSpec::Creature {
+            spec: centaur(vec![KeywordAbility::ProtectionFromBlack]),
+        },
+        tapped: false,
+    });
+    let requirements = check(&node, &spell(&[])).unwrap();
+    assert!(
+        requirements
+            .capabilities
+            .contains(&Capability::FixedColorProtectionV1)
+    );
+    assert_eq!(requirements.capabilities, node_capabilities(&node));
+    for keyword in [
+        KeywordAbility::ProtectionFromEachColor,
+        KeywordAbility::ProtectionFromEverything,
+    ] {
+        assert!(centaur(vec![keyword]).validate().is_err());
+    }
+}
+
 /// CR 608.2c, 111.1: a token recipe is read at its exact node address, and
 /// only through nodes that perform their child at most once per resolution.
 /// A noncreature Treasure under `Optional` or `If` is addressable; a path

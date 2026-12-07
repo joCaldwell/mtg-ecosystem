@@ -850,7 +850,7 @@ impl CreatureToken {
             || self
                 .keywords
                 .iter()
-                .any(|k| k.basic_landwalk_type().is_some() || k.fixed_protection_color().is_some())
+                .any(|k| k.basic_landwalk_type().is_some())
             || self.keywords.contains(&KeywordAbility::Flash)
             || self.keywords.contains(&KeywordAbility::Indestructible)
             // CR 702.25a: a token recipe carries no flanking trigger.
