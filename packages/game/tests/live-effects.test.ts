@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { effectsPanel, effectsPanelAfter } from '../web/src/features/live/effects-panel.ts';
-import { effectMarksKey, effectsPanelKey, loadEffectMarks, loadEffectsPanel, saveEffectMarks, saveEffectsPanel } from '../web/src/session/effects/table-display.ts';
+import { effectMarksKey, effectsPanelKey, loadEffectMarks, loadEffectsPanel, loadCardMarks, loadRows, saveCardMarks, saveEffectMarks, saveEffectsPanel, saveRows } from '../web/src/session/effects/table-display.ts';
 import { changeText, condition, effectMark, fallback, liveEffect, nounPhrase, requirement, type EffectNames, type VisibleEffect } from '../web/src/presentation/live-effects.ts';
 
 // Synthetic structural samples: handles and names are placeholders, not card
@@ -126,6 +126,10 @@ test('every duration is said, with the current turn as "this"', () => {
   assert.deepEqual(ends({ duration: 'until_turn_of', player: 0 }), ['until', 'Until your next turn', 'until your next turn', false]);
   assert.deepEqual(ends({ duration: 'until_turn_of', player: 2 }), ['until', 'Until Seat 3’s next turn', 'until Seat 3’s next turn', false]);
   assert.deepEqual(ends({ duration: 'through_turn_of', player: 1, turn: 4 }), ['until', 'Through Seat 2’s next turn', 'through Seat 2’s next turn', false]);
+  assert.deepEqual(ends({ duration: 'until_step_of', player: 0, step: 'end' }), ['until', 'Until your next end step', 'until your next end step', false]);
+  assert.deepEqual(ends({ duration: 'until_step_of', player: 3, step: 'upkeep' }), ['until', 'Until Seat 4’s next upkeep', 'until Seat 4’s next upkeep', false]);
+  assert.deepEqual(ends({ duration: 'until_step_of', player: 1, step: 'beginning_of_combat' }),
+    ['until', 'Until Seat 2’s next beginning of combat', 'until Seat 2’s next beginning of combat', false]);
   assert.deepEqual(ends({ duration: 'as_long_as', pending: false, cond: { cond: 'satisfies', object: { ref: 'source' }, filter: [{ atom: 'tapped' }] } }),
     ['while', 'While Source Card is tapped', 'while Source Card is tapped', false]);
   assert.deepEqual(ends({ duration: 'as_long_as', pending: true, cond: { cond: 'satisfies', object: { ref: 'source' }, filter: [{ atom: 'untapped' }] } }),
@@ -389,4 +393,28 @@ test('effect marks are off by default and kept per account in this browser only'
   const broken = { getItem: () => { throw Error('blocked'); }, setItem: () => { throw Error('blocked'); } };
   assert.equal(loadEffectMarks('1', broken), false);
   assert.doesNotThrow(() => saveEffectMarks('1', true, broken));
+});
+
+test('battlefield rows are auto by default and kept per account', () => {
+  const store = new Map<string, string>();
+  const storage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => { store.set(k, v); } };
+  assert.equal(loadRows('1', storage), 'auto');
+  saveRows('1', 2, storage);
+  assert.equal(loadRows('1', storage), 2);
+  assert.equal(loadRows('2', storage), 'auto');
+  saveRows('1', 3, storage);
+  assert.equal(loadRows('1', storage), 3);
+  saveRows('1', 'auto', storage);
+  assert.equal(loadRows('1', storage), 'auto');
+});
+
+test('card marks show by default and the choice is kept per account', () => {
+  const store = new Map<string, string>();
+  const storage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => { store.set(k, v); } };
+  assert.equal(loadCardMarks('1', storage), true);
+  saveCardMarks('1', false, storage);
+  assert.equal(loadCardMarks('1', storage), false);
+  assert.equal(loadCardMarks('2', storage), true);
+  saveCardMarks('1', true, storage);
+  assert.equal(loadCardMarks('1', storage), true);
 });

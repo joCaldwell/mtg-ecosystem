@@ -204,7 +204,6 @@ fn grouped_members_heroes_keep_each_recipient_and_hit_through_restore() {
                     compiled(&[HEROES, AUTOMATON, JACE], false),
                     TurnStep::BeginningCombat,
                 )
-                .seats(3)
                 .permanent_or_hand("Heroes in a Half Shell", 0, 0, false)
                 .permanent_or_hand("Universal Automaton", 0, 0, false)
                 .permanent_or_hand("Universal Automaton", 0, 0, false)

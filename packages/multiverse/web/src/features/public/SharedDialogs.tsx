@@ -1,4 +1,4 @@
-// What a reader can do with a shared deck (spec §18.5): take its list as
+// What a reader can do with a shared deck (contract §18.5): take its list as
 // Archidekt text (no account needed), fork it into a deck of their own, or
 // compare it with one of their decks. Fork and compare need a session.
 

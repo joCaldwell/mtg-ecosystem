@@ -373,6 +373,7 @@ fn vision_skeins_commits_simultaneous_failed_draw_losses() {
         .library_card("Forest", 0)
         .library_card("Forest", 1)
         .library_card("Forest", 1)
+        .empty_libraries()
         .prepare();
     let mut game = Game::with_trace(prepared, TraceMode::Detailed);
     Driver::cast(&mut game, CardId(0));
@@ -528,7 +529,6 @@ fn verb_operands_damage_and_counters_share_the_death_event_power() {
         record!("6343cf6f-b1e3-49ce-8933-8fe6c9dc83f3"),
         record!("993e41e6-0643-4a1f-8ada-b7a4aae486d9"),
     ])
-    .seats(4)
     .permanent_or_hand("Stalking Vengeance", 0, 0, false)
     .permanent_or_hand("Kresh the Bloodbraided", 1, 1, false)
     .permanent_or_hand("Jackal Pup", 0, 0, false)
@@ -608,7 +608,6 @@ fn verb_operands_damage_and_counters_share_the_death_event_power() {
 #[test]
 fn verb_operands_damage_rechecks_hexproof_at_resolution() {
     let prepared = board(&[record!("24882fa2-3fe9-4c1b-aa3d-0e6488b9db27")])
-        .seats(4)
         .permanent_or_hand("Lightning Bolt", 0, 0, true)
         .permanent_or_hand("Heroic Intervention", 1, 1, true)
         .permanent_or_hand("Grizzly Bears", 1, 1, false)
@@ -648,7 +647,6 @@ fn verb_operands_damage_and_life_share_the_paid_sacrifice_object() {
         record!("84d47913-53ac-4d4d-bac3-bc0306d43e12"),
         record!("2d92a035-dd7a-4426-a8c0-f04e0b836dad"),
     ])
-    .seats(4)
     .permanent_or_hand("Bloodshot Cyclops", 0, 0, false)
     .permanent_or_hand("Disciple of Griselbrand", 0, 0, false)
     .permanent_or_hand("Grizzly Bears", 0, 0, false)
@@ -959,7 +957,6 @@ fn member_relative_damage_uses_the_printed_recipient_types() {
         ),
     ] {
         let prepared = board_with(&[raw], Some(&jace))
-            .seats(4)
             .permanent_or_hand(name, 0, 0, true)
             .permanent_or_hand("Mountain", 0, 0, false)
             .permanent_or_hand("Jace Beleren", 1, 1, false)
@@ -1072,7 +1069,6 @@ fn lane1_defender_set_drives_life_loss_and_damage() {
 #[test]
 fn lane1_target_hand_size_survives_departure_after_discard() {
     let prepared = board(&[record!("0d6507b0-c986-49d1-aea3-77b2cf2a7433")])
-        .seats(3)
         .permanent_or_hand("Borrowed Knowledge", 0, 0, true)
         .permanent_or_hand("Forest", 0, 0, true)
         .permanent_or_hand("Forest", 1, 1, true)
@@ -1142,7 +1138,6 @@ fn lane1_target_hand_size_survives_departure_after_discard() {
 #[test]
 fn lane1_filtered_graveyard_count_survives_departure_of_resolving_caster() {
     let mut setup = board(&[record!("1888b473-e26a-4882-ae18-5a0a6caee410")])
-        .seats(3)
         .permanent_or_hand("Immolating Gyre", 0, 0, true)
         .card("Unsummon", 0, 0, Zone::Graveyard { owner: PlayerId(0) })
         .card("Forest", 0, 0, Zone::Graveyard { owner: PlayerId(0) })

@@ -1,4 +1,4 @@
-// The deck as a list (spec §5): commanders first, then the groups in columns,
+// The deck as a list (contract §5): commanders first, then the groups in columns,
 // then the maybe list, then the tokens the deck makes. In review mode it
 // shows the deck as it would be if every pending item were accepted, drawn in
 // place rather than in a side list, so the owner judges a swap by what the

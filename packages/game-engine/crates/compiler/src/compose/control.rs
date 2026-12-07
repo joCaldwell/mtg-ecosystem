@@ -16,7 +16,7 @@
 //!   tapping a tapped permanent is impossible). Hidden hand and graveyard selection expresses the choice
 //!   in the selection's own bounds, as do private looks and public reveals.
 //! * CR 118.12a: a typed "unless [player] pays" sentence is
-//!   [`Node::UnlessPays`] for fixed mana, life or a single artifact discard.
+//!   [`Node::UnlessPays`] for mana, life or a single artifact discard.
 //! * CR 118.12, 608.2c: the typed "[player] may pay [cost]. If they
 //!   do/don't, ..." pair is [`Node::IfPays`] / [`Node::UnlessPays`] over
 //!   the next sentence.
@@ -240,6 +240,9 @@ pub(super) fn peel_at<'e>(effects: &'e [ast::Sentence], root: &str) -> Result<Pe
     let mut printed = effects.iter().enumerate().peekable();
     // The printed optional payment an "if you do/don't" sentence reads.
     let mut payment = None;
+    // CR 701.38a: after a vote, every sentence reads its tally and lowers
+    // inside it (`rules::verbs::vote`), keeping its own condition.
+    let mut voted = false;
     while let Some((index, sentence)) = printed.next() {
         if let Some((step, unless, named)) =
             paid_sentence(sentence, printed.peek().map(|(_, next)| *next))
@@ -266,6 +269,7 @@ pub(super) fn peel_at<'e>(effects: &'e [ast::Sentence], root: &str) -> Result<Pe
             return reject("sentence_shape");
         };
         let mut steps = Vec::with_capacity(sentence_steps.len());
+        let peeled_wraps = wraps.len();
         for (j, step) in sentence_steps.iter().enumerate() {
             peel_step(
                 step,
@@ -325,6 +329,30 @@ pub(super) fn peel_at<'e>(effects: &'e [ast::Sentence], root: &str) -> Result<Pe
                 format!("{root}/effects/{before}/steps/0"),
             );
         }
+        if voted {
+            if wraps.len() != peeled_wraps || payment.is_some() {
+                return reject("vote:reader_control");
+            }
+            if condition.is_some()
+                && !matches!(condition.as_deref(), Some(ast::Condition::VoteResult(_)))
+            {
+                return reject("vote:reader_condition");
+            }
+            let (steps, printed): (Vec<_>, Vec<_>) = steps.into_iter().unzip();
+            printed_steps.extend(
+                printed
+                    .into_iter()
+                    .enumerate()
+                    .map(|(j, step)| (core_index, j, step)),
+            );
+            printed_sentences.push(sentence);
+            let mut core = core_sentence(steps, bindings.clone())?;
+            core.condition = condition.clone();
+            core.condition_kind = *condition_kind;
+            sentences.push(core);
+            continue;
+        }
+        voted = condition.is_none() && matches!(sentence_steps.last(), Some(ast::Effect::Vote(_)));
         // CR 608.2c: where the condition is printed does not change it.
         if let Some(kind) = payment.take() {
             wraps.push(Wrap {
@@ -344,7 +372,11 @@ pub(super) fn peel_at<'e>(effects: &'e [ast::Sentence], root: &str) -> Result<Pe
                     if !unless {
                         return reject("condition:pays");
                     }
-                    if condition.multiplier.is_some() {
+                    if condition
+                        .multiplier
+                        .as_deref()
+                        .is_some_and(|amount| !matches!(amount, ast::Amount::Count(_)))
+                    {
                         return reject("payment_shape");
                     }
                     if bindings.as_ref().is_some_and(|bound| !bound.is_empty())
@@ -1129,8 +1161,8 @@ impl Site<'_> {
             // CR 118.12a: the named player's refusal applies the body.
             Kind::UnlessPays { path, condition } => Node::UnlessPays {
                 payer: self.payer(path, &condition.who, &node)?,
-                payment: payment(
-                    &condition.cost,
+                payment: self.condition_payment(
+                    condition,
                     path.strip_suffix("/condition")
                         .and_then(crate::references::payment_x),
                 )?,
@@ -1156,6 +1188,67 @@ impl Site<'_> {
                 }
             }
         })
+    }
+
+    /// CR 118.12a, 608.2h: a printed base and its per-member surcharge
+    /// form one generic price. The board count is relative to this effect,
+    /// even when the instruction asks another player to pay it.
+    fn condition_payment(
+        &self,
+        condition: &ast::ConditionPays,
+        x: Option<kir::Amount>,
+    ) -> Result<ResolutionCost, Failure> {
+        let (base, scaled, multiplier) = match condition.cost.as_slice() {
+            [ast::Cost::Mana(mana)]
+                if condition.multiplier.is_some() && mana.multiplier.is_none() =>
+            {
+                (None, mana, condition.multiplier.as_deref())
+            }
+            [ast::Cost::Mana(base), ast::Cost::Mana(scaled)]
+                if condition.multiplier.is_none() && base.multiplier.is_none() =>
+            {
+                (Some(base), scaled, scaled.multiplier.as_deref())
+            }
+            costs if condition.multiplier.is_none() => return payment(costs, x),
+            _ => return reject("payment_shape"),
+        };
+        let Some(ast::Amount::Count(count)) = multiplier else {
+            return reject("payment_shape");
+        };
+        let count = crate::operands::lower_count(count, self.context)?;
+        if x.is_some()
+            || !matches!(
+                &count,
+                kir::Amount::Count {
+                    set: SetExpr::Matching {
+                        zone: kir::ZoneExpr::Battlefield,
+                        ..
+                    }
+                }
+            )
+        {
+            return reject("payment_shape");
+        }
+        let factor = generic_mana(&scaled.symbols)?;
+        let scaled = if factor == Quantity::from(1) {
+            count
+        } else {
+            kir::Amount::Times {
+                factor,
+                of: Box::new(count),
+            }
+        };
+        let generic = match base {
+            Some(base) => kir::Amount::Sum {
+                terms: vec![kir::Amount::fixed(generic_mana(&base.symbols)?), scaled],
+            },
+            None => scaled,
+        };
+        Ok(ResolutionCost::mana(kir::ManaRequirement {
+            generic,
+            colored: vec![],
+            hybrid_mana: vec![],
+        }))
     }
 
     /// CR 608.2d: `chooser`'s optional `node`, or the one choice of hidden
@@ -1711,6 +1804,14 @@ fn single_card(what: &ast::ObjectRef, kind: &str, class: Option<ast::ObjectFilte
 /// CR 107.3: a mana payment whose first symbol is {X}.
 fn reads_x(costs: &[ast::Cost]) -> bool {
     matches!(costs, [ast::Cost::Mana(mana)] if mana.symbols.first().is_some_and(|symbol| symbol == "X"))
+}
+
+fn generic_mana(symbols: &[String]) -> Result<Quantity, Failure> {
+    let mana = crate::ingest::activation_mana(symbols, "compose.control")?;
+    if symbols.is_empty() || mana.x || !mana.hybrid.is_empty() || !mana.base.colored.is_empty() {
+        return reject("payment:mana_symbol");
+    }
+    Ok(mana.base.generic)
 }
 
 /// CR 118.12a: the cost of one resolution payment. CR 107.3, 608.2h: an {X}

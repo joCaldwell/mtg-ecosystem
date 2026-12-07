@@ -64,7 +64,9 @@ export function CardResult({ card, id, highlighted, onPick, onHighlight, end, fl
         {end}
       </span>
       {flags && <span className={styles.flags}>{flags}</span>}
-      {(!compact || highlighted) && text && <span className={note?.tone === "cut" ? styles.said : styles.text}>{text}</span>}
+      {/* A compact row keeps room for its text, shown only while highlighted,
+          so highlighting never moves the rows below. */}
+      {(compact || text) && <span className={note?.tone === "cut" ? styles.said : styles.text}>{text}</span>}
     </div>
   );
 }

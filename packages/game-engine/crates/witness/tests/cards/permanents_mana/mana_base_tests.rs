@@ -50,14 +50,13 @@ fn definition<'a>(catalog: &'a Catalog, name: &str) -> &'a Definition {
 
 /// Cards are numbered in order: `(name, controller, in hand)`.
 fn prepared(cards: &[(&str, u8, bool)]) -> Prepared {
-    prepared_with(2, LIFE, cards)
+    prepared_with(LIFE, cards)
 }
 
-fn prepared_with(seats: u8, life: i64, cards: &[(&str, u8, bool)]) -> Prepared {
-    let mut board = Board::new(catalog(), "w3-mana-base-private-witness")
-        .step(TurnStep::PrecombatMain)
-        .seats(seats);
-    for seat in 0..seats {
+fn prepared_with(life: i64, cards: &[(&str, u8, bool)]) -> Prepared {
+    let mut board =
+        Board::new(catalog(), "w3-mana-base-private-witness").step(TurnStep::PrecombatMain);
+    for seat in 0..4 {
         board = board.life(PlayerId(seat), if seat == 0 { life } else { LIFE }.into());
     }
     for (name, seat, hand) in cards {
@@ -429,7 +428,6 @@ fn mana_confluence_pays_one_life_for_any_color() {
 
     let mut board = Board::new(catalog(), "w3-mana-base-private-witness")
         .step(TurnStep::PrecombatMain)
-        .seats(2)
         .life(PlayerId(0), 0.into())
         .life(PlayerId(1), LIFE.into());
     board = board.permanent_or_hand("Mana Confluence", 0, 0, false);
@@ -563,7 +561,6 @@ fn spell_only_mana_cannot_pay_a_nested_activation() {
 #[test]
 fn nested_life_payment_that_empties_life_cancels_the_outer_activation() {
     let mut g = Game::new(prepared_with(
-        3,
         1,
         &[("Standing Stones", 0, false), ("Mana Confluence", 0, false)],
     ));
@@ -601,7 +598,6 @@ fn nested_life_payment_that_empties_life_cancels_the_outer_activation() {
 #[test]
 fn orchard_color_choice_emptied_by_concession_adds_no_mana() {
     let mut g = Game::new(prepared_with(
-        3,
         LIFE,
         &[("Exotic Orchard", 0, false), ("Mountain", 1, false)],
     ));
@@ -699,7 +695,6 @@ fn suspended_mana_rider_damage_keeps_the_payment_valid_in_snapshots() {
 #[test]
 fn unrelated_concession_keeps_the_mana_ability_choice() {
     let mut g = Game::new(prepared_with(
-        3,
         LIFE,
         &[("Yavimaya Coast", 0, false), ("Mountain", 2, false)],
     ));
@@ -1093,6 +1088,7 @@ fn activation_only_mana_keeps_a_payable_activation_in_the_environment_mask() {
             .permanent_or_hand("Drake Hatchling", 0, 0, false)
             .permanent_or_hand("Unsummon", 1, 1, true)
             .permanent_or_hand("Island", 1, 1, false)
+            .empty_libraries()
             .prepare(),
     );
     let hawker = Driver::object(&game, 0);

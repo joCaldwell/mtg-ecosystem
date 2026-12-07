@@ -1,4 +1,4 @@
-// Which stored commander facts may be drawn as decorative art (D21), and the
+// Which stored commander facts may be drawn as decorative art, and the
 // words that credit them. The server applies the same admission rule
 // (src/art.ts); the client checks again because deck and public states pass
 // card facts straight through.

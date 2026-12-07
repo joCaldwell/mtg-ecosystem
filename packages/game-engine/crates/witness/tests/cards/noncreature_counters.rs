@@ -38,7 +38,6 @@ fn board(records: &[&str]) -> Board {
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
     Board::new(catalog, "noncreature-counters")
         .step(TurnStep::PrecombatMain)
-        .seats(2)
         .seed([7; 32])
 }
 

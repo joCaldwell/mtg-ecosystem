@@ -151,7 +151,6 @@ fn object_roles_meglonoth_reads_counterpart_controller_now_or_on_departure() {
     use crate::token_controllers::{ACT_OF_AGGRESSION, aggression};
     for leaves in [false, true] {
         let mut b = with_records(&[MEGLONOTH, ACT_OF_AGGRESSION], TurnStep::BeginningCombat)
-            .seats(3)
             .permanent_or_hand("Grizzly Bears", 0, 0, false)
             .permanent_or_hand("Meglonoth", 1, 1, false)
             .permanent_or_hand("Act of Aggression", 2, 2, true)

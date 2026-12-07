@@ -1008,6 +1008,7 @@ fn admitted_effect(effect: &ast::Effect) -> bool {
                 | E::Simultaneous(_)
                 | E::Variant52(_)
                 | E::Variant99(_)
+                | E::Vote(_)
                 | E::Variant105(_)
                 | E::Variant111(_)
         ),
@@ -1153,6 +1154,7 @@ fn admitted_condition(condition: &ast::Condition) -> bool {
             | C::Remains(_)
             | C::Status(_)
             | C::TurnOf(_)
+            | C::VoteResult(_)
             | C::WasCast(_)
             | C::YouDo(_)
             | C::YouDont(_)
@@ -1205,6 +1207,7 @@ fn admitted_amount(amount: &ast::Amount) -> bool {
             | A::ThatMuch(_)
             | A::Twice(_)
             | A::Variant(_)
+            | A::VoteCount(_)
             | A::X(_)
     )
 }
@@ -2018,8 +2021,13 @@ fn refs(
 }
 
 /// Whether `path` lies in an instruction after the step at `step`: a later
-/// sentence, or a later step of its sentence.
+/// sentence, or a later step of its sentence. Within one mode the order is
+/// the mode's own sentences' (CR 700.2, 608.2c).
 fn after(step: &str, path: &str) -> bool {
+    let ((step_mode, step_local), (path_mode, path_local)) = (mode_split(step), mode_split(path));
+    if !step_mode.is_empty() && step_mode == path_mode {
+        return after(step_local, path_local);
+    }
     let sentence = |p: &str| Some(index(p.strip_prefix("/effects/")?)?.0);
     // Step indices from the sentence down: a later step, a member of a
     // later step, or the step itself; not a step before it or the group
@@ -2734,6 +2742,30 @@ impl<'a> Walker<'a> {
             return Ok("/trigger".to_owned());
         }
         let Some((prior, effect)) = self.paths.prior_quantity_step(path).map_err(no)? else {
+            // CR 601.2h, 602.2b: a chosen removal in the activation's
+            // printed costs has already paid its quantity when this first
+            // instruction reads it. The cost lowerer checks the bounds,
+            // source and counter kind of the accounted term.
+            if self.kind == "activated" && step_of(path).is_some_and(first_instruction) {
+                let mut removals = self.paths.nodes().filter_map(|(at, node)| {
+                    let (_, rest) = index(at.strip_prefix("/costs/")?)?;
+                    let ast::AbilityNode::Cost(ast::Cost::RemoveCounters(remove)) = node else {
+                        return None;
+                    };
+                    let ast::CostRemoveCountersCount::Amount(count) = remove.count.as_ref() else {
+                        return None;
+                    };
+                    (rest.is_empty() && matches!(count.as_ref(), ast::Amount::Chosen(_)))
+                        .then_some(at)
+                });
+                if let Some(cost) = removals.next() {
+                    return if removals.next().is_none() {
+                        Ok(cost.to_owned())
+                    } else {
+                        Err(no("amount:quantity:ambiguous"))
+                    };
+                }
+            }
             return Err(no("amount:quantity:unproved"));
         };
 
@@ -3734,7 +3766,10 @@ impl<'a> Walker<'a> {
         }
         // Later pronouns may name what this instruction introduced, or the
         // new object a moved one became (CR 400.7).
-        if step_of(path) == Some(path)
+        // A mode's sentence is an instruction of its own (CR 700.2).
+        let (_, local) = mode_split(path);
+        if !local.is_empty()
+            && step_of(local) == Some(local)
             && let Some(produced) = effect.and_then(evidence::produced)
         {
             // The instruction's objects replace what it named, which stays
@@ -5089,6 +5124,57 @@ mod tests {
             "/effects/0/steps/0",
             &mode(1, "/effects/0/steps/0/what")
         ));
+    }
+
+    #[test]
+    fn a_later_sentence_of_a_mode_names_what_its_earlier_sentence_moved() {
+        // Seize Opportunity's first mode (archived AST, R7 cut).
+        let exile = json!({"steps":[{"effect":"exile","what":{"ref":"library-cards",
+            "position":"top","count":{"amount":"fixed","value":2},
+            "of":{"zone":"library","owner":"your"}}}]});
+        let play = json!({"steps":[{"effect":"grant-play-permission",
+            "permission":{"who":{"player":"you"},"action":"play",
+                "what":{"ref":"that","filter":{"cls":"card"},"plural":true}},
+            "duration":{"duration":"end-of-your-next-turn"}}]});
+        let pump = json!({"steps":[{"effect":"pump","what":{"ref":"target",
+            "filter":{"types":["creature"]},"count":{"amount":"fixed","value":2},
+            "upTo":true,"selectionId":"line:2:4"},
+            "power":{"sign":1,"amount":{"amount":"fixed","value":2}},
+            "toughness":{"sign":1,"amount":{"amount":"fixed","value":1}},
+            "duration":{"duration":"end-of-turn"}}]});
+        let modal = |count: u32, options: Value| {
+            json!({"kind":"spell","effects":[{"steps":[{"effect":"modal",
+                "count":{"exactly":count},"options":options}]}]})
+        };
+        let mode = "/effects/0/steps/0/options/0";
+        // CR 400.7j, 608.2c: "those cards" are the exile's own objects.
+        let refs = test_refs(
+            modal(
+                1,
+                json!([{"effects":[exile.clone(), play.clone()]},{"effects":[pump.clone()]}]),
+            ),
+            false,
+        )
+        .unwrap();
+        assert!(refs.contains(&json!({
+            "path": format!("{mode}/effects/1/steps/0/permission/what"),
+            "ref": {"ref":"step-result","step":format!("{mode}/effects/0/steps/0"),"role":"objects"}
+        })), "{refs:#?}");
+        // CR 700.2, 700.2d: chosen together ("choose two"), a mode with no
+        // producer still reads no other mode's objects. This is our
+        // admission rule, not a rule of the game.
+        assert_eq!(
+            test_refs(
+                modal(
+                    2,
+                    json!([{"effects":[exile]},{"effects":[play]},{"effects":[pump]}])
+                ),
+                false
+            )
+            .unwrap_err()
+            .0,
+            "ref:unbound"
+        );
     }
 
     #[test]

@@ -54,9 +54,7 @@ fn catalog(extra: impl IntoIterator<Item = Definition>) -> Catalog {
 }
 
 fn board(catalog: Catalog, name: &str) -> Board {
-    Board::new(catalog, name)
-        .seats(2)
-        .step(TurnStep::PrecombatMain)
+    Board::new(catalog, name).step(TurnStep::PrecombatMain)
 }
 
 fn game(board: Board) -> Game {

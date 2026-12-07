@@ -1,5 +1,5 @@
 import { ColorIdentity, CardRef, DeckArt } from "../../mtg/index.ts";
-// A deck on a phone (spec §11.2): the same read-only composition as a shared
+// A deck on a phone (contract §11): the same read-only composition as a shared
 // page, fed by the owner's own deck, with its pending proposals drawn in place
 // and ruled on here. Accept and reject are the only writes a phone makes.
 // The deck store refetches on the live stream, so an agent's new proposal

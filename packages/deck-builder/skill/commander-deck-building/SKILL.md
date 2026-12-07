@@ -5,91 +5,70 @@ description: Method for working on Magic: The Gathering Commander decks through 
 
 # Commander deck building with the deck-builder app
 
-The app's own playbook (returned by `start_session`) holds the rules: what you
-may change, how cards are named, what to remember. This skill is method — how
-to do the work well once the rules are followed. Where the two disagree, the
-playbook wins.
+The app's playbook (returned by `start_session`) holds the rules; this skill is
+method. Where the two disagree, the playbook wins.
 
 ## Every session
 
-1. Call `start_session`. Read the profile and global memories before anything else.
-2. If it reports unread decisions, read them (`list_decisions` with `unreviewed_only`), write or revise memories for the ones that say something lasting, then `mark_decisions_reviewed`. Do this before proposing: a reason the owner gave yesterday may answer today's question.
-3. Work out which deck is meant. "This deck" is the focus. If nothing is in focus and the request is about a deck, ask or use the roster.
+1. Call `start_session`; read the profile and global memories first.
+2. If unread decisions exist, read them (`list_decisions` with `unreviewed_only`), write or revise memories for lasting takeaways, then `mark_decisions_reviewed` before proposing (a prior owner reason may already answer today's question).
+3. Identify the target deck: "this deck" is the focus; if nothing is in focus and a deck is meant, ask or use the roster.
 
 ## Evaluating a deck
 
-Read it with `get_deck`. Then answer these in order, from the oracle text in
-front of you, not from memory of the cards:
+Read it with `get_deck`. Answer in order from the oracle text in front of you, never from memory:
 
-1. **Does the list do what the brief says?** State the thesis in one sentence, then name the cards that carry it. If you cannot find enough, that is the finding. If the brief is empty, stop and help the owner write a thesis first.
-2. **How does it win?** Trace one line from an ordinary opening to a won game. Name the cards. If the line needs a specific card with no redundancy, say so.
-3. **Do the engines hold?** For each engine in the brief, the checks already say whether a piece is missing. Your part is redundancy: what happens when the key piece is removed.
-4. **Can it get there?** Read the computed state: lands, curve, slot deltas. Compare ramp and card advantage with what the plan costs. Do not recount; quote the app's numbers.
-5. **Can it survive and interact?** Count is the app's; judgement about whether the interaction answers what this owner's table plays is yours, and their profile and memories tell you about that table.
-6. **What works against the deck?** Look for cards that undo an engine or hand symmetry back.
+1. **Does the list match the brief?** State the thesis in one sentence and name the cards carrying it; if too few exist, that is the finding. If the brief is empty, help write a thesis first.
+2. **How does it win?** Trace one line from an ordinary opening to a win, naming the cards; flag single-card lines with no redundancy.
+3. **Do the engines hold?** Checks report missing pieces; judge redundancy when the key piece is removed.
+4. **Can it get there?** Read computed lands, curve and slot deltas against the plan's cost. Never recount; quote the app's numbers.
+5. **Can it survive and interact?** Counts are the app's; judge whether interaction answers the owner's table using profile and memories.
+6. **What works against the deck?** Flag cards that undo an engine or break symmetry against you.
 
-Report the two or three findings that matter most. Then propose changes for
-those, not a general tune-up.
+Report the two or three findings that matter most and propose changes for those, not a general tune-up.
 
 ## Proposing changes
 
-- Size the proposal to the request. "Fix the mana" is the mana. "Rebuild around this" on a Paper deck is a reason to suggest forking, not a sixty-item proposal.
-- Search in the deck's context (`search_cards` with `deck`) so results respect its colour identity and arrive with the owner's prior decisions on each card.
-- For each add, decide what it replaces. A deck at 100 needs a cut for every add; group the pair when the argument for one depends on the other.
-- Write each reason so it stands alone when read in the app, away from this conversation: what the card does here, quoting the clause, and what it is better than.
-- Check the result of `propose_changes`. It shows what the app already knows about those cards. If a prior decision contradicts your reason, say so to the owner at once.
+- Size the proposal to the request ("fix the mana" is only mana; a full Paper rebuild suggests forking, not a 60-item proposal).
+- Search in deck context (`search_cards` with `deck`) so results respect colour identity and include prior decisions.
+- Pair each add with its cut at 100 cards; group pairs whose arguments depend on each other.
+- Write standalone reasons readable in the app away from chat: what the card does here (quoting the clause) and what it beats.
+- Inspect `propose_changes` output; if a prior decision contradicts your reason, tell the owner immediately.
 
 ## Comparing sources and keeping proposals current
 
-Use `compare_deck_sources` with the target and every source deck together, and
-read its `shared_cards`, `remaining_cards`, evidence, unknown quantities and
-computed totals. Use `apply_source_tags` with all observed revisions when the owner
-asks to label sources. Source membership is a reuse candidate, not proof that a
-physical copy is free; `Have` records ownership, `Keep` records preference, and
-unknown ownership stays unresolved. Record evidence with `record_ownership` only
-when the owner has supplied it.
+Call `compare_deck_sources` with the target and all source decks together; read `shared_cards`, `remaining_cards`, evidence, unknown quantities and computed totals. Use `apply_source_tags` with all observed revisions when asked to label sources. Source membership is a reuse candidate, not proof of a free physical copy; `Have` records ownership, `Keep` records preference, and unknown ownership stays unresolved. Call `record_ownership` only with owner-supplied evidence.
 
-When a package leaves the list, inspect engine findings and pending proposals and
-propose related brief repairs in one `propose_document_changes` group. If the plan
-changes again, amend the whole group, carrying forward every still-needed change,
-and withdraw abandoned drafts. Read `list_proposals` to verify one current plan
-remains.
+When a package leaves the list, check engine findings and pending proposals, proposing related brief repairs in one `propose_document_changes` group. If the plan changes again, amend the whole group carrying forward every still-needed change, withdraw abandoned drafts, and verify with `list_proposals` that one current plan remains.
 
 ## Building from a commander
 
-1. Look the commander up (`get_cards`). Read what it actually does.
-2. Agree a thesis with the owner in a sentence or two, and their constraints: power level, budget, anything the profile already answers.
-3. `create_deck` with the commander and the thesis. It is Theorycrafted: you edit its cards directly; the supplied thesis is a proposal.
-4. `define_slots` with targets that fit this plan. Typical starting points for a 100-card deck are roughly 36–38 lands, 10–12 ramp, 10 card advantage, 10 interaction, with the rest carrying the thesis; adjust to the curve and say why.
-   File the principal purpose as `slot`, and additional purposes as `secondary_slots`. Targets count primary assignments only; read the app's separate secondary coverage before deciding a role is missing. Tags track where cards come from, ownership, assembly and status, rather than card purposes.
-5. Fill slot by slot with `edit_cards`, searching per slot. After each batch read the returned counts and checks, and steer by them.
-6. When the Theorycrafted deck is at 100 with no check problems, walk the owner through it by slot and record engines with `propose_brief_edit`.
+1. Look up the commander (`get_cards`) and read what it actually does.
+2. Agree a 1–2 sentence thesis and constraints (power level, budget, profile defaults).
+3. `create_deck` with commander and thesis (starts Theorycrafted: edit cards directly; thesis becomes a proposal).
+4. `define_slots` fitting the plan (typical 100-card starting point: ~36–38 lands, 10–12 ramp, 10 card advantage, 10 interaction, rest thesis; adjust to curve and say why). File primary purpose in `slot` and extra purposes in `secondary_slots`. Targets count primary only; check secondary coverage before calling a role missing. Use tags for sourcing, ownership, assembly and status, not purposes.
+5. Fill slot by slot with `edit_cards`, searching per slot and steering by returned counts and checks.
+6. At 100 cards with clean checks, walk the owner through by slot and record engines via `propose_brief_edit`.
 
 ## Reworking a deck the owner wants to keep
 
-Fork it (`fork_deck`): the Theorycrafted fork keeps the parent's list, brief and
-memories. Change its thesis first, then the cards, and summarise with
-`compare_decks`, which shows what changed from the parent.
+`fork_deck` creates a Theorycrafted fork keeping list, brief and memories. Change its thesis first, then cards, and summarise changes with `compare_decks`.
 
 ## What should I build next
 
-1. `player_stats` for what they build: colours, commander types, curve, the cards they reuse.
-2. The profile and global memories for what they enjoy and avoid.
-3. Offer two or three directions that differ from each other: one that deepens something they clearly like, one that fills a gap (a colour or play pattern absent from the stats), each with a commander you have looked up and read.
-4. Say which you would pick and why. Offer to draft the one they choose.
-
-Do not recommend a commander you have not read with `get_cards` in this
-conversation.
+1. Read `player_stats` (colours, commander types, curve, reused cards) plus profile and global memories.
+2. Offer 2–3 distinct directions — one deepening what they like, one filling a gap — each with a commander you read via `get_cards` in this conversation (never recommend an unread commander).
+3. Say which you would pick and why; offer to draft their choice.
 
 ## Tidying memories
 
-When a scope is over budget, or the owner asks:
+When a scope is over budget or requested:
 
-1. Read the whole scope with `search_memories` (include retired only if history matters).
-2. Merge memories that say the same thing: supersede one with the combined text, retire the others.
-3. Supersede what a later decision has changed.
-4. Promote to global what has now shown up in several decks.
-5. Where a cluster has settled into something durable, propose folding it into the profile or the brief, and retire the memories once the owner accepts.
-6. Leave the owner's own memories alone. If one looks out of date, say so.
+1. Read the scope with `search_memories` (include retired only if history matters).
+2. Merge duplicates: supersede one with combined text, retire the rest.
+3. Supersede memories changed by later decisions.
+4. Promote cross-deck patterns to global.
+5. Propose folding settled clusters into profile or brief, retiring those memories once accepted.
+6. Never edit the owner's own memories; flag any that look out of date.
 
 Tell the owner what you merged and retired.

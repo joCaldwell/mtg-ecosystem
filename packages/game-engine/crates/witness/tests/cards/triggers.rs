@@ -31,6 +31,8 @@ mod event_alternatives;
 mod event_gates;
 mod graveyard_entry;
 mod grouped_members;
+mod intervening_counters;
+mod intervening_departures;
 mod intervening_history;
 mod intervening_reads;
 mod keyword_triggers;
@@ -41,7 +43,9 @@ mod own_cast;
 mod pending_death_watches;
 mod pending_step_watches;
 mod performed_reflexives;
+mod phyrexian_totem;
 mod resolution_triggers;
+mod resolving_damage_sources;
 mod resolving_life_gain;
 mod self_entry_mana;
 mod simultaneous_occurrences;
@@ -67,7 +71,7 @@ const GRAVE_TITAN: &str = record!("f3abd4d1-a975-4e85-8684-aa0fce029670");
 const ICHOR_WELLSPRING: &str = record!("5b5ef43b-13fd-4461-8d2d-18be65e9a790");
 const IVORY_CRANE_NETSUKE: &str = record!("ab151429-0890-4231-a3a7-34e8455dac70");
 
-/// A two-seat board at `step` whose catalog adds `cards`, each compiled
+/// A four-seat board at `step` whose catalog adds `cards`, each compiled
 /// from frozen source to `Executes` only.
 fn board(cards: &[&str], step: TurnStep) -> Board {
     board_with(compiled(cards, true), step)
@@ -89,11 +93,9 @@ fn compiled(cards: &[&str], executes_only: bool) -> Vec<Definition> {
         .collect()
 }
 
-/// A two-seat board at `step` whose catalog adds `definitions`.
+/// A four-seat board at `step` whose catalog adds `definitions`.
 fn board_with(definitions: Vec<Definition>, step: TurnStep) -> Board {
-    Board::new(catalog_with(definitions), "r4-trigger-witness")
-        .step(step)
-        .seats(2)
+    Board::new(catalog_with(definitions), "r4-trigger-witness").step(step)
 }
 
 fn catalog_with(definitions: Vec<Definition>) -> Catalog {
@@ -567,7 +569,6 @@ fn lagonna_band_elder_counts_enchantments_twice() {
 fn shattered_angel_keeps_its_trigger_when_the_lands_controller_concedes() {
     let prepared = prepare(
         board(&[SHATTERED_ANGEL], TurnStep::PostcombatMain)
-            .seats(3)
             .permanent_or_hand("Shattered Angel", 0, 0, false)
             .permanent_or_hand("Forest", 1, 1, true),
     );

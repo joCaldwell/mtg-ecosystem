@@ -48,6 +48,7 @@ mod tap;
 mod target_group;
 mod tokens;
 mod transform;
+mod vote;
 
 /// What every verb lowerer reads besides its own step.
 pub(crate) struct StepCx<'a> {
@@ -527,6 +528,7 @@ fn pilot_amount_relative(
         ast::Amount::Fixed(number) if number.value >= 0 => Ok(Amount::fixed(number.value)),
         ast::Amount::X(_) => Ok(cx.bound_x().unwrap_or_else(Amount::announced_x)),
         ast::Amount::DiceResult(result) => crate::operands::read_die_result(result),
+        ast::Amount::VoteCount(count) => crate::operands::read_vote_count(&count.choice),
         ast::Amount::ThatMuch(_) => card_result::counted(cx, amount),
         ast::Amount::Plus(sum) => Ok(Amount::Sum {
             terms: vec![
@@ -900,6 +902,22 @@ pub(crate) fn append_spell_effects(
                     return Err(unsupported("bindings", "unconsumed count binding"));
                 }
                 let instruction = coin::lower(&mut cx, s, last, |branch, slots, effects| {
+                    append_spell_effects(branch, effects, block, slots, scope, context, vars)
+                })?;
+                program.instructions.push(instruction);
+                crate::references::lowered(s, program.instructions.len() - 1);
+                at += 1;
+                continue;
+            }
+            // CR 701.38a: a vote encloses every later sentence of its
+            // block, the readers of its tally.
+            if matches!(s, ast::Effect::Vote(_)) {
+                if at + 1 != sentence.steps.len() || reads(at..at + 1) {
+                    return Err(step("vote", "following_steps"));
+                }
+                let rest = &effects[effects.len() - sentences.len()..];
+                sentences.by_ref().for_each(drop);
+                let instruction = vote::lower(&mut cx, s, rest, |branch, slots, effects| {
                     append_spell_effects(branch, effects, block, slots, scope, context, vars)
                 })?;
                 program.instructions.push(instruction);
@@ -1294,6 +1312,12 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
         pilot_player(cx, chooser)?;
         let copy = crate::references::copied(s, copy);
         return lower_step(cx, &copy);
+    }
+    // CR 608.2c, 608.2h: an operand that names the member of the
+    // instruction's player group reads each member in turn.
+    if let Some((group, path)) = for_each::named_member(cx, s) {
+        let players = pilot_player(cx, group)?;
+        return for_each::member_loop(cx, &path, players, |cx, _| lower_step(cx, s));
     }
     use ast::Effect as E;
     let name = s.tag();

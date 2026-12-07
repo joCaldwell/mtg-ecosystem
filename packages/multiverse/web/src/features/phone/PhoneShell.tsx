@@ -1,4 +1,4 @@
-// The phone shell (spec §11.2, D17): below 720 px the signed-in app reads and
+// The phone shell (contract §11): below 720 px the signed-in app reads and
 // rules. A top bar instead of the sidebar, and only the deck list, a deck, and
 // the inbox; every other screen says to open it on a larger screen.
 

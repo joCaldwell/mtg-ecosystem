@@ -41,8 +41,9 @@ impl RulesTxn {
         &mut self,
         a: ManaActivation,
         color: Option<Color>,
+        costs: &[Actual],
     ) -> Result<(), String> {
-        resolve_mana_ability(self, a, color)
+        resolve_mana_ability(self, a, color, costs)
     }
 
     /// CR 106.4, 106.6: credit actual units with their already bound rule
@@ -181,10 +182,27 @@ fn mana_count(
         .count()
 }
 
+enum ManaCountSource<'a> {
+    Live(Option<ObjectId>),
+    Settled {
+        receipt: &'a ManaActivationReceipt,
+        costs: &'a [Actual],
+    },
+}
+
 fn immediate_mana_count(
     txn: &RulesTxn,
     player: PlayerId,
     source: Option<ObjectId>,
+    operand: &Amount,
+) -> Result<Quantity, String> {
+    read_immediate_mana_count(txn, player, ManaCountSource::Live(source), operand)
+}
+
+fn read_immediate_mana_count(
+    txn: &RulesTxn,
+    player: PlayerId,
+    source: ManaCountSource<'_>,
     operand: &Amount,
 ) -> Result<Quantity, String> {
     match operand {
@@ -200,11 +218,42 @@ fn immediate_mana_count(
             object: Ref::Source,
             counter: Some(counter),
         } => {
-            let source = source.ok_or("source-counter mana requires its source")?;
-            Ok(txn.current(source)?.counter_count(counter))
+            match source {
+                // CR 400.7, 608.2h: only the committed departure member
+                // knows the source as it last existed on the battlefield.
+                ManaCountSource::Settled { receipt, costs } if receipt.sacrificed => {
+                    let mut departures = costs.iter().filter_map(|actual| {
+                        let (before, _) = actual.departure()?;
+                        (before.object == receipt.source.object).then_some(before)
+                    });
+                    let before = departures.next().ok_or("missing mana source departure")?;
+                    if departures.next().is_some() {
+                        return Err("duplicate mana source departure".into());
+                    }
+                    Ok(before.counter_balance(Some(counter)))
+                }
+                ManaCountSource::Settled { receipt, .. } => {
+                    Ok(txn.current(receipt.source.object)?.counter_count(counter))
+                }
+                ManaCountSource::Live(source) => {
+                    let source = source.ok_or("source-counter mana requires its source")?;
+                    Ok(txn.current(source)?.counter_count(counter))
+                }
+            }
         }
+        Amount::Var {
+            of:
+                Ref::CostResult {
+                    role: mtg_contracts::kir::StepRole::Amount,
+                },
+        } => match source {
+            ManaCountSource::Settled { receipt, .. } => receipt.counter_removal.as_ref(),
+            ManaCountSource::Live(_) => None,
+        }
+        .map(|removal| removal.count.clone())
+        .ok_or("missing settled mana counter removal".into()),
         Amount::Times { factor, of } => {
-            let mut count = txn.immediate_mana_count(player, source, of)?;
+            let mut count = read_immediate_mana_count(txn, player, source, of)?;
             count.multiply(factor);
             Ok(count)
         }
@@ -261,9 +310,16 @@ fn resolve_mana_ability(
     txn: &mut RulesTxn,
     a: ManaActivation,
     color: Option<Color>,
+    costs: &[Actual],
 ) -> Result<(), String> {
+    let receipt = a.paid.as_deref().ok_or("unpaid mana ability")?;
     let units = txn.mana_production_units(a.player, &a.ability.production, color, |count| {
-        txn.immediate_mana_count(a.player, Some(a.source), count)
+        read_immediate_mana_count(
+            txn,
+            a.player,
+            ManaCountSource::Settled { receipt, costs },
+            count,
+        )
     })?;
     txn.produce_mana_units(a, units)
 }
@@ -965,7 +1021,7 @@ fn revalidate_mana_departure(txn: &mut RulesTxn) -> Result<(), String> {
     {
         let a = ManaActivation::clone(activation);
         txn.rules_mut().pending = None;
-        return txn.resolve_mana_ability(a, None);
+        return txn.resolve_mana_ability(a, None, &[]);
     }
     if let Frame::ManaTrigger { mana } = &txn.state.rules.frame
         && txn.mana_child_departed(mana)?
@@ -1011,6 +1067,10 @@ fn validate_nested_mana_frame(txn: &RulesTxn, frame: &Frame) -> Result<(), Strin
             || (a.stage == ManaStage::Color) != a.paid.is_some()
             || !a.hybrid_bound()
             || (a.stage == ManaStage::Order) != a.order.is_some()
+            || (a.ability.costs.chosen_counter_removal().is_some()
+                && (!matches!(a.stage, ManaStage::CounterCount | ManaStage::Order)
+                    || !a.receipts.is_empty()))
+            || (a.stage == ManaStage::CounterCount && txn.permanent_mana_request(a)?.is_none())
             || (a.stage == ManaStage::TapObject)
                 != (a.ability.costs.chosen().is_some() && a.paid.is_none() && a.order.is_none())
             || (a.stage != ManaStage::TapObject && !a.chosen_prefix.is_empty())

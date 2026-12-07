@@ -1378,19 +1378,108 @@ pub(super) fn intervening(
         };
         unsupported("abilities.condition", format!("intervening_if:{what}"))
     };
+    let you = PlayerExpr::you(Context::Triggered);
     let set = |filter: &ast::ObjectFilter, controller: Option<PlayerExpr>| {
-        trigger_set(filter, controller, || reject("counted_set"))
+        condition::public_set(filter, &you, controller, || reject("counted_set"))
+    };
+    let event_role = |what: &ast::ObjectRef| {
+        use crate::resolution::{RefEntry, ResolvedRef, object_role};
+        let crate::references::Resolved {
+            entry: RefEntry::Ref(entry),
+        } = crate::references::object(what)?
+        else {
+            return None;
+        };
+        if entry.scope.is_none()
+            && let ResolvedRef::EventObject(event) = *entry.r#ref
+        {
+            return object_role(&event.role);
+        }
+        None
+    };
+    let roles = crate::operands::EventRoles::of(pattern);
+    let source = |what: &ast::ObjectRef| {
+        crate::references::names_source(what)
+            || (matches!(what, ast::ObjectRef::It(_))
+                && event_role(what).is_some_and(|role| roles.source_object(role)))
+    };
+    // CR 603.4, 603.10a, 608.2h: present tense can read the battlefield
+    // source, including an event pronoun proved to name that source in every
+    // alternative. Past tense can read the accounted object's departure facts.
+    let object = |_: &str, what: &ast::ObjectRef, previous: bool| {
+        if previous {
+            return event_role(what)
+                .map(|role| kir::Ref::EventObject { role })
+                .ok_or_else(|| reject("is_filter:event_object"));
+        }
+        if !source(what) {
+            return Err(reject("is_filter"));
+        }
+        if pattern.functioning_zone() != Some(mtg_contracts::FunctioningZone::Battlefield) {
+            return Err(reject("source_zone"));
+        }
+        Ok(kir::Ref::Source)
+    };
+    let trigger_leaf = |path: &str, clause: &ast::Condition| {
+        if let Some(leaf) = leaf
+            && let Some(cond) = leaf(path, clause)?
+        {
+            return Ok(Some(cond));
+        }
+        // CR 122.1–2, 603.4: a standalone counter comparison measures the
+        // object this condition binds, including its past appearance.
+        if let ast::Condition::IsFilter(is) = clause
+            && let Some([constraint]) = is.filter.counter_constraints.as_deref()
+            && crate::operands::present_fields(&is.filter) == ["counter_constraints"]
+        {
+            let object = object(&format!("{path}/what"), &is.what, is.time.is_some())?;
+            let (counter, cmp, value) =
+                crate::operands::lower_counter_comparison(constraint, "intervening_if")
+                    .map_err(|_| reject("counter_comparison"))?;
+            return Ok(Some(kir::Cond::Compare {
+                left: kir::Amount::CountersOn { object, counter },
+                cmp,
+                right: kir::Amount::fixed(value),
+            }));
+        }
+        // CR 108.2, 111.1: the card-filter lowerer assumes a card. A
+        // departing permanent can also be a token, so it cannot use that
+        // lowerer to test whether it was a card.
+        if let ast::Condition::IsFilter(is) = clause
+            && is.time.is_some()
+            && is.filter.cls == Some(ast::ObjectFilterCls::Card)
+        {
+            return Err(reject("is_filter:departure_card"));
+        }
+        // CR 603.4, 608.2h: a negative source type test needs the source's
+        // facts. Keep the negation inside the object predicate.
+        if let ast::Condition::Not(negated) = clause
+            && let ast::Condition::IsFilter(is) = negated.of.as_ref()
+            && is.time.is_none()
+            && is.filter.cls != Some(ast::ObjectFilterCls::Card)
+            && source(&is.what)
+            && let [kir::Atom::Type { kind }] =
+                crate::operands::lower_object_filter(&is.filter, you.clone())?
+                    .0
+                    .as_slice()
+        {
+            return Ok(Some(kir::Cond::Satisfies {
+                object: object(&format!("{path}/of/what"), &is.what, false)?,
+                filter: kir::Pred(vec![kir::Atom::NotType { kind: *kind }]),
+            }));
+        }
+        Ok(None)
     };
     let site = condition::Site {
-        you: PlayerExpr::you(Context::Triggered),
+        you: you.clone(),
         resolved: None,
         event_pattern: Some(pattern),
         set: &set,
         amount: &|_| Err(reject("amount")),
         reject: &reject,
-        object: None,
+        object: Some(&object),
         at: condition::ReadAt::Source,
-        leaf,
+        leaf: Some(&trigger_leaf),
         vars: &VarIds::default(),
     };
     condition::lower_checked(
@@ -1399,47 +1488,4 @@ pub(super) fn intervening(
         clause,
         kir::CondSite::Trigger { pattern },
     )
-}
-
-/// The trigger's counted set: a board filter naming no controller or zone
-/// ("other" is not the source, CR 201.5), or cards in the controller's own
-/// graveyard, all of them, its permanent cards or one card type.
-fn trigger_set(
-    filter: &ast::ObjectFilter,
-    controller: Option<PlayerExpr>,
-    reject: impl Fn() -> Failure,
-) -> Result<kir::SetExpr, Failure> {
-    let Some(zone) = &filter.zone else {
-        if filter.control.is_some() {
-            return Err(reject());
-        }
-        let mut pred = lower_event_filter(filter)?;
-        if let Some(player) = controller {
-            pred.0.push(Atom::ControlledBy { player });
-        }
-        return Ok(kir::SetExpr::battlefield(pred));
-    };
-    if controller.is_some()
-        || filter.cls != Some(ast::ObjectFilterCls::Card)
-        || !condition::is_zone(zone, ast::Zone::Graveyard, true)
-    {
-        return Err(reject());
-    }
-    let filter = match present_fields(filter).as_slice() {
-        ["cls", "zone"] => Pred::default(),
-        ["cls", "permanent", "zone"] => Pred(vec![Atom::permanent_card()]),
-        ["types", "cls", "zone"] => match filter.types.as_deref() {
-            Some([kind]) => Pred(vec![Atom::Type {
-                kind: card_kind(kind, "abilities.condition")?,
-            }]),
-            _ => return Err(reject()),
-        },
-        _ => return Err(reject()),
-    };
-    Ok(kir::SetExpr::Matching {
-        zone: kir::ZoneExpr::Graveyard {
-            of: PlayerExpr::you(Context::Triggered),
-        },
-        filter,
-    })
 }

@@ -1,4 +1,4 @@
-// Referring to cards (spec §4.3) and linting prose that mentions them (§10.5).
+// Referring to cards (contract §4.3) and linting prose that mentions them (§10.5).
 //
 // Resolution is exact, never fuzzy: a fuzzy match turns a visible mistake
 // into a silent wrong answer. A reference that resolves to nothing fails the
@@ -97,7 +97,7 @@ export function cardsNamed(db: Database, name: string): CardRow[] {
 //
 // Face names share the lookup table with full names, so a staple can look
 // ambiguous purely because some double-faced card has a face with the same
-// name. The card actually *called* that wins (spec §4.3); what remains
+// name. The card actually *called* that wins (contract §4.3); what remains
 // ambiguous after that genuinely is, and needs an oracle_id.
 function resolveOne(db: Database, ref: string, suggest = true): CardRow | ResolutionFailure {
   const trimmed = ref.trim();
@@ -216,7 +216,7 @@ function closeness(norm: string, candidate: string): number {
   return Math.min(editDistance(norm, full), editDistance(norm, front));
 }
 
-// ---------- prose linting (spec §10.5) ----------
+// ---------- prose linting (contract §10.5) ----------
 
 export function extractCardRefs(text: string): string[] {
   const refs: string[] = [];

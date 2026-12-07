@@ -1,4 +1,4 @@
-// The Checks tab (spec §9). Computed on request from the current list and
+// The Checks tab (contract §9). Computed on request from the current list and
 // never stored, so there is no report to go stale. Everything numeric is the
 // server's (`state.checks`, `state.computed`); this arranges it.
 

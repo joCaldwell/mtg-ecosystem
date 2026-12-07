@@ -1,4 +1,4 @@
-// The maybe list (spec §5.4): cards considered for the deck but outside the
+// The maybe list (contract §5): cards considered for the deck but outside the
 // 100. Kept apart from the columns so nothing in it can be mistaken for part
 // of the count.
 

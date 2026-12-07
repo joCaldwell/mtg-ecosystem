@@ -1,4 +1,4 @@
-// `/d/<slug>` (spec §18.5): a shared deck as anyone its visibility admits may
+// `/d/<slug>` (contract §18.5): a shared deck as anyone its visibility admits may
 // read it, signed in or not. Everything on the page is PublicDeckState; the
 // owner looking at their own link sees the same page with a note saying so.
 

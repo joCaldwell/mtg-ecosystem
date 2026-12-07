@@ -61,6 +61,7 @@ impl Frame {
                 | Frame::ChooseModes { cast: _ }
                 | Frame::AdditionalCosts { cast: _ }
                 | Frame::AnnounceX { cast: _ }
+                | Frame::AnnounceCounterRemoval { cast: _ }
                 | Frame::HybridCost { cast: _ }
                 | Frame::SacrificeCost { cast: _ }
                 | Frame::ChosenObjectCost {
@@ -141,6 +142,9 @@ impl Published {
             random_outcomes,
             // Read only when an outcome is recorded, which changes the list.
             next_random_outcome: _,
+            votes,
+            // Read only when a vote begins, which changes the list.
+            next_vote: _,
             pending_triggers,
             mana_origin_facts,
             resolution_triggers: _,
@@ -213,6 +217,7 @@ impl Published {
             && *pending_triggers == was.pending_triggers
             && *mana_origin_facts == was.mana_origin_facts
             && *random_outcomes == was.random_outcomes
+            && *votes == was.votes
             && *combat == was.combat
             && *combat_declared == was.combat_declared
             && *combat_defenders == was.combat_defenders

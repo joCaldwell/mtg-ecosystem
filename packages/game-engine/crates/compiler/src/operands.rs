@@ -610,7 +610,6 @@ impl EventRoles {
         self.objects & (1 << role as u16) != 0
     }
 
-    #[cfg(test)]
     pub(crate) fn source_object(self, role: kir::EventObjectRole) -> bool {
         self.source_objects & (1 << role as u16) != 0
     }
@@ -823,6 +822,9 @@ pub(crate) enum Chosen {
     Type,
     /// CR 706.2: a rolled die's result, read by "the result".
     Die,
+    /// CR 701.38a-b: a finished vote between these words, read by "for each
+    /// <word> vote" and "if <word> gets more votes".
+    Vote(Vec<String>),
     /// CR 608.2c-d: objects picked at random from the battlefield objects
     /// `pool` matches, read by "the rest" (the pool without them).
     Pool(Pred),
@@ -898,6 +900,22 @@ pub(crate) fn read_die_result(result: &ast::AmountDiceResult) -> Result<Amount, 
         .ok_or_else(|| operand("amount", "dice-result:unbound"))?;
     Ok(Amount::Var {
         of: Ref::BoundVar { id: var },
+    })
+}
+
+/// CR 701.38a-b: the votes for `word` in the enclosing vote, marked read.
+pub(crate) fn read_vote_count(word: &str) -> Result<Amount, Failure> {
+    let Some((var, Chosen::Vote(words))) = read_chosen(|kind| matches!(kind, Chosen::Vote(_)))
+    else {
+        return Err(operand("amount", "vote-count:unbound"));
+    };
+    let word = words
+        .iter()
+        .position(|named| named == word)
+        .ok_or_else(|| unsupported("effects.steps", "verb:vote:unknown_word"))?;
+    Ok(Amount::Votes {
+        var,
+        word: u32::try_from(word).map_err(|_| operand("amount", "vote-count:word"))?,
     })
 }
 
@@ -1383,26 +1401,34 @@ fn lower_counter_constraints(
     family: &str,
     atoms: &mut Vec<Atom>,
 ) -> Result<(), Failure> {
-    use ast::ObjectFilterCounterConstraintsItemCounter as Kind;
     for constraint in listed(&filter.counter_constraints, "counter_constraints")? {
-        let counter = match &*constraint.counter {
-            Kind::Any => None,
-            Kind::CounterSpec(spec) => Some(
-                object_counter_kind(&spec.r#type)
-                    .map_err(|_| operand(family, "counter_constraints:kind"))?,
-            ),
-        };
-        let (cmp, bound) = fixed_comparison(&constraint.comparison, family, "counter_constraints")?;
-        if bound < 0 {
-            return Err(operand(family, "counter_constraints:negative"));
-        }
+        let (counter, cmp, value) = lower_counter_comparison(constraint, family)?;
         atoms.push(Atom::Counters {
             counter,
             cmp,
-            value: bound.into(),
+            value,
         });
     }
     Ok(())
+}
+
+pub(crate) fn lower_counter_comparison(
+    constraint: &ast::ObjectFilterCounterConstraintsItem,
+    family: &str,
+) -> Result<(Option<kir::CounterKind>, Cmp, Quantity), Failure> {
+    use ast::ObjectFilterCounterConstraintsItemCounter as Kind;
+    let counter = match &*constraint.counter {
+        Kind::Any => None,
+        Kind::CounterSpec(spec) => Some(
+            object_counter_kind(&spec.r#type)
+                .map_err(|_| operand(family, "counter_constraints:kind"))?,
+        ),
+    };
+    let (cmp, bound) = fixed_comparison(&constraint.comparison, family, "counter_constraints")?;
+    if bound < 0 {
+        return Err(operand(family, "counter_constraints:negative"));
+    }
+    Ok((counter, cmp, bound.into()))
 }
 
 /// CR 205, 208, 202.3: the printed characteristics a library card is
@@ -1663,6 +1689,15 @@ pub(crate) fn lower_declaration_filter(filter: &ast::ObjectFilter) -> Result<Pre
 /// CR 603.2, 109.5, 201.5: the object a trigger event names, relative to
 /// the ability's controller; "other" is not the source itself.
 pub(crate) fn lower_event_filter(filter: &ast::ObjectFilter) -> Result<Pred, Failure> {
+    lower_permanent_filter(filter, &PlayerExpr::you(Context::Triggered))
+}
+
+/// A permanent predicate over printed characteristics, alternatives and
+/// controller-relative terms. CR 109.5 binds "you" at the reading site.
+pub(crate) fn lower_permanent_filter(
+    filter: &ast::ObjectFilter,
+    you: &PlayerExpr,
+) -> Result<Pred, Failure> {
     let mut plain = filter.clone();
     let each = plain.all_of.take();
     let any = plain.any_of.take();
@@ -1671,7 +1706,7 @@ pub(crate) fn lower_event_filter(filter: &ast::ObjectFilter) -> Result<Pred, Fai
     if other == Some(false) {
         return Err(operand("filter", "other:false"));
     }
-    let mut pred = lower_filter_for(&plain, PlayerExpr::you(Context::Triggered), false)?;
+    let mut pred = lower_filter_for(&plain, you.clone(), false)?;
     // CR 903.3d: designation and control are independent, so leave the
     // printed controller qualifier in the ordinary filter above.
     if commander.is_some() {
@@ -1684,7 +1719,7 @@ pub(crate) fn lower_event_filter(filter: &ast::ObjectFilter) -> Result<Pred, Fai
             return Err(operand("filter", "all_of:empty"));
         }
         for child in &children {
-            pred.0.extend(lower_event_filter(child)?.0);
+            pred.0.extend(lower_permanent_filter(child, you)?.0);
         }
     }
     if let Some(children) = any {
@@ -1693,7 +1728,7 @@ pub(crate) fn lower_event_filter(filter: &ast::ObjectFilter) -> Result<Pred, Fai
         }
         let alternatives = children
             .iter()
-            .map(lower_event_filter)
+            .map(|child| lower_permanent_filter(child, you))
             .collect::<Result<_, _>>()?;
         pred.0.push(Atom::AnyOf { alternatives });
     }

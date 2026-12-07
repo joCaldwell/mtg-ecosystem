@@ -64,6 +64,16 @@ pub enum VisibleDuration {
     /// step still ends it (CR 800.4j); if `player` leaves before that turn
     /// begins, it ends as that turn would have begun (CR 800.4m).
     ThroughTurnOf { player: PlayerId, turn: u64 },
+    /// Ends as `step` next begins in a turn of `player` (CR 500.4). If
+    /// `player` leaves during that turn, the turn continues and the step
+    /// still begins (CR 800.4j); if `player` leaves before that turn begins,
+    /// it ends as that turn would have begun (CR 800.4m). A seat sees the
+    /// effect only while no such beginning has happened since it was made,
+    /// so it ends at the next such step from every observation.
+    UntilStepOf {
+        player: PlayerId,
+        step: mtg_contracts::BeginningStep,
+    },
     /// CR 611.2b: lasts while `cond` holds, read with the effect's source
     /// and controller. A `pending` effect was created during the current
     /// resolution while `cond` was false and applies nothing yet; it starts

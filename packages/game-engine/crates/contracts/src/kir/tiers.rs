@@ -17,9 +17,7 @@ use crate::{
 };
 
 mod executes;
-pub(super) use executes::{
-    activation_surfaces, mana_production_supported, validate_resolution_targets,
-};
+pub(super) use executes::{activation_surfaces, validate_resolution_targets};
 
 /// CR 113.3: the `Executes` tier of a definition: its card shell and every
 /// non-kernel surface has an executor ([`executes`]) and every kernel node
@@ -258,6 +256,7 @@ pub fn surface_tiers(capability: Capability) -> Tiers {
         | C::CoinFlipV1
         | C::DiceRollV1
         | C::RandomChoiceV1
+        | C::VoteV1
         | C::ProliferateV1
         | C::MultiTypeCreatureTokensV1
         | C::GraveyardCardTargetV1
@@ -318,6 +317,7 @@ fn definition_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
                    event: Option<&TriggerCondition>,
                    announced_x: bool,
                    single_cost_object: bool,
+                   chosen_counter_removal: bool,
                    granted: bool,
                    in_combat: bool|
      -> Result<(), KirError> {
@@ -331,6 +331,7 @@ fn definition_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
             // its own X.
             announced_x,
             single_cost_object,
+            chosen_counter_removal,
             granted,
         };
         for Instruction::Kernel { node, .. } in &p.instructions {
@@ -348,6 +349,7 @@ fn definition_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
             spell_cost_object(p),
             false,
             false,
+            false,
         )?;
     }
     for a in &d.activated {
@@ -359,6 +361,7 @@ fn definition_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
                 None,
                 a.x_mana_cost,
                 activation_cost_object(a),
+                a.cost.chosen_counter_removal().is_some(),
                 false,
                 a.only_in_combat(),
             )?;
@@ -372,6 +375,7 @@ fn definition_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
                 a.functioning_zone,
                 Some(&a.condition),
                 d.entry_trigger_reads_x(a),
+                false,
                 false,
                 false,
                 a.condition.only_in_combat(),
@@ -390,6 +394,7 @@ fn definition_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
                 None,
                 a.x_mana_cost,
                 activation_cost_object(a),
+                false,
                 true,
                 a.only_in_combat(),
             )?;
@@ -405,6 +410,7 @@ fn definition_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
                 Context::Triggered,
                 a.functioning_zone,
                 Some(&a.condition),
+                false,
                 false,
                 false,
                 true,

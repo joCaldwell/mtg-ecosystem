@@ -413,6 +413,9 @@ pub enum Capability {
     /// CR 608.2d: objects of a public zone selected at random as the
     /// instruction resolves, by the match's seeded sampler.
     RandomChoiceV1,
+    /// CR 701.38a-b: a resolving vote over two named words, cast in turn
+    /// order and read by its tally.
+    VoteV1,
 
     ControlledCreatureSpellCopyV1,
     TapSourceCostV1,
@@ -1395,16 +1398,43 @@ impl ModalSpell {
         Ok(folded)
     }
 }
-/// CR 118.3, 122.1, 602.2b: remove exactly this many counters from the source.
+/// CR 118.3, 122.1, 602.2b: remove this many counters of one kind from the source.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RemoveCounterCost {
     pub kind: kir::CounterKind,
-    pub amount: Quantity,
+    pub amount: CounterCostAmount,
+}
+
+/// CR 107.1c, 601.2b, 602.2b: a variable removal count is announced as
+/// part of the activation. The fixed case retains its quantity encoding.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(untagged, deny_unknown_fields)]
+pub enum CounterCostAmount {
+    Fixed(Quantity),
+    Chosen { minimum: Quantity },
+}
+impl CounterCostAmount {
+    pub fn minimum(&self) -> &Quantity {
+        match self {
+            Self::Fixed(amount) | Self::Chosen { minimum: amount } => amount,
+        }
+    }
+
+    pub fn fixed(&self) -> Option<&Quantity> {
+        match self {
+            Self::Fixed(amount) => Some(amount),
+            Self::Chosen { .. } => None,
+        }
+    }
 }
 impl RemoveCounterCost {
     pub(crate) fn valid(&self) -> bool {
-        self.kind.admitted() && self.amount > Quantity::zero()
+        self.kind.admitted()
+            && match &self.amount {
+                CounterCostAmount::Fixed(amount) => *amount > Quantity::zero(),
+                CounterCostAmount::Chosen { minimum } => *minimum == Quantity::zero(),
+            }
     }
 }
 /// CR 106.1, 106.4: the mana added by one resolving instruction.
@@ -1471,6 +1501,25 @@ pub enum ManaReplacementCondition {
 }
 
 impl ManaProduction {
+    /// The single symbol produced for each counter paid by this activation.
+    pub fn counter_removal_color(&self) -> Option<Color> {
+        let Self::Repeated { symbols, count } = self else {
+            return None;
+        };
+        let [color] = symbols.as_slice() else {
+            return None;
+        };
+        matches!(
+            count.as_ref(),
+            kir::Amount::Var {
+                of: kir::Ref::CostResult {
+                    role: kir::StepRole::Amount
+                }
+            }
+        )
+        .then_some(*color)
+    }
+
     /// Whether the production reads the source's entry color (CR 607.2d)
     /// and so needs [`Self::bind_color`] before use.
     pub fn reads_source_chosen(&self) -> bool {
@@ -1838,11 +1887,7 @@ impl TriggeredAbility {
                         }),
                     ..
                 },
-            ] if matches!(
-                production,
-                ManaProduction::AnyColor | ManaProduction::EventProducedType {}
-            ) || matches!(production, ManaProduction::Fixed { symbols } if !symbols.is_empty()) =>
-            {
+            ] if kir::immediate_trigger_mana_output(player, production) => {
                 Some((player, production))
             }
             _ => None,

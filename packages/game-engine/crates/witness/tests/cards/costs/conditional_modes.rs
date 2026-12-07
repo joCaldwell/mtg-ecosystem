@@ -438,7 +438,6 @@ fn a_commander_can_pay_for_drowns_already_announced_modes() {
 #[test]
 fn the_commanders_owner_can_concede_before_mana_without_changing_drowns_modes() {
     let board = spell_board(DROWN, "Drown in Dreams", &[])
-        .seats(3)
         .permanent_or_hand("Isamaru, Hound of Konda", 2, 0, false)
         .commander(CardId(1));
     let mut game = Game::new(

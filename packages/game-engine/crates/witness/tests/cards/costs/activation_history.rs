@@ -165,6 +165,7 @@ fn skirsdag_high_priest_reads_any_creature_dying() {
         .permanent_or_hand("Grizzly Bears", 1, 1, false)
         .permanent_or_hand("Lightning Bolt", 0, 0, true)
         .permanent_or_hand("Mountain", 0, 0, false)
+        .empty_libraries()
         .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     let priest = Driver::object(&g, 0);
@@ -239,7 +240,6 @@ fn opponent_land_conditions_read_one_opponent() {
             (EDGE, Some(Tiers::EXECUTES)),
             (WAYFARER, Some(Tiers::EXECUTES)),
         ])
-        .seats(3)
         .permanent_or_hand("Tectonic Edge", 0, 0, false)
         .permanent_or_hand("Weathered Wayfarer", 0, 0, false)
         .permanent_or_hand("Plains", 0, 0, false)
@@ -270,6 +270,7 @@ fn speaker_of_the_heavens_reads_life_above_the_starting_total() {
         let prepared = board(&[(SPEAKER, Some(Tiers::EXECUTES))])
             .step(step)
             .permanent_or_hand("Speaker of the Heavens", 0, 0, false)
+            .empty_libraries()
             .prepare();
         let mut g = Game::with_trace(prepared, TraceMode::Detailed);
         let speaker = Driver::object(&g, 0);
@@ -297,6 +298,7 @@ fn spell_count_conditions_read_this_turns_casts() {
     .permanent_or_hand("Forest", 0, 0, false)
     .permanent_or_hand("Mountain", 0, 0, false)
     .permanent_or_hand("Grizzly Bears", 1, 1, false)
+    .empty_libraries()
     .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     let [xerex, trove] = [0, 1].map(|i| Driver::object(&g, i));
@@ -332,7 +334,7 @@ fn stallion_of_ashmouth_counts_card_types_in_its_graveyard() {
         if artifact {
             b = b.card("Sol Ring", 0, 0, grave);
         }
-        let mut g = Game::with_trace(b.prepare(), TraceMode::Detailed);
+        let mut g = Game::with_trace(b.empty_libraries().prepare(), TraceMode::Detailed);
         let stallion = Driver::object(&g, 0);
         assert_eq!(actions(&mut g).contains(&activate(stallion, 0)), artifact);
         if artifact {
@@ -365,6 +367,7 @@ fn pit_imp_activates_at_most_twice_per_object_each_turn() {
         .permanent_or_hand("Swamp", 0, 0, false)
         .permanent_or_hand("Unsummon", 0, 0, true)
         .permanent_or_hand("Island", 0, 0, false)
+        .empty_libraries()
         .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     let imp = Driver::object(&g, 0);
@@ -423,7 +426,7 @@ fn formidable_reads_the_total_power_you_control() {
         if dreadmaw {
             b = b.permanent_or_hand("Colossal Dreadmaw", 0, 0, false);
         }
-        let mut g = Game::with_trace(b.prepare(), TraceMode::Detailed);
+        let mut g = Game::with_trace(b.empty_libraries().prepare(), TraceMode::Detailed);
         let bear = Driver::object(&g, 0);
         assert_eq!(actions(&mut g).contains(&activate(bear, 0)), dreadmaw);
         if dreadmaw {
@@ -465,7 +468,7 @@ fn training_compound_reads_its_own_entry_or_a_basic_land() {
         if basic {
             b = b.permanent_or_hand("Mountain", 0, 0, false);
         }
-        let mut g = Game::with_trace(b.prepare(), TraceMode::Detailed);
+        let mut g = Game::with_trace(b.empty_libraries().prepare(), TraceMode::Detailed);
         let mut land = Driver::object(&g, 0);
         if in_hand {
             Driver::action(&mut g, Action::PlayLand { object: land });
@@ -489,7 +492,7 @@ fn bloodline_keeper_counts_five_vampires() {
         for _ in 0..nighthawks {
             b = b.permanent_or_hand("Vampire Nighthawk", 0, 0, false);
         }
-        let g = Game::with_trace(b.prepare(), TraceMode::Detailed);
+        let g = Game::with_trace(b.empty_libraries().prepare(), TraceMode::Detailed);
         let keeper = Driver::object(&g, 0);
         // Ability 0 makes a Vampire; ability 1 transforms.
         assert_eq!(may(&g, 0, keeper, 1), nighthawks == 4);
@@ -851,6 +854,7 @@ fn reversed_treasure_sacrifice_clears_only_its_own_departure() {
                 .permanent_or_hand("Unsummon", 0, 0, true)
                 .permanent_or_hand("Island", 0, 0, false)
                 .permanent_or_hand("Grizzly Bears", 0, 0, false)
+                .empty_libraries()
                 .prepare(),
             TraceMode::Detailed,
         );
@@ -935,7 +939,7 @@ fn reversed_mana_sacrifice_does_not_enable_morbid() {
         for _ in 0..6 {
             b = b.permanent_or_hand("Mountain", 0, 0, false);
         }
-        let mut g = Game::with_trace(b.prepare(), TraceMode::Detailed);
+        let mut g = Game::with_trace(b.empty_libraries().prepare(), TraceMode::Detailed);
         let [priest, murder, theirs] = [1, 2, 3].map(|i| Driver::object(&g, i));
         Driver::cast(&mut g, CardId(0));
         Driver::pay(&mut g, &[6, 7, 8, 9, 10]);
@@ -1023,7 +1027,6 @@ fn face_down_permanents_share_no_name() {
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
     let mut b = Board::new(catalog, "r5-shared-name-witness")
         .step(TurnStep::PrecombatMain)
-        .seats(2)
         .permanent_or_hand("Endless Atlas", 0, 0, false)
         .permanent_or_hand("Sol Ring", 0, 0, false);
     for _ in 0..3 {
@@ -1053,6 +1056,7 @@ fn two_pit_imp_activations_wait_on_the_stack_together() {
         .permanent_or_hand("Pit Imp", 0, 0, false)
         .permanent_or_hand("Swamp", 0, 0, false)
         .permanent_or_hand("Swamp", 0, 0, false)
+        .empty_libraries()
         .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     let imp = Driver::object(&g, 0);
@@ -1095,6 +1099,7 @@ fn treasure_board() -> (Game, ObjectId, ObjectId, ObjectId, ObjectId) {
     let mut g = Game::with_trace(
         b.permanent_or_hand("Grizzly Bears", 1, 1, false)
             .permanent_or_hand("Grizzly Bears", 0, 0, false)
+            .empty_libraries()
             .prepare(),
         TraceMode::Detailed,
     );

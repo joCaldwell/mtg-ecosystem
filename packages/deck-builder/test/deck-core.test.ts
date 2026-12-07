@@ -23,7 +23,7 @@ import { AGENT, add, cut, newDeck, testDb } from "./helpers.ts";
 const db = testDb();
 const names = (id: number) => getDeck(db, OWNER, id).cards.filter((c) => !c.maybe).map((c) => c.name);
 
-// ---- Card resolution, suggestions & prose linting (spec §4.3, §10.5) ----
+// ---- Card resolution, suggestions & prose linting (contract §4.3, §10.5) ----
 
 test("exact resolution, face/full-name precedence, suggestions and prose linting", () => {
   assert.equal(resolveCard(db, "Sol Ring").oracle_id, "id-solring");
@@ -48,7 +48,7 @@ test("exact resolution, face/full-name precedence, suggestions and prose linting
   assert.throws(() => lintProse(db, "Add [[Signet of the Adeptus]]"), /is not a card name/);
 });
 
-// ---- Membership, lifecycle, undo & review queue (spec §5, §8.2-8.4) ----
+// ---- Membership, lifecycle, undo & review queue (contract §5, §8-8.4) ----
 
 test("membership batches, rollback, Theorycrafted/Paper gates, undo, history and review queue", () => {
   const id = newDeck(db);
@@ -114,7 +114,7 @@ test("membership batches, rollback, Theorycrafted/Paper gates, undo, history and
   } finally { fresh.close(); }
 });
 
-// ---- Proposals (spec §8.1-8.4) ----
+// ---- Proposals (contract §8-8.4) ----
 
 test("proposals validate items/reasons/duplicates/prose, rule atomically as groups/batches, handle stale items and feed inbox", () => {
   const seeded = () => { const id = newDeck(db); add(db, id, "id-teferi", { role: "commander" }); add(db, id, "id-counterspell"); return id; };

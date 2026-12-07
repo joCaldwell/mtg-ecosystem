@@ -166,7 +166,6 @@ fn ribbons_of_night_draws_when_blue_mana_paid_for_it() {
     for spent_blue in [false, true] {
         let mut g = Game::new(
             board_with(&[RIBBONS])
-                .seats(2)
                 .permanent_or_hand("Ribbons of Night", 0, 0, true)
                 .permanent_or_hand("Colossal Dreadmaw", 1, 1, false)
                 .permanent_or_hand("Swamp", 0, 0, false)
@@ -207,7 +206,6 @@ fn seed_spark_creates_saprolings_when_green_mana_paid_for_it() {
     for spent_green in [false, true] {
         let mut g = Game::new(
             board_with(&[SEED_SPARK])
-                .seats(2)
                 .permanent_or_hand("Seed Spark", 0, 0, true)
                 .permanent_or_hand("Sol Ring", 1, 1, false)
                 .permanent_or_hand("Plains", 0, 0, false)
@@ -252,7 +250,6 @@ fn dryads_caress_untaps_creatures_when_white_mana_paid_for_it() {
     for spent_white in [false, true] {
         let mut g = Game::new(
             board_with(&[DRYADS_CARESS])
-                .seats(2)
                 .permanent_or_hand("Dryad's Caress", 0, 0, true)
                 .permanent_or_hand("Llanowar Elves", 0, 0, false)
                 .permanent_or_hand("Sol Ring", 0, 0, false)
@@ -680,7 +677,6 @@ fn each_spent_unit_triggers_once_and_a_departed_producer_still_triggers() {
 fn a_stolen_producers_mana_spent_trigger_stays_with_the_mana_spender() {
     for q in [1, u64::MAX] {
         let prepared = board()
-            .seats(2)
             .permanent_or_hand("Scaled Nurturer", 0, 0, false)
             .permanent_or_hand("Dragon Hatchling", 0, 0, true)
             .permanent_or_hand("Mountain", 0, 0, false)

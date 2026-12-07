@@ -3,7 +3,7 @@
 }
 
 /* A dashed border is the one thing that marks a hypothesis; a retired or
-   superseded memory is quieter but stays readable (spec §7.5: never hidden).
+   superseded memory is quieter but stays readable (contract §7.5: never hidden).
    Its text drops a tier rather than fading, so its meta keeps AA contrast. */
 .off .text {
   color: var(--muted);

@@ -168,66 +168,36 @@ pub(super) fn token_copy_definition(original: &Definition, id: CardId) -> Defini
     definition
 }
 
-impl RulesTxn {
-    /// CR 707.10g, 708.2: double-faced permanent spells keep both printed
-    /// faces and the face that was up. A face-down spell supplies only its
-    /// anonymous characteristics, which the copy itself has face up.
-    #[inline]
-    pub(super) fn spell_copy_definition(
-        &self,
-        original: ObjectId,
-        original_face_down: bool,
-    ) -> Result<(&Definition, CardFace), String> {
-        spell_copy_definition(self, original, original_face_down)
-    }
-}
-
-fn spell_copy_definition(
+/// CR 111.1, 707.2: whether a program printed on the creator card, on either
+/// face, satisfies `holds`. The read is card-level and fixed: the creator's
+/// current face, zone and face-down status never change the answer
+/// (CR 708.2a, 712.18), and a creator that has left is not read by its id.
+/// A token creator's card is its kept identity definition.
+fn creator_program_holds(
     txn: &RulesTxn,
-    original: ObjectId,
-    original_face_down: bool,
-) -> Result<(&Definition, CardFace), String> {
-    if original_face_down {
-        return Ok((face_down::face_down_definition(), CardFace::Front));
-    }
-    let root = txn.definition(original.card)?;
-    let selected = txn.face_definition(original.card, original.face)?;
-    let keeps_faces = matches!(
-        root.layout,
-        FaceLayout::Transforming | FaceLayout::ModalDoubleFaced
-    ) && selected
-        .spell
-        .as_ref()
-        .is_some_and(|spell| spell.resolution == SpellResolution::Permanent);
-    Ok(if keeps_faces {
-        (root, original.face)
-    } else {
-        (selected, CardFace::Front)
-    })
-}
-
-fn token_definition(source: &Definition, id: CardId, token: &CreatureToken) -> Definition {
-    let mut d = source.clone();
-    d.back_face = None;
-    d.layout = FaceLayout::Single;
-    d.oracle_id = format!("token:{}", id.0);
-    d.name = format!("{} Token", token.subtypes.join(" "));
-    d.characteristics = token.characteristics();
-    d.intrinsic_zone = None;
-    d.spell = None;
-    d.alternative_spell = None;
-    d.modal_spell = None;
-    d.activated.clear();
-    d.mana_abilities.clear();
-    d.triggered.clear();
-    d.static_abilities.clear();
-    d.keywords = token.keywords.clone();
-    d.capabilities.clear();
-    // Provenance names the creating instruction's source. This definition is
-    // never exported as source IR, admitted to a catalog, or made castable.
-    d
+    creator: ObjectId,
+    holds: &mut dyn FnMut(&SpellProgram) -> bool,
+) -> Result<bool, String> {
+    let definition = txn.definition(creator.card)?;
+    Ok([CardFace::Front, CardFace::Back]
+        .into_iter()
+        .filter_map(|face| definition.face(face))
+        .flat_map(|face| {
+            face.spell_programs()
+                .chain(face.triggered.iter().flat_map(|a| a.programs()))
+                .chain(face.activated.iter().flat_map(|a| a.programs()))
+        })
+        .any(holds))
 }
 impl RulesTxn {
+    /// CR 707.8a: a token enters front face up, unless it copies a two-faced
+    /// card whose back face was up. Restore, the state invariants and the
+    /// created-token match all read this one rule.
+    #[inline]
+    pub(super) fn token_face_admitted(&self, id: ObjectId) -> bool {
+        token_face_admitted(self, id)
+    }
+
     /// CR 111.1, 707.2: a token copy's original is a token on the
     /// battlefield its creator controls, the only originals the checker
     /// admits.
@@ -307,9 +277,9 @@ impl RulesTxn {
         card: CardId,
         controller: PlayerId,
         identity: TokenIdentity,
-        tapped: bool,
+        entry: (CardFace, bool),
     ) -> Result<ObjectId, String> {
-        enter_token(self, arg0, card, controller, identity, tapped)
+        enter_token(self, arg0, card, controller, identity, entry)
     }
 
     // CR 111.7, 704.5d/e: a permanent spell copy is still a spell on the
@@ -364,12 +334,10 @@ impl RulesTxn {
 }
 
 fn is_controlled_token(txn: &RulesTxn, player: PlayerId, object: ObjectId) -> Result<bool, String> {
-    // CR 707.8, 708.2: a face-down or transformed original would copy
-    // other values than its definition's front face; none is admitted.
+    // CR 707.8, 708.2: which face is up, or whether it is face down, is
+    // the copiable values' question (`copiable_values`), not admission.
     Ok(txn.current(object).is_ok_and(|o| {
         o.present_on_battlefield()
-            && !o.face_down
-            && o.face() == CardFace::Front
             && o.controller == player
             && txn
                 .state
@@ -488,16 +456,29 @@ fn insert_token_definition(
     );
     Arc::make_mut(&mut txn.rules_mut().tokens).insert(card, identity);
 }
+fn token_face_admitted(txn: &RulesTxn, id: ObjectId) -> bool {
+    id.face == CardFace::Front
+        || txn.state.rules.tokens.get(&id.card).is_some_and(|token| {
+            matches!(token.spec, TokenTemplate::TokenCopy { .. })
+                && matches!(
+                    token.definition.layout,
+                    FaceLayout::Transforming | FaceLayout::ModalDoubleFaced
+                )
+        })
+}
+
 fn enter_token(
     txn: &mut RulesTxn,
     (prior, timestamp): (&RulesTxn, u64),
     card: CardId,
     controller: PlayerId,
     identity: TokenIdentity,
-    tapped: bool,
+    (face, tapped): (CardFace, bool),
 ) -> Result<ObjectId, String> {
+    // CR 707.8a: a copy of a double-faced permanent with its back face up
+    // enters with its back face up.
     let id = ObjectId {
-        face: CardFace::Front,
+        face,
         card,
         incarnation: 0,
     };
@@ -658,7 +639,17 @@ fn apply_token_creation(
     txn.check_token_capacity(total)?;
     txn.record_quantity(placed);
 
-    let base = txn.copiable_definition(original.unwrap_or(source))?.clone();
+    // CR 707.2, 707.8a: a copy takes its original's copiable values and
+    // enters with the same face up. Any other token is face up on its front
+    // and has only its recipe's values (CR 111.3-4), so its creator is not
+    // read.
+    let (base, face) = match original {
+        Some(original) => {
+            let values = txn.copiable_values(CopiableView::Live(original))?;
+            (Some(values.definition.clone()), values.face)
+        }
+        None => (None, CardFace::Front),
+    };
     let mut objects = Vec::new();
     for _ in 0..total {
         let card = txn.next_token_card()?;
@@ -667,12 +658,12 @@ fn apply_token_creation(
                 TokenTemplate::TokenCopy {
                     original: *original,
                 },
-                token_copy_definition(&base, card),
+                token_copy_definition(base.as_ref().ok_or("token copy has no original")?, card),
             ),
             TokenCreationSpec::Recipe { token } => match token.as_ref() {
                 TokenSpec::Creature { spec } => (
                     TokenTemplate::Created(spec.clone()),
-                    token_definition(&base, card, spec),
+                    spec.definition(format!("token:{}", card.0)),
                 ),
                 TokenSpec::Predefined { kind } => (
                     TokenTemplate::Predefined { kind: *kind },
@@ -691,7 +682,7 @@ fn apply_token_creation(
                 origin: None,
                 definition,
             },
-            tapped,
+            (face, tapped),
         )?);
     }
     Ok(EventFacts {
@@ -793,18 +784,14 @@ fn validate_tokens_state(txn: &RulesTxn) -> Result<(), String> {
             }
             Ok(false)
         };
-        let expected_for = |source: &Definition| -> Result<Definition, String> {
+        let expected = || -> Result<Definition, String> {
             if let Some(recipe) = &recipe {
                 let creates = |program: &SpellProgram| {
                     origin.is_some_and(|origin| matches_origin_recipe(program, origin, recipe))
                 };
                 // CR 111.1: the source may be a spell, an activation, or a
                 // triggered ability (including a quoted or resolving trigger).
-                if !source
-                    .spell_programs()
-                    .chain(source.triggered.iter().flat_map(|a| a.programs()))
-                    .chain(source.activated.iter().flat_map(|a| a.programs()))
-                    .any(creates)
+                if !creator_program_holds(txn, t.source, &mut |program| creates(program))?
                     && !txn.resolution_trigger_created_token(t.source, origin, recipe)?
                     && !granted_creates(&creates)?
                 {
@@ -814,7 +801,7 @@ fn validate_tokens_state(txn: &RulesTxn) -> Result<(), String> {
             Ok(match &t.spec {
                 TokenTemplate::Created(spec) => {
                     spec.validate()?;
-                    token_definition(source, *id, spec)
+                    spec.definition(format!("token:{}", id.0))
                 }
                 TokenTemplate::Predefined { kind } => kind.definition(format!("token:{}", id.0)),
                 TokenTemplate::TokenCopy { original } => {
@@ -827,35 +814,40 @@ fn validate_tokens_state(txn: &RulesTxn) -> Result<(), String> {
                     // CR 111.1, 707.2: the original was an earlier token,
                     // copied by a `Copy` recipe of the source's own program.
                     if original.card.0 >= id.0
-                        || original.face != CardFace::Front
                         || original.incarnation != u32::from(prior.is_copy())
                         || txn.state.rules.tokens.contains_key(&t.source.card)
                             && t.source.card.0 >= id.0
-                        || !source
-                            .spell_programs()
-                            .chain(
-                                source
-                                    .triggered
-                                    .iter()
-                                    .flat_map(|ability| ability.programs()),
+                        || !creator_program_holds(txn, t.source, &mut |program| {
+                            program.instructions.iter().any(
+                                |Instruction::Kernel { node, .. }| node.any_verb(&mut copies_token),
                             )
-                            .chain(
-                                source
-                                    .activated
-                                    .iter()
-                                    .flat_map(|ability| ability.programs()),
-                            )
-                            .any(|program| {
-                                program.instructions.iter().any(
-                                    |Instruction::Kernel { node, .. }| {
-                                        node.any_verb(&mut copies_token)
-                                    },
-                                )
-                            })
+                        })?
                     {
                         return Err("snapshot token copy provenance invariant".into());
                     }
-                    token_copy_definition(&prior.definition, *id)
+                    // CR 707.2, 707.8a: the copied values, read from the
+                    // original's identity. A two-faced original gives its
+                    // whole card whichever face was up, so the definition
+                    // does not depend on that face; a back face is up only
+                    // on a copy of a two-faced card.
+                    let copied = txn.copiable_values(CopiableView::Fact {
+                        source: *original,
+                        transforms: 0,
+                        face_down: false,
+                    });
+                    let copied =
+                        match copied {
+                            Ok(copied)
+                                if original.face == copied.face
+                                    && txn.state.rules.objects.get(id).is_none_or(|object| {
+                                        txn.token_face_admitted(object.id)
+                                    }) =>
+                            {
+                                copied
+                            }
+                            _ => return Err("snapshot token copy provenance invariant".into()),
+                        };
+                    token_copy_definition(copied.definition, *id)
                 }
                 TokenTemplate::SpellCopy {
                     original,
@@ -880,8 +872,11 @@ fn validate_tokens_state(txn: &RulesTxn) -> Result<(), String> {
                     {
                         return Err("snapshot spell copy provenance invariant".into());
                     }
-                    let (definition, face) =
-                        txn.spell_copy_definition(*original, *original_face_down)?;
+                    let CopiableValues { definition, face } =
+                        txn.copiable_values(CopiableView::Spell {
+                            original: *original,
+                            face_down: *original_face_down,
+                        })?;
                     if txn.state.rules.objects.get(id).is_some_and(|object| {
                         object.zone == Zone::Stack
                             && (object.id.face != face
@@ -896,25 +891,7 @@ fn validate_tokens_state(txn: &RulesTxn) -> Result<(), String> {
                 }
             })
         };
-        // CR 712.18: a transforming creator may have turned over since it
-        // created the token; either face's program may be its recipe.
-        let creator = txn.definition(t.source.card)?;
-        let faces: Vec<&Definition> = if creator.transforms() {
-            [CardFace::Front, CardFace::Back]
-                .into_iter()
-                .filter_map(|face| creator.face(face))
-                .collect()
-        } else {
-            vec![txn.copiable_definition(t.source)?]
-        };
-        let mut expected = Err(String::from("snapshot token has no creating face"));
-        for source in faces {
-            expected = expected_for(source);
-            if expected.as_ref().is_ok_and(|e| *e == t.definition) {
-                break;
-            }
-        }
-        let expected = expected?;
+        let expected = expected()?;
         if t.definition != expected
             || txn
                 .state

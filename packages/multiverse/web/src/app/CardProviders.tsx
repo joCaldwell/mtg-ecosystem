@@ -7,7 +7,7 @@ const lookupCard = (name: string): Promise<CardInfo | null> =>
   api.resolveCard(name).then((r) => r.matches[0] ?? null);
 
 /** What every screen may reach for: card lookups and hover cards. Shared
- *  pages get only these (spec §18.5): no event stream, inbox or focus, all of
+ *  pages get only these (contract §18.5): no event stream, inbox or focus, all of
  *  which need a session and belong to the signed-in app. */
 export function CardProviders({ children }: { children: ReactNode }) {
   return (

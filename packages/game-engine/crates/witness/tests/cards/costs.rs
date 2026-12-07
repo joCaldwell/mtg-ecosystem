@@ -28,14 +28,17 @@ mod alternative_costs;
 mod announced_activations;
 mod cast_and_life_keywords;
 mod cast_order;
+mod chosen_counter_removal;
 mod chosen_objects;
 mod conditional_modes;
+mod disturb_restore;
 mod funding_projection;
 mod graveyard_and_target_costs;
 mod keyword_actions;
 mod linked_additional_costs;
 mod modal_and_text_costs;
 mod monocolored_hybrid;
+mod resolution_prices;
 mod sacrifice_predicates;
 mod typed_restrictions;
 mod vehicles;
@@ -58,7 +61,7 @@ const CORROSIVE_GALE: &str = record!("6143073f-4110-4a37-bc0c-89fbda2fc839");
 const UNSPEAKABLE_SYMBOL: &str = record!("a5690d5f-633c-4a1e-afba-5fd79dcbf20e");
 const BEAST_ATTACK: &str = record!("3f5acd90-199c-4ed3-9c8a-eeac4670d876");
 
-/// A two-seat main-phase board whose catalog adds `cards`, each compiled
+/// A main-phase board whose catalog adds `cards`, each compiled
 /// from frozen source and checked against its expected execution tiers, if given.
 fn board(cards: &[(&str, Option<Tiers>)]) -> Board {
     board_with_catalog(cards, FixtureCatalog::Witness.get().clone())
@@ -78,9 +81,7 @@ fn board_with_catalog(cards: &[(&str, Option<Tiers>)], mut catalog: Catalog) -> 
     catalog
         .definitions
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    Board::new(catalog, "r4-cost-witness")
-        .step(TurnStep::PrecombatMain)
-        .seats(2)
+    Board::new(catalog, "r4-cost-witness").step(TurnStep::PrecombatMain)
 }
 
 /// State validation and an exact snapshot round trip.
@@ -252,6 +253,7 @@ fn hybrid_and_phyrexian_symbols_are_announced_and_paid() {
     ])
     .permanent_or_hand("Boros Recruit", 0, 0, true)
     .permanent_or_hand("Plains", 0, 0, false)
+    .empty_libraries()
     .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     Driver::cast(&mut g, CardId(0));
@@ -291,6 +293,7 @@ fn hybrid_and_phyrexian_symbols_are_announced_and_paid() {
             .permanent_or_hand("Swamp", 0, 0, false)
             .permanent_or_hand("Swamp", 0, 0, false)
             .life(PlayerId(0), start.into())
+            .empty_libraries()
             .prepare();
         let mut g = Game::with_trace(prepared, TraceMode::Detailed);
         Driver::cast(&mut g, CardId(0));
@@ -342,6 +345,7 @@ fn lay_waste_cycles_from_hand_and_draws_privately() {
         .permanent_or_hand("Mountain", 0, 0, false)
         .library_card("Storm Crow", 0)
         .library_card("Island", 1)
+        .empty_libraries()
         .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     let lay_waste = Driver::object(&g, 0);
@@ -524,6 +528,7 @@ fn bone_splinters_sacrifices_a_creature_as_it_is_cast() {
         .permanent_or_hand("Bone Splinters", 0, 0, true)
         .permanent_or_hand("Swamp", 0, 0, false)
         .permanent_or_hand("Colossal Dreadmaw", 1, 1, false)
+        .empty_libraries()
         .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     let splinters = Driver::object(&g, 0);
@@ -534,6 +539,7 @@ fn bone_splinters_sacrifices_a_creature_as_it_is_cast() {
         .permanent_or_hand("Swamp", 0, 0, false)
         .permanent_or_hand("Grizzly Bears", 0, 0, false)
         .permanent_or_hand("Colossal Dreadmaw", 1, 1, false)
+        .empty_libraries()
         .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     let bears = Driver::object(&g, 2);
@@ -594,6 +600,7 @@ fn spike_feeder_removes_its_own_counters_as_a_cost() {
         .permanent_or_hand("Forest", 0, 0, false)
         .permanent_or_hand("Forest", 0, 0, false)
         .permanent_or_hand("Forest", 0, 0, false)
+        .empty_libraries()
         .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     Driver::cast(&mut g, CardId(0));
@@ -636,6 +643,7 @@ fn quagmire_druid_taps_and_sacrifices_a_chosen_creature() {
         .permanent_or_hand("Forest", 0, 0, false)
         .permanent_or_hand("Grizzly Bears", 0, 0, false)
         .permanent_or_hand("Glorious Anthem", 1, 1, false)
+        .empty_libraries()
         .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     let druid = Driver::object(&g, 0);
@@ -677,7 +685,7 @@ fn voracious_null_sacrifices_only_another_creature() {
         if with_bears {
             b = b.permanent_or_hand("Grizzly Bears", 0, 0, false);
         }
-        let mut g = Game::with_trace(b.prepare(), TraceMode::Detailed);
+        let mut g = Game::with_trace(b.empty_libraries().prepare(), TraceMode::Detailed);
         let null = Driver::object(&g, 0);
         let grow = Action::ActivateAbility {
             object: null,
@@ -717,6 +725,7 @@ fn krark_clan_engineers_sacrifices_two_artifacts() {
         .permanent_or_hand("Wooden Sphere", 0, 0, false)
         .permanent_or_hand("Pristine Talisman", 0, 0, false)
         .permanent_or_hand("Sol Ring", 1, 1, false)
+        .empty_libraries()
         .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     let engineers = Driver::object(&g, 0);
@@ -761,6 +770,7 @@ fn corrosive_gale_announces_its_phyrexian_symbol_before_x() {
         .permanent_or_hand("Forest", 0, 0, false)
         .permanent_or_hand("Storm Crow", 1, 1, false)
         .permanent_or_hand("Grizzly Bears", 1, 1, false)
+        .empty_libraries()
         .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     let before = life(&g, 0);
@@ -794,6 +804,7 @@ fn unspeakable_symbol_pays_life_after_targets_without_a_mana_window() {
         .permanent_or_hand("Unspeakable Symbol", 0, 0, false)
         .permanent_or_hand("Forest", 0, 0, false)
         .permanent_or_hand("Grizzly Bears", 0, 0, false)
+        .empty_libraries()
         .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     let before = life(&g, 0);
@@ -840,6 +851,7 @@ fn beast_attack_flashback_is_public_on_the_stack_and_its_origin_is_validated() {
             .permanent_or_hand("Forest", 0, 0, false)
             .permanent_or_hand("Forest", 0, 0, false)
             .permanent_or_hand("Forest", 0, 0, false)
+            .empty_libraries()
             .prepare();
         let mut g = Game::with_trace(prepared, TraceMode::Detailed);
         Driver::cast(&mut g, CardId(0));
@@ -898,6 +910,7 @@ fn corrosive_gale_survives_a_concession_during_its_announcement() {
             .permanent_or_hand("Corrosive Gale", 0, 0, true)
             .permanent_or_hand("Forest", 0, 0, false)
             .permanent_or_hand("Forest", 0, 0, false)
+            .empty_libraries()
             .prepare();
         let mut g = Game::with_trace(prepared, TraceMode::Detailed);
         Driver::cast(&mut g, CardId(0));
@@ -974,6 +987,7 @@ fn corrosive_gale_locked_after_concession_keeps_its_announcements() {
     let prepared = board(&[(CORROSIVE_GALE, Some(Tiers::EXECUTES))])
         .permanent_or_hand("Corrosive Gale", 0, 0, true)
         .permanent_or_hand("Forest", 0, 0, false)
+        .empty_libraries()
         .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     Driver::cast(&mut g, CardId(0));
@@ -1021,6 +1035,7 @@ fn locked_tolarian_geyser_keeps_its_target_after_concession() {
         .permanent_or_hand("Tolarian Geyser", 0, 0, true)
         .permanent_or_hand("Island", 0, 0, false)
         .permanent_or_hand("Grizzly Bears", 0, 0, false)
+        .empty_libraries()
         .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     Driver::cast(&mut g, CardId(0));
@@ -1065,6 +1080,7 @@ fn paid_beast_attack_keeps_its_cost_lock_after_concession() {
         .permanent_or_hand("Forest", 0, 0, false)
         .permanent_or_hand("Forest", 0, 0, false)
         .permanent_or_hand("Forest", 0, 0, false)
+        .empty_libraries()
         .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     Driver::cast(&mut g, CardId(0));
@@ -1095,6 +1111,7 @@ fn beast_attack_rejects_every_impossible_casting_origin() {
         .permanent_or_hand("Forest", 0, 0, false)
         .permanent_or_hand("Forest", 0, 0, false)
         .permanent_or_hand("Forest", 0, 0, false)
+        .empty_libraries()
         .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     Driver::cast(&mut g, CardId(0));
@@ -1196,6 +1213,7 @@ fn typecycling_searches_only_its_land_type_and_always_shuffles() {
                 .library_card("Grizzly Bears", 0)
                 .library_card("Forest", 0)
                 .library_card("Island", 1)
+                .empty_libraries()
                 .prepare();
             let mut g = Game::with_trace(prepared, TraceMode::Detailed);
             let source = Driver::object(&g, 0);
@@ -1255,6 +1273,7 @@ fn eternal_student_exiles_itself_from_its_owners_graveyard() {
             Zone::Graveyard { owner: PlayerId(1) },
         )
         .permanent_or_hand("Eternal Student", 0, 0, false)
+        .empty_libraries()
         .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     let student = Driver::object(&g, 0);
@@ -1329,6 +1348,7 @@ fn rubblebelt_maverick_targets_then_exiles_itself_at_sorcery_speed() {
             )
             .permanent_or_hand("Forest", 0, 0, false)
             .permanent_or_hand("Grizzly Bears", 1, 1, false)
+            .empty_libraries()
             .prepare();
         let mut g = Game::with_trace(prepared, TraceMode::Detailed);
         let maverick = Driver::object(&g, 0);
@@ -1363,6 +1383,7 @@ fn drake_hatchling_activates_only_once_each_turn() {
     .permanent_or_hand("Island", 0, 0, false)
     .permanent_or_hand("Island", 0, 0, false)
     .permanent_or_hand("Shu Farmer", 0, 0, false)
+    .empty_libraries()
     .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     let drake = Driver::object(&g, 0);
@@ -1431,6 +1452,7 @@ fn printed_windows_gate_activation_by_turn_and_step() {
         .permanent_or_hand("Grizzly Bears", 0, 0, false)
         .permanent_or_hand("Gate to Phyrexia", 1, 1, false)
         .permanent_or_hand("Sol Ring", 1, 1, false)
+        .empty_libraries()
         .prepare();
         let g = Game::with_trace(prepared, TraceMode::Detailed);
         let ok = |card, seat| {

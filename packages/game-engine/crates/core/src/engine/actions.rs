@@ -571,10 +571,21 @@ fn validate_activation(
         return Err("activation restriction is not met".into());
     }
     txn.check_activation_source_terms(player, object, &ability.cost)?;
-    if let Some(cost) = ability.cost.chosen()
-        && !txn.can_choose_cost(player, object, &ability.cost, cost)?
-    {
-        return Err("no payable chosen-object cost".into());
+    if let Some(cost) = ability.cost.chosen() {
+        // CR 601.2f, 602.2b: use the same fixed quote as the announcement.
+        // Let the payment window check a cost that still needs an answer.
+        let mana = if ability.x_mana_cost || !ability.hybrid_mana.is_empty() {
+            None
+        } else {
+            let lock = txn.activation_cost_lock(object, &ability.cost_changes)?;
+            Some(costs::locked_activation_total(
+                ability.cost.fixed_mana(),
+                lock.as_ref(),
+            )?)
+        };
+        if !txn.can_choose_cost(player, object, &ability.cost, cost, mana.as_ref())? {
+            return Err("no payable chosen-object cost".into());
+        }
     }
     let source = txn.color_layer(object)?;
     if !match &ability.modal {

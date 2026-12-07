@@ -626,6 +626,18 @@ pub(super) fn counted(cx: &mut StepCx<'_>, amount: &ast::Amount) -> Result<Amoun
         };
     }
 
+    if producer
+        .step
+        .strip_prefix("/costs/")
+        .is_some_and(|slot| slot.parse::<usize>().is_ok())
+    {
+        return Ok(Amount::Var {
+            of: Ref::CostResult {
+                role: kir::StepRole::Amount,
+            },
+        });
+    }
+
     let instructions = &cx.program.instructions;
     let steps = &producer.step;
     let (from, member, verb) = if let Some(from) = references::instruction_of(steps) {

@@ -49,8 +49,8 @@ pub(super) fn damage_holds(
                     && holds(pred, Some(&target), controller, object, identity)
             })
         })
-        // CR 609.7: identity tests still work if the source left the
-        // battlefield. Characteristics read its actual battlefield appearance.
+        // CR 113.7a, 603.10, 608.2h: identity tests survive departure.
+        // Characteristic tests need the source's battlefield appearance.
         && if pred.reads_characteristics() {
             source.is_some_and(|source| {
                 source.facts.object == damage.source.object
@@ -114,8 +114,9 @@ impl RulesTxn {
     pub(in crate::engine) fn settled_damage_source(
         &self,
         damage: &ActualDamage,
+        resolving_source: Option<&ObjectBefore>,
     ) -> Result<Option<Box<ObjectBefore>>, String> {
-        settled_damage_source(self, damage)
+        settled_damage_source(self, damage, resolving_source)
     }
 
     #[inline]
@@ -303,13 +304,14 @@ fn grouped_primitive(
                 transaction,
                 kind,
                 hit,
+                resolving_source,
                 ..
             }) = member.facet(FacetKind::Damage)
             else {
                 return Ok(None);
             };
             let appearance = if pred.reads_characteristics() {
-                txn.settled_damage_source(hit)?
+                txn.settled_damage_source(hit, resolving_source.as_deref())?
             } else {
                 None
             };
@@ -334,12 +336,19 @@ fn grouped_primitive(
 fn settled_damage_source(
     txn: &RulesTxn,
     damage: &ActualDamage,
+    resolving_source: Option<&ObjectBefore>,
 ) -> Result<Option<Box<ObjectBefore>>, String> {
+    // CR 603.10: read the current battlefield appearance after damage.
+    // CR 113.7a, 608.2h: if a resolving instruction's dealer has left,
+    // the damage-time receipt carries its last battlefield appearance.
     let source = damage.source.object;
-    txn.current(source)
-        .is_ok_and(Object::present_on_battlefield)
-        .then(|| txn.object_before(source).map(Box::new))
-        .transpose()
+    match txn.current(source) {
+        Ok(object) if object.present_on_battlefield() => {
+            txn.object_before(source).map(Box::new).map(Some)
+        }
+        Ok(_) => Ok(None),
+        Err(_) => Ok(resolving_source.cloned().map(Box::new)),
+    }
 }
 fn frozen_event_fact<'a>(txn: &RulesTxn, facts: &'a ObjectBefore) -> Frozen<'a> {
     Frozen {

@@ -1,0 +1,289 @@
+//! CR 113.7a, 603.10, 608.2h: a resolving ability can deal damage after
+//! its source leaves. A trigger that filters the dealer reads its last
+//! battlefield appearance, including the controller of that appearance.
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+use super::*;
+use mtg_contracts::kir::{Change, CounterKind, StaticEffect};
+use mtg_core::{ActivatedAbilityIdentity, GrantedAbilityId};
+
+const THING: &str = record!("d566d5f1-5abd-405b-8553-d267ecbe72ab");
+const PSIONIC: &str = record!("ea79d4ee-c7b5-4687-9e33-22f98e46e8ec");
+const AUTOMATON: &str = record!("d50b1d2e-1825-432a-ab73-068fdc356f50");
+const UNSUMMON: &str = record!("837182db-1bf3-4a2c-bd01-1af9d9873561");
+const BLIND_WITH_ANGER: &str = record!("97913c3c-eec0-4510-921a-d70c022f7961");
+
+const YOU: PlayerId = PlayerId(0);
+const THIEF: PlayerId = PlayerId(1);
+const VICTIM: PlayerId = PlayerId(2);
+
+fn game() -> Game {
+    let mut catalog = FixtureCatalog::Witness.get().clone();
+    for definition in compiled(
+        &[THING, PSIONIC, AUTOMATON, UNSUMMON, BLIND_WITH_ANGER],
+        false,
+    ) {
+        if let Some(existing) = catalog.definition_by_oracle_id(&definition.oracle_id) {
+            assert_eq!(existing, &definition);
+        } else {
+            catalog.definitions.push(definition);
+        }
+    }
+    catalog
+        .definitions
+        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
+    Game::with_trace(
+        Board::new(catalog, "resolving-damage-sources")
+            .step(TurnStep::PrecombatMain)
+            .seed([3; 32])
+            .permanent_or_hand("The Thing, Ben Grimm", 0, 0, false)
+            .permanent_or_hand("Universal Automaton", 0, 0, false)
+            .permanent_or_hand("Psionic Sliver", 0, 0, false)
+            .permanent_or_hand("Unsummon", 0, 0, true)
+            .permanent_or_hand("Island", 0, 0, false)
+            .permanent_or_hand("Blind with Anger", 1, 1, true)
+            .permanent_or_hand("Mountain", 1, 1, false)
+            .permanent_or_hand("Mountain", 1, 1, false)
+            .permanent_or_hand("Mountain", 1, 1, false)
+            .permanent_or_hand("Mountain", 1, 1, false)
+            .libraries("Forest", 6)
+            .prepare(),
+        TraceMode::Detailed,
+    )
+}
+
+fn activate(g: &mut Game, hero: ObjectId) -> StackId {
+    let grantor = Driver::object(g, 2);
+    let (static_ability, change) = g
+        .definition(grantor.card)
+        .unwrap()
+        .static_abilities
+        .iter()
+        .enumerate()
+        .find_map(|(ability, row)| match &row.effect {
+            StaticEffect::Continuous { changes, .. } => changes
+                .iter()
+                .position(|change| matches!(change, Change::GrantAbility { .. }))
+                .map(|change| (ability as u32, change as u32)),
+            _ => None,
+        })
+        .expect("Psionic Sliver grants the activation");
+    Driver::action(
+        g,
+        Action::ActivateAbility {
+            object: hero,
+            ability: ActivatedAbilityIdentity::Granted {
+                grant: GrantedAbilityId {
+                    grantor,
+                    static_ability,
+                    change,
+                },
+            },
+        },
+    );
+    let request = Driver::request(g, u64::MAX);
+    let answer = request.entity_targets(vec![TargetEntity::Player { player: VICTIM }]);
+    Driver::answer(g, u64::MAX, answer);
+    assert_eq!(Driver::request(g, u64::MAX).player, YOU);
+    let activation = g.top().unwrap();
+    assert_eq!(activation.source, Some(hero));
+    assert_eq!(activation.controller, YOU);
+    activation.id
+}
+
+fn resolve_top(g: &mut Game) {
+    let top = g.top().unwrap().id;
+    for _ in 0..4 {
+        Driver::pass(g);
+    }
+    assert_eq!(Driver::request(g, u64::MAX).reason, Reason::Priority);
+    assert!(g.state.rules.stack.iter().all(|entry| entry.id != top));
+}
+
+fn counters(g: &Game, thing: ObjectId) -> Quantity {
+    g.current(thing)
+        .unwrap()
+        .counter_count(&CounterKind::PlusOnePlusOne)
+}
+
+fn reject_forged_appearance(g: &Game, snapshot: &str) {
+    let baseline: Snapshot = strict_read(snapshot).unwrap();
+    for wrong_zone in [true, false] {
+        let mut forged = baseline.clone();
+        let StackKind::Triggered {
+            witness: TriggerEventWitness::Grouped { members, .. },
+            ..
+        } = &mut forged.state.rules.stack[0].kind
+        else {
+            panic!("The Thing's grouped trigger");
+        };
+        let TriggerEventWitness::DamageDealt {
+            match_source: Some(appearance),
+            ..
+        } = &mut members[0].witness
+        else {
+            panic!("missing matched Hero appearance");
+        };
+        if wrong_zone {
+            appearance.zone = Zone::Stack;
+        } else {
+            // The Hero predicate does not read power. Replay authenticates
+            // even a forged appearance that still satisfies the trigger.
+            appearance.characteristics.power = Some(9.into());
+        }
+        let mut structural = g.fork();
+        structural.state = forged.state.clone();
+        assert_eq!(structural.validate_trigger_state().is_err(), wrong_zone);
+        forged.state_sha256 = digest(&forged.state).unwrap();
+        assert!(
+            Game::restore(
+                g.prepared.as_ref().clone(),
+                &serde_json::to_string(&forged).unwrap()
+            )
+            .is_err()
+        );
+    }
+}
+
+fn assert_turns_through_next_main(g: &mut Game, thing: ObjectId, expected: Quantity) {
+    let first = g.state.rules.turn.number;
+    let mut turns = Vec::new();
+    for _ in 0..600 {
+        let request = Driver::request(g, u64::MAX);
+        let turn = (g.state.rules.turn.number, g.state.rules.turn_owner);
+        if turns.last() != Some(&turn) {
+            turns.push(turn);
+        }
+        assert_eq!(counters(g, thing), expected, "{turn:?}");
+        assert!(g.state.rules.pending_triggers.is_empty(), "{turn:?}");
+        assert!(g.state.rules.stack.is_empty(), "{turn:?}");
+        for (seat, life) in [40, 40, 38, 40].into_iter().enumerate() {
+            assert_eq!(g.state.rules.players[seat].life, life.into(), "{turn:?}");
+        }
+        if turn.0 == first + 4 && g.state.rules.turn.step == TurnStep::PrecombatMain {
+            assert_eq!(
+                turns,
+                [
+                    (first, YOU),
+                    (first + 1, THIEF),
+                    (first + 2, VICTIM),
+                    (first + 3, PlayerId(3)),
+                    (first + 4, YOU)
+                ]
+            );
+            return;
+        }
+        let answer = match request.reason {
+            Reason::Priority => mtg_witness::temporary::pass(&request),
+            Reason::Attackers => request.attack(vec![]),
+            Reason::Blockers => request.block(vec![]),
+            ref other => panic!("unexpected request in {turn:?}: {other:?}"),
+        };
+        Driver::answer(g, u64::MAX, answer);
+    }
+    panic!("did not reach the next round: {turns:?}");
+}
+
+fn play(depart: bool, stolen: bool) {
+    let mut g = game();
+    let thing = Driver::object(&g, 0);
+    let hero = Driver::object(&g, 1);
+    let activation = activate(&mut g, hero);
+    let last_controller = if stolen {
+        Driver::pass(&mut g);
+        assert_eq!(Driver::request(&mut g, u64::MAX).player, THIEF);
+        Driver::cast(&mut g, CardId(5));
+        Driver::pick_object(&mut g, hero);
+        Driver::pay(&mut g, &[6, 7, 8, 9]);
+        resolve_top(&mut g);
+        assert_eq!(g.current(hero).unwrap().controller, THIEF);
+        THIEF
+    } else {
+        YOU
+    };
+    if depart {
+        assert_eq!(Driver::request(&mut g, u64::MAX).player, YOU);
+        Driver::cast(&mut g, CardId(3));
+        Driver::pick_object(&mut g, hero);
+        Driver::pay(&mut g, &[4]);
+        resolve_top(&mut g);
+        assert!(g.current(hero).is_err());
+        assert_eq!(
+            g.zone(Driver::object(&g, 1)),
+            Some(Zone::Hand { owner: YOU })
+        );
+    }
+    assert_eq!(g.state.rules.stack.len(), 1);
+    assert_eq!(g.top().unwrap().id, activation);
+    assert_eq!(g.top().unwrap().controller, YOU);
+    assert_eq!(g.state.rules.players[usize::from(VICTIM.0)].life, 40.into());
+    assert_eq!(counters(&g, thing), 0.into());
+    resolve_top(&mut g);
+    assert_eq!(g.state.rules.players[usize::from(VICTIM.0)].life, 38.into());
+    let expected_counters = if stolen {
+        assert!(g.state.rules.stack.is_empty());
+        0
+    } else {
+        assert_eq!(
+            g.state.rules.stack.len(),
+            1,
+            "the Hero's damage must trigger The Thing"
+        );
+        let entry = g.top().unwrap();
+        assert_eq!(entry.source, Some(thing));
+        let StackKind::Triggered {
+            witness: TriggerEventWitness::Grouped { members, .. },
+            ..
+        } = &entry.kind
+        else {
+            panic!("The Thing's grouped trigger");
+        };
+        let [member] = members.as_slice() else {
+            panic!("one hit to the player");
+        };
+        let TriggerEventWitness::DamageDealt {
+            match_source: Some(appearance),
+            ..
+        } = &member.witness
+        else {
+            panic!("missing matched Hero appearance");
+        };
+        assert_eq!(appearance.object, hero);
+        assert_eq!(appearance.zone, Zone::Battlefield);
+        assert_eq!(appearance.controller, last_controller);
+        if depart {
+            assert_recoverable((&g).into());
+            let snapshot = g.snapshot().unwrap();
+            reject_forged_appearance(&g, &snapshot);
+            g = restore_snapshot(&g, &snapshot);
+        }
+        resolve_top(&mut g);
+        2
+    };
+    let hits: Vec<_> = turn_history(&g, usize::from(VICTIM.0))
+        .filter_map(|fact| match fact {
+            HistoryFact::Damaged {
+                source,
+                combat: false,
+                amount,
+            } => Some((source.object, source.controller, amount.clone())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(hits, [(Some(hero), last_controller, 2.into())]);
+    assert_turns_through_next_main(&mut g, thing, expected_counters.into());
+}
+
+#[test]
+fn resolving_damage_from_a_departed_hero_triggers_the_thing() {
+    play(true, false);
+}
+
+#[test]
+fn resolving_damage_reads_the_heros_last_controller() {
+    play(true, true);
+}
+
+#[test]
+fn resolving_damage_from_a_present_hero_triggers_the_thing() {
+    play(false, false);
+}

@@ -93,6 +93,7 @@ fn spell<'a>(targets: &'a [TargetSpec]) -> Env<'a> {
         event: None,
         announced_x: false,
         single_cost_object: false,
+        chosen_counter_removal: false,
     }
 }
 fn gain(player: PlayerExpr, amount: Amount) -> Node {
@@ -264,6 +265,7 @@ fn event_players_exist_only_for_events_that_supply_the_role() {
         event,
         announced_x: false,
         single_cost_object: false,
+        chosen_counter_removal: false,
     };
     let requirements = check(&caster, &triggered(Some(&cast))).unwrap();
     assert!(requirements.event_player);
@@ -315,6 +317,7 @@ fn announced_x_is_in_scope_only_when_the_object_has_x() {
     let targeted = Env {
         announced_x: true,
         single_cost_object: false,
+        chosen_counter_removal: false,
         ..spell(&targets)
     };
     for (player, env) in [
@@ -367,6 +370,7 @@ fn life_loss_projects_actual_amount_to_a_later_verb() {
     let env = Env {
         announced_x: true,
         single_cost_object: false,
+        chosen_counter_removal: false,
         ..spell(&[])
     };
     assert!(
@@ -743,6 +747,93 @@ fn measured_step_and_cost_objects_need_exactly_one_object() {
 }
 
 #[test]
+fn chosen_counter_removal_binds_only_an_activated_cost_amount() {
+    let chosen = |minimum| crate::CostTerm::RemoveSourceCounters {
+        cost: crate::RemoveCounterCost {
+            kind: CounterKind::PlusOnePlusOne,
+            amount: crate::CounterCostAmount::Chosen { minimum },
+        },
+    };
+    let cost = crate::ActivationCost(vec![chosen(0.into())]);
+    assert!(cost.validate_terms(crate::FunctioningZone::Battlefield, false));
+    assert!(!cost.validate_terms(crate::FunctioningZone::Battlefield, true));
+    assert!(!cost.validate_terms(crate::FunctioningZone::Hand, false));
+    for terms in [
+        vec![chosen(1.into())],
+        vec![chosen(0.into()), chosen(0.into())],
+    ] {
+        assert!(
+            !crate::ActivationCost(terms)
+                .validate_terms(crate::FunctioningZone::Battlefield, false)
+        );
+    }
+    let fixed = crate::CounterCostAmount::Fixed(3.into());
+    assert_eq!(
+        serde_json::to_value(&fixed).unwrap(),
+        serde_json::json!("3")
+    );
+    assert_eq!(
+        serde_json::from_value::<crate::CounterCostAmount>(serde_json::json!("3")).unwrap(),
+        fixed
+    );
+    assert!(
+        serde_json::from_value::<crate::CounterCostAmount>(
+            serde_json::json!({"minimum":"0","maximum":"3"})
+        )
+        .is_err()
+    );
+    let env = Env {
+        context: Context::Activated,
+        chosen_counter_removal: true,
+        ..spell(&[])
+    };
+    let you = PlayerExpr::you(Context::Activated);
+    let paid = Ref::CostResult {
+        role: StepRole::Amount,
+    };
+    let read = gain(you.clone(), Amount::Var { of: paid });
+    assert!(check(&read, &env).is_ok());
+    assert!(
+        check(
+            &read,
+            &Env {
+                chosen_counter_removal: false,
+                ..env
+            }
+        )
+        .is_err()
+    );
+    for role in [StepRole::Objects, StepRole::Player] {
+        let read_wrong_role = gain(
+            you.clone(),
+            Amount::Var {
+                of: Ref::CostResult { role },
+            },
+        );
+        assert!(check(&read_wrong_role, &env).is_err());
+    }
+    let payment = ResolutionCost::RemoveSourceCounters {
+        cost: cost.removed_counters().unwrap().clone(),
+    };
+    let pass = Box::new(gain(you.clone(), Amount::fixed(1)));
+    for node in [
+        Node::UnlessPays {
+            payer: you.clone(),
+            payment: payment.clone(),
+            node: pass.clone(),
+        },
+        Node::IfPays {
+            payer: you,
+            payment,
+            required: false,
+            node: pass,
+        },
+    ] {
+        assert!(check(&node, &env).is_err());
+    }
+}
+
+#[test]
 fn control_checks_branches_bindings_payments_and_capabilities() {
     let you = PlayerExpr::you(Context::Spell);
     let set = SetExpr::Matching {
@@ -826,6 +917,7 @@ fn control_checks_branches_bindings_payments_and_capabilities() {
     let env = Env {
         announced_x: true,
         single_cost_object: false,
+        chosen_counter_removal: false,
         ..spell(&[])
     };
     let requirements = check(&control, &env).unwrap();
@@ -1090,6 +1182,7 @@ fn control_admits_counted_draw_leaves() {
     let env = Env {
         announced_x: true,
         single_cost_object: false,
+        chosen_counter_removal: false,
         ..spell(&targets)
     };
     let you = PlayerExpr::you(Context::Spell);
@@ -2410,6 +2503,117 @@ fn event_patterns_admit_only_what_collection_and_recovery_agree_on() {
         true,
     )
     .unwrap();
+}
+
+/// CR 603.4, 603.10a: every event alternative must supply the resolved
+/// departure role, and the predicate reads only the captured characteristics.
+#[test]
+fn intervening_departures_require_a_shared_role_and_captured_characteristics() {
+    let death = EventPattern::Dies {
+        object: Pred::creatures(),
+    };
+    let leave = EventPattern::LeavesBattlefield {
+        object: Pred::source(),
+        without_dying: true,
+    };
+    let alternatives = EventPattern::AnyOf {
+        first: Box::new(death.clone()),
+        second: Box::new(leave.clone()),
+    };
+    let power = Atom::Power {
+        cmp: Cmp::AtLeast,
+        value: Amount::fixed(3),
+    };
+    let check = |pattern, role, atom| {
+        check_cond(
+            CondSite::Trigger { pattern },
+            &Cond::Satisfies {
+                object: Ref::EventObject { role },
+                filter: Pred(vec![atom]),
+            },
+        )
+    };
+    assert_eq!(check(&death, EventObjectRole::Died, power.clone()), Ok(()));
+    assert_eq!(
+        check(&leave, EventObjectRole::LeftBattlefield, power.clone()),
+        Ok(())
+    );
+    for role in [EventObjectRole::Died, EventObjectRole::LeftBattlefield] {
+        assert!(check(&alternatives, role, power.clone()).is_err());
+    }
+    assert!(check(&death, EventObjectRole::ZoneChangeSuccessor, power.clone()).is_err());
+    assert!(
+        check(
+            &death,
+            EventObjectRole::Died,
+            Atom::AnyOf {
+                alternatives: vec![Pred(vec![power]), Pred(vec![Atom::Attacking])],
+            },
+        )
+        .is_err()
+    );
+}
+
+/// CR 122.2, 603.4, 608.2h: counter comparisons need a battlefield source
+/// or the same departure role in every alternative, and can be absent.
+#[test]
+fn intervening_counter_amounts_require_a_battlefield_appearance() {
+    let death = EventPattern::Dies {
+        object: Pred::creatures(),
+    };
+    let leave = EventPattern::LeavesBattlefield {
+        object: Pred::source(),
+        without_dying: true,
+    };
+    let alternatives = EventPattern::AnyOf {
+        first: Box::new(death.clone()),
+        second: Box::new(leave.clone()),
+    };
+    let discard_source = EventPattern::Discards {
+        player: PlayerExpr::you(Context::Triggered),
+        card: Pred::source(),
+        cycled: false,
+    };
+    let compare = |object| Cond::Compare {
+        left: Amount::CountersOn {
+            object,
+            counter: Some(CounterKind::PlusOnePlusOne),
+        },
+        cmp: Cmp::Exactly,
+        right: Amount::fixed(0),
+    };
+    let check =
+        |pattern: &EventPattern, cond: &Cond| check_cond(CondSite::Trigger { pattern }, cond);
+    let source = compare(Ref::Source);
+    assert_eq!(check(&death, &source), Ok(()));
+    assert!(check(&discard_source, &source).is_err());
+    assert!(check_cond(CondSite::Activation { source: true }, &source).is_err());
+    for (pattern, role) in [
+        (&death, EventObjectRole::Died),
+        (&leave, EventObjectRole::LeftBattlefield),
+    ] {
+        let condition = compare(Ref::EventObject { role });
+        assert_eq!(check(pattern, &condition), Ok(()));
+        assert!(check(&alternatives, &condition).is_err());
+        assert!(
+            check(
+                pattern,
+                &Cond::Not {
+                    condition: Box::new(condition),
+                },
+            )
+            .is_err()
+        );
+    }
+    assert!(
+        check(
+            &death,
+            &compare(Ref::EventObject {
+                role: EventObjectRole::ZoneChangeSuccessor,
+            }),
+        )
+        .is_err()
+    );
 }
 
 /// CR 603.4: a battlefield-count clause never names the source itself, at
@@ -4327,6 +4531,7 @@ fn performed_reflexive_triggers_read_only_the_adjacent_own_action() {
         event: Some(&enters),
         announced_x: false,
         single_cost_object: false,
+        chosen_counter_removal: false,
     };
     let you = || PlayerExpr::you(Context::Triggered);
     let reflexive = |step| {
@@ -4466,4 +4671,167 @@ fn random_picks_take_a_fixed_count_from_a_public_zone() {
         check(&pick(ZoneExpr::Battlefield, 0), &spell(&[])).unwrap_err(),
         KirError::Unaudited("random pick needs a fixed count".into())
     );
+}
+
+/// CR 701.38a-b: a vote between two distinct named words, started by its
+/// controller, binds a tally its body reads only through `Amount::Votes`
+/// for one of the two words, and derives the vote capability. Another
+/// starting player, other word lists, a tally outside its vote or of a
+/// third word, and a vote over objects are rejected by name.
+#[test]
+fn a_vote_binds_its_two_word_tally() {
+    let you = PlayerExpr::you(Context::Spell);
+    let vote = |starting: PlayerExpr, words: &[&str], body: Node| Node::Choose {
+        var: 0,
+        chooser: ChoiceBy::Vote { starting },
+        domain: ChoiceDomain::Words {
+            words: words.iter().map(|word| (*word).to_owned()).collect(),
+        },
+        body: Box::new(body),
+    };
+    let tally = |word| Amount::Votes { var: 0, word };
+    let more = Node::If {
+        condition: Cond::Compare {
+            left: tally(0),
+            cmp: Cmp::AtLeast,
+            right: Amount::Sum {
+                terms: vec![tally(1), Amount::fixed(1)],
+            },
+        },
+        then: Box::new(gain(you.clone(), Amount::fixed(4))),
+        otherwise: None,
+    };
+    let counted = gain(
+        you.clone(),
+        Amount::Times {
+            factor: 3.into(),
+            of: Box::new(tally(1)),
+        },
+    );
+    let both = vote(
+        you.clone(),
+        &["death", "torture"],
+        Node::Seq(vec![more, counted.clone()]),
+    );
+    check(&both, &spell(&[])).unwrap();
+    assert!(node_capabilities(&both).contains(&Capability::VoteV1));
+
+    let targets = player_target();
+    assert_eq!(
+        check(
+            &vote(PlayerExpr::target(0), &["a", "b"], counted.clone()),
+            &spell(&targets)
+        )
+        .unwrap_err(),
+        KirError::Unaudited("a vote starts with its controller".into())
+    );
+    for words in [&["a"][..], &["a", "b", "c"], &["a", "a"], &["a", ""]] {
+        assert_eq!(
+            check(&vote(you.clone(), words, counted.clone()), &spell(&[])).unwrap_err(),
+            KirError::Type("a vote is between two distinct named words".into()),
+            "{words:?}"
+        );
+    }
+    let third = gain(you.clone(), tally(2));
+    assert_eq!(
+        check(&vote(you.clone(), &["a", "b"], third), &spell(&[])).unwrap_err(),
+        KirError::Type("a vote's tally names one of its two words".into())
+    );
+    assert!(check(&counted, &spell(&[])).is_err());
+    let object_vote = Node::Choose {
+        var: 0,
+        chooser: ChoiceBy::Vote {
+            starting: you.clone(),
+        },
+        domain: ChoiceDomain::Objects {
+            set: SetExpr::Matching {
+                zone: ZoneExpr::Battlefield,
+                filter: Pred::creatures(),
+            },
+            minimum: Amount::fixed(1),
+            maximum: Amount::fixed(1),
+        },
+        body: Box::new(gain(you.clone(), Amount::fixed(1))),
+    };
+    assert_eq!(
+        check(&object_vote, &spell(&[])).unwrap_err(),
+        KirError::Type("only a vote casts ballots over named words".into())
+    );
+}
+
+/// The unscoped control-amount sum arm serves every unscoped amount, so it
+/// admits a sum only when it reads a vote's tally (CR 701.38b); an all-fixed
+/// sum is admitted only where the scoped arm audits its terms, as in "each
+/// player with more than N cards in hand" (CR 608.2c).
+#[test]
+fn an_unscoped_sum_reads_a_tally() {
+    let you = PlayerExpr::you(Context::Spell);
+    let fixed_sum = || Amount::Sum {
+        terms: vec![Amount::fixed(1), Amount::fixed(1)],
+    };
+    let refused = KirError::Unaudited("control amount".into());
+    let more_than = |left: Amount, right: Amount| Cond::Compare {
+        left,
+        cmp: Cmp::AtLeast,
+        right,
+    };
+    let when = |condition| Node::If {
+        condition,
+        then: Box::new(gain(you.clone(), Amount::fixed(1))),
+        otherwise: None,
+    };
+    // Outside a vote: a condition operand and a choice's maximum.
+    assert_eq!(
+        check(&when(more_than(Amount::fixed(3), fixed_sum())), &spell(&[])).unwrap_err(),
+        refused
+    );
+    let choose = Node::Choose {
+        var: 0,
+        chooser: ChoiceBy::decision(you.clone()),
+        domain: ChoiceDomain::Objects {
+            set: SetExpr::battlefield(Pred::creatures()),
+            minimum: Amount::fixed(0),
+            maximum: fixed_sum(),
+        },
+        body: Box::new(gain(you.clone(), Amount::fixed(1))),
+    };
+    assert_eq!(check(&choose, &spell(&[])).unwrap_err(), refused);
+    // Inside a vote: a sum with a tally is admitted, an all-fixed one is not.
+    let vote = |right: Amount| Node::Choose {
+        var: 0,
+        chooser: ChoiceBy::Vote {
+            starting: you.clone(),
+        },
+        domain: ChoiceDomain::Words {
+            words: vec!["death".into(), "torture".into()],
+        },
+        body: Box::new(when(more_than(Amount::Votes { var: 0, word: 0 }, right))),
+    };
+    let tally_sum = Amount::Sum {
+        terms: vec![Amount::Votes { var: 0, word: 1 }, Amount::fixed(1)],
+    };
+    check(&vote(tally_sum), &spell(&[])).unwrap();
+    assert_eq!(check(&vote(fixed_sum()), &spell(&[])).unwrap_err(), refused);
+    // Scoped: "each player with more than three cards in hand" lowers its
+    // bound to a fixed sum, which the scoped arm still admits.
+    let crowded = PlayerExpr::Where {
+        players: Box::new(PlayerExpr::EachPlayer),
+        var: 2,
+        condition: Box::new(more_than(
+            Amount::Count {
+                set: SetExpr::Matching {
+                    zone: ZoneExpr::Hand {
+                        of: PlayerExpr::Is {
+                            who: Ref::BoundVar { id: 2 },
+                        },
+                    },
+                    filter: Pred(vec![]),
+                },
+            },
+            Amount::Sum {
+                terms: vec![Amount::fixed(3), Amount::fixed(1)],
+            },
+        )),
+    };
+    check(&gain(crowded, Amount::fixed(1)), &spell(&[])).unwrap();
 }

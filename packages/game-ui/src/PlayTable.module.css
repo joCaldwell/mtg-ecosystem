@@ -112,11 +112,15 @@
 /* Rows start at the top of the board, so a solo table has no empty band
    (an opponent area joins above only when there are opponents). Lanes centre
    their cards, as the hand is, and carry no visible title: the cards show which lane is which. */
-/* The rows share the board's spare height, so the lanes reach the hand with
-   no empty band; each lane keeps its cards bottom-aligned, centred in its band.
+/* The rows split the board's height evenly whatever they hold, so no row
+   grows when a card enters it or a drag starts (play-fit.ts sizes the cards
+   to the share); a row grows past it only when its smallest cards cannot fit.
    Every row stays, empty or not, so each lane is always a drop target; an
-   empty one keeps at least FIT.emptyRow (play-fit.ts). */
-.row { display: flex; flex: 1 0 auto; flex-wrap: wrap; justify-content: flex-start; align-items: stretch; gap: .5rem; min-block-size: 2.5rem; }
+   empty lane keeps at least FIT.emptyRow. Lanes sharing a row (two rows'
+   back row) stay side by side, each a column of the row: past its most
+   overlap a lane wraps its own cards inside its column, never pushing the
+   next lane onto a line of its own. */
+.row { display: flex; flex: 1 1 0; flex-wrap: nowrap; justify-content: flex-start; align-items: stretch; gap: .5rem; }
 /* The board reads as one surface: a lane shows only during a drag. */
 .lane {
   position: relative;
@@ -128,9 +132,12 @@
   align-content: center;
   gap: .5rem;
   /* Each lane's band, its drop surface, spans its share of the row and never
-     more: a lane past its most overlap wraps rather than leaving the field. */
-  flex: 1 0 auto;
+     more: lanes shrink from their full width in proportion to it, and one
+     past its most overlap wraps rather than leaving the field. */
+  flex: 1 1 auto;
+  min-inline-size: 0;
   max-inline-size: 100%;
+  min-block-size: 2.5rem;
   padding: .25rem;
   border: 1px dashed transparent;
   border-radius: .625rem;
@@ -150,6 +157,20 @@
   margin-inline: calc(var(--game-lane-shift, 0px) - .25rem) calc(-.25rem - var(--game-lane-shift, 0px));
 }
 .lane > [data-play-gap]:last-child { margin-inline: -.25rem; } /* after the last card */
+/* A stack with some cards tapped is one slot, a tapped card wide: the
+   untapped part stands at the back, the tapped part lies turned over its
+   foot, so the untapped cards' titles show above it. Each part is a slot of
+   its own (PlayCard.module.css), with its own count, taps and drags. */
+.split {
+  --game-h: calc(var(--game-card-w) * 1.396);
+  position: relative;
+  flex: none;
+  inline-size: var(--game-h);
+  block-size: var(--game-h);
+}
+.split[data-stacked] { margin-block-start: .375rem; } /* FIT.stackEdge */
+.split > [data-play-slot] { position: absolute; inset-inline-start: 0; inset-block-start: 0; margin: 0; }
+.split > [data-play-slot][data-tapped] { inset-block-start: calc((var(--game-h) - var(--game-card-w)) / 2); z-index: 2; }
 /* During a drag each legal destination shows as a faint band; the one under
    the pointer is plainly the target. Only colours change, never sizes. */
 .lane[data-eligible] { border-color: rgb(255 255 255 / .1); background: rgb(255 255 255 / .02); }
@@ -195,6 +216,10 @@
   border-radius: .625rem;
 }
 .hand[data-scroll] { overflow: auto hidden; scrollbar-width: thin; }
+/* Over the hand the gap is a card's step wide, so the cards beside it slide
+   apart (PlayTable.tsx HandView); a hand card held there leaves its place. */
+.hand > [data-play-gap] { inline-size: var(--game-hand-step, calc(var(--game-hand-w) + .375rem)); }
+.hand > [data-play-slot][data-lifted] { inline-size: 0; margin-inline-end: 0; visibility: hidden; }
 /* In play the hand is held in a gentle fan: each card turns about its foot
    (6° at the ends of seven, the arc's own spacing for fewer) and the ends sit
    3.5% of a card lower. The cards rise over the rim onto the felt by at most

@@ -39,9 +39,9 @@ export function adminInfo(db: Database, actor: Actor) {
 const quote = (s: string) => `"${s.replaceAll('"', '""')}"`;
 // All global tables are explicit. Unknown tables must lead to a tenant root
 // through a real FK or known principal column; otherwise lifecycle fails closed.
-const globals = new Set(["cards", "card_names", "token_catalog", "card_token_links", "card_prices", "card_prices_staging", "meta", "jwks", "oauthResource", "oauthClientAssertion", "signup_intents", "sqlite_sequence", "game_stop_jobs"]);
+const globals = new Set(["cards", "card_names", "token_catalog", "card_token_links", "card_prices", "card_prices_staging", "meta", "jwks", "oauthResource", "oauthClientAssertion", "signup_intents", "sqlite_sequence", "game_stop_jobs", "game_server_pairings"]);
 const isIndex = (name: string) => /^(cards_fts|memories_fts)(_|$)/.test(name);
-const secretColumns = new Set(["token", "token_hash", "clientSecret", "password", "accessToken", "refreshToken", "idToken", "privateKey", "rotationReplayResponse"]);
+const secretColumns = new Set(["token", "token_hash", "clientSecret", "password", "accessToken", "refreshToken", "idToken", "privateKey", "rotationReplayResponse", "key_hash", "code_hash"]);
 
 type Scope = { table: string; where: string };
 /** Inventory derived from sqlite_master/FKs, also used by lifecycle tests.

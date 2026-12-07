@@ -200,6 +200,8 @@ impl RulesTxn {
                 next_damage_transaction_id: 0,
                 random_outcomes: vec![],
                 next_random_outcome: 0,
+                votes: vec![],
+                next_vote: 0,
                 pending_triggers: vec![],
                 linked_exile: vec![],
                 linked_returns: vec![],

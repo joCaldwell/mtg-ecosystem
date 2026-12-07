@@ -43,9 +43,7 @@ fn board() -> Board {
     catalog
         .definitions
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    Board::new(catalog, "names")
-        .step(TurnStep::PrecombatMain)
-        .seats(2)
+    Board::new(catalog, "names").step(TurnStep::PrecombatMain)
 }
 
 /// Cards are numbered in order: `(name, seat, in hand)`.

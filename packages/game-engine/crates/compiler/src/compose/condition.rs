@@ -14,9 +14,44 @@ use kir::{Atom, Cmp, Cond};
 pub(crate) type PlayerAt<'a> = dyn Fn(&str) -> Result<Option<PlayerExpr>, Failure> + 'a;
 
 /// A printed object filter's counted set, optionally limited to the
-/// permanents one player controls. Each site keeps its own filter reading.
+/// permanents a player or domain controls.
 pub(crate) type SetAt<'a> =
     dyn Fn(&ast::ObjectFilter, Option<PlayerExpr>) -> Result<kir::SetExpr, Failure> + 'a;
+
+/// CR 109.5, 201.5, 404.2 and 613: trigger and activation conditions count
+/// permanents as they are now or cards in the ability controller's graveyard.
+/// Their condition checker bounds the predicates the readers can evaluate.
+pub(super) fn public_set(
+    filter: &ast::ObjectFilter,
+    you: &PlayerExpr,
+    controller: Option<PlayerExpr>,
+    reject: impl Fn() -> Failure,
+) -> Result<kir::SetExpr, Failure> {
+    let mut filter = filter.clone();
+    match filter.zone.take() {
+        None => {}
+        Some(zone) if is_zone(&zone, ast::Zone::Battlefield, false) => {}
+        Some(zone)
+            if is_zone(&zone, ast::Zone::Graveyard, true)
+                && controller.is_none()
+                && filter.cls == Some(ast::ObjectFilterCls::Card) =>
+        {
+            return Ok(kir::SetExpr::Matching {
+                zone: kir::ZoneExpr::Graveyard { of: you.clone() },
+                filter: lower_card_filter(&filter)?,
+            });
+        }
+        Some(_) => return Err(reject()),
+    }
+    if controller.is_some() && filter.control.is_some() {
+        return Err(reject());
+    }
+    let mut filter = lower_permanent_filter(&filter, you)?;
+    if let Some(player) = controller {
+        filter.0.push(Atom::ControlledBy { player });
+    }
+    Ok(kir::SetExpr::battlefield(filter))
+}
 
 /// CR 608.2c, 608.2h: the object a printed mention at a path names, where
 /// the site binds one; any other mention rejects. `previous` is a printed
@@ -58,8 +93,7 @@ pub(crate) struct Site<'a> {
     pub(crate) amount: &'a dyn Fn(&ast::Amount) -> Result<kir::Amount, Failure>,
     /// A rejection naming the unread form.
     pub(crate) reject: &'a dyn Fn(&str) -> Failure,
-    /// The objects the site binds to printed mentions (resolution, and a
-    /// duration's captured recipient).
+    /// The objects the site binds to printed mentions.
     pub(crate) object: Option<&'a ObjectAt<'a>>,
     pub(crate) at: ReadAt,
     pub(crate) leaf: Option<&'a LeafAt<'a>>,

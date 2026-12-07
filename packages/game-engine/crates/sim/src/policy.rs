@@ -447,14 +447,15 @@ impl Strategy<'_> {
                     .ok_or("no creature type offered")?;
                 d.pick_one(d.candidate(pick)?)?
             }
-            // A card type or instruction option (CR 608.2d) the policy cannot
-            // yet weigh against the effect: the first offered, so play stays
-            // deterministic.
+            // A card type, instruction option (CR 608.2d) or vote (CR
+            // 701.38a) the policy cannot yet weigh against the effect: the
+            // first offered, so play stays deterministic.
             (
                 Reason::ChooseValue {
                     kind:
                         mtg_contracts::kir::ValueKind::CardType
-                        | mtg_contracts::kir::ValueKind::Instruction,
+                        | mtg_contracts::kir::ValueKind::Instruction
+                        | mtg_contracts::kir::ValueKind::Vote,
                 },
                 Shape::Pick { .. },
             ) => d.pick_one(d.candidates.first().ok_or("no value offered")?)?,
@@ -522,6 +523,19 @@ impl Strategy<'_> {
                     .map_or(planned.clone(), |max| planned.min(max.clone()));
                 Answer::Number {
                     value: capped.max(min.clone()),
+                }
+            }
+            (Reason::CounterRemovalCost { .. }, Shape::Number { min, max }) => {
+                let quoted = game
+                    .map(|game| game.quote_mana_counter_removal(v.viewer))
+                    .transpose()?
+                    .flatten()
+                    .unwrap_or_default();
+                let value = quoted.max(min.clone());
+                Answer::Number {
+                    value: max
+                        .as_ref()
+                        .map_or(value.clone(), |max| value.min(max.clone())),
                 }
             }
             (Reason::BottomOpening, Shape::Order { items, min, .. }) => Answer::Order {

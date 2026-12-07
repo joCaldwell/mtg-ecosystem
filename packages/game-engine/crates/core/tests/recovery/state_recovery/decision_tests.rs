@@ -128,6 +128,7 @@ fn prepared(node: Node, hand: &[&str], battlefield: &[&str]) -> Prepared {
             event: None,
             announced_x: false,
             single_cost_object: false,
+            chosen_counter_removal: false,
         },
     )
     .unwrap();
@@ -138,7 +139,6 @@ fn prepared(node: Node, hand: &[&str], battlefield: &[&str]) -> Prepared {
     spell.capabilities = spell.requirements();
     let mut board = Board::new(catalog, "decision-witness")
         .step(TurnStep::PrecombatMain)
-        .seats(2)
         .permanent_or_hand("Unsummon", 0, 0, true)
         .permanent_or_hand("Island", 0, 0, false);
     for name in hand {
@@ -405,6 +405,7 @@ fn opponent_combat_trigger(node: Node, battlefield: &[&str]) -> Game {
             event: Some(&condition),
             announced_x: false,
             single_cost_object: false,
+            chosen_counter_removal: false,
         },
     )
     .unwrap();
@@ -655,6 +656,7 @@ fn reads_of_a_wrapped_step_or_across_a_loop_fault() {
                 event: None,
                 announced_x: false,
                 single_cost_object: false,
+                chosen_counter_removal: false,
             },
         );
         assert!(

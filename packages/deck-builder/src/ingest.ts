@@ -149,7 +149,7 @@ export function toRow(card: ScryfallCard): CardRow | null {
     image_small: (card.image_uris ?? front?.image_uris)?.small ?? null,
     image_normal: (card.image_uris ?? front?.image_uris)?.normal ?? null,
     image_art_crop: (card.image_uris ?? front?.image_uris)?.art_crop ?? null,
-    // The illustrator of that same image, for the art crop's credit (D10):
+    // The illustrator of that same image, for the art crop's credit:
     // Scryfall's nullable print field `artist`, or the card face's own.
     artist: (card.image_uris ? card.artist : front?.artist ?? card.artist) ?? null,
     retired: 0,

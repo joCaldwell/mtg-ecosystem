@@ -22,8 +22,11 @@ mod movement;
 mod sacrifice;
 mod tap;
 mod tokens;
-pub(crate) use mana::mana_replacement;
-pub use mana::{mana_ability_tiers, mana_rider};
+pub(crate) use mana::{
+    check_printed_mana, immediate_mana_program, immediate_trigger_mana_output,
+    mana_production_supported,
+};
+pub use mana::{immediate_mana_payment_supported, mana_ability_tiers, mana_rider};
 
 // ---------------------------------------------------------------------------
 // Checking
@@ -42,6 +45,9 @@ pub struct Env<'a> {
     /// CR 601.2h, 602.2b, 118.8: the invocation's cost records exactly one
     /// object, which `Ref::CostResult` reads.
     pub single_cost_object: bool,
+    /// CR 601.2b/h, 602.2b: the invocation has one checked chosen
+    /// counter removal that records the amount paid.
+    pub chosen_counter_removal: bool,
     /// CR 107.3: the object has {X} in its cost.
     pub announced_x: bool,
     /// CR 113.10a, 201.5a: the program is an activated ability a static
@@ -72,6 +78,8 @@ pub enum RefKind {
     /// CR 608.2d: the players a player choice chose together; it denotes
     /// a group, never one player.
     Players,
+    /// CR 701.38a-b: a vote's ballots, read only through `Amount::Votes`.
+    Votes,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -337,6 +345,45 @@ pub fn bound_reads(node: &Node) -> Option<BTreeSet<u32>> {
     Some(walk.bound_reads)
 }
 
+/// CR 608.2c, 608.2h: whether `amount`, read once for each member of the
+/// player loop bound as `var`, reads only that member. The loop's variable
+/// is its one reference: no other bound variable, no step result (a count
+/// taken after an earlier member acted), and no fixed player beside the
+/// member ("you", the source or its controller). It counts no hidden zone
+/// by characteristics (CR 400.2, 402.3: of a hand only its size is
+/// public), so no seat learns more than it can see.
+pub fn member_amount(var: u32, amount: &Amount) -> bool {
+    let env = scan_env();
+    let mut walk = Walk::scan(&env, None);
+    Walk::amount(&mut walk, amount).is_ok()
+        && walk.reads.iter().eq([&Ref::BoundVar { id: var }])
+        && !counts_hidden_characteristics(amount)
+}
+
+/// CR 400.2: whether `amount` reads cards of a hidden zone beyond their
+/// number.
+fn counts_hidden_characteristics(amount: &Amount) -> bool {
+    let hidden = |set: &SetExpr, counted: bool| match set {
+        SetExpr::Matching { zone, filter } => {
+            *zone == ZoneExpr::Anywhere || zone.hidden() && !(counted && filter.0.is_empty())
+        }
+        _ => false,
+    };
+    match amount {
+        Amount::Count { set } => hidden(set, true),
+        Amount::Greatest { set, .. } | Amount::Total { set, .. } | Amount::Distinct { set, .. } => {
+            hidden(set, false)
+        }
+        Amount::Times { of, .. } | Amount::Half { of, .. } => counts_hidden_characteristics(of),
+        Amount::Sum { terms } => terms.iter().any(counts_hidden_characteristics),
+        Amount::Difference {
+            minuend,
+            subtrahend,
+        } => counts_hidden_characteristics(minuend) || counts_hidden_characteristics(subtrahend),
+        _ => false,
+    }
+}
+
 /// Whether a program can distinguish the subjects of a grouped trigger
 /// (CR 603.2c). If an operand could not be inspected, the fold has no proof.
 pub fn reads_event_subject(program: &SpellProgram) -> bool {
@@ -390,6 +437,7 @@ fn scan_env() -> Env<'static> {
         event: None,
         announced_x: false,
         single_cost_object: false,
+        chosen_counter_removal: false,
     }
 }
 
@@ -450,6 +498,8 @@ struct Walk<'a, 'e> {
     /// Variables bound by enclosing `ForEach`/`Choose` nodes, with their kind.
     bound: Vec<(u32, RefKind)>,
     bound_reads: BTreeSet<u32>,
+    /// When scanning, every reference read ([`member_amount`]).
+    reads: BTreeSet<Ref>,
     /// When scanning a part amount, the reads that can be absent
     /// ([`Walk::part_reads`]).
     absent_reads: Option<BTreeSet<AbsentRead>>,
@@ -558,6 +608,10 @@ fn scope<T>(detail: impl Into<String>) -> Result<T, KirError> {
 fn kind<T>(detail: impl Into<String>) -> Result<T, KirError> {
     Err(KirError::Type(detail.into()))
 }
+/// CR 701.38b: an admitted vote is between exactly two named words, so
+/// "gets more votes" is one comparison of two tallies.
+pub const VOTE_WORDS: u32 = 2;
+
 fn unaudited<T>(detail: impl Into<String>) -> Result<T, KirError> {
     Err(KirError::Unaudited(detail.into()))
 }
@@ -615,6 +669,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             event_reads: None,
             bound: vec![],
             bound_reads: BTreeSet::new(),
+            reads: BTreeSet::new(),
             absent_reads: None,
             player_group: None,
             token_choices: vec![],
@@ -641,6 +696,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             event_reads: None,
             bound: vec![],
             bound_reads: BTreeSet::new(),
+            reads: BTreeSet::new(),
             absent_reads: None,
             player_group: None,
             token_choices: vec![],
@@ -725,6 +781,7 @@ impl<'a, 'e> Walk<'a, 'e> {
 
     fn reference(&mut self, reference: &Ref) -> Result<RefKind, KirError> {
         if self.scan {
+            self.reads.insert(*reference);
             match reference {
                 Ref::Target { slot } => {
                     self.out.target_slots.insert(*slot);
@@ -858,7 +915,16 @@ impl<'a, 'e> Walk<'a, 'e> {
             // information once it has left (CR 608.2h). A trigger pays no
             // cost.
             Ref::CostResult { role } => {
-                if self.env.context == Context::Triggered || !self.env.single_cost_object {
+                let removal_amount = *role == StepRole::Amount
+                    && self.env.context == Context::Activated
+                    && !self.env.granted
+                    && self.env.chosen_counter_removal
+                    && !self.env.single_cost_object;
+                if !removal_amount
+                    && (self.env.context == Context::Triggered
+                        || !self.env.single_cost_object
+                        || self.env.chosen_counter_removal)
+                {
                     return scope("invocation cost records no single object");
                 }
                 match role {
@@ -1284,6 +1350,14 @@ impl<'a, 'e> Walk<'a, 'e> {
         match amount {
             Amount::Fixed { .. } => Ok(()),
             Amount::Var { of } => self.expect(of, &[RefKind::Number], "amount").map(drop),
+            // CR 701.38b: the tally of one of the vote's two words.
+            Amount::Votes { var, word } => {
+                self.expect(&Ref::BoundVar { id: *var }, &[RefKind::Votes], "votes")?;
+                if *word >= VOTE_WORDS {
+                    return kind("a vote's tally names one of its two words");
+                }
+                Ok(())
+            }
             Amount::Count { set } => {
                 // CR 400.2, 402.3, 401.2: the size of a hand or library is
                 // public, which cards it holds is not. A filtered count of a
@@ -1636,6 +1710,28 @@ impl<'a, 'e> Walk<'a, 'e> {
                 object: Ref::Source,
                 ..
             } => Ok(()),
+            // CR 701.38b: a word's tally of the enclosing vote, a positive
+            // multiple of it, or it plus a fixed margin ("gets more votes").
+            Amount::Votes { .. } => Ok(()),
+            Amount::Times { factor, of }
+                if *factor >= Quantity::from(1) && matches!(**of, Amount::Votes { .. }) =>
+            {
+                Ok(())
+            }
+            // This arm serves every unscoped control amount, so it admits
+            // only a sum that reads a tally; an all-fixed sum is admitted
+            // only where the scoped arm below audits its terms.
+            Amount::Sum { terms }
+                if terms.len() >= 2
+                    && terms
+                        .iter()
+                        .any(|term| matches!(term, Amount::Votes { .. }))
+                    && terms.iter().all(|term| {
+                        matches!(term, Amount::Votes { .. } | Amount::Fixed { .. })
+                    }) =>
+            {
+                Ok(())
+            }
             Amount::Sum { terms } if scoped && terms.len() >= 2 => terms
                 .iter()
                 .try_for_each(|term| self.audit_control_amount(term, members)),
@@ -2671,6 +2767,45 @@ impl<'a, 'e> Walk<'a, 'e> {
                 self.bound.pop();
                 result
             }
+            // CR 701.38a-b: each player still in the game votes for one of
+            // two named words, in turn order from the controller (every
+            // admitted "starting with" text says "you"). The tally is bound
+            // for the body, which is performed once and reads it only
+            // through `Amount::Votes`.
+            Node::Choose {
+                var,
+                chooser: ChoiceBy::Vote { starting },
+                domain: ChoiceDomain::Words { words },
+                body,
+            } => {
+                self.control_player(starting, true)?;
+                if !self.scan {
+                    if !starting.is_you() {
+                        return unaudited("a vote starts with its controller");
+                    }
+                    let distinct: BTreeSet<_> = words.iter().collect();
+                    if words.len() != VOTE_WORDS as usize
+                        || distinct.len() != words.len()
+                        || words.iter().any(String::is_empty)
+                    {
+                        return kind("a vote is between two distinct named words");
+                    }
+                }
+                self.bind(*var, RefKind::Votes)?;
+                let outer = std::mem::replace(&mut self.random_value, true);
+                let result = self.nested_with(body, true, false);
+                self.random_value = outer;
+                self.bound.pop();
+                result
+            }
+            Node::Choose {
+                chooser: ChoiceBy::Vote { .. },
+                ..
+            }
+            | Node::Choose {
+                domain: ChoiceDomain::Words { .. },
+                ..
+            } => kind("only a vote casts ballots over named words"),
             Node::Choose {
                 domain:
                     ChoiceDomain::Value {
@@ -2858,7 +2993,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                 payer,
                 payment,
                 node,
-            } if self.counter_payment(payer, payment, node) => {
+            } if self.counter_payment(payer, payment, node)? => {
                 self.player(payer)?;
                 self.node(node, false)
             }
@@ -3194,6 +3329,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             event,
             announced_x: false,
             single_cost_object: false,
+            chosen_counter_removal: false,
         };
         let mut used = BTreeSet::new();
         for child in children {
@@ -4087,6 +4223,9 @@ pub fn node_capabilities(node: &Node) -> BTreeSet<Capability> {
                 }
                 (ChoiceBy::Random { .. }, ChoiceDomain::Objects { .. }) => {
                     out.insert(Capability::RandomChoiceV1);
+                }
+                (ChoiceBy::Vote { .. }, ChoiceDomain::Words { .. }) => {
+                    out.insert(Capability::VoteV1);
                 }
                 _ => {}
             }

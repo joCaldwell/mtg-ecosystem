@@ -7,7 +7,7 @@ const HandlePicker = lazy(() => import("../features/auth/index.ts").then(m => ({
 const LegalPage = lazy(() => import("../features/auth/index.ts").then(m => ({ default: m.LegalPage })));
 
 const Context = /* @__PURE__ */ createContext<{ session: Session; reload: () => void } | null>(null);
-/** `open`: a shared page (spec §18.5), which renders signed in or not. */
+/** `open`: a shared page (contract §18.5), which renders signed in or not. */
 export function SessionProvider({ children, open = false }: { children: ReactNode; open?: boolean }) {
   const [session,setSession] = useState<Session | null>(null), [error,setError] = useState<string | null>(null);
   const { toast } = useToast();

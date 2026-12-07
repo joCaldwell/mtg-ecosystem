@@ -250,31 +250,27 @@ fn owners_regain(
     let path = crate::references::player_path(who)
         .ok_or_else(|| operand("gain-control", "member_unplaced"))?;
     let players = pilot_player(cx, who)?;
-    let member = cx.vars.bind_named(&path);
-    let var = member.id();
-    let owner = pilot_player(cx, owned_by)?;
-    if owner != pilot_player(cx, who)? {
-        return Err(step("gain-control", "owner_partition"));
-    }
-    let filter = ast::ObjectFilter {
-        owned_by: None,
-        ..(*set.filter).clone()
-    };
-    let mut pred = board_filter(&filter, cx.context, true)?;
-    pred.0.push(Atom::OwnedBy {
-        player: owner.clone(),
-    });
-    Ok(Instruction::Kernel {
-        node: kir::Node::ForEach {
-            var,
-            over: kir::Domain::Players { players },
-            body: Box::new(kir::Node::Do(effect(
+    super::for_each::member_loop(cx, &path, players, |cx, _| {
+        let owner = pilot_player(cx, owned_by)?;
+        if owner != pilot_player(cx, who)? {
+            return Err(step("gain-control", "owner_partition"));
+        }
+        let filter = ast::ObjectFilter {
+            owned_by: None,
+            ..(*set.filter).clone()
+        };
+        let mut pred = board_filter(&filter, cx.context, true)?;
+        pred.0.push(Atom::OwnedBy {
+            player: owner.clone(),
+        });
+        Ok(Instruction::Kernel {
+            node: kir::Node::Do(effect(
                 SetExpr::battlefield(pred),
                 vec![Change::Controller { player: owner }],
                 until,
-            ))),
-        },
-        source_block: cx.source_block,
+            )),
+            source_block: cx.source_block,
+        })
     })
 }
 

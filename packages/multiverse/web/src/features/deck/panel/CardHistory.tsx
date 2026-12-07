@@ -1,4 +1,4 @@
-// What the deck knows about a card (spec §7.2, §8.3): memories linked to it
+// What the deck knows about a card (contract §7, §8): memories linked to it
 // and the owner's earlier decisions on it. The same context an agent is shown
 // beside the card.
 

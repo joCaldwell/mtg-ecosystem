@@ -188,7 +188,7 @@ test("schema 21 converts a long game saved with whole frames: undo and redo rest
 
     const db = openDb(path);
     try {
-      assert.equal((db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get() as { value: string }).value, "21");
+      assert.equal((db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get() as { value: string }).value, "22");
       assert.deepEqual(db.prepare("SELECT deck_id, user_id, payload_json FROM playtest_unreadable").all().map((x) => ({ ...x })),
         [{ deck_id: t.other, user_id: OWNER.user_id, payload_json: brokenRow }]);
       assert.equal(getPlaytest(db, OWNER, t.other), null);

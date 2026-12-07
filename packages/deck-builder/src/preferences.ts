@@ -1,4 +1,4 @@
-// First-run voice (§11.3), scoped to the authenticated principal.
+// First-run voice (§11), scoped to the authenticated principal.
 import type { Database } from "./sqlite.ts";
 import { requireActor, requireUi, SAMPLE_AGENT_LABEL, type Actor } from "./actor.ts";
 
@@ -8,7 +8,7 @@ import { ServiceError } from "./errors.ts";
 // One indexed probe per table (v15's partial agent-author indexes, and
 // activity by user and label), each stopping at its first row. The sample
 // deck's synthetic writes carry the reserved label and are demonstration
-// data, not a connected agent (§11.3), including after the deck is deleted.
+// data, not a connected agent (§11), including after the deck is deleted.
 const PROBES = [
   "SELECT 1 FROM activity WHERE user_id=? AND actor_via='agent' AND actor_label<>? LIMIT 1",
   "SELECT 1 FROM memories WHERE user_id=? AND author_via='agent' AND author_label<>? LIMIT 1",
@@ -23,7 +23,7 @@ export function uiPreferences(db: Database, actor: Actor) {
   return { has_agent_activity: written, sidebar_collapsed: getSetting(db, actor, "sidebar_collapsed") === "true" };
 }
 
-/** Desktop navigation only (§11.3); absent keys default to expanded. */
+/** Desktop navigation only (§11); absent keys default to expanded. */
 export function setSidebarCollapsed(db: Database, actor: Actor, value: unknown): void {
   requireUi(actor, "collapse the sidebar");
   if (typeof value !== "boolean") throw new ServiceError("Sidebar collapsed must be a boolean");

@@ -63,16 +63,6 @@ fn collect_trigger_witness_staged(
     } else {
         &after
     };
-    // Capture from the actual event's resulting game, including genuine
-    // legacy leaves. Prepared damage retains assignment-time facts, while
-    // a damage source's predicate reads this exact incarnation still on
-    // the battlefield under the continuous effects that exist now (603.10).
-    let damage_match_source = match &witness {
-        TriggerEventWitness::DamageDealt { damage, .. } => {
-            observers.settled_damage_source(damage)?
-        }
-        _ => None,
-    };
     // CR 700.4, 603.10a: a dying object is read on the battlefield
     // immediately before the event.
     let dying = if dies || witness.leaves() {
@@ -289,7 +279,13 @@ fn collect_trigger_witness_staged(
                         permanent_recipient,
                         ..
                     } => {
-                        if let TriggerEventWitness::DamageDealt { kind, damage, .. } = &witness {
+                        if let TriggerEventWitness::DamageDealt {
+                            kind,
+                            damage,
+                            match_source,
+                            ..
+                        } = &witness
+                        {
                             if permanent_recipient.is_some()
                                 && damage_match_recipient.is_none()
                                 && let DamageRecipient::Permanent { object } = damage.recipient
@@ -302,7 +298,7 @@ fn collect_trigger_witness_staged(
                                 *kind,
                                 damage,
                                 (
-                                    damage_match_source
+                                    match_source
                                         .as_deref()
                                         .map(|facts| observers.frozen_event_fact(facts)),
                                     damage_match_recipient
@@ -534,21 +530,17 @@ fn collect_trigger_witness_staged(
                         *card = Some(Box::new(observers.object_before(movement.successor)?));
                     }
                     if let TriggerEventWitness::DamageDealt {
-                        match_source,
-                        match_recipient,
-                        ..
+                        match_recipient, ..
                     } = &mut matched_witness
-                    {
-                        *match_source = damage_match_source.clone();
-                        if matches!(
+                        && matches!(
                             pattern,
                             EventPattern::DealsDamage {
                                 permanent_recipient: Some(_),
                                 ..
                             }
-                        ) {
-                            *match_recipient = damage_match_recipient.clone();
-                        }
+                        )
+                    {
+                        *match_recipient = damage_match_recipient.clone();
                     }
                     if pattern.attack_defender().is_some_and(|test| {
                         test.player == Some(kir::AttackPlayerTest::AttachedPlayer)
@@ -582,6 +574,8 @@ fn collect_trigger_witness_staged(
                     // CR 603.2, 603.4: the condition read as the event occurs:
                     // the occurrence's own condition, read only now, or the
                     // first of an intervening "if"'s two reads.
+                    let mut binding =
+                        EventBinding::from_witness(&matched_witness, observers, &after)?;
                     let condition = choices::match_condition(definition)?;
                     let match_condition = condition
                         .as_ref()
@@ -598,6 +592,7 @@ fn collect_trigger_witness_staged(
                                     controller: you,
                                     source_facts: Some(&source_facts),
                                     witness: &matched_witness,
+                                    binding: &binding,
                                 },
                                 TriggerStage::Match,
                             )
@@ -635,8 +630,6 @@ fn collect_trigger_witness_staged(
                     {
                         return Err("trigger limit already used".into());
                     }
-                    let mut binding =
-                        EventBinding::from_witness(&matched_witness, observers, &after)?;
                     for role in event_object_handle_roles(definition) {
                         let row = binding
                             .objects

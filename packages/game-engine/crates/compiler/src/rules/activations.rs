@@ -94,10 +94,9 @@ pub(crate) fn is_mana_activation(ability: &ast::Ability) -> Result<bool, Failure
 
 const ALL_COLORS: [Color; 5] = [Color::W, Color::U, Color::B, Color::R, Color::G];
 
-/// CR 602.1a: the cost names the source, one counter kind and a positive
-/// fixed number. "Remove a counter" of any kind (CR 122.1), a count of X
-/// or "all" (CR 107.3a) and counters distributed among several permanents
-/// reject by name.
+/// CR 107.1c, 601.2b, 602.1a: the cost names the source and one counter kind.
+/// A chosen count is announced at activation. Other variable forms and
+/// counters distributed among several permanents are separate costs.
 pub(crate) fn lower_remove_counter_cost(
     cost: &ast::CostRemoveCounters,
 ) -> Result<RemoveCounterCost, Failure> {
@@ -119,8 +118,21 @@ pub(crate) fn lower_remove_counter_cost(
             "source counter removal of a variable count",
         ));
     };
-    let count = fixed_count(count)
-        .ok_or_else(|| unsupported("cost", "source counter removal of a variable count"))?;
+    let amount = match count.as_ref() {
+        ast::Amount::Chosen(chosen) if chosen.maximum.is_some() => {
+            return Err(operand("amount", "chosen_counter_removal_maximum"));
+        }
+        ast::Amount::Chosen(chosen) if chosen.minimum == 0 => CounterCostAmount::Chosen {
+            minimum: Quantity::zero(),
+        },
+        ast::Amount::Chosen(_) => {
+            return Err(operand("amount", "chosen_counter_removal_minimum"));
+        }
+        count => CounterCostAmount::Fixed(Quantity::from(i64::from(
+            fixed_count(count)
+                .ok_or_else(|| unsupported("cost", "source counter removal of a variable count"))?,
+        ))),
+    };
     if distributed.is_some() {
         return Err(unsupported("cost", "distributed source counter removal"));
     }
@@ -129,10 +141,10 @@ pub(crate) fn lower_remove_counter_cost(
         ast::ObjectRef::This(_) => crate::references::names_source(from),
         _ => false,
     };
-    if source && count > 0 {
+    if source && amount.fixed().is_none_or(|count| count > &Quantity::zero()) {
         return Ok(RemoveCounterCost {
             kind: crate::operands::object_counter_kind(&counter.r#type)?,
-            amount: Quantity::from(i64::from(count)),
+            amount,
         });
     }
     Err(unsupported("cost", "unsupported source counter removal"))
@@ -199,6 +211,44 @@ fn mana_symbol(symbol: &str) -> Result<Color, Failure> {
         "C" => Ok(Color::C),
         _ => Err(unsupported("mana", "mana symbol")),
     }
+}
+
+/// CR 601.2h, 602.2b, 605.3b: the output counts the counters removed
+/// by this activation's checked cost.
+fn paid_counter_production(
+    mana: &ast::ManaProduction,
+    cost: &RemoveCounterCost,
+) -> Result<ManaProduction, Failure> {
+    let ast::ManaProduction::ScaledSymbol(scaled) = mana else {
+        return Err(operand("mana", "chosen_counter_removal_output"));
+    };
+    match &*scaled.amount {
+        ast::Amount::ThatMuch(_) => {}
+        ast::Amount::Variant(event) => {
+            let ast::AmountVariant::CounterRemoval(removed) = event.as_ref() else {
+                return Err(operand("amount", "chosen_counter_removal_reference"));
+            };
+            let ast::ObjectFilterCounterConstraintsItemCounter::CounterSpec(counter) =
+                removed.counter.as_ref()
+            else {
+                return Err(operand("amount", "chosen_counter_removal_reference"));
+            };
+            if removed.scope != ast::ObjectRelationEventResultScope::ThisWay
+                || crate::operands::object_counter_kind(&counter.r#type)? != cost.kind
+            {
+                return Err(operand("amount", "chosen_counter_removal_reference"));
+            }
+        }
+        _ => return Err(operand("amount", "chosen_counter_removal_reference")),
+    }
+    Ok(ManaProduction::Repeated {
+        symbols: vec![mana_symbol(&scaled.symbol)?],
+        count: Box::new(Amount::Var {
+            of: kir::Ref::CostResult {
+                role: kir::StepRole::Amount,
+            },
+        }),
+    })
 }
 
 /// CR 106.1a, 106.7: the complete production of the ability's one AddMana
@@ -772,8 +822,22 @@ pub(crate) fn lower_mana_ability(
     } else {
         None
     };
-    let (production, spend_restriction) =
-        lower_mana_output(add, added, kir::Context::Activated, trigger, choice)?;
+    let chosen_removal = costs.iter().any(|cost| {
+        matches!(cost, ast::Cost::RemoveCounters(remove)
+            if matches!(&*remove.count, ast::CostRemoveCountersCount::Amount(amount)
+                if matches!(&**amount, ast::Amount::Chosen(_))))
+    });
+    let ordinary_output = if chosen_removal {
+        None
+    } else {
+        Some(lower_mana_output(
+            add,
+            added,
+            kir::Context::Activated,
+            trigger,
+            choice.clone(),
+        )?)
+    };
     if !matches!(*added.who, ast::PlayerRef::You(_)) {
         return Err(unsupported("mana", "unsupported mana recipient"));
     }
@@ -804,28 +868,31 @@ pub(crate) fn lower_mana_ability(
             .retain(|term| !matches!(term, CostTerm::Mana { cost } if *cost == zero_cost()));
     }
     let sacrifices = costs.has_source_object_cost(ChosenCostAction::Sacrifice);
-    if !costs.taps_source() && costs.removed_counters().is_some() {
-        if costs.mana().is_some()
-            || !hybrid_mana.is_empty()
-            || sacrifices
-            || costs.life().is_some()
-            || restriction.is_none()
-            || !riders.is_empty()
-            || !matches!(&production, ManaProduction::Fixed { symbols } if !symbols.is_empty())
+    let (production, spend_restriction) = if let Some(output) = ordinary_output {
+        output
+    } else if let Some(removal) = costs.chosen_counter_removal() {
+        if choice.is_some() || !costs.taps_source() || costs.0.len() != 2 || !hybrid_mana.is_empty()
         {
             return Err(unsupported(
-                "mana",
-                "unsupported counter-removal mana shape",
+                "cost",
+                "chosen counter removal for immediate mana",
             ));
         }
-    } else if !costs.has_mana_object_payment() || restriction.is_some() {
-        return Err(unsupported("mana", "unsupported mana cost/restriction"));
-    }
-    // A rider of a sacrificed source requires last-known information.
-    if sacrifices && !riders.is_empty() {
-        return Err(unsupported("mana", "rider on a sacrificed mana source"));
-    }
-    Ok(Some(ManaAbility {
+        let production = paid_counter_production(&added.mana, removal)?;
+        lower_mana_output(
+            add,
+            added,
+            kir::Context::Activated,
+            trigger,
+            Some(production),
+        )?
+    } else {
+        return Err(unsupported(
+            "cost",
+            "missing chosen counter removal for immediate mana",
+        ));
+    };
+    let ability = ManaAbility {
         restriction,
         condition: None,
         costs,
@@ -834,7 +901,19 @@ pub(crate) fn lower_mana_ability(
         spend_restriction,
         riders,
         source_block: source_block(block)?,
-    }))
+    };
+    // The printed restriction is currently lowered only with a fixed
+    // counter payment without a tap symbol.
+    if !kir::immediate_mana_payment_supported(&ability)
+        || ability.restriction.is_some()
+            && (ability.costs.taps_source() || ability.costs.removed_counters().is_none())
+    {
+        return Err(unsupported("mana", "unsupported mana cost/restriction"));
+    }
+    if sacrifices && !ability.riders.is_empty() {
+        return Err(unsupported("mana", "rider on a sacrificed mana source"));
+    }
+    Ok(Some(ability))
 }
 
 #[cfg(test)]

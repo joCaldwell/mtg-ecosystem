@@ -104,7 +104,8 @@ impl Walk<'_, '_> {
             }
             // CR 611.2a-b, 400.7: the permission names only the exact exiled
             // successors of an earlier step and lasts through a stated turn,
-            // while that card remains exiled, or for as long as a bound on
+            // until a stated step of the controller's, while that card
+            // remains exiled, or for as long as a bound on
             // the source or its controller holds.
             Evaluated::GrantPlay {
                 what,
@@ -119,6 +120,15 @@ impl Walk<'_, '_> {
                     }
                 ) && match until {
                     Until::EndOfTurn | Until::EndOfControllerNextTurn | Until::Indefinite => true,
+                    // CR 500.4: only the steps a card names. A main phase or
+                    // combat step raises its own questions (CR 500.5a, extra
+                    // combat phases) and waits for a card.
+                    Until::ControllerNextStep { step } => {
+                        if !matches!(step, BeginningStep::Upkeep | BeginningStep::End) {
+                            return unaudited("play permission until a step no card names");
+                        }
+                        true
+                    }
                     Until::AsLongAs { cond } => {
                         self.audit_play_permission_bound(cond)?;
                         true
@@ -209,6 +219,8 @@ impl Walk<'_, '_> {
         match amount {
             Amount::Fixed { value } if value.is_negative() => kind("negative quantity"),
             Amount::Fixed { .. } | Amount::Var { .. } => Ok(()),
+            // CR 701.38b: a word's tally, bound and ranged by `amount`.
+            Amount::Votes { .. } => Ok(()),
             Amount::Count {
                 set: SetExpr::Result { .. },
             } => Ok(()),

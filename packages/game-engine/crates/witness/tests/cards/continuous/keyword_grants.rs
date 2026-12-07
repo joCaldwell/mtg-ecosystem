@@ -21,7 +21,7 @@ const DISK: &str = record!("96230edf-568a-47dd-b877-9d92aa58fac8");
 #[test]
 fn slobad_grants_indestructible_to_a_noncreature_artifact() {
     let mut g = with(
-        board(&[SLOBAD, DISENCHANT]).seats(2),
+        board(&[SLOBAD, DISENCHANT]),
         &[
             ("Slobad, Goblin Tinkerer", 0, false),
             ("Sol Ring", 0, false),
@@ -77,7 +77,7 @@ fn slobad_grants_indestructible_to_a_noncreature_artifact() {
 fn lorans_escape_grants_both_keywords_and_scries_for_either_target() {
     for (recipient_id, starts_as_creature) in [(1, false), (2, true)] {
         let mut g = with(
-            board(&[LORANS_ESCAPE, DISK, SKILLED_ANIMATOR]).seats(2),
+            board(&[LORANS_ESCAPE, DISK, SKILLED_ANIMATOR]),
             &[
                 ("Loran's Escape", 0, true),
                 ("Sol Ring", 0, false),

@@ -125,7 +125,6 @@ fn annihilator_defending_player_sacrifices_n_of_their_choice() {
     let mut g = Game::with_trace(
         prepare(
             board(&[ULAMOGS_CRUSHER], TurnStep::BeginningCombat)
-                .seats(4)
                 .permanent_or_hand("Ulamog's Crusher", 0, 0, false)
                 .permanent_or_hand("Grizzly Bears", 1, 1, false)
                 .permanent_or_hand("Island", 1, 1, false)
@@ -162,7 +161,6 @@ fn annihilator_binds_the_attacked_planeswalkers_controller() {
             &[ULAMOGS_CRUSHER, crate::planeswalker::JACE],
             TurnStep::BeginningCombat,
         )
-        .seats(3)
         .permanent_or_hand("Ulamog's Crusher", 0, 0, false)
         .permanent_or_hand("Jace Beleren", 1, 1, false)
         .permanent_or_hand("Island", 1, 1, false)
@@ -201,7 +199,6 @@ fn annihilator_takes_every_permanent_when_fewer_than_n() {
     let mut g = Game::with_trace(
         prepare(
             board(&[PATHRAZER_OF_ULAMOG], TurnStep::BeginningCombat)
-                .seats(4)
                 .permanent_or_hand("Pathrazer of Ulamog", 0, 0, false)
                 .permanent_or_hand("Grizzly Bears", 1, 1, false)
                 .permanent_or_hand("Island", 1, 1, false),
@@ -222,9 +219,12 @@ fn annihilator_takes_every_permanent_when_fewer_than_n() {
 
     let mut g = Game::with_trace(
         prepare(
-            board(&[PATHRAZER_OF_ULAMOG], TurnStep::BeginningCombat)
-                .seats(4)
-                .permanent_or_hand("Pathrazer of Ulamog", 0, 0, false),
+            board(&[PATHRAZER_OF_ULAMOG], TurnStep::BeginningCombat).permanent_or_hand(
+                "Pathrazer of Ulamog",
+                0,
+                0,
+                false,
+            ),
         ),
         TraceMode::Detailed,
     );

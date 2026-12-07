@@ -3,6 +3,7 @@
 //! candidate table so a queued player departure cannot silently retarget it.
 use super::*;
 use crate::engine::*;
+use crate::mana_permanents::ManaStage;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -198,6 +199,16 @@ fn validate_pending(txn: &RulesTxn, pending: &PendingInput) -> Result<(), String
         && (!unchanged || original.id != pending.decision_id)
     {
         return Err("activation cost order offer changed".into());
+    }
+    // CR 601.2b, 602.2b: keep the payable range offered by this announcement.
+    // Rebuilding the offer checks the invocation and its source incarnation.
+    let counter_announcement = match &txn.state.rules.frame {
+        Frame::AnnounceCounterRemoval { .. } => true,
+        Frame::ManaAbility { activation } => activation.stage == ManaStage::CounterCount,
+        _ => false,
+    };
+    if counter_announcement && (!unchanged || original.id != pending.decision_id) {
+        return Err("counter removal offer changed".into());
     }
     // CR 608.2d, 800.4a: require the full public offer for a resolution
     // object choice. A departure that changes the offer discards the

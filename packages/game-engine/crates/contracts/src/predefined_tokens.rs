@@ -120,24 +120,10 @@ impl PredefinedToken {
     pub fn definition(self, oracle_id: String) -> Definition {
         let recipe = self.recipe();
         let abilities = self.printed_abilities();
-        Definition {
-            layout: FaceLayout::Single,
-            back_face: None,
-            source_labels: None,
-            x_mana_cost: false,
-            flashback: None,
-            graveyard_costs: vec![],
-            face_down: None,
-            retrace: false,
-            escape: None,
-            delve: false,
-            convoke: false,
-            improvise: false,
-            alternative_cost: None,
-            alternative_spell: None,
+        let mut definition = token_definition(
             oracle_id,
-            name: format!("{} Token", recipe.subtype),
-            characteristics: Characteristics {
+            format!("{} Token", recipe.subtype),
+            Characteristics {
                 kind: CardKind::Artifact,
                 additional_types: vec![],
                 subtypes: vec![recipe.subtype.into()],
@@ -154,26 +140,75 @@ impl PredefinedToken {
                 loyalty: None,
                 front_face_mana_value: None,
             },
-            intrinsic_zone: None,
-            spell: None,
-            modal_spell: None,
-            activated: abilities.activated.clone(),
-            mana_abilities: abilities.mana_abilities.clone(),
-            triggered: abilities.triggered.clone(),
-            static_abilities: abilities.static_abilities.clone(),
-            keywords: abilities.keywords.clone(),
-            capabilities: BTreeSet::new(),
-            provenance: SourceProvenance {
-                printing_id: String::new(),
-                source_index: 0,
-                source_sha256: String::new(),
-                ast_sha256: String::new(),
-                archive_manifest_sha256: String::new(),
-                parser_sha256: String::new(),
-                source_json: String::new(),
-                abilities_json: String::new(),
-            },
-        }
+        );
+        definition.activated = abilities.activated.clone();
+        definition.mana_abilities = abilities.mana_abilities.clone();
+        definition.triggered = abilities.triggered.clone();
+        definition.static_abilities = abilities.static_abilities.clone();
+        definition.keywords = abilities.keywords.clone();
+        definition
+    }
+}
+
+impl CreatureToken {
+    /// CR 111.3–4: the effect that creates a token defines its characteristics,
+    /// so a recipe token's copiable values are its recipe alone. Nothing of the
+    /// creator's card is kept, face up or face down (CR 708.2a, 708.5).
+    pub fn definition(&self, oracle_id: String) -> Definition {
+        let mut definition = token_definition(
+            oracle_id,
+            format!("{} Token", self.subtypes.join(" ")),
+            self.characteristics(),
+        );
+        definition.keywords = self.keywords.clone();
+        definition
+    }
+}
+
+/// A single-faced token with only the given characteristics: no printed
+/// source, spell, alternative cost or ability.
+fn token_definition(
+    oracle_id: String,
+    name: String,
+    characteristics: Characteristics,
+) -> Definition {
+    Definition {
+        layout: FaceLayout::Single,
+        back_face: None,
+        source_labels: None,
+        x_mana_cost: false,
+        flashback: None,
+        graveyard_costs: vec![],
+        face_down: None,
+        retrace: false,
+        escape: None,
+        delve: false,
+        convoke: false,
+        improvise: false,
+        alternative_cost: None,
+        alternative_spell: None,
+        oracle_id,
+        name,
+        characteristics,
+        intrinsic_zone: None,
+        spell: None,
+        modal_spell: None,
+        activated: vec![],
+        mana_abilities: vec![],
+        triggered: vec![],
+        static_abilities: vec![],
+        keywords: vec![],
+        capabilities: BTreeSet::new(),
+        provenance: SourceProvenance {
+            printing_id: String::new(),
+            source_index: 0,
+            source_sha256: String::new(),
+            ast_sha256: String::new(),
+            archive_manifest_sha256: String::new(),
+            parser_sha256: String::new(),
+            source_json: String::new(),
+            abilities_json: String::new(),
+        },
     }
 }
 

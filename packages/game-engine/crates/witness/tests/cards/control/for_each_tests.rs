@@ -47,7 +47,6 @@ fn game(raw: &str, creatures: [usize; 2], graveyard: usize) -> (Game, u32) {
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
     let mut b = Board::new(catalog, "r4-for-each-witness")
         .step(TurnStep::PrecombatMain)
-        .seats(2)
         .permanent_or_hand(&name, 0, 0, true);
     for _ in 0..lands {
         b = b.permanent_or_hand("Forest", 0, 0, false);

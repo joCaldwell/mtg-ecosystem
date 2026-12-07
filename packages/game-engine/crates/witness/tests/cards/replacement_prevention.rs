@@ -49,13 +49,13 @@ fn lowered(raw: &str) -> Definition {
     *definition
 }
 
-/// Two seats at seat 0's first main phase; `cards` are (name, seat, zone)
+/// Seat 0's first main phase; `cards` are (name, seat, zone)
 /// in board-id order.
 fn game(cards: &[(&str, u8, Zone)]) -> Game {
-    seated(2, cards)
+    seated(cards)
 }
 
-fn seated(seats: u8, cards: &[(&str, u8, Zone)]) -> Game {
+fn seated(cards: &[(&str, u8, Zone)]) -> Game {
     let mut catalog = FixtureCatalog::Witness.get().clone();
     for raw in [
         FOG_BANK,
@@ -72,17 +72,15 @@ fn seated(seats: u8, cards: &[(&str, u8, Zone)]) -> Game {
     ] {
         catalog.definitions.push(lowered(raw));
     }
-    with_catalog(catalog, seats, cards)
+    with_catalog(catalog, cards)
 }
 
-fn with_catalog(mut catalog: Catalog, seats: u8, cards: &[(&str, u8, Zone)]) -> Game {
+fn with_catalog(mut catalog: Catalog, cards: &[(&str, u8, Zone)]) -> Game {
     catalog
         .definitions
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
     catalog.validate().unwrap();
-    let mut board = Board::new(catalog, "replacement-prevention")
-        .step(TurnStep::PrecombatMain)
-        .seats(seats);
+    let mut board = Board::new(catalog, "replacement-prevention").step(TurnStep::PrecombatMain);
     for &(name, seat, zone) in cards {
         board = board.card(name, seat, seat, zone);
     }
@@ -435,7 +433,6 @@ fn replacement_prevention_qualified_shield_absorbs_two_damage() {
         .extend([ARGIVIAN_BLACKSMITH, JUGGERNAUT].map(lowered));
     let mut g = with_catalog(
         catalog,
-        2,
         &[
             ("Argivian Blacksmith", 0, bf()),
             ("Juggernaut", 1, bf()),
@@ -497,7 +494,6 @@ fn replacement_prevention_noncreature_shield_survives_restore_and_animation() {
         .extend([shield, lowered(SKILLED_ANIMATOR)]);
     let mut g = with_catalog(
         catalog,
-        2,
         &[
             ("Shieldmate's Blessing", 0, hand(P0)),
             ("Sol Ring", 0, bf()),
@@ -809,23 +805,20 @@ fn replacement_prevention_unpreventable_damage_ignores_protection() {
 /// face its holder had up when it applied (CR 712.18), and recovers.
 #[test]
 fn replacement_prevention_departed_holder_prefix_survives_concession() {
-    let mut g = seated(
-        3,
-        &[
-            ("King T'Challa", 1, hand(P1)),
-            ("Yargle and Multani", 0, bf()),
-            ("Grizzly Bears", 0, bf()),
-            ("Shieldmate's Blessing", 0, hand(P0)),
-            ("Plains", 0, bf()),
-            ("Plains", 1, bf()),
-            ("Island", 1, bf()),
-            ("Forest", 1, bf()),
-            ("Forest", 1, bf()),
-            ("Forest", 1, bf()),
-            ("Forest", 1, bf()),
-            ("Urza's Armor", 2, bf()),
-        ],
-    );
+    let mut g = seated(&[
+        ("King T'Challa", 1, hand(P1)),
+        ("Yargle and Multani", 0, bf()),
+        ("Grizzly Bears", 0, bf()),
+        ("Shieldmate's Blessing", 0, hand(P0)),
+        ("Plains", 0, bf()),
+        ("Plains", 1, bf()),
+        ("Island", 1, bf()),
+        ("Forest", 1, bf()),
+        ("Forest", 1, bf()),
+        ("Forest", 1, bf()),
+        ("Forest", 1, bf()),
+        ("Urza's Armor", 2, bf()),
+    ]);
     cast(&mut g, 3, vec![TargetEntity::Player { player: P2 }]);
     let (mut flashed, mut conceded, mut after) = (false, false, 0);
     for _ in 0..120 {

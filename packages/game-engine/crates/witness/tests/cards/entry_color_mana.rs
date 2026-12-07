@@ -38,7 +38,6 @@ fn board(card: &str) -> Board {
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
     Board::new(catalog, "entry-color-mana")
         .step(TurnStep::PrecombatMain)
-        .seats(2)
         .seed([29; 32])
 }
 

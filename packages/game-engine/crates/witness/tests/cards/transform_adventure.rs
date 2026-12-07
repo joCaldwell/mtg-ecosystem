@@ -20,6 +20,7 @@ const HEIRLOOM: &str = record!("1374498c-58fd-40b9-b63b-f87fedc42e58");
 const HEIR: &str = record!("d5b9c62d-fe98-4cbc-b4b6-012702bf6657");
 const GOLLUM: &str = record!("0296d57e-e5b9-456f-bb21-eb584adefb4c");
 const BOOMERANG: &str = record!("dc4a4996-108a-4aac-850f-2d9f76403446");
+const JERREN: &str = record!("20d0df30-013c-47c0-b70b-d628d427d30b");
 
 fn lower(raw: &str) -> Definition {
     match mtg_witness::compile_pinned(raw) {
@@ -42,9 +43,7 @@ fn board(records: &[&str]) -> Board {
     catalog
         .definitions
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    Board::new(catalog, "transform-adventure")
-        .step(TurnStep::PrecombatMain)
-        .seats(2)
+    Board::new(catalog, "transform-adventure").step(TurnStep::PrecombatMain)
 }
 
 fn lands(mut board: Board, name: &str, count: usize) -> Board {
@@ -135,7 +134,7 @@ fn transform_activation_turns_the_same_permanent_over_once_then_it_attacks() {
     .permanent_or_hand("Boomerang", 0, 0, true)
     .permanent_or_hand("Island", 0, 0, false)
     .permanent_or_hand("Island", 0, 0, false);
-    let mut game = Game::new(board.prepare());
+    let mut game = Game::new(board.empty_libraries().prepare());
     let captive = Driver::object(&game, 0);
     let life = game.state.rules.players[1].life.clone();
     assert!(
@@ -258,6 +257,7 @@ fn transform_trigger_turns_the_permanent_over_and_the_back_face_attacks() {
             .permanent_or_hand("Grizzly Bears", 0, 0, false)
             .permanent_or_hand("Lightning Bolt", 0, 0, true)
             .permanent_or_hand("Mountain", 0, 0, false)
+            .empty_libraries()
             .prepare(),
     );
     let farmer = Driver::object(&game, 0);
@@ -323,7 +323,6 @@ fn transform_activation_from_the_back_face_turns_it_front_up_again() {
             3,
         )
         .permanent_or_hand("Grizzly Bears", 1, 1, false)
-        .seats(4)
         .libraries("Island", 2)
         .prepare(),
     );
@@ -395,6 +394,7 @@ fn once_each_turn_limit_belongs_to_the_activated_face() {
         board(&[HEIR])
             .permanent_or_hand("Heir of Falkenrath", 0, 0, false)
             .permanent_or_hand("Island", 0, 0, true)
+            .empty_libraries()
             .prepare(),
     );
     let heir = Driver::object(&game, 0);
@@ -532,6 +532,7 @@ fn adventure_resolves_to_exile_and_its_creature_is_cast_from_exile() {
             5,
         )
         .permanent_or_hand("Grizzly Bears", 1, 1, false)
+        .empty_libraries()
         .prepare(),
     );
     let card = Driver::object(&game, 0);
@@ -646,6 +647,7 @@ fn adventure_that_does_not_resolve_goes_to_the_graveyard() {
             .permanent_or_hand("Grizzly Bears", 0, 0, false)
             .permanent_or_hand("Lightning Bolt", 0, 0, true)
             .permanent_or_hand("Mountain", 0, 0, false)
+            .empty_libraries()
             .prepare(),
     );
     let card = Driver::object(&game, 0);
@@ -687,6 +689,7 @@ fn adventurer_commander_casts_its_adventure_from_the_command_zone() {
             5,
         )
         .permanent_or_hand("Grizzly Bears", 1, 1, false)
+        .empty_libraries()
         .prepare(),
     );
     let smaug = Driver::object(&game, 0);
@@ -758,6 +761,7 @@ fn two_part_snapshot_rejects_impossible_transform_and_adventure_state() {
             .permanent_or_hand("Brazen Borrower", 0, 0, true)
             .permanent_or_hand("Grizzly Bears", 0, 0, false)
             .card("Island", 0, 0, Zone::Exile)
+            .empty_libraries()
             .prepare(),
     );
     type Forge = fn(&mut Object);
@@ -816,6 +820,7 @@ fn transform_ability_snapshot_rejects_impossible_faces() {
             7,
         )
         .permanent_or_hand("Grizzly Bears", 0, 0, false)
+        .empty_libraries()
         .prepare(),
     );
     let captive = Driver::object(&game, 0);
@@ -834,6 +839,19 @@ fn transform_ability_snapshot_rejects_impossible_faces() {
     let snapshot = forged.snapshot().unwrap();
     let Err(error) = Game::restore(forged.prepared.as_ref().clone(), &snapshot) else {
         panic!("accepted an impossible transform baseline");
+    };
+    assert!(error.contains("impossible ability face"), "{error}");
+    // CR 712.14: Ulvenwald Captive has no transformed cast, is no token
+    // copy, and no effect puts it onto the battlefield transformed, so its
+    // ability's source cannot have entered with its back face up. Only the
+    // source id is forged; the live object still shows its front face.
+    let mut forged = game.fork();
+    let source = forged.state.rules.stack[0].source.as_mut().unwrap();
+    assert_eq!(*source, captive);
+    source.face = CardFace::Back;
+    let snapshot = forged.snapshot().unwrap();
+    let Err(error) = Game::restore(forged.prepared.as_ref().clone(), &snapshot) else {
+        panic!("accepted an ability of a back face its source never entered with");
     };
     assert!(error.contains("impossible ability face"), "{error}");
 }
@@ -860,16 +878,14 @@ fn delayed_trigger_keeps_the_face_that_created_it() {
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
     let mut setup = Board::new(catalog, "delayed-transform")
         .step(TurnStep::PrecombatMain)
-        .seats(2)
-        .permanent_or_hand("Carrier Pigeons", 0, 0, true)
-        .libraries("Plains", 2);
+        .permanent_or_hand("Carrier Pigeons", 0, 0, true);
     for _ in 0..4 {
         setup = setup.permanent_or_hand("Plains", 0, 0, false);
     }
-    let mut game = Game::new(setup.prepare());
+    let mut game = Game::new(setup.libraries("Plains", 2).prepare());
     let card = Driver::object(&game, 0);
     Driver::action(&mut game, Action::Cast { card });
-    Driver::pay(&mut game, &[5, 6, 7, 8]);
+    Driver::pay(&mut game, &[1, 2, 3, 4]);
     // Resolve the creature spell, then its enters trigger, which creates a
     // delayed trigger for the next turn's upkeep (CR 603.7).
     settle_stack(&mut game);
@@ -926,6 +942,7 @@ fn front_face_effect_keeps_applying_after_the_permanent_transforms() {
             "Mountain",
             8,
         )
+        .empty_libraries()
         .prepare(),
     );
     let outcast = Driver::object(&game, 0);
@@ -977,7 +994,6 @@ fn pre_e2_transform_timestamp_refresh_changes_layer_order() {
     const SUBDUAL: &str = record!("fdd423d5-f19b-4bb2-98ca-75cc3c058d32");
     let prepared = lands(
         board(&[ODDITY, SUBDUAL])
-            .seats(4)
             .permanent_or_hand("Ulvenwald Oddity", 0, 0, false)
             .permanent_or_hand("Grizzly Bears", 0, 0, false)
             .permanent_or_hand("Mystic Subdual", 0, 0, true),
@@ -1013,5 +1029,96 @@ fn pre_e2_transform_timestamp_refresh_changes_layer_order() {
     let keywords = game.current_keywords(bears);
     assert!(keywords.contains(&KeywordAbility::Haste));
     assert!(keywords.contains(&KeywordAbility::Trample));
+    assert_recoverable((&game).into());
+}
+
+/// The 1/1 white Human tokens, as their controller sees them.
+fn humans(game: &Game) -> Vec<Characteristics> {
+    game.state
+        .rules
+        .tokens
+        .keys()
+        .filter_map(|card| game.state.rules.objects.get(card))
+        .filter(|o| o.zone == Zone::Battlefield)
+        .map(|o| game.characteristics(o.id).unwrap())
+        .filter(|c| c.subtypes == ["Human"])
+        .collect()
+}
+
+fn assert_one_human(game: &Game) {
+    let humans = humans(game);
+    assert_eq!(humans.len(), 1);
+    assert_eq!(humans[0].colors, vec![Color::W]);
+    assert_eq!(
+        (humans[0].power.clone(), humans[0].toughness.clone()),
+        (Some(1.into()), Some(1.into()))
+    );
+}
+
+#[test]
+fn a_token_from_the_front_face_restores_after_its_creator_transforms_and_leaves() {
+    // Jerren (card 0) in hand, Swamps 1-9, Islands 10-11, Boomerang (12).
+    let mut board =
+        board(&[JERREN, BOOMERANG]).permanent_or_hand("Jerren, Corrupted Bishop", 0, 0, true);
+    board = lands(board, "Swamp", 9);
+    board = lands(board, "Island", 2);
+    let mut game = Game::new(
+        board
+            .permanent_or_hand("Boomerang", 0, 0, true)
+            .life(PlayerId(0), 14.into())
+            .libraries("Swamp", 4)
+            .prepare(),
+    );
+    Driver::cast(&mut game, CardId(0));
+    Driver::pay(&mut game, &[1, 2, 3]);
+    settle_stack(&mut game);
+    // "Whenever Jerren enters ..., you lose 1 life and create a 1/1 white
+    // Human creature token": the recipe of the front face.
+    let jerren = Driver::object(&game, 0);
+    assert_eq!(game.state.rules.players[0].life, 13.into());
+    assert_one_human(&game);
+    assert_restorable(&game);
+    // At the end step with exactly 13 life, pay {4}{B}{B} and transform.
+    let decision = loop {
+        let d = Driver::request(&mut game, u64::MAX);
+        if d.reason == Reason::OptionalEffect {
+            break d;
+        }
+        let answer = match d.reason {
+            Reason::Priority => mtg_witness::temporary::pass(&d),
+            Reason::Attackers => d.attack(vec![]),
+            ref other => panic!("unexpected {other:?}"),
+        };
+        game.respond(d.player, d.id, answer).unwrap();
+    };
+    assert_eq!(game.state.rules.turn.step, TurnStep::End);
+    let accept = decision
+        .pick_one(&Candidate::Flag { flag: Flag::Accept })
+        .unwrap();
+    game.respond(decision.player, decision.id, accept).unwrap();
+    Driver::pay(&mut game, &[4, 5, 6, 7, 8, 9]);
+    settle_stack(&mut game);
+    Driver::request(&mut game, u64::MAX);
+    // CR 712.18: the same object, back face up.
+    assert_eq!(game.current(jerren).unwrap().transforms, 1);
+    assert_eq!(
+        game.copiable_definition(jerren).unwrap().name,
+        "Ormendahl, the Corrupter"
+    );
+    assert_one_human(&game);
+    assert_restorable(&game);
+    // Ormendahl returns to its owner's hand (CR 400.7: a new object).
+    Driver::cast(&mut game, CardId(12));
+    Driver::pick_object(&mut game, jerren);
+    Driver::pay(&mut game, &[10, 11]);
+    settle_stack(&mut game);
+    Driver::request(&mut game, u64::MAX);
+    assert!(game.current(jerren).is_err());
+    assert!(
+        matches!(game.state.rules.objects[&CardId(0)].zone, Zone::Hand { .. }),
+        "Jerren left the battlefield"
+    );
+    assert_one_human(&game);
+    assert_restorable(&game);
     assert_recoverable((&game).into());
 }

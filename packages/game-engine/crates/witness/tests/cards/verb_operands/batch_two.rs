@@ -83,6 +83,7 @@ fn counters_follow_the_target_incarnation_through_destroy_and_exile() {
             .permanent_or_hand("Swamp", 0, 0, false)
             .permanent_or_hand("Swamp", 0, 0, false)
             .library_card("Island", 0)
+            .empty_libraries()
             .prepare();
         let mut game = Game::new(prepared);
         let bear = Driver::object(&game, 2);
@@ -131,6 +132,7 @@ fn color_cardinality_is_shared_by_move_and_sacrifice() {
                 .permanent_or_hand("Plains", 0, 0, false)
                 .permanent_or_hand("Forest", 0, 0, false)
                 .permanent_or_hand("Forest", 0, 0, false)
+                .empty_libraries()
                 .prepare(),
         );
         Driver::cast(&mut game, CardId(0));
@@ -167,6 +169,7 @@ fn subject_relative_counts_feed_life_loss() {
             .permanent_or_hand("Mountain", 0, 0, false)
             .permanent_or_hand("Forest", 0, 0, false)
             .permanent_or_hand("Forest", 0, 0, false)
+            .empty_libraries()
             .prepare(),
     );
     Driver::cast(&mut game, CardId(0));
@@ -195,6 +198,7 @@ fn chaotic_backlash_counts_the_target_players_permanents() {
                 .permanent_or_hand("Mountain", 0, 0, false)
                 .permanent_or_hand("Mountain", 0, 0, false)
                 .permanent_or_hand("Mountain", 0, 0, false)
+                .empty_libraries()
                 .prepare(),
         );
         Driver::cast(&mut game, CardId(0));
@@ -230,6 +234,7 @@ fn coerced_confession_counts_creatures_milled_into_the_targets_graveyard() {
                 .library_card("Island", 0)
                 .library_card("Island", 0)
                 .library_card("Island", 0)
+                .empty_libraries()
                 .prepare(),
         );
         Driver::cast(&mut game, CardId(0));
@@ -263,6 +268,7 @@ fn a_mill_destination_read_also_feeds_life_loss() {
             .permanent_or_hand("Forest", 0, 0, false)
             .library_card("Grizzly Bears", 0)
             .library_card("Island", 0)
+            .empty_libraries()
             .prepare(),
     );
     Driver::cast(&mut game, CardId(0));
@@ -287,6 +293,7 @@ fn draw_quantity_uses_completed_draws_and_keeps_choices_private() {
             .permanent_or_hand("Grizzly Bears", 0, 0, true)
             .permanent_or_hand("Darksteel Myr", 0, 0, true)
             .library_card("Island", 0)
+            .empty_libraries()
             .prepare(),
     );
     Driver::cast(&mut game, CardId(0));
@@ -370,6 +377,7 @@ fn filtered_public_graveyard_sets_can_move_or_supply_an_actual_count() {
                 .permanent_or_hand("Plains", 0, 0, false)
                 .permanent_or_hand("Plains", 0, 0, false)
                 .permanent_or_hand("Forest", 0, 0, false)
+                .empty_libraries()
                 .prepare(),
         );
         Driver::cast(&mut game, CardId(0));
@@ -412,6 +420,7 @@ fn that_player_discards_after_their_damage() {
             .permanent_or_hand("Grizzly Bears", 1, 1, true)
             .permanent_or_hand("Forest", 1, 1, true)
             .permanent_or_hand("Forest", 0, 0, true)
+            .empty_libraries()
             .prepare(),
     );
     Driver::cast(&mut game, CardId(0));
@@ -433,11 +442,6 @@ fn that_player_discards_after_their_damage() {
 #[test]
 fn unproved_result_and_player_shapes_are_located() {
     for (card, path, reason) in [
-        (
-            frozen!("90e46d04-9d53-4a24-aff0-f8c61e1db97d"),
-            "operand",
-            "operand:filter:per_player_controller",
-        ),
         (
             frozen!("b17ea905-0696-4e58-b564-557e87236e27"),
             "operand",

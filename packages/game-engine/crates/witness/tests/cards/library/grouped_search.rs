@@ -34,7 +34,6 @@ fn grouped_board(raw: &str, companions: &[&str]) -> Board {
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
     Board::new(catalog, "grouped-search")
         .step(TurnStep::PrecombatMain)
-        .seats(2)
         .seed(SEED)
 }
 
@@ -133,6 +132,7 @@ fn grouped_search_fills_each_quality_slot_with_a_distinct_card() {
         .library_card("Plains", 0)
         .library_card("Mountain", 0)
         .library_card("Forest", 1)
+        .empty_libraries()
         .prepare();
     let mut game = Game::new(prepared);
     let verge = Driver::object(&game, 0);
@@ -176,6 +176,7 @@ fn grouped_search_fills_each_quality_slot_with_a_distinct_card() {
         .library_card("Storm Crow", 0)
         .library_card("Mountain", 0)
         .library_card("Forest", 1)
+        .empty_libraries()
         .prepare();
     let mut game = Game::new(prepared);
     Driver::cast(&mut game, CardId(0));
@@ -227,6 +228,7 @@ fn grouped_search_filters_duplicate_names_and_allows_stopping() {
             .library_card(second, 0)
             .library_card("Mountain", 0)
             .library_card("Forest", 1)
+            .empty_libraries()
             .prepare();
         let mut game = Game::new(prepared);
         Driver::cast(&mut game, CardId(0));
@@ -286,7 +288,6 @@ fn myriad_landscape_finds_basic_lands_that_share_a_land_type() {
     for first in [3, 4] {
         let prepared = Board::new(catalog.clone(), "grouped-search")
             .step(TurnStep::PrecombatMain)
-            .seats(2)
             .seed(SEED)
             .permanent_or_hand("Myriad Landscape", 0, 0, false)
             .permanent_or_hand("Plains", 0, 0, false)
@@ -296,6 +297,7 @@ fn myriad_landscape_finds_basic_lands_that_share_a_land_type() {
             .library_card("Forest", 0)
             .library_card("Grizzly Bears", 0)
             .library_card("Forest", 1)
+            .empty_libraries()
             .prepare();
         let mut game = Game::new(prepared);
         let landscape = Driver::object(&game, 0);

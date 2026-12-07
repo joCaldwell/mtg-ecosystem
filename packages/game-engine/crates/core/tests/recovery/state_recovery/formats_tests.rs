@@ -31,6 +31,7 @@
 //! A chosen mana sacrifice retains its departure proof and retired handles.
 //! A resolving move replacement retains the announced permanent incarnation.
 //! An original modal cast retains the condition read during announcement.
+//! A chosen counter cost retains the announced count and the paid before-fact.
 use super::*;
 use mtg_contracts::kir::{Atom, Pred};
 use mtg_contracts::{canonical, sha256};
@@ -40,15 +41,15 @@ use std::collections::BTreeSet;
 
 const OBSERVATION_PIN: (u32, &str) = (
     119,
-    "068b2bba26d6b5695eaabe6ddd25f16dc4b9b3b88a19162e9364e550d61bf081",
+    "c1e788220c23c99c2531362b451978181394a687165eca2365e38fe6a5acb2d7",
 );
 const SNAPSHOT_PIN: (u32, &str) = (
     151,
-    "aa2cd6752bead7c159f1bee97ace7dc86be963e88e968a76a88e14103712bb01",
+    "2e0da12e87993adfc81927e411c4ba0795cbca1b49354ec0e46032fd4dcd1c13",
 );
 const WORK_PIN: (u32, &str) = (
     71,
-    "63e5d2f00f2a7d8c2af3cfb2219f9d0191d46f0096c9e722a13fbfa7081a7531",
+    "fd804fb9ec1e57e768a6c2bc4550c0a1cf8e1e51dab2b189d2b2b1e1827d823e",
 );
 const CAPTURE_PIN: (u32, &str) = (
     3,
@@ -299,7 +300,6 @@ fn granted_mana() -> Game {
     relic.validate().unwrap();
     let prepared = Board::new(catalog, "granted-mana-format-witness")
         .step(TurnStep::PrecombatMain)
-        .seats(2)
         .permanent_or_hand("Darksteel Relic", 0, 0, false)
         .permanent_or_hand("Forest", 0, 0, false)
         .libraries("Forest", 4)
@@ -393,7 +393,6 @@ fn mana_riders() -> Vec<Game> {
         "w3-mana-format-witness",
     )
     .step(TurnStep::PrecombatMain)
-    .seats(2)
     .permanent_or_hand("Colossal Dreadmaw", 0, 0, true)
     .permanent_or_hand("Yavimaya Coast", 0, 0, false)
     .libraries("Forest", 4)
@@ -703,6 +702,7 @@ fn chosen_cost_shapes() -> Vec<Game> {
         .step(TurnStep::PrecombatMain)
         .permanent_or_hand("Forest", 0, 0, false)
         .permanent_or_hand("Forest", 0, 0, true)
+        .empty_libraries()
         .prepare();
     let mut samples = vec![];
     for (ability, card) in [(0, 1), (1, 0)] {
@@ -759,6 +759,7 @@ fn written_mana_tap_shapes() -> [Game; 3] {
             .step(TurnStep::PrecombatMain)
             .permanent_or_hand("Sol Ring", 0, 0, false)
             .permanent_or_hand("Sol Ring", 0, 0, false)
+            .empty_libraries()
             .prepare(),
     );
     let [source, other] = [0, 1].map(|card| Driver::object(&game, card));
@@ -812,6 +813,7 @@ fn chosen_mana_sacrifice_shape() -> Game {
             .step(TurnStep::PrecombatMain)
             .permanent_or_hand("Sol Ring", 0, 0, false)
             .permanent_or_hand("Sol Ring", 0, 0, false)
+            .empty_libraries()
             .prepare(),
     );
     let [source, other] = [0, 1].map(|card| Driver::object(&game, card));
@@ -963,6 +965,7 @@ fn suspended_mana_replacements() -> impl Iterator<Item = Game> {
         let prepared = Board::new(catalog, "snapshot-mana-replacement")
             .step(TurnStep::PrecombatMain)
             .permanent_or_hand("Gilded Lotus", 0, 0, false)
+            .empty_libraries()
             .prepare();
         let mut game = Game::new(prepared);
         let lotus = Driver::object(&game, 0);
@@ -1008,6 +1011,7 @@ fn suspended_repeated_mana() -> Game {
             .step(TurnStep::PrecombatMain)
             .permanent_or_hand("Sol Ring", 0, 0, false)
             .permanent_or_hand("Forest", 0, 0, false)
+            .empty_libraries()
             .prepare(),
     );
     let source = Driver::object(&game, 0);
@@ -1138,6 +1142,7 @@ fn suspended_proliferate() -> Game {
             .step(TurnStep::PrecombatMain)
             .permanent_or_hand("Unsummon", 0, 0, true)
             .permanent_or_hand("Island", 0, 0, false)
+            .empty_libraries()
             .prepare(),
     );
     Driver::cast(&mut game, CardId(0));
@@ -1226,7 +1231,6 @@ fn suspended_attack_payment() -> Game {
     let mut game = Game::new(
         Board::new(catalog, "declaration-taps")
             .step(TurnStep::BeginningCombat)
-            .seats(2)
             .permanent_or_hand("Grizzly Bears", 0, 0, false)
             .permanent_or_hand("Plains", 0, 0, false)
             .permanent_or_hand("Darksteel Relic", 1, 1, false)
@@ -1388,6 +1392,7 @@ fn suspended_activation_orders() -> Vec<Game> {
         .permanent_or_hand("Grizzly Bears", 0, 0, false)
         .permanent_or_hand("Darksteel Relic", 0, 0, false)
         .permanent_or_hand("Forest", 0, 0, false)
+        .empty_libraries()
         .prepare();
     let mut samples = vec![];
     for mana in [false, true] {
@@ -1454,6 +1459,7 @@ fn suspended_cast_order() -> Game {
         .permanent_or_hand("Darksteel Relic", 0, 0, false)
         .permanent_or_hand("Forest", 0, 0, false)
         .card("Forest", 0, 0, Zone::Graveyard { owner: PlayerId(0) })
+        .empty_libraries()
         .prepare();
     let mut game = Game::new(prepared);
     let target = Driver::object(&game, 2);
@@ -1492,7 +1498,6 @@ fn suspended_replacement_order() -> [Game; 4] {
     let mut game = Game::with_trace(
         Board::new(catalog, "snapshot-replacement-order")
             .step(TurnStep::PrecombatMain)
-            .seats(4)
             .permanent_or_hand("Unsummon", 0, 0, true)
             .permanent_or_hand("Island", 0, 0, false)
             .permanent_or_hand("Grizzly Bears", 0, 0, false)
@@ -1501,6 +1506,7 @@ fn suspended_replacement_order() -> [Game; 4] {
             .permanent_or_hand("Grizzly Bears", 2, 2, false)
             .permanent_or_hand("Forest", 2, 2, true)
             .card("Forest", 2, 2, Zone::Graveyard { owner: PlayerId(2) })
+            .empty_libraries()
             .prepare(),
         TraceMode::Detailed,
     );
@@ -1640,7 +1646,7 @@ fn stack_target_and_shields() -> Game {
     for _ in 0..3 {
         board = board.permanent_or_hand("Island", 0, 0, false);
     }
-    let mut game = Game::new(board.prepare());
+    let mut game = Game::new(board.empty_libraries().prepare());
     let bear = Driver::object(&game, 4);
     for card in 0..3 {
         Driver::cast(&mut game, CardId(card));
@@ -1759,11 +1765,11 @@ fn saga_chapter() -> Game {
             FixtureCatalog::Witness.get().clone(),
             "formats-saga-chapter",
         )
-        .seats(2)
         .step(TurnStep::PrecombatMain)
         .permanent_or_hand("The Birth of Meletis", 0, 0, true)
         .permanent_or_hand("Plains", 0, 0, false)
         .permanent_or_hand("Plains", 0, 0, false)
+        .empty_libraries()
         .prepare(),
     );
     Driver::cast(&mut game, CardId(0));
@@ -1829,7 +1835,6 @@ fn loyalty_activation() -> String {
     let mut game = Game::new(
         Board::new(catalog, "formats-loyalty-activation")
             .step(TurnStep::PrecombatMain)
-            .seats(2)
             .permanent_or_hand("Darksteel Relic", 0, 0, false)
             .libraries("Forest", 3)
             .prepare(),
@@ -1961,7 +1966,6 @@ fn repeatable_cost_shapes() -> [Game; 2] {
     bears.capabilities = bears.requirements();
     let mut game = Game::new(
         Board::new(catalog, "snapshot-repeatable-cost")
-            .seats(2)
             .step(TurnStep::PrecombatMain)
             .permanent_or_hand("Grizzly Bears", 0, 0, true)
             .libraries("Forest", 4)
@@ -2020,7 +2024,6 @@ fn targetless_cost_shapes() -> [Game; 2] {
     spell.capabilities = spell.requirements();
     let mut game = Game::new(
         Board::new(catalog, "snapshot-targetless-cost")
-            .seats(2)
             .step(TurnStep::PrecombatMain)
             .permanent_or_hand("Unsummon", 0, 0, true)
             .libraries("Island", 4)
@@ -2070,7 +2073,6 @@ fn registered_permanent_completion() -> Game {
     bears.capabilities = bears.requirements();
     let mut game = Game::new(
         Board::new(catalog, "snapshot-permanent-completion")
-            .seats(2)
             .step(TurnStep::PrecombatMain)
             .permanent_or_hand("Grizzly Bears", 0, 0, true)
             .permanent_or_hand("Forest", 0, 0, false)
@@ -2131,7 +2133,6 @@ fn registered_move_capture() -> Game {
     let graveyard = Zone::Graveyard { owner: PlayerId(0) };
     let mut game = Game::new(
         Board::new(catalog, "snapshot-delayed-move")
-            .seats(2)
             .step(TurnStep::PrecombatMain)
             .card("Grizzly Bears", 0, 0, graveyard)
             .permanent_or_hand("Forest", 0, 0, false)
@@ -2198,7 +2199,6 @@ fn registered_death_watch() -> Game {
     spell.capabilities = spell.requirements();
     let mut game = Game::new(
         Board::new(catalog, "snapshot-delayed-death")
-            .seats(2)
             .step(TurnStep::PrecombatMain)
             .permanent_or_hand("Unsummon", 0, 0, true)
             .permanent_or_hand("Sol Ring", 1, 1, false)
@@ -2276,7 +2276,6 @@ fn registered_exile_capture() -> Game {
     spell.capabilities = spell.requirements();
     let mut game = Game::new(
         Board::new(catalog, "snapshot-exile-capture")
-            .seats(2)
             .step(TurnStep::PrecombatMain)
             .permanent_or_hand("Unsummon", 0, 0, true)
             .permanent_or_hand("Grizzly Bears", 1, 1, false)
@@ -2491,7 +2490,6 @@ fn suspended_triggered_mana() -> Game {
     relic.capabilities = relic.requirements();
     let mut game = Game::new(
         Board::new(catalog, "triggered-mana-format-witness")
-            .seats(2)
             .step(TurnStep::PrecombatMain)
             .permanent_or_hand("Darksteel Relic", 0, 0, false)
             .permanent_or_hand("Forest", 0, 0, false)
@@ -2543,7 +2541,6 @@ fn retarget_shapes() -> [String; 2] {
     let mut g = Game::new(
         Board::new(catalog, "snapshot-target-update")
             .step(TurnStep::PrecombatMain)
-            .seats(3)
             .permanent_or_hand("Lightning Bolt", 0, 0, true)
             .permanent_or_hand("Single-target change", 0, 0, true)
             .permanent_or_hand("Mountain", 0, 0, false)
@@ -2650,7 +2647,6 @@ fn installed_move_replacement_shape(nested: bool) -> Game {
     spell.capabilities = spell.requirements();
     let mut game = Game::new(
         Board::new(catalog, "snapshot-installed-move-replacement")
-            .seats(2)
             .step(TurnStep::PrecombatMain)
             .permanent_or_hand("Unsummon", 0, 0, true)
             .permanent_or_hand("Sol Ring", 1, 1, false)
@@ -2684,6 +2680,194 @@ fn installed_move_replacement_shape(nested: bool) -> Game {
 #[test]
 fn nested_installed_move_replacement_restores() {
     installed_move_replacement_shape(true);
+}
+
+fn chosen_counter_removal_offer() -> Game {
+    use mtg_contracts::kir::CounterKind;
+    use mtg_contracts::{CounterCostAmount, RemoveCounterCost};
+
+    let mut catalog = FixtureCatalog::Witness.get().clone();
+    let saga = catalog
+        .definitions
+        .iter_mut()
+        .find(|d| d.name == "The Birth of Meletis")
+        .unwrap();
+    Driver::add_damage_activation(saga, 2.into());
+    saga.activated[0]
+        .cost
+        .0
+        .push(CostTerm::RemoveSourceCounters {
+            cost: RemoveCounterCost {
+                kind: CounterKind::Lore,
+                amount: CounterCostAmount::Chosen { minimum: 0.into() },
+            },
+        });
+    saga.capabilities = saga.requirements();
+    let mut game = Game::new(
+        Board::new(catalog, "formats-chosen-counter-removal")
+            .step(TurnStep::PrecombatMain)
+            .permanent_or_hand("The Birth of Meletis", 0, 0, true)
+            .permanent_or_hand("Plains", 0, 0, false)
+            .permanent_or_hand("Plains", 0, 0, false)
+            .libraries("Plains", 8)
+            .prepare(),
+    );
+    let turn = game.turn().number;
+    Driver::cast(&mut game, CardId(0));
+    Driver::pay(&mut game, &[1, 2]);
+    for _ in 0..4 {
+        Driver::pass(&mut game);
+    }
+    let priority = Driver::request(&mut game, u64::MAX);
+    let source = Driver::object(&game, 0);
+    assert_eq!(
+        game.current(source)
+            .unwrap()
+            .counter_count(&CounterKind::Lore),
+        1.into()
+    );
+    let action = Action::ActivateAbility {
+        object: source,
+        ability: ActivatedAbilityIdentity::Printed { index: 0 },
+    };
+    let answer = priority
+        .pick_one(&Candidate::Action { action })
+        .unwrap_or_else(|error| {
+            panic!("{error}: {:?}; {:?}", priority.reason, priority.candidates)
+        });
+    game.respond(priority.player, priority.id, answer).unwrap();
+    let decision = Driver::request(&mut game, u64::MAX);
+    assert_eq!(
+        decision.reason,
+        Reason::CounterRemovalCost {
+            source,
+            counter: CounterKind::Lore
+        }
+    );
+    assert_eq!(
+        decision.shape,
+        Shape::Number {
+            min: 0.into(),
+            max: Some(1.into())
+        }
+    );
+    assert_eq!(
+        (game.turn().number, game.active_player()),
+        (turn, Some(PlayerId(0)))
+    );
+    game
+}
+
+fn chosen_counter_removal_shapes() -> Vec<Game> {
+    let mut game = chosen_counter_removal_offer();
+    let pending = game.fork();
+    let number = Driver::request(&mut game, u64::MAX);
+    game.respond(number.player, number.id, Answer::Number { value: 1.into() })
+        .unwrap();
+    let target = Driver::request(&mut game, u64::MAX);
+    let announced = game.fork();
+    game.respond(
+        target.player,
+        target.id,
+        target.entity_targets(vec![TargetEntity::Player {
+            player: PlayerId(1),
+        }]),
+    )
+    .unwrap();
+    assert_eq!(
+        Driver::request(&mut game, u64::MAX).reason,
+        Reason::Priority
+    );
+    let raw = game.snapshot().unwrap();
+    assert!(raw.contains(r#""counter_removal":{"count":"1","paid":{"#));
+    for sample in [&pending, &announced, &game] {
+        assert_restorable(sample);
+    }
+    vec![pending, announced, game]
+}
+
+fn chosen_mana_counter_removal_offer() -> Game {
+    use mtg_contracts::kir::{CounterKind, StepRole};
+    let mut catalog = FixtureCatalog::Witness.get().clone();
+    let land = catalog
+        .definitions
+        .iter_mut()
+        .find(|d| d.name == "Yavimaya Coast")
+        .unwrap();
+    let counter = CounterKind::Named {
+        name: "storage".into(),
+    };
+    land.source_labels = None;
+    land.static_abilities.push(StaticAbility {
+        functioning_zone: FunctioningZone::Battlefield,
+        effect: StaticEffect::EntersWithCounters {
+            kind: counter.clone(),
+            count: 3.into(),
+            per: None,
+        },
+    });
+    land.mana_abilities.truncate(1);
+    let ability = &mut land.mana_abilities[0];
+    ability.costs.0.push(CostTerm::RemoveSourceCounters {
+        cost: RemoveCounterCost {
+            kind: counter,
+            amount: CounterCostAmount::Chosen { minimum: 0.into() },
+        },
+    });
+    ability.production = ManaProduction::Repeated {
+        symbols: vec![Color::G],
+        count: Box::new(Amount::Var {
+            of: Ref::CostResult {
+                role: StepRole::Amount,
+            },
+        }),
+    };
+    land.capabilities = land.requirements();
+    let mut board = Board::new(catalog, "formats-chosen-mana-counter-removal")
+        .step(TurnStep::PrecombatMain)
+        .permanent_or_hand("Yavimaya Coast", 0, 0, true)
+        .permanent_or_hand("Grizzly Bears", 0, 0, true);
+    for (seat, name) in [(0, "Plains"), (1, "Island"), (2, "Swamp"), (3, "Mountain")] {
+        for _ in 0..12 {
+            board = board.library_card(name, seat);
+        }
+    }
+    let mut game = Game::new(board.prepare());
+    let land = Driver::object(&game, 0);
+    Driver::action(&mut game, Action::PlayLand { object: land });
+    Driver::cast(&mut game, CardId(1));
+    let land = Driver::object(&game, 0);
+    let payment = Driver::request(&mut game, u64::MAX);
+    Driver::answer(&mut game, u64::MAX, payment.activate_mana(land));
+    assert!(matches!(
+        Driver::request(&mut game, u64::MAX).reason,
+        Reason::CounterRemovalCost { .. }
+    ));
+    game
+}
+
+fn chosen_mana_counter_removal_shapes() -> Vec<Game> {
+    let pending = chosen_mana_counter_removal_offer();
+    let mut game = pending.fork();
+    Driver::answer(&mut game, u64::MAX, Answer::Number { value: 2.into() });
+    let order = Driver::request(&mut game, u64::MAX);
+    assert_eq!(order.reason, Reason::OrderCosts);
+    let ordered = game.fork();
+    Driver::answer(
+        &mut game,
+        u64::MAX,
+        order.pick_one(&order.candidates[0]).unwrap(),
+    );
+    assert!(matches!(
+        Driver::request(&mut game, u64::MAX).shape,
+        Shape::Pay { .. }
+    ));
+    let raw = game.snapshot().unwrap();
+    assert!(raw.contains(r#""counter_removal":{"count":"2","event":{"#));
+    for sample in [&pending, &ordered, &game] {
+        assert_restorable(sample);
+    }
+    vec![pending, ordered, game]
 }
 
 #[test]
@@ -2721,6 +2905,7 @@ fn snapshot_shape_fingerprint_is_pinned_to_snapshot_version() {
             suspended_attack_payment(),
             source_grouped_damage_shape(),
             suspended_damage_step(),
+            suspended_member_damage_step(),
             crate::search_work::search::shared_history_tests::block_history_shape(),
         ]))
         .chain(Vec::from(suspended_replacement_order()))
@@ -2729,11 +2914,14 @@ fn snapshot_shape_fingerprint_is_pinned_to_snapshot_version() {
         .chain(mana_riders())
         .chain(Vec::from([granted_mana(), suspended_triggered_mana()]))
         .chain(chosen_cost_shapes())
+        .chain(chosen_counter_removal_shapes())
+        .chain(chosen_mana_counter_removal_shapes())
         .chain(written_mana_tap_shapes())
         .chain(activation_condition_shapes())
         .chain(suspended_mana_replacements())
         .chain(Vec::from(repeatable_cost_shapes()))
         .chain(Vec::from(targetless_cost_shapes()))
+        .chain(Vec::from(super::kernel_control_tests::suspended_votes()))
         .map(|g| g.snapshot().unwrap())
         .chain(library_entry_shapes())
         .chain(kernel_choice_shapes())
@@ -2983,7 +3171,6 @@ fn suspended_copy_targets(with_mode_cost: bool) -> Game {
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
     let mut game = Game::new(
         Board::new(catalog, "snapshot-copy-targets")
-            .seats(2)
             .step(TurnStep::PrecombatMain)
             .permanent_or_hand("Lightning Bolt", 0, 0, true)
             .permanent_or_hand("Lightning Bolt", 0, 0, true)
@@ -3070,7 +3257,6 @@ fn suspended_turn_draw() -> Game {
     source.capabilities = source.requirements();
     let mut game = Game::with_trace(
         Board::new(catalog, "snapshot-turn-draw")
-            .seats(2)
             .step(TurnStep::Upkeep)
             .permanent_or_hand("Grizzly Bears", 0, 0, false)
             .libraries("Island", 4)
@@ -3097,6 +3283,7 @@ fn trigger_event_binding_shape() -> String {
     let prepared = Board::new(FixtureCatalog::Match.get().clone(), "trigger-event-shape")
         .permanent_or_hand("Blood Artist", 0, 0, false)
         .permanent_or_hand("Grizzly Bears", 1, 1, false)
+        .empty_libraries()
         .prepare();
     let mut game = Game::new(prepared);
     let object = Driver::object(&game, 1);
@@ -3141,6 +3328,7 @@ fn new_trigger_evidence_shapes() -> [String; 4] {
             "attack-declaration-shape",
         )
         .permanent_or_hand("Grizzly Bears", 0, 0, false)
+        .empty_libraries()
         .prepare(),
     );
     let attacker = game.object_before(Driver::object(&game, 0)).unwrap();
@@ -3614,11 +3802,11 @@ fn search_with_blocker_limit() -> String {
     attacker.capabilities = attacker.requirements();
     let mut game = Game::new(
         Board::new(catalog, "formats-search-blocker-limit")
-            .seats(2)
             .step(TurnStep::BeginningCombat)
             .permanent_or_hand("Grizzly Bears", 0, 0, false)
             .permanent_or_hand("Grizzly Bears", 1, 1, false)
             .permanent_or_hand("Grizzly Bears", 1, 1, false)
+            .empty_libraries()
             .prepare(),
     );
     let attackers = loop {
@@ -3655,9 +3843,9 @@ fn search_with_blocker_limit() -> String {
     // slots with the real block decision without admitting combat searches.
     let mut root = Game::new(
         Board::new(FixtureCatalog::Witness.get().clone(), "formats-search-root")
-            .seats(2)
             .step(TurnStep::PrecombatMain)
             .permanent_or_hand("Grizzly Bears", 0, 0, false)
+            .empty_libraries()
             .prepare(),
     );
     let priority = Driver::request(&mut root, u64::MAX);
@@ -3707,6 +3895,7 @@ fn work_with_counter_target() -> String {
             .permanent_or_hand("Unsummon", 0, 0, true)
             .permanent_or_hand("Grizzly Bears", 0, 0, false)
             .permanent_or_hand("Island", 0, 0, false)
+            .empty_libraries()
             .prepare(),
     );
     Driver::cast(&mut game, CardId(0));
@@ -3756,6 +3945,22 @@ fn saved_work_shape_fingerprint_is_pinned_to_work_version() {
     samples.push(raw);
     samples.push(search_with_blocker_limit());
     samples.push(work_with_counter_target());
+    for counter_removal in [
+        chosen_counter_removal_offer(),
+        chosen_mana_counter_removal_offer(),
+    ] {
+        let viewer = PlayerId(0);
+        let units = counter_removal.observation_work_units(viewer).unwrap();
+        let QueryResult::Incomplete { work, .. } =
+            counter_removal.observe(viewer, Budget::new(units - 1))
+        else {
+            panic!("counter removal observation should suspend");
+        };
+        let raw = counter_removal.save_work(&work).unwrap();
+        assert!(raw.contains(r#""reason":"counter_removal_cost""#));
+        counter_removal.restore_work(&raw).unwrap();
+        samples.push(raw);
+    }
     let saga = saga_chapter();
     let viewer = PlayerId(0);
     let units = saga.observation_work_units(viewer).unwrap();
@@ -3792,6 +3997,7 @@ fn suspended_damage_step() -> Game {
     let mut g = Game::new(
         Board::new(catalog, "suspended-damage-step")
             .card("Grizzly Bears", 0, 0, Zone::Battlefield)
+            .empty_libraries()
             .prepare(),
     );
     let source = Driver::object(&g, 0);
@@ -3804,6 +4010,60 @@ fn suspended_damage_step() -> Game {
         },
     );
     assert!(g.snapshot().unwrap().contains(r#""progress":"damage""#));
+    g
+}
+
+/// CR 608.2c: a damage step whose amount reads the player member saves the
+/// members it read and one amount row per (hit, member).
+fn suspended_member_damage_step() -> Game {
+    let mut catalog = FixtureCatalog::Witness.get().clone();
+    let bears = catalog
+        .definitions
+        .iter_mut()
+        .find(|d| d.name == "Grizzly Bears")
+        .unwrap();
+    Driver::add_damage_activation(bears, 2.into());
+    // "{T}: This creature deals damage to each player equal to half that
+    // player's life total, rounded down."
+    let program = &mut bears.activated[0].program;
+    program.targets.clear();
+    program.instructions = vec![
+        serde_json::from_value(serde_json::json!({"op": "kernel", "source_block": 0,
+            "node": {"for_each": {"var": 0,
+                "over": {"over": "players", "players": {"player": "each_player"}},
+                "body": {"do": {"verb": "damage", "source": {"ref": "source"},
+                    "hits": [{"to": [{"to": "ref", "who": {"ref": "bound_var", "id": 0}}],
+                        "amount": {"amount": "half", "of": {"amount": "life_of",
+                            "player": {"player": "is", "who": {"ref": "bound_var", "id": 0}}}}}]}}}}}))
+        .unwrap(),
+    ];
+    bears.capabilities = bears.requirements();
+    let mut g = Game::new(
+        Board::new(catalog, "suspended-member-damage-step")
+            .card("Grizzly Bears", 0, 0, Zone::Battlefield)
+            .empty_libraries()
+            .prepare(),
+    );
+    let source = Driver::object(&g, 0);
+    Driver::action(
+        &mut g,
+        Action::ActivateAbility {
+            object: source,
+            ability: ActivatedAbilityIdentity::Printed { index: 0 },
+        },
+    );
+    for _ in 0..g.live_players().len() {
+        Driver::pass(&mut g);
+    }
+    while g.pending_damage().is_err() {
+        assert_eq!(
+            g.advance(Budget::new(1)),
+            Advance::Suspended {
+                required_minimum: 1
+            }
+        );
+    }
+    assert!(g.snapshot().unwrap().contains(r#""members":[0,1,2,3]"#));
     g
 }
 
@@ -3848,6 +4108,7 @@ fn source_grouped_damage_shape() -> Game {
         Board::new(catalog, "source-grouped-damage-shape")
             .card("Grizzly Bears", 0, 0, Zone::Battlefield)
             .card("Grizzly Bears", 1, 1, Zone::Battlefield)
+            .empty_libraries()
             .prepare(),
     );
     let source = Driver::object(&g, 0);

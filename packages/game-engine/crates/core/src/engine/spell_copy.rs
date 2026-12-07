@@ -1077,7 +1077,10 @@ fn place_spell_copies(
     else {
         return txn.finish_instruction(frame, InstructionOutcome::Effect { actual: None });
     };
-    let (definition, face) = txn.spell_copy_definition(original, original_face_down)?;
+    let CopiableValues { definition, face } = txn.copiable_values(CopiableView::Spell {
+        original,
+        face_down: original_face_down,
+    })?;
     let definition = definition.clone();
     txn.check_token_capacity(count)?;
     txn.check_stack_capacity(count as usize)?;
@@ -1126,6 +1129,7 @@ fn place_spell_copies(
             hybrid_colors: announcement.hybrid.clone(),
             selected_additional_costs: announcement.costs.clone(),
             x: announcement.x.clone(),
+            counter_removal: None,
             death_controller: None,
             sacrificed: announcement.sacrificed.as_deref().cloned(),
             sacrificed_set: vec![],
@@ -1239,6 +1243,7 @@ mod tuple_tests {
             hybrid_colors: vec![],
             selected_additional_costs: None,
             x: None,
+            counter_removal: None,
             death_controller: None,
             sacrificed: None,
             sacrificed_set: vec![],

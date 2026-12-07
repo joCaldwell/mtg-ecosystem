@@ -121,6 +121,15 @@ impl RulesTxn {
     }
 
     #[inline]
+    pub(super) fn saved_member_tasks(
+        &self,
+        task: &Task,
+        members: &[PlayerId],
+    ) -> Result<Vec<Task>, String> {
+        saved_member_tasks(self, task, members)
+    }
+
+    #[inline]
     pub(super) fn chooser(
         &self,
         task: &Task,
@@ -520,6 +529,40 @@ fn player_action_members(
     Ok(Some(members))
 }
 
+/// CR 608.2c, 608.2h: the member tasks of a player action whose members
+/// were fixed when its amounts were read, each with the binding and seat
+/// ordinal [`player_action_members`] gave it. A member who has since left
+/// still names its own seat (CR 800.4a); any other list rejects.
+fn saved_member_tasks(
+    txn: &RulesTxn,
+    task: &Task,
+    members: &[PlayerId],
+) -> Result<Vec<Task>, String> {
+    let Some((var, players)) = txn.player_action_scope(task)? else {
+        return Err("saved members outside a player action".into());
+    };
+    let domain = txn.control_players(task, players)?;
+    let seats: Vec<PlayerId> = txn.apnap_seats().collect();
+    let mut previous = None;
+    let mut tasks = Vec::with_capacity(members.len());
+    for &player in members {
+        let ordinal = seats
+            .iter()
+            .position(|seat| *seat == player)
+            .ok_or("saved member is not a seat")?;
+        if previous.is_some_and(|previous| previous >= ordinal)
+            || !(domain.contains(&player) || !txn.is_live(player))
+        {
+            return Err("saved members differ from their player action".into());
+        }
+        previous = Some(ordinal);
+        let mut member = task.with_player(var, player)?;
+        member.iterations.push(ordinal as u32);
+        tasks.push(member);
+    }
+    Ok(tasks)
+}
+
 fn chooser(
     txn: &RulesTxn,
     task: &Task,
@@ -559,7 +602,10 @@ fn control_amount(txn: &RulesTxn, task: &Task, amount: &Amount) -> Result<Quanti
         }
         | Amount::Sum { .. }
         | Amount::Difference { .. }
-        | Amount::PlayerCounters { .. } => true,
+        | Amount::PlayerCounters { .. }
+        | Amount::Votes { .. } => true,
+        // CR 701.38a: a multiple of a vote's tally reads its binding.
+        Amount::Times { of, .. } => matches!(**of, Amount::Votes { .. }),
         _ => false,
     };
     if evaluated {
@@ -728,6 +774,7 @@ fn kernel_request(txn: &RulesTxn, task: &Task) -> Result<Option<Decision<Rules>>
             ),
             ChoiceDomain::Objects { .. }
             | ChoiceDomain::Players { .. }
+            | ChoiceDomain::Words { .. }
             | ChoiceDomain::Value {
                 kind: ValueDomain::Coin { .. } | ValueDomain::Die { .. },
             } => {
@@ -737,6 +784,36 @@ fn kernel_request(txn: &RulesTxn, task: &Task) -> Result<Option<Decision<Rules>>
         return Ok(Some(txn.pick(
             player,
             Reason::ChooseValue { kind },
+            candidates,
+            1,
+            1,
+        )));
+    }
+    // CR 701.38a: the voter names one of the vote's words; the ballots
+    // already cast are public in the vote record (CR 101.4b).
+    if matches!(task.stage, Stage::Ask(AskKind::Vote { .. })) {
+        let (
+            Node::Choose {
+                domain: ChoiceDomain::Words { words },
+                ..
+            },
+            _,
+        ) = txn.node_at(task)?
+        else {
+            return Err("missing vote node".into());
+        };
+        let candidates = (0..words.len())
+            .map(|index| {
+                u8::try_from(index)
+                    .map(|index| Candidate::Instruction { index })
+                    .map_err(|_| "too many vote words".to_string())
+            })
+            .collect::<Result<_, _>>()?;
+        return Ok(Some(txn.pick(
+            player,
+            Reason::ChooseValue {
+                kind: ValueKind::Vote,
+            },
             candidates,
             1,
             1,

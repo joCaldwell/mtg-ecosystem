@@ -1,4 +1,4 @@
-// Link previews for shared pages (spec §18.5, plan D16/D20). Discord, Slack
+// Link previews for shared pages (contract §18.5). Discord, Slack
 // and search engines read the HTML they are served, not what the app renders
 // afterwards, so /d/<slug> and /u/<handle> get their tags in index.html.
 // Tags follow the Open Graph protocol (https://ogp.me/: og:title, og:type,
@@ -61,7 +61,7 @@ export function linkPreview(db: Database, viewer: Actor | null, pathname: string
       const commanders = shared.cards.filter((c) => c.role === "commander" && !c.maybe);
       const target = shared.power.target?.mapping;
       const bracket = target?.bracket != null ? `Bracket ${target.bracket}${target.provisional ? " (provisional)" : ""}${target.name ? ` · ${target.name}` : ""} target` : null;
-      // Art only with its credit (D10, §18.5); a database not refreshed since v14 has none.
+      // Art only with its credit (contract §18.5); an unrefreshed database has none.
       const credited = commanders.map(creditedArt).find(c => c !== null);
       const art = credited?.image_art_crop ?? null;
       const artist = credited?.artist ?? null;

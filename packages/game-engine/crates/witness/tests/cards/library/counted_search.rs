@@ -38,6 +38,7 @@ fn boundless_realms_search() -> Game {
         .library_card("Grizzly Bears", 0)
         .library_card("Plains", 0)
         .library_card("Swamp", 0)
+        .empty_libraries()
         .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     Driver::cast(&mut g, CardId(0));
@@ -90,6 +91,7 @@ fn a_counted_search_reads_its_locked_maximum() {
         .permanent_or_hand("Forest", 0, 0, false)
         .library_card("Island", 0)
         .library_card("Plains", 0)
+        .empty_libraries()
         .prepare();
     let mut printed = Game::with_trace(prepared, TraceMode::Detailed);
     Driver::cast(&mut printed, CardId(0));
@@ -121,6 +123,7 @@ fn harvest_season_counts_tapped_creatures() {
             .library_card("Forest", 0)
             .library_card("Island", 0)
             .library_card("Plains", 0)
+            .empty_libraries()
             .prepare();
         let mut g = Game::with_trace(prepared, TraceMode::Detailed);
         Driver::cast(&mut g, CardId(0));

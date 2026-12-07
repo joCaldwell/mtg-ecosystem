@@ -67,7 +67,6 @@ fn blitzball_reads_the_damage_appearance_after_the_source_and_recipient_leave() 
     for (attacker, eligible) in [("Grizzly Bears", false), ("Kamahl, Pit Fighter", true)] {
         let mut game = Game::new(
             board(definition.clone())
-                .seats(3)
                 .permanent_or_hand("Blitzball", 0, 0, false)
                 .permanent_or_hand(attacker, 0, 0, false)
                 .permanent_or_hand("Unsummon", 0, 0, true)
@@ -144,7 +143,6 @@ fn shaman_reads_each_players_casts_in_the_previous_turn() {
     for casts in [1, 2] {
         let mut game = Game::new(
             board(definition.clone())
-                .seats(2)
                 .permanent_or_hand("Mondronen Shaman", 0, 0, false)
                 .permanent_or_hand("Sol Ring", 1, 1, true)
                 .permanent_or_hand("Sol Ring", 1, 1, true)

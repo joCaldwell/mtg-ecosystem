@@ -58,7 +58,6 @@ fn board() -> Board {
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
     Board::new(catalog, "player-counts")
         .step(TurnStep::PrecombatMain)
-        .seats(4)
         .seed([17; 32])
 }
 
@@ -207,7 +206,7 @@ fn cut_a_deal_counts_the_opponents_who_drew() {
                 }
             }
         }
-        let mut g = Game::new(b.prepare());
+        let mut g = Game::new(b.empty_libraries().prepare());
         let hands: Vec<_> = (0..4).map(|seat| hand_size(&g, seat)).collect();
         Driver::cast(&mut g, CardId(0));
         Driver::pay(&mut g, &[1, 2, 3]);

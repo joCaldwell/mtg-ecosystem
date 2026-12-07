@@ -503,7 +503,7 @@ fn usable_printed(ability: &ManaAbility, object: &VisibleObject, life: &Quantity
         && ability
             .costs
             .removed_counters()
-            .is_none_or(|cost| object.can_remove_counters(cost))
+            .is_none_or(|cost| cost.amount.fixed().is_some() && object.can_remove_counters(cost))
         && !(ability.restriction.is_some() && object.mana_ability_used == Some(true))
 }
 
@@ -933,6 +933,11 @@ fn could_produce_table(
         // CR 106.7, 113.10a: granted abilities are abilities the land has.
         let granted = granted_mana(o).map(|(_, a)| a);
         for ability in printed_mana(o, definition, &loss).iter().chain(granted) {
+            if let Some(color) = ability.production.counter_removal_color() {
+                // CR 106.7: the hypothetical type ignores the chosen cost.
+                types.insert(color);
+                continue;
+            }
             match &ability.production {
                 ManaProduction::LandsCouldProduce {
                     controller,

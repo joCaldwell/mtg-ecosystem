@@ -7,7 +7,8 @@ import styles from "./TokenSearch.module.css";
 
 /** Finds a card, token or emblem by name or Scryfall syntax (the deck
  * builder's search, tokens first) and makes a token of it for one seat, in a
- * dropdown under that seat's token button: the arrows move through the
+ * dropdown of fixed width under that seat's token button, so typing,
+ * loading and hovering never move it: the arrows move through the
  * results, Enter or a click creates the token for that seat (who owns and
  * controls it, CR 111.2). Keys typed here stay here; Escape and a press
  * outside close it, except on a seat's token button, which toggles it. */
@@ -26,7 +27,10 @@ export function TokenSearch({ label, onCreate, onClose }: {
   const close = useRef(onClose);
   close.current = onClose;
   const listId = useId();
-  useEffect(() => setIndex(0), [results]);
+  // Only a keyboard move scrolls the results: a row the pointer highlights
+  // is already in view, and scrolling under the pointer would move it.
+  const keyed = useRef(false);
+  useEffect(() => { keyed.current = false; setIndex(0); }, [results]);
   useEffect(() => {
     const outside = (e: PointerEvent) => {
       const target = e.target as Element;
@@ -39,7 +43,8 @@ export function TokenSearch({ label, onCreate, onClose }: {
   // Only the results scroll to keep the highlighted row in view.
   useEffect(() => {
     const row = list.current?.querySelector('[aria-selected="true"]');
-    if (!list.current || !row) return;
+    if (!keyed.current || !list.current || !row) return;
+    keyed.current = false;
     const r = row.getBoundingClientRect(), c = list.current.getBoundingClientRect();
     if (r.top < c.top) list.current.scrollTop -= c.top - r.top;
     else if (r.bottom > c.bottom) list.current.scrollTop += r.bottom - c.bottom;
@@ -48,6 +53,7 @@ export function TokenSearch({ label, onCreate, onClose }: {
     if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229 || !rows.length) return;
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
+      keyed.current = true;
       setIndex((highlighted + (e.key === "ArrowDown" ? 1 : -1) + rows.length) % rows.length);
     } else if (e.key === "Enter") {
       e.preventDefault();

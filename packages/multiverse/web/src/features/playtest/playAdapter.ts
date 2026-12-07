@@ -9,7 +9,7 @@ import {
 } from "./playModel.ts";
 
 /** Counter rows every card's panel offers; other known kinds are suggested by name. */
-const COMMON_COUNTERS: readonly string[] = ["p1p1", "m1m1", "loyalty"];
+const COMMON_COUNTERS: readonly string[] = ["p1p1", "m1m1", "loyalty", "generic"];
 
 export type Destination = Zone | "library-bottom";
 type Move = Extract<PlaytestAction, { type: "move" }>;

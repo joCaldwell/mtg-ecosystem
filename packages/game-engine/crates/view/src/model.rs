@@ -91,7 +91,8 @@ pub enum Candidate<S: Space> {
         kind: mtg_contracts::kir::CardTypeName,
     },
     /// CR 608.2d: one option of a resolving instruction choice, by its
-    /// position among the printed options.
+    /// position among the printed options; for a vote (CR 701.38a), one
+    /// word by its position among the words voted between.
     Instruction {
         index: u8,
     },
@@ -262,6 +263,11 @@ pub enum Reason<S: Space> {
         previous: Vec<(PlayerId, S::Object)>,
     },
     AnnounceX,
+    /// CR 601.2b, 602.2b: announce how many counters to remove as a cost.
+    CounterRemovalCost {
+        source: S::Object,
+        counter: mtg_contracts::kir::CounterKind,
+    },
     LegendRule {
         previous: Vec<S::Object>,
     },
@@ -368,6 +374,7 @@ impl<S: Space> Reason<S> {
             Self::ResolveEntityChoice => 43,
             Self::Replacement { .. } => 44,
             Self::OrderCosts => 45,
+            Self::CounterRemovalCost { .. } => 46,
         }
     }
 }

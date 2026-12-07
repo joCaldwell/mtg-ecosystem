@@ -3,6 +3,7 @@
 use super::*;
 use history_query::{HistoryId, HistoryLedger};
 use payments::{AnnouncementCompleted, AnnouncementPayment};
+use std::borrow::Cow;
 
 impl RulesTxn {
     #[inline]
@@ -18,6 +19,16 @@ impl RulesTxn {
         terms: &ActivationCost,
     ) -> Result<(), String> {
         check_activation_source_terms(self, player, source, terms)
+    }
+
+    #[inline]
+    pub(super) fn counter_removal_balance(
+        &self,
+        player: PlayerId,
+        source: ObjectId,
+        cost: &RemoveCounterCost,
+    ) -> Result<Quantity, String> {
+        counter_removal_balance(self, player, source, cost)
     }
 
     #[inline]
@@ -57,6 +68,82 @@ fn check_activation_source_terms(
     }
     Ok(())
 }
+fn counter_removal_balance(
+    txn: &RulesTxn,
+    player: PlayerId,
+    source: ObjectId,
+    cost: &RemoveCounterCost,
+) -> Result<Quantity, String> {
+    let object = txn.current(source).map_err(|_| ILLEGAL_ORDER)?;
+    if !object.present_on_battlefield() || object.controller != player {
+        return Err(ILLEGAL_ORDER.into());
+    }
+    Ok(object.counter_count(&cost.kind))
+}
+
+pub(super) fn counter_removal_offer(
+    txn: &RulesTxn,
+    player: PlayerId,
+    source: ObjectId,
+    cost: &RemoveCounterCost,
+) -> Result<Decision<Rules>, String> {
+    let min = cost.amount.minimum().clone();
+    let max = txn.counter_removal_balance(player, source, cost)?;
+    if max < min {
+        return Err("counter removal has no payable count".into());
+    }
+    Ok(txn.decision(
+        player,
+        Reason::CounterRemovalCost {
+            source,
+            counter: cost.kind.clone(),
+        },
+        vec![],
+        Shape::Number {
+            min,
+            max: Some(max),
+        },
+    ))
+}
+
+/// CR 118.3, 601.2h: bind the announced quantity to the ordinary
+/// counter cost. Zero has no payment occurrence or order slot.
+pub(super) fn bind_counter_removal_terms<'a>(
+    txn: &RulesTxn,
+    player: PlayerId,
+    source: ObjectId,
+    terms: &'a ActivationCost,
+    count: Option<&Quantity>,
+) -> Result<Cow<'a, ActivationCost>, String> {
+    match (terms.chosen_counter_removal(), count) {
+        (None, None) => Ok(Cow::Borrowed(terms)),
+        (Some(cost), Some(count))
+            if count >= cost.amount.minimum()
+                && txn.counter_removal_balance(player, source, cost)? >= *count =>
+        {
+            Ok(Cow::Owned(ActivationCost(
+                terms
+                    .0
+                    .iter()
+                    .filter_map(|term| match term {
+                        CostTerm::RemoveSourceCounters { .. } if *count == Quantity::zero() => None,
+                        CostTerm::RemoveSourceCounters { cost } => {
+                            Some(CostTerm::RemoveSourceCounters {
+                                cost: RemoveCounterCost {
+                                    kind: cost.kind.clone(),
+                                    amount: CounterCostAmount::Fixed(count.clone()),
+                                },
+                            })
+                        }
+                        term => Some(term.clone()),
+                    })
+                    .collect(),
+            )))
+        }
+        _ => Err(ILLEGAL_ORDER.into()),
+    }
+}
+
 fn check_cost_term(
     txn: &RulesTxn,
     player: PlayerId,
@@ -71,11 +158,7 @@ fn check_cost_term(
             Err(ILLEGAL_ORDER.into())
         }
         CostTerm::RemoveSourceCounters { cost } => {
-            let object = txn.current(source).map_err(|_| ILLEGAL_ORDER)?;
-            if !object.present_on_battlefield()
-                || object.controller != player
-                || object.counter_count(&cost.kind) < cost.amount
-            {
+            if txn.counter_removal_balance(player, source, cost)? < *cost.amount.minimum() {
                 return Err(ILLEGAL_ORDER.into());
             }
             Ok(())
@@ -219,7 +302,7 @@ impl BoundCostTerm {
                 cost: CounterCost::Remove {
                     counters: CounterAmount {
                         counter: cost.kind.clone(),
-                        amount: cost.amount.clone(),
+                        amount: cost.amount.fixed().expect("removal count is bound").clone(),
                     },
                 },
             },
@@ -273,6 +356,7 @@ pub(super) struct BoundPayment {
     cause: BatchCause,
     fixed: Vec<ProposedEvent>,
     terms: Vec<BoundCostTerm>,
+    observed_tap: Option<ObjectId>,
 }
 
 impl BoundPayment {
@@ -302,6 +386,7 @@ impl BoundPayment {
             player,
             cause,
             fixed,
+            observed_tap: None,
             terms: terms
                 .into_iter()
                 .map(|term| BoundCostTerm {
@@ -316,6 +401,13 @@ impl BoundPayment {
                 })
                 .collect(),
         }
+    }
+
+    /// CR 106.12a: production after payment uses the source's facts
+    /// at its tap. Orders that change those retained facts are distinct.
+    pub(super) fn observing_tap(mut self, source: ObjectId) -> Self {
+        self.observed_tap = Some(source);
+        self
     }
 
     pub(super) fn settle(
@@ -398,7 +490,7 @@ impl BoundPayment {
                     };
                     if proved
                         .iter()
-                        .any(|prior: &OrderOutcome| prior.equivalent(&outcome))
+                        .any(|prior: &OrderOutcome| prior.equivalent(&outcome, self.observed_tap))
                     {
                         continue;
                     }
@@ -441,7 +533,7 @@ struct OrderOutcome {
 }
 
 impl OrderOutcome {
-    fn equivalent(&self, other: &Self) -> bool {
+    fn equivalent(&self, other: &Self, observed_tap: Option<ObjectId>) -> bool {
         // Pending triggers (including their captures and witness lineage)
         // belong to the post-state. Only actual occurrence order is erased.
         let base = self.state.history.records.len();
@@ -471,6 +563,13 @@ impl OrderOutcome {
                     && a.actual == b.actual
                     && a.quantities == b.quantities
                     && a.counter_changes == b.counter_changes
+                    && match a.proposed {
+                        ProposedEvent::Tap { object } if observed_tap == Some(object) => {
+                            a.before.objects.iter().find(|fact| fact.object == object)
+                                == b.before.objects.iter().find(|fact| fact.object == object)
+                        }
+                        _ => true,
+                    }
                     && a.actual.moves().all(|movement| {
                         let departure = movement.previous;
                         a.before.objects.iter().find(|o| o.object == departure)
@@ -599,12 +698,27 @@ fn stack_activation_payment(
         return Err("activation payment binding invariant".into());
     }
     txn.validate_cost_lock(stack)?;
+    let announcement = stack.counter_removal.as_ref();
+    if terms.chosen_counter_removal().is_some() != announcement.is_some()
+        || announcement.is_some_and(|removal| removal.paid.is_some())
+    {
+        return Err("counter removal payment binding invariant".into());
+    }
+    let Ok(terms) = bind_counter_removal_terms(
+        txn,
+        player,
+        source,
+        terms,
+        announcement.map(|removal| &removal.count),
+    ) else {
+        return Ok(None);
+    };
     let cost = txn.mana_due(stack, cast)?;
     let life = payments::phyrexian_life(&stack.hybrid_colors);
     if !txn.can_pay_life(player, &life)?
         || !txn.can_pay_announced(stack, &cost)?
         || txn
-            .check_activation_source_terms(player, source, terms)
+            .check_activation_source_terms(player, source, &terms)
             .is_err()
     {
         return Ok(None);
@@ -683,6 +797,27 @@ fn complete_stack_payment(
         _ => vec![],
     };
     let occurrences = payment.settle(txn, order)?;
+    if let Some(removal) = &stack.counter_removal
+        && removal.count > Quantity::zero()
+    {
+        let cost = txn
+            .stack_cost_terms(&stack)
+            .and_then(ActivationCost::chosen_counter_removal)
+            .ok_or("missing checked counter removal")?;
+        let (_, fact) = paid_counter_removal(
+            stack.source_id()?,
+            stack.controller,
+            cost,
+            &removal.count,
+            &occurrences,
+        )?;
+        txn.rules_mut()
+            .stack
+            .last_mut()
+            .and_then(|entry| entry.counter_removal.as_mut())
+            .ok_or("missing counter removal announcement")?
+            .paid = Some(fact.clone());
+    }
     if let Some((chosen, cost)) = chosen {
         if cost.action == ChosenCostAction::Sacrifice {
             let records_cost_object = txn.records_sacrificed_cost_object(&stack)?;
@@ -741,6 +876,54 @@ fn complete_stack_payment(
         controller: stack.controller,
     }))
 }
+/// CR 118.3, 601.2h: a positive payment records the before-fact from the
+/// same actual removal that settled its bound source and amount.
+pub(super) fn paid_counter_removal<'a>(
+    source: ObjectId,
+    controller: PlayerId,
+    cost: &RemoveCounterCost,
+    count: &Quantity,
+    occurrences: &'a [OccurrenceResult],
+) -> Result<(&'a OccurrenceId, &'a ObjectBefore), String> {
+    let holder = CounterHolder::Permanent {
+        object: source,
+        controller,
+    };
+    for occurrence in occurrences {
+        let ProposedEvent::PayCounterCost {
+            object,
+            cost: CounterCost::Remove { counters },
+        } = &occurrence.proposed
+        else {
+            continue;
+        };
+        if *object != source || counters.counter != cost.kind || &counters.amount != count {
+            continue;
+        }
+        let fact = occurrence
+            .before
+            .objects
+            .iter()
+            .find(|fact| fact.object == source)
+            .ok_or("missing paid counter source facts")?;
+        let [change] = occurrence.counter_changes.as_slice() else {
+            return Err("missing exact paid counter change".into());
+        };
+        let mut expected = fact.counter_balance(Some(&cost.kind));
+        let previous = expected.clone();
+        expected.subtract(count);
+        if change.holder != holder
+            || change.counter != cost.kind
+            || change.previous != previous
+            || change.current != expected
+        {
+            return Err("paid counter removal differs from the bound count".into());
+        }
+        return Ok((&occurrence.id, fact));
+    }
+    Err("missing paid counter removal occurrence".into())
+}
+
 #[cfg(any(test, feature = "testkit"))]
 fn pay_announcement_costs(
     txn: &mut RulesTxn,
