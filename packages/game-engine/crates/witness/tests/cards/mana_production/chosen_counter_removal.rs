@@ -13,22 +13,259 @@ const RASPUTIN: &str =
     include_str!("../../../../../tests/fixtures/cards/c16fd2b9-9147-43bc-aa08-6d1bddf1d3e8.json");
 
 #[test]
-fn chosen_mana_counter_removal_requires_the_zero_based_cost() {
-    use mtg_contracts::{CostTerm, CounterCostAmount, kir::definition_tiers};
+fn rasputin_requires_a_nonnegative_minimum_for_chosen_counter_removal() {
+    use mtg_contracts::kir::{ExecutionTier, definition_tiers};
 
-    let CompileResult::Unsupported { reason, .. } = mtg_witness::compile_pinned(RASPUTIN) else {
-        panic!("whole Rasputin must remain unsupported");
+    let result = mtg_witness::compile_pinned(RASPUTIN);
+    let CompileResult::Lowered { mut definition } = result else {
+        panic!("whole Rasputin must lower: {result:?}");
     };
-    assert_eq!(reason, "operand:amount:chosen_counter_removal_minimum");
-    let CompileResult::Lowered { mut definition } = mtg_witness::compile_pinned(FOUNTAIN) else {
-        panic!("whole Fountain must lower");
+    assert!(
+        definition_tiers(&definition)
+            .unwrap()
+            .admits(ExecutionTier::Executes)
+    );
+    let cost = definition.mana_abilities[0]
+        .costs
+        .0
+        .iter_mut()
+        .find_map(|term| match term {
+            CostTerm::RemoveSourceCounters { cost } => Some(cost),
+            _ => None,
+        })
+        .expect("Rasputin's chosen removal cost");
+    assert_eq!(cost.amount, CounterCostAmount::Chosen { minimum: 1.into() });
+    cost.amount = CounterCostAmount::Chosen {
+        minimum: (-1).into(),
     };
-    for cost in &mut definition.mana_abilities[0].costs.0 {
-        if let CostTerm::RemoveSourceCounters { cost } = cost {
-            cost.amount = CounterCostAmount::Chosen { minimum: 1.into() };
+    assert!(definition_tiers(&definition).is_err());
+}
+
+fn dream() -> CounterKind {
+    CounterKind::Named {
+        name: "dream".into(),
+    }
+}
+
+fn rasputin_entry() -> Game {
+    let board = board(RASPUTIN, "Rasputin, the Oneiromancer")
+        .permanent_or_hand("Plains", 0, 0, false)
+        .permanent_or_hand("Island", 0, 0, false)
+        .permanent_or_hand("Mountain", 0, 0, false);
+    let mut game = Game::with_trace(with_libraries(board).prepare(), TraceMode::Detailed);
+    Driver::cast(&mut game, CardId(0));
+    Driver::pay(&mut game, &[1, 2, 3]);
+    pass_round(&mut game);
+    assert_eq!(Driver::request(&mut game, Q).reason, Reason::Priority);
+    assert!(matches!(
+        &game.state.rules.stack[..],
+        [entry] if matches!(entry.kind, StackKind::Triggered { .. })
+    ));
+    game
+}
+
+fn battlefield_tokens<'a>(game: &'a Game, name: &'a str) -> impl Iterator<Item = &'a Object> {
+    game.state.rules.objects.values().filter(move |object| {
+        object.zone == Zone::Battlefield
+            && game.state.rules.tokens.contains_key(&object.id.card)
+            && game
+                .copiable_definition(object.id)
+                .is_ok_and(|d| d.name == name)
+    })
+}
+
+/// CR 111.2, 608.2h, 800.4a: determine the opponents and token creators
+/// during resolution, including a departure with the trigger on the stack.
+#[test]
+fn rasputin_counts_opponents_and_creates_their_goblins_at_resolution() {
+    let entered = rasputin_entry();
+    let source = Driver::object(&entered, 0);
+    for (concedes, opponents) in [
+        (None, &[PlayerId(1), PlayerId(2), PlayerId(3)][..]),
+        (Some(PlayerId(2)), &[PlayerId(1), PlayerId(3)][..]),
+    ] {
+        let mut game = entered.fork();
+        if let Some(player) = concedes {
+            game.concede(player).unwrap();
+            assert_eq!(Driver::request(&mut game, Q).reason, Reason::Priority);
+            assert_eq!(game.state.rules.stack.len(), 1);
+        }
+        assert_eq!(game.current(source).unwrap().zone, Zone::Battlefield);
+        assert_eq!(
+            game.current(source).unwrap().counter_count(&dream()),
+            0.into()
+        );
+        assert!(battlefield_tokens(&game, "Goblin Token").next().is_none());
+        assert_eq!(&game.live_players()[1..], opponents);
+        pass_round(&mut game);
+        assert_eq!(Driver::request(&mut game, Q).reason, Reason::Priority);
+        assert!(game.state.rules.stack.is_empty());
+        assert_eq!(
+            game.current(source).unwrap().counter_count(&dream()),
+            Quantity::from(opponents.len() as i64)
+        );
+        let mut goblins: Vec<_> = battlefield_tokens(&game, "Goblin Token")
+            .map(|goblin| {
+                let stats = game.characteristics(goblin.id).unwrap();
+                assert_eq!(
+                    (stats.power, stats.toughness),
+                    (Some(1.into()), Some(1.into()))
+                );
+                assert_eq!(stats.colors, vec![Color::R]);
+                (
+                    game.state.rules.cards[&goblin.id.card].owner,
+                    goblin.controller,
+                )
+            })
+            .collect();
+        goblins.sort_unstable();
+        assert_eq!(
+            goblins,
+            opponents.iter().map(|&p| (p, p)).collect::<Vec<_>>()
+        );
+        assert_recoverable((&game).into());
+    }
+}
+
+/// CR 302.6: wait until seat zero's next turn before testing either tap cost.
+fn rasputin_ready() -> Game {
+    let mut game = rasputin_entry();
+    pass_round(&mut game);
+    assert_eq!(Driver::request(&mut game, Q).reason, Reason::Priority);
+    let turn = game.turn().number;
+    advance_round(&mut game, turn);
+    game
+}
+
+/// CR 118.3, 601.2b/h, 602.2b, 605.3b: announce a payable count and
+/// produce exactly the mana that the settled counter cost buys.
+#[test]
+fn rasputin_offers_and_pays_one_to_its_dream_counter_balance() {
+    let mut game = rasputin_ready();
+    let source = Driver::object(&game, 0);
+    activate_mana(&mut game, Q, 0);
+    let decision = Driver::request(&mut game, 1);
+    assert_eq!(decision.player, P0);
+    assert_eq!(
+        decision.reason,
+        Reason::CounterRemovalCost {
+            source,
+            counter: dream()
+        }
+    );
+    let Shape::Number {
+        min,
+        max: Some(max),
+    } = &decision.shape
+    else {
+        panic!("expected a bounded counter removal decision: {decision:?}");
+    };
+    let (min, max) = (
+        i64::from(min.to_u32().unwrap()),
+        i64::from(max.to_u32().unwrap()),
+    );
+    assert_eq!((min, max), (1, 3));
+
+    game = restore_snapshot(&game, &game.snapshot().unwrap());
+    assert_eq!(Driver::request(&mut game, 1), decision);
+    let own = observation(&game, P0);
+    let projected = own.decision.unwrap();
+    assert_eq!(projected.shape, decision.shape);
+    let context = own.decision_context.unwrap().source.unwrap();
+    let Reason::CounterRemovalCost {
+        source: visible_source,
+        ..
+    } = projected.reason
+    else {
+        panic!("expected the payer's projected counter removal decision");
+    };
+    assert_eq!(context.object, Some(visible_source));
+    assert_eq!(context.oracle_id, "c16fd2b9-9147-43bc-aa08-6d1bddf1d3e8");
+    assert_eq!(
+        context.text,
+        "{T}, Remove one or more dream counters from ~: Add that much {C}."
+    );
+    for player in [PlayerId(1), PlayerId(2), PlayerId(3)] {
+        let other = observation(&game, player);
+        assert!(other.decision.is_none());
+        assert!(other.decision_context.is_none());
+    }
+    assert_recoverable_pending(&game);
+
+    for value in [min - 1, max + 1] {
+        assert!(
+            game.respond(
+                P0,
+                decision.id,
+                Answer::Number {
+                    value: value.into()
+                }
+            )
+            .is_err()
+        );
+    }
+    for count in min..=max {
+        let mut paid = game.fork();
+        answer(&mut paid, &decision, count);
+        let offer = order(&mut paid);
+        pick_order(&mut paid, &offer, 0);
+        assert_eq!(Driver::request(&mut paid, Q).reason, Reason::Priority);
+        let rasputin = paid.current(source).unwrap();
+        assert!(rasputin.tapped);
+        assert_eq!(rasputin.counter_count(&dream()), (max - count).into());
+        assert_eq!(mana(&paid, Color::C), count.into());
+        assert_recoverable((&paid).into());
+
+        if count == max {
+            let turn = paid.turn().number;
+            advance_round(&mut paid, turn);
+            let rasputin = paid.current(source).unwrap();
+            assert!(!rasputin.tapped);
+            assert_eq!(rasputin.counter_count(&dream()), 0.into());
+            let priority = Driver::request(&mut paid, Q);
+            assert!(!priority.candidates.contains(&Candidate::Action {
+                action: Action::ActivateMana { object: source },
+            }));
+            assert!(
+                paid.respond(P0, priority.id, priority.activate_mana(source))
+                    .is_err()
+            );
         }
     }
-    assert!(definition_tiers(&definition).is_err());
+}
+
+#[test]
+fn rasputin_pays_one_dream_counter_to_create_its_knight() {
+    let mut game = rasputin_ready();
+    let source = Driver::object(&game, 0);
+    Driver::action(
+        &mut game,
+        Action::ActivateAbility {
+            object: source,
+            ability: ActivatedAbilityIdentity::Printed { index: 0 },
+        },
+    );
+    assert_eq!(Driver::request(&mut game, Q).reason, Reason::Priority);
+    assert!(game.current(source).unwrap().tapped);
+    assert_eq!(
+        game.current(source).unwrap().counter_count(&dream()),
+        2.into()
+    );
+    pass_round(&mut game);
+    assert_eq!(Driver::request(&mut game, Q).reason, Reason::Priority);
+    let knights: Vec<_> = battlefield_tokens(&game, "Knight Token").collect();
+    let [knight] = knights.as_slice() else {
+        panic!("expected one Knight")
+    };
+    assert_eq!(game.state.rules.cards[&knight.id.card].owner, P0);
+    assert_eq!(knight.controller, P0);
+    let stats = game.characteristics(knight.id).unwrap();
+    assert_eq!(
+        (stats.power, stats.toughness),
+        (Some(2.into()), Some(2.into()))
+    );
+    assert_eq!(stats.colors, vec![Color::W]);
+    assert_recoverable((&game).into());
 }
 
 fn storage() -> CounterKind {
