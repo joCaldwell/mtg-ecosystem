@@ -2742,6 +2742,30 @@ impl<'a> Walker<'a> {
             return Ok("/trigger".to_owned());
         }
         let Some((prior, effect)) = self.paths.prior_quantity_step(path).map_err(no)? else {
+            // CR 601.2h, 602.2b: a chosen removal in the activation's
+            // printed costs has already paid its quantity when this first
+            // instruction reads it. The cost lowerer checks the bounds,
+            // source and counter kind of the accounted term.
+            if self.kind == "activated" && step_of(path).is_some_and(first_instruction) {
+                let mut removals = self.paths.nodes().filter_map(|(at, node)| {
+                    let (_, rest) = index(at.strip_prefix("/costs/")?)?;
+                    let ast::AbilityNode::Cost(ast::Cost::RemoveCounters(remove)) = node else {
+                        return None;
+                    };
+                    let ast::CostRemoveCountersCount::Amount(count) = remove.count.as_ref() else {
+                        return None;
+                    };
+                    (rest.is_empty() && matches!(count.as_ref(), ast::Amount::Chosen(_)))
+                        .then_some(at)
+                });
+                if let Some(cost) = removals.next() {
+                    return if removals.next().is_none() {
+                        Ok(cost.to_owned())
+                    } else {
+                        Err(no("amount:quantity:ambiguous"))
+                    };
+                }
+            }
             return Err(no("amount:quantity:unproved"));
         };
 

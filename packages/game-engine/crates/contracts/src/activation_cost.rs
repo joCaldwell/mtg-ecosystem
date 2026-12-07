@@ -58,7 +58,7 @@ pub enum CostTerm<M = ManaCost, A = Quantity> {
     PayLife {
         amount: A,
     },
-    /// CR 122.1: remove a positive fixed quantity from the source.
+    /// CR 107.1c, 122.1: remove a fixed or announced quantity from the source.
     RemoveSourceCounters {
         cost: RemoveCounterCost,
     },
@@ -128,7 +128,9 @@ impl ActivationCost {
                     cost: ObjectCost::Chosen(cost),
                 } => (3, battlefield && cost.valid()),
                 CostTerm::PayLife { amount } => (4, *amount > Quantity::zero()),
-                CostTerm::RemoveSourceCounters { cost } => (5, battlefield && cost.valid()),
+                CostTerm::RemoveSourceCounters { cost } => {
+                    (5, battlefield && cost.valid(immediate))
+                }
                 CostTerm::Loyalty { .. } => (6, battlefield && !immediate && self.0.len() == 1),
             };
             if !valid || std::mem::replace(&mut seen[slot], true) {
@@ -192,6 +194,11 @@ impl ActivationCost {
             CostTerm::RemoveSourceCounters { cost } => Some(cost),
             _ => None,
         })
+    }
+
+    pub fn chosen_counter_removal(&self) -> Option<&RemoveCounterCost> {
+        self.removed_counters()
+            .filter(|cost| cost.amount.fixed().is_none())
     }
 
     pub(crate) fn can_order(&self) -> bool {

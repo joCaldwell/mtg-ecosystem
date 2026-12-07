@@ -31,6 +31,7 @@
 //! A chosen mana sacrifice retains its departure proof and retired handles.
 //! A resolving move replacement retains the announced permanent incarnation.
 //! An original modal cast retains the condition read during announcement.
+//! A chosen counter cost retains the announced count and the paid before-fact.
 use super::*;
 use mtg_contracts::kir::{Atom, Pred};
 use mtg_contracts::{canonical, sha256};
@@ -40,15 +41,15 @@ use std::collections::BTreeSet;
 
 const OBSERVATION_PIN: (u32, &str) = (
     119,
-    "36d52d0eb839ea5ebaada0deb1a8f9b7a8173c4040fbd56d980a3757bb54cbfb",
+    "c1e788220c23c99c2531362b451978181394a687165eca2365e38fe6a5acb2d7",
 );
 const SNAPSHOT_PIN: (u32, &str) = (
     151,
-    "d5220ecb84753a563de654002cdcd7e2f00aa77623e3b7341916519f38ca7365",
+    "7657e11def6b16bfa841a7e6fcee1e4fc7fbffc83e9f558b7f7b75698caa8d1f",
 );
 const WORK_PIN: (u32, &str) = (
     71,
-    "63e5d2f00f2a7d8c2af3cfb2219f9d0191d46f0096c9e722a13fbfa7081a7531",
+    "455f3cb70d541657d5597bbce28aa125951107e8cfb200a7115d98aecc68e06f",
 );
 const CAPTURE_PIN: (u32, &str) = (
     3,
@@ -2686,6 +2687,111 @@ fn nested_installed_move_replacement_restores() {
     installed_move_replacement_shape(true);
 }
 
+fn chosen_counter_removal_offer() -> Game {
+    use mtg_contracts::kir::CounterKind;
+    use mtg_contracts::{CounterCostAmount, RemoveCounterCost};
+
+    let mut catalog = FixtureCatalog::Witness.get().clone();
+    let saga = catalog
+        .definitions
+        .iter_mut()
+        .find(|d| d.name == "The Birth of Meletis")
+        .unwrap();
+    Driver::add_damage_activation(saga, 2.into());
+    saga.activated[0]
+        .cost
+        .0
+        .push(CostTerm::RemoveSourceCounters {
+            cost: RemoveCounterCost {
+                kind: CounterKind::Lore,
+                amount: CounterCostAmount::Chosen { minimum: 0.into() },
+            },
+        });
+    saga.capabilities = saga.requirements();
+    let mut game = Game::new(
+        Board::new(catalog, "formats-chosen-counter-removal")
+            .seats(4)
+            .step(TurnStep::PrecombatMain)
+            .permanent_or_hand("The Birth of Meletis", 0, 0, true)
+            .permanent_or_hand("Plains", 0, 0, false)
+            .permanent_or_hand("Plains", 0, 0, false)
+            .libraries("Plains", 8)
+            .prepare(),
+    );
+    let turn = game.turn().number;
+    Driver::cast(&mut game, CardId(0));
+    Driver::pay(&mut game, &[1, 2]);
+    for _ in 0..4 {
+        Driver::pass(&mut game);
+    }
+    let priority = Driver::request(&mut game, u64::MAX);
+    let source = Driver::object(&game, 0);
+    assert_eq!(
+        game.current(source)
+            .unwrap()
+            .counter_count(&CounterKind::Lore),
+        1.into()
+    );
+    let action = Action::ActivateAbility {
+        object: source,
+        ability: ActivatedAbilityIdentity::Printed { index: 0 },
+    };
+    let answer = priority
+        .pick_one(&Candidate::Action { action })
+        .unwrap_or_else(|error| {
+            panic!("{error}: {:?}; {:?}", priority.reason, priority.candidates)
+        });
+    game.respond(priority.player, priority.id, answer).unwrap();
+    let decision = Driver::request(&mut game, u64::MAX);
+    assert_eq!(
+        decision.reason,
+        Reason::CounterRemovalCost {
+            source,
+            counter: CounterKind::Lore
+        }
+    );
+    assert_eq!(
+        decision.shape,
+        Shape::Number {
+            min: 0.into(),
+            max: Some(1.into())
+        }
+    );
+    assert_eq!(
+        (game.turn().number, game.active_player()),
+        (turn, Some(PlayerId(0)))
+    );
+    game
+}
+
+fn chosen_counter_removal_shapes() -> Vec<Game> {
+    let mut game = chosen_counter_removal_offer();
+    let pending = game.fork();
+    let number = Driver::request(&mut game, u64::MAX);
+    game.respond(number.player, number.id, Answer::Number { value: 1.into() })
+        .unwrap();
+    let target = Driver::request(&mut game, u64::MAX);
+    let announced = game.fork();
+    game.respond(
+        target.player,
+        target.id,
+        target.entity_targets(vec![TargetEntity::Player {
+            player: PlayerId(1),
+        }]),
+    )
+    .unwrap();
+    assert_eq!(
+        Driver::request(&mut game, u64::MAX).reason,
+        Reason::Priority
+    );
+    let raw = game.snapshot().unwrap();
+    assert!(raw.contains(r#""counter_removal":{"count":"1","paid":{"#));
+    for sample in [&pending, &announced, &game] {
+        assert_restorable(sample);
+    }
+    vec![pending, announced, game]
+}
+
 #[test]
 fn snapshot_shape_fingerprint_is_pinned_to_snapshot_version() {
     // Games are chained as heap `Vec`s, never inline arrays: an inline array
@@ -2729,6 +2835,7 @@ fn snapshot_shape_fingerprint_is_pinned_to_snapshot_version() {
         .chain(mana_riders())
         .chain(Vec::from([granted_mana(), suspended_triggered_mana()]))
         .chain(chosen_cost_shapes())
+        .chain(chosen_counter_removal_shapes())
         .chain(written_mana_tap_shapes())
         .chain(activation_condition_shapes())
         .chain(suspended_mana_replacements())
@@ -3757,6 +3864,18 @@ fn saved_work_shape_fingerprint_is_pinned_to_work_version() {
     samples.push(raw);
     samples.push(search_with_blocker_limit());
     samples.push(work_with_counter_target());
+    let counter_removal = chosen_counter_removal_offer();
+    let viewer = PlayerId(0);
+    let units = counter_removal.observation_work_units(viewer).unwrap();
+    let QueryResult::Incomplete { work, .. } =
+        counter_removal.observe(viewer, Budget::new(units - 1))
+    else {
+        panic!("counter removal observation should suspend");
+    };
+    let raw = counter_removal.save_work(&work).unwrap();
+    assert!(raw.contains(r#""reason":"counter_removal_cost""#));
+    counter_removal.restore_work(&raw).unwrap();
+    samples.push(raw);
     let saga = saga_chapter();
     let viewer = PlayerId(0);
     let units = saga.observation_work_units(viewer).unwrap();

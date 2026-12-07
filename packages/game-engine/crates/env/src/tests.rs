@@ -645,3 +645,23 @@ fn announce_x_retains_maximum_with_tokens_or_reductions() {
     o.view.objects.last_mut().unwrap().zone = Zone::Stack;
     check(&reducer, &o, &maximum);
 }
+
+#[test]
+fn counter_removal_number_uses_the_offered_balance() {
+    let source = Source::load(PROFILE, &[], None).unwrap();
+    let (mut observation, card) = cast_frame(&source);
+    let decision = observation.decision.as_mut().unwrap();
+    decision.reason = Reason::CounterRemovalCost {
+        source: card.handle,
+        counter: mtg_contracts::kir::CounterKind::PlusOnePlusOne,
+    };
+    decision.shape = Shape::Number {
+        min: 0.into(),
+        max: Some(3.into()),
+    };
+    assert!(mtg_observe::number_bound(&source.observer, &observation).is_none());
+    let offer = observation.decision.as_ref().unwrap();
+    assert!(
+        matches!(Composer::compose(offer, &[MAXIMUM], None).unwrap(), Step::Answer(Answer::Number { value }) if value == 3.into())
+    );
+}

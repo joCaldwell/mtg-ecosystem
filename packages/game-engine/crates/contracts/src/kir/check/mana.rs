@@ -184,6 +184,7 @@ pub fn mana_ability_tiers(a: &ManaAbility) -> Result<Tiers, KirError> {
                 event: None,
                 announced_x: false,
                 single_cost_object: false,
+                chosen_counter_removal: false,
             };
             let mut walk = Walk::new(&env);
             Walk::amount(&mut walk, count)?;

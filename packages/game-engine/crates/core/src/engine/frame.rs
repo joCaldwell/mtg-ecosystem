@@ -69,7 +69,7 @@ macro_rules! frame_walk {
                 } => {},
                 Frame::ChooseModes { cast: _ }
                 | Frame::AdditionalCosts { cast: _ }
-                | Frame::AnnounceX { cast: _ }
+                | Frame::AnnounceX { cast: _ } | Frame::AnnounceCounterRemoval { cast: _ }
                 | Frame::HybridCost { cast: _ }
                 | Frame::SacrificeCost { cast: _ }
                 | Frame::ChosenObjectCost { cast: _, selected: _ }
@@ -194,7 +194,7 @@ macro_rules! frame_parent {
             // CR 608.2g: a cast during resolution returns to its suspended owner.
             Self::ChooseModes { cast }
             | Self::AdditionalCosts { cast }
-            | Self::AnnounceX { cast }
+            | Self::AnnounceX { cast } | Self::AnnounceCounterRemoval { cast }
             | Self::HybridCost { cast }
             | Self::SacrificeCost { cast }
             | Self::ChosenObjectCost { cast, .. }
@@ -272,6 +272,7 @@ impl Frame {
             Frame::ChooseModes { cast }
             | Frame::AdditionalCosts { cast }
             | Frame::AnnounceX { cast }
+            | Frame::AnnounceCounterRemoval { cast }
             | Frame::HybridCost { cast }
             | Frame::SacrificeCost { cast }
             | Frame::ChosenObjectCost { cast, .. }

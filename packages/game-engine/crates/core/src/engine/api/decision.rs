@@ -194,6 +194,7 @@ fn frame_decision(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
                 max: txn.x_target_selection_limit()?,
             },
         ),
+        Frame::AnnounceCounterRemoval { cast } => txn.counter_removal_decision(cast)?,
         Frame::SpendMana { cast } if let Some(decision) = txn.delve_decision(cast)? => decision,
         Frame::SpendMana { cast } if let Some(decision) = txn.tap_payment_decision(cast)? => {
             decision
