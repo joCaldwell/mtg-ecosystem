@@ -31,6 +31,7 @@ mod cast_order;
 mod chosen_counter_removal;
 mod chosen_objects;
 mod conditional_modes;
+mod disturb_restore;
 mod funding_projection;
 mod graveyard_and_target_costs;
 mod keyword_actions;
