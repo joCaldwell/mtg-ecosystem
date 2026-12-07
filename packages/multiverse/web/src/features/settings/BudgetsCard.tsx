@@ -7,7 +7,7 @@ import styles from "./BudgetsCard.module.css";
 const MIN = 100;
 const MAX = 20000;
 
-/** How much memory an agent is handed without asking (spec §7.4), in estimated tokens. */
+/** How much memory an agent is handed without asking (contract §7), in estimated tokens. */
 export function BudgetsCard({ budgets, usage, onSaved }: { budgets: Settings["budgets"]; usage: Settings["memory_usage"]; onSaved: () => void }) {
   const headingId = useId();
   const previous = useRef(budgets);

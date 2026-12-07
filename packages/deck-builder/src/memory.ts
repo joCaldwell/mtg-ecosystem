@@ -1,9 +1,9 @@
 import { withActivity } from "./activity.ts";
 import { displayAuthor, requireActor } from "./actor.ts";
-// Memories (spec §7): short notes about preferences, reasons and outcomes.
+// Memories (contract §7): short notes about preferences, reasons and outcomes.
 // Agents write them without approval; the owner can always see, edit and
 // retire them. They are rows, not files, so the app can attach one to a card
-// or a deck and surface it without anyone going looking (§7.2).
+// or a deck and surface it without anyone going looking (§7).
 //
 // Nothing here calls a model. Search is SQLite full-text plus scope and card
 // links; consolidation is the agent's work, prompted by the budget signal.
@@ -71,7 +71,7 @@ export function getMemory(db: Database, actor: Actor, id: number): MemoryView {
   return toViews(db, actor, [row])[0];
 }
 
-// ---------- budgets (spec §7.4) ----------
+// ---------- budgets (contract §7) ----------
 
 export const DEFAULT_BUDGETS = { global: 1500, deck: 1000 };
 
@@ -110,7 +110,7 @@ export interface LoadedScope {
   over: boolean;
 }
 
-// What loads with a scope (spec §7.2, §7.4): the most recently revised active
+// What loads with a scope (contract §7, §7): the most recently revised active
 // memories that fit the budget, and a count of what was left out.
 export function loadScope(db: Database, actor: Actor, scope: MemoryScope, deckId?: number): LoadedScope {
   const all = listMemories(db, actor, { scope, deckId, limit: 1000 });
@@ -139,7 +139,7 @@ export interface MemoryQuery {
   byRevision?: boolean;
   status?: MemoryStatus | "any";
   limit?: number;
-  /** Keyset cursor (§11.3): only memories after this one in revision order.
+  /** Keyset cursor (§11): only memories after this one in revision order.
    * Writes between pages never shift rows; never combined with relevance order. */
   before?: { revised_at: string; id: number };
   basis?: "stated" | "inferred";
@@ -215,7 +215,7 @@ export function listMemories(db: Database, actor: Actor, q: MemoryQuery = {}): M
   return toViews(db, actor, rows);
 }
 
-// Spec §7.2: memories linked to a card are attached wherever the card
+// Spec §7: memories linked to a card are attached wherever the card
 // appears. A global one follows the card into every deck; a deck-scoped one
 // surfaces only in its own deck.
 export function memoriesForCards(
@@ -306,7 +306,7 @@ export interface RememberInput {
 
 export interface RememberResult {
   memory: MemoryView;
-  /** Existing memories that resemble this one — revise instead of piling up (spec §7.3). */
+  /** Existing memories that resemble this one — revise instead of piling up (contract §7.3). */
   similar: MemoryView[];
 }
 
@@ -323,7 +323,7 @@ function validateText(text: string): string {
   return trimmed;
 }
 
-/** Write a memory. No approval; always visible to the owner (spec §7.3, §7.5). */
+/** Write a memory. No approval; always visible to the owner (contract §7.3, §7.5). */
 export function remember(db: Database, actor: Actor, input: RememberInput): RememberResult {
   return withActivity(db, actor, "remember", () => {
     if (input.deck_id != null) requireEditableDeck(db, actor, input.deck_id);
@@ -489,7 +489,7 @@ export function reviseMemory(
   }, result => ({ deckId: result.deck_id, summary: `${revision.action} memory #${id}: ${result.text}` }));
 }
 
-// A fork starts with its parent's deck memories (spec §5.3). They are copies:
+// A fork starts with its parent's deck memories (contract §5.3). They are copies:
 // the two decks diverge, and so does what is known about each.
 export function copyDeckMemories(db: Database, actor: Actor, fromDeckId: number, toDeckId: number): number {
   requireEditableDeck(db, actor, toDeckId);

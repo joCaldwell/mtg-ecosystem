@@ -20,9 +20,10 @@ export function useDrop(place: Omit<PlayPlace, 'before'>, ordered: boolean, whol
   const eligible = dragging !== null && allowed(dragging);
   // A lane may wrap: the visual line nearest the pointer's height first
   // (the slots level with the nearest one), then the place along it by the
-  // middle of each card's visible part.
+  // middle of each card's visible part. A lifted slot (a moving hand card,
+  // collapsed) is never the place: dropping before a moving card does nothing.
   function locate(e: DragEvent<HTMLElement>) {
-    const slots = Array.from(ref.current!.querySelectorAll<HTMLElement>(':scope > [data-play-slot]'),
+    const slots = Array.from(ref.current!.querySelectorAll<HTMLElement>(':scope > [data-play-slot]:not([data-lifted])'),
       (slot) => ({ slot, box: slot.getBoundingClientRect() }));
     const off = (box: DOMRect) => Math.max(0, box.top - e.clientY, e.clientY - box.bottom);
     const line = slots.reduce<DOMRect | null>((best, { box }) => !best || off(box) < off(best) ? box : best, null);

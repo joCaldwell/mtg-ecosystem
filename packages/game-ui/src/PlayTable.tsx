@@ -687,10 +687,29 @@ function LaneView({ lane, zone = 'battlefield', stack = false, gap = FIT.slotGap
   const drop = useDrop(stack ? { zone } : { zone, lane: lane.id, ...(seat ? { seat } : {}) }, true);
   const groups = groupCards(lane.cards);
   useSlide(drop.ref, groups.map(({ ids }) => ids[0]).join(' '));
+  // Tapping part of a stack splits its slot (and untapping merges it),
+  // replacing the focused card's node: focus follows the card to its new slot.
+  const focused = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    const id = focused.current, element = drop.ref.current;
+    if (!id || !element) return;
+    const active = element.ownerDocument.activeElement;
+    if (active && active !== element.ownerDocument.body) return;
+    const slot = Array.from(element.querySelectorAll<HTMLElement>('[data-play-slot][data-play-ids]'))
+      .find((el) => decodeHandles(el.dataset.playIds).includes(id));
+    focused.current = null;
+    slot?.querySelector<HTMLElement>(':scope > [data-play-card]')?.focus({ preventScroll: true });
+  });
   const shift = Math.min(0, gap - FIT.slotGap);
   return <div ref={drop.ref} className={styles.lane} role="group" aria-label={lane.label} data-play-lane=""
     data-stack={stack || undefined} data-overlap={shift < 0 || undefined}
-    style={shift < 0 ? { '--game-lane-shift': `${shift}px` } as CSSProperties : undefined} {...drop.state} {...drop.handlers}>
+    style={shift < 0 ? { '--game-lane-shift': `${shift}px` } as CSSProperties : undefined} {...drop.state} {...drop.handlers}
+    onFocus={(e) => { focused.current = (e.target as HTMLElement).closest<HTMLElement>('[data-play-card]')?.dataset.playId ?? null; }}
+    onBlur={(e) => {
+      // A real blur leaves the card in place; a node React removed does not count.
+      const target = e.target;
+      queueMicrotask(() => { if (target.isConnected) focused.current = null; });
+    }}>
     {groups.map((group) => {
       const { card, ids, attacks } = group, parts = tappedParts(group);
       return <Fragment key={ids[0]}>

@@ -1887,11 +1887,7 @@ impl TriggeredAbility {
                         }),
                     ..
                 },
-            ] if matches!(
-                production,
-                ManaProduction::AnyColor | ManaProduction::EventProducedType {}
-            ) || matches!(production, ManaProduction::Fixed { symbols } if !symbols.is_empty()) =>
-            {
+            ] if kir::immediate_trigger_mana_output(player, production) => {
                 Some((player, production))
             }
             _ => None,

@@ -1,4 +1,4 @@
-// Everything a phone does not do (D17): one screen that says what is there
+// Everything a phone does not do: one screen that says what is there
 // and where to do it instead, rather than a squeezed editor.
 
 import { navigate, type Route } from "../../app/routes.ts";

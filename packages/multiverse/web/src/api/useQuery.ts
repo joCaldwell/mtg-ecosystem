@@ -1,6 +1,6 @@
 // Server reads. A query refetches when its deps change, when `reload` is
 // called, and whenever the server's event stream reports a change — which is
-// what makes an agent's write appear here without a reload (spec §11).
+// what makes an agent's write appear here without a reload (contract §11).
 
 import { useCallback, useEffect, useState } from "react";
 import { useLive, type LiveScope } from "./live.tsx";

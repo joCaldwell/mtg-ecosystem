@@ -55,6 +55,10 @@ test("rows: 2 joins the back rows side by side; auto picks 2 only on a short tab
   const laptop = { width: 1366, height: 714, hand: 7, opening: false, seats: you };
   assert.equal(fitCards({ ...laptop, rows: small }).rows, 2);
   assert.ok(fitCards({ ...laptop, rows: [[lane(1)], [lane(0)], [lane(0)]], rowSetting: 3 }).card < FIT.readable);
+  // Drawing never changes it either (7 vs 8 cards in hand at 1100x742).
+  const narrow = { width: 1100, height: 742, opening: false, seats: you, rows: small };
+  const counts = [0, 1, 7, 8, 12, 20].map((hand) => fitCards({ ...narrow, hand }).rows);
+  assert.ok(counts.every((n) => n === counts[0]), `${counts}`);
   // The cards in play and a prompt never change the count.
   for (const rows of [[[lane(0)], [lane(0)], [lane(0)]], crowded])
     for (const prompt of [0, 96]) {

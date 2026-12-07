@@ -1,4 +1,4 @@
-// One decision (spec §8.1): a swap or a group is decided together, so it is one
+// One decision (contract §8): a swap or a group is decided together, so it is one
 // card with one pair of buttons, however many cards it names. Only the focused
 // decision carries the reason field; its siblings in the open proposal keep
 // Accept and Reject, and Reject asks for a reason there.
@@ -25,7 +25,7 @@ export function ReviewUnitCard({ unit, index, review, focused, reason, onReason 
   unit: ReviewUnit; index: number; review: Review;
   /** The decision under the cursor, in or out of review mode. */
   focused: boolean;
-  /** The optional reason (§11.2), sent with Accept or Reject; the panel keeps the draft. */
+  /** The optional reason (§11), sent with Accept or Reject; the panel keeps the draft. */
   reason: string; onReason: (text: string) => void;
 }) {
   const ui = useDeckUi();

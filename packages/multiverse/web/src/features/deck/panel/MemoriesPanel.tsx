@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useVoice } from "../../../app/Preferences.tsx";
-// The Memories tab (spec §7): what agents have written down about this deck,
+// The Memories tab (contract §7): what agents have written down about this deck,
 // with editing and retirement in place.
 
 import { api } from "../../../api/client.ts";

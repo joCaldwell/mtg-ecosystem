@@ -12,7 +12,7 @@ import { BudgetsCard } from "./BudgetsCard.tsx";
 import { CardDataCard } from "./CardDataCard.tsx";
 import styles from "./SettingsPage.module.css";
 
-/** Connection details for agents, memory budgets, and card data (spec §10.1, §7.4). */
+/** Connection details for agents, memory budgets, and card data (contract §10.1, §7). */
 export function SettingsPage() {
   const {session} = useSession();
   const settings = useQuery(() => api.getSettings(), [], "settings");

@@ -71,6 +71,18 @@ class DocumentationTests(unittest.TestCase):
         self.assertTrue(any("escapes repository" in error for error in errors))
         self.assertEqual(2, sum("cite a reproduction command" in error for error in errors))
 
+    def test_kind_lines_name_a_kind_and_active_plans_name_their_deletion(self):
+        self.write("rules.md", "# Rules\n\nKind: Agent rules.\n")
+        self.write("plan.md", "# Plan\n\nKind: Active plan. Delete when phase 2 lands.\n")
+        self.write("skill/SKILL.md", "---\nname: s\n---\n# Skill\n")
+        names = ["plan.md", "rules.md", "skill/SKILL.md"]
+        self.assertEqual(docs.inspect_kinds(self.root, names), [])
+        self.write("plan.md", "# Plan\n\nKind: Active plan.\n")
+        self.write("rules.md", "# Rules\n\nSome prose.\n")
+        errors = docs.inspect_kinds(self.root, names)
+        self.assertTrue(any("plan.md:" in e and "deletes it" in e for e in errors))
+        self.assertTrue(any("rules.md:" in e and "second line" in e for e in errors))
+
 
 if __name__ == "__main__":
     unittest.main()
