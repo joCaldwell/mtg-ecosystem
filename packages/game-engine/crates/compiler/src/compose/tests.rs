@@ -6588,9 +6588,9 @@ fn unsampled_history_conditions_never_earn_search() {
     }
 }
 
-/// CR 608.2c, 701.16a: "investigate twice" is two investigates, each its
-/// own lowering and performance; "X times", a count below two and a counted
-/// action no whole card prints yet stay refused by name.
+/// CR 608.2c, 701.16a, 701.34a, 701.36a: a printed fixed count of two or
+/// more is that many performances of any keyword action, each its own
+/// lowering; "X times" and a count below two stay refused by name.
 #[test]
 fn a_printed_keyword_action_count_is_that_many_performances() {
     const WAVESIFTER: &str =
@@ -6635,17 +6635,42 @@ fn a_printed_keyword_action_count_is_that_many_performances() {
         ),
         (
             "proliferate",
-            json!({"amount": "fixed", "value": 2}),
+            json!({"amount": "fixed", "value": 1}),
             "proliferate:count",
         ),
         (
             "populate",
-            json!({"amount": "fixed", "value": 2}),
+            json!({"amount": "fixed", "value": 0}),
             "populate:count",
         ),
     ] {
         let failure = lower_current(&edited(action, times)).unwrap_err();
         assert!(failure.reason.contains(reason), "{action}: {failure:?}");
+    }
+    // CR 608.2c: a printed fixed count unrolls for every keyword action,
+    // each pass its own lowering with its own bound names.
+    for (action, passes) in [("proliferate", 2), ("populate", 3)] {
+        let definition =
+            lower_current(&edited(action, json!({"amount": "fixed", "value": passes})))
+                .unwrap_or_else(|failure| panic!("{action}: {failure:?}"));
+        let [mtg_contracts::Instruction::Kernel { node, .. }] =
+            definition.triggered[0].program.instructions.as_slice()
+        else {
+            panic!("one instruction: {:?}", definition.triggered[0].program);
+        };
+        let kir::Node::Seq(nodes) = node else {
+            panic!("a sequence: {node:?}");
+        };
+        assert_eq!(nodes.len(), passes, "{action}");
+        // Each pass is its own whole choice, a sibling binder scope; the
+        // depth-indexed ids (`VarIds::bind`) repeat across siblings.
+        for node in nodes {
+            assert!(
+                matches!(node, kir::Node::Choose { .. }),
+                "{action}: {node:?}"
+            );
+            assert_eq!(node, &nodes[0], "{action}: the passes differ");
+        }
     }
     // "investigate X times, where X is ...".
     let failure = lower_current(include_str!(
