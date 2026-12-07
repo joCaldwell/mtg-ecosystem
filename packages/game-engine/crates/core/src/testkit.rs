@@ -88,6 +88,29 @@ pub fn limit_stack(mut prepared: Prepared, limit: usize) -> Prepared {
     prepared
 }
 
+/// A copy of `prepared` whose `oracle_id` definition `edit` changes, with
+/// its catalog digest recomputed and no admission: reader tests of a saved
+/// row that no admitted definition can produce yet (a restored game must
+/// carry the copy's `catalog_digest`). Test-only; production never admits
+/// a catalog this way.
+pub fn unadmitted_definition(
+    prepared: &Prepared,
+    oracle_id: &str,
+    edit: impl FnOnce(&mut Definition),
+) -> Prepared {
+    let mut prepared = prepared.clone();
+    let catalog = std::sync::Arc::make_mut(&mut prepared.catalog);
+    edit(
+        catalog
+            .definitions
+            .iter_mut()
+            .find(|d| d.oracle_id == oracle_id)
+            .unwrap_or_else(|| panic!("missing definition {oracle_id}")),
+    );
+    prepared.catalog_digest = digest(&*prepared.catalog).unwrap();
+    prepared
+}
+
 use serde::Serialize;
 use std::collections::BTreeMap;
 
