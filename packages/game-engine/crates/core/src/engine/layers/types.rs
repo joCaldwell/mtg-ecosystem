@@ -343,8 +343,9 @@ impl RulesTxn {
 }
 
 fn type_layer(txn: &RulesTxn, object: ObjectId) -> Result<TypeLayer<'_>, String> {
-    let live = txn.current(object).ok();
-    let entry = if live.is_some_and(Object::present_on_battlefield) {
+    // COR-20 rule 1: an id with no present object has no type layer.
+    let live = txn.current(object)?;
+    let entry = if live.present_on_battlefield() {
         txn.global_types()?.entries.get(&object)
     } else {
         None
@@ -356,16 +357,7 @@ fn type_layer(txn: &RulesTxn, object: ObjectId) -> Result<TypeLayer<'_>, String>
             applied: e.applied.clone(),
         },
         None => TypeLayer {
-            facts: match live {
-                Some(live) => txn.copiable_characteristics(live)?,
-                // No present object: the printed face the id names, with
-                // both halves of a split card off the stack (CR 709.4). No
-                // engine path asks this of an object that has left; the
-                // COR-20 error flip settles this branch.
-                None => txn
-                    .face_definition(object.card, object.face)?
-                    .card_characteristics(),
-            },
+            facts: txn.copiable_characteristics(live)?,
             rules_text_removed: false,
             applied: vec![],
         },

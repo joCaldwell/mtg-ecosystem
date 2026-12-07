@@ -224,7 +224,7 @@ impl RulesTxn {
         &'a self,
         source: &'a Object,
         zone: FunctioningZone,
-    ) -> impl Iterator<Item = &'a StaticEffect> + 'a {
+    ) -> Result<impl Iterator<Item = &'a StaticEffect> + 'a, String> {
         static_abilities_in(self, source, zone)
     }
 
@@ -383,7 +383,7 @@ impl RulesTxn {
     /// CR 702.61a–c: a completed spell restricts actions anywhere on the
     /// stack, even when a triggered ability is above it.
     #[inline]
-    pub(in crate::engine) fn stack_restricts_actions(&self) -> bool {
+    pub(in crate::engine) fn stack_restricts_actions(&self) -> Result<bool, String> {
         stack_restricts_actions(self)
     }
 
@@ -905,16 +905,13 @@ fn static_abilities_in<'a>(
     txn: &'a RulesTxn,
     source: &'a Object,
     zone: FunctioningZone,
-) -> impl Iterator<Item = &'a StaticEffect> + 'a {
-    txn.copiable_definition(source.id)
-        .into_iter()
-        .flat_map(move |definition| {
-            definition
-                .static_abilities
-                .iter()
-                .filter(move |ability| ability.functioning_zone == zone)
-                .map(|ability| &ability.effect)
-        })
+) -> Result<impl Iterator<Item = &'a StaticEffect> + 'a, String> {
+    Ok(txn
+        .copiable_definition(source.id)?
+        .static_abilities
+        .iter()
+        .filter(move |ability| ability.functioning_zone == zone)
+        .map(|ability| &ability.effect))
 }
 
 fn unpack_static_rule<'a>(
@@ -1277,26 +1274,29 @@ fn spell_static_rules<'a>(
         .into_iter())
 }
 
-fn stack_restricts_actions(txn: &RulesTxn) -> bool {
-    txn.state.rules.stack.iter().any(|entry| {
-        entry.kind.is_spell()
+fn stack_restricts_actions(txn: &RulesTxn) -> Result<bool, String> {
+    for entry in &txn.state.rules.stack {
+        let Some(source) = entry.source.and_then(|source| txn.current(source).ok()) else {
+            continue;
+        };
+        if entry.kind.is_spell()
             && txn.stack_entry_complete(entry)
-            && entry
-                .source
-                .and_then(|source| txn.current(source).ok())
-                .is_some_and(|source| {
-                    txn.static_abilities_in(source, FunctioningZone::Stack)
-                        .any(|effect| {
-                            matches!(
-                                effect,
-                                StaticEffect::Rule {
-                                    rule: StaticRule::RestrictStackActions,
-                                    condition: None,
-                                }
-                            )
-                        })
+            && txn
+                .static_abilities_in(source, FunctioningZone::Stack)?
+                .any(|effect| {
+                    matches!(
+                        effect,
+                        StaticEffect::Rule {
+                            rule: StaticRule::RestrictStackActions,
+                            condition: None,
+                        }
+                    )
                 })
-    })
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 fn has_uncounterable_static(

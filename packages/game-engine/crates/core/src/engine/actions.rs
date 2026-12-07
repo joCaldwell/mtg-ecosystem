@@ -539,7 +539,7 @@ fn validate_activation(
     object: ObjectId,
     identity: ability_layers::ActivatedKey,
 ) -> Result<(), String> {
-    if txn.stack_restricts_actions() {
+    if txn.stack_restricts_actions()? {
         return Err("a spell on the stack prohibits nonmana activation".into());
     }
     let source = txn.current(object)?;

@@ -277,16 +277,11 @@ fn copiable_definition(
     {
         return copiable_values(txn, CopiableView::Live(id))?.current();
     }
-    departed_definition(txn, id)
-}
-/// An id that names no live object: the printed face it names. Callers use
-/// this both for a prospective face (a cast or entry proposal builds the id
-/// with the face it would have) and for an incarnation that has left, where
-/// it is the face that incarnation entered with. That is wrong only for an
-/// incarnation that transformed or was face down before it left, which the
-/// id does not record (CR 712.18, 708.2).
-fn departed_definition(txn: &RulesTxn, id: ObjectId) -> Result<&Definition, String> {
-    txn.face_definition(id.card, id.face)
+    // COR-20 rule 1: an id that names no live object has no copiable values
+    // of its own. A caller reads the moment it means: a proposal's face
+    // (`proposal_definition`), facts kept as it was (`fact_definition`), or
+    // a card's printed face (`face_definition`).
+    Err(format!("{id:?} names no live object"))
 }
 /// CR 201.2, 707.2, 613.1a: an object's names are copiable values. Rules
 /// text compares the exact Oracle name: printings with another printed or
