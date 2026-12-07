@@ -194,16 +194,8 @@ fn gadwick_cast_for_zero_draws_nothing() {
 /// carries the original's X (CR 707.10).
 #[test]
 fn a_copy_of_gadwick_draws_the_copied_x() {
-    let mut catalog = catalog(&[GADWICK, TWINCAST]);
-    let copier = catalog
-        .definitions
-        .iter_mut()
-        .find(|d| d.name == "Twincast")
-        .unwrap();
-    copier.oracle_id = "c6b478b9-c6e0-4cbc-a21a-0dc774570448".into();
-    copier.name = "Synthetic Permanent Spell Copier".into();
-    copier.spell.as_mut().unwrap().targets[0].domain = TargetDomain::stack_spells();
-    assert_eq!(definition_tiers(copier).unwrap(), Tiers::EXECUTES);
+    let mut catalog = catalog(&[GADWICK]);
+    catalog.definitions.push(permanent_spell_copier());
     let mut game = game(catalog, |board| {
         lands(
             board
@@ -244,6 +236,19 @@ fn a_copy_of_gadwick_draws_the_copied_x() {
         game.state.rules.stack.last().map(|entry| entry.id) == Some(original)
     });
     assert_eq!(draws(&game), 2);
+}
+
+pub(super) fn permanent_spell_copier() -> Definition {
+    let mtg_compiler::CompileResult::Lowered { definition } = mtg_witness::compile_pinned(TWINCAST)
+    else {
+        panic!("Twincast must lower")
+    };
+    let mut copier = *definition;
+    copier.oracle_id = "c6b478b9-c6e0-4cbc-a21a-0dc774570448".into();
+    copier.name = "Synthetic Permanent Spell Copier".into();
+    copier.spell.as_mut().unwrap().targets[0].domain = TargetDomain::stack_spells();
+    assert_eq!(definition_tiers(&copier).unwrap(), Tiers::EXECUTES);
+    copier
 }
 
 #[test]
@@ -304,7 +309,18 @@ fn a_blinked_gadwick_draws_nothing() {
 fn a_sampled_world_keeps_the_entry_x() {
     let (mut game, _) = cast_gadwick(3, true);
     pass_until(&mut game, stack_empty);
-    let witness = SearchWorldWitness::new(&game);
+    assert_eq!(draws(&game), 3);
+    check_sampled_completion(&game, |installed| {
+        let [Some((stack_id, x))] = &carriers(installed)[..] else {
+            panic!("one sampled carrier: {:?}", carriers(installed));
+        };
+        assert_eq!(*x, 3.into());
+        assert!(stack_id.0 < installed.state.rules.next_stack_id);
+    });
+}
+
+pub(super) fn check_sampled_completion(game: &Game, check: impl Fn(&Game)) {
+    let witness = SearchWorldWitness::new(game);
     let island = oracle_id(&game.prepared.catalog, "Island");
     let count = |zone: Zone| {
         game.state
@@ -320,7 +336,6 @@ fn a_sampled_world_keeps_the_entry_x() {
         })
     });
     assert_eq!(library[0], LIBRARY);
-    assert_eq!(draws(&game), 3);
     let viewer = PlayerId(0);
     for quantum in [1, u64::MAX] {
         let budget = Budget::new(quantum);
@@ -363,12 +378,7 @@ fn a_sampled_world_keeps_the_entry_x() {
         };
         assert_eq!(restored.snapshot().unwrap(), snapshot);
         for world in [&sample, &restored] {
-            let installed = world.test_game();
-            let [Some((stack_id, x))] = &carriers(installed)[..] else {
-                panic!("one sampled carrier: {:?}", carriers(installed));
-            };
-            assert_eq!(*x, 3.into());
-            assert!(stack_id.0 < installed.state.rules.next_stack_id);
+            check(world.test_game());
         }
     }
 }

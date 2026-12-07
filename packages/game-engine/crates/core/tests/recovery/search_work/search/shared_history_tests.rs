@@ -451,6 +451,63 @@ pub(crate) fn format_projection_capture() -> String {
     canonical(capture.data()).unwrap()
 }
 
+pub(crate) fn format_completion_capture() -> String {
+    let mut catalog = FixtureCatalog::Witness.get().clone();
+    let bears = catalog
+        .definitions
+        .iter_mut()
+        .find(|d| d.name == "Grizzly Bears")
+        .unwrap();
+    bears.source_labels = None;
+    bears
+        .spell
+        .as_mut()
+        .unwrap()
+        .optional_additional_costs
+        .push(OptionalCostDeclaration {
+            identity: KICKER_COST.into(),
+            source_block: 0,
+            terms: vec![CostTerm::Mana {
+                cost: ManaCost {
+                    generic: 1.into(),
+                    colored: vec![],
+                },
+            }],
+            repeatable: false,
+            permanent_completion: None,
+        });
+    bears.capabilities = bears.requirements();
+    let mut game = Game::new(
+        Board::new(catalog, "format-search-completion")
+            .step(TurnStep::PrecombatMain)
+            .permanent_or_hand("Grizzly Bears", 0, 0, true)
+            .permanent_or_hand("Forest", 0, 0, false)
+            .permanent_or_hand("Forest", 0, 0, false)
+            .permanent_or_hand("Forest", 0, 0, false)
+            .libraries("Forest", 92)
+            .prepare(),
+    );
+    Driver::cast(&mut game, CardId(0));
+    let d = Driver::request(&mut game, 1);
+    assert_eq!(d.reason, Reason::AdditionalCosts);
+    game.respond(d.player, d.id, d.pick_one(&d.candidates[0]).unwrap())
+        .unwrap();
+    Driver::pay(&mut game, &[1, 2, 3]);
+    for _ in 0..game.live_players().len() {
+        Driver::pass(&mut game);
+    }
+    assert_eq!(Driver::request(&mut game, 1).reason, Reason::Priority);
+    let witness = SearchWorldWitness::new(&game);
+    let capture = witness.capture(PlayerId(0), Budget::unlimited()).unwrap();
+    let wire = canonical(capture.data()).unwrap();
+    assert!(
+        wire.contains(r#""completion":{"costs":{"face":"front","oracle_id":"#),
+        "{wire}"
+    );
+    assert!(wire.contains(r#""selected":["kicker"]"#), "{wire}");
+    wire
+}
+
 pub(crate) fn block_history_shape() -> Game {
     use mtg_contracts::kir::{CombatRequirement, Scope, StaticEffect, StaticRule};
 
