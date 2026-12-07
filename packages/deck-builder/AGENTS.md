@@ -15,7 +15,7 @@ Check from repo root:
 sh scripts/engine-env.sh npm --prefix packages/deck-builder run check --workspaces=false
 ```
 
-Rebuild the browser-check seeds from the locked inputs after any schema change (`browser-checks/serve.ts` refuses a seed at another schema):
+The browser-check seeds are named by the card data, all of `src/`, `package-lock.json`, the seed builders and their deck lists (`browser-checks/lib/paths.mjs`); after any change there, the suite finds no seed and names the build command. `browser-checks/serve.ts` still refuses a seed at another schema. Build them from the locked inputs:
 
 ```sh
 sh scripts/engine-env.sh node packages/deck-builder/browser-checks/seed.ts

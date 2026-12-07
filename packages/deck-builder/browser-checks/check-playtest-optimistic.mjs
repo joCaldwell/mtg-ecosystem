@@ -1,9 +1,11 @@
 // Against a disposable fixture server only (node serve.ts --port 8830):
-// with every table action delayed 300 ms, a dropped card lands before the
-// server answers, ends the drag (no outlines left) and stays the same
-// element, with its art, once it does; a refused drop goes back to the server's table with a toast; two quick drags
-// show at once and are sent one after the other, the second against the
-// version the first left.
+// every table action is held until the check releases its answer, so each
+// claim is an order, not a time. A dropped card is on the field while its
+// answer is held, ends the drag (no outlines left) and stays the same
+// element, with its art, once the answer lands; a refused drop is on the
+// field while held and back in the hand, with a toast, after; two quick drags
+// both show while the first answer is held, and the second is sent only after
+// that answer, against the version the first left.
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright-core';
 import { expandView } from '../src/playtest/lean.ts';
@@ -11,7 +13,10 @@ import { originArg, stubExternal, closeBrowser } from './lib/browser.mjs';
 
 const base = originArg('http://127.0.0.1:8830');
 const DECK = Number(process.env.CHECKS_DECK ?? 2);
-const DELAY = 350;
+/** The limit for anything that must happen; only a slow machine reaches it. */
+const LIMIT = 15_000;
+/** The wait before asserting that something has not happened. */
+const QUIET = 500;
 const api = async (method, path = '', body) => {
   const response = await fetch(`${base}/api/decks/${DECK}/playtest${path}`, {
     method, headers: { Cookie: 'checks_user=1', Origin: base, 'Content-Type': 'application/json' },
@@ -55,6 +60,17 @@ async function drag(page, from, to) {
 }
 const inField = (page, id) => page.locator(`[data-play-field] [data-play-id="${id}"]`).count();
 const inHand = (page, id) => page.locator(`[data-play-hand] [data-play-id="${id}"]`).count();
+const shownInField = (page, id, shown, what) => page.waitForFunction(([id, shown]) =>
+  !!document.querySelector(`[data-play-field] [data-play-id="${id}"]`) === shown, [id, shown], { timeout: LIMIT })
+  .catch(() => assert.fail(what));
+/** Waits for something the check itself counts. */
+async function until(test, what) {
+  const end = Date.now() + LIMIT;
+  while (!test()) {
+    if (Date.now() > end) assert.fail(`timed out: ${what}`);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+}
 
 const browser = await chromium.launch({ headless: true });
 try {
@@ -64,19 +80,24 @@ try {
   const page = await context.newPage();
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
-  // Every table action waits; `refuse` answers the next one with a 400.
-  const sent = [];
-  let answered = 0, refuse = false;
+  // Every table action is held until `release`; `release(true)` answers it
+  // with a 400 instead of sending it on. Each send records how many answers
+  // had left before it.
+  const sent = [], held = [];
+  let answered = 0;
   await page.route(/\/playtest\/actions(?:\?|$)/, async (route) => {
     const body = route.request().postDataJSON();
-    sent.push({ at: Date.now(), version: body.expected_version });
-    await new Promise((resolve) => setTimeout(resolve, DELAY));
-    if (refuse) {
-      refuse = false;
-      await route.fulfill({ status: 400, contentType: 'application/json', body: JSON.stringify({ error: 'The check refused this move' }) });
-    } else await route.fulfill({ response: await route.fetch() });
+    sent.push({ version: body.expected_version, answeredBefore: answered });
+    const refuse = await new Promise((resolve) => held.push(resolve));
+    if (refuse) await route.fulfill({ status: 400, contentType: 'application/json', body: JSON.stringify({ error: 'The check refused this move' }) });
+    else await route.fulfill({ response: await route.fetch() });
     answered++;
   });
+  const release = (refuse = false) => {
+    assert.equal(held.length, 1, 'one answer is held');
+    held.shift()(refuse);
+  };
+  const saving = page.getByRole('status').filter({ hasText: 'Saving…' });
   const { field, hand } = await setup();
   await page.goto(`${base}/deck/${DECK}/playtest`);
   await page.waitForSelector('[aria-label="Playtest table"]');
@@ -84,17 +105,24 @@ try {
   const fieldBox = await page.locator('[data-play-field]').first().boundingBox();
   const fieldSpot = { x: fieldBox.x + fieldBox.width * 0.5, y: fieldBox.y + fieldBox.height * 0.75 };
 
-  // 1. The card lands before the response, and the response changes nothing.
+  // 1. The card lands while its answer is held, and the answer changes nothing.
   await drag(page, await center(page, `[data-play-hand] [data-play-id="${hand[0]}"]`), fieldSpot);
-  await page.waitForFunction((id) => !!document.querySelector(`[data-play-field] [data-play-id="${id}"]`), hand[0], { timeout: DELAY / 2 });
+  await shownInField(page, hand[0], true, 'the card landed before the server answered');
+  await until(() => sent.length > 0, 'the drop was sent');
   assert.equal(answered, 0, 'the card landed before the server answered');
   await page.evaluate((id) => {
     const card = document.querySelector(`[data-play-field] [data-play-id="${id}"]`);
     card.dataset.checkMark = 'kept';
     window.__art = card.querySelector('img');
   }, hand[0]);
-  await page.waitForTimeout(DELAY + 300);
+  // The table says it is saving while the answer is held, and stops once the
+  // answer is applied.
+  await saving.waitFor({ timeout: LIMIT });
+  release();
+  await until(() => answered === 1, 'the drop was answered');
+  await saving.waitFor({ state: 'hidden', timeout: LIMIT });
   assert.equal(answered, 1);
+  assert.equal(sent.length, 1, 'one drop, one send');
   // The dragged card unmounted on the drop, yet the drag ended: no target
   // stays outlined and the hover preview works again.
   assert.equal(await page.locator('[data-dragging], [data-eligible]').count(), 0, 'the drag ended with the drop');
@@ -105,29 +133,38 @@ try {
   view = await api('GET');
   assert.ok(view.session.frame.zones.battlefield.includes(hand[0]), 'the server saved the drop');
 
-  // 2. A refused drop shows at once, then goes back to the server's table.
-  refuse = true;
+  // 2. A refused drop shows while held, then goes back to the server's table.
   await drag(page, await center(page, `[data-play-hand] [data-play-id="${hand[1]}"]`), fieldSpot);
-  await page.waitForFunction((id) => !!document.querySelector(`[data-play-field] [data-play-id="${id}"]`), hand[1], { timeout: DELAY / 2 });
-  await page.waitForFunction((id) => !document.querySelector(`[data-play-field] [data-play-id="${id}"]`), hand[1], { timeout: DELAY * 4 });
+  await shownInField(page, hand[1], true, 'the refused card landed before the server answered');
+  await until(() => sent.length > 1, 'the refused drop was sent');
+  assert.equal(answered, 1, 'the refused card landed before the server answered');
+  release(true);
+  await shownInField(page, hand[1], false, 'the refused card left the field');
   assert.equal(await inHand(page, hand[1]), 1, 'the refused card is back in the hand');
-  await page.getByText('The check refused this move').first().waitFor({ timeout: 2000 });
+  await page.getByText('The check refused this move').first().waitFor({ timeout: LIMIT });
   view = await api('GET');
   assert.ok(view.session.frame.zones.hand.includes(hand[1]));
 
-  // 3. Two quick drags: both show at once, sent in order.
-  const before = sent.length, version = view.session.version;
+  // 3. Two quick drags: both show while the first answer is held, sent in order.
+  const sentBefore = sent.length, answeredBefore = answered, version = view.session.version;
   await drag(page, await center(page, `[data-play-hand] [data-play-id="${hand[2]}"]`), fieldSpot);
   await drag(page, await center(page, `[data-play-field] [data-play-id="${field[0]}"]`), await center(page, '[data-play-pile="graveyard"]'));
-  assert.equal(answered, before, 'both drags finished before any answer');
-  assert.equal(await inField(page, hand[2]), 1);
-  assert.equal(await inField(page, field[0]), 0);
-  await page.waitForTimeout(DELAY * 3);
-  const deadline = Date.now() + 5000;
-  while (answered < before + 2 && Date.now() < deadline) await page.waitForTimeout(50);
-  assert.equal(sent.length, before + 2);
-  assert.deepEqual(sent.slice(before).map((s) => s.version), [version, version + 1], 'the second is sent against the first one\'s version');
-  assert.ok(sent[before + 1].at - sent[before].at >= DELAY - 20, 'the second waits for the first answer');
+  await shownInField(page, hand[2], true, 'the first drag shows before any answer');
+  await shownInField(page, field[0], false, 'the second drag shows before any answer');
+  await until(() => sent.length > sentBefore, 'the first drag was sent');
+  assert.equal(answered, answeredBefore, 'both drags finished before any answer');
+  await page.waitForTimeout(QUIET);
+  assert.equal(sent.length, sentBefore + 1, 'the second waits for the first answer');
+  release();
+  await until(() => sent.length > sentBefore + 1, 'the second drag was sent after the first answer');
+  assert.equal(sent[sentBefore + 1].answeredBefore, answeredBefore + 1, 'the second is sent only after the first answer');
+  assert.deepEqual(sent.slice(sentBefore).map((s) => s.version), [version, version + 1], 'the second is sent against the first one\'s version');
+  const finished = page.waitForEvent('requestfinished', { predicate: (r) => /\/playtest\/actions(?:\?|$)/.test(r.url()), timeout: LIMIT });
+  release();
+  await until(() => answered === answeredBefore + 2, 'the second drag was answered');
+  await finished;
+  await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+  assert.equal(sent.length, sentBefore + 2);
   view = await api('GET');
   assert.ok(view.session.frame.zones.battlefield.includes(hand[2]));
   assert.ok(view.session.frame.zones.graveyard.includes(field[0]));
