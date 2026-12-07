@@ -5,23 +5,16 @@ engineering debt below have landed, after moving their contracts into the
 [architecture](game-engine-architecture.md) and owning manuals.
 
 One rules compiler from frozen Oracle text to checked Kernel IR. This is the
-canonical plan for engine and parser capability work; update it in place as
-systems land, and move landed contracts into their owning manuals.
+canonical plan for engine and parser capability work.
 
 **Goal (Josh, 2026-11-30).** Build a general, reusable parser, compiler and
 engine foundation, so that getting **any** Commander deck working takes at most a
 couple of hours of card-specific work. That is direction, never a target: no work
-is estimated or graded in hours. This replaces every earlier card-count and
-deck-count goal. The Pool B 150-of-157 training gate is off; Josh will set
-training timing later. Groundwork PRs with few or no immediate card gains are
-expected.
+is estimated or graded in hours. The Pool B 150-of-157 training gate is off;
+Josh will set training timing later. Groundwork PRs with few or no immediate
+card gains are expected.
 
 ## Binding principles
-
-The 2026-11-27 architecture plan (signed by two agents, since deleted) binds
-only through these principles. Its stages, numeric
-gates (176/439, 1,000 Rust-only gains, 1,400 projections), stop rules and
-deck-distance ordering are historical.
 
 - **One path.** Every catalog definition comes from text: TS printed grammar →
   Rust resolver/checker → checked KIR → evaluator. No legacy lowerers,
@@ -31,7 +24,7 @@ deck-distance ordering are historical.
   and mechanic-named variants of `Verb`, `DelayedEvent`, `ProposedEvent`,
   `Reason` and interpreter stages. Only declared, non-decomposable
   rules-defined primitives become `BuiltinId` permits, each with its CR citation.
-  A guardrail count above the merge base fails the gate. Coverage never
+  Coverage never
   justifies a shim: a family that cannot migrate cleanly rejects explicitly and
   re-earns support through the one path.
 - **Rust is the sole semantic authority.** TypeScript owns the printed language:
@@ -42,9 +35,7 @@ deck-distance ordering are historical.
   cardinality, chooser, timing, visibility, lifetime, zone incarnation and
   producer/result identity, binds results to what actually happened after
   replacement, type-checks every verb against its signature and derives
-  execution capabilities. Moving the parser to Rust is not being reopened: the
-  2026-11-30 probe found only 32 wording-specific AST variants (about 2%), and
-  these fold into the systems that consume them.
+  execution capabilities.
 - **Complete or reject.** A missing rider, leftover clause, ambiguous candidate
   or unsupported rule rejects the whole identity with a typed diagnostic at its
   source location. Wrong or silently incomplete semantics, privacy leaks and
@@ -56,10 +47,6 @@ deck-distance ordering are historical.
 complete checked definition, the build validates it at `Executes`, and its
 admitted instructions have deterministic implementations and rules witnesses.
 Record the source, rules, build, catalog and capabilities behind the result.
-
-The transaction kernel, casting, priority, combat, state-based actions and
-trigger placement are the foundation for atomicity, ordering and rollback
-([runtime invariants](game-engine-architecture.md#runtime-invariants)).
 
 ## Foundation systems
 
@@ -168,8 +155,6 @@ is framed by them. Lanes never change the probe's classification.
   parts). The check has no pass/fail. The report goes to Josh unedited, and the
   planner decides whether a gap reopens work. Planned work is not finished
   without this report.
-- Whole-archive coverage (`engine:decks coverage --all`) is an optional diagnostic
-  ([deck harness](game-engine-development.md#measurement-and-deck-work)).
 
 ## Archive cuts and certification
 
@@ -177,33 +162,24 @@ is framed by them. Lanes never change the probe's classification.
 source, parsed by the current parser, with regression tests on what changed.
 R5 and R6 retire as live inputs, and cut registration (D0–D2 byte diffs,
 per-cut registration) and the TS↔Rust printed-evidence certification
-(P1–P10) become lighter.
-
-One R7 registration authorizes intake. [Cut registration](game-engine-architecture.md#register-a-cut)
-compares a candidate with its registered predecessor, then replaces the
-registration and updates stable witness paths. [Intake](game-engine-architecture.md#rust-printed-evidence)
-checks P1–P10 before lowering.
+(P1–P10) become lighter. Today's [cut registration](game-engine-architecture.md#register-a-cut)
+and [intake](game-engine-architecture.md#rust-printed-evidence) are in the
+architecture.
 
 ## Compatibility
 
-Keep executable Card IR schema 1 for compatible changes, with exact build,
-catalog and capability fencing; change shapes in place and re-pin rather than
-bumping format versions, and version an incompatible format explicitly.
+Schema, versioning and artifact fencing follow [IR and build identity](game-engine-architecture.md#ir-and-build-identity).
 Preserve or version the embedded abilities JSON and its verified provenance
 hash; regenerate affected schemas and SDK validators. Game SDK and observation
 changes need no approval from Josh (2026-11-30): change them in place, list the
 names added and removed in the PR, and update every in-repo consumer (game,
-game-ui, RL) in the same PR. Reject mismatched
-recovery, search and simulation artifacts. Keep private bindings and random
-receipts off public observations. Deck spec v3, MCP, shared URLs, tokens and
-user data keep their existing contracts.
+game-ui, RL) in the same PR.
 
 ## Open engineering debt
 
 Paths are under `packages/game-engine/crates/`.
 
-- **Per-surface admission matrix.** `Executes` is still decided per surface,
-  and a surface without a row rejects under `cell:<surface>:<detail>`
+- **Per-surface admission matrix**
   ([tiers](game-engine-architecture.md#derived-capability-tiers)). Direction: admit
   any well-typed composition the checker resolves, and retire shape-specific
   tier carve-outs.
@@ -217,13 +193,3 @@ Paths are under `packages/game-engine/crates/`.
   [root projection](game-engine-architecture.md#permitted-capture-and-information-constraints);
   unsupported history and visibility reject at capture. Needed when search
   resumes.
-- **Archive cuts.** Lighten cut registration
-  and printed-evidence certification ([above](#archive-cuts-and-certification)).
-
-## History
-
-The 2026-11-27 plan's evaluator pilot, event migration (E1–E3), source-contract
-transfer, binder retirement and legacy retirement landed; legacy retirement
-completed at `3ecedabaf` with every guardrail at 0. Stage tables, measurements,
-the per-PR retirement log and the Sweep 5 sizing analysis are in Git history
-([last revision](https://github.com/joCaldwell/mtg-ecosystem/blob/8f9a7fef305316c0a5b2281917f64ca2a98cad2a/docs/game-engine-rework.md)).
