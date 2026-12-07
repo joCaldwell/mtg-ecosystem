@@ -34,18 +34,19 @@ impl RulesTxn {
         described_source(self, viewer, object, kind, ability)
     }
 
-    /// `face` overrides the object's current face for an ability that was
-    /// activated or triggered from another face.
+    /// `definition` overrides the object's live copiable values with the
+    /// moment the caller names: the face an ability was activated or
+    /// triggered from, or a departed source as it was.
     #[inline]
     fn described_face_source(
         &self,
         viewer: PlayerId,
         object: ObjectId,
-        face: Option<CardFace>,
+        definition: Option<&Definition>,
         kind: DecisionSourceKind,
         ability: Option<u32>,
     ) -> Option<DecisionSource> {
-        described_face_source(self, viewer, object, face, kind, ability)
+        described_face_source(self, viewer, object, definition, kind, ability)
     }
 
     /// The granting static's printed line, named by its source.
@@ -164,15 +165,15 @@ fn described_face_source(
     txn: &RulesTxn,
     viewer: PlayerId,
     object: ObjectId,
-    face: Option<CardFace>,
+    definition: Option<&Definition>,
     kind: DecisionSourceKind,
     ability: Option<u32>,
 ) -> Option<DecisionSource> {
     if txn.current(object).is_ok_and(|o| o.hideaway.is_some()) {
         return None;
     }
-    let definition = match face {
-        Some(face) => txn.face_definition(object.card, face).ok()?,
+    let definition = match definition {
+        Some(definition) => definition,
         None => txn.copiable_definition(object).ok()?,
     };
     let mut granted = txn.granted_mana_abilities(object).ok()?;
@@ -330,8 +331,12 @@ fn stack_description(
         }
     };
     // CR 113.7a: an ability on the stack is described from its own face.
-    let face = (!entry.kind.is_spell()).then_some(entry.source_face);
-    txn.described_face_source(viewer, entry.source?, face, kind, ability)
+    let source = entry.source?;
+    let face = match entry.kind.is_spell() {
+        true => None,
+        false => Some(txn.face_definition(source.card, entry.source_face).ok()?),
+    };
+    txn.described_face_source(viewer, source, face, kind, ability)
 }
 fn permitted_decision_context(
     txn: &RulesTxn,
@@ -953,10 +958,20 @@ fn frame_context(
                 });
         }
         (Frame::ManaAbility { activation }, _) if activation.player == viewer => {
+            // CR 113.7a, 608.2h: a source that left to pay the cost is
+            // described as its paid receipt kept it.
+            let kept = match activation.paid_source() {
+                Some(before) if txn.current(activation.source).is_err() => Some(
+                    txn.fact_definition(before.object, before.transforms, before.face_down)
+                        .ok()?,
+                ),
+                _ => None,
+            };
             return txn
-                .described_source(
+                .described_face_source(
                     viewer,
                     activation.source,
+                    kept,
                     DecisionSourceKind::ManaAbility,
                     activation.printed_index(),
                 )

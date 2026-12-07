@@ -201,7 +201,7 @@ fn characteristic_power_toughness(
         return Ok(());
     };
     let mut lost = None;
-    for effect in txn.static_abilities_in(source, FunctioningZone::Any) {
+    for effect in txn.static_abilities_in(source, FunctioningZone::Any)? {
         let StaticEffect::DefinePowerToughness { power, toughness } = effect else {
             continue;
         };

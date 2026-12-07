@@ -109,16 +109,15 @@ fn search_group_matches(
             let mut land_types = Vec::with_capacity(found.len());
             for &card in found {
                 let facts = txn.object_facts(txn.current(card)?);
+                // COR-20: unknown characteristics are an error, not "no land types".
                 let types: BTreeSet<String> = facts
                     .structural()
-                    .map(|c| {
-                        c.subtypes
-                            .iter()
-                            .filter(|s| mtg_contracts::kir::is_land_subtype(s))
-                            .cloned()
-                            .collect()
-                    })
-                    .unwrap_or_default();
+                    .ok_or("found card characteristics")?
+                    .subtypes
+                    .iter()
+                    .filter(|s| mtg_contracts::kir::is_land_subtype(s))
+                    .cloned()
+                    .collect();
                 land_types.push(types);
             }
             Ok(land_types.iter().enumerate().all(|(i, a)| {

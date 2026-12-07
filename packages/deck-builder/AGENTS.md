@@ -14,3 +14,9 @@ Check from repo root:
 ```sh
 sh scripts/engine-env.sh npm --prefix packages/deck-builder run check --workspaces=false
 ```
+
+Rebuild the browser-check seeds from the locked inputs after any schema change (`browser-checks/serve.ts` refuses a seed at another schema):
+
+```sh
+sh scripts/engine-env.sh node packages/deck-builder/browser-checks/seed.ts
+```

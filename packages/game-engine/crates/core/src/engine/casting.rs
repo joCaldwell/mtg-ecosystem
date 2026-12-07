@@ -1499,7 +1499,7 @@ fn play_permissions(
     }
     if matches!(object.zone, Zone::Graveyard { .. }) && !land {
         let local = txn
-            .static_abilities_in(object, FunctioningZone::Graveyard)
+            .static_abilities_in(object, FunctioningZone::Graveyard)?
             .map(|effect| (object, effect));
         for (source, effect) in local.chain(txn.battlefield_statics(None)?) {
             if source.controller == player
@@ -1768,7 +1768,7 @@ fn validate_cast_permission(txn: &RulesTxn, player: PlayerId) -> Result<(), Stri
     if !txn.is_live(player) {
         return Err("departed player cannot cast spells".into());
     }
-    if txn.stack_restricts_actions() {
+    if txn.stack_restricts_actions()? {
         return Err("a spell on the stack prohibits casting".into());
     }
     Ok(())

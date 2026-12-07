@@ -105,6 +105,8 @@ impl ObjectFacts for DerivedObject<'_> {
         if let Some(face) = self.proposed_face {
             return Some(Cow::Borrowed(&face.characteristics));
         }
+        // COR-20: an object that has left has no copiable values; its facts
+        // are unknown (`None`), never its printed face.
         self.game.copiable_characteristics(self.object).ok()
     }
     fn structural(&self) -> Option<Cow<'_, Characteristics>> {

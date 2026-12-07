@@ -13,7 +13,7 @@ import { BROWSER_ARGS, VIEWPORTS, axe, newContext, opt, originArg, scrollUntilVi
 const origin = originArg("http://127.0.0.1:8855");
 const out = opt("out");
 if (out) mkdirSync(out, { recursive: true });
-const fixture = JSON.parse(readFileSync(join(CHECKS_ROOT, "long-note-fixture-v1", "coverage.json"), "utf8"));
+const fixture = JSON.parse(readFileSync(join(CHECKS_ROOT, "long-notes", "coverage.json"), "utf8"));
 const deckId = fixture.deck;
 const api = async (path, method = "GET", body) => {
   const res = await fetch(origin + path, {
