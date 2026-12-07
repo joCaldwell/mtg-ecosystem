@@ -31,9 +31,12 @@ impl RulesTxn {
         validate_aura_entry(self, object, target, controller)
     }
 
+    /// CR 303.4a, 702.5a: whether an Aura with `aura`'s values enchants a
+    /// player. The caller names the moment: a live Aura's copiable values, or
+    /// a card's printed face.
     #[inline]
-    pub(super) fn aura_enchants_player(&self, aura: ObjectId) -> Result<bool, String> {
-        aura_enchants_player(self, aura)
+    pub(super) fn aura_enchants_player(aura: &Definition) -> bool {
+        aura_enchants_player(aura)
     }
 
     /// CR 301.5, 303.4c/e, 701.3: whether the attachment `source` may be
@@ -51,14 +54,16 @@ impl RulesTxn {
         attachment_legal(self, source, target)
     }
 
-    /// CR 303.4a/c/e/f, 702.5a: whether `aura`'s enchant restriction allows
-    /// the permanent `candidate`, with `you` the Aura's controller: its
-    /// current one on the battlefield, or the one it enters under. The
-    /// restriction is decided exactly; an undecided one is an engine error.
+    /// CR 303.4a/c/e/f, 702.5a: whether the enchant restriction of an Aura
+    /// with `aura`'s values allows the permanent `candidate`, with `you` the
+    /// Aura's controller: its current one on the battlefield, or the one it
+    /// enters under. The caller names the moment of `aura`, as for
+    /// `aura_enchants_player`. The restriction is decided exactly; an
+    /// undecided one is an engine error.
     #[inline]
     pub(in crate::engine) fn enchant_allows(
         &self,
-        aura: ObjectId,
+        aura: &Definition,
         candidate: ObjectId,
         you: PlayerId,
     ) -> Result<bool, String> {
@@ -214,7 +219,7 @@ fn validate_aura_entry(
         || !txn.is_live(source.controller)
         || !match target {
             AttachmentHost::Object(target) => {
-                txn.enchant_allows(object, target, controller)?
+                txn.enchant_allows(txn.copiable_definition(object)?, target, controller)?
                     && txn
                         .current(target)
                         .is_ok_and(|o| o.present_on_battlefield() && txn.is_live(o.controller))
@@ -222,7 +227,8 @@ fn validate_aura_entry(
                     && !txn.protected_from(target, &characteristics)?
             }
             AttachmentHost::Player { player } => {
-                txn.aura_enchants_player(object)? && txn.is_live(player)
+                RulesTxn::aura_enchants_player(txn.copiable_definition(object)?)
+                    && txn.is_live(player)
             }
         }
     {
@@ -230,14 +236,13 @@ fn validate_aura_entry(
     }
     Ok(())
 }
-fn aura_enchants_player(txn: &RulesTxn, aura: ObjectId) -> Result<bool, String> {
-    let definition = txn.copiable_definition(aura)?;
-    Ok(definition.characteristics.has_supported_aura_subtypes()
+fn aura_enchants_player(definition: &Definition) -> bool {
+    definition.characteristics.has_supported_aura_subtypes()
         && definition
             .spell
             .as_ref()
             .and_then(|spell| spell.targets.first())
-            .is_some_and(|spec| spec.domain == TargetDomain::AnyPlayer))
+            .is_some_and(|spec| spec.domain == TargetDomain::AnyPlayer)
 }
 fn attachment_legal(txn: &RulesTxn, source: ObjectId, target: ObjectId) -> Result<bool, String> {
     let definition = txn.copiable_definition(source)?;
@@ -252,17 +257,16 @@ fn attachment_legal(txn: &RulesTxn, source: ObjectId, target: ObjectId) -> Resul
                 .has_type(CardKind::Creature));
     }
     if definition.characteristics.has_supported_aura_subtypes() {
-        return txn.enchant_allows(source, target, txn.current(source)?.controller);
+        return txn.enchant_allows(definition, target, txn.current(source)?.controller);
     }
     Ok(false)
 }
 fn enchant_allows(
     txn: &RulesTxn,
-    aura: ObjectId,
+    definition: &Definition,
     candidate: ObjectId,
     you: PlayerId,
 ) -> Result<bool, String> {
-    let definition = txn.copiable_definition(aura)?;
     let Some(spec) = definition
         .spell
         .as_ref()
@@ -316,7 +320,7 @@ fn validate_attachment_state(txn: &RulesTxn) -> Result<(), String> {
             if o.zone != Zone::Battlefield
                 || !txn.is_live(o.controller)
                 || !txn.state.rules.original_seating.contains(&player)
-                || !txn.aura_enchants_player(o.id)?
+                || !RulesTxn::aura_enchants_player(txn.copiable_definition(o.id)?)
             {
                 return Err("snapshot player attachment invariant".into());
             }
@@ -401,9 +405,7 @@ fn current_keywords_with_sources(
     let mut keywords = if present && txn.printed_abilities_lost_with_sources(object, sources)? {
         vec![]
     } else {
-        txn.copiable_definition(object)
-            .map(|d| d.keywords.clone())
-            .unwrap_or_default()
+        txn.copiable_definition(object)?.keywords.clone()
     };
     if !present {
         return Ok(keywords);
@@ -548,7 +550,8 @@ fn attachment_sbas(txn: &RulesTxn, occurrences: &mut Vec<ProposedEvent>) -> Resu
         let subtypes = &printed.subtypes;
         let legal = match o.attached_to {
             Some(AttachmentHost::Player { player }) => {
-                aura && txn.aura_enchants_player(o.id)? && txn.is_live(player)
+                aura && RulesTxn::aura_enchants_player(txn.copiable_definition(o.id)?)
+                    && txn.is_live(player)
             }
             Some(AttachmentHost::Object(target)) => {
                 target != o.id

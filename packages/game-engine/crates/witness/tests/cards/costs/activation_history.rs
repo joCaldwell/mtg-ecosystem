@@ -607,6 +607,22 @@ fn wild_cantor_death_survives_only_a_completed_payment() {
         let d = Driver::request(&mut g, u64::MAX);
         assert!(matches!(d.reason, Reason::ManaColor { .. }));
         assert_eq!(zone(&g, 0), Some(Zone::Graveyard { owner: PlayerId(0) }));
+        // CR 113.7a, 608.2h: the color choice names the sacrificed Cantor's
+        // ability, read from the facts its paid receipt kept.
+        let QueryResult::Complete(QueryValue::Observation(seen)) =
+            g.observe(PlayerId(0), Budget::unlimited())
+        else {
+            panic!("observation");
+        };
+        let source = seen.decision_context.unwrap().source.unwrap();
+        assert_eq!(
+            (source.kind, source.ability, source.text.as_ref()),
+            (
+                DecisionSourceKind::ManaAbility,
+                Some(0),
+                "Sacrifice this creature: Add one mana of any color."
+            )
+        );
         assert_recoverable((&g).into());
         let black = d.pick_one(&Candidate::Color { color: Color::B }).unwrap();
         g.respond(d.player, d.id, black).unwrap();

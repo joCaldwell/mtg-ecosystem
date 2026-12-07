@@ -239,7 +239,7 @@ fn funding_has_interference(txn: &RulesTxn) -> Result<bool, String> {
             .iter()
             .any(|ability| ability.immediate_mana_output().is_some())
             || txn
-                .static_abilities_in(object, FunctioningZone::Battlefield)
+                .static_abilities_in(object, FunctioningZone::Battlefield)?
                 .any(|effect| {
                     matches!(
                         effect,

@@ -409,7 +409,8 @@ fn entry_hosts(
     if !characteristics.has_supported_aura_subtypes() {
         return Ok(None);
     }
-    if txn.aura_enchants_player(aura)? {
+    let definition = txn.copiable_definition(aura)?;
+    if RulesTxn::aura_enchants_player(definition) {
         return Ok(Some(
             txn.live_players()
                 .into_iter()
@@ -424,7 +425,7 @@ fn entry_hosts(
         if object.id != aura
             && object.present_on_battlefield()
             && txn.is_live(object.controller)
-            && txn.enchant_allows(aura, object.id, you)?
+            && txn.enchant_allows(definition, object.id, you)?
             && txn.protected_from(object.id, &characteristics) == Ok(false)
         {
             hosts.push(AttachmentHost::Object(object.id));
@@ -497,7 +498,7 @@ fn next_entry_question(
             let chosen = match *host {
                 AttachmentHost::Player { player } => {
                     txn.state.rules.original_seating.contains(&player)
-                        && txn.aura_enchants_player(*object)?
+                        && RulesTxn::aura_enchants_player(txn.copiable_definition(*object)?)
                 }
                 AttachmentHost::Object(id) => match txn.state.rules.objects.get(&id.card) {
                     Some(current) => current.id == id && legal.contains(host),
@@ -622,11 +623,14 @@ fn valid_entry_answers(
         // CR 303.4f: the chosen host is still the exact permanent the
         // Aura could enchant, or left with its departed owner; read by
         // printed definitions, so this holds after the searcher left.
+        // COR-20: the Aura is read as the library card's face it was chosen
+        // as, never as a live object.
+        let face = txn.face_definition(aura.card, aura.face)?;
         let Some(host) = host.object() else {
             if !host
                 .player()
                 .is_some_and(|player| txn.state.rules.original_seating.contains(&player))
-                || !txn.aura_enchants_player(*aura)?
+                || !RulesTxn::aura_enchants_player(face)
             {
                 return Ok(false);
             }
@@ -636,7 +640,7 @@ fn valid_entry_answers(
             Some(current) => {
                 current.id == host
                     && current.present_on_battlefield()
-                    && txn.enchant_allows(*aura, host, txn.state.rules.cards[&aura.card].owner)?
+                    && txn.enchant_allows(face, host, txn.state.rules.cards[&aura.card].owner)?
                     && txn.protected_from(host, printed) == Ok(false)
             }
             None => {
