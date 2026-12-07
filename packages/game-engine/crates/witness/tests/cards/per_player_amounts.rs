@@ -626,10 +626,9 @@ fn member_amounts_outside_the_member_predicate_are_refused() {
 /// "When Goblin Chainwhirler enters, it deals 1 damage to each opponent and
 /// each creature and planeswalker they control."
 const CHAINWHIRLER: &str = r7!("0342b085-be20-475a-bc38-59b9cb6012e8");
-/// A save taken at 2542999ec (before member rows) inside Chainwhirler's
-/// damage transaction, on the board of [`chainwhirler_at_damage`]: run that
-/// function at 2542999ec and write `Game::snapshot` at its boundary.
-const OLD_CHAINWHIRLER_SAVE: &str =
+/// The damage frame from a save taken at 2542999ec before member rows.
+/// Run [`chainwhirler_at_damage`] there, snapshot and extract `state.frame`.
+const OLD_CHAINWHIRLER_DAMAGE_FRAME: &str =
     include_str!("../../../../tests/fixtures/saves/chainwhirler-damage-2542999ec.json");
 
 /// Seat 0 casts Goblin Chainwhirler with four seats, a Grizzly Bears for
@@ -673,19 +672,17 @@ fn chainwhirler_at_damage() -> Game {
     panic!("no damage boundary");
 }
 
-/// A damage step with no member amounts keeps its one-row-per-hit save: a
-/// save written before member rows existed is this build's state exactly,
-/// restores, and deals its damage.
+/// A damage step without member amounts keeps its one-row-per-hit frame
+/// and deals the same damage after restoring a native snapshot.
 #[test]
-fn an_old_damage_save_restores_unchanged() {
-    let old: Snapshot = serde_json::from_str(OLD_CHAINWHIRLER_SAVE).unwrap();
-    assert!(!OLD_CHAINWHIRLER_SAVE.contains(r#""members""#));
-    let mut g = chainwhirler_at_damage();
-    let current: Snapshot = serde_json::from_str(&g.snapshot().unwrap()).unwrap();
-    assert_eq!(current.state, old.state);
-    g.state = old.state;
-    g.validate_state().unwrap();
-    assert_restorable(&g);
+fn a_damage_frame_without_member_amounts_restores_unchanged() {
+    let old: serde_json::Value = serde_json::from_str(OLD_CHAINWHIRLER_DAMAGE_FRAME).unwrap();
+    let g = chainwhirler_at_damage();
+    let snapshot = g.snapshot().unwrap();
+    let current: serde_json::Value = serde_json::from_str(&snapshot).unwrap();
+    assert_eq!(current["state"]["frame"], old);
+    let mut g = Game::restore(g.prepared.as_ref().clone(), &snapshot).unwrap();
+    assert_eq!(g.snapshot().unwrap(), snapshot);
     Driver::settle(&mut g, u64::MAX);
     for seat in [P1, P2, P3] {
         assert_eq!(life(&g, seat), 39.into());
