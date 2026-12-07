@@ -2343,7 +2343,12 @@ impl<'a, 'e> Walk<'a, 'e> {
                 }
             }
             Verb::InstallRule { rule, .. } => match rule {
-                InstallableRule::Player(PlayerRestriction { player, .. }) => self.player(player),
+                InstallableRule::Player(PlayerRestriction { player, action }) => {
+                    if !action.admitted() {
+                        return unaudited("player_restriction:cast:spell_filter");
+                    }
+                    self.player(player)
+                }
                 InstallableRule::DamageCantBePrevented { .. } => Ok(()),
                 InstallableRule::Activation(ActivationProhibition { affects, .. }) => self
                     .expect(affects, &[RefKind::Object], "activation-banned permanent")

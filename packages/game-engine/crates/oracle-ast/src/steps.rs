@@ -10697,6 +10697,7 @@ impl Visit for ProhibitionSource {
 impl Visit for GameProhibitionVariant0 {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if walk.steps_only { return; }
+        if walk.printed.is_some() && self.when.is_some() { walk.clause(path, "when", PrintedClause::Condition); }
         at(path, "when", |path| self.when.visit(path, walk));
         if let Some(value) = self.prohibition.spelling() { at(path, "prohibition", |path| walk.scalar(path, value)); }
         at(path, "who", |path| self.who.visit(path, walk));
@@ -10708,6 +10709,7 @@ impl Visit for GameProhibitionVariant0 {
 impl Visit for GameProhibitionActivate {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if walk.steps_only { return; }
+        if walk.printed.is_some() && self.when.is_some() { walk.clause(path, "when", PrintedClause::Condition); }
         at(path, "when", |path| self.when.visit(path, walk));
         at(path, "who", |path| self.who.visit(path, walk));
         at(path, "abilities", |path| self.abilities.visit(path, walk));
@@ -10717,6 +10719,7 @@ impl Visit for GameProhibitionActivate {
 impl Visit for GameProhibitionCausedAction {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if walk.steps_only { return; }
+        if walk.printed.is_some() && self.when.is_some() { walk.clause(path, "when", PrintedClause::Condition); }
         at(path, "when", |path| self.when.visit(path, walk));
         at(path, "who", |path| self.who.visit(path, walk));
         at(path, "actions", |path| walk.scalar_items(path, &self.actions));
@@ -10728,6 +10731,7 @@ impl Visit for GameProhibitionCausedAction {
 impl Visit for GameProhibitionEnterBattlefield {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if walk.steps_only { return; }
+        if walk.printed.is_some() && self.when.is_some() { walk.clause(path, "when", PrintedClause::Condition); }
         at(path, "when", |path| self.when.visit(path, walk));
         at(path, "what", |path| self.what.visit(path, walk));
     }
@@ -10736,6 +10740,7 @@ impl Visit for GameProhibitionEnterBattlefield {
 impl Visit for GameProhibitionPreventDamage {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if walk.steps_only { return; }
+        if walk.printed.is_some() && self.when.is_some() { walk.clause(path, "when", PrintedClause::Condition); }
         at(path, "when", |path| self.when.visit(path, walk));
         if let Some(value) = self.kind.spelling() { at(path, "kind", |path| walk.scalar(path, value)); }
         at(path, "by", |path| self.by.visit(path, walk));
