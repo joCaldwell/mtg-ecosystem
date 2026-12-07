@@ -2966,7 +2966,7 @@ fn damage_replacement(r: &ast::ReplacementInstruction) -> Result<StaticAbility, 
 /// your control" or "If [an effect] would put one or more [kind] counters on
 /// a [permanent/creature] you control, [it does] [twice/that many plus N]
 /// instead." Every field of the archived event is accounted for; any other
-/// event shape, recipient, counter kind or change (such as "minus one")
+/// event shape, recipient, counter kind or change
 /// rejects by name.
 /// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 fn quantity_replacement(r: &ast::ReplacementInstruction) -> Result<StaticAbility, Failure> {
@@ -3005,6 +3005,15 @@ fn quantity_replacement(r: &ast::ReplacementInstruction) -> Result<StaticAbility
         {
             mtg_contracts::QuantityModification::Add {
                 amount: fixed_positive_amount(&x.amount)?,
+            }
+        }
+        M::Amount(x)
+            if verb == "put-counters"
+                && x.operation
+                    == ast::ReplacementInstructionReplaceModifyQuantityChangeAmountOperation::Subtract =>
+        {
+            mtg_contracts::QuantityModification::Subtract {
+                amount: fixed_positive_amount(&x.amount).map_err(|_| reject("change"))?,
             }
         }
         _ => return Err(reject("change")),

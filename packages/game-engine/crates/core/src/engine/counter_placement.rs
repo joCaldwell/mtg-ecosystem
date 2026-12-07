@@ -1,7 +1,7 @@
 //! Prospective permanent and player counter placements. CR 101.4, 122.6, 601.2d, 608.2b, 704.4.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 //! Freeze instruction allocations, then place all surviving amounts in one
-//! batch. Costs and their reversal are separate.
+//! batch. Resolving effects and bound payments share placement settlement.
 use super::*;
 use mtg_contracts::kir::{CounterKind, PlayerCounterKind, PlayerExpr};
 
@@ -40,6 +40,17 @@ impl CounterPlacementTransaction {
     }
 }
 impl RulesTxn {
+    #[inline]
+    pub(super) fn settle_counter_placement(
+        &mut self,
+        object: ObjectId,
+        counters: &[CounterAmount],
+        effect: bool,
+        prior: Option<&RulesTxn>,
+    ) -> Result<(), String> {
+        settle_counter_placement(self, object, counters, effect, prior)
+    }
+
     /// CR 122.6: an evaluated kernel step's placement, which resumes `kernel`.
     #[inline]
     pub(super) fn begin_kernel_counter_placements(
@@ -93,19 +104,6 @@ impl RulesTxn {
         annihilation(o)
     }
 
-    /// CR 122.1, 608.2b, 609.3: remove up to the named amount from the
-    /// legal battlefield target. No removal occurs once that kind is gone.
-    #[inline]
-    fn target_counter_removal(
-        &self,
-        frame: &Resolving,
-        slot: u32,
-        counter: &CounterKind,
-        amount: &Quantity,
-    ) -> Result<Option<ProposedEvent>, String> {
-        target_counter_removal(self, frame, slot, counter, amount)
-    }
-
     #[inline]
     pub(super) fn authorize_counter_removal(
         &self,
@@ -116,15 +114,15 @@ impl RulesTxn {
     }
 
     #[inline]
-    pub(super) fn remove_counters_from_target(
+    pub(super) fn remove_counters(
         &mut self,
         frame: Resolving,
-        slot: u32,
+        from: &mtg_contracts::kir::Ref,
         counter: &CounterKind,
         amount: &Quantity,
         source_block: u32,
     ) -> Result<(), String> {
-        remove_counters_from_target(self, frame, slot, counter, amount, source_block)
+        remove_counters(self, frame, from, counter, amount, source_block)
     }
 
     #[inline]
@@ -276,6 +274,63 @@ impl RulesTxn {
 }
 
 #[inline]
+/// CR 107.1b, 118.11, 613.7c, 614.16: costs and effects propose positive
+/// quantities. A replacement can leave zero without changing any counter
+/// balance or timestamp, and the payment still retains its evidence.
+fn settle_counter_placement(
+    txn: &mut RulesTxn,
+    object: ObjectId,
+    counters: &[CounterAmount],
+    effect: bool,
+    prior: Option<&RulesTxn>,
+) -> Result<(), String> {
+    if !txn.current(object)?.present_on_battlefield()
+        || counters.is_empty()
+        || counters.iter().any(|row| row.amount <= Quantity::zero())
+        || counters
+            .windows(2)
+            .any(|rows| rows[0].counter >= rows[1].counter)
+    {
+        return Err("invalid counter placement".into());
+    }
+    let controller = prior.unwrap_or(txn).current(object)?.controller;
+    let creature = prior.unwrap_or(txn).is_battlefield_creature(object)?;
+    let mut placed = Vec::with_capacity(counters.len());
+    for row in counters {
+        let application = prior.unwrap_or(txn).replace_quantity(
+            replacement::QuantityMember::Counters {
+                holder: object,
+                controller,
+                creature,
+                counter: &row.counter,
+                shown: Some(object),
+            },
+            &row.amount,
+            effect,
+        );
+        placed.push(txn.defer_replacement(application)?);
+    }
+    let timestamp = if counters.iter().zip(&placed).any(|(row, application)| {
+        row.counter != CounterKind::Loyalty && application.amount > Quantity::zero()
+    }) {
+        txn.allocate_timestamp(prior)?
+    } else {
+        0
+    };
+    let recipient = txn
+        .rules_mut()
+        .objects
+        .get_mut(&object.card)
+        .ok_or("missing counter recipient")?;
+    for (row, application) in counters.iter().zip(&placed) {
+        recipient.add_counters(&row.counter, &application.amount, timestamp);
+    }
+    for application in placed {
+        txn.record_quantity(application);
+    }
+    Ok(())
+}
+
 fn begin_kernel_counter_placements(
     txn: &mut RulesTxn,
     frame: Resolving,
@@ -394,18 +449,26 @@ fn annihilation(o: &Object) -> Option<ProposedEvent> {
         },
     )
 }
-fn target_counter_removal(
+/// CR 400.7, 608.2b, 609.3: remove as many as possible from the exact
+/// source or legal target, while that battlefield incarnation exists.
+fn counter_removal(
     txn: &RulesTxn,
     frame: &Resolving,
-    slot: u32,
+    from: &mtg_contracts::kir::Ref,
     counter: &CounterKind,
     amount: &Quantity,
 ) -> Result<Option<ProposedEvent>, String> {
     let entry = txn.entry(frame.stack_id)?;
-    let recipient = txn
-        .bound_object_target(entry, slot as usize)
-        .filter(|_| frame.legal_targets.get(slot as usize) == Some(&true))
-        .and_then(|object| txn.current(*object).ok())
+    let object = match from {
+        mtg_contracts::kir::Ref::Source => entry.source,
+        mtg_contracts::kir::Ref::Target { slot } => txn
+            .bound_object_target(entry, *slot as usize)
+            .filter(|_| frame.legal_targets.get(*slot as usize) == Some(&true))
+            .copied(),
+        _ => return Err("invalid counter removal recipient".into()),
+    };
+    let recipient = object
+        .and_then(|object| txn.current(object).ok())
         .filter(|row| row.present_on_battlefield());
     Ok(recipient.and_then(|row| {
         let amount = std::cmp::min(row.counter_count(counter), amount.clone());
@@ -428,34 +491,28 @@ fn authorize_counter_removal(
     };
     txn.validate_resolving(frame)?;
     let instruction = txn.counter_instruction(frame)?;
-    let kernel!(RemoveCounters { from: mtg_contracts::kir::Ref::Target { slot }, counter, amount } @ block) =
-        instruction
-    else {
+    let kernel!(RemoveCounters { from, counter, amount } @ block) = instruction else {
         return Err("missing counter removal instruction".into());
     };
     let EventGroup::Occurrence { proposed } = group else {
-        return Err("target counter removal requires one occurrence".into());
+        return Err("counter removal requires one occurrence".into());
     };
     if *cause != txn.instruction_cause(frame, *block)?
-        || txn
-            .target_counter_removal(frame, *slot, counter, amount)?
-            .as_ref()
-            != Some(proposed)
+        || counter_removal(txn, frame, from, counter, amount)?.as_ref() != Some(proposed)
     {
-        return Err("counter removal must match its legal target and instruction".into());
+        return Err("counter removal must match its recipient and instruction".into());
     }
     Ok(())
 }
-fn remove_counters_from_target(
+fn remove_counters(
     txn: &mut RulesTxn,
     frame: Resolving,
-    slot: u32,
+    from: &mtg_contracts::kir::Ref,
     counter: &CounterKind,
     amount: &Quantity,
     source_block: u32,
 ) -> Result<(), String> {
-    let actual = txn
-        .target_counter_removal(&frame, slot, counter, amount)?
+    let actual = counter_removal(txn, &frame, from, counter, amount)?
         .map(|proposal| txn.commit(proposal, txn.instruction_cause(&frame, source_block)?))
         .transpose()?;
     txn.finish_instruction(frame, InstructionOutcome::Effect { actual })

@@ -243,12 +243,23 @@ fn mana_only_cast(
         )
     {
         work.charge(1 + program.additional_costs.len())?;
+        if let Some(selected) = &entry.selected_additional_costs {
+            work.charge(selected.len() * program.optional_additional_costs.len())?;
+            if program
+                .optional_additional_costs
+                .iter()
+                .any(|cost| selected.contains(&cost.identity) && cost.mana_only().is_none())
+            {
+                return Some(false);
+            }
+        }
         if program.additional_costs.iter().any(|term| match term {
             CostTerm::Mana { .. } => false,
             CostTerm::TapSource
             | CostTerm::Object { .. }
             | CostTerm::PayLife { .. }
             | CostTerm::RemoveSourceCounters { .. }
+            | CostTerm::PlaceCounters { .. }
             | CostTerm::Loyalty { .. } => true,
         }) {
             return Some(false);

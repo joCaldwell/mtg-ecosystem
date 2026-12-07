@@ -209,10 +209,10 @@ fn execute_kernel(
             amount,
         } => txn.give_counters(frame, &player, counter, &amount, source_block),
         Verb::RemoveCounters {
-            from: Ref::Target { slot },
+            from,
             counter,
             amount,
-        } => txn.remove_counters_from_target(frame, slot, &counter, &amount, source_block),
+        } => txn.remove_counters(frame, &from, &counter, &amount, source_block),
         Verb::Fight { first, second } => txn.execute_fight(frame, &first, &second, source_block),
         Verb::Attach {
             what: Ref::Source,

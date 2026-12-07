@@ -334,7 +334,7 @@ fn jump_start_pays_printed_mana_and_discards_privately_before_exile() {
                 &mut g,
                 0,
                 Reason::ChosenObjectCost {
-                    action: ChosenCostAction::Discard,
+                    action: CostChoiceAction::Discard,
                 },
             );
             assert_eq!(offered_objects(&d), [discard]);

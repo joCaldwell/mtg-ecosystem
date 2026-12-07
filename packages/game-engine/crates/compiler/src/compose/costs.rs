@@ -95,12 +95,20 @@ pub(super) fn printed(costs: &[ast::Cost], line: PrintedCosts<'_>) -> Result<(),
         .map_or(text, |(_, rest)| rest);
     let mut start = end - text.len();
     for (index, cost) in costs.iter().enumerate() {
-        let chosen = matches!(cost, ast::Cost::Discard(_) | ast::Cost::TapObjects(_))
-            || matches!(cost, ast::Cost::Exile(exile) if !matches!(*exile.what, ast::ObjectRef::This(_)));
+        let chosen = matches!(
+            cost,
+            ast::Cost::Discard(_) | ast::Cost::TapObjects(_) | ast::Cost::PutCounters(_)
+        ) || matches!(cost, ast::Cost::Exile(exile) if !matches!(*exile.what, ast::ObjectRef::This(_)));
         let rest = line.text.get(start..end).ok_or_else(mismatch)?;
         let term_end = if chosen {
             let span = line.recorded_costs.get(&index).ok_or_else(mismatch)?;
-            if span.start != start || span.end <= span.start || span.end > end {
+            // The placement's recorded span starts at its amount, after "Put ".
+            let operand_start = if matches!(cost, ast::Cost::PutCounters(_)) {
+                start + "Put ".len()
+            } else {
+                start
+            };
+            if span.start != operand_start || span.end <= span.start || span.end > end {
                 return Err(mismatch());
             }
             span.end
@@ -119,6 +127,7 @@ pub(super) fn printed(costs: &[ast::Cost], line: PrintedCosts<'_>) -> Result<(),
             ast::Cost::Sacrifice(_) => term.starts_with("Sacrifice "),
             ast::Cost::PayLife(_) => term.starts_with("Pay "),
             ast::Cost::RemoveCounters(_) => term.starts_with("Remove "),
+            ast::Cost::PutCounters(_) => chosen && term.starts_with("Put "),
             ast::Cost::Exile(exile) if matches!(*exile.what, ast::ObjectRef::This(_)) => {
                 exile.from.as_deref().is_some_and(your_graveyard)
                     && term == "Exile this card from your graveyard"
@@ -245,6 +254,28 @@ pub(crate) fn announced_terms(
             ast::Cost::RemoveCounters(remove) => CostTerm::RemoveSourceCounters {
                 cost: crate::rules::lower_remove_counter_cost(remove)?,
             },
+            ast::Cost::PutCounters(put) => {
+                let subject = if crate::references::names_source(&put.on) {
+                    CounterPlacementSubject::Source
+                } else {
+                    let (filter, 1) = chosen_objects(&put.on).ok_or_else(|| unread(cost))? else {
+                        return Err(unread(cost));
+                    };
+                    if filter.control != Some(ast::ObjectFilterControl::You) {
+                        return Err(unread(cost));
+                    }
+                    let mut filter = filter.clone();
+                    filter.control = None;
+                    CounterPlacementSubject::Chosen {
+                        filter: crate::operands::lower_cost_permanent_filter(&filter)?,
+                    }
+                };
+                CostTerm::PlaceCounters {
+                    subject,
+                    counter: crate::operands::object_counter_kind(&put.counter.r#type)?,
+                    amount: fixed_positive_amount(&put.count)?,
+                }
+            }
             other => return Err(unread(other)),
         };
         if terms.iter().any(|prior| same_slot(prior, &term)) {
@@ -291,5 +322,51 @@ pub(super) fn spell_additional(
     spell.additional_costs.push(CostTerm::Object {
         cost: ObjectCost::Chosen(cost),
     });
+    Ok(())
+}
+
+pub(super) fn optional_identity(block: usize) -> String {
+    format!("additional_cost:{block}")
+}
+
+pub(super) fn this_spell_cost_paid(condition: &ast::Condition) -> bool {
+    matches!(condition, ast::Condition::Variant28(paid)
+        if matches!(paid.what.as_ref(), ast::ObjectRef::This(source) if source.noun == "spell"))
+}
+
+/// CR 601.2b, 701.68: the option is declared before targets and paid with
+/// the locked total. The payer chooses one creature at settlement.
+pub(super) fn optional_additional(
+    costs: &[ast::Cost],
+    line: &str,
+    block: usize,
+    spell: &mut SpellProgram,
+) -> Result<(), Failure> {
+    let reject = || unsupported("additional-cost", "kind:additional-cost:optional");
+    let [ast::Cost::Blight(blight)] = costs else {
+        return Err(reject());
+    };
+    let amount = fixed_positive_amount(&blight.amount)?;
+    if line != format!("As an additional cost to cast this spell, you may blight {amount}.")
+        || !spell.additional_costs.is_empty()
+        || !spell.optional_additional_costs.is_empty()
+    {
+        return Err(reject());
+    }
+    spell
+        .optional_additional_costs
+        .push(OptionalCostDeclaration {
+            identity: optional_identity(block),
+            source_block: block as u32,
+            terms: vec![CostTerm::PlaceCounters {
+                subject: CounterPlacementSubject::Chosen {
+                    filter: kir::Pred::creatures(),
+                },
+                counter: kir::CounterKind::MinusOneMinusOne,
+                amount,
+            }],
+            repeatable: false,
+            permanent_completion: None,
+        });
     Ok(())
 }

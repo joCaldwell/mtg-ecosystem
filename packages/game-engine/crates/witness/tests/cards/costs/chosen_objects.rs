@@ -25,7 +25,9 @@ const INFESTATION: &str = record!("bdce1af0-3643-4e77-88f9-320206a191d4");
 const LEAFKIN: &str = record!("55eb9310-f24b-410b-850b-a7d0d5117946");
 
 fn reason(action: ChosenCostAction) -> Reason<Rules> {
-    Reason::ChosenObjectCost { action }
+    Reason::ChosenObjectCost {
+        action: action.into(),
+    }
 }
 
 #[test]

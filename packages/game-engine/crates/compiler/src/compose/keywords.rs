@@ -1155,11 +1155,13 @@ pub(super) fn evoke(
     keyword: &ast::KeywordInstance,
     block: u32,
     text: &str,
-) -> Result<OptionalAdditionalManaCost, Failure> {
-    Ok(OptionalAdditionalManaCost {
+) -> Result<OptionalCostDeclaration, Failure> {
+    Ok(OptionalCostDeclaration {
         identity: mtg_contracts::EVOKE_COST.into(),
         source_block: block,
-        mana: keyword_mana(keyword, "Evoke", text)?,
+        terms: vec![CostTerm::Mana {
+            cost: keyword_mana(keyword, "Evoke", text)?,
+        }],
         repeatable: false,
         permanent_completion: None,
     })
@@ -1171,11 +1173,13 @@ pub(super) fn dash(
     keyword: &ast::KeywordInstance,
     block: u32,
     text: &str,
-) -> Result<OptionalAdditionalManaCost, Failure> {
-    Ok(OptionalAdditionalManaCost {
+) -> Result<OptionalCostDeclaration, Failure> {
+    Ok(OptionalCostDeclaration {
         identity: mtg_contracts::DASH_COST.into(),
         source_block: block,
-        mana: keyword_mana(keyword, "Dash", text)?,
+        terms: vec![CostTerm::Mana {
+            cost: keyword_mana(keyword, "Dash", text)?,
+        }],
         repeatable: false,
         permanent_completion: Some(mtg_contracts::PermanentCompletion {
             grant_haste: true,
@@ -1382,11 +1386,13 @@ pub(super) fn overload(
     keyword: &ast::KeywordInstance,
     block: u32,
     text: &str,
-) -> Result<OptionalAdditionalManaCost, Failure> {
-    Ok(OptionalAdditionalManaCost {
+) -> Result<OptionalCostDeclaration, Failure> {
+    Ok(OptionalCostDeclaration {
         identity: mtg_contracts::OVERLOAD_COST.into(),
         source_block: block,
-        mana: keyword_mana(keyword, "Overload", text)?,
+        terms: vec![CostTerm::Mana {
+            cost: keyword_mana(keyword, "Overload", text)?,
+        }],
         repeatable: false,
         permanent_completion: None,
     })
@@ -1396,16 +1402,18 @@ pub(super) fn alternative_mana(
     keyword: &ast::KeywordInstance,
     block: u32,
     text: &str,
-) -> Result<OptionalAdditionalManaCost, Failure> {
+) -> Result<OptionalCostDeclaration, Failure> {
     let name = match keyword.keyword.as_str() {
         mtg_contracts::SPECTACLE_COST => "Spectacle",
         mtg_contracts::DISTURB_COST => "Disturb",
         _ => return Err(invalid("keyword", "missing alternative mana keyword name")),
     };
-    Ok(OptionalAdditionalManaCost {
+    Ok(OptionalCostDeclaration {
         identity: keyword.keyword.clone(),
         source_block: block,
-        mana: keyword_mana(keyword, name, text)?,
+        terms: vec![CostTerm::Mana {
+            cost: keyword_mana(keyword, name, text)?,
+        }],
         repeatable: false,
         permanent_completion: None,
     })
@@ -1552,16 +1560,18 @@ pub(super) fn kicker(
     keyword: &ast::KeywordInstance,
     block: u32,
     text: &str,
-) -> Result<OptionalAdditionalManaCost, Failure> {
+) -> Result<OptionalCostDeclaration, Failure> {
     let repeatable = keyword.keyword == "multikicker";
-    Ok(OptionalAdditionalManaCost {
+    Ok(OptionalCostDeclaration {
         identity: mtg_contracts::KICKER_COST.into(),
         source_block: block,
-        mana: keyword_mana(
-            keyword,
-            if repeatable { "Multikicker" } else { "Kicker" },
-            text,
-        )?,
+        terms: vec![CostTerm::Mana {
+            cost: keyword_mana(
+                keyword,
+                if repeatable { "Multikicker" } else { "Kicker" },
+                text,
+            )?,
+        }],
         repeatable,
         permanent_completion: None,
     })
@@ -1572,11 +1582,13 @@ pub(super) fn buyback(
     keyword: &ast::KeywordInstance,
     block: u32,
     text: &str,
-) -> Result<OptionalAdditionalManaCost, Failure> {
-    Ok(OptionalAdditionalManaCost {
+) -> Result<OptionalCostDeclaration, Failure> {
+    Ok(OptionalCostDeclaration {
         identity: mtg_contracts::BUYBACK_COST.into(),
         source_block: block,
-        mana: keyword_mana(keyword, "Buyback", text)?,
+        terms: vec![CostTerm::Mana {
+            cost: keyword_mana(keyword, "Buyback", text)?,
+        }],
         repeatable: false,
         permanent_completion: None,
     })

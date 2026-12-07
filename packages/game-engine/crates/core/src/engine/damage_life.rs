@@ -467,6 +467,12 @@ fn continue_activation_after_targets(txn: &mut RulesTxn, mut cast: Casting) -> R
             } else {
                 RulesTxn::chosen_cost_frame(cast)
             };
+        } else if terms
+            .0
+            .iter()
+            .any(|term| term.chosen_counter_placement().is_some())
+        {
+            txn.rules_mut().frame = RulesTxn::chosen_cost_frame(cast);
         } else {
             txn.rules_mut().frame = Frame::Payment { cast, order: None };
         }

@@ -960,6 +960,8 @@ pub(super) struct Site<'a> {
     /// The printed (pre-canonical) typed block: operands and instruction paths.
     pub typed: &'a ast::Ability,
     pub context: Context,
+    /// The spell's one preceding optional placement declaration.
+    pub optional_placement: Option<&'a str>,
     /// The block's bound-variable ids.
     pub vars: &'a VarIds,
 }
@@ -1699,6 +1701,13 @@ impl Site<'_> {
             {
                 check.query.compare(check.cmp, check.value)
             }
+            C::Variant28(_)
+                if self.context == Context::Spell
+                    && super::costs::this_spell_cost_paid(condition)
+                    && let Some(identity) = self.optional_placement =>
+            {
+                kir::HistoryQuery::paid_cost(identity).compare(kir::Cmp::AtLeast, Quantity::from(1))
+            }
             _ => return Ok(None),
         }))
     }
@@ -2427,6 +2436,7 @@ fn may_move(node: &Node) -> bool {
                     | ResolutionCost::TapSource
                     | ResolutionCost::PayLife { .. }
                     | ResolutionCost::RemoveSourceCounters { .. }
+                    | ResolutionCost::PlaceCounters { .. }
                     | ResolutionCost::Loyalty { .. } => false,
                 }
         }
@@ -2585,6 +2595,7 @@ mod tests {
             index: 0,
             typed: &ast::Ability::deserialize(&raw["faces"][0]["result"]["abilities"][0]).unwrap(),
             context: Context::Spell,
+            optional_placement: None,
             vars: &VarIds::default(),
         };
         let kernel = |node| Instruction::Kernel {
