@@ -1313,6 +1313,12 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
         let copy = crate::references::copied(s, copy);
         return lower_step(cx, &copy);
     }
+    // CR 608.2c, 608.2h: an operand that names the member of the
+    // instruction's player group reads each member in turn.
+    if let Some((group, path)) = for_each::named_member(cx, s) {
+        let players = pilot_player(cx, group)?;
+        return for_each::member_loop(cx, &path, players, |cx, _| lower_step(cx, s));
+    }
     use ast::Effect as E;
     let name = s.tag();
     match s {

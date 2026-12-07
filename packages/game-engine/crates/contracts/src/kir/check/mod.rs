@@ -342,6 +342,45 @@ pub fn bound_reads(node: &Node) -> Option<BTreeSet<u32>> {
     Some(walk.bound_reads)
 }
 
+/// CR 608.2c, 608.2h: whether `amount`, read once for each member of the
+/// player loop bound as `var`, reads only that member. The loop's variable
+/// is its one reference: no other bound variable, no step result (a count
+/// taken after an earlier member acted), and no fixed player beside the
+/// member ("you", the source or its controller). It counts no hidden zone
+/// by characteristics (CR 400.2, 402.3: of a hand only its size is
+/// public), so no seat learns more than it can see.
+pub fn member_amount(var: u32, amount: &Amount) -> bool {
+    let env = scan_env();
+    let mut walk = Walk::scan(&env, None);
+    Walk::amount(&mut walk, amount).is_ok()
+        && walk.reads.iter().eq([&Ref::BoundVar { id: var }])
+        && !counts_hidden_characteristics(amount)
+}
+
+/// CR 400.2: whether `amount` reads cards of a hidden zone beyond their
+/// number.
+fn counts_hidden_characteristics(amount: &Amount) -> bool {
+    let hidden = |set: &SetExpr, counted: bool| match set {
+        SetExpr::Matching { zone, filter } => {
+            *zone == ZoneExpr::Anywhere || zone.hidden() && !(counted && filter.0.is_empty())
+        }
+        _ => false,
+    };
+    match amount {
+        Amount::Count { set } => hidden(set, true),
+        Amount::Greatest { set, .. } | Amount::Total { set, .. } | Amount::Distinct { set, .. } => {
+            hidden(set, false)
+        }
+        Amount::Times { of, .. } | Amount::Half { of, .. } => counts_hidden_characteristics(of),
+        Amount::Sum { terms } => terms.iter().any(counts_hidden_characteristics),
+        Amount::Difference {
+            minuend,
+            subtrahend,
+        } => counts_hidden_characteristics(minuend) || counts_hidden_characteristics(subtrahend),
+        _ => false,
+    }
+}
+
 /// Whether a program can distinguish the subjects of a grouped trigger
 /// (CR 603.2c). If an operand could not be inspected, the fold has no proof.
 pub fn reads_event_subject(program: &SpellProgram) -> bool {
@@ -456,6 +495,8 @@ struct Walk<'a, 'e> {
     /// Variables bound by enclosing `ForEach`/`Choose` nodes, with their kind.
     bound: Vec<(u32, RefKind)>,
     bound_reads: BTreeSet<u32>,
+    /// When scanning, every reference read ([`member_amount`]).
+    reads: BTreeSet<Ref>,
     /// When scanning a part amount, the reads that can be absent
     /// ([`Walk::part_reads`]).
     absent_reads: Option<BTreeSet<AbsentRead>>,
@@ -625,6 +666,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             event_reads: None,
             bound: vec![],
             bound_reads: BTreeSet::new(),
+            reads: BTreeSet::new(),
             absent_reads: None,
             player_group: None,
             token_choices: vec![],
@@ -651,6 +693,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             event_reads: None,
             bound: vec![],
             bound_reads: BTreeSet::new(),
+            reads: BTreeSet::new(),
             absent_reads: None,
             player_group: None,
             token_choices: vec![],
@@ -735,6 +778,7 @@ impl<'a, 'e> Walk<'a, 'e> {
 
     fn reference(&mut self, reference: &Ref) -> Result<RefKind, KirError> {
         if self.scan {
+            self.reads.insert(*reference);
             match reference {
                 Ref::Target { slot } => {
                     self.out.target_slots.insert(*slot);
