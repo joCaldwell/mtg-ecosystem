@@ -48,11 +48,15 @@ def anchors(source):
     return result
 
 
-def inspect_docs(root):
+def list_docs(root):
     files = subprocess.check_output(
         ["git", "ls-files", "--cached", "--others", "--exclude-standard", "-z"], cwd=root
     ).decode().split("\0")
-    docs = sorted({p for p in files if p.lower().endswith((".md", ".markdown", ".mdx")) and (root / p).is_file()})
+    return sorted({p for p in files if p.lower().endswith((".md", ".markdown", ".mdx")) and (root / p).is_file()})
+
+
+def inspect_docs(root):
+    docs = list_docs(root)
     errors = []
     if len(docs) > MAX_FILES:
         errors.append(f"{len(docs)} Markdown files exceed the {MAX_FILES}-file budget; consolidate existing owners")
@@ -101,8 +105,33 @@ def inspect_docs(root):
     return errors, len(docs), total_words, checked, evidence
 
 
+KINDS = ("Goal", "Architecture", "Agent rules", "Runbook", "Contract", "Active plan")
+
+
+def inspect_kinds(root, docs):
+    """Each doc names its kind right after its title (AGENTS.md, Documentation).
+
+    An Active plan names the event that deletes it: plans and specs are deleted
+    once used (Josh, 2026-12-06). Skills (YAML front matter) are exempt.
+    """
+    errors = []
+    for name in docs:
+        lines = (root / name).read_text().splitlines()
+        if lines and lines[0].strip() == "---":
+            continue
+        body = [line.strip() for line in lines if line.strip()]
+        kind = body[1] if len(body) > 1 and body[0].startswith("#") else ""
+        match = re.match(r"Kind: (%s)\b" % "|".join(KINDS), kind)
+        if not match:
+            errors.append(f"{name}: second line must be 'Kind: <{' | '.join(KINDS)}>'")
+        elif match[1] == "Active plan" and "delete" not in kind.lower():
+            errors.append(f"{name}: an Active plan's kind line must name the event that deletes it")
+    return errors
+
+
 def main():
     errors, count, words, checked, evidence = inspect_docs(ROOT)
+    errors += inspect_kinds(ROOT, list_docs(ROOT))
     if errors:
         print("\n".join(errors), file=sys.stderr)
         return 1

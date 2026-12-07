@@ -28,7 +28,7 @@ Agents develop; Josh supplies product direction and decisions. Read the target p
 
 ## Documentation and handoff
 
-Each file has one canonical owner in [README.md](README.md#documentation-map) and a kind line after its title: **Goal**, **Architecture**, **Agent rules**, **Runbook**, **Contract**, or **Active plan** (naming its deletion event). Delete plans and specs once used; keep no history or support lists.
+Each file has one canonical owner in [README.md](README.md#documentation-map) and a kind line after its title: **Goal**, **Architecture**, **Agent rules**, **Runbook**, **Contract**, or **Active plan** (naming its deletion event); `check:docs` enforces the line. Plans and specs are deleted once used: the PR that delivers a plan's deletion event deletes the plan, moving any lasting rule to its owner first. Keep no history or support lists.
 
 **Keep test (one owner per fact):** Keep only contracts (**C**), decisions/invariants not visible in code (**D**), commands/procedures (**P**), cited targets (**A**), or map pointers (**M**). Drop code descriptions, inventories, rationale, history, type examples, transcripts, delivered scope and duplicates.
 
