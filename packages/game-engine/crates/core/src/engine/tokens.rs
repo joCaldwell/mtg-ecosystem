@@ -173,6 +173,35 @@ pub(super) fn token_copy_definition(original: &Definition, id: CardId) -> Defini
     definition
 }
 
+/// See [`RulesTxn::token_copy_view`].
+fn token_copy_view(
+    txn: &RulesTxn,
+    original: ObjectId,
+) -> Result<(CopiableView<'static>, bool), String> {
+    if txn.is_battlefield_object(original) {
+        return Ok((
+            CopiableView::Live(original),
+            txn.current(original)?.face_down,
+        ));
+    }
+    let entry = txn.entry(txn.kernel_root()?.stack_id)?;
+    if entry.source_id()? != original {
+        return Err("token copy original is neither present nor the resolving source".into());
+    }
+    let facts = txn.source_facts(entry)?;
+    if facts.object != original {
+        return Err("token copy source facts name another object".into());
+    }
+    Ok((
+        CopiableView::Fact {
+            source: original,
+            transforms: facts.transforms,
+            face_down: facts.face_down,
+        },
+        facts.face_down,
+    ))
+}
+
 /// CR 111.1, 707.2: whether a program printed on the creator card, on either
 /// face, satisfies `holds`. The read is card-level and fixed: the creator's
 /// current face, zone and face-down status never change the answer
@@ -195,6 +224,21 @@ fn creator_program_holds(
         .any(holds))
 }
 impl RulesTxn {
+    /// CR 707.2, 608.2b, 608.2h, 400.7: what a token copy's original is
+    /// read as, and whether it was face down. A present battlefield
+    /// permanent is read as it is now. The only other original a copy is
+    /// authorized for is the resolving ability's own source
+    /// (`commit_batch_inner`), read from the facts its stack entry keeps:
+    /// the source's departure, phasing out or a new incarnation leaves
+    /// those facts, never a later object.
+    #[inline]
+    pub(super) fn token_copy_view(
+        &self,
+        original: ObjectId,
+    ) -> Result<(CopiableView<'static>, bool), String> {
+        token_copy_view(self, original)
+    }
+
     /// CR 707.8a: a token enters front face up, unless it copies a two-faced
     /// card whose back face was up. Restore, the state invariants and the
     /// created-token match all read this one rule.
@@ -651,7 +695,7 @@ fn create_evaluated_tokens(
     let trial = match &spec {
         TokenCreationSpec::Copy { original }
             if RulesTxn::printed_entry_choice(
-                txn.copiable_values(CopiableView::Live(*original))?
+                txn.copiable_values(txn.token_copy_view(*original)?.0)?
                     .current()?,
             )
             .is_some() =>
@@ -788,14 +832,10 @@ fn apply_token_creation(
         return Err("invalid token creator or count".into());
     }
     let (original, token, predefined) = match spec {
-        TokenCreationSpec::Copy { original } => {
-            // CR 707.2: any present battlefield permanent; which face is up,
-            // or whether it is face down, is `copiable_values`' question.
-            if !txn.is_battlefield_object(*original) {
-                return Err("invalid token copy source".into());
-            }
-            (Some(*original), None, None)
-        }
+        // CR 707.2: any present battlefield permanent, or the resolving
+        // ability's departed source (`token_copy_view`); which face is up,
+        // or whether it is face down, is `copiable_values`' question.
+        TokenCreationSpec::Copy { original } => (Some(*original), None, None),
         TokenCreationSpec::Recipe { token } => match token.as_ref() {
             TokenSpec::Creature { spec } => {
                 spec.validate()?;
@@ -830,12 +870,9 @@ fn apply_token_creation(
     // has only its recipe's values (CR 111.3-4), so its creator is not read.
     let (base, face, original_face_down) = match original {
         Some(original) => {
-            let values = txn.copiable_values(CopiableView::Live(original))?;
-            (
-                Some(values.definition.clone()),
-                values.face,
-                txn.current(original)?.face_down,
-            )
+            let (view, face_down) = txn.token_copy_view(original)?;
+            let values = txn.copiable_values(view)?;
+            (Some(values.definition.clone()), values.face, face_down)
         }
         None => (None, CardFace::Front, false),
     };
@@ -1041,28 +1078,23 @@ fn validate_tokens_state(txn: &RulesTxn) -> Result<(), String> {
                         return Err("snapshot token copy provenance invariant".into());
                     }
                     // CR 707.2, 707.8a: the copied values, read from the
-                    // original's identity. A two-faced original gives its
-                    // whole card whichever face was up, so the definition
-                    // does not depend on that face; a back face is up only
-                    // on a copy of a two-faced card.
-                    let copied = txn.copiable_values(CopiableView::Fact {
-                        source: *original,
-                        transforms: 0,
-                        face_down: *original_face_down,
-                    });
-                    let copied =
-                        match copied {
-                            Ok(copied)
-                                if original.face == copied.face
-                                    && txn.state.rules.objects.get(id).is_none_or(|object| {
-                                        txn.token_face_admitted(object.id)
-                                    }) =>
-                            {
-                                copied
-                            }
-                            _ => return Err("snapshot token copy provenance invariant".into()),
-                        };
-                    token_copy_definition(copied.definition, *id)
+                    // original's identity with no face (`copied_definition`);
+                    // the face up is the token's own, and a back face is up
+                    // only on a copy of a two-faced card.
+                    let copied = match txn.copied_definition(*original, *original_face_down) {
+                        Ok(copied)
+                            if txn
+                                .state
+                                .rules
+                                .objects
+                                .get(id)
+                                .is_none_or(|object| txn.token_face_admitted(object.id)) =>
+                        {
+                            copied
+                        }
+                        _ => return Err("snapshot token copy provenance invariant".into()),
+                    };
+                    token_copy_definition(copied, *id)
                 }
                 TokenTemplate::SpellCopy {
                     original,

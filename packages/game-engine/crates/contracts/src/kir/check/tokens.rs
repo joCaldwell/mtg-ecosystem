@@ -64,8 +64,12 @@ impl Walk<'_, '_> {
 
     /// CR 111.1, 707.2, 608.2b: the original is a battlefield permanent the
     /// step reads as it is performed: an announced battlefield-permanent
-    /// target, or the object an enclosing battlefield choice named. Which
-    /// capability it needs is [`copy_original`]'s answer.
+    /// target, the object an enclosing battlefield choice named, or the
+    /// source of an activated or triggered ability that functions on the
+    /// battlefield (CR 113.6), read as it last existed once it has left (CR
+    /// 608.2h), including a source that left as its leaves-the-battlefield
+    /// trigger looked back (CR 603.10a). Which capability it needs is
+    /// [`copy_original`]'s answer.
     fn copied_original(&self, original: &Ref) -> Result<CopyOriginal, KirError> {
         let proof = match original {
             Ref::BoundVar { id } => self
@@ -80,6 +84,12 @@ impl Walk<'_, '_> {
                     .targets
                     .get(*slot as usize)
                     .and_then(|target| copy_original(OriginalDomain::Target(target)))
+            }
+            Ref::Source
+                if matches!(self.env.context, Context::Activated | Context::Triggered)
+                    && self.env.source_zone == FunctioningZone::Battlefield =>
+            {
+                copy_original(OriginalDomain::Source)
             }
             _ => None,
         };
@@ -97,6 +107,8 @@ pub(crate) enum OriginalDomain<'a> {
     Target(&'a TargetSpec),
     /// The set an enclosing object choice binds from.
     Chosen(&'a SetExpr),
+    /// The ability's own battlefield source (CR 113.7a, 608.2h).
+    Source,
 }
 
 /// What a token copy's original is proved to be (CR 707.2).
@@ -106,7 +118,7 @@ pub(crate) enum CopyOriginal {
     /// whose definition is its whole set of copiable values.
     Token,
     /// Any battlefield permanent: double-faced, face down or a nontoken
-    /// (CR 707.8a, 708.2).
+    /// (CR 707.8a, 708.2), or an ability's source as it last existed.
     Permanent,
 }
 
@@ -140,6 +152,7 @@ pub(crate) fn copy_original(domain: OriginalDomain<'_>) -> Option<CopyOriginal> 
         } else {
             CopyOriginal::Permanent
         }),
+        OriginalDomain::Source => Some(CopyOriginal::Permanent),
         _ => None,
     }
 }
@@ -183,6 +196,7 @@ pub(crate) fn copy_capabilities(
                 }
                 return;
             }
+            Ref::Source => Some(OriginalDomain::Source),
             _ => None,
         };
         insert(domain, out);

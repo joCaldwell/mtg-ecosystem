@@ -493,16 +493,22 @@ pub(super) fn perform_tokens(
         ..StepResult::default()
     };
     // CR 111.1, 608.2b, 707.2: a copy reads its original as the step is
-    // performed; an original that left, or a target that became illegal,
-    // is not copied. The checker admits a copy for its one controller only.
+    // performed; a target or chosen original that left, or a target that
+    // became illegal, is not copied. CR 608.2h, 400.7: the ability's own
+    // source is copied as it last existed once it has left, even if it
+    // returned as a new object (`token_copy_view`). The checker admits a
+    // copy for its one controller only.
     let spec = match token {
         mtg_contracts::kir::TokenSpec::Copy { original } => {
             if quantities.len() != 1 {
                 return Err("token copy names one creator".into());
             }
             match txn.evaluated_object(task, original)? {
-                Resolved::Present(original) if txn.is_battlefield_object(original) => {
-                    TokenCreationSpec::Copy { original }
+                Resolved::Present(object)
+                    if txn.is_battlefield_object(object)
+                        || matches!(original, mtg_contracts::kir::Ref::Source) =>
+                {
+                    TokenCreationSpec::Copy { original: object }
                 }
                 Resolved::Present(_) | Resolved::Absent(_) => {
                     return txn.complete_evaluated(task, None, [empty]);

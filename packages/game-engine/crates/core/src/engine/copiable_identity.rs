@@ -115,6 +115,22 @@ impl RulesTxn {
         stack_definition(self, entry)
     }
 
+    /// CR 707.2, 707.8a, 708.2: the definition a token copy of `original`
+    /// has, with no face. A copy of a transforming or modal double-faced
+    /// permanent has the whole card whichever face was up, and any other
+    /// permanent has one face that never changes, so the definition does
+    /// not depend on how often `original` had transformed; the face that
+    /// was up is the token's own (`ObjectId::face`). Restoring a token copy
+    /// reads this and no face of `original`.
+    #[inline]
+    pub(crate) fn copied_definition(
+        &self,
+        original: ObjectId,
+        face_down: bool,
+    ) -> Result<&Definition, String> {
+        copied_definition(self, original, face_down)
+    }
+
     /// The definition captured facts were taken from: the face-down
     /// characteristics, or the face a transforming permanent had up.
     #[inline]
@@ -146,6 +162,23 @@ impl RulesTxn {
     ) -> Result<&Definition, String> {
         face_definition(self, card, face)
     }
+}
+
+#[inline]
+fn copied_definition(
+    txn: &RulesTxn,
+    original: ObjectId,
+    face_down: bool,
+) -> Result<&Definition, String> {
+    Ok(copiable_values(
+        txn,
+        CopiableView::Fact {
+            source: original,
+            transforms: 0,
+            face_down,
+        },
+    )?
+    .definition)
 }
 
 fn copiable_values<'txn>(

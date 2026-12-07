@@ -37,11 +37,13 @@ pub(super) fn lower(
 }
 
 /// CR 111.1, 707.2, 608.2b: "you create a token that's a copy of target
-/// [permanent]": any announced battlefield permanent of any controller,
-/// whose copiable values the engine reads as the step is performed (CR
-/// 707.2-707.3, 707.8a, 708.2). Copies of an unannounced object, with
-/// "except" modifications (CR 707.9) or entering tapped or in combat reject
-/// by name.
+/// [permanent]" or "of this [permanent]": any announced battlefield
+/// permanent of any controller, or the ability's own source (read as it
+/// last existed once it has left, CR 608.2h), whose copiable values the
+/// engine reads as the step is performed (CR 707.2-707.3, 707.8a, 708.2).
+/// Entering tapped is the token's entry, not a copied value (CR 707.2,
+/// 614.1c). Copies of any other object, with "except" modifications (CR
+/// 707.9) or entering in combat reject by name.
 fn copy_of(
     cx: &mut StepCx<'_>,
     who: Option<&ast::PlayerRef>,
@@ -60,8 +62,7 @@ fn copy_of(
     if modifications.is_some() {
         return Err(operand("token", "copy_of:except"));
     }
-    if tapped.is_some() || attacking.is_some() || attacking_defender.is_some() || blocking.is_some()
-    {
+    if attacking.is_some() || attacking_defender.is_some() || blocking.is_some() {
         return Err(operand("token", "copy_of:entry"));
     }
     if !matches!(who, None | Some(ast::PlayerRef::You(_))) || for_each.is_some() {
@@ -71,23 +72,26 @@ fn copy_of(
         value: fixed_positive_amount(count)?,
     };
     let what = copy_of.as_ref();
-    if !matches!(what, ast::ObjectRef::Target(_)) {
-        return Err(operand("token", "copy_of:original"));
-    }
-    let slot = bind_printed_target(cx.program, cx.slots, what, TargetRequirement::Permanent)?;
-    if !cx.program.targets[slot as usize]
-        .domain
-        .is_battlefield_permanent()
-    {
-        return Err(operand("token", "copy_of:original"));
-    }
+    let original = if matches!(what, ast::ObjectRef::Target(_)) {
+        let slot = bind_printed_target(cx.program, cx.slots, what, TargetRequirement::Permanent)?;
+        if !cx.program.targets[slot as usize]
+            .domain
+            .is_battlefield_permanent()
+        {
+            return Err(operand("token", "copy_of:original"));
+        }
+        kir::Ref::Target { slot }
+    } else {
+        match super::referent::permanent(cx, what)? {
+            kir::Ref::Source => kir::Ref::Source,
+            _ => return Err(operand("token", "copy_of:original")),
+        }
+    };
     Ok(cx.act(Verb::CreateTokens {
         controller: PlayerExpr::you(cx.context),
         count,
-        token: kir::TokenSpec::Copy {
-            original: kir::Ref::Target { slot },
-        },
-        tapped: false,
+        token: kir::TokenSpec::Copy { original },
+        tapped: *tapped == Some(true),
     }))
 }
 
