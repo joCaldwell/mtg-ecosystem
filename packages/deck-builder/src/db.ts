@@ -12,6 +12,8 @@ export const DEFAULT_DB_PATH = resolve(process.env.DECKBUILDER_DB ?? join(DATA_D
 
 export const SCHEMA_VERSION = 21;
 
+// SQLite stores these CREATE statements, comments included, in sqlite_master;
+// upgraded databases keep the old text, so edit a comment only with a migration.
 const SCHEMA = `
 -- Explicit physical evidence survives deck membership, forks and deletion.
 -- NULL quantities mean unknown, never a count derived from deck appearances.
@@ -98,7 +100,7 @@ CREATE TABLE IF NOT EXISTS meta (
 CREATE TABLE IF NOT EXISTS decks (
   id         INTEGER PRIMARY KEY AUTOINCREMENT,
   name       TEXT NOT NULL UNIQUE COLLATE NOCASE,
-  -- Spec §5.2 and §5: lifecycle controls editing. Only the owner changes it.
+  -- Spec §5.2 and §5.6: lifecycle controls editing. Only the owner changes it.
   -- Paper requires card proposals; Theorycrafted permits direct card edits;
   -- Legacy is read-only.
   category   TEXT NOT NULL DEFAULT 'theorycrafted'
@@ -110,7 +112,7 @@ CREATE TABLE IF NOT EXISTS decks (
   -- searches are unfiltered; 0 is a real (colorless) identity.
   ci_mask    INTEGER,
   color_identity TEXT NOT NULL DEFAULT '',
-  -- Bumped once per applied membership change (contract §5.1).
+  -- Bumped once per applied membership change (spec §5.1).
   revision   INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
@@ -142,11 +144,11 @@ CREATE TABLE IF NOT EXISTS deck_cards (
   oracle_id TEXT NOT NULL REFERENCES cards(oracle_id),
   slot_id   INTEGER REFERENCES slots(id) ON DELETE SET NULL,
   role      TEXT NOT NULL DEFAULT 'card' CHECK (role IN ('card', 'commander', 'companion')),
-  -- The maybe list (contract §5): considered for the deck but not in the 100.
+  -- The maybe list (spec §5.4): considered for the deck but not in the 100.
   -- A flag rather than a role or a slot because it is orthogonal to both — a
   -- parked card keeps the slot it would fill and the tags describing it.
   maybe     INTEGER NOT NULL DEFAULT 0,
-  -- Why a card was shortlisted. Free text, linted on write (contract §10.5).
+  -- Why a card was shortlisted. Free text, linted on write (spec §10.5).
   maybe_note TEXT NOT NULL DEFAULT '',
   quantity  INTEGER NOT NULL DEFAULT 1 CHECK (quantity >= 1),
   added_at  TEXT NOT NULL DEFAULT (datetime('now')),
@@ -272,7 +274,7 @@ CREATE TABLE IF NOT EXISTS proposal_items (
   oracle_id   TEXT NOT NULL REFERENCES cards(oracle_id),
   slot_id     INTEGER,
   secondary_slot_ids_json TEXT,
-  -- Spec §8: an accepted cut moves the card to the maybe list instead of
+  -- Spec §8.1: an accepted cut moves the card to the maybe list instead of
   -- out of the deck. Only ever set on a cut.
   to_maybe    INTEGER NOT NULL DEFAULT 0 CHECK (to_maybe IN (0, 1)),
   reason      TEXT NOT NULL,
@@ -295,14 +297,14 @@ CREATE TABLE IF NOT EXISTS log (
   -- What the act was, in one line. For rulings on document edits this names
   -- the edit; for imports and batch edits it summarizes the change.
   summary       TEXT NOT NULL DEFAULT '',
-  -- The owner's optional free-text reason for a ruling (contract §8).
+  -- The owner's optional free-text reason for a ruling (spec §8.2).
   ruling_reason TEXT NOT NULL DEFAULT '',
   proposal_id   INTEGER,
   document_edit_id INTEGER,
   author        TEXT NOT NULL,
   undo_of       INTEGER REFERENCES log(id),
   undone_by     INTEGER REFERENCES log(id),
-  -- Spec §8: unset until an agent has read this entry.
+  -- Spec §8.4: unset until an agent has read this entry.
   reviewed_at   TEXT,
   ts            TEXT NOT NULL DEFAULT (datetime('now'))
 );
@@ -341,7 +343,7 @@ CREATE TABLE IF NOT EXISTS memories (
   basis         TEXT NOT NULL CHECK (basis IN ('stated', 'inferred')),
   author        TEXT NOT NULL,
   -- Set once the owner has written or edited this memory. An agent cannot
-  -- edit, supersede or retire it after that (contract §7.3).
+  -- edit, supersede or retire it after that (spec §7.3).
   owner_touched INTEGER NOT NULL DEFAULT 0,
   source_log_id INTEGER,
   deck_revision INTEGER,
