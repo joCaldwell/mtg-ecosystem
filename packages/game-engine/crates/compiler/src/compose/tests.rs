@@ -699,6 +699,54 @@ fn intervening_conditions_locate_the_first_unread_leaf() {
     );
 }
 
+#[test]
+fn intervening_it_requires_its_accounted_role_to_be_the_source_in_every_alternative() {
+    const TOTEM: &str =
+        include_str!("../../../../tests/fixtures/cards/65afedc9-9446-4417-8576-807279061342.json");
+    let (resolution, typed) = accounted(TOTEM, 2, None).unwrap();
+    let _references = crate::references::install(&typed, resolution.block_refs(2).unwrap());
+    let ast::Ability::Triggered(triggered) = &typed else {
+        panic!("Totem's triggered ability");
+    };
+    let clause = triggered.condition.as_deref().unwrap();
+    let read = |pattern: &EventPattern| events::intervening(clause, pattern, None);
+    let source_damage = |combat| EventPattern::IsDealtDamage {
+        object: kir::Pred::source(),
+        combat,
+    };
+    let other_damage = EventPattern::DealsDamage {
+        source: kir::Pred::source(),
+        combat: true,
+        recipient: None,
+        permanent_recipient: Some(kir::Pred(vec![kir::Atom::Type {
+            kind: CardKind::Creature,
+        }])),
+    };
+    let either = |first, second| EventPattern::AnyOf {
+        first: Box::new(first),
+        second: Box::new(second),
+    };
+    assert_eq!(
+        read(&either(source_damage(false), source_damage(true))).unwrap(),
+        kir::Cond::Satisfies {
+            object: kir::Ref::Source,
+            filter: kir::Pred(vec![kir::Atom::Type {
+                kind: CardKind::Creature,
+            }]),
+        }
+    );
+    // Both patterns supply the accounted damage recipient. In the second
+    // alternative only the dealer is the source, which proves nothing about it.
+    for pattern in [
+        other_damage.clone(),
+        either(source_damage(false), other_damage),
+    ] {
+        let failure = read(&pattern).unwrap_err();
+        assert_eq!(failure.path, "abilities.condition");
+        assert_eq!(failure.reason, "intervening_if:is_filter");
+    }
+}
+
 fn read_activation_restriction(
     raw: Option<serde_json::Value>,
     player: &dyn Fn(&str) -> Result<Option<PlayerExpr>, Failure>,
