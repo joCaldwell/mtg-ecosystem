@@ -24,6 +24,12 @@ const BOLT: &str = r7!("4457ed35-7c10-48c8-9776-456485fdf070");
 const COUNTER: &str = r7!("cc187110-1148-4090-bbb8-e205694a39f5");
 const ANGLER: &str = r7!("c6bb4b41-8dae-429a-b928-ae9d39c74711");
 const BEGGAR: &str = r7!("74c9cc13-c03f-4322-82af-b7bce1f2a0d8");
+const WAKE_THE_REFLECTIONS: &str = r7!("211868ca-662b-4054-bf50-c9e16bb58c49");
+/// Mondronen Shaman // Tovolar's Magehunter: "At the beginning of each
+/// upkeep, if no spells were cast last turn, transform this creature." //
+/// "At the beginning of each upkeep, if a player cast two or more spells
+/// last turn, transform Tovolar's Magehunter."
+const MONDRONEN_SHAMAN: &str = r7!("f94cb722-7e46-4569-b474-9654ecf7ec14");
 const COMBER: &str = r7!("8845ba0d-c2f4-49e4-b06e-54a06a8297e0");
 const LANTERN: &str = r7!("67a025eb-6e65-435c-becb-b51085175292");
 const INFANTRY: &str = r7!("389bcb9f-4e66-4704-9968-a1c1574ec2c8");
@@ -1111,7 +1117,11 @@ fn cast_synthetic_permanent_copier(game: &mut Game, original: StackId) -> Object
 }
 
 fn copy_permanent_spell_board(name: &str, raw: &str, zone: Zone) -> Board {
-    let mut catalog = fixture_catalog(&[raw, TWINCAST, COUNTER]);
+    copy_permanent_spell_board_with(name, &[raw], zone)
+}
+
+fn copy_permanent_spell_board_with(name: &str, raws: &[&str], zone: Zone) -> Board {
+    let mut catalog = fixture_catalog(&[raws, &[TWINCAST, COUNTER]].concat());
     let copier = catalog
         .definitions
         .iter_mut()
@@ -1290,11 +1300,17 @@ fn a_face_down_spell_copy_retains_its_values_after_the_original_leaves() {
 fn a_double_faced_permanent_spell_copy_keeps_both_faces_and_its_back_up() {
     // CR 707.10g: the copy of the back-face permanent has both faces and
     // enters with the same face up as the spell it copies.
-    let mut game = game(copy_permanent_spell_board(
-        "Beloved Beggar",
-        BEGGAR,
-        Zone::Graveyard { owner: PlayerId(0) },
-    ));
+    // Wake the Reflections ({W} sorcery, "Populate.") is card 13, paid by
+    // the Plains that is card 14.
+    let mut game = game(
+        copy_permanent_spell_board_with(
+            "Beloved Beggar",
+            &[BEGGAR, WAKE_THE_REFLECTIONS],
+            Zone::Graveyard { owner: PlayerId(0) },
+        )
+        .permanent_or_hand("Wake the Reflections", 0, 0, true)
+        .permanent_or_hand("Plains", 0, 0, false),
+    );
     let card = Driver::object(&game, 0);
     Driver::action(&mut game, Action::CastBackFace { card });
     Driver::pay(&mut game, &[3, 4, 5, 6, 7, 8]);
@@ -1354,6 +1370,169 @@ fn a_double_faced_permanent_spell_copy_keeps_both_faces_and_its_back_up() {
         (permanent.zone, permanent.face()),
         (Zone::Battlefield, CardFace::Back)
     );
+
+    // CR 701.36a, 707.8a: populating the back-up token creates a token with
+    // both faces that enters with its back face up.
+    let original = game.object_id(copy.card).unwrap();
+    Driver::cast(&mut game, CardId(13));
+    Driver::pay(&mut game, &[14]);
+    for _ in 0..game.live_players().len() {
+        Driver::pass(&mut game);
+    }
+    let decision = Driver::request(&mut game, 1);
+    assert_eq!(decision.reason, Reason::ResolveObjectChoice, "{decision:?}");
+    answer_candidate(&mut game, &decision, Candidate::Object { object: original });
+    settle(&mut game);
+    let populated = game
+        .state
+        .rules
+        .tokens
+        .keys()
+        .copied()
+        .find(|card| *card != copy.card)
+        .and_then(|card| game.object_id(card))
+        .expect("populate created no token");
+    assert_eq!(game.zone(populated), Some(Zone::Battlefield));
+    assert_eq!((populated.face, populated.incarnation), (CardFace::Back, 0));
+    let token = &game.state.rules.tokens[&populated.card];
+    assert_eq!(token.definition.name, "Beloved Beggar");
+    assert_eq!(
+        token.definition.face(CardFace::Back).unwrap().name,
+        "Generous Soul",
+    );
+    assert_eq!(
+        game.copiable_definition(populated).unwrap().name,
+        "Generous Soul"
+    );
+    checked(&game);
+    assert_recoverable((&game).into());
+}
+
+fn pass_through_turns(
+    game: &mut Game,
+    stop: impl Fn(&Game, &Decision<Rules>) -> bool,
+) -> Decision<Rules> {
+    for _ in 0..200 {
+        let decision = Driver::request(game, 1);
+        if stop(game, &decision) {
+            return decision;
+        }
+        let answer = match decision.reason {
+            Reason::Priority => decision
+                .pick_one(&Candidate::Action {
+                    action: Action::Pass,
+                })
+                .unwrap(),
+            Reason::Attackers => decision.attack(vec![]),
+            Reason::Blockers => decision.block(vec![]),
+            Reason::OrderTriggers => Answer::Order {
+                order: (0..u32::try_from(decision.candidates.len()).unwrap()).collect(),
+            },
+            _ => panic!("unexpected decision: {decision:?} at {:?}", game.turn()),
+        };
+        game.respond(decision.player, decision.id, answer).unwrap();
+    }
+    panic!("expected decision was not reached at {:?}", game.turn());
+}
+
+fn main_phase(game: &mut Game, turn: u64) {
+    pass_through_turns(game, |game, decision| {
+        decision.reason == Reason::Priority
+            && game.active_player() == Some(decision.player)
+            && game.state.rules.stack.is_empty()
+            && game.turn().number == turn
+            && game.turn().step == TurnStep::PrecombatMain
+    });
+}
+
+/// CR 707.8a, 712.18: a populated copy that entered back face up can
+/// transform to its front. Four seats, seat 0 active on turns 1 and 5;
+/// every library holds 10 Plains and then 3 Islands. Turn 1: Mondronen Shaman and a
+/// spell-copy token of it enter (two spells cast). Turn 2: spells were
+/// cast last turn, so nothing transforms. Turn 3: none were, so both
+/// transform. Turns 4 and 5: Tovolar's Magehunter needs two spells, so
+/// neither transforms. Turn 5: two Wake the Reflections populate the token
+/// twice; both copies enter back face up. Turn 6: two spells were cast, so
+/// every Magehunter transforms back, the back-entered copies included.
+#[test]
+fn a_back_entered_token_copy_transforms_to_its_front() {
+    let mut game = game(
+        copy_permanent_spell_board_with(
+            "Mondronen Shaman",
+            &[MONDRONEN_SHAMAN, WAKE_THE_REFLECTIONS],
+            Zone::Hand { owner: PlayerId(0) },
+        )
+        .permanent_or_hand("Wake the Reflections", 0, 0, true)
+        .permanent_or_hand("Wake the Reflections", 0, 0, true)
+        .permanent_or_hand("Mountain", 0, 0, false)
+        .seats(4)
+        .libraries("Plains", 10),
+    );
+    Driver::cast(&mut game, CardId(0));
+    Driver::pay(&mut game, &[15, 3, 4, 5]);
+    let original = game.state.rules.stack.last().unwrap().id;
+    let copy = cast_synthetic_permanent_copier(&mut game, original);
+    main_phase(&mut game, 1);
+
+    let token = game.object_id(copy.card).unwrap();
+    let shaman = Driver::object(&game, 0);
+    let faces = |game: &Game, ids: &[ObjectId]| -> Vec<CardFace> {
+        ids.iter()
+            .map(|id| game.state.rules.objects[&id.card].face())
+            .collect()
+    };
+    assert_eq!(game.live_players().len(), 4);
+    for (turn, face) in [
+        (1, CardFace::Front),
+        (2, CardFace::Front),
+        (3, CardFace::Back),
+        (4, CardFace::Back),
+        (5, CardFace::Back),
+    ] {
+        main_phase(&mut game, turn);
+        assert_eq!(faces(&game, &[shaman, token]), [face; 2], "turn {turn}");
+    }
+
+    let mut populated = Vec::new();
+    for (wake, plains) in [(13, 3), (14, 4)] {
+        Driver::cast(&mut game, CardId(wake));
+        Driver::pay(&mut game, &[plains]);
+        let decision = pass_through_turns(&mut game, |_, decision| {
+            decision.reason == Reason::ResolveObjectChoice
+        });
+        answer_candidate(&mut game, &decision, Candidate::Object { object: token });
+        main_phase(&mut game, 5);
+        let created = game
+            .state
+            .rules
+            .tokens
+            .keys()
+            .copied()
+            .find(|card| {
+                *card != copy.card && populated.iter().all(|id: &ObjectId| id.card != *card)
+            })
+            .and_then(|card| game.object_id(card))
+            .expect("populate created no token");
+        assert_eq!((created.face, created.incarnation), (CardFace::Back, 0));
+        populated.push(created);
+    }
+    assert_eq!(faces(&game, &populated), [CardFace::Back; 2]);
+    checked(&game);
+    assert_recoverable((&game).into());
+
+    main_phase(&mut game, 6);
+    let all = [shaman, token, populated[0], populated[1]];
+    assert_eq!(faces(&game, &all), [CardFace::Front; 4]);
+    for id in populated {
+        let object = &game.state.rules.objects[&id.card];
+        assert_eq!((object.id, object.transforms), (id, 1));
+        assert_eq!(
+            game.copiable_definition(id).unwrap().name,
+            "Mondronen Shaman"
+        );
+    }
+    checked(&game);
+    assert_recoverable((&game).into());
 }
 
 /// CR 702.40a: storm reads the original cast invocation. A neighboring
