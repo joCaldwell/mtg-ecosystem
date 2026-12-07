@@ -1239,7 +1239,10 @@ fn entry_counters_on_a_token_are_replaced() {
         tokens::TokenIdentity {
             origin: None,
             source: dog,
-            spec: tokens::TokenTemplate::TokenCopy { original: dog },
+            spec: tokens::TokenTemplate::TokenCopy {
+                original: dog,
+                original_face_down: false,
+            },
             definition,
         },
     );

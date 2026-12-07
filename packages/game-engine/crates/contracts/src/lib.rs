@@ -547,6 +547,9 @@ pub enum Capability {
     // Admitted by `composition`, not by a whole-card family. A plain comment:
     // a documented variant would change the published enum schema shape.
     ComposedAbilityV1,
+    // CR 707.2, 707.8a, 708.2: a token copy of a battlefield permanent not
+    // proved a token (`kir::copy_capabilities`).
+    PermanentCopyTokensV1,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -3061,6 +3064,7 @@ fn add_program_requirements(set: &mut BTreeSet<Capability>, program: &SpellProgr
     for instruction in &program.instructions {
         let Instruction::Kernel { node, .. } = instruction;
         set.extend(kir::node_capabilities(node));
+        kir::copy_capabilities(&program.targets, node, set);
         add_kernel_leaf_requirements(set, &program.targets, node);
         if let Some((_, program)) = node.resolution_followup() {
             add_program_requirements(set, program);

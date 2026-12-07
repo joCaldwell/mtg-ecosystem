@@ -39,7 +39,7 @@ impl Walk<'_, '_> {
             _ => return unaudited("token controller"),
         }
         if let TokenSpec::Copy { original } = token {
-            self.copied_token(original)?;
+            self.copied_original(original)?;
             if !you {
                 return unaudited("token copy controller");
             }
@@ -62,30 +62,125 @@ impl Walk<'_, '_> {
         Ok(Tiers::EXECUTES)
     }
 
-    /// CR 111.1, 707.2: the original is proved a token on the battlefield:
-    /// the object an enclosing choice of tokens named, or an announced
-    /// token target. A token's definition is its whole set of copiable
-    /// values; a nontoken original (double-faced, face-down or itself
-    /// copying) is not admitted.
-    fn copied_token(&self, original: &Ref) -> Result<(), KirError> {
-        let proved = match original {
-            Ref::BoundVar { id } => self.token_choices.contains(id),
+    /// CR 111.1, 707.2, 608.2b: the original is a battlefield permanent the
+    /// step reads as it is performed: an announced battlefield-permanent
+    /// target, or the object an enclosing battlefield choice named. Which
+    /// capability it needs is [`copy_original`]'s answer.
+    fn copied_original(&self, original: &Ref) -> Result<CopyOriginal, KirError> {
+        let proof = match original {
+            Ref::BoundVar { id } => self
+                .permanent_choices
+                .iter()
+                .rev()
+                .find(|(var, _)| var == id)
+                .and_then(|(_, set)| copy_original(OriginalDomain::Chosen(set))),
             Ref::Target { slot } => {
-                *self.domain(*slot)? == TargetDomain::ControlledBattlefieldPermanent
-                    && self
-                        .env
-                        .targets
-                        .get(*slot as usize)
-                        .and_then(|target| target.filter.as_ref())
-                        .and_then(|filter| filter.predicate.as_ref())
-                        .is_some_and(|predicate| predicate.0.contains(&Atom::Token))
+                self.domain(*slot)?;
+                self.env
+                    .targets
+                    .get(*slot as usize)
+                    .and_then(|target| copy_original(OriginalDomain::Target(target)))
             }
-            _ => false,
+            _ => None,
         };
-        if proved {
-            Ok(())
+        proof.map_or_else(|| unaudited("token copy of an object not proved a permanent"), Ok)
+    }
+}
+
+/// Where a token copy's original comes from.
+#[derive(Clone, Copy)]
+pub(crate) enum OriginalDomain<'a> {
+    /// An announced target.
+    Target(&'a TargetSpec),
+    /// The set an enclosing object choice binds from.
+    Chosen(&'a SetExpr),
+}
+
+/// What a token copy's original is proved to be (CR 707.2).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum CopyOriginal {
+    /// A token its creator controls (populate, "target token you control"),
+    /// whose definition is its whole set of copiable values.
+    Token,
+    /// Any battlefield permanent: double-faced, face down or a nontoken
+    /// (CR 707.8a, 708.2).
+    Permanent,
+}
+
+/// CR 111.1, 707.2: the one classifier of a token copy's original. The
+/// checker admits a copy only when it answers, and requirements derive
+/// `PopulateV1` alone for [`CopyOriginal::Token`] and also
+/// `PermanentCopyTokensV1` for [`CopyOriginal::Permanent`], so a build
+/// that only copies tokens refuses a wider original.
+pub(crate) fn copy_original(domain: OriginalDomain<'_>) -> Option<CopyOriginal> {
+    let tokens = |predicate: Option<&Pred>| predicate.is_some_and(|p| p.0.contains(&Atom::Token));
+    match domain {
+        OriginalDomain::Target(target) if target.domain.is_battlefield_permanent() => Some(
+            if target.domain == TargetDomain::ControlledBattlefieldPermanent
+                && tokens(
+                    target
+                        .filter
+                        .as_ref()
+                        .and_then(|filter| filter.predicate.as_ref()),
+                )
+            {
+                CopyOriginal::Token
+            } else {
+                CopyOriginal::Permanent
+            },
+        ),
+        OriginalDomain::Chosen(SetExpr::Matching {
+            zone: ZoneExpr::Battlefield,
+            filter,
+        }) => Some(if tokens(Some(filter)) {
+            CopyOriginal::Token
         } else {
-            unaudited("token copy of an object not proved a token")
+            CopyOriginal::Permanent
+        }),
+        _ => None,
+    }
+}
+
+/// The capabilities of the token copies `node` makes from `targets` and
+/// its own object choices (requirements' side of [`copy_original`]).
+pub(crate) fn copy_capabilities(
+    targets: &[TargetSpec],
+    node: &Node,
+    out: &mut BTreeSet<Capability>,
+) {
+    visit_verbs(node, &mut |verb| {
+        let Verb::CreateTokens {
+            token: TokenSpec::Copy { original },
+            ..
+        } = verb
+        else {
+            return;
+        };
+        let domain = match original {
+            Ref::Target { slot } => targets.get(*slot as usize).map(OriginalDomain::Target),
+            Ref::BoundVar { id } => {
+                let mut set = None;
+                node.any_node(&mut |node| {
+                    if let Node::Choose {
+                        var,
+                        domain: ChoiceDomain::Objects { set: from, .. },
+                        ..
+                    } = node
+                        && var == id
+                    {
+                        set = Some(from.clone());
+                    }
+                    set.is_some()
+                });
+                return insert(set.as_ref().map(OriginalDomain::Chosen), out);
+            }
+            _ => None,
+        };
+        insert(domain, out);
+    });
+    fn insert(domain: Option<OriginalDomain<'_>>, out: &mut BTreeSet<Capability>) {
+        if domain.and_then(copy_original) == Some(CopyOriginal::Permanent) {
+            out.insert(Capability::PermanentCopyTokensV1);
         }
     }
 }
@@ -97,7 +192,9 @@ pub(super) fn capabilities(token: &TokenSpec, out: &mut BTreeSet<Capability>) {
         TokenSpec::Predefined { .. } => {
             out.insert(Capability::PredefinedArtifactTokensV1);
         }
-        // CR 701.36a, 707.2: populate's capability names every token copy.
+        // CR 701.36a, 707.2: populate's capability names every token copy;
+        // a copy of a permanent not proved a token also needs
+        // `PermanentCopyTokensV1` (`copy_capabilities`).
         TokenSpec::Copy { .. } => {
             out.insert(Capability::PopulateV1);
         }

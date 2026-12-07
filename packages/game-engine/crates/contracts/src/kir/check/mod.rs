@@ -22,6 +22,7 @@ mod movement;
 mod sacrifice;
 mod tap;
 mod tokens;
+pub(crate) use tokens::copy_capabilities;
 pub(crate) use mana::mana_replacement;
 pub use mana::{mana_ability_tiers, mana_rider};
 
@@ -502,9 +503,10 @@ struct Walk<'a, 'e> {
     absent_reads: Option<BTreeSet<AbsentRead>>,
     /// Player binder of the current action-wise sequence.
     player_group: Option<u32>,
-    /// Variables of enclosing object `Choose` nodes whose domain is
-    /// battlefield tokens only (CR 111.1), so a copy reads a token.
-    token_choices: Vec<u32>,
+    /// Variables of enclosing object `Choose` nodes over the battlefield,
+    /// with the set each binds from, so a token copy's original is proved a
+    /// permanent (CR 111.1, 707.2; [`tokens::copy_original`]).
+    permanent_choices: Vec<(u32, SetExpr)>,
     /// CR 608.2d: object choices taken from the controller's graveyard,
     /// whose cards may be put onto the battlefield.
     graveyard_pools: Vec<u32>,
@@ -669,7 +671,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             reads: BTreeSet::new(),
             absent_reads: None,
             player_group: None,
-            token_choices: vec![],
+            permanent_choices: vec![],
             graveyard_pools: vec![],
             single_choices: vec![],
             own_library: vec![],
@@ -696,7 +698,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             reads: BTreeSet::new(),
             absent_reads: None,
             player_group: None,
-            token_choices: vec![],
+            permanent_choices: vec![],
             graveyard_pools: vec![],
             single_choices: vec![],
             own_library: vec![],
@@ -2922,10 +2924,15 @@ impl<'a, 'e> Walk<'a, 'e> {
                         RefKind::Pool
                     },
                 )?;
-                let tokens = matches!(from, SetExpr::Matching { zone: ZoneExpr::Battlefield, filter }
-                    if filter.0.contains(&Atom::Token));
-                if tokens {
-                    self.token_choices.push(*var);
+                let permanents = matches!(
+                    from,
+                    SetExpr::Matching {
+                        zone: ZoneExpr::Battlefield,
+                        ..
+                    }
+                );
+                if permanents {
+                    self.permanent_choices.push((*var, from.clone()));
                 }
                 let single = minimum == maximum && minimum.as_fixed() == Some(&Quantity::from(1));
                 if single {
@@ -2943,8 +2950,8 @@ impl<'a, 'e> Walk<'a, 'e> {
                 if single {
                     self.single_choices.pop();
                 }
-                if tokens {
-                    self.token_choices.pop();
+                if permanents {
+                    self.permanent_choices.pop();
                 }
                 self.bound.pop();
                 result

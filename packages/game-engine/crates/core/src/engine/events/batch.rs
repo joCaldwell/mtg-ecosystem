@@ -892,8 +892,9 @@ fn commit_batch_inner(
     }) {
         // CR 111.1, 707.2: a copy is created only by a resolving
         // instruction whose node holds a `Copy` recipe with this event's
-        // count and entry, for its controller.
-        let [
+        // count and entry, for its controller. CR 119.4, 614.12a: only the
+        // life its controller pays as it enters precedes it.
+        let Some((
             ProposedEvent::CreateTokens {
                 controller,
                 source,
@@ -901,10 +902,16 @@ fn commit_batch_inner(
                 spec: TokenCreationSpec::Copy { .. },
                 tapped,
             },
-        ] = events.as_slice()
+            payments,
+        )) = events.split_last()
         else {
             return Err("copy creation is one creation event".into());
         };
+        if !payments.iter().all(
+            |event| matches!(event, ProposedEvent::LoseLife { player, .. } if player == controller),
+        ) {
+            return Err("copy creation is one creation event".into());
+        }
         let frame = txn.kernel_root()?;
         let entry = txn.entry(frame.stack_id)?;
         let (node, block) = txn.resolving_node(frame)?;

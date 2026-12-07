@@ -102,8 +102,13 @@ pub enum TokenTemplate {
     Predefined {
         kind: PredefinedToken,
     },
+    /// CR 707.2: a copy of a battlefield permanent. `original_face_down`:
+    /// the original was a face-down nontoken permanent, so the copy has its
+    /// face-down values, face up (CR 708.2, 110.5b).
     TokenCopy {
         original: ObjectId,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        original_face_down: bool,
     },
     SpellCopy {
         original: ObjectId,
@@ -198,18 +203,6 @@ impl RulesTxn {
         token_face_admitted(self, id)
     }
 
-    /// CR 111.1, 707.2: a token copy's original is a token on the
-    /// battlefield its creator controls, the only originals the checker
-    /// admits.
-    #[inline]
-    pub(in crate::engine) fn is_controlled_token(
-        &self,
-        player: PlayerId,
-        object: ObjectId,
-    ) -> Result<bool, String> {
-        is_controlled_token(self, player, object)
-    }
-
     #[inline]
     pub fn typed_fault(&self) -> Option<&RuleFault> {
         typed_fault(self)
@@ -278,8 +271,9 @@ impl RulesTxn {
         controller: PlayerId,
         identity: TokenIdentity,
         entry: (CardFace, bool),
-    ) -> Result<ObjectId, String> {
-        enter_token(self, arg0, card, controller, identity, entry)
+        paying: &mut Quantity,
+    ) -> Result<Option<ObjectId>, String> {
+        enter_token(self, arg0, card, controller, identity, entry, paying)
     }
 
     // CR 111.7, 704.5d/e: a permanent spell copy is still a spell on the
@@ -333,20 +327,6 @@ impl RulesTxn {
     }
 }
 
-fn is_controlled_token(txn: &RulesTxn, player: PlayerId, object: ObjectId) -> Result<bool, String> {
-    // CR 707.8, 708.2: which face is up, or whether it is face down, is
-    // the copiable values' question (`copiable_values`), not admission.
-    Ok(txn.current(object).is_ok_and(|o| {
-        o.present_on_battlefield()
-            && o.controller == player
-            && txn
-                .state
-                .rules
-                .tokens
-                .get(&object.card)
-                .is_some_and(|t| t.is_token(o))
-    }))
-}
 fn typed_fault(txn: &RulesTxn) -> Option<&RuleFault> {
     txn.state.rules.typed_fault.as_ref()
 }
@@ -467,6 +447,88 @@ fn token_face_admitted(txn: &RulesTxn, id: ObjectId) -> bool {
         })
 }
 
+/// CR 303.4f-g, 119.4, 614.12a, 701.20a: the token's own entry questions,
+/// asked of its controller on the common prior battlefield before it exists,
+/// with the move loop's questions: an Aura's host, then its entry payment or
+/// reveal. `paying` is the life this event's earlier tokens already pay.
+/// `false`: an Aura with no legal host isn't created.
+fn ask_token_entry(
+    prior: &RulesTxn,
+    draft: &Object,
+    identity: &TokenIdentity,
+    modifiers: &mut battlefield_entry::EntryModifiers,
+    paying: &mut Quantity,
+) -> Result<bool, RuleError> {
+    let (id, controller) = (draft.id, draft.controller);
+    // CR 707.8a: the face the copy enters with up.
+    let definition = identity
+        .definition
+        .face(id.face)
+        .ok_or("token has no entered face")?;
+    let choice = RulesTxn::printed_entry_choice(definition);
+    if definition.characteristics.has_subtype("Aura") {
+        let preview = battlefield_entry::entry_preview(prior, draft, Some(identity))?;
+        if let Some(hosts) = preview.entry_hosts(id, Some(controller))? {
+            if hosts.is_empty() {
+                return Ok(false);
+            }
+            let question = kir::EntryQuestion::Attach { aura: id, hosts };
+            let kir::EntryAnswer::Attach { host } =
+                prior.token_entry_answer(id, controller, question)?
+            else {
+                return Err("expected an entry host".into());
+            };
+            modifiers.attached_to = Some(host);
+        }
+    }
+    let Some(choice) = choice else {
+        return Ok(true);
+    };
+    if !prior.is_live(controller)
+        || prior
+            .prospective_entry(draft, Some(identity))?
+            .printed_abilities_lost
+    {
+        return Ok(true);
+    }
+    let accepted = match choice {
+        // Only an affordable payment is asked (CR 119.4). A later run of
+        // this creation, after the life is lost, reads the given answer.
+        battlefield_entry::EntryChoice::Life(amount) => {
+            let mut total = paying.clone();
+            total.add(&amount);
+            let question = kir::EntryQuestion::Pay { entrant: id };
+            let answer = match prior.recorded_token_entry_answer(id, controller, question.clone()) {
+                Some(answer) => Some(answer),
+                None if prior.can_pay_entry_life(controller, &total)? => {
+                    Some(prior.token_entry_answer(id, controller, question)?)
+                }
+                None => None,
+            };
+            match answer {
+                Some(kir::EntryAnswer::Pay { pays: true }) => {
+                    *paying = total;
+                    true
+                }
+                Some(kir::EntryAnswer::Pay { pays: false }) | None => false,
+                Some(_) => return Err("expected an entry payment answer".into()),
+            }
+        }
+        // Asked even with no matching card, so the hidden hand stays hidden
+        // (CR 400.2).
+        battlefield_entry::EntryChoice::Reveal(filter) => {
+            let cards = prior.entry_reveal_candidates(controller, id, &filter);
+            let question = kir::EntryQuestion::Reveal { entrant: id, cards };
+            match prior.token_entry_answer(id, controller, question)? {
+                kir::EntryAnswer::Reveal { card } => card.is_some(),
+                _ => return Err("expected an entry reveal answer".into()),
+            }
+        }
+    };
+    modifiers.accepted = Some(accepted);
+    Ok(true)
+}
+
 fn enter_token(
     txn: &mut RulesTxn,
     (prior, timestamp): (&RulesTxn, u64),
@@ -474,7 +536,8 @@ fn enter_token(
     controller: PlayerId,
     identity: TokenIdentity,
     (face, tapped): (CardFace, bool),
-) -> Result<ObjectId, String> {
+    paying: &mut Quantity,
+) -> Result<Option<ObjectId>, String> {
     // CR 707.8a: a copy of a double-faced permanent with its back face up
     // enters with its back face up.
     let id = ObjectId {
@@ -482,10 +545,27 @@ fn enter_token(
         card,
         incarnation: 0,
     };
-    let modifiers = battlefield_entry::EntryModifiers {
+    let mut modifiers = battlefield_entry::EntryModifiers {
         tapped,
         ..Default::default()
     };
+    let draft = prior.new_zone_object(
+        id,
+        controller,
+        Zone::Battlefield,
+        false,
+        Some(timestamp),
+        &modifiers,
+    );
+    if !txn.defer_replacement(ask_token_entry(
+        prior,
+        &draft,
+        &identity,
+        &mut modifiers,
+        paying,
+    ))? {
+        return Ok(None);
+    }
     let mut entrant = prior.new_zone_object(
         id,
         controller,
@@ -506,7 +586,7 @@ fn enter_token(
     }
     txn.insert_token_definition(card, controller, identity);
     txn.rules_mut().objects.insert(card, entrant);
-    Ok(id)
+    Ok(Some(id))
 }
 fn cessation(txn: &RulesTxn, object: &Object) -> Option<ProposedEvent> {
     let identity = txn.state.rules.tokens.get(&object.id.card)?;
@@ -558,14 +638,56 @@ fn create_evaluated_tokens(
             tapped,
         })
         .collect();
-    let group = if occurrences.len() == 1 {
+    let mut group = if occurrences.len() == 1 {
         EventGroup::Occurrence {
             proposed: occurrences.remove(0),
         }
     } else {
         EventGroup::Simultaneous { occurrences }
     };
+    // CR 119.4, 614.12a: life a copy pays as it enters is lost before it is
+    // created, in the same batch, as for a moved card. A trial creation asks
+    // the questions; the batch applies exactly those answers.
+    let trial = match &spec {
+        TokenCreationSpec::Copy { original }
+            if RulesTxn::printed_entry_choice(
+                txn.copiable_values(CopiableView::Live(*original))?
+                    .current()?,
+            )
+            .is_some() =>
+        {
+            let mut trial = txn.fork();
+            match trial.commit_batch(cause.clone(), group.clone()) {
+                Ok(batch) => {
+                    let (payments, reveals) = token_entry_payments(txn, &trial, &batch)?;
+                    for (player, cards) in reveals {
+                        txn.remember_revealed_hand_cards(player, &cards)?;
+                    }
+                    if !payments.is_empty() {
+                        let mut children: Vec<_> = payments
+                            .into_iter()
+                            .map(|(player, amount)| EventGroup::Occurrence {
+                                proposed: ProposedEvent::LoseLife { player, amount },
+                            })
+                            .collect();
+                        children.push(group);
+                        group = EventGroup::Ordered { children };
+                    }
+                    Some(created_tokens(&batch))
+                }
+                Err(error) => {
+                    txn.replacement_request = trial.replacement_request.take();
+                    txn.rules_mut().typed_fault = trial.state.rules.typed_fault.clone();
+                    return Err(error);
+                }
+            }
+        }
+        _ => None,
+    };
     let batch = txn.commit_batch(cause, group)?;
+    if trial.is_some_and(|objects| objects != created_tokens(&batch)) {
+        return Err("token entry answers changed between trial and creation".into());
+    }
     // CR 111.1: stamp each identity with the instruction and node address
     // that created it, including members a replacement added.
     let origin = TokenOrigin {
@@ -592,6 +714,67 @@ fn create_evaluated_tokens(
         .map(|row| (row.id, row.actual))
         .collect())
 }
+fn created_tokens(batch: &CommittedBatch) -> Vec<ObjectId> {
+    batch
+        .occurrences
+        .iter()
+        .filter_map(|row| row.actual.creation.as_ref())
+        .flat_map(|creation| creation.objects.iter().copied())
+        .collect()
+}
+/// The life each created copy's controller pays (CR 119.4) and the cards
+/// each reveals (CR 701.20a), from the answers its trial creation gave.
+#[allow(clippy::type_complexity)]
+fn token_entry_payments(
+    txn: &RulesTxn,
+    trial: &RulesTxn,
+    batch: &CommittedBatch,
+) -> Result<(Vec<(PlayerId, Quantity)>, BTreeMap<PlayerId, Vec<ObjectId>>), String> {
+    let mut payments = vec![];
+    let mut reveals = BTreeMap::<PlayerId, Vec<ObjectId>>::new();
+    for creation in batch
+        .occurrences
+        .iter()
+        .filter_map(|row| row.actual.creation.as_ref())
+    {
+        let player = creation.controller;
+        for &object in &creation.objects {
+            let definition = trial
+                .state
+                .rules
+                .tokens
+                .get(&object.card)
+                .ok_or("created copy without token identity")?
+                .definition
+                .face(object.face)
+                .ok_or("created copy without its entered face")?;
+            match RulesTxn::printed_entry_choice(definition) {
+                Some(battlefield_entry::EntryChoice::Life(amount)) => {
+                    let question = kir::EntryQuestion::Pay { entrant: object };
+                    if txn.recorded_token_entry_answer(object, player, question)
+                        == Some(kir::EntryAnswer::Pay { pays: true })
+                    {
+                        payments.push((player, amount));
+                    }
+                }
+                Some(battlefield_entry::EntryChoice::Reveal(filter)) => {
+                    let cards = txn.entry_reveal_candidates(player, object, &filter);
+                    let question = kir::EntryQuestion::Reveal {
+                        entrant: object,
+                        cards,
+                    };
+                    if let Some(kir::EntryAnswer::Reveal { card: Some(card) }) =
+                        txn.recorded_token_entry_answer(object, player, question)
+                    {
+                        reveals.entry(player).or_default().push(card);
+                    }
+                }
+                None => {}
+            }
+        }
+    }
+    Ok((payments, reveals))
+}
 fn apply_token_creation(
     txn: &mut RulesTxn,
     controller: PlayerId,
@@ -606,7 +789,9 @@ fn apply_token_creation(
     }
     let (original, token, predefined) = match spec {
         TokenCreationSpec::Copy { original } => {
-            if !txn.is_controlled_token(controller, *original)? {
+            // CR 707.2: any present battlefield permanent; which face is up,
+            // or whether it is face down, is `copiable_values`' question.
+            if !txn.is_battlefield_object(*original) {
                 return Err("invalid token copy source".into());
             }
             (Some(*original), None, None)
@@ -639,22 +824,33 @@ fn apply_token_creation(
     txn.check_token_capacity(total)?;
     txn.record_quantity(placed);
 
-    // CR 707.2, 707.8a: a copy takes its original's copiable values and
-    // enters with the same face up; any other token is face up on its front.
-    let (base, face) = match original {
+    // CR 707.2, 707.8a, 708.2: a copy takes its original's copiable values
+    // and enters with the same face up, or face up with the face-down values
+    // of a face-down original; any other token is face up on its front.
+    let (base, face, original_face_down) = match original {
         Some(original) => {
             let values = txn.copiable_values(CopiableView::Live(original))?;
-            (values.definition.clone(), values.face)
+            (
+                values.definition.clone(),
+                values.face,
+                txn.current(original)?.face_down,
+            )
         }
-        None => (txn.copiable_definition(source)?.clone(), CardFace::Front),
+        None => (
+            txn.copiable_definition(source)?.clone(),
+            CardFace::Front,
+            false,
+        ),
     };
     let mut objects = Vec::new();
+    let mut paying = Quantity::zero();
     for _ in 0..total {
         let card = txn.next_token_card()?;
         let (spec, definition) = match spec {
             TokenCreationSpec::Copy { original } => (
                 TokenTemplate::TokenCopy {
                     original: *original,
+                    original_face_down,
                 },
                 token_copy_definition(&base, card),
             ),
@@ -670,7 +866,7 @@ fn apply_token_creation(
                 TokenSpec::Copy { .. } => unreachable!("rejected above"),
             },
         };
-        objects.push(txn.enter_token(
+        objects.extend(txn.enter_token(
             (prior, timestamp),
             card,
             controller,
@@ -681,6 +877,7 @@ fn apply_token_creation(
                 definition,
             },
             (face, tapped),
+            &mut paying,
         )?);
     }
     Ok(EventFacts {
@@ -806,17 +1003,38 @@ fn validate_tokens_state(txn: &RulesTxn) -> Result<(), String> {
                     token_definition(source, *id, spec)
                 }
                 TokenTemplate::Predefined { kind } => kind.definition(format!("token:{}", id.0)),
-                TokenTemplate::TokenCopy { original } => {
-                    let prior = txn
-                        .state
-                        .rules
-                        .tokens
-                        .get(&original.card)
-                        .ok_or("snapshot copied token has no original")?;
-                    // CR 111.1, 707.2: the original was an earlier token,
-                    // copied by a `Copy` recipe of the source's own program.
-                    if original.card.0 >= id.0
-                        || original.incarnation != u32::from(prior.is_copy())
+                TokenTemplate::TokenCopy {
+                    original,
+                    original_face_down,
+                } => {
+                    // CR 111.1, 707.2: the original was an earlier token or
+                    // a card of this game, copied by a `Copy` recipe of the
+                    // source's own program. Only a nontoken can be face down
+                    // (CR 110.5b), and its copy is face up on its front
+                    // (CR 708.2).
+                    let provenance = match txn.state.rules.tokens.get(&original.card) {
+                        Some(prior) => {
+                            original.card.0 < id.0
+                                && original.incarnation == u32::from(prior.is_copy())
+                                && !*original_face_down
+                        }
+                        None => {
+                            txn.prepared.config.cards.iter().any(|c| c.id == original.card)
+                                && txn.state.rules.objects.get(&original.card).is_some_and(
+                                    |object| original.incarnation <= object.id.incarnation,
+                                )
+                                && (!*original_face_down
+                                    || original.face == CardFace::Front
+                                        && txn.definition(original.card)?.face_down.is_some()
+                                        && txn
+                                            .state
+                                            .rules
+                                            .objects
+                                            .get(id)
+                                            .is_none_or(|token| token.id.face == CardFace::Front))
+                        }
+                    };
+                    if !provenance
                         || txn.state.rules.tokens.contains_key(&t.source.card)
                             && t.source.card.0 >= id.0
                         || !source
@@ -851,7 +1069,7 @@ fn validate_tokens_state(txn: &RulesTxn) -> Result<(), String> {
                     let copied = txn.copiable_values(CopiableView::Fact {
                         source: *original,
                         transforms: 0,
-                        face_down: false,
+                        face_down: *original_face_down,
                     });
                     let copied =
                         match copied {
