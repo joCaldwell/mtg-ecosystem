@@ -5,9 +5,10 @@ import styles from "./GameLaunch.module.css";
 
 import { admissionMessage } from "./admission.ts";
 
-/** Keyed by deck/revision; obsolete responses cannot authorize a new selection.
- * Retry keeps the same key after an uncertain launch, never mints another game. */
-export function GameLaunch({ deckId, revision, host }: { deckId: number; revision: number; host: GameBrowserHost }) {
+/** Keyed by deck/revision/server; obsolete responses cannot authorize a new
+ * selection. Retry keeps the same key after an uncertain launch, never mints
+ * another game. `server` is one of the owner's servers; omitted, the site's host. */
+export function GameLaunch({ deckId, revision, server, host }: { deckId: number; revision: number; server?: string; host: GameBrowserHost }) {
   const { api } = host;
   const { Button, ErrorNote } = host.ui;
   const [admission, setAdmission] = useState<GameAdmission>({ state: "not_checked" });
@@ -22,7 +23,7 @@ export function GameLaunch({ deckId, revision, host }: { deckId: number; revisio
     if (!launch) setAdmission({ state: "checking" });
     try {
       if (launch) requestId.current ??= crypto.randomUUID();
-      const result: { admission: GameAdmission; game?: GameRecord } = launch ? await api.launchGame(deckId, revision, requestId.current!) : await api.gameAdmission(deckId, revision);
+      const result: { admission: GameAdmission; game?: GameRecord } = launch ? await api.launchGame(deckId, revision, requestId.current!, server) : await api.gameAdmission(deckId, revision, server);
       if (!mounted.current) return;
       setAdmission(result.admission);
       if ("game" in result && result.game) {

@@ -1,0 +1,128 @@
+import { useState } from "react";
+import { api, type DeckSummary, type GameRecord, type GameServerView } from "../../api/client.ts";
+import { useGameServers } from "../../api/useGameServers.ts";
+import { useQuery } from "../../api/useQuery.ts";
+import { useIsPhone } from "../../app/breakpoints.ts";
+import { href, navigate } from "../../app/routes.ts";
+import { ago } from "../../domain/time.ts";
+import { DeckThumbnail } from "../../mtg/index.ts";
+import { Button, ButtonLink, ConfirmDialog, Dialog, Dot, EmptyState, ErrorNote, Field, Icon, Loading, Menu, Page, PageHeader, TextField, useToast } from "../../ui/index.ts";
+import styles from "./ServersPage.module.css";
+
+const live = (game: GameRecord) => game.state === "active" || game.state === "provisioning";
+
+function gameState(game: GameRecord): string {
+  if (game.state === "active") return "In progress";
+  if (game.state === "provisioning") return "Starting";
+  if (game.pause === "owner_paused") return "Paused by you";
+  if (game.pause === "native_unavailable" && game.absent_since != null) return "Waiting for the server";
+  return "Paused";
+}
+
+export function ServersPage() {
+  const servers = useGameServers();
+  const decks = useQuery(() => api.listDecks(), [], "decks");
+  const phone = useIsPhone();
+  const { toast } = useToast();
+  const [renaming, setRenaming] = useState<GameServerView | null>(null);
+  const [removing, setRemoving] = useState<GameServerView | null>(null);
+  const [name, setName] = useState("");
+  const [busy, setBusy] = useState(false), [error, setError] = useState<string | null>(null);
+
+  async function act(work: () => Promise<unknown>, done?: string) {
+    setBusy(true); setError(null);
+    try { await work(); servers.reload(); if (done) toast(done); return true; }
+    catch (e) { setError(e instanceof Error ? e.message : String(e)); return false; }
+    finally { setBusy(false); }
+  }
+  async function resume(game: GameRecord) {
+    await act(async () => {
+      const result = await api.resumeGame(game.id);
+      if (result.game?.state === "active") navigate({ page: "live-game", gameId: game.id });
+    });
+  }
+  const close = () => { setRenaming(null); setRemoving(null); setError(null); };
+  const list = servers.data?.servers;
+  const deckById = new Map((decks.data ?? []).map(deck => [deck.id, deck] as const));
+
+  return <Page width="md" header={<PageHeader title="Servers" actions={
+    <ButtonLink href={href({ page: "server-connect" })}><Icon name="plus" size={14} aria-hidden="true" />Add server</ButtonLink>} />}>
+    <div className={styles.list}>
+      {servers.error && !list ? <ErrorNote>{servers.error}</ErrorNote> : servers.loading && !list ? <Loading /> : !list?.length
+        ? <EmptyState title="No servers"><ButtonLink href={href({ page: "server-connect" })}>Add server</ButtonLink></EmptyState>
+        : list.map(server => <ServerRow key={server.id} server={server} decks={deckById} busy={busy}
+          onStart={() => navigate({ page: "play", server: server.id })}
+          onRename={() => { setName(server.name); setRenaming(server); }}
+          onPause={() => void act(() => api.pauseServer(server.id), `Paused games on ${server.name}`)}
+          onRestart={() => void act(() => api.restartServer(server.id), `Restarting ${server.name}`)}
+          onRemove={() => setRemoving(server)}
+          onResume={game => void resume(game)} />)}
+      {error && !renaming && !removing && <ErrorNote>{error}</ErrorNote>}
+    </div>
+    {renaming && <Dialog title="Rename server" onClose={close} busy={busy} placement={phone ? "sheet" : "center"} footer={<>
+      <Button variant="ghost" size={phone ? "touch" : "md"} onClick={close} disabled={busy}>Cancel</Button>
+      <Button variant="primary" size={phone ? "touch" : "md"} type="submit" form="rename-server" disabled={busy || !name.trim()}>Save</Button>
+    </>}>
+      <form id="rename-server" onSubmit={e => { e.preventDefault(); void act(() => api.renameServer(renaming.id, name)).then(ok => { if (ok) close(); }); }}>
+        <Field label="Name"><TextField value={name} onChange={e => setName(e.target.value)} maxLength={60} required autoFocus disabled={busy} /></Field>
+        {error && <ErrorNote>{error}</ErrorNote>}
+      </form>
+    </Dialog>}
+    {removing && <ConfirmDialog title={`Remove ${removing.name}?`} tone="danger" confirmLabel="Remove server" busy={busy} sheet={phone} onClose={close}
+      onConfirm={() => void act(() => api.removeServer(removing.id), `Removed ${removing.name}`).then(ok => { if (ok) close(); })}>
+      {removing.games.length ? "Its games end without a result, and it disconnects." : "It disconnects from your account."}
+      {error && <ErrorNote>{error}</ErrorNote>}
+    </ConfirmDialog>}
+  </Page>;
+}
+
+function ServerRow({ server, decks, busy, onStart, onRename, onPause, onRestart, onRemove, onResume }: {
+  server: GameServerView; decks: ReadonlyMap<number, DeckSummary>; busy: boolean;
+  onStart(): void; onRename(): void; onPause(): void; onRestart(): void; onRemove(): void; onResume(game: GameRecord): void;
+}) {
+  const update = server.status === "update_required", offline = server.status === "offline";
+  const running = server.games.filter(live).length;
+  return <section className={`${styles.server} ${update ? styles.update : ""}`} aria-label={server.name}>
+    <Dot className={styles.dot} tone={offline ? "neutral" : update ? "warn" : "add"} pulse={!offline && !update} aria-hidden="true" />
+    <div className={styles.who}>
+      <h2 className={styles.name}>{server.name}</h2>
+      <div className={styles.meta}>
+        {update ? <span className={styles.warn}>Update required</span> : <span>{offline ? "Offline" : "Online"}</span>}
+        {offline && server.last_seen_at && <span>Last seen {ago(server.last_seen_at)}</span>}
+        <span>{server.platform}</span>
+        <span className={styles.num}>{server.version}</span>
+        {update && server.engine_build_id && <span className={styles.num}>engine {server.engine_build_id.slice(0, 7)}</span>}
+        {update && <span>Online</span>}
+        {!offline && !update && <span>{running === 1 ? "1 game" : `${running} games`}</span>}
+      </div>
+    </div>
+    <div className={styles.actions}>
+      {server.status === "online" && <Button size="sm" onClick={onStart}>Start game</Button>}
+      <Menu label="Actions" icon="more" ariaLabel={`Actions for ${server.name}`} size="sm" align="end" items={[
+        { id: "rename", label: "Rename", disabled: busy, onSelect: onRename },
+        { id: "pause", label: "Pause all games", disabled: busy || !server.games.some(game => live(game) || game.pause === "native_unavailable"), onSelect: onPause },
+        { id: "restart", label: "Restart", disabled: busy || offline, onSelect: onRestart },
+        { id: "remove", label: "Remove server", tone: "cut", separated: true, disabled: busy, onSelect: onRemove },
+      ]} />
+    </div>
+    {server.games.length > 0 && <ul className={styles.games} role="list" aria-label={`Games on ${server.name}`}>
+      {server.games.map(game => {
+        const deck = decks.get(game.deck.deck_id);
+        return <li key={game.id} className={styles.game}>
+          <DeckThumbnail cards={deck?.commander_art} className={styles.art} />
+          <span className={styles.seats} aria-label="You and three automated seats">
+            <span className={`${styles.seat} ${styles.you}`} aria-hidden="true">Y</span>
+            {[1, 2, 3].map(seat => <span key={seat} className={styles.seat} aria-hidden="true">B</span>)}
+          </span>
+          <span className={styles.gameText}>
+            <span className={styles.deck}>{deck?.name ?? "Deck"}</span>
+            <span className={styles.state}>{gameState(game)}</span>
+          </span>
+          {game.state === "paused" && game.pause === "owner_paused"
+            ? <Button size="sm" variant="ghost" disabled={busy || server.status !== "online"} onClick={() => onResume(game)}>Resume</Button>
+            : <ButtonLink size="sm" variant="ghost" href={href({ page: "live-game", gameId: game.id })}>Open</ButtonLink>}
+        </li>;
+      })}
+    </ul>}
+  </section>;
+}

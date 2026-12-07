@@ -1,7 +1,8 @@
 // End-to-end witness for docs/self-hosted-server.md phase 1: a local site with
 // only self-hosted play, the real server CLI and engine on this machine, the
-// browser connect flow, a game played through the relay, and a server restart
-// that resumes the same match. Disposable data only; never owner data.
+// browser connect flow, a game started from the New game server picker and
+// played through the relay, the Servers page, and server restarts (process and
+// page action) that resume the same match. Disposable data only; never owner data.
 //
 //   npm --prefix packages/multiverse run build:web
 //   sh scripts/engine-env.sh cargo build --release -p mtg-server --bin mtg-server
@@ -56,6 +57,9 @@ const database = join(work, "site.sqlite");
   const actor = { user_id: 1, via: "ui" as const, label: "ui" };
   const deck = createDeck(db, actor, "Self-hosted witness");
   applyChanges(db, actor, deck, selected.cards.map(c => ({ action: "add", oracle_id: c.oracle_id, quantity: c.count, role: c.oracle_id === selected.commander ? "commander" : "card" })), { kind: "import" });
+  // A second paired server that never connects: the offline row and picker option.
+  db.prepare("INSERT INTO game_servers (id, user_id, name, key_hash, platform, version, last_seen_at) VALUES (?, 1, 'Den laptop', ?, 'Linux x64', '0.1.0', ?)")
+    .run("0".repeat(31) + "1", "f".repeat(64), new Date(Date.now() - 3 * 3600_000).toISOString());
   db.close();
 }
 const port = await freePort(), site = `http://127.0.0.1:${port}`;
@@ -80,6 +84,10 @@ const api = async (path: string, body?: unknown) => {
   return response.json();
 };
 const shot = async (page: Page, name: string) => { await page.locator("#boot").waitFor({ state: "detached" }); await page.screenshot({ path: join(out, `${name}.png`), fullPage: true }); step(`screenshot ${name}.png`); };
+const SIZES = [[1440, 900], [1366, 768]] as const;
+const shots = async (page: Page, name: string) => {
+  for (const [width, height] of SIZES) { await page.setViewportSize({ width, height }); await page.waitForTimeout(300); await shot(page, `${name}-${width}x${height}`); }
+};
 
 const browser = await chromium.launch();
 let server = runServer();
@@ -105,19 +113,35 @@ try {
   await until(() => output.some(l => l === "Connected."), "relay connection");
   step(`server printed: ${output.slice(-2).join(" | ")}`);
 
-  const { servers } = await api("/api/servers") as { servers: { id: string }[] };
+  const { servers } = await api("/api/servers") as { servers: { id: string; name: string }[] };
+  const box = servers.find(s => s.name === "witness-box")!;
   const listed = await api("/api/decks") as { id: number; name: string; revision: number }[] | { decks: { id: number; name: string; revision: number }[] };
   const deck = (Array.isArray(listed) ? listed : listed.decks).find(d => d.name === "Self-hosted witness")!;
-  const admission = (await api("/api/games/admission", { deck_id: deck.id, expected_revision: deck.revision, server_id: servers[0]!.id })).admission;
-  if (admission.state !== "supported" || !admission.launch_ready) throw new Error(`admission ${JSON.stringify(admission)}`);
-  step(`admitted on the server: engine ${admission.identity.engine_build_id.slice(0, 12)}`);
-  const launched = await api("/api/games", { deck_id: deck.id, expected_revision: deck.revision, request_id: `witness_${Date.now()}_launch`, server_id: servers[0]!.id });
-  const id = launched.game.id as string;
+
+  // New game: the picker offers the online server and says why the offline
+  // one can't be picked; the game starts through the page.
+  await page.goto(`${site}/play?deck=${deck.id}`);
+  const picker = page.getByRole("combobox", { name: "Server" });
+  await until(async () => (await picker.textContent())?.includes("witness-box"), "picker chooses the online server");
+  await shots(page, "new-game-picker");
+  await picker.click();
+  const offline = page.getByRole("option", { name: /Den laptop/ });
+  await offline.waitFor();
+  if (await offline.getAttribute("aria-disabled") !== "true" || !(await offline.textContent())?.includes("Offline")) throw new Error("The offline server was pickable");
+  await shots(page, "new-game-picker-open");
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Check compatibility" }).click();
+  await until(async () => await page.getByRole("button", { name: "Start game" }).isEnabled() || undefined, "admitted on the server", 150_000);
+  step("admitted on the server through the picker");
+  await page.getByRole("button", { name: "Start game" }).click();
+  await page.waitForURL(/\/play\/games\/[a-f0-9]{32}/, { timeout: 150_000 });
+  const id = /\/play\/games\/([a-f0-9]{32})/.exec(page.url())![1]!;
   const record = async () => (await api("/api/games") as { games: GameRecord[] }).games.find(g => g.id === id)!;
   let last: GameRecord | undefined;
   await until(async () => { last = await record(); return last.state === "active" || undefined; }, "game active", 150_000)
-    .catch(error => { console.error(JSON.stringify({ state: last?.state, pause: last?.pause, launched: launched.admission })); throw error; });
-  step(`game ${id} active on server ${servers[0]!.id}`);
+    .catch(error => { console.error(JSON.stringify({ state: last?.state, pause: last?.pause })); throw error; });
+  if (last!.server !== box.id) throw new Error("The game started somewhere other than the picked server");
+  step(`game ${id} active on server ${box.id}, started from New game`);
 
   // The unchanged table loads its seat and observations through the relay.
   await page.goto(`${site}/play/games/${id}`);
@@ -140,6 +164,19 @@ try {
   step(`game ${resumed.id} active again, absent ${resumed.absent_ms} ms, same match ${resumed.id === id}`);
   await page.reload(); await page.waitForTimeout(4_000);
   await shot(page, "table-after-reconnect");
+
+  // Servers page: one online server running the game, one offline. Restart
+  // from the page reconnects the server and the same match resumes.
+  await page.goto(`${site}/servers`);
+  await page.getByRole("list", { name: "Games on witness-box" }).waitFor();
+  await page.getByText(/Last seen/).waitFor();
+  await shots(page, "servers");
+  output.length = 0;
+  await page.getByRole("button", { name: "Actions for witness-box" }).click();
+  await page.getByText("Restart", { exact: true }).click();
+  await until(() => output.some(l => l === "Restarting…") && output.some(l => l === "Connected."), "restart from the Servers page");
+  const restarted = await until(async () => { const g = await record(); return g.state === "active" && g.absent_ms! > resumed.absent_ms! ? g : undefined; }, "resume after restart", 150_000);
+  step(`Servers page restart: ${output.join(" | ")}; game ${restarted.id} active again, absent ${restarted.absent_ms} ms`);
   writeFileSync(join(out, "witness.json"), JSON.stringify({ site_mode: "local", native, oracle_source: ORACLE_SOURCE, steps }, null, 2));
 } catch (error) {
   console.error(output.join("\n")); throw error;

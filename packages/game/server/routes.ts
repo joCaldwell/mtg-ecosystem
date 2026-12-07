@@ -43,6 +43,10 @@ export async function handleGameRequest(games: ReturnType<typeof createGameCoord
   if (req.method === "POST" && url.pathname === "/api/games/admission") return json(200, { admission: await games.admission(actor, num(body.deck_id, "deck_id", 1), num(body.expected_revision, "expected_revision"), server(body.server_id)) });
   if (req.method === "POST" && url.pathname === "/api/games") return json(200, await games.launch(actor, num(body.deck_id, "deck_id", 1), num(body.expected_revision, "expected_revision"), body.request_id, server(body.server_id)));
   if (req.method === "GET" && url.pathname === "/api/games") return json(200, { games: await games.list(actor) });
+  // The owner's self-hosted servers: status and games; pause and restart.
+  if (req.method === "GET" && url.pathname === "/api/games/servers") return json(200, await games.servers(actor));
+  const serverAction = url.pathname.match(/^\/api\/games\/servers\/([a-f0-9]{32})\/(pause|restart)$/);
+  if (serverAction && req.method === "POST") return json(200, serverAction[2] === "pause" ? await games.pauseServer(actor, serverAction[1]) : await games.restartServer(actor, serverAction[1]));
   if (match && req.method === "GET" && !match[2]) return json(200, { game: await games.get(actor, match[1]) });
   if (match && req.method === "POST" && match[3] === "resume") return json(200, await games.resume(actor, match[1]));
   if (match && req.method === "POST" && match[3] === "seat") return json(200, await games.humanSeat(actor, match[1]));

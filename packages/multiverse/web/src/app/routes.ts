@@ -16,8 +16,10 @@ export type Route =
   | { page: "inbox"; entry?: string }
   | { page: "deck"; deckId: number; review?: boolean; proposal?: number; importing?: boolean }
   | { page: "playtest"; deckId: number }
-  | { page: "play"; deckId?: number }
+  /** `server` is the picked host: one of the owner's servers, or "site". */
+  | { page: "play"; deckId?: number; server?: string }
   | { page: "live-game"; gameId: string }
+  | { page: "servers" }
   | { page: "server-connect" }
   | { page: "shared"; slug: string }
   | { page: "user"; handle: string }
@@ -33,10 +35,12 @@ export function parseRoute(pathname: string, search = ""): Route {
   const path = pathname.replace(/\/+$/, "") || "/";
   if (path === "/") return { page: "home" };
   if (path === "/play") {
-    const selected = new URLSearchParams(search).get("deck");
+    const params = new URLSearchParams(search), selected = params.get("deck"), server = params.get("server");
     if (selected !== null && (!/^[1-9]\d*$/.test(selected) || !Number.isSafeInteger(Number(selected)))) return { page: "missing" };
-    return { page: "play", ...(selected === null ? {} : { deckId: Number(selected) }) };
+    if (server !== null && !/^(?:[a-f0-9]{32}|site)$/.test(server)) return { page: "missing" };
+    return { page: "play", ...(selected === null ? {} : { deckId: Number(selected) }), ...(server === null ? {} : { server }) };
   }
+  if (path === "/servers") return { page: "servers" };
   if (path === "/servers/connect") return { page: "server-connect" };
   const liveGame = path.match(/^\/play\/games\/([a-f0-9]{32})$/);
   if (liveGame) return { page: "live-game", gameId: liveGame[1] };
@@ -62,11 +66,15 @@ export function href(route: Route): string {
   switch (route.page) {
     case "home": return "/";
     case "decks": return "/decks";
-    case "play": return `/play${route.deckId === undefined ? "" : `?deck=${route.deckId}`}`;
+    case "play": {
+      const query = new URLSearchParams({ ...(route.deckId === undefined ? {} : { deck: String(route.deckId) }), ...(route.server ? { server: route.server } : {}) }).toString();
+      return `/play${query ? `?${query}` : ""}`;
+    }
     // A review and an import never start together; only a review names a proposal.
     case "deck": return `/deck/${route.deckId}${route.review ? "/review" : ""}${route.importing ? "?import=1" : route.review && route.proposal ? `?proposal=${route.proposal}` : ""}`;
     case "inbox": return `/inbox${route.entry ? `?${new URLSearchParams({ entry: route.entry })}` : ""}`;
     case "live-game": return `/play/games/${route.gameId}`;
+    case "servers": return "/servers";
     case "server-connect": return "/servers/connect";
     case "playtest": return `/deck/${route.deckId}/playtest`;
     case "shared": return `/d/${encodeURIComponent(route.slug)}`;

@@ -20,7 +20,8 @@ export function gameApplication(options: GameApplicationOptions = {}): Applicati
     return {
       matches: url => url.pathname === "/api/games" || url.pathname.startsWith("/api/games/"),
       handle: request => handleGameRequest(games!, request),
-      ...(relay ? { upgrade: request => relay.upgrade(request), revoked: server => relay.revoke(server) } : {}),
+      // Removing a server drops its connection and ends its games, no result.
+      ...(relay ? { upgrade: request => relay.upgrade(request), revoked: server => { relay.revoke(server); void games!.serverRemoved(server).catch(() => {}); } } : {}),
       start: () => games!.start(),
       // Stop games first so their servers hear it, then drop connections.
       close: async () => { await games!.close(); relay?.close(); },
