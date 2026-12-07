@@ -1513,7 +1513,8 @@ fn check_trigger_entry(
     else {
         return Ok(None);
     };
-    binding.validate(txn, witness)?;
+    let instance = entry.trigger_instance().ok_or("missing trigger instance")?;
+    instance.validate_binding(txn)?;
     if is_immediate_trigger(txn, entry.source, entry.program_face(), *ability, witness)? {
         return Err("snapshot immediate mana trigger on stack".into());
     }
@@ -1609,10 +1610,7 @@ fn check_trigger_entry(
     {
         return Err("snapshot triggered invocation invariant".into());
     }
-    txn.validate_match_condition(
-        &entry.trigger_instance().ok_or("missing trigger instance")?,
-        match_condition.as_ref(),
-    )?;
+    txn.validate_match_condition(&instance, match_condition.as_ref())?;
     Ok(Some((*trigger_id, checked)))
 }
 
@@ -1664,7 +1662,8 @@ fn validate_trigger_state(txn: &RulesTxn) -> Result<(), String> {
         .iter()
         .map(|trigger| (trigger, false));
     for (trigger, immediate) in pending.chain(immediate.map(|trigger| (trigger, true))) {
-        trigger.binding.validate(txn, &trigger.witness)?;
+        let instance = trigger.instance();
+        instance.validate_binding(txn)?;
         validate_trigger_grantor(txn, trigger.ability, trigger.grantor.as_deref())?;
         let checked = check_trigger_occurrence(
             txn,
@@ -1734,7 +1733,7 @@ fn validate_trigger_state(txn: &RulesTxn) -> Result<(), String> {
                     (&trigger.witness, &trigger.binding.handle_roles()),
                 )?;
             }
-            txn.validate_match_condition(&trigger.instance(), trigger.match_condition.as_ref())?;
+            txn.validate_match_condition(&instance, trigger.match_condition.as_ref())?;
         }
         order_reads::OrderReads::validate(txn, trigger)?;
         validate_trigger_occurrence(

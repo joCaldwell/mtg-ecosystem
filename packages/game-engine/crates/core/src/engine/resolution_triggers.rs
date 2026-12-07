@@ -1001,7 +1001,7 @@ fn collect_delayed_triggers(
         return Ok(());
     }
     txn.preflight_trigger_emission(ready.len())?;
-    let binding = triggers::EventBinding::from_witness(witness, before, txn)?;
+    let binding = triggers::EventBinding::from_witness(witness, None, before, txn)?;
     for creator in ready {
         txn.fire_resolution_trigger(
             creator,
