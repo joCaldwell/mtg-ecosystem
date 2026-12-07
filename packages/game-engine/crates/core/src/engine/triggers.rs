@@ -570,8 +570,11 @@ impl EventBinding {
         row: &EventObjectBinding,
         facts: &ObjectBefore,
     ) -> bool {
+        // CR 608.2h: a battlefield or stack appearance (the cast spell)
+        // keeps its last-known facts once it leaves that zone.
         row.facts.object == facts.object
-            && row.facts.zone == Zone::Battlefield
+            && matches!(row.facts.zone, Zone::Battlefield | Zone::Stack)
+            && facts.zone == row.facts.zone
             && (!witness.looks_back() || role == EventObjectRole::ZoneChangeSuccessor)
     }
 
@@ -638,7 +641,6 @@ impl EventBinding {
             }
             if let Some(last) = &row.last_known {
                 if !Self::tracks_departure(witness, role, row, last)
-                    || last.zone != Zone::Battlefield
                     || last.owner != facts.owner
                     || last.default_controller != facts.default_controller
                 {

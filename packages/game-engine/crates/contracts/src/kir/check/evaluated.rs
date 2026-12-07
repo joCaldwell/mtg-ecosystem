@@ -277,6 +277,15 @@ impl Walk<'_, '_> {
                     },
                 ..
             } => Ok(()),
+            // CR 105.2, 608.2h: the colours of one event object, which the
+            // program walk admits only for a public appearance.
+            Amount::Distinct {
+                set:
+                    SetExpr::One {
+                        object: Ref::EventObject { .. },
+                    },
+                characteristic: DistinctCharacteristic::Color,
+            } => Ok(()),
             Amount::LifeOf { player } if Self::evaluated_singleton(player) => {
                 self.audit_evaluated_player(player)
             }

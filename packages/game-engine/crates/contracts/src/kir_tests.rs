@@ -38,6 +38,103 @@ fn distinct_power_requires_a_trigger_and_a_creature_set() {
     assert!(!super::statics::cda_amount(&amount(CardKind::Creature)));
 }
 
+/// CR 105.2, 400.2, 608.2h: an effect counts the colours of one event
+/// object, a public appearance. A bound object or pool can hold a card no
+/// other seat sees; sets and card types have no effect-site reader.
+#[test]
+fn distinct_colours_at_an_effect_read_one_public_event_object() {
+    let distinct = |set, characteristic| {
+        gain(
+            PlayerExpr::you(Context::Triggered),
+            Amount::Distinct {
+                set,
+                characteristic,
+            },
+        )
+    };
+    let colours = |set| distinct(set, DistinctCharacteristic::Color);
+    let spell_object = || SetExpr::One {
+        object: Ref::EventObject {
+            role: EventObjectRole::CastSpell,
+        },
+    };
+    let cast = TriggerCondition::on(EventPattern::Cast {
+        caster: PlayerExpr::you(Context::Triggered),
+        spell: Pred::default(),
+        targets_source: false,
+        target: Pred::default(),
+    });
+    let dies = TriggerCondition::on(EventPattern::self_dies());
+    let triggered = |event| Env {
+        in_combat: false,
+        granted: false,
+        context: Context::Triggered,
+        source_zone: crate::FunctioningZone::Battlefield,
+        targets: &[],
+        event,
+        announced_x: false,
+        single_cost_object: false,
+        chosen_counter_removal: false,
+    };
+    check(&colours(spell_object()), &triggered(Some(&cast))).unwrap();
+    // The event must supply the object.
+    assert!(matches!(
+        check(&colours(spell_object()), &triggered(Some(&dies))),
+        Err(KirError::Scope(_))
+    ));
+    assert!(matches!(
+        check(&colours(spell_object()), &triggered(None)),
+        Err(KirError::Scope(_))
+    ));
+    for characteristic in [
+        DistinctCharacteristic::CardType,
+        DistinctCharacteristic::BasicLandType,
+    ] {
+        assert_eq!(
+            check(
+                &distinct(spell_object(), characteristic),
+                &triggered(Some(&cast))
+            ),
+            Err(KirError::Type(
+                "distinct card or land types outside a static or condition".into()
+            ))
+        );
+    }
+    // A bound object may be a card in a hand or library.
+    assert_eq!(
+        check(
+            &colours(SetExpr::One {
+                object: Ref::BoundVar { id: 1 },
+            }),
+            &triggered(Some(&cast))
+        ),
+        Err(KirError::Scope(
+            "distinct colours of an object not every seat sees".into()
+        ))
+    );
+    // CR 400.2: a pool or a hidden zone holds cards no other seat sees; a
+    // public set waits for its reader.
+    let you = PlayerExpr::you(Context::Triggered);
+    for set in [
+        SetExpr::Pool {
+            pool: Ref::BoundVar { id: 1 },
+        },
+        SetExpr::Matching {
+            zone: ZoneExpr::Hand { of: you.clone() },
+            filter: Pred::default(),
+        },
+        SetExpr::battlefield(Pred::default()),
+    ] {
+        assert_eq!(
+            check(&colours(set.clone()), &triggered(Some(&cast))),
+            Err(KirError::Type(
+                "distinct colours of a set outside its static".into()
+            )),
+            "{set:?}"
+        );
+    }
+}
+
 #[test]
 fn event_alternatives_check_each_branch_and_intersect_scalar_roles() {
     let entry = EventPattern::self_enters();
