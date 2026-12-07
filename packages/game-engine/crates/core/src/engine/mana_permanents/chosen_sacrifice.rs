@@ -222,7 +222,10 @@ impl ChosenSacrifice {
             .ledger
             .records
             .iter()
-            .find(|record| record.id == HistoryId::Actual(self.event.clone()))
+            .find(|record| {
+                record.id == HistoryId::Actual(self.event.clone())
+                    && matches!(record.fact, HistoryFact::Moved { .. })
+            })
             .ok_or("missing chosen sacrifice turn fact")?;
         let HistoryFact::Moved {
             from: Some(Zone::Battlefield),

@@ -30,6 +30,8 @@ const BLOOD_FOUNTAIN: &str = record!("abfa5753-8c02-4e2f-8f98-b0636907293a");
 const RAPACIOUS_DRAGON: &str = record!("0944ec2e-1dd9-459f-8f1d-667242cf52fe");
 const REST_IN_PEACE: &str = record!("087f9ad7-e74f-40e2-8102-1ed2925d0418");
 const DOUBLING_SEASON: &str = record!("01546b7d-a233-4176-8843-d732074dc5b6");
+/// "When this creature enters, investigate twice."
+const WAVESIFTER: &str = record!("d1ec1e4e-faa6-4afc-9e00-a3327105c11b");
 /// "Whenever you cast an artifact, instant, or sorcery spell, copy that
 /// spell. ... This ability triggers only once each turn. (A copy of a
 /// permanent spell becomes a token.)"
@@ -400,6 +402,50 @@ fn investigate_clue_activation_sacrifices_the_artifact_and_draws() {
         game.state.rules.libraries[&PlayerId(0)].len(),
         library_before - 1
     );
+    checked(&game);
+}
+
+/// CR 608.2c, 701.16a: "investigate twice" is two investigates. Each Clue
+/// is its own creation, with its own recorded origin (CR 111.1).
+#[test]
+fn investigate_twice_creates_two_clues_from_two_performances() {
+    let mut scenario = board(&[WAVESIFTER]);
+    scenario = add(scenario, "Wavesifter", 0, true);
+    for land in ["Forest", "Forest", "Forest", "Forest", "Island"] {
+        scenario = add(scenario, land, 0, false);
+    }
+    let mut game = Game::new(scenario.prepare());
+    cast(&mut game, "Wavesifter", 0);
+    // Cast for its mana cost, not evoked: no additional cost.
+    let decision = choice(&mut game, Reason::AdditionalCosts);
+    pick(&mut game, &decision, &[]);
+    pay(
+        &mut game,
+        0,
+        &["Forest", "Forest", "Forest", "Forest", "Island"],
+    );
+    empty_stack(&mut game);
+    let clues: Vec<_> = tokens(&game)
+        .into_iter()
+        .filter(|id| {
+            game.copiable_definition(*id)
+                .is_ok_and(|d| d.name == "Clue Token")
+        })
+        .collect();
+    assert_eq!(clues.len(), 2, "{clues:?}");
+    let origins: Vec<_> = clues
+        .iter()
+        .map(|clue| {
+            game.state.rules.tokens[&clue.card]
+                .origin
+                .clone()
+                .expect("a created Clue records its origin")
+        })
+        .collect();
+    assert_eq!(origins[0].stack_id, origins[1].stack_id);
+    assert_eq!(origins[0].instruction, origins[1].instruction);
+    assert_ne!(origins[0].path, origins[1].path);
+    assert_recoverable((&game).into());
     checked(&game);
 }
 

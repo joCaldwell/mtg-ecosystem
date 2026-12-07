@@ -80,6 +80,12 @@ pub enum HistoryEvent {
     CountersPlaced {
         holder: Pred,
     },
+    /// CR 701.21a: the player sacrificed a permanent matching `object` as it
+    /// last existed on the battlefield. A replacement that changes only where
+    /// the permanent goes leaves it sacrificed.
+    Sacrifice {
+        object: Pred,
+    },
 }
 
 #[derive(
@@ -182,9 +188,10 @@ pub enum HistoryField {
 
 impl HistoryEvent {
     /// Whether a sampled search world keeps the rows this event reads. The
-    /// projection drops counter placements, whose holders are raw objects.
+    /// projection drops counter placements and sacrifices, whose subjects
+    /// are raw objects.
     pub fn sampled(&self) -> bool {
-        !matches!(self, Self::CountersPlaced { .. })
+        !matches!(self, Self::CountersPlaced { .. } | Self::Sacrifice { .. })
     }
 }
 
@@ -370,6 +377,18 @@ impl HistoryQuery {
                 ));
             }
         }
+        if let Sacrifice { .. } = self.event {
+            // CR 603.4, 602.5b: a trigger condition and an activation
+            // restriction read whether a sacrifice occurred this turn.
+            if !matches!(reader, HistoryReader::Trigger | HistoryReader::Activation) {
+                return Err(error(
+                    "sacrifice is read only by a trigger or an activation",
+                ));
+            }
+            if self.aggregate != (Exists {}) || self.window != Turn {
+                return Err(error("sacrifice is read only as existence this turn"));
+            }
+        }
         match (&self.aggregate, &self.event) {
             (Count {} | Exists {}, _)
             | (
@@ -468,6 +487,7 @@ impl HistoryQuery {
             }
             Damage { source, .. } => Some(source),
             CountersPlaced { holder } => Some(holder),
+            Sacrifice { object } => Some(object),
             Activate { .. } | Life { .. } | Draw {} | Discard { .. } | CreateToken {} => None,
         };
         if let Some(atom) = appearance.and_then(|pred| first_uncaptured(pred, true)) {

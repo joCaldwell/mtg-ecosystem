@@ -5265,3 +5265,97 @@ fn counter_placement_is_trigger_existence_this_turn() {
         ))
     );
 }
+
+/// CR 701.21a, 602.5, 603.4: a sacrifice is read by a trigger or an
+/// activation, only as existence this turn, through the permanent's last
+/// battlefield appearance. Search never reads it.
+#[test]
+fn sacrifice_is_trigger_or_activation_existence_this_turn() {
+    let trigger = CondSite::Trigger {
+        pattern: &EventPattern::your_upkeep(),
+    };
+    let artifact = Pred(vec![Atom::Type {
+        kind: CardKind::Artifact,
+    }]);
+    let query = |window, aggregate, object: Pred| HistoryQuery {
+        window,
+        player: HistoryPlayer::Controller,
+        event: HistoryEvent::Sacrifice { object },
+        aggregate,
+    };
+    let sacrificed = query(
+        HistoryWindow::Turn,
+        HistoryAggregate::Exists {},
+        artifact.clone(),
+    );
+    assert!(!sacrificed.event.sampled());
+    let cond = sacrificed.clone().compare(Cmp::AtLeast, 1.into());
+    for site in [trigger, CondSite::Activation { source: true }] {
+        assert_eq!(check_cond(site, &cond), Ok(()), "{site:?}");
+    }
+    for reader in [HistoryReader::Trigger, HistoryReader::Activation] {
+        assert_eq!(sacrificed.check_at(reader), Ok(()), "{reader:?}");
+    }
+    let unread =
+        KirError::Unaudited("history: sacrifice is read only by a trigger or an activation".into());
+    for reader in [HistoryReader::Shared, HistoryReader::Candidate] {
+        assert_eq!(
+            sacrificed.check_at(reader),
+            Err(unread.clone()),
+            "{reader:?}"
+        );
+    }
+
+    let only_exists =
+        KirError::Unaudited("history: sacrifice is read only as existence this turn".into());
+    for other in [
+        query(
+            HistoryWindow::PreviousTurn,
+            HistoryAggregate::Exists {},
+            artifact.clone(),
+        ),
+        query(
+            HistoryWindow::Combat,
+            HistoryAggregate::Exists {},
+            artifact.clone(),
+        ),
+        query(
+            HistoryWindow::Turn,
+            HistoryAggregate::Count {},
+            artifact.clone(),
+        ),
+        query(
+            HistoryWindow::Turn,
+            HistoryAggregate::Sum {
+                field: HistoryField::Amount {},
+            },
+            artifact.clone(),
+        ),
+        query(
+            HistoryWindow::Turn,
+            HistoryAggregate::MaxPerPlayer { field: None },
+            artifact.clone(),
+        ),
+    ] {
+        let cond = other.clone().compare(Cmp::AtLeast, 1.into());
+        for site in [trigger, CondSite::Activation { source: true }] {
+            assert_eq!(
+                check_cond(site, &cond),
+                Err(only_exists.clone()),
+                "{site:?} {other:?}"
+            );
+        }
+    }
+
+    let tapped = query(
+        HistoryWindow::Turn,
+        HistoryAggregate::Exists {},
+        Pred(vec![Atom::Tapped]),
+    );
+    assert_eq!(
+        tapped.check_at(HistoryReader::Activation),
+        Err(KirError::Unaudited(
+            "history: predicate needs facts absent from retained appearance: Tapped".into()
+        ))
+    );
+}

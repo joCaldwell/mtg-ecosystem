@@ -115,6 +115,11 @@ pub enum HistoryFact {
         holder: Option<Box<ObjectBefore>>,
         route: CounterPlacementRoute,
     },
+    /// CR 701.21a: the record's player sacrificed this permanent. It shares
+    /// its actual with the departure's `Moved` row and its appearance.
+    Sacrificed {
+        appearance: Box<HistoryAppearance>,
+    },
 }
 
 /// CR 107.3m, 400.7d, 608.3f, 707.10: the resolving spell that became a
@@ -592,6 +597,7 @@ fn validate_history(txn: &RulesTxn) -> Result<(), String> {
     let mut casts = BTreeMap::new();
     let mut counter_placements = BTreeMap::new();
     let mut carriers = BTreeSet::new();
+    let mut departures = BTreeMap::new();
     for record in history.records.iter() {
         if record.turn < previous_turn || record.turn > turn || !valid_player(record.player) {
             return Err(invalid());
@@ -749,7 +755,19 @@ fn validate_history(txn: &RulesTxn) -> Result<(), String> {
                                 record.turn,
                             )?;
                         }
+                        if *from == Some(Zone::Battlefield) {
+                            departures.insert(id, (appearance, record.turn, record.combat));
+                        }
                         0
+                    }
+                    // CR 701.21a: a sacrifice follows its own departure row,
+                    // by the controller, with the same appearance.
+                    HistoryFact::Sacrificed { appearance }
+                        if appearance.controller == record.player
+                            && departures.get(id)
+                                == Some(&(appearance, record.turn, record.combat)) =>
+                    {
+                        6
                     }
                     HistoryFact::Damaged { source, amount, .. } if positive(amount) => {
                         txn.validate_history_appearance(source, record.turn)?;
@@ -1246,6 +1264,11 @@ fn history_matches(
                 ..
             },
         ) => holds(holder, Some(facts.object), &facts.characteristics),
+        // CR 701.21a, 608.2h: the permanent as it last existed on the
+        // battlefield.
+        (HistoryEvent::Sacrifice { object }, HistoryFact::Sacrificed { appearance }) => {
+            appearance_holds(object, appearance)
+        }
         _ => false,
     }
 }

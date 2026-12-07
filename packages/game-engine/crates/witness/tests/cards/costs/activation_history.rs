@@ -29,6 +29,7 @@ const SPEAKER: &str = record!("e4bacf1b-0a45-4c73-857d-dffadb7e6fa5");
 const XEREX: &str = record!("2e150f97-5688-4559-94b8-86c33fda28a0");
 const TROVE: &str = record!("d604c75e-9d81-49de-80bc-08f4ef3ee975");
 const STALLION: &str = record!("0dc6a90e-c517-445e-9a93-29b3119fb4dc");
+const SATCHEL: &str = record!("e4ecfccd-b8b4-4b18-b989-30de79b4971e");
 
 /// The values an activation condition read, in order (CR 602.5).
 fn read_values(c: &ConditionEvidence) -> Vec<u32> {
@@ -638,8 +639,10 @@ fn wild_cantor_death_survives_only_a_completed_payment() {
         );
         assert!(matches!(
             held_turn_history(&g).as_slice(),
-            [row] if matches!(&row.fact, HistoryFact::Moved { appearance, .. }
+            [row, sacrificed] if matches!(&row.fact, HistoryFact::Moved { appearance, .. }
                 if appearance.object == Some(cantor))
+                && matches!(&sacrificed.fact, HistoryFact::Sacrificed { appearance }
+                    if appearance.object == Some(cantor))
         ));
         assert_recoverable((&g).into());
 
@@ -792,8 +795,9 @@ fn lotus_petal_reverses_its_exile_and_rejects_a_library_receipt() {
                 0 => receipt.sacrificed = false,
                 1 => receipt.ledger.records.clear(),
                 _ => {
-                    let [row] = receipt.ledger.records.as_mut_slice() else {
-                        panic!("expected one moved fact");
+                    // CR 701.21a: the departure, then its sacrifice.
+                    let [row, _] = receipt.ledger.records.as_mut_slice() else {
+                        panic!("expected a moved and a sacrificed fact");
                     };
                     let HistoryFact::Moved { to, .. } = &mut row.fact else {
                         panic!("expected a moved fact");
@@ -911,7 +915,10 @@ fn reversed_treasure_sacrifice_clears_only_its_own_departure() {
                 }
             )));
             let undo = held_turn_history(g);
-            assert_eq!(undo.len(), 1);
+            // CR 701.21a: the departure and the sacrifice share one member.
+            assert_eq!(undo.len(), 2);
+            assert!(matches!(undo[1].fact, HistoryFact::Sacrificed { .. }));
+            assert_eq!(undo[0].id, undo[1].id);
             checked(g);
             // A receipt claiming a fact the turn no longer records.
             let mut f = g.fork();
@@ -928,6 +935,7 @@ fn reversed_treasure_sacrifice_clears_only_its_own_departure() {
             )),
             earlier
         );
+        assert!(!turn_history(&g, 0).any(|fact| matches!(fact, HistoryFact::Sacrificed { .. })));
         assert_eq!(g.current(treasure).map(|o| o.zone), Ok(Zone::Battlefield));
         checked(&g);
         // The kept earlier departure and the reversal replay, restore and
@@ -992,7 +1000,8 @@ fn reversed_mana_sacrifice_does_not_enable_morbid() {
         failed_murder(&mut g, murder, theirs, treasure, |g| {
             assert!(turn_history(g, 0).any(|fact| matches!(fact, HistoryFact::Moved { to: Some(Zone::Graveyard { .. }), appearance, .. } if appearance.characteristics.has_type(CardKind::Creature))));
             let undo = held_turn_history(g);
-            assert_eq!(undo.len(), 1);
+            assert_eq!(undo.len(), 2);
+            assert!(matches!(undo[1].fact, HistoryFact::Sacrificed { .. }));
             assert!(matches!(&undo[0].fact,
                 HistoryFact::Moved { to: Some(Zone::Graveyard { .. }), appearance, .. }
                     if appearance.characteristics.has_type(CardKind::Creature)));
@@ -1302,4 +1311,151 @@ fn restore_rejects_forged_mana_receipt_source_rows() {
             );
         }
     });
+}
+
+fn clues(g: &Game) -> Vec<ObjectId> {
+    g.state
+        .rules
+        .objects
+        .values()
+        .filter(|o| {
+            o.zone == Zone::Battlefield
+                && g.state.rules.tokens.contains_key(&o.id.card)
+                && g.copiable_definition(o.id)
+                    .is_ok_and(|d| d.name == "Clue Token")
+        })
+        .map(|o| o.id)
+        .collect()
+}
+
+fn sacrifices(g: &Game, seat: usize) -> usize {
+    turn_history(g, seat)
+        .filter(|fact| matches!(fact, HistoryFact::Sacrificed { .. }))
+        .count()
+}
+
+/// Detective's Satchel: "When this artifact enters, investigate twice. {T}:
+/// Create a 1/1 colorless Thopter artifact creature token with flying.
+/// Activate only if you've sacrificed an artifact this turn." Its own Clues
+/// are two performances (CR 608.2c); the Thopter is offered only after one
+/// is sacrificed (CR 602.5, 701.21a), and the activation restores.
+#[test]
+fn detectives_satchel_taps_only_after_you_sacrifice_an_artifact() {
+    let prepared = board(&[(SATCHEL, Some(Tiers::EXECUTES))])
+        .permanent_or_hand("Detective's Satchel", 0, 0, true)
+        .permanent_or_hand("Island", 0, 0, false)
+        .permanent_or_hand("Mountain", 0, 0, false)
+        .permanent_or_hand("Island", 0, 0, false)
+        .permanent_or_hand("Mountain", 0, 0, false)
+        .permanent_or_hand("Island", 0, 0, false)
+        .permanent_or_hand("Island", 0, 0, false)
+        .libraries("Island", 3)
+        .prepare();
+    let mut g = Game::with_trace(prepared, TraceMode::Detailed);
+    cast_and_resolve(&mut g, 0, None, &[1, 2, 3, 4]);
+    let satchel = Driver::object(&g, 0);
+    let [clue, _] = clues(&g).try_into().unwrap();
+    assert!(!may(&g, 0, satchel, 0));
+    assert!(!actions(&mut g).contains(&activate(satchel, 0)));
+    let hand = hand_size(&g, 0);
+    Driver::action(&mut g, activate(clue, 0));
+    Driver::pay(&mut g, &[5, 6]);
+    settle(&mut g);
+    assert_eq!(hand_size(&g, 0), hand + 1);
+    assert_eq!(sacrifices(&g, 0), 1);
+    assert_eq!(clues(&g).len(), 1);
+    assert!(may(&g, 0, satchel, 0));
+    assert!(actions(&mut g).contains(&activate(satchel, 0)));
+    Driver::action(&mut g, activate(satchel, 0));
+    Driver::request(&mut g, u64::MAX);
+    checked(&g);
+    settle(&mut g);
+    let thopters = g
+        .state
+        .rules
+        .objects
+        .values()
+        .filter(|o| {
+            o.zone == Zone::Battlefield
+                && g.copiable_definition(o.id)
+                    .is_ok_and(|d| d.name == "Thopter Token")
+        })
+        .count();
+    assert_eq!(thopters, 1);
+    assert_recoverable((&g).into());
+}
+
+/// CR 605.3b, 701.21a, 733.1: a Treasure sacrificed for mana is a sacrifice
+/// of an artifact, so Detective's Satchel may tap; reversing that payment
+/// removes the sacrifice with the departure, and the Satchel is refused
+/// again.
+#[test]
+fn a_reversed_treasure_sacrifice_no_longer_permits_detectives_satchel() {
+    let mut b = board(&[(RAPACIOUS_DRAGON, None), (SATCHEL, Some(Tiers::EXECUTES))])
+        .permanent_or_hand("Rapacious Dragon", 0, 0, true)
+        .permanent_or_hand("Detective's Satchel", 0, 0, false)
+        .permanent_or_hand("Murder", 0, 0, true)
+        .permanent_or_hand("Grizzly Bears", 1, 1, false)
+        .permanent_or_hand("Lightning Bolt", 0, 0, true);
+    for _ in 0..5 {
+        b = b.permanent_or_hand("Mountain", 0, 0, false);
+    }
+    let mut g = Game::with_trace(b.empty_libraries().prepare(), TraceMode::Detailed);
+    let [satchel, murder, theirs] = [1, 2, 3].map(|i| Driver::object(&g, i));
+    Driver::cast(&mut g, CardId(0));
+    Driver::pay(&mut g, &[5, 6, 7, 8, 9]);
+    settle(&mut g);
+    let treasures: Vec<_> = g
+        .state
+        .rules
+        .objects
+        .values()
+        .filter(|o| o.zone == Zone::Battlefield && g.state.rules.tokens.contains_key(&o.id.card))
+        .map(|o| o.id)
+        .collect();
+    let [first, second] = treasures.try_into().unwrap();
+    assert!(!may(&g, 0, satchel, 0));
+    failed_murder(&mut g, murder, theirs, first, |g| {
+        assert_eq!(sacrifices(g, 0), 1);
+        checked(g);
+    });
+    assert_eq!(sacrifices(&g, 0), 0);
+    assert!(!may(&g, 0, satchel, 0));
+
+    // The same Treasure paying for a Lightning Bolt that completes.
+    Driver::cast(&mut g, CardId(4));
+    Driver::pick_object(&mut g, theirs);
+    let d = Driver::request(&mut g, u64::MAX);
+    let slot = d
+        .index(&Candidate::Action {
+            action: Action::ActivateMana { object: second },
+        })
+        .unwrap();
+    Driver::answer(
+        &mut g,
+        u64::MAX,
+        Answer::Pay {
+            pay: PayAnswer::Activate { source: slot },
+        },
+    );
+    let d = Driver::request(&mut g, u64::MAX);
+    if matches!(d.reason, Reason::ManaColor { .. }) {
+        let red = d.pick_one(&Candidate::Color { color: Color::R }).unwrap();
+        g.respond(d.player, d.id, red).unwrap();
+        Driver::request(&mut g, u64::MAX);
+    }
+    for pay in [
+        PayAnswer::Finish {
+            undo_on_failure: true,
+        },
+        PayAnswer::Spend {
+            unrestricted: [(Color::R, Quantity::from(1))].into(),
+        },
+    ] {
+        Driver::answer(&mut g, u64::MAX, Answer::Pay { pay });
+    }
+    settle(&mut g);
+    assert_eq!(sacrifices(&g, 0), 1);
+    assert!(may(&g, 0, satchel, 0));
+    assert_recoverable((&g).into());
 }

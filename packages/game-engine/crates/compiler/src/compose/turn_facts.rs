@@ -113,7 +113,7 @@ fn action(
     clause: &ast::ConditionPlayerActionHistory,
     reject: &dyn Fn(&str) -> Failure,
 ) -> Result<Check, Failure> {
-    use ast::PlayerHistoryActionVariant0Action::{CreateToken, Discard};
+    use ast::PlayerHistoryActionVariant0Action::{CreateToken, Discard, Sacrifice};
     use ast::{ObjectFilterCls as Class, PlayerHistoryAction as Action};
     let ast::ConditionPlayerActionHistory {
         who,
@@ -130,6 +130,9 @@ fn action(
             if action.action == ast::PlayerHistoryActionVariant2Action::Draw =>
         {
             HistoryEvent::Draw {}
+        }
+        Action::Variant0(action) if action.action == Sacrifice => {
+            return sacrificed(&action.what, player, comparison, *during, reject);
         }
         Action::Variant0(action) => match action.action {
             Discard if unqualified(&action.what, Class::Card) => {
@@ -195,6 +198,37 @@ fn counters_placed(
         ..HistoryQuery::count(
             HistoryWindow::Turn,
             HistoryEvent::CountersPlaced { holder },
+            player,
+        )
+    }))
+}
+
+// CR 701.21a: "if you sacrificed a Food this turn" asks whether the
+// controller sacrificed a permanent that matched as it last existed on the
+// battlefield (CR 608.2h). Only existence this turn is read.
+fn sacrificed(
+    what: &ast::ObjectFilter,
+    player: HistoryPlayer,
+    comparison: &ast::Comparison,
+    during: ast::ConditionLifeChangeDuring,
+    reject: &dyn Fn(&str) -> Failure,
+) -> Result<Check, Failure> {
+    let reject = |detail: &str| reject(&format!("player_action_history:{detail}"));
+    if player != HistoryPlayer::Controller {
+        return Err(reject("sacrificer"));
+    }
+    let object = crate::operands::lower_event_filter(what)?;
+    if during != ast::ConditionLifeChangeDuring::ThisTurn {
+        return Err(reject("sacrifice_window"));
+    }
+    if fixed_comparison(comparison) != Some((Cmp::AtLeast, 1)) {
+        return Err(reject("sacrifice_count"));
+    }
+    Ok(Check::occurred(HistoryQuery {
+        aggregate: HistoryAggregate::Exists {},
+        ..HistoryQuery::count(
+            HistoryWindow::Turn,
+            HistoryEvent::Sacrifice { object },
             player,
         )
     }))

@@ -1822,6 +1822,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             }
             HistoryEvent::Damage { source, .. } => preds.push(source),
             HistoryEvent::CountersPlaced { holder } => preds.push(holder),
+            HistoryEvent::Sacrifice { object } => preds.push(object),
             HistoryEvent::Activate { .. }
             | HistoryEvent::Life { .. }
             | HistoryEvent::Draw {}

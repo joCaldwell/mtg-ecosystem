@@ -39,9 +39,12 @@ const CONTENTIOUS_PLAN: &str = record!("2fc6de19-9d04-422b-90bc-eee2f9f8c84c");
 const GEMSTONE_ARRAY: &str = record!("91303465-4b98-4ecc-82f4-cfd2f9a0f8a7");
 const ENSOUL: &str = record!("02628058-c9d8-4265-afd1-3fb697ec89f7");
 const NATURALIZE: &str = record!("bdb3ca68-ec1f-4e16-81cc-d23f8f52c728");
+const ELANOR: &str = record!("ad4c39d6-a8b3-4dd9-816d-09761fc9651d");
+const TRIBUTE: &str = record!("ba0fc2ca-7084-454a-9d4e-5cbca945a7ca");
 
 mod counters_placed;
 mod greatest_life_loss;
+mod sacrificed;
 
 fn board(cards: &[&str]) -> Board {
     let mut catalog = FixtureCatalog::Witness.get().clone();

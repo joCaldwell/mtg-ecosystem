@@ -6566,3 +6566,140 @@ fn unsampled_history_conditions_never_earn_search() {
         assert!(read(&changed), "a counter placement must keep Search out");
     }
 }
+
+/// CR 608.2c, 701.16a: "investigate twice" is two investigates, each its
+/// own lowering and performance; "X times", a count below two and a counted
+/// action no whole card prints yet stay refused by name.
+#[test]
+fn a_printed_keyword_action_count_is_that_many_performances() {
+    const WAVESIFTER: &str =
+        include_str!("../../../../tests/fixtures/cards/d1ec1e4e-faa6-4afc-9e00-a3327105c11b.json");
+    let definition = lower_current(WAVESIFTER).unwrap();
+    let [mtg_contracts::Instruction::Kernel { node, .. }] =
+        definition.triggered[0].program.instructions.as_slice()
+    else {
+        panic!("one instruction: {:?}", definition.triggered[0].program);
+    };
+    let kir::Node::Seq(nodes) = node else {
+        panic!("a sequence: {node:?}");
+    };
+    assert_eq!(nodes.len(), 2);
+    for node in nodes {
+        assert!(
+            matches!(
+                node,
+                kir::Node::Do(kir::Verb::CreateTokens {
+                    token: kir::TokenSpec::Predefined {
+                        kind: mtg_contracts::PredefinedToken::Clue
+                    },
+                    ..
+                })
+            ),
+            "{node:?}"
+        );
+    }
+    let edited = |action: &str, times: serde_json::Value| {
+        edit_source(WAVESIFTER, |row| {
+            let face = &mut row["faces"][0]["result"];
+            face["abilities"][1]["effects"][0]["steps"][0]["action"] = json!(action);
+            face["abilities"][1]["effects"][0]["steps"][0]["times"] = times;
+            face["lines"][1]["ability"] = face["abilities"][1].clone();
+        })
+    };
+    for (action, times, reason) in [
+        (
+            "investigate",
+            json!({"amount": "fixed", "value": 1}),
+            "investigate:count",
+        ),
+        (
+            "proliferate",
+            json!({"amount": "fixed", "value": 2}),
+            "proliferate:count",
+        ),
+        (
+            "populate",
+            json!({"amount": "fixed", "value": 2}),
+            "populate:count",
+        ),
+    ] {
+        let failure = lower_current(&edited(action, times)).unwrap_err();
+        assert!(failure.reason.contains(reason), "{action}: {failure:?}");
+    }
+    // "investigate X times, where X is ...".
+    let failure = lower_current(include_str!(
+        "../../../../tests/fixtures/cards/24038629-7c12-45ef-8ec4-0d2bb3e2265c.json"
+    ))
+    .unwrap_err();
+    assert!(
+        failure.reason.contains("investigate:count_not_fixed"),
+        "{failure:?}"
+    );
+}
+
+const ELANOR_GARDNER: &str =
+    include_str!("../../../../tests/fixtures/cards/ad4c39d6-a8b3-4dd9-816d-09761fc9651d.json");
+const DETECTIVES_SATCHEL: &str =
+    include_str!("../../../../tests/fixtures/cards/e4ecfccd-b8b4-4b18-b989-30de79b4971e.json");
+
+/// CR 701.21a: "if you've sacrificed an artifact this turn" is the
+/// controller's sacrifice existence this turn over the permanent's last
+/// battlefield appearance; every other sacrificer, window and count refuses.
+/// Both printed readers lower whole and never earn Search.
+#[test]
+fn sacrifice_history_lowers_only_your_sacrifice_this_turn() {
+    let lower = |value| {
+        let clause = ast::Condition::deserialize(value).unwrap();
+        turn_facts::lower(&clause, &|what| unsupported("abilities.condition", what))
+    };
+    let archive = json!({
+        "condition": "player-action-history", "who": {"player": "you"},
+        "action": {"action": "sacrifice", "what": {"types": ["artifact"]}},
+        "comparison": {"op": "ge", "value": {"amount": "fixed", "value": 1}},
+        "during": "this-turn"
+    });
+    let check = lower(archive.clone()).unwrap().unwrap();
+    assert_eq!(check.query.window, kir::HistoryWindow::Turn);
+    assert_eq!(check.query.player, kir::HistoryPlayer::Controller);
+    assert_eq!(check.query.aggregate, kir::HistoryAggregate::Exists {});
+    assert_eq!(
+        check.query.event,
+        kir::HistoryEvent::Sacrifice {
+            object: Pred(vec![kir::Atom::Type {
+                kind: CardKind::Artifact
+            }])
+        }
+    );
+    assert_eq!((check.cmp, check.value), (kir::Cmp::AtLeast, 1.into()));
+
+    for (path, value, reason) in [
+        ("/who/player", json!("an-opponent"), "sacrificer"),
+        ("/during", json!("last-turn"), "sacrifice_window"),
+        ("/comparison/value/value", json!(2), "sacrifice_count"),
+        ("/comparison/op", json!("eq"), "sacrifice_count"),
+    ] {
+        let mut changed = archive.clone();
+        *changed.pointer_mut(path).unwrap() = value;
+        let Ok(clause) = ast::Condition::deserialize(changed) else {
+            panic!("{path}: the archive shape must deserialize");
+        };
+        let Err(error) =
+            turn_facts::lower(&clause, &|what| unsupported("abilities.condition", what))
+        else {
+            panic!("{path}: must refuse");
+        };
+        assert_eq!(error.reason, format!("player_action_history:{reason}"));
+    }
+
+    for raw in [ELANOR_GARDNER, DETECTIVES_SATCHEL] {
+        let CompileResult::Lowered { definition } = compile(CURRENT, raw) else {
+            panic!("fixture must lower");
+        };
+        let (_, unqualified) = kir::unqualified(&definition, kir::ExecutionTier::Search).unwrap();
+        assert!(
+            unqualified,
+            "{}: a sacrifice read keeps Search out",
+            definition.name
+        );
+    }
+}

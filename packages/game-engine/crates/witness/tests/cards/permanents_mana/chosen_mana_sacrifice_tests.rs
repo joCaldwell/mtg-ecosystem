@@ -598,9 +598,10 @@ fn chosen_sacrifice_restores_each_exile_redirect() {
             let Frame::Mana { cast } = &mut invalid.state.rules.frame else {
                 panic!("open spell payment");
             };
-            let [row] = cast.mana_activations[0].ledger.records.as_mut_slice() else {
-                panic!("the cost published one movement fact");
+            let [row, sacrificed] = cast.mana_activations[0].ledger.records.as_mut_slice() else {
+                panic!("the cost published its movement and its sacrifice");
             };
+            assert!(matches!(sacrificed.fact, HistoryFact::Sacrificed { .. }));
             let HistoryFact::Moved { to, .. } = &mut row.fact else {
                 panic!("the cost has a movement facet");
             };
