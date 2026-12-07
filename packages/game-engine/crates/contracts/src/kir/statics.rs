@@ -222,10 +222,8 @@ pub enum StaticRule {
 
 /// CR 101.2: an action a player rule says a player can't take. Each is
 /// enforced where the action would happen.
-#[derive(
-    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
-)]
-#[serde(rename_all = "snake_case")]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum PlayerAction {
     /// CR 119.7: the life gain doesn't happen and isn't an event.
     GainLife,
@@ -237,6 +235,80 @@ pub enum PlayerAction {
     /// makes a player win (guarded by `no_verb_makes_a_player_win_the_game`),
     /// and CR 104.2a's last-player win overrides this rule.
     WinGame,
+    /// CR 101.2, 601.3: the player can't begin to cast a spell `spells`
+    /// matches, by any permission; an empty filter is every spell. The
+    /// filter reads only what [`cast_spell_matches`] reads.
+    Cast { spells: Pred },
+}
+
+/// CR 601.3, 601.3e, 708.4: whether a cast prohibition's spell filter
+/// admits `spell`, the characteristics of the proposal's chosen face (the
+/// half, face or Adventure) or its face-down characteristics; `None` for an
+/// atom the filter may not read.
+///
+/// (D) The filter reads only values fixed once the face is chosen (CR
+/// 601.2a), so the cast is offered, begun and refused on one reading and
+/// no later proposal choice (X, a mode, a cost) changes it. Two cast
+/// choices would change these values and both are refused today: bestow
+/// (an Aura enchantment, not a creature, CR 702.103b) and prototype (its
+/// colour, CR 718.3b). Admitting either, or a characteristic change that
+/// reaches a spell off the battlefield (CR 601.3e), first moves the read
+/// after that choice (CR 601.3a, 601.2e).
+pub fn cast_spell_matches(spells: &Pred, spell: &crate::Characteristics) -> Option<bool> {
+    spells.0.iter().try_fold(true, |all, atom| {
+        let matched = match atom {
+            Atom::Type { kind } => spell.has_type(*kind),
+            Atom::NotType { kind } => !spell.has_type(*kind),
+            Atom::AnyType { kinds } => kinds.iter().any(|k| spell.has_type(*k)),
+            Atom::Subtype { subtype } => spell.has_subtype(subtype),
+            Atom::NotSubtype { subtype } => !spell.has_subtype(subtype),
+            Atom::Color { color } => spell.colors.contains(color),
+            Atom::NotColor { color } => !spell.colors.contains(color),
+            Atom::Legendary => spell.legendary,
+            Atom::NotLegendary => !spell.legendary,
+            Atom::Basic => spell.basic,
+            Atom::NotBasic => !spell.basic,
+            Atom::AnyOf { alternatives } if !alternatives.is_empty() => {
+                alternatives.iter().try_fold(false, |any, alternative| {
+                    Some(cast_spell_matches(alternative, spell)? || any)
+                })?
+            }
+            _ => return None,
+        };
+        Some(all && matched)
+    })
+}
+
+/// Whether [`cast_spell_matches`] reads every atom of `spells`: the same
+/// arms, kept beside it.
+pub fn cast_spell_filter_admitted(spells: &Pred) -> bool {
+    spells.0.iter().all(|atom| match atom {
+        Atom::Type { .. }
+        | Atom::NotType { .. }
+        | Atom::AnyType { .. }
+        | Atom::Subtype { .. }
+        | Atom::NotSubtype { .. }
+        | Atom::Color { .. }
+        | Atom::NotColor { .. }
+        | Atom::Legendary
+        | Atom::NotLegendary
+        | Atom::Basic
+        | Atom::NotBasic => true,
+        Atom::AnyOf { alternatives } => {
+            !alternatives.is_empty() && alternatives.iter().all(cast_spell_filter_admitted)
+        }
+        _ => false,
+    })
+}
+
+impl PlayerAction {
+    /// Whether every operand of the action is one its reader reads.
+    pub fn admitted(&self) -> bool {
+        match self {
+            Self::Cast { spells } => cast_spell_filter_admitted(spells),
+            Self::GainLife | Self::LoseLife | Self::LoseGame | Self::WinGame => true,
+        }
+    }
 }
 
 /// CR 101.2: "[players] can't [action]." "Life total can't change" is two
@@ -2276,8 +2348,8 @@ impl crate::StaticAbility {
                     StaticRule::ActivationProhibition(ActivationProhibition {
                         affects, ..
                     }) => on_battlefield && scope_valid(affects, definition, Layer::Ability),
-                    StaticRule::PlayerRestriction(PlayerRestriction { player, .. }) => {
-                        on_battlefield && player_is_bound(player)
+                    StaticRule::PlayerRestriction(PlayerRestriction { player, action }) => {
+                        on_battlefield && player_is_bound(player) && action.admitted()
                     }
                     // CR 614.1a: tokens only multiply in the first tranche;
                     // counter kinds are object counters (CR 122.1).
