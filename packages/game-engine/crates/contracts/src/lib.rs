@@ -1461,7 +1461,7 @@ impl RemoveCounterCost {
         self.kind.admitted()
             && match &self.amount {
                 CounterCostAmount::Fixed(amount) => *amount > Quantity::zero(),
-                CounterCostAmount::Chosen { minimum } => *minimum == Quantity::zero(),
+                CounterCostAmount::Chosen { minimum } => *minimum >= Quantity::zero(),
             }
     }
 }

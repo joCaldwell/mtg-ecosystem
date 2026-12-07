@@ -1031,24 +1031,33 @@ fn cost_terms_select_one_complete_runtime_cost_and_never_drop_a_term() {
 }
 
 #[test]
-fn chosen_source_counter_cost_requires_one_kind_and_an_open_zero_based_range() {
+fn chosen_source_counter_cost_requires_one_kind_and_an_open_range() {
     let cost = |count, from, counter| json!([{"cost":"remove-counters","counter":{"type":counter},"count":count,"from":from}]);
     let chosen = json!({"amount":"chosen","minimum":0});
     let source = json!({"ref":"this","noun":"artifact"});
-    assert_eq!(
-        sourced_costs(cost(chosen.clone(), source.clone(), "charge")).unwrap(),
-        ActivationCost(vec![CostTerm::RemoveSourceCounters {
-            cost: RemoveCounterCost {
-                kind: kir::CounterKind::Named {
-                    name: "charge".into()
+    for minimum in [0, 1, 2] {
+        assert_eq!(
+            sourced_costs(cost(
+                json!({"amount":"chosen","minimum":minimum}),
+                source.clone(),
+                "charge"
+            ))
+            .unwrap(),
+            ActivationCost(vec![CostTerm::RemoveSourceCounters {
+                cost: RemoveCounterCost {
+                    kind: kir::CounterKind::Named {
+                        name: "charge".into()
+                    },
+                    amount: CounterCostAmount::Chosen {
+                        minimum: minimum.into(),
+                    },
                 },
-                amount: CounterCostAmount::Chosen { minimum: 0.into() },
-            },
-        }])
-    );
+            }])
+        );
+    }
     for (count, reason) in [
         (
-            json!({"amount":"chosen","minimum":1}),
+            json!({"amount":"chosen","minimum":-1}),
             "operand:amount:chosen_counter_removal_minimum",
         ),
         (
