@@ -35,17 +35,11 @@ fn catalog(rows: &[&str]) -> Catalog {
 }
 
 fn game(catalog: Catalog, cards: impl FnOnce(Board) -> Board) -> Game {
-    table(catalog, 2, cards)
-}
-
-fn table(catalog: Catalog, seats: u8, cards: impl FnOnce(Board) -> Board) -> Game {
     let mut catalog = catalog;
     catalog
         .definitions
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    let board = Board::new(catalog, "entry-x-witness")
-        .seats(seats)
-        .step(TurnStep::PrecombatMain);
+    let board = Board::new(catalog, "entry-x-witness").step(TurnStep::PrecombatMain);
     Game::new(cards(board).libraries("Island", LIBRARY).prepare())
 }
 
@@ -114,10 +108,11 @@ fn carriers(game: &Game) -> Vec<Option<(StackId, Quantity)>> {
 }
 
 /// Cast Gadwick (card 0) for `x` with `x + 3` Islands, then stop with its
-/// entry trigger on the stack.
-fn cast_gadwick(x: i64, seats: u8) -> (Game, StackId) {
+/// entry trigger on the stack. A `sampled` board also puts `x` Islands on
+/// seat 0's library for search capture.
+fn cast_gadwick(x: i64, sampled: bool) -> (Game, StackId) {
     let lands_needed = usize::try_from(x).unwrap() + 3;
-    let mut game = table(catalog(&[GADWICK]), seats, |board| {
+    let mut game = game(catalog(&[GADWICK]), |board| {
         let mut board = lands(
             board.permanent_or_hand("Gadwick, the Wizened", 0, 0, true),
             "Island",
@@ -125,7 +120,7 @@ fn cast_gadwick(x: i64, seats: u8) -> (Game, StackId) {
         );
         // A scenario keeps no own-draw memory, so search capture reads the
         // drawing seat's library after the draws as its opening library.
-        for _ in 0..if seats == 4 { x } else { 0 } {
+        for _ in 0..if sampled { x } else { 0 } {
             board = board.library_card("Island", 0);
         }
         board
@@ -160,7 +155,7 @@ fn forged_rejects(game: &Game, forge: impl FnOnce(&mut serde_json::Value), expec
 
 #[test]
 fn gadwick_draws_the_x_of_the_spell_that_became_it() {
-    let (mut game, spell) = cast_gadwick(3, 2);
+    let (mut game, spell) = cast_gadwick(3, false);
     assert_eq!(carriers(&game), [Some((spell, 3.into()))]);
     // The pending trigger survives restore in every trace mode, and its
     // carrier and the cast's mana value (CR 202.3e) both bind X.
@@ -187,7 +182,7 @@ fn gadwick_draws_the_x_of_the_spell_that_became_it() {
 
 #[test]
 fn gadwick_cast_for_zero_draws_nothing() {
-    let (mut game, spell) = cast_gadwick(0, 2);
+    let (mut game, spell) = cast_gadwick(0, false);
     assert_eq!(carriers(&game), [Some((spell, Quantity::zero()))]);
     pass_until(&mut game, stack_empty);
     assert_eq!(draws(&game), 0);
@@ -307,7 +302,7 @@ fn a_blinked_gadwick_draws_nothing() {
 /// the sample's own stack ID, and restores it exactly.
 #[test]
 fn a_sampled_world_keeps_the_entry_x() {
-    let (mut game, _) = cast_gadwick(3, 4);
+    let (mut game, _) = cast_gadwick(3, true);
     pass_until(&mut game, stack_empty);
     let witness = SearchWorldWitness::new(&game);
     let island = oracle_id(&game.prepared.catalog, "Island");

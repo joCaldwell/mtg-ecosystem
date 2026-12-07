@@ -41,9 +41,7 @@ fn modal_board(definitions: impl IntoIterator<Item = Definition>) -> Board {
     catalog
         .definitions
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    Board::new(catalog, "modal-double-faced")
-        .step(TurnStep::PrecombatMain)
-        .seats(2)
+    Board::new(catalog, "modal-double-faced").step(TurnStep::PrecombatMain)
 }
 
 fn view(game: &Game, seat: u8) -> Observation {
@@ -93,6 +91,7 @@ fn modal_double_faced_land_choice_uses_one_land_play_and_resets_on_bounce() {
             .permanent_or_hand("Boomerang", 0, 0, true)
             .permanent_or_hand("Island", 0, 0, false)
             .permanent_or_hand("Island", 0, 0, false)
+            .empty_libraries()
             .prepare(),
     );
     let hand = Driver::object(&game, 0);
@@ -194,6 +193,7 @@ fn modal_double_faced_entry_payment_uses_the_chosen_land() {
         let mut game = Game::new(
             board(&[WITCH])
                 .permanent_or_hand("Witch Enchanter", 0, 0, true)
+                .empty_libraries()
                 .prepare(),
         );
         let card = Driver::object(&game, 0);
@@ -261,6 +261,7 @@ fn modal_double_faced_front_spell_and_back_land_have_distinct_zone_characteristi
         board(&[ONDU, FLORAHEDRON])
             .permanent_or_hand("Ondu Inversion", 0, 0, true)
             .permanent_or_hand("Tangled Florahedron", 0, 0, true)
+            .empty_libraries()
             .prepare(),
     );
     let land = Driver::object(&game, 1);
@@ -329,10 +330,10 @@ fn a_graveyard_spell_filter_reads_the_proposed_face() {
     let mut game = Game::new(
         Board::new(catalog, "graveyard-spell-face")
             .step(TurnStep::PrecombatMain)
-            .seats(2)
             .permanent_or_hand("Liliana, Untouched by Death", 0, 0, false)
             .card("Stone Rain", 0, 0, graveyard)
             .permanent_or_hand("Swamp", 0, 0, false)
+            .empty_libraries()
             .prepare(),
     );
     let card = Driver::object(&game, 1);
@@ -369,6 +370,7 @@ fn modal_double_faced_cast_choice_uses_the_selected_spell_and_cost() {
             .permanent_or_hand("Forest", 1, 1, false)
             .permanent_or_hand("Island", 0, 0, false)
             .permanent_or_hand("Island", 0, 0, false)
+            .empty_libraries()
             .prepare(),
     );
     let hand = Driver::object(&game, 0);
@@ -434,6 +436,7 @@ fn modal_double_faced_permanent_spell_enters_with_the_cast_face() {
             .permanent_or_hand("Stone Rain", 0, 0, true)
             .permanent_or_hand("Forest", 0, 0, false)
             .permanent_or_hand("Forest", 0, 0, false)
+            .empty_libraries()
             .prepare(),
     );
     let card = Driver::object(&game, 0);
@@ -489,6 +492,7 @@ fn modal_double_faced_snapshot_rejects_impossible_face_state() {
             .permanent_or_hand("Brightclimb Pathway", 0, 0, true)
             .permanent_or_hand("Forest", 0, 0, false)
             .card("Stone Rain", 0, 0, Zone::Graveyard { owner: PlayerId(0) })
+            .empty_libraries()
             .prepare(),
     );
     for (id, zone, message) in [

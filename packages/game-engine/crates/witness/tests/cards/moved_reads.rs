@@ -67,7 +67,6 @@ fn board(records: &[&str]) -> Board {
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
     Board::new(catalog, "e1-moved-reads")
         .step(TurnStep::PrecombatMain)
-        .seats(2)
         .seed([11; 32])
 }
 
@@ -199,6 +198,7 @@ fn copied_fling_keeps_its_original_paid_object() {
             .permanent_or_hand("Mountain", 0, 0, false)
             .permanent_or_hand("Island", 0, 0, false)
             .permanent_or_hand("Island", 0, 0, false)
+            .empty_libraries()
             .prepare(),
     );
     let bears = Driver::object(&g, 2);

@@ -49,7 +49,6 @@ fn board_with(definitions: Vec<Definition>) -> Board {
     catalog.validate().unwrap();
     Board::new(catalog, "per-player")
         .step(TurnStep::PrecombatMain)
-        .seats(2)
         .seed([37; 32])
 }
 

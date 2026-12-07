@@ -118,12 +118,12 @@ fn revelry_damages_the_destroyed_permanents_last_controller() {
         let mut g = Game::new(
             Board::new(catalog, "ref-salience")
                 .step(TurnStep::PrecombatMain)
-                .seats(3)
                 .seed([7; 32])
                 .permanent_or_hand("Destructive Revelry", 0, 0, true)
                 .permanent_or_hand("Sol Ring", 1, 2, false)
                 .permanent_or_hand("Mountain", 0, 0, false)
                 .permanent_or_hand("Forest", 0, 0, false)
+                .empty_libraries()
                 .prepare(),
         );
         let life = |g: &Game| -> Vec<Quantity> {
@@ -174,7 +174,6 @@ fn empath_puts_the_revealed_creature_card_into_its_hand() {
                 .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
             let mut board = Board::new(catalog, "ref-salience")
                 .step(TurnStep::PrecombatMain)
-                .seats(2)
                 .seed([7; 32])
                 .permanent_or_hand("Llanowar Empath", 0, 0, true);
             for _ in 0..4 {

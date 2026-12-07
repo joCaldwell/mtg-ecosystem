@@ -34,6 +34,7 @@ fn prepared() -> Prepared {
         .permanent_or_hand("Mountain", 0, 0, false)
         .permanent_or_hand("Hardened Scales", 0, 0, false)
         .permanent_or_hand("Doubling Season", 0, 0, false)
+        .empty_libraries()
         .prepare()
 }
 

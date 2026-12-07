@@ -149,6 +149,7 @@ fn the_policy_answers_zero_targets_and_the_rules_minimum_x() {
         .permanent_or_hand("By Force", 0, 0, true)
         .permanent_or_hand("Mountain", 0, 0, false)
         .permanent_or_hand("Sol Ring", 1, 1, false)
+        .empty_libraries()
         .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     let catalog = g.prepared.catalog.clone();
@@ -179,6 +180,7 @@ fn the_policy_answers_zero_targets_and_the_rules_minimum_x() {
             0,
             Zone::Graveyard { owner: PlayerId(0) },
         )
+        .empty_libraries()
         .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     let catalog = g.prepared.catalog.clone();

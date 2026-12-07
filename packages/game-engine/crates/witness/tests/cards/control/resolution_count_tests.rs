@@ -64,7 +64,6 @@ fn game_with(definition: Definition, setup: Setup<'_>) -> (Game, Vec<u32>) {
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
     let mut b = Board::new(catalog, "r5-resolution-count-witness")
         .step(TurnStep::PrecombatMain)
-        .seats(2)
         .permanent_or_hand(&name, 0, 0, true);
     for card in setup.hand {
         b = b.permanent_or_hand(card, 0, 0, true);

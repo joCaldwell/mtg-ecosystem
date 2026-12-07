@@ -40,9 +40,7 @@ fn board(cards: &[&str]) -> Board {
     catalog
         .definitions
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    Board::new(catalog, "counted-conditions")
-        .seats(4)
-        .step(TurnStep::PrecombatMain)
+    Board::new(catalog, "counted-conditions").step(TurnStep::PrecombatMain)
 }
 
 fn pass_until(game: &mut Game, stop: impl Fn(&Game, &Decision<Rules>) -> bool) -> Decision<Rules> {

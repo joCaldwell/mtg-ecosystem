@@ -222,7 +222,6 @@ fn mana_template_ignores_a_face_down_cards_physical_static_text() {
         let mut g = game(
             dragon_board(Board::new(catalog.clone(), "mana-template-face-down"))
                 .step(TurnStep::PrecombatMain)
-                .seats(4)
                 .permanent_or_hand("Alloy Animist", 0, 0, false)
                 .permanent_or_hand("Forest", 0, 0, false)
                 .permanent_or_hand("Forest", 0, 0, false)

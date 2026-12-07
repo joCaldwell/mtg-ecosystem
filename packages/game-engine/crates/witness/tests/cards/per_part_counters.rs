@@ -118,7 +118,6 @@ fn watched(kinds: &[CounterKind], cards: &[(&str, Zone)]) -> Game {
     catalog.validate().unwrap();
     let mut board = Board::new(catalog, "per-part-counters")
         .step(TurnStep::PrecombatMain)
-        .seats(2)
         .permanent_or_hand("Sol Ring", 0, 0, false);
     for &(name, zone) in cards {
         board = board.card(name, 0, 0, zone);

@@ -654,6 +654,7 @@ fn a_read_of_an_exiled_commander_sees_it_before_the_return_check() {
             event: None,
             announced_x: false,
             single_cost_object: false,
+            chosen_counter_removal: false,
         },
     )
     .unwrap();

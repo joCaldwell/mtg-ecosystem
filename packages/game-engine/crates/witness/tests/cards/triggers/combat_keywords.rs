@@ -82,7 +82,6 @@ fn exalted_instances_each_pump_the_creature_attacking_alone() {
                 &[IGNOBLE_HIERARCH, NOBLE_HIERARCH, CATHEDRAL_OF_WAR],
                 TurnStep::BeginningCombat,
             )
-            .seats(4)
             .permanent_or_hand("Grizzly Bears", 0, 0, false)
             .permanent_or_hand("Ignoble Hierarch", 0, 0, false)
             .permanent_or_hand("Cathedral of War", 0, 0, false)
@@ -161,8 +160,11 @@ fn cor4_exalted_keeps_a_land_that_turns_face_up_before_resolution() {
     let land = Driver::object(&g, 0);
     assert_eq!(power_toughness(&g, land), pt(2, 2));
 
+    // Seat 0's next turn, after seats 1-3's.
     drive(&mut g, &[], |g| {
-        g.state.rules.turn.number == 3 && matches!(g.state.rules.frame, Frame::Priority)
+        g.state.rules.turn.number == 5
+            && g.state.rules.active == Some(PlayerId(0))
+            && matches!(g.state.rules.frame, Frame::Priority)
     });
     declare(&mut g, &[(land, PlayerId(1))]);
     assert_eq!(triggers_of(&g, Driver::object(&g, 1)), 1);
@@ -276,7 +278,6 @@ fn check_combat_actuals(doubled: bool) {
     let prepared = prepare(
         Board::new(catalog, "e3-lifelink-replacement")
             .step(TurnStep::BeginningCombat)
-            .seats(2)
             .permanent_or_hand("Speaker of the Heavens", 0, 0, false)
             .permanent_or_hand("Vampire Nighthawk", 0, 0, false)
             .permanent_or_hand("Cat Collector", 0, 0, false)
@@ -443,7 +444,6 @@ fn dethrone_counts_only_an_attack_on_the_player_with_the_most_life() {
         let mut g = Game::with_trace(
             prepare(
                 board(&[GRENZOS_CUTTHROAT], TurnStep::BeginningCombat)
-                    .seats(4)
                     .life(PlayerId(2), Quantity::from(30))
                     .permanent_or_hand("Grenzo's Cutthroat", 0, 0, false),
             ),
@@ -540,7 +540,6 @@ fn afflict_makes_the_blocking_defender_lose_life() {
     let mut g = Game::with_trace(
         prepare(
             board(&[KHENRA_ETERNAL], TurnStep::BeginningCombat)
-                .seats(4)
                 .permanent_or_hand("Khenra Eternal", 0, 0, false)
                 .permanent_or_hand("Khenra Eternal", 0, 0, false)
                 .permanent_or_hand("Grizzly Bears", 2, 2, false),
@@ -602,7 +601,6 @@ fn melee_counts_each_opponent_attacked_this_combat() {
         let mut g = Game::with_trace(
             prepare(
                 board(&[DEPUTIZED_PROTESTER], TurnStep::BeginningCombat)
-                    .seats(4)
                     .permanent_or_hand("Deputized Protester", 0, 0, false)
                     .permanent_or_hand("Grizzly Bears", 0, 0, false),
             ),
@@ -698,7 +696,6 @@ fn becomes_blocked_defending_player_discards() {
     let mut g = Game::with_trace(
         prepare(
             board(&[ALLEY_GRIFTERS], TurnStep::BeginningCombat)
-                .seats(4)
                 .permanent_or_hand("Alley Grifters", 0, 0, false)
                 .permanent_or_hand("Grizzly Bears", 2, 2, false)
                 .permanent_or_hand("Island", 2, 2, true)
@@ -755,7 +752,6 @@ fn melee_counts_players_and_not_their_planeswalkers() {
         let mut g = Game::with_trace(
             prepare(
                 board(&[DEPUTIZED_PROTESTER, jace], TurnStep::BeginningCombat)
-                    .seats(3)
                     .permanent_or_hand("Deputized Protester", 0, 0, false)
                     .permanent_or_hand("Jace Beleren", 1, 1, false)
                     .permanent_or_hand("Grizzly Bears", 0, 0, false),

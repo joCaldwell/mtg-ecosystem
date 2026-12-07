@@ -51,9 +51,7 @@ fn board(records: &[&str]) -> Board {
         .definitions
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
     catalog.validate().unwrap();
-    Board::new(catalog, "r5-activation-cost-witness")
-        .step(TurnStep::PrecombatMain)
-        .seats(2)
+    Board::new(catalog, "r5-activation-cost-witness").step(TurnStep::PrecombatMain)
 }
 
 fn game(b: Board) -> Game {

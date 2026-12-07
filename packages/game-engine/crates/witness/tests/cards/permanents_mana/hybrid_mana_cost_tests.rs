@@ -33,9 +33,7 @@ fn board_with(cards: &[(&str, u8)], hand: &[&str]) -> Game {
     catalog
         .definitions
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    let mut board = Board::new(catalog, "special-mana-filter-land")
-        .step(TurnStep::PrecombatMain)
-        .seats(2);
+    let mut board = Board::new(catalog, "special-mana-filter-land").step(TurnStep::PrecombatMain);
     for (name, seat) in cards {
         board = board.permanent_or_hand(name, *seat, *seat, false);
     }
@@ -255,7 +253,6 @@ fn filter_land_output_is_not_free_funding_for_a_chosen_cost() {
             .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
         let mut board = Board::new(catalog, "special-mana-chosen-funding")
             .step(TurnStep::PrecombatMain)
-            .seats(2)
             .permanent_or_hand("Pegasus Refuge", 0, 0, false)
             .permanent_or_hand("Island", 0, 0, true);
         for land in lands {

@@ -374,7 +374,7 @@ fn cor4_a_noncreature_source_gains_indestructible_and_publishes_its_keywords() {
     // CR 613.1f: the Wall can gain an ability as an enchantment. It also
     // keeps the flying that Leap granted when it was a legal creature target.
     let mut g = with(
-        board(&[AMARANTHINE_WALL, ONE_WITH_THE_STARS, DISENCHANT, LEAP]).seats(2),
+        board(&[AMARANTHINE_WALL, ONE_WITH_THE_STARS, DISENCHANT, LEAP]),
         &[
             ("Amaranthine Wall", 0, false),
             ("One with the Stars", 0, true),
@@ -490,7 +490,7 @@ fn a_self_pump_takes_effect_when_its_source_later_becomes_a_creature() {
 #[test]
 fn lane4_land_allowance_preserves_main_phase_limits_and_expires() {
     let mut g = with(
-        board(&[EXPLORE]).seats(2),
+        board(&[EXPLORE]),
         &[
             ("Explore", 0, true),
             ("Forest", 0, true),

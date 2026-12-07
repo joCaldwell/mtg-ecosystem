@@ -973,6 +973,7 @@ fn frame_context(
             Reason::ManaCostChoices
             | Reason::ChooseModes
             | Reason::AnnounceX
+            | Reason::CounterRemovalCost { .. }
             | Reason::Targets { .. }
             | Reason::Mana { .. }
             | Reason::SpendMana { .. }

@@ -1186,6 +1186,7 @@ fn begin_spell_announcement(
         cost_lock: None,
         selected_additional_costs: None,
         x: None,
+        counter_removal: None,
         death_controller: None,
         sacrificed: None,
         sacrificed_set: vec![],

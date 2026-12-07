@@ -50,9 +50,7 @@ fn catalog() -> Catalog {
 }
 
 fn board_with(catalog: Catalog) -> Board {
-    Board::new(catalog, "payment-advice")
-        .step(TurnStep::PrecombatMain)
-        .seats(2)
+    Board::new(catalog, "payment-advice").step(TurnStep::PrecombatMain)
 }
 
 fn board() -> Board {
@@ -230,6 +228,7 @@ fn confirmed_payment_advice_uses_fresh_offers_until_the_same_spell_is_paid() {
             .permanent_or_hand("Forest", 0, 0, false)
             .permanent_or_hand("Island", 0, 0, false)
             .permanent_or_hand("Gilded Lotus", 0, 0, false)
+            .empty_libraries()
             .prepare(),
     );
     let priority = read(&mut game, 0);
@@ -339,6 +338,7 @@ fn advice_ignores_unseen_hand_library_and_face_down_identities() {
                 .permanent_or_hand("Island", 1, 1, false)
                 .library_card(first, 0)
                 .library_card(second, 0)
+                .empty_libraries()
                 .prepare(),
         );
         let card = Driver::object(&game, 0);
@@ -379,6 +379,7 @@ fn advice_declines_offered_land_under_blood_moon() {
             .permanent_or_hand("Forest", 0, 0, false)
             .permanent_or_hand("Island", 0, 0, false)
             .permanent_or_hand("Blood Moon", 1, 1, false)
+            .empty_libraries()
             .prepare(),
     );
     mutation(&mut game, 0, 1, [Color::G, Color::U]);
@@ -427,7 +428,7 @@ fn payment_advice_declines_mana_grants_after_ability_loss_and_on_face_down_objec
             .permanent_or_hand("Forest", 0, 0, false)
             .permanent_or_hand("Forest", 0, 0, false)
             .permanent_or_hand("Island", 0, 0, false);
-        let mut game = Game::new(fixture.prepare());
+        let mut game = Game::new(fixture.empty_libraries().prepare());
         let subject = if face_down {
             let card = Driver::object(&game, 2);
             Driver::action(&mut game, Action::CastFaceDown { card });
@@ -476,6 +477,7 @@ fn payment_advice_declines_a_copy_with_a_public_oracle_id() {
             .permanent_or_hand("Gilded Lotus", 0, 0, false)
             .permanent_or_hand("Forest", 0, 0, false)
             .permanent_or_hand("Island", 0, 0, false)
+            .empty_libraries()
             .prepare(),
     );
     // The private projection fixture is a token copy that exposes printed identity.
@@ -518,6 +520,7 @@ fn payment_advice_declines_multiplication_and_an_opponents_child() {
                 .permanent_or_hand("Biomass Mutation", 0, 0, true)
                 .permanent_or_hand("Simic Growth Chamber", 0, 0, false)
                 .permanent_or_hand(name, controller, controller, false)
+                .empty_libraries()
                 .prepare(),
         );
         mutation(&mut game, 0, 1, [Color::G, Color::U]);
@@ -638,6 +641,7 @@ fn nested_filter_payment_stays_manual_and_unwinding_does_not_pay_the_spell() {
             .permanent_or_hand("Biomass Mutation", 0, 0, true)
             .permanent_or_hand("Flooded Grove", 0, 0, false)
             .permanent_or_hand("Forest", 0, 0, false)
+            .empty_libraries()
             .prepare(),
     );
     mutation(&mut game, 0, 1, [Color::G, Color::U]);
@@ -777,6 +781,7 @@ fn activation_payment_has_no_unfinished_spell_join() {
         board()
             .permanent_or_hand("Azure Mage", 0, 0, false)
             .permanent_or_hand("Island", 0, 0, false)
+            .empty_libraries()
             .prepare(),
     );
     let view = read(&mut game, 0);
@@ -816,6 +821,7 @@ fn other_seats_battlefield_rules_are_screened_but_off_board_rules_do_not_functio
                     .permanent_or_hand("Forest", 0, 0, false)
                     .permanent_or_hand("Island", 0, 0, false)
                     .card(name, 1, 1, zone)
+                    .empty_libraries()
                     .prepare(),
             );
             mutation(&mut game, 0, 0, [Color::G, Color::U]);
@@ -864,6 +870,7 @@ fn other_seats_public_granted_tap_trigger_prevents_a_preview() {
             .permanent_or_hand("Island", 0, 0, false)
             .permanent_or_hand("Cryptolith Rite", 1, 1, false)
             .permanent_or_hand("Grizzly Bears", 1, 1, false)
+            .empty_libraries()
             .prepare(),
     );
     mutation(&mut game, 0, 0, [Color::G, Color::U]);

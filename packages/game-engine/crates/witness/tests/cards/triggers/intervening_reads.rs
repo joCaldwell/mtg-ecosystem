@@ -16,7 +16,6 @@ fn haunting_board(cards: &[&str]) -> Board {
     let mut definitions = compiled(&[EMERGENT_HAUNTING], true);
     definitions.extend(compiled(cards, false));
     Board::new(catalog_with(definitions), "emergent-haunting-source-read")
-        .seats(4)
         .step(TurnStep::PrecombatMain)
         .permanent_or_hand("Emergent Haunting", 0, 0, false)
 }

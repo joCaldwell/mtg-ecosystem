@@ -55,7 +55,7 @@ pub(super) fn prepared(empty: bool, commander: bool) -> Prepared {
             }
         }
     }
-    board.prepare()
+    board.empty_libraries().prepare()
 }
 pub(super) fn settle(g: &mut Game) -> Decision<Rules> {
     for _ in 0..500 {

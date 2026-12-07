@@ -39,7 +39,7 @@ const HAND: Zone = Zone::Hand { owner: PlayerId(1) };
 const GRAVEYARD: Zone = Zone::Graveyard { owner: PlayerId(1) };
 
 fn four(cards: &[&str]) -> Board {
-    board(cards).seats(4)
+    board(cards)
 }
 
 fn target_player(g: &mut Game, player: u8) {
@@ -79,7 +79,7 @@ fn hand_inspections_and_effect_discard_hide_physical_card_order() {
                 fixture = fixture.card(name, 1, 1, HAND);
             }
             fixture = fixture.permanent_or_hand("Geth's Grimoire", 0, 0, false);
-            let mut game = Game::new(fixture.prepare());
+            let mut game = Game::new(fixture.empty_libraries().prepare());
             Driver::cast(&mut game, CardId(0));
             target_player(&mut game, 1);
             Driver::pay(&mut game, &(1..=cost).collect::<Vec<_>>());
@@ -149,6 +149,7 @@ fn distress_discards_the_chosen_nonland_card() {
             .permanent_or_hand("Swamp", 0, 0, false)
             .card("Forest", 1, 1, HAND)
             .card("Grizzly Bears", 1, 1, HAND)
+            .empty_libraries()
             .prepare(),
         TraceMode::Detailed,
     );
@@ -235,6 +236,7 @@ fn duress_offers_only_noncreature_nonland_cards() {
             .card("Grizzly Bears", 1, 1, HAND)
             .card("Distress", 1, 1, HAND)
             .card("Castigate", 1, 1, HAND)
+            .empty_libraries()
             .prepare(),
         TraceMode::Detailed,
     );
@@ -277,6 +279,7 @@ fn distress_over_a_hand_of_lands_asks_nothing() {
             .permanent_or_hand("Swamp", 0, 0, false)
             .permanent_or_hand("Swamp", 0, 0, false)
             .card("Forest", 1, 1, HAND)
+            .empty_libraries()
             .prepare(),
         TraceMode::Detailed,
     );
@@ -297,6 +300,7 @@ fn castigate_exiles_the_chosen_card() {
             .permanent_or_hand("Swamp", 0, 0, false)
             .card("Forest", 1, 1, HAND)
             .card("Grizzly Bears", 1, 1, HAND)
+            .empty_libraries()
             .prepare(),
         TraceMode::Detailed,
     );
@@ -325,7 +329,7 @@ fn extortion_over(hand: &[&str]) -> Game {
     for card in hand {
         board = board.card(card, 1, 1, HAND);
     }
-    let mut g = Game::with_trace(board.prepare(), TraceMode::Detailed);
+    let mut g = Game::with_trace(board.empty_libraries().prepare(), TraceMode::Detailed);
     Driver::cast(&mut g, CardId(0));
     target_player(&mut g, 1);
     Driver::pay(&mut g, &[1, 2, 3, 4, 5]);
@@ -447,7 +451,7 @@ fn thrull_surgeon_discards_one_privately_chosen_card() {
     for card in ["Forest", "Island", "Plains"] {
         board = board.card(card, 1, 1, HAND);
     }
-    let mut g = Game::with_trace(board.prepare(), TraceMode::Detailed);
+    let mut g = Game::with_trace(board.empty_libraries().prepare(), TraceMode::Detailed);
     let object = Driver::object(&g, 0);
     Driver::action(
         &mut g,

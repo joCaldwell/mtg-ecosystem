@@ -83,7 +83,7 @@ fn draw_instruction_settles_before_individual_draw_attempts() {
         for _ in 0..library_count {
             board = board.card("Island", 0, 0, Zone::Library { owner: p });
         }
-        let mut game = Game::with_trace(board.prepare(), TraceMode::Detailed);
+        let mut game = Game::with_trace(board.empty_libraries().prepare(), TraceMode::Detailed);
         game.actual_journal = Some(Box::default());
         let target = if target_player {
             TargetEntity::Player { player: p }
@@ -166,6 +166,7 @@ fn life_gain_quantity_replacement_settles_mana_ability_gain_once() {
                 .step(TurnStep::PrecombatMain)
                 .permanent_or_hand("Pristine Talisman", 0, 0, false)
                 .permanent_or_hand("Grizzly Bears", controller, controller, false)
+                .empty_libraries()
                 .prepare(),
             TraceMode::Detailed,
         );
@@ -393,10 +394,8 @@ fn catalog(records: &[&str]) -> Catalog {
     catalog
 }
 
-fn board(records: &[&str], seats: u8) -> Board {
-    Board::new(catalog(records), "e2-replacements")
-        .step(TurnStep::PrecombatMain)
-        .seats(seats)
+fn board(records: &[&str]) -> Board {
+    Board::new(catalog(records), "e2-replacements").step(TurnStep::PrecombatMain)
 }
 
 fn checked(g: &Game) {
@@ -494,7 +493,7 @@ fn counter_lineage(
 /// 1 × 2 + 1 = 3. The choice suspends the resolution unwritten and replays
 /// it, recoverably at every quantum and in every trace mode.
 fn scales_and_season(scales_first: bool) -> (Game, ActualJournal) {
-    let p = board(&[BATTLEGROWTH, HARDENED_SCALES, DOUBLING_SEASON], 2)
+    let p = board(&[BATTLEGROWTH, HARDENED_SCALES, DOUBLING_SEASON])
         .permanent_or_hand("Battlegrowth", 0, 0, true)
         .permanent_or_hand("Forest", 0, 0, false)
         .permanent_or_hand("Grizzly Bears", 0, 0, false)
@@ -590,7 +589,7 @@ fn scales_and_season_order_gives_four_or_three() {
 /// apply in instance order without a question: 1 × 2 × 2 = 4.
 #[test]
 fn commuting_multipliers_apply_without_a_choice() {
-    let p = board(&[BATTLEGROWTH, CORPSEJACK_MENACE, BRANCHING_EVOLUTION], 2)
+    let p = board(&[BATTLEGROWTH, CORPSEJACK_MENACE, BRANCHING_EVOLUTION])
         .permanent_or_hand("Battlegrowth", 0, 0, true)
         .permanent_or_hand("Forest", 0, 0, false)
         .permanent_or_hand("Grizzly Bears", 0, 0, false)
@@ -619,7 +618,7 @@ fn commuting_multipliers_apply_without_a_choice() {
 /// entering spell is the choice's subject.
 #[test]
 fn entry_counters_on_a_card_are_replaced() {
-    let p = board(&[FAITHFUL_WATCHDOG, HARDENED_SCALES, DOUBLING_SEASON], 2)
+    let p = board(&[FAITHFUL_WATCHDOG, HARDENED_SCALES, DOUBLING_SEASON])
         .permanent_or_hand("Faithful Watchdog", 0, 0, true)
         .permanent_or_hand("Forest", 0, 0, false)
         .permanent_or_hand("Plains", 0, 0, false)
@@ -653,7 +652,7 @@ fn entry_counters_on_a_card_are_replaced() {
 /// a turn-based action and is not doubled.
 #[test]
 fn saga_entry_lore_is_doubled_but_its_turn_based_lore_is_not() {
-    let p = board(&[HISTORY_OF_BENALIA, DOUBLING_SEASON], 2)
+    let p = board(&[HISTORY_OF_BENALIA, DOUBLING_SEASON])
         .permanent_or_hand("History of Benalia", 0, 0, true)
         .permanent_or_hand("Plains", 0, 0, false)
         .permanent_or_hand("Plains", 0, 0, false)
@@ -714,7 +713,7 @@ fn saga_entry_lore_is_doubled_but_its_turn_based_lore_is_not() {
 /// own invocation and lineage.
 #[test]
 fn doubled_token_cohorts_are_per_invocation() {
-    let p = board(&[RAISE_THE_ALARM, PARALLEL_LIVES, ANOINTED_PROCESSION], 2)
+    let p = board(&[RAISE_THE_ALARM, PARALLEL_LIVES, ANOINTED_PROCESSION])
         .permanent_or_hand("Raise the Alarm", 0, 0, true)
         .permanent_or_hand("Raise the Alarm", 0, 0, true)
         .permanent_or_hand("Plains", 0, 0, false)
@@ -787,7 +786,7 @@ fn doubled_token_cohorts_are_per_invocation() {
 /// made: two Soldiers would fit, the doubled four do not (no partial group).
 #[test]
 fn an_oversized_replaced_creation_allocates_nothing() {
-    let p = board(&[RAISE_THE_ALARM, PARALLEL_LIVES], 2)
+    let p = board(&[RAISE_THE_ALARM, PARALLEL_LIVES])
         .permanent_or_hand("Raise the Alarm", 0, 0, true)
         .permanent_or_hand("Plains", 0, 0, false)
         .permanent_or_hand("Plains", 0, 0, false)
@@ -860,20 +859,17 @@ fn loyalty(g: &Game, card: u32) -> Quantity {
 /// +2; a resolving proliferate is an effect and puts two.
 #[test]
 fn doubling_season_doubles_effects_but_not_a_loyalty_cost() {
-    let p = board(
-        &[super::planeswalker::JACE, DOUBLING_SEASON, CONTENTIOUS_PLAN],
-        2,
-    )
-    .permanent_or_hand("Jace Beleren", 0, 0, true)
-    .permanent_or_hand("Contentious Plan", 0, 0, true)
-    .permanent_or_hand("Island", 0, 0, false)
-    .permanent_or_hand("Island", 0, 0, false)
-    .permanent_or_hand("Island", 0, 0, false)
-    .permanent_or_hand("Island", 0, 0, false)
-    .permanent_or_hand("Island", 0, 0, false)
-    .permanent_or_hand("Doubling Season", 0, 0, false)
-    .libraries("Island", 8)
-    .prepare();
+    let p = board(&[super::planeswalker::JACE, DOUBLING_SEASON, CONTENTIOUS_PLAN])
+        .permanent_or_hand("Jace Beleren", 0, 0, true)
+        .permanent_or_hand("Contentious Plan", 0, 0, true)
+        .permanent_or_hand("Island", 0, 0, false)
+        .permanent_or_hand("Island", 0, 0, false)
+        .permanent_or_hand("Island", 0, 0, false)
+        .permanent_or_hand("Island", 0, 0, false)
+        .permanent_or_hand("Island", 0, 0, false)
+        .permanent_or_hand("Doubling Season", 0, 0, false)
+        .libraries("Island", 8)
+        .prepare();
     let mut g = Game::with_trace(p, TraceMode::Detailed);
     Driver::cast(&mut g, CardId(0));
     Driver::pay(&mut g, &[2, 3, 4]);
@@ -923,15 +919,12 @@ fn doubling_season_doubles_effects_but_not_a_loyalty_cost() {
 /// the order defers no input, and the chosen permanent is kept.
 #[test]
 fn a_choice_after_the_last_pick_replays_the_kernel_placement() {
-    let p = board(
-        &[
-            BATTLEGROWTH,
-            CONTENTIOUS_PLAN,
-            HARDENED_SCALES,
-            DOUBLING_SEASON,
-        ],
-        2,
-    )
+    let p = board(&[
+        BATTLEGROWTH,
+        CONTENTIOUS_PLAN,
+        HARDENED_SCALES,
+        DOUBLING_SEASON,
+    ])
     .permanent_or_hand("Battlegrowth", 0, 0, true)
     .permanent_or_hand("Contentious Plan", 0, 0, true)
     .permanent_or_hand("Forest", 0, 0, false)
@@ -983,7 +976,7 @@ fn a_choice_after_the_last_pick_replays_the_kernel_placement() {
 /// the same group and their own lineage (CR 122.6, 608.2b).
 #[test]
 fn a_target_group_placement_is_one_event() {
-    let p = board(&[GIRD_FOR_BATTLE, HARDENED_SCALES], 2)
+    let p = board(&[GIRD_FOR_BATTLE, HARDENED_SCALES])
         .permanent_or_hand("Gird for Battle", 0, 0, true)
         .permanent_or_hand("Plains", 0, 0, false)
         .permanent_or_hand("Grizzly Bears", 0, 0, false)
@@ -1030,7 +1023,7 @@ fn a_target_group_placement_is_one_event() {
 /// partial group: the forged fault keeps the pre-step state.
 #[test]
 fn a_target_group_asks_per_member_and_commits_once() {
-    let p = board(&[GIRD_FOR_BATTLE, HARDENED_SCALES, DOUBLING_SEASON], 2)
+    let p = board(&[GIRD_FOR_BATTLE, HARDENED_SCALES, DOUBLING_SEASON])
         .permanent_or_hand("Gird for Battle", 0, 0, true)
         .permanent_or_hand("Plains", 0, 0, false)
         .permanent_or_hand("Grizzly Bears", 0, 0, false)
@@ -1115,7 +1108,7 @@ fn a_target_group_asks_per_member_and_commits_once() {
 }
 
 fn gird_at_two_players(active_replacements: bool, reverse: bool) -> (Game, [ObjectId; 2]) {
-    let mut board = board(&[GIRD_FOR_BATTLE, HARDENED_SCALES, DOUBLING_SEASON], 4)
+    let mut board = board(&[GIRD_FOR_BATTLE, HARDENED_SCALES, DOUBLING_SEASON])
         .permanent_or_hand("Gird for Battle", 0, 0, true)
         .permanent_or_hand("Plains", 0, 0, false)
         .permanent_or_hand("Grizzly Bears", 0, 0, false)
@@ -1217,15 +1210,12 @@ fn a_concession_rebuilds_a_suspended_order_and_restores() {
 /// two copies, each entering with 3 + 1 counters.
 #[test]
 fn entry_counters_on_a_token_are_replaced() {
-    let p = board(
-        &[
-            FAITHFUL_WATCHDOG,
-            WAKE_THE_REFLECTIONS,
-            HARDENED_SCALES,
-            PARALLEL_LIVES,
-        ],
-        2,
-    )
+    let p = board(&[
+        FAITHFUL_WATCHDOG,
+        WAKE_THE_REFLECTIONS,
+        HARDENED_SCALES,
+        PARALLEL_LIVES,
+    ])
     .permanent_or_hand("Wake the Reflections", 0, 0, true)
     .permanent_or_hand("Plains", 0, 0, false)
     .permanent_or_hand("Faithful Watchdog", 0, 0, false)
@@ -1283,7 +1273,7 @@ fn entry_counters_on_a_token_are_replaced() {
 /// no decision, no candidate and nothing of the suspended resolution.
 #[test]
 fn a_pending_order_is_private_to_its_chooser() {
-    let p = board(&[BATTLEGROWTH, HARDENED_SCALES, DOUBLING_SEASON], 4)
+    let p = board(&[BATTLEGROWTH, HARDENED_SCALES, DOUBLING_SEASON])
         .permanent_or_hand("Battlegrowth", 0, 0, true)
         .permanent_or_hand("Forest", 0, 0, false)
         .permanent_or_hand("Grizzly Bears", 0, 0, false)
@@ -1356,7 +1346,7 @@ fn named_entry_counters_and_exact_cost_rollback() {
     };
     for (raw, name) in [(VIVID_GROVE, "Vivid Grove"), (VIVID_MEADOW, "Vivid Meadow")] {
         let mut g = Game::new(
-            board(&[raw, DOUBLING_SEASON], 2)
+            board(&[raw, DOUBLING_SEASON])
                 .permanent_or_hand(name, 0, 0, true)
                 .permanent_or_hand("Doubling Season", 0, 0, false)
                 .libraries("Island", 6)
@@ -1371,7 +1361,7 @@ fn named_entry_counters_and_exact_cost_rollback() {
     }
 
     let mut g = Game::new(
-        board(&[TENDO_ICE_BRIDGE, DOUBLING_SEASON], 2)
+        board(&[TENDO_ICE_BRIDGE, DOUBLING_SEASON])
             .permanent_or_hand("Tendo Ice Bridge", 0, 0, true)
             .permanent_or_hand("Colossal Dreadmaw", 0, 0, true)
             .permanent_or_hand("Doubling Season", 0, 0, false)
@@ -1448,7 +1438,7 @@ fn chosen_creature_type_mana_can_only_pay_the_linked_purchase() {
         (CAVERN_OF_SOULS, "Cavern of Souls", "Llanowar Elves", true),
     ] {
         let mut g = Game::new(
-            board(&[raw], 4)
+            board(&[raw])
                 .permanent_or_hand(land, 0, 0, true)
                 .permanent_or_hand(spell, 0, 0, true)
                 .libraries("Island", 6)
@@ -1577,7 +1567,7 @@ fn public_value_links_and_board_counts_compile_whole_cards() {
         );
     }
     let mut g = Game::new(
-        board(&[HALL_OF_TRIUMPH], 2)
+        board(&[HALL_OF_TRIUMPH])
             .permanent_or_hand("Hall of Triumph", 0, 0, true)
             .permanent_or_hand("Grizzly Bears", 0, 0, false)
             .permanent_or_hand("Grizzly Bears", 1, 1, false)
@@ -1604,7 +1594,7 @@ fn public_value_links_and_board_counts_compile_whole_cards() {
     assert_recoverable((&g).into());
 
     let mut g = Game::new(
-        board(&[SOL_GRAIL], 2)
+        board(&[SOL_GRAIL])
             .permanent_or_hand("Sol Grail", 0, 0, true)
             .permanent_or_hand("Plains", 0, 0, false)
             .permanent_or_hand("Plains", 0, 0, false)
@@ -1645,7 +1635,7 @@ fn entry_and_cost_neighbours_reject_at_a_located_boundary() {
 
 #[test]
 fn counted_entry_uses_the_incoming_controllers_prior_board() {
-    let mut b = board(&[SQUAD_CAPTAIN, GATEKEEPER_GARGOYLE], 2)
+    let mut b = board(&[SQUAD_CAPTAIN, GATEKEEPER_GARGOYLE])
         .permanent_or_hand("Squad Captain", 0, 0, true)
         .permanent_or_hand("Gatekeeper Gargoyle", 0, 0, true)
         .permanent_or_hand("Grizzly Bears", 0, 0, false)

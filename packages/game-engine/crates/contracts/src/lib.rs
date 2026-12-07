@@ -1398,16 +1398,43 @@ impl ModalSpell {
         Ok(folded)
     }
 }
-/// CR 118.3, 122.1, 602.2b: remove exactly this many counters from the source.
+/// CR 118.3, 122.1, 602.2b: remove this many counters of one kind from the source.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RemoveCounterCost {
     pub kind: kir::CounterKind,
-    pub amount: Quantity,
+    pub amount: CounterCostAmount,
+}
+
+/// CR 107.1c, 601.2b, 602.2b: a variable removal count is announced as
+/// part of the activation. The fixed case retains its quantity encoding.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(untagged, deny_unknown_fields)]
+pub enum CounterCostAmount {
+    Fixed(Quantity),
+    Chosen { minimum: Quantity },
+}
+impl CounterCostAmount {
+    pub fn minimum(&self) -> &Quantity {
+        match self {
+            Self::Fixed(amount) | Self::Chosen { minimum: amount } => amount,
+        }
+    }
+
+    pub fn fixed(&self) -> Option<&Quantity> {
+        match self {
+            Self::Fixed(amount) => Some(amount),
+            Self::Chosen { .. } => None,
+        }
+    }
 }
 impl RemoveCounterCost {
-    pub(crate) fn valid(&self) -> bool {
-        self.kind.admitted() && self.amount > Quantity::zero()
+    pub(crate) fn valid(&self, immediate: bool) -> bool {
+        self.kind.admitted()
+            && match &self.amount {
+                CounterCostAmount::Fixed(amount) => *amount > Quantity::zero(),
+                CounterCostAmount::Chosen { minimum } => !immediate && *minimum == Quantity::zero(),
+            }
     }
 }
 /// CR 106.1, 106.4: the mana added by one resolving instruction.

@@ -94,10 +94,9 @@ pub(crate) fn is_mana_activation(ability: &ast::Ability) -> Result<bool, Failure
 
 const ALL_COLORS: [Color; 5] = [Color::W, Color::U, Color::B, Color::R, Color::G];
 
-/// CR 602.1a: the cost names the source, one counter kind and a positive
-/// fixed number. "Remove a counter" of any kind (CR 122.1), a count of X
-/// or "all" (CR 107.3a) and counters distributed among several permanents
-/// reject by name.
+/// CR 107.1c, 601.2b, 602.1a: the cost names the source and one counter kind.
+/// A chosen count is announced at activation. Other variable forms and
+/// counters distributed among several permanents are separate costs.
 pub(crate) fn lower_remove_counter_cost(
     cost: &ast::CostRemoveCounters,
 ) -> Result<RemoveCounterCost, Failure> {
@@ -119,8 +118,21 @@ pub(crate) fn lower_remove_counter_cost(
             "source counter removal of a variable count",
         ));
     };
-    let count = fixed_count(count)
-        .ok_or_else(|| unsupported("cost", "source counter removal of a variable count"))?;
+    let amount = match count.as_ref() {
+        ast::Amount::Chosen(chosen) if chosen.maximum.is_some() => {
+            return Err(operand("amount", "chosen_counter_removal_maximum"));
+        }
+        ast::Amount::Chosen(chosen) if chosen.minimum == 0 => CounterCostAmount::Chosen {
+            minimum: Quantity::zero(),
+        },
+        ast::Amount::Chosen(_) => {
+            return Err(operand("amount", "chosen_counter_removal_minimum"));
+        }
+        count => CounterCostAmount::Fixed(Quantity::from(i64::from(
+            fixed_count(count)
+                .ok_or_else(|| unsupported("cost", "source counter removal of a variable count"))?,
+        ))),
+    };
     if distributed.is_some() {
         return Err(unsupported("cost", "distributed source counter removal"));
     }
@@ -129,10 +141,10 @@ pub(crate) fn lower_remove_counter_cost(
         ast::ObjectRef::This(_) => crate::references::names_source(from),
         _ => false,
     };
-    if source && count > 0 {
+    if source && amount.fixed().is_none_or(|count| count > &Quantity::zero()) {
         return Ok(RemoveCounterCost {
             kind: crate::operands::object_counter_kind(&counter.r#type)?,
-            amount: Quantity::from(i64::from(count)),
+            amount,
         });
     }
     Err(unsupported("cost", "unsupported source counter removal"))
@@ -804,6 +816,12 @@ pub(crate) fn lower_mana_ability(
             .retain(|term| !matches!(term, CostTerm::Mana { cost } if *cost == zero_cost()));
     }
     let sacrifices = costs.has_source_object_cost(ChosenCostAction::Sacrifice);
+    if costs.chosen_counter_removal().is_some() {
+        return Err(unsupported(
+            "cost",
+            "chosen counter removal for immediate mana",
+        ));
+    }
     if !costs.taps_source() && costs.removed_counters().is_some() {
         if costs.mana().is_some()
             || !hybrid_mana.is_empty()

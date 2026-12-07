@@ -74,7 +74,7 @@ fn activation_funding_projection_matches_shared_quotes() {
         } else {
             b
         };
-        let mut g = Game::new(b.prepare());
+        let mut g = Game::new(b.empty_libraries().prepare());
         expect(&mut g, 0, Reason::Priority);
         let projection = activation_funding(&g, 0);
         assert_eq!(projection, expected);
@@ -85,6 +85,7 @@ fn activation_funding_projection_matches_shared_quotes() {
         board(&[(QUAGMIRE_DRUID, Some(Tiers::EXECUTES))])
             .permanent_or_hand("Quagmire Druid", 0, 0, false)
             .permanent_or_hand("Glorious Anthem", 1, 1, false)
+            .empty_libraries()
             .prepare(),
     );
     expect(&mut druid, 0, Reason::Priority);
@@ -125,7 +126,7 @@ fn activation_funding_projection_matches_shared_quotes() {
         } else {
             b
         };
-        let mut g = Game::new(b.prepare());
+        let mut g = Game::new(b.empty_libraries().prepare());
         if restricted {
             let hawker = Driver::object(&g, 2);
             Driver::action(&mut g, Action::ActivateMana { object: hawker });
@@ -179,7 +180,7 @@ fn cast_funding_projection_matches_shared_quotes() {
                 .permanent_or_hand("Grizzly Bears", 0, 0, false)
                 .permanent_or_hand("Forest", 0, 0, true);
             let b = (0..lands).fold(b, |b, _| b.permanent_or_hand(land, 0, 0, false));
-            let mut g = Game::new(b.prepare());
+            let mut g = Game::new(b.empty_libraries().prepare());
             expect(&mut g, 0, Reason::Priority);
             let card = handle(&g, 0);
             let quote = g.quote_cast_cost(PlayerId(0), &card, None).unwrap();

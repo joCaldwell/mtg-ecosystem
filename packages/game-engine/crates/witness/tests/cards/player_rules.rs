@@ -81,7 +81,7 @@ fn board(cards: &[(&str, u8, bool)]) -> Board {
 }
 
 fn game(board: Board) -> Game {
-    let mut g = Game::with_trace(board.prepare(), TraceMode::Detailed);
+    let mut g = Game::with_trace(board.empty_libraries().prepare(), TraceMode::Detailed);
     Driver::request(&mut g, u64::MAX);
     checked(&g);
     g

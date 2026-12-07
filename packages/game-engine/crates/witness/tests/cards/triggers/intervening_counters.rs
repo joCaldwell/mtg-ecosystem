@@ -49,7 +49,6 @@ fn quest_board(accept: i64) -> Game {
         false,
     ));
     let mut setup = board_with(definitions, TurnStep::PrecombatMain)
-        .seats(4)
         .permanent_or_hand("Quest for the Nihil Stone", 0, 0, false)
         .permanent_or_hand("Mind Rot", 0, 0, true)
         .permanent_or_hand("Karn's Bastion", 0, 0, false)
@@ -240,7 +239,6 @@ fn promising_duskmage_reads_its_departure_counter_after_restore() {
         let mut g = Game::with_trace(
             prepare(
                 board_with(definitions, TurnStep::PrecombatMain)
-                    .seats(4)
                     .permanent_or_hand("Promising Duskmage", 0, 0, false)
                     .permanent_or_hand("Murder", 0, 0, true)
                     .permanent_or_hand("River Heralds' Boon", 0, 0, true)

@@ -201,7 +201,8 @@ struct Counts {
     unless: usize,
     limit: usize,
     unbounded_targets: usize,
-    /// CR 608.2d: "any number of [objects]" chosen as the step resolves.
+    /// CR 601.2b, 608.2d: "any number of" chosen in an announcement or
+    /// as a step resolves.
     unbounded_choices: usize,
     duration: usize,
     /// CR 614.1a, 615.10: the replacement or prevention's event clause.
@@ -359,6 +360,16 @@ impl Carriers {
                     if chosen.up_to.is_none()
                         && matches!(&*chosen.count, ast::Amount::Chosen(count)
                             if count.minimum == 0 && count.maximum.is_none()) =>
+                {
+                    unbounded_choices.insert(format!("{path}/count"));
+                }
+                // CR 107.1c, 601.2b, 602.2b: a chosen removal count
+                // carries the unbounded choice printed in the cost.
+                ast::AbilityNode::Cost(ast::Cost::RemoveCounters(removal))
+                    if matches!(removal.count.as_ref(),
+                        ast::CostRemoveCountersCount::Amount(count)
+                        if matches!(count.as_ref(), ast::Amount::Chosen(chosen)
+                            if chosen.minimum == 0 && chosen.maximum.is_none())) =>
                 {
                     unbounded_choices.insert(format!("{path}/count"));
                 }

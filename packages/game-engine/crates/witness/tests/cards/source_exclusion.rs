@@ -38,7 +38,7 @@ const MIRACULOUS_RECOVERY: &str = record!("cea73a4b-e10a-4517-a92b-24a08321009f"
 const TOILS: &str = record!("a50be01d-821f-4fdc-b12a-4a1a76432a21");
 const TWINCAST: &str = record!("8f878efc-850f-43d2-a6fe-5ea8d1dd5afb");
 
-/// A two-seat main-phase board whose catalog adds `cards`, each lowered
+/// A main-phase board whose catalog adds `cards`, each lowered
 /// from frozen source with `Executes` qualification.
 fn board(cards: &[&str]) -> Board {
     let mut catalog = FixtureCatalog::Witness.get().clone();
@@ -58,9 +58,7 @@ fn board(cards: &[&str]) -> Board {
     catalog
         .definitions
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    Board::new(catalog, "source-exclusion")
-        .step(TurnStep::PrecombatMain)
-        .seats(2)
+    Board::new(catalog, "source-exclusion").step(TurnStep::PrecombatMain)
 }
 
 fn lands(mut board: Board, name: &str, count: usize) -> Board {
@@ -128,7 +126,7 @@ fn aetherjacket_keeps_the_announced_source_identity_after_sacrifice() {
         .permanent_or_hand("Aetherjacket", 0, 0, false)
         .permanent_or_hand("Sol Ring", 1, 1, false)
         .permanent_or_hand("Miraculous Recovery", 0, 0, true);
-    let mut g = Game::new(lands(board, "Plains", 7).prepare());
+    let mut g = Game::new(lands(board, "Plains", 7).empty_libraries().prepare());
     let source = object(&g, 0);
     let ring = object(&g, 1);
     let targets = activate_first(&mut g, source);
@@ -174,6 +172,7 @@ fn torch_courier_excludes_itself_and_grants_haste_to_its_target() {
         board(&[TORCH_COURIER])
             .permanent_or_hand("Torch Courier", 0, 0, false)
             .permanent_or_hand("Grizzly Bears", 0, 0, false)
+            .empty_libraries()
             .prepare(),
     );
     let source = object(&g, 0);
@@ -199,7 +198,7 @@ fn imperial_aerosaur_pumps_and_grants_flying_to_one_other_creature() {
         .permanent_or_hand("Imperial Aerosaur", 0, 0, true)
         .permanent_or_hand("Grizzly Bears", 0, 0, false)
         .permanent_or_hand("Grizzly Bears", 1, 1, false);
-    let mut g = Game::new(lands(board, "Plains", 4).prepare());
+    let mut g = Game::new(lands(board, "Plains", 4).empty_libraries().prepare());
     Driver::cast(&mut g, CardId(0));
     Driver::pay(&mut g, &[3, 4, 5, 6]);
     let targets = settle(&mut g);
@@ -223,6 +222,7 @@ fn manifold_key_excludes_the_noncreature_source_and_untaps_another_artifact() {
         board(&[MANIFOLD_KEY])
             .permanent_or_hand("Manifold Key", 0, 0, false)
             .permanent_or_hand("Sol Ring", 0, 0, false)
+            .empty_libraries()
             .prepare(),
     );
     let key = object(&g, 0);
@@ -269,6 +269,7 @@ fn gravity_negator_announces_the_other_creature_before_optional_payment() {
         let mut g = Game::new(
             negator_board()
                 .permanent_or_hand("Grizzly Bears", 1, 1, false)
+                .empty_libraries()
                 .prepare(),
         );
         let bears = object(&g, 2);
@@ -304,7 +305,7 @@ fn gravity_negator_announces_the_other_creature_before_optional_payment() {
 /// CR 603.3d, 608.2b: missing or illegal sole targets prevent a payment choice.
 #[test]
 fn gravity_negator_never_offers_payment_without_a_legal_target() {
-    let mut empty = Game::new(negator_board().prepare());
+    let mut empty = Game::new(negator_board().empty_libraries().prepare());
     declare_negator_attack(&mut empty);
     assert_eq!(Driver::request(&mut empty, 1).reason, Reason::Priority);
     assert!(empty.state.rules.stack.is_empty());
@@ -316,6 +317,7 @@ fn gravity_negator_never_offers_payment_without_a_legal_target() {
             .permanent_or_hand("Grizzly Bears", 1, 1, false)
             .permanent_or_hand("Unsummon", 1, 1, true)
             .permanent_or_hand("Island", 1, 1, false)
+            .empty_libraries()
             .prepare(),
     );
     let bears = object(&g, 2);
@@ -348,7 +350,7 @@ fn toils_copy_rejects_duplicate_targets_and_keeps_an_illegal_original_slot() {
         .permanent_or_hand("Grizzly Bears", 1, 1, false)
         .permanent_or_hand("Sol Ring", 1, 1, false)
         .permanent_or_hand("Forest", 1, 1, false);
-    let mut g = Game::new(lands(board, "Island", 6).prepare());
+    let mut g = Game::new(lands(board, "Island", 6).empty_libraries().prepare());
     let bears = object(&g, 3);
     let ring = object(&g, 4);
     let forest = object(&g, 5);
@@ -464,7 +466,7 @@ fn shrieking_mogg_taps_every_creature_but_itself() {
         .permanent_or_hand("Shrieking Mogg", 0, 0, true)
         .permanent_or_hand("Llanowar Elves", 0, 0, false)
         .permanent_or_hand("Colossal Dreadmaw", 1, 1, false);
-    let mut g = Game::new(lands(board, "Mountain", 2).prepare());
+    let mut g = Game::new(lands(board, "Mountain", 2).empty_libraries().prepare());
     g.actual_journal = Some(Box::default());
     Driver::cast(&mut g, CardId(0));
     Driver::pay(&mut g, &[3, 4]);
@@ -501,6 +503,7 @@ fn novablast_wurm_destroys_every_other_creature() {
             .permanent_or_hand("Novablast Wurm", 0, 0, false)
             .permanent_or_hand("Llanowar Elves", 0, 0, false)
             .permanent_or_hand("Grizzly Bears", 1, 1, false)
+            .empty_libraries()
             .prepare(),
     );
     attack(&mut g, &[0], no_choice);
@@ -529,7 +532,7 @@ fn yaroks_wavecrasher_offers_only_another_creature_you_control() {
         .permanent_or_hand("Llanowar Elves", 0, 0, false)
         .permanent_or_hand("Grizzly Bears", 0, 0, false)
         .permanent_or_hand("Colossal Dreadmaw", 1, 1, false);
-    let mut g = Game::new(lands(board, "Island", 4).prepare());
+    let mut g = Game::new(lands(board, "Island", 4).empty_libraries().prepare());
     Driver::cast(&mut g, CardId(0));
     Driver::pay(&mut g, &[4, 5, 6, 7]);
     let d = settle(&mut g);
@@ -572,7 +575,7 @@ fn havengul_skaab_never_returns_itself() {
     let alone = board(&[SKAAB])
         .permanent_or_hand("Havengul Skaab", 0, 0, false)
         .permanent_or_hand("Grizzly Bears", 1, 1, false);
-    let mut g = Game::new(alone.prepare());
+    let mut g = Game::new(alone.empty_libraries().prepare());
     attack(&mut g, &[0], no_choice);
     assert_eq!(zone(&g, 0), Zone::Battlefield);
     assert_eq!(zone(&g, 1), Zone::Battlefield);
@@ -582,7 +585,7 @@ fn havengul_skaab_never_returns_itself() {
         .permanent_or_hand("Havengul Skaab", 0, 0, false)
         .permanent_or_hand("Llanowar Elves", 0, 0, false)
         .permanent_or_hand("Grizzly Bears", 1, 1, false);
-    let mut g = Game::new(paired.prepare());
+    let mut g = Game::new(paired.empty_libraries().prepare());
     let elves = object(&g, 1);
     attack(&mut g, &[0], |g, d| {
         assert_eq!(d.candidates, vec![Candidate::Object { object: elves }]);
@@ -609,6 +612,7 @@ fn goblin_piledriver_counts_only_other_attacking_goblins() {
         board(&cards)
             .permanent_or_hand("Goblin Piledriver", 0, 0, false)
             .permanent_or_hand("Goblin Piledriver", 0, 0, false)
+            .empty_libraries()
             .prepare(),
     );
     attack(&mut g, &[0, 1], no_choice);
@@ -620,6 +624,7 @@ fn goblin_piledriver_counts_only_other_attacking_goblins() {
         board(&cards)
             .permanent_or_hand("Goblin Piledriver", 0, 0, false)
             .permanent_or_hand("Goblin Piledriver", 0, 0, false)
+            .empty_libraries()
             .prepare(),
     );
     attack(&mut alone, &[0], no_choice);
@@ -636,6 +641,7 @@ fn kavu_mauler_counts_only_other_attacking_kavu() {
             .permanent_or_hand("Kavu Mauler", 0, 0, false)
             .permanent_or_hand("Kavu Mauler", 0, 0, false)
             .permanent_or_hand("Kavu Mauler", 0, 0, false)
+            .empty_libraries()
             .prepare(),
     );
     attack(&mut g, &[0, 1], no_choice);
@@ -656,6 +662,7 @@ fn fervent_charge_pumps_each_attacking_creature_it_names() {
             .permanent_or_hand("Llanowar Elves", 0, 0, false)
             .permanent_or_hand("Grizzly Bears", 0, 0, false)
             .permanent_or_hand("Isamaru, Hound of Konda", 0, 0, false)
+            .empty_libraries()
             .prepare(),
     );
     attack(&mut g, &[1, 2], no_choice);
@@ -674,6 +681,7 @@ fn vile_deacon_pumps_itself_by_every_cleric() {
             .permanent_or_hand("Vile Deacon", 0, 0, false)
             .permanent_or_hand("Soul's Attendant", 0, 0, false)
             .permanent_or_hand("Soul's Attendant", 1, 1, false)
+            .empty_libraries()
             .prepare(),
     );
     attack(&mut g, &[0], no_choice);

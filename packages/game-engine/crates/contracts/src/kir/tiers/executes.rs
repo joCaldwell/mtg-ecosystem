@@ -216,6 +216,7 @@ fn program(
         announced_x,
         false,
         false,
+        false,
         in_combat,
     )
 }
@@ -228,6 +229,7 @@ fn validate_program(
     announced_x: bool,
     modal: bool,
     single_cost_object: bool,
+    chosen_counter_removal: bool,
     in_combat: bool,
 ) -> Result<(), String> {
     if p.functioning_zone != FunctioningZone::Stack
@@ -302,6 +304,7 @@ fn validate_program(
         event,
         announced_x,
         single_cost_object,
+        chosen_counter_removal,
     };
     // CR 608.2c, n: the resolving spell's own shuffle completes the
     // invocation when its source leaves the stack.
@@ -1001,6 +1004,14 @@ fn activated(d: &Definition, a: &ActivatedAbility) -> Result<(), String> {
     if !a.cost.validate_terms(a.functioning_zone, false) {
         return cell("cost", "activation_terms");
     }
+    if a.cost.chosen_counter_removal().is_some()
+        && (a.cost.has_source_object_cost(ChosenCostAction::Sacrifice)
+            || a.cost
+                .chosen()
+                .is_some_and(|cost| cost.action == ChosenCostAction::Sacrifice))
+    {
+        return cell("cost", "competing_cost_result");
+    }
     if a.cost.loyalty().is_some()
         && (d.characteristics.kind != CardKind::Planeswalker
             || a.program.timing != SpellTiming::MainPhase)
@@ -1208,6 +1219,7 @@ fn activated(d: &Definition, a: &ActivatedAbility) -> Result<(), String> {
                 a.x_mana_cost,
                 false,
                 super::activation_cost_object(a),
+                a.cost.chosen_counter_removal().is_some(),
                 a.only_in_combat(),
             )?;
         }
@@ -2311,6 +2323,7 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
                     d.x_mana_cost,
                     d.modal_spell.is_some(),
                     super::spell_cost_object(variant),
+                    false,
                     false,
                 )?;
             }
