@@ -358,11 +358,14 @@ mod tests {
 
     #[test]
     fn an_exhausted_funding_search_preserves_the_offer() {
-        let prepared = Board::new(FixtureCatalog::Base.get().clone(), "chosen-funding-limit")
-            .permanent_or_hand("Plains", 0, 0, false)
-            .permanent_or_hand("Plains", 0, 0, true)
-            .empty_libraries()
-            .prepare();
+        let prepared = Board::new(
+            FixtureCatalog::Witness.get().clone(),
+            "chosen-funding-limit",
+        )
+        .permanent_or_hand("Plains", 0, 0, false)
+        .permanent_or_hand("Plains", 0, 0, true)
+        .empty_libraries()
+        .prepare();
         let txn = RulesTxn::new(prepared);
         let cost = ChosenObjectCost {
             action: Discard,
