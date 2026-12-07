@@ -44,6 +44,7 @@ mod pending_death_watches;
 mod pending_step_watches;
 mod performed_reflexives;
 mod resolution_triggers;
+mod resolving_damage_sources;
 mod resolving_life_gain;
 mod self_entry_mana;
 mod simultaneous_occurrences;

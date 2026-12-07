@@ -517,6 +517,8 @@ fn validate_trigger_branch(
             if let Some(appearance) = match_source {
                 txn.validate_fact_identity(appearance)?;
                 if appearance.object != fact.object
+                    || appearance.zone != Zone::Battlefield
+                    || appearance.zone != fact.zone
                     || appearance.owner != fact.owner
                     || appearance.default_controller != fact.default_controller
                     || appearance.controller.0 >= 4

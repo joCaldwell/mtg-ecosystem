@@ -92,6 +92,7 @@ mod subtype_pump;
 mod target_operands;
 mod token_controllers;
 mod token_creation;
+mod token_entry;
 mod transform_adventure;
 mod triggers;
 mod turn_history;
