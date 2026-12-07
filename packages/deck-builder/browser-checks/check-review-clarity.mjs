@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { chromium } from "playwright-core";
 import { COLOR_NAMES, WUBRG } from "../../multiverse/web/src/mtg/manaSymbols.ts";
 import { formatPrice } from "../../multiverse/web/src/domain/price.ts";
-import { BROWSER_ARGS, VIEWPORTS, axe, newContext, opt, originArg, scrollUntilVisible, settle, shoot, watchPage } from "./lib/browser.mjs";
+import { BROWSER_ARGS, VIEWPORTS, axe, newContext, opt, originArg, scrollUntilVisible, settle, shoot, watchPage, closeBrowser } from "./lib/browser.mjs";
 
 const origin = originArg("http://127.0.0.1:8854");
 const out = opt("out");
@@ -178,5 +178,5 @@ try {
   await context.close();
   console.log("PASS: review clarity (inbox proposal/forecast/reject, collection colour scale, review j/k, mixed Maybe provenance).");
 } finally {
-  await browser.close();
+  await closeBrowser(browser);
 }

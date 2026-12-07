@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
-import { BROWSER_ARGS, VIEWPORTS, axe, newContext, opt, originArg, settle, shoot, watchPage } from "./lib/browser.mjs";
+import { BROWSER_ARGS, VIEWPORTS, axe, newContext, opt, originArg, settle, shoot, watchPage, closeBrowser } from "./lib/browser.mjs";
 
 const origin = originArg("http://127.0.0.1:8830");
 const out = opt("out");
@@ -244,5 +244,5 @@ try {
   assert.deepEqual((await api("/api/decks/2")).state, before, "all workspace checks are read-only");
   console.log("PASS: deck workspace (export scope, search invalidation, desktop/tablet selection, sidebar collapse).");
 } finally {
-  await browser.close();
+  await closeBrowser(browser);
 }

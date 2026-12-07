@@ -7,13 +7,14 @@
 import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
 import { chromium } from 'playwright-core';
-import { opt, originArg, stubExternal } from './lib/browser.mjs';
+import { opt, originArg, stubExternal, closeBrowser } from './lib/browser.mjs';
 
 const base = originArg('http://127.0.0.1:8830');
 const OUT = opt('out');
 if (OUT) mkdirSync(OUT, { recursive: true });
 const api = async (deck) => (await (await fetch(`${base}/api/decks/${deck}/playtest`, { headers: { Cookie: 'checks_user=1' } })).json()).playtest;
 const browser = await chromium.launch({ headless: true });
+try {
 // Fixture deck with no game yet (seed.json: kinnan).
 for (const [w, h, deck] of OUT ? [[1440, 900, 3], [1280, 800, 4]] : [[1440, 900, 3]]) {
   assert.equal(await api(deck), null, `deck ${deck} has no game yet`);
@@ -92,5 +93,5 @@ for (const [w, h, deck] of OUT ? [[1440, 900, 3], [1280, 800, 4]] : [[1440, 900,
   assert.deepEqual(errors, []);
   await context.close();
 }
-await browser.close();
+} finally { await closeBrowser(browser); }
 console.log('PASS: the first visit deals with no dialog; the opening row switches the rule, re-picking saves nothing, and it leaves on Keep; New game closes a library search in another tab and undoes to the game it replaced; Settings shows the rule locked.');

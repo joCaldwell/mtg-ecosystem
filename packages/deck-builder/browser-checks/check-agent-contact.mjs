@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright-core';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
-import { originArg, stubExternal } from './lib/browser.mjs';
+import { originArg, stubExternal, closeBrowser } from './lib/browser.mjs';
 
 const base = originArg('http://127.0.0.1:8879');
 const browser = await chromium.launch({ headless: true });
@@ -54,5 +54,5 @@ try {
 } finally {
   if (credential) await api(`/api/settings/tokens/${credential.credential.id}`, 'DELETE');
   await client.close();
-  await browser.close();
+  await closeBrowser(browser);
 }

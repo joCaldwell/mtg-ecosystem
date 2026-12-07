@@ -1,7 +1,7 @@
 // Browser contracts for shared primitives against a disposable loopback fixture.
 import assert from "node:assert/strict";
 import { chromium, firefox, webkit } from "playwright-core";
-import { originArg, stubExternal } from "./lib/browser.mjs";
+import { originArg, stubExternal, closeBrowser } from "./lib/browser.mjs";
 
 const origin = originArg("http://127.0.0.1:8872");
 const browserIndex = process.argv.indexOf("--browser");
@@ -212,4 +212,4 @@ try {
     await context.close();
   }
   console.log(`Modern primitive checks passed (${passed.length}). ${browserName} ${browser.version()}`);
-} finally { await browser.close(); }
+} finally { await closeBrowser(browser); }

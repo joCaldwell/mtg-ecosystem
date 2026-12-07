@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { chromium } from 'playwright-core';
 import { Database } from '../src/sqlite.ts';
 import { CHECKS_ROOT } from './lib/paths.mjs';
-import { originArg, stubExternal } from './lib/browser.mjs';
+import { originArg, stubExternal, closeBrowser } from './lib/browser.mjs';
 import { join } from 'node:path';
 
 const base = originArg('http://127.0.0.1:8879');
@@ -110,6 +110,6 @@ try {
   assert.deepEqual(errors, []);
   console.log('PASS: multi-tab focus, hidden owner, compare-and-clear, stale/expired sidebar, scoped deck/memory updates, and retry after a committed response was lost.');
 } finally {
-  await context.close(); await browser.close();
+  await closeBrowser(browser);
   if (created) await api('/api/decks/' + created, 'DELETE');
 }

@@ -10,7 +10,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { chromium } from 'playwright-core';
 import { CHECKS_ROOT } from './lib/paths.mjs';
-import { BROWSER_ARGS, VIEWPORTS, newContext, opt, originArg, watchPage, settle, scrollUntilVisible, shoot } from './lib/browser.mjs';
+import { BROWSER_ARGS, VIEWPORTS, newContext, opt, originArg, watchPage, settle, scrollUntilVisible, shoot, closeBrowser } from './lib/browser.mjs';
 
 const origin = originArg('http://127.0.0.1:8871');
 const out = opt('out');
@@ -305,4 +305,4 @@ try {
   assert.deepEqual(after.cards, before.cards, 'Card assignments are restored');
   if (out) writeFileSync(join(out, 'qa.json'), JSON.stringify({ results }, null, 2) + '\n');
   console.log('check-selects passed');
-} finally { await browser.close(); }
+} finally { await closeBrowser(browser); }
