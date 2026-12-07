@@ -556,6 +556,8 @@ pub(crate) struct Scope {
     pub(crate) floor: Floor,
     /// CR 603.7c: the enclosing instruction whose result this ability captured.
     pub(crate) captured_result: Option<u32>,
+    /// CR 603.7c: the enclosing event role captured by this delayed ability.
+    pub(crate) captured_event_object: Option<kir::EventObjectRole>,
 }
 
 /// CR 603.2: the roles a trigger's lowered event pattern supplies to its
@@ -568,6 +570,7 @@ pub(crate) struct Scope {
 pub(crate) struct EventRoles {
     players: u16,
     objects: u16,
+    battlefield_objects: u16,
     source_objects: u16,
     amount: Option<kir::EventAmountRole>,
 }
@@ -579,9 +582,13 @@ impl EventRoles {
             .filter(|&role| pattern.supplies_player(role))
             .fold(0, |bits, role| bits | (1 << role as u16));
         let mut objects = 0;
+        let mut battlefield_objects = 0;
         let mut source_objects = 0;
         for role in kir::EventObjectRole::ALL {
             let bit = 1 << role as u16;
+            if pattern.supplies_battlefield_object(role) {
+                battlefield_objects |= bit;
+            }
             if pattern.supplies_object(role) {
                 objects |= bit;
                 if pattern
@@ -595,6 +602,7 @@ impl EventRoles {
         Self {
             players,
             objects,
+            battlefield_objects,
             source_objects,
             amount: pattern
                 .supplies_amount(kir::EventAmountRole::Occurrence)
@@ -608,6 +616,10 @@ impl EventRoles {
 
     pub(crate) fn supplies_object(self, role: kir::EventObjectRole) -> bool {
         self.objects & (1 << role as u16) != 0
+    }
+
+    pub(crate) fn supplies_battlefield_object(self, role: kir::EventObjectRole) -> bool {
+        self.battlefield_objects & (1 << role as u16) != 0
     }
 
     pub(crate) fn source_object(self, role: kir::EventObjectRole) -> bool {

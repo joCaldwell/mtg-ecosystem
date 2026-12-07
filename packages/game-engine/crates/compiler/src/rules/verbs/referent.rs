@@ -229,6 +229,13 @@ pub(super) fn pronoun(
         return Ok(Some(set));
     }
     match object {
+        ast::ObjectRef::It(_) | ast::ObjectRef::That(_)
+            if cx.captured_event_object.is_some_and(|role| {
+                references::object(object).and_then(|entry| entry.event_object_role()) == Some(role)
+            }) =>
+        {
+            Ok(Some(SetExpr::Captured {}))
+        }
         ast::ObjectRef::It(_) | ast::ObjectRef::That(_) | ast::ObjectRef::Them(_)
             if cx.captured_result.is_some_and(|producer| {
                 references::objects_result_instruction(object) == Some(producer as usize)
