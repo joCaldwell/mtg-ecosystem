@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { resolve, join } from 'node:path';
 import { chromium } from 'playwright-core';
-import { opt, originArg, stubExternal } from './lib/browser.mjs';
+import { opt, originArg, stubExternal, closeBrowser } from './lib/browser.mjs';
 
 const origin = originArg('http://127.0.0.1:8862');
 const out = opt('out') ? resolve(opt('out')) : null;
@@ -158,5 +158,5 @@ try {
   if (out) writeFileSync(join(out, 'report.json'), JSON.stringify({ status: 'failed', checks, error: String(error) }, null, 2) + '\n');
   throw error;
 } finally {
-  await browser.close();
+  await closeBrowser(browser);
 }

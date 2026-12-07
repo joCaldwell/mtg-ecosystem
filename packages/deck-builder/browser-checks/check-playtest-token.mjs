@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
 import { chromium } from 'playwright-core';
 import { expandView } from '../src/playtest/lean.ts';
-import { originArg, stubExternal } from './lib/browser.mjs';
+import { originArg, stubExternal, closeBrowser } from './lib/browser.mjs';
 
 const base = originArg('http://127.0.0.1:8830');
 const DECK = Number(process.env.CHECKS_DECK ?? 2);
@@ -184,5 +184,5 @@ try {
   }
   console.log('check-playtest-token: ok');
 } finally {
-  await browser.close();
+  await closeBrowser(browser);
 }

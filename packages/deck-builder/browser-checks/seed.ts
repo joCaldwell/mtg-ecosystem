@@ -4,10 +4,12 @@
 //
 //   sh scripts/engine-env.sh node packages/deck-builder/browser-checks/seed.ts
 //
-// writes <CHECKS_ROOT>/seed/ (seed.db, seed.json) and <CHECKS_ROOT>/long-notes/
-// (seed.db, seed.json, coverage.json), each replaced whole, and caches the card
-// database under <CHECKS_ROOT>/cache/ (lib/cards.ts). Nothing else under
-// CHECKS_ROOT is touched.
+// builds the pair seed/ (seed.db, seed.json) and long-notes/ (seed.db,
+// seed.json, coverage.json) in a folder only this process writes, then puts
+// that folder in place with one rename at the name lib/paths.mjs gives it
+// (seedPaths). A pair already there is reused, and a build that fails or is
+// stopped leaves nothing at that name. The card database is cached by
+// lib/cards.ts. Seeds and card databases unused for two days are deleted.
 //
 // Card facts, prices and the token catalog come from lib/cards.ts. Everything
 // else is built through the capability layer: the owner's own actions as a UI
@@ -15,9 +17,9 @@
 // activity and attribution are what a real session leaves. Time and randomness
 // are fixed (lib/determinism.ts), so the same inputs give the same seeds.
 
-import { CHECKS_ROOT } from "./lib/paths.mjs";
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { privateName, publish, pruneSeeds, seedPaths } from "./lib/paths.mjs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { DatabaseSync, backup } from "node:sqlite";
 import { FROZEN_NOW, RealDate, installClock, installRandom, installSqliteClock, setNow } from "./lib/determinism.ts";
@@ -28,14 +30,22 @@ const FIXTURES = join(PKG, "test", "fixtures", "moxfield");
 /** Lists the seed corrects; the import samples under test/fixtures stay as they are. */
 const DECKS = join(HERE, "fixtures", "decks");
 const started = performance.now();
-const CACHE = join(CHECKS_ROOT, "cache");
-const BASE = join(CHECKS_ROOT, "seed");
-const LONG_NOTES = join(CHECKS_ROOT, "long-notes");
-const partial = (dir: string) => `${dir}.partial`;
-const OUT = join(partial(BASE), "seed.db");
+const TARGET = seedPaths().dir;
+if (existsSync(TARGET)) {
+  console.log(JSON.stringify({ seeds: TARGET, reused: true }));
+  process.exit(0);
+}
+const PARTIAL = privateName(TARGET);
+const BASE = join(PARTIAL, "seed");
+const LONG_NOTES = join(PARTIAL, "long-notes");
+const OUT = join(BASE, "seed.db");
+// A build that fails or is stopped leaves only its own folder, and removes that.
+let published = false;
+process.on("exit", () => { if (!published) rmSync(PARTIAL, { recursive: true, force: true }); });
+for (const signal of ["SIGINT", "SIGTERM"] as const) process.on(signal, () => process.exit(1));
 
 // Never let the app's default data folder be touched: src/db.ts reads these at import.
-const scratch = join(CACHE, "app-data");
+const scratch = join(PARTIAL, "app-data");
 mkdirSync(scratch, { recursive: true });
 process.env.DECKBUILDER_DATA = scratch;
 process.env.DECKBUILDER_DB = join(scratch, "unused.db");
@@ -68,9 +78,11 @@ function columns(db: DatabaseSync, schema: string, table: string): string[] {
   return (db.prepare(`PRAGMA ${schema}.table_info(${table})`).all() as { name: string }[]).map(c => c.name);
 }
 
-const cards = await cardDatabase(CACHE);
-rmSync(partial(BASE), { recursive: true, force: true });
-mkdirSync(partial(BASE), { recursive: true });
+const cards = await cardDatabase();
+// Building the card database draws random numbers and reusing it does not, so
+// the sequence starts again here: a warm and a cold cache give the same seeds.
+installRandom(0x5eed);
+mkdirSync(BASE, { recursive: true });
 {
   const ro = new DatabaseSync(cards, { readOnly: true });
   await backup(ro, OUT);
@@ -353,16 +365,13 @@ const counts = Object.fromEntries(["users", "decks", "deck_cards", "proposals", 
 db.exec("PRAGMA wal_checkpoint(TRUNCATE); PRAGMA journal_mode = DELETE");
 db.close();
 const info = { users: { owner: 1, empty: sam, sample: jordan }, decks: { najeela, kinnan, caesar, bombadil, stickers, rograkh, sample: demo.deckId }, handles: { owner: "rowan", empty: "sam", sample: "jordan" } };
-writeFileSync(join(partial(BASE), "seed.json"), JSON.stringify(info, null, 2) + "\n");
+writeFileSync(join(BASE, "seed.json"), JSON.stringify(info, null, 2) + "\n");
 
-/** Replaces `dir` with its finished partial build. */
-function publish(dir: string) {
-  rmSync(dir, { recursive: true, force: true });
-  renameSync(partial(dir), dir);
-}
-publish(BASE);
-rmSync(partial(LONG_NOTES), { recursive: true, force: true });
-mkdirSync(partial(LONG_NOTES), { recursive: true });
-await buildLongNotes(BASE, partial(LONG_NOTES));
-publish(LONG_NOTES);
-console.log(JSON.stringify({ seeds: [BASE, LONG_NOTES], counts, seconds: Math.round((performance.now() - started) / 1000) }));
+// The long-note seed reads the unpublished base seed; then the pair goes into place as one.
+mkdirSync(LONG_NOTES, { recursive: true });
+await buildLongNotes(BASE, LONG_NOTES);
+rmSync(scratch, { recursive: true, force: true });
+publish(PARTIAL, TARGET);
+published = true;
+pruneSeeds(basename(TARGET));
+console.log(JSON.stringify({ seeds: TARGET, counts, seconds: Math.round((performance.now() - started) / 1000) }));

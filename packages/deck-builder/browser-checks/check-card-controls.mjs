@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
-import { BROWSER_ARGS, VIEWPORTS, axe, newContext, opt, originArg, scrollUntilVisible, settle, shoot, watchPage } from "./lib/browser.mjs";
+import { BROWSER_ARGS, VIEWPORTS, axe, newContext, opt, originArg, scrollUntilVisible, settle, shoot, watchPage, closeBrowser } from "./lib/browser.mjs";
 
 const origin = originArg("http://127.0.0.1:8871");
 const out = opt("out");
@@ -130,5 +130,5 @@ try {
   await context.close();
   console.log("PASS: card controls (eligibility, permissive wrong-role repair, archived read-only + tag filter, axe).");
 } finally {
-  await browser.close();
+  await closeBrowser(browser);
 }

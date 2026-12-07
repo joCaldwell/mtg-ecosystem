@@ -8,27 +8,12 @@
 // does. The default-cards file is Scryfall's JSONL bulk file, unzipped
 // (https://scryfall.com/docs/api/bulk-data); the Oracle snapshot is a JSON array.
 
-import { createHash } from "node:crypto";
-import { createReadStream, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { createReadStream, existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import { basename } from "node:path";
 import { inputPath } from "../../../../scripts/lib/inputs.ts";
 import type { TokenPrinting } from "../../src/token-catalog.ts";
 import { installSqliteClock } from "./determinism.ts";
-
-const HERE = dirname(fileURLToPath(import.meta.url));
-const SRC = resolve(HERE, "..", "..", "src");
-const LOCK = resolve(HERE, "..", "..", "..", "..", "inputs.lock.json");
-const ORACLE = "oracle-source-f8cb9da28e34b01dbd72504f059e012bda62db7d332acd2e3b43e75570e92738.json";
-const DEFAULT_CARDS = "default-cards-20261010.jsonl";
-/** Related token printings the default-cards pin lacks, as exact Scryfall records. */
-export const RELATED = resolve(HERE, "..", "fixtures", "related-token-printings.json");
-/** Everything the card database is a function of, besides the pins and RELATED. */
-const CODE = [
-  ...["db", "sqlite", "ingest", "json-array", "token-catalog", "prices", "refresh", "scryfall"].map(m => join(SRC, `${m}.ts`)),
-  fileURLToPath(import.meta.url),
-  join(HERE, "determinism.ts"),
-];
+import { CACHE, DEFAULT_CARDS, ORACLE, RELATED, cardDatabasePath, lockedInputs, privateName, publish, pruneCardDatabases } from "./paths.mjs";
 
 interface Pin { sha256: string; origin: string; updatedAt?: string }
 
@@ -36,7 +21,10 @@ interface Pin { sha256: string; origin: string; updatedAt?: string }
 function pinned(name: string, pin: Pin): string {
   try {
     return inputPath(name);
-  } catch {
+  } catch (error) {
+    // scripts/inputs.py input_path: "<name>: missing from <store>" is the only missing-pin error.
+    const said = String((error as { stderr?: unknown }).stderr ?? (error as Error).message);
+    if (!said.includes(`${name}: missing from `)) throw error;
     const how = /^https:\/\/.*\.gz$/.test(pin.origin)
       ? `Download ${pin.origin}, unzip it, then run`
       : `It has no download (${pin.origin}); import its exact bytes (SHA-256 ${pin.sha256}) with`;
@@ -44,15 +32,10 @@ function pinned(name: string, pin: Pin): string {
   }
 }
 
-/** Builds (or reuses) cache/cards-<key>.db under `cacheDir` and returns its path. */
-export async function cardDatabase(cacheDir: string): Promise<string> {
-  const lock = JSON.parse(readFileSync(LOCK, "utf8")).inputs as Record<string, Pin>;
-  const { SCHEMA_VERSION, openDb } = await import("../../src/db.ts");
-  const key = createHash("sha256");
-  for (const part of [lock[ORACLE].sha256, lock[DEFAULT_CARDS].sha256, String(SCHEMA_VERSION)]) key.update(part).update("\0");
-  for (const file of [RELATED, ...CODE]) key.update(readFileSync(file)).update("\0");
-  const name = `cards-${key.digest("hex").slice(0, 16)}.db`;
-  const target = join(cacheDir, name);
+/** Builds (or reuses) this checkout's card database under CACHE (lib/paths.mjs names it) and returns its path. */
+export async function cardDatabase(): Promise<string> {
+  const lock = lockedInputs() as Record<string, Pin>;
+  const target = cardDatabasePath();
   if (existsSync(target)) return target;
 
   const oracle = pinned(ORACLE, lock[ORACLE]);
@@ -69,12 +52,12 @@ export async function cardDatabase(cacheDir: string): Promise<string> {
     for (const id of ids) yield related.get(id)!;
   }
 
+  const { openDb } = await import("../../src/db.ts");
   const { ingestFromFile } = await import("../../src/ingest.ts");
   const { stagePrintings } = await import("../../src/refresh.ts");
   const { jsonLines } = await import("../../src/scryfall.ts");
-  mkdirSync(cacheDir, { recursive: true });
-  const tmp = target + ".partial";
-  for (const ext of ["", "-wal", "-shm"]) rmSync(tmp + ext, { force: true });
+  mkdirSync(CACHE, { recursive: true });
+  const tmp = privateName(target);
   const db = openDb(tmp);
   try {
     installSqliteClock(db as any);
@@ -86,10 +69,14 @@ export async function cardDatabase(cacheDir: string): Promise<string> {
     await stagePrintings(db, jsonLines(createReadStream(printings)) as AsyncIterable<any>, lookup, asOf);
     // Rollback journal, so a read-only reader of the cache leaves no -wal or -shm beside it.
     db.exec("PRAGMA wal_checkpoint(TRUNCATE); PRAGMA journal_mode = DELETE");
-  } finally { db.close(); }
+  } catch (error) {
+    db.close();
+    for (const ext of ["", "-wal", "-shm", "-journal"]) rmSync(tmp + ext, { force: true });
+    throw error;
+  }
+  db.close();
   for (const ext of ["-wal", "-shm"]) rmSync(tmp + ext, { force: true });
-  renameSync(tmp, target);
-  // Only this builder's own earlier outputs are replaced.
-  for (const old of readdirSync(cacheDir)) if (/^cards-[0-9a-f]{16}\.db$/.test(old) && old !== name) rmSync(join(cacheDir, old));
+  publish(tmp, target);
+  pruneCardDatabases(basename(target));
   return target;
 }

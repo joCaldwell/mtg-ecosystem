@@ -4,7 +4,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { resolve, join } from 'node:path';
 import { chromium, firefox } from 'playwright-core';
 import { consentHtml, consentScript } from '../src/consent.ts';
-import { opt, originArg, stubExternal } from './lib/browser.mjs';
+import { opt, originArg, stubExternal, closeBrowser } from './lib/browser.mjs';
 
 const origin = originArg('http://127.0.0.1:8871');
 const out = opt('out') ? resolve(opt('out')) : null;
@@ -133,6 +133,6 @@ for (const [name, engine] of browsers) {
     assert.deepEqual(errors, []);
     await context.close();
     results.push({ browser: name, version: browser.version() });
-  } finally { await browser.close(); }
+  } finally { await closeBrowser(browser); }
 }
 if (out) writeFileSync(join(out, 'report.json'), JSON.stringify({ origin, results }, null, 2) + '\n');
