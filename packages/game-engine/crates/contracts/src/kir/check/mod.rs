@@ -3711,13 +3711,9 @@ impl<'a, 'e> Walk<'a, 'e> {
                     Ok(())
                 }
                 Ref::Target { slot }
-                    if *counter == CounterKind::Lore
-                        && *amount == Quantity::from(1)
-                        && matches!(
-                            self.domain(*slot)?,
-                            TargetDomain::BattlefieldPermanent
-                                | TargetDomain::ControlledBattlefieldPermanent
-                        ) =>
+                    if counter.admitted()
+                        && *amount > Quantity::zero()
+                        && self.domain(*slot)?.is_battlefield_permanent() =>
                 {
                     Ok(())
                 }

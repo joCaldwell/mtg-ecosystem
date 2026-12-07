@@ -33,6 +33,14 @@ impl Quantity {
         }
     }
 
+    /// The value as a `usize`, when it is one.
+    pub fn to_usize(&self) -> Option<usize> {
+        match &self.0 {
+            Small(value) => usize::try_from(*value).ok(),
+            Big(value) => value.to_usize(),
+        }
+    }
+
     pub fn is_negative(&self) -> bool {
         match &self.0 {
             Small(value) => *value < 0,

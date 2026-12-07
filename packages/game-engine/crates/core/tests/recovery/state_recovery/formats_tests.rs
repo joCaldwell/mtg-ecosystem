@@ -25,6 +25,7 @@
 //! A mana child awaiting a color holds the parent credit, an earlier child
 //! credit and the frozen occurrence that caused both matches.
 //! The Saga chapter retains a counter placement receipt and its keyed amount.
+//! The per-counter watcher identifies a unit of a settled entry placement.
 //! The delayed death sample retains its watched battlefield incarnation.
 //! A graveyard cast keeps its original slot and a nonempty pile.
 //! A written mana tap saves an in-progress choice and the settled member receipts.
@@ -35,7 +36,7 @@
 //! Source-grouped damage retains the group's common dealer as an event object.
 //! A delayed step retains the enclosing event object's incarnation.
 use super::*;
-use mtg_contracts::kir::{Atom, Pred};
+use mtg_contracts::kir::{Atom, CounterKind, EventPattern, Pred};
 use mtg_contracts::{canonical, sha256};
 use mtg_core::testkit::formats::*;
 use serde_json::Value;
@@ -43,11 +44,11 @@ use std::collections::BTreeSet;
 
 const OBSERVATION_PIN: (u32, &str) = (
     119,
-    "a41ad84e2e14ef4a1df74be3484a5bf2dfeb332500b88d1adade04d6a619b275",
+    "928ce6069188be7b9b70857c3c440916c5088b3703e61bc7900fa3c923e2eafc",
 );
 const SNAPSHOT_PIN: (u32, &str) = (
     151,
-    "ff3dc95899e9ec47fa256895f430908d4e1cc66439d0107c715ca863fbae3205",
+    "5df0d88bc4b053012a0a1db4941df739b5f074c5672722c8d9aacf612946ad1d",
 );
 const WORK_PIN: (u32, &str) = (
     71,
@@ -1795,6 +1796,62 @@ fn saga_chapter() -> Game {
     panic!("Saga chapter did not reach the stack");
 }
 
+fn per_counter_entry_shape() -> Game {
+    let mut catalog = FixtureCatalog::Witness.get().clone();
+    let mut trigger = catalog
+        .definitions
+        .iter()
+        .find(|definition| definition.name == "The Birth of Meletis")
+        .unwrap()
+        .triggered[0]
+        .clone();
+    trigger.chapter = None;
+    trigger.condition = TriggerCondition::on(EventPattern::CountersPlaced {
+        object: Pred::default(),
+        counter: CounterKind::Lore,
+        placer: None,
+        per_counter: true,
+    });
+    let watcher = catalog
+        .definitions
+        .iter_mut()
+        .find(|definition| definition.name == "Sol Ring")
+        .unwrap();
+    watcher.triggered.push(trigger);
+    watcher.source_labels = None;
+    watcher.capabilities = watcher.requirements();
+    let prepared = Board::new(catalog, "formats-per-counter-entry")
+        .step(TurnStep::PrecombatMain)
+        .permanent_or_hand("The Birth of Meletis", 0, 0, true)
+        .permanent_or_hand("Plains", 0, 0, false)
+        .permanent_or_hand("Plains", 0, 0, false)
+        .permanent_or_hand("Sol Ring", 0, 0, false)
+        .empty_libraries()
+        .prepare();
+    let mut game = Game::new(prepared);
+    Driver::cast(&mut game, CardId(0));
+    Driver::pay(&mut game, &[1, 2]);
+    for _ in 0..8 {
+        let decision = Driver::request(&mut game, u64::MAX);
+        if decision.reason == Reason::OrderTriggers {
+            assert!(game.state.rules.pending_triggers.iter().any(|trigger| {
+                matches!(
+                    trigger.witness,
+                    TriggerEventWitness::CounterChanged {
+                        ordinal: Some(0),
+                        ..
+                    }
+                )
+            }));
+            assert_restorable(&game);
+            return game;
+        }
+        assert_eq!(decision.reason, Reason::Priority);
+        Driver::pass(&mut game);
+    }
+    panic!("entry did not produce its per-counter trigger");
+}
+
 /// CR 606.4, 733.1: a loyalty ability on the stack, whose source facts
 /// carry the planeswalker's loyalty counters as captured at activation. The
 /// planeswalker is a synthetic retype of Darksteel Relic with loyalty 3 and
@@ -3134,6 +3191,7 @@ fn snapshot_shape_fingerprint_is_pinned_to_snapshot_version() {
         .chain(written_mana_tap_shapes())
         .chain(activation_condition_shapes())
         .chain(suspended_mana_replacements())
+        .chain(std::iter::once_with(per_counter_entry_shape))
         .chain(Vec::from(repeatable_cost_shapes()))
         .chain(Vec::from(targetless_cost_shapes()))
         .chain(Vec::from(super::kernel_control_tests::suspended_votes()))

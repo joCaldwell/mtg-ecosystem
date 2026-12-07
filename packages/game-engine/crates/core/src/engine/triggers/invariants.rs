@@ -473,9 +473,11 @@ fn validate_trigger_branch(
             member,
             change,
             holder,
+            ordinal,
         } => {
             txn.validate_fact_identity(holder)?;
             holder.zone == Zone::Battlefield
+                && ordinal.is_some() == pattern.matches_each_counter_placed()
                 && matches!(change.holder, CounterHolder::Permanent { object, controller }
                         if object == holder.object && controller.0 < 4
                             && (change.current > change.previous || controller == holder.controller))
@@ -1285,6 +1287,7 @@ fn check_trigger_occurrence(
                 member,
                 change,
                 holder,
+                ordinal,
             },
         ) => {
             member.occurrence == *id
@@ -1294,7 +1297,8 @@ fn check_trigger_occurrence(
                         txn.history_member_matches(member, player, |fact| {
                             matches!(fact, HistoryFact::CountersPlaced {
                                 change: recorded, holder: Some(facts), ..
-                            } if recorded == change && facts == holder)
+                            } if recorded == change && facts == holder
+                                && ordinal.is_none_or(|unit| Quantity::from(i64::from(unit)) < recorded.delta()))
                         })
                     }))
         }
@@ -1366,9 +1370,16 @@ fn validate_trigger_occurrence<'a>(
     let subject = witness.subject();
     let occurrence_subject = match witness {
         // CR 122.6–7: settlement reports one balance change per holder and kind.
-        TriggerEventWitness::CounterChanged { change, holder, .. } => Some(
-            TriggerSubject::Counter(holder.object, change.counter.clone()),
-        ),
+        TriggerEventWitness::CounterChanged {
+            change,
+            holder,
+            ordinal,
+            ..
+        } => Some(TriggerSubject::Counter(
+            holder.object,
+            change.counter.clone(),
+            *ordinal,
+        )),
         _ => match witness.block_pair() {
             Some(pair) => Some(TriggerSubject::BlockPair(pair)),
             None => subject.map(TriggerSubject::Object),
@@ -1417,8 +1428,8 @@ fn validate_trigger_occurrence<'a>(
     }) {
         return Err("snapshot duplicate trigger occurrence".into());
     }
-    // CR 603.2c: collection can see several views of one member. A member
-    // supplied by a witness can refuse a duplicate here, never distinguish it.
+    // CR 603.2c: collapse alternate views of a member. Counter units remain
+    // distinct only by the ordinal proved against their placement receipt.
     let single = witness.committed_member(|| retained_movement_member(txn, event, witness));
     let group = match witness {
         TriggerEventWitness::Grouped { members, .. } => members.as_slice(),
