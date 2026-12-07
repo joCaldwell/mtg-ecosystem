@@ -170,6 +170,9 @@ fn continuous_kind(
         SetExpr::One {
             object: Ref::AttachedTo,
         } => txn.source_host(entry)?.into_iter().collect(),
+        // CR 603.7c, 611.2c: fix the layer-2 recipient from the delayed
+        // invocation's live captured incarnation as the effect begins.
+        SetExpr::Captured {} => txn.resolution_capture_members(frame)?,
         SetExpr::Matching { zone, filter } => txn.kernel_set(frame, zone, filter)?.0,
         // CR 608.2b: only the announced objects still legal.
         SetExpr::Targets { slots } => slots

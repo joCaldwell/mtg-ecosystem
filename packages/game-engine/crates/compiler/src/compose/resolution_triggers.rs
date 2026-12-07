@@ -76,6 +76,7 @@ pub(crate) fn delayed(
     scope.captured_result = capture_from;
     let capture_operand = match child {
         ast::Effect::Destroy(destroy) => Some(destroy.what.as_ref()),
+        ast::Effect::GainControl(control) => Some(control.what.as_ref()),
         ast::Effect::Damage(damage) => match damage.to.as_ref() {
             ast::DamageTarget::Object(to) => Some(to.r#ref.as_ref()),
             _ => None,
