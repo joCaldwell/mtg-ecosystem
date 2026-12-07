@@ -48,7 +48,7 @@ fn placements(
     g: &Game,
     object: ObjectId,
     kind: &CounterKind,
-) -> Vec<(Quantity, Option<PlayerId>, String)> {
+) -> Vec<(Quantity, Vec<PlayerId>, String)> {
     g.state
         .rules
         .history
@@ -64,7 +64,7 @@ fn placements(
             .then(|| {
                 (
                     change.delta(),
-                    change.placed_by,
+                    change.placed_by.clone(),
                     serde_json::to_value(route)
                         .unwrap()
                         .as_str()
@@ -211,7 +211,7 @@ fn quill_pays_blood_counts_blood_and_removes_blood_from_the_source() {
     settle(&mut g);
     assert_eq!(
         placements(&g, quill, &blood),
-        [(1.into(), Some(PlayerId(0)), "cost".into())]
+        [(1.into(), vec![PlayerId(0)], "cost".into())]
     );
     assert_eq!(life(&g, 0), plus(&before, -1));
     assert_eq!(hand_size(&g, 0), 1);
@@ -281,7 +281,7 @@ fn activated_cost_binds_a_controlled_creature_after_targets_and_mana() {
         assert_eq!(zone(&g, 1), Some(Zone::Graveyard { owner: PlayerId(0) }));
         assert_eq!(
             placements(&g, elves, &CounterKind::MinusOneMinusOne),
-            [(1.into(), Some(PlayerId(0)), "cost".into())]
+            [(1.into(), vec![PlayerId(0)], "cost".into())]
         );
         if name == "Wandering Mage" {
             let mut expected_life = g.state.rules.players[1].life.clone();
@@ -411,7 +411,7 @@ fn pyrrhic_strike_declines_or_pays_and_season_sees_the_modified_cost() {
         settle(&mut g);
         let result = placements(&g, dreadmaw, &CounterKind::MinusOneMinusOne);
         if mask == 3 {
-            assert_eq!(result, [(2.into(), Some(PlayerId(0)), "cost".into())]);
+            assert_eq!(result, [(2.into(), vec![PlayerId(0)], "cost".into())]);
         } else {
             assert!(result.is_empty());
         }
@@ -625,35 +625,38 @@ fn losing_the_both_mode_target_during_announcement_reverses_the_paid_intent() {
     assert_recoverable((&g).into());
 }
 
+/// Checked stand-in for the creature placement part of Winding
+/// Constrictor. Its printed player-counter rule remains fenced.
+pub(crate) fn add_creature_counter_replacement(catalog: &mut Catalog) {
+    let mtg_compiler::CompileResult::Lowered { definition } = mtg_witness::compile_pinned(VIZIER)
+    else {
+        panic!("Vizier failed to lower")
+    };
+    let mut replacement = definition.static_abilities[0].clone();
+    let StaticEffect::Rule {
+        rule: StaticRule::ModifyQuantity { change, .. },
+        ..
+    } = &mut replacement.effect
+    else {
+        panic!("missing quantity rule")
+    };
+    *change = QuantityModification::Add { amount: 1.into() };
+    let ring = catalog
+        .definitions
+        .iter_mut()
+        .find(|d| d.name == "Sol Ring")
+        .unwrap();
+    ring.static_abilities.push(replacement);
+    ring.source_labels = None;
+    ring.capabilities = ring.requirements();
+}
+
 #[test]
 fn puncture_bolt_stops_at_zero_or_applies_in_the_affected_controllers_order() {
     for add_first in [None, Some(false), Some(true)] {
         let mut catalog = FixtureCatalog::Witness.get().clone();
         if add_first.is_some() {
-            // Winding Constrictor's creature placement rule expressed in
-            // the checked subset. Its printed player-counter rule remains fenced.
-            let mtg_compiler::CompileResult::Lowered { definition } =
-                mtg_witness::compile_pinned(VIZIER)
-            else {
-                panic!("Vizier failed to lower")
-            };
-            let mut replacement = definition.static_abilities[0].clone();
-            let StaticEffect::Rule {
-                rule: StaticRule::ModifyQuantity { change, .. },
-                ..
-            } = &mut replacement.effect
-            else {
-                panic!("missing quantity rule")
-            };
-            *change = QuantityModification::Add { amount: 1.into() };
-            let ring = catalog
-                .definitions
-                .iter_mut()
-                .find(|d| d.name == "Sol Ring")
-                .unwrap();
-            ring.static_abilities.push(replacement);
-            ring.source_labels = None;
-            ring.capabilities = ring.requirements();
+            add_creature_counter_replacement(&mut catalog);
         }
         let mut g = Game::new(
             board_with_catalog(&[(BOLT, None), (VIZIER, None)], catalog)
@@ -700,7 +703,7 @@ fn puncture_bolt_stops_at_zero_or_applies_in_the_affected_controllers_order() {
         if add_first == Some(true) {
             assert_eq!(
                 change,
-                [(1.into(), Some(PlayerId(0)), "instruction".into())]
+                [(1.into(), vec![PlayerId(0)], "instruction".into())]
             );
         } else {
             assert!(change.is_empty());

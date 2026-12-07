@@ -585,6 +585,7 @@ fn collect_triggers(
                 txn.collect_trigger_witness(
                     Some(ActualTriggerContext {
                         prior: before,
+                        occurrence,
                         members,
                         all: actuals,
                         public_order,
