@@ -183,7 +183,9 @@ all content (D19). Production releases an explicit owner-verified SHA on `releas
 Build from root: `docker build -f packages/deck-builder/Dockerfile -t deck-builder .`
 (`node:26-slim`, Vite build, `node ../multiverse/src/server.ts`, prod deps only,
 `HEALTHCHECK` `/api/health:8787`). `.dockerignore` allowlists runtime/SDK inputs
-only (no `.env`, DBs, tokens, caches, tests, `.git`); final-image checks verify SDK
+only (no `.env`, DBs, tokens, caches, tests, `.git`); qualified SDK and generated
+manifests are prepared first through their owning procedures (the image never
+generates them); final-image checks verify SDK
 hashes and public imports. Verify the actual image before promotion.
 
 Image defaults to `USER node`; Railway requires `RAILWAY_RUN_UID=0` for root-owned
@@ -246,8 +248,9 @@ Code-only rollback requires equal schema versions (`assertOurs` rejects newer
 schema; no down migrations). Redeploy prior good deployment (dashboard or
 `railway redeploy --environment production --service deck-builder --yes`, not
 `--from-source` for bad source) and recheck ID/health. `railway down` halts instance
-keeping volume; never delete service, project, volume or bucket. Data rollback loses
-later writes; platform rollback never rewinds SQLite; don't casually force-reset
+keeping volume; never delete service, project, volume or bucket. A data rollback
+(maintenance mode, pre-change backup, compatible code) loses later writes, which
+must be reconciled; platform rollback never rewinds SQLite; don't casually force-reset
 `release`.
 
 **Never restore the pre-claim production snapshot.** `backups/deck-builder-2026-10-25.db`
@@ -280,9 +283,11 @@ railway redeploy --environment production --service deck-builder --yes
 
 Never reset `auth_id`, re-enable claims or reuse production's code in staging. A
 staging restore of a claimed owner signs in with the same Discord identity under
-staging's origin/secret (provider tokens are non-portable across secrets). For an
+staging's origin/secret (provider tokens are non-portable across secrets, so never copy staging credentials
+back). For an
 approved **staging-only** unclaimed restore, generate fresh ≥32-char
 `claim-code-staging`, set sealed, redeploy, claim, delete variable and redeploy.
+Never use this as a routine production step.
 
 Rotation: personal tokens — create new, update client, verify `start_session`,
 revoke old. Discord — set sealed secret in **both** environments and redeploy both.
@@ -304,7 +309,7 @@ railway environment edit --project 2c9c40a2-4b69-4d5e-a2c4-188a6f5894b8 --enviro
 JSON
 ```
 
-Deploy branch, wait for `SUCCESS` and confirm `/api/health` says `maintenance`
+Deploy branch, wait for that exact deployment's `SUCCESS` and confirm `/api/health` says `maintenance`
 (never old-image rollback; inspect instances via `railway api` before SSH). Pull
 from production **bucket** (never live file): back up as UID 1000, fetch (verifies
 post-claim, never overwrites), upload and restore:
@@ -318,8 +323,10 @@ railway ssh --project 2c9c40a2-4b69-4d5e-a2c4-188a6f5894b8 --environment staging
 
 Pass `--key backups/...` for a specific snapshot. Verify counts, owner IDs, schema
 and `PRAGMA foreign_key_check` read-only. Restore normal start command, deploy,
-verify health + UID 1000 in `/proc/1/status` (delete uploaded restore file; update
-OAuth redirects if origin changed):
+verify health + UID 1000 in `/proc/1/status`. Restore as node so the database and
+sidecars stay service-writable; if Node ever ran as root, repair ownership first.
+Delete the uploaded restore file; a different origin needs provider redirects and
+OAuth reconnects:
 
 ```sh
 railway environment edit --project 2c9c40a2-4b69-4d5e-a2c4-188a6f5894b8 --environment staging --json <<'JSON'
@@ -345,7 +352,7 @@ in hosted Settings → Agent connection, save to a mode 0600 file (e.g.
 `~/.config/deck-builder/hosted-smoke-token`), read inside MCP process (never
 argv/chat/logs/PRs), verify `start_session` principal/roster, then revoke token and
 delete file. Never create/borrow sessions, call `internalAdapter.createSession`,
-sign cookies with `BETTER_AUTH_SECRET` or add impersonation.
+sign cookies with `BETTER_AUTH_SECRET` or add impersonation; there is no emergency admin credential CLI.
 
 ## Independent monthly backup copy (owner action)
 
@@ -364,8 +371,9 @@ monthly copies.
 
 Explicit owner action only (never agent task or dev side effect). Pick one reviewed
 SHA after staging checks, schema/migration/content review, refresh/store checks and
-owner session/SSE smoke. Take a pre-promotion snapshot (below), push that SHA to
-`release` (never push whatever `main` names), wait for `SUCCESS`, verify
+owner session/SSE smoke. Immediately before promotion take a pre-promotion snapshot
+(below), push that SHA to `release` (never push whatever `main` names), wait for
+that exact deployment's `SUCCESS` (a build upload is not success), verify
 health/schema, owner roster, jobs and backups. Protect `release` against unreviewed
 updates, deletion and force pushes with owner bypass (or record plan limits).
 

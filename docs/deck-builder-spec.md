@@ -136,7 +136,8 @@ deletes, edits or rulings, and pending proposals leave Inbox.
 deck recording its parent (`compare_decks` default); copies diverge, and owners may
 set/clear parent. No snapshots or DAG. Cross-owner forks follow §18.4 (copying only
 permitted list/slots/brief fields, never tags, memories, ownership evidence, power
-data, proposals, playtest state or log history).
+data, proposals, playtest state or log history); card history never crosses the
+owner boundary.
 
 ### 5.4 Slots, tags and the maybe list
 
@@ -341,7 +342,7 @@ Compatibility).
 
 | Group | Tools |
 | --- | --- |
-| Orient | `start_session`, `player_stats` (Paper only) |
+| Orient | `start_session` (playbook, profile, global memories, roster, focus, unreviewed count, budget), `player_stats` (Paper only) |
 | Read | `get_deck` (`sections`), `compare_decks`, `compare_deck_sources` (§10.6), `list_proposals`, `search_cards` (§4.2), `get_cards`, `list_decisions`, `search_memories`, `export_deck` (§12) |
 | Write freely | `create_deck`, `rename_deck`, `delete_deck`, `fork_deck`, `edit_cards` (Theorycrafted), `define_slots`, `file_cards`, `record_ownership` (§10.6), `shortlist_cards`, `remember`, `revise_memory`, `mark_decisions_reviewed`, `assess_deck_power` |
 | Propose | `propose_changes`, `propose_brief_edit`, `propose_profile_edit`, `propose_power_target`, `propose_document_changes` (§10.6), `revise_proposal` |
@@ -378,8 +379,8 @@ checks; prior payloads/decisions stay immutable.
 
 `src/mcp/playbook.ts` owns runtime agent rules; the optional
 [method skill](../packages/deck-builder/skill/commander-deck-building/SKILL.md) adds
-method. Server instructions stay ≤512 chars and direct clients to `start_session`.
-Validation lives below tools, never solely in prompts.
+method. Server instructions stay ≤512 chars and direct clients to `start_session`,
+which returns the full playbook. Validation lives below tools, never solely in prompts.
 
 ### 10.5 Linting what agents write
 
@@ -490,7 +491,7 @@ tenant tables share one SQLite file; every personal root carries principal owner
 inherited by children. Deck names are case-insensitively unique per user; profiles,
 settings, focus and playtest sessions are per principal. Deleted users cannot sign in.
 
-User 1 is the seeded, initially unclaimed owner/admin, linked transactionally via an
+User 1 is the seeded, initially unclaimed owner/admin, linked transactionally only via an
 explicit timing-safe claim code while `auth_id IS NULL`. Unset disables claims;
 wrong/spent codes grant nothing; success disables the code and logs secret-free
 removal steps. Other signups need an unused invite unless invites are off;
@@ -642,7 +643,8 @@ proposals, playtest state or log entries — into a private Theorycrafted deck w
 one source-naming log entry and snapshotted `parent_owner_handle`, `parent_slug` and
 `parent_name` (never the other user's ID), surviving privacy changes, renames and
 deletion (`deleted_account/a deleted deck`). `compareDecks` accepts `{ slug }`
-(name/slug without ID/revision) and compares against viewable parents.
+(name/slug without ID/revision); a cross-owner fork compares against its parent while
+viewable and says so otherwise.
 
 ### 18.5 Pages
 
