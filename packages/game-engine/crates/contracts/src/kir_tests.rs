@@ -4291,6 +4291,55 @@ fn token_copies_of_the_source_admit_battlefield_abilities_only() {
     }
 }
 
+/// CR 111.2, 115.1: an announced player, any player or an opponent,
+/// creates tokens it owns and controls. A target slot that names an object
+/// fails the type check, and a copy stays its ability controller's alone.
+#[test]
+fn an_announced_player_creates_tokens() {
+    let treasures = |controller| {
+        Node::Do(Verb::CreateTokens {
+            controller,
+            count: Amount::fixed(2),
+            token: TokenSpec::Predefined {
+                kind: serde_json::from_value(serde_json::json!("treasure")).unwrap(),
+            },
+            tapped: false,
+        })
+    };
+    for domain in [TargetDomain::AnyPlayer, TargetDomain::OpponentPlayer] {
+        let targets = [TargetSpec::new(0, "line:0:1", domain)];
+        let requirements = check(&treasures(PlayerExpr::target(0)), &spell(&targets)).unwrap();
+        assert!(
+            requirements
+                .capabilities
+                .contains(&Capability::PredefinedArtifactTokensV1)
+        );
+    }
+    let creature = creature_target();
+    assert_eq!(
+        check(&treasures(PlayerExpr::target(0)), &spell(&creature)),
+        Err(KirError::Type("player is a Object".into()))
+    );
+    let opponent = [TargetSpec::new(0, "line:0:1", TargetDomain::OpponentPlayer)];
+    let copy = Node::Do(Verb::CreateTokens {
+        controller: PlayerExpr::target(0),
+        count: Amount::fixed(1),
+        token: TokenSpec::Copy {
+            original: Ref::Source,
+        },
+        tapped: false,
+    });
+    let activated = Env {
+        context: Context::Activated,
+        source_zone: crate::FunctioningZone::Battlefield,
+        ..spell(&opponent)
+    };
+    assert_eq!(
+        check(&copy, &activated),
+        Err(KirError::Unaudited("token copy controller".into()))
+    );
+}
+
 /// CR 608.2c, 111.1: a token recipe is read at its exact node address, and
 /// only through nodes that perform their child at most once per resolution.
 /// A noncreature Treasure under `Optional` or `If` is addressable; a path
