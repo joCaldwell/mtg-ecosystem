@@ -4072,9 +4072,29 @@ fn object_choices_admit_token_copies_and_live_result_attachments() {
             .contains(&Capability::ResolutionObjectChoiceV1)
     );
     assert_eq!(requirements.capabilities, node_capabilities(&populate));
-    // A nontoken original is not proved to have only copiable token values.
+    let copies = |node: &Node| {
+        let mut out = BTreeSet::new();
+        crate::kir::copy_capabilities(&[], node, &mut out);
+        out
+    };
+    assert!(copies(&populate).is_empty());
+    // CR 707.2: a chosen nontoken permanent is copied too, and needs the
+    // wider capability beside populate's.
+    let permanent = choose(controlled(false), copy.clone());
+    check(&permanent, &triggered).unwrap();
+    assert_eq!(
+        copies(&permanent),
+        BTreeSet::from([Capability::PermanentCopyTokensV1])
+    );
+    // An object chosen outside the battlefield is not a permanent.
+    let graveyard = SetExpr::Matching {
+        zone: ZoneExpr::Graveyard {
+            of: PlayerExpr::you(Context::Triggered),
+        },
+        filter: Pred(vec![]),
+    };
     assert!(matches!(
-        check(&choose(controlled(false), copy), &triggered),
+        check(&choose(graveyard, copy), &triggered),
         Err(KirError::Unaudited(_))
     ));
 

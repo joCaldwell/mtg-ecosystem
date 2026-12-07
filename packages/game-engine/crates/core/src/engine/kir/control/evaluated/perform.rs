@@ -492,31 +492,20 @@ pub(super) fn perform_tokens(
         amount: Some(Quantity::zero()),
         ..StepResult::default()
     };
-    // CR 111.1, 608.2b, 707.2: a copy reads its original as the
-    // step is performed; an original that left is not copied. The
-    // checker admits a copy for its one controller only.
+    // CR 111.1, 608.2b, 707.2: a copy reads its original as the step is
+    // performed; an original that left, or a target that became illegal,
+    // is not copied. The checker admits a copy for its one controller only.
     let spec = match token {
         mtg_contracts::kir::TokenSpec::Copy { original } => {
-            let [(controller, _)] = quantities.as_slice() else {
+            if quantities.len() != 1 {
                 return Err("token copy names one creator".into());
-            };
+            }
             match txn.evaluated_object(task, original)? {
-                Resolved::Present(original)
-                    if txn.is_controlled_token(*controller, original)? =>
-                {
+                Resolved::Present(original) if txn.is_battlefield_object(original) => {
                     TokenCreationSpec::Copy { original }
                 }
-                // CR 400.7, 608.2b: an original that left, or a target
-                // that became illegal, is not copied.
-                Resolved::Present(original) if !txn.is_battlefield_object(original) => {
+                Resolved::Present(_) | Resolved::Absent(_) => {
                     return txn.complete_evaluated(task, None, [empty]);
-                }
-                Resolved::Absent(_) => return txn.complete_evaluated(task, None, [empty]),
-                // Any face of a present token is copied (CR 707.8a), so a
-                // present original the checker admitted is always a token
-                // its creator controls.
-                Resolved::Present(_) => {
-                    return Err("token copy original is not a token its creator controls".into());
                 }
             }
         }

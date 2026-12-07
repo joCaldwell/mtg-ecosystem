@@ -248,6 +248,7 @@ pub fn surface_tiers(capability: Capability) -> Tiers {
         | C::ActivatedSourceKeywordGrantV1
         | C::FightV1
         | C::PopulateV1
+        | C::PermanentCopyTokensV1
         | C::FlankingV1
         | C::SourceRelativePowerTargetV1
         | C::PlayerCountersV1
