@@ -595,6 +595,7 @@ mod tests {
         let shared = find["groupConstraints"][0].clone();
         for constraints in [
             json!([{"constraint": "shared-value", "characteristic": "creature-type"}]),
+            json!([{"constraint": "pairwise-different", "property": "power"}]),
             json!([shared.clone(), shared]),
         ] {
             let mut changed = find.clone();

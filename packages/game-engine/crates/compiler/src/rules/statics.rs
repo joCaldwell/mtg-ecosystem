@@ -3132,8 +3132,21 @@ fn one(count: &ast::Amount) -> bool {
 }
 
 #[cfg(test)]
-mod damage_recipient_tests {
+mod tests {
     use super::*;
+
+    #[test]
+    fn cda_rejects_distinct_power_before_layer_seven() {
+        let amount = serde_json::from_value(serde_json::json!({
+            "amount": "distinct-count",
+            "characteristic": "power",
+            "among": {"ref": "each", "filter": {"types": ["creature"]}},
+        }))
+        .unwrap();
+        let failure = cda_value(&amount).unwrap_err();
+        assert_eq!(failure.path, "static");
+        assert_eq!(failure.reason, "static:cda-pt:distinct:power");
+    }
 
     #[test]
     fn whole_event_damage_permanent_scope_needs_a_supported_type() {

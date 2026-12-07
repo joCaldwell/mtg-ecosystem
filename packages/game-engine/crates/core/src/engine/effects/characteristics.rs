@@ -314,6 +314,9 @@ fn characteristic_amount(
                             .filter(|color| **color != Color::C)
                             .map(|color| format!("{color:?}")),
                     ),
+                    D::Power => {
+                        return Err("distinct power requires a layer-7 condition read".into());
+                    }
                 }
             }
             let card_types = types.iter().filter(|counted| **counted).count();

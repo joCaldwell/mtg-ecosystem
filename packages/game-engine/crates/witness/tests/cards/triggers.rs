@@ -35,6 +35,7 @@ mod grouped_damage_source;
 mod grouped_members;
 mod intervening_counters;
 mod intervening_departures;
+mod intervening_distinct_power;
 mod intervening_history;
 mod intervening_reads;
 mod keyword_triggers;

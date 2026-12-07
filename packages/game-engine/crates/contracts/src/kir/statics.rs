@@ -1055,15 +1055,23 @@ pub(super) fn cda_amount(amount: &Amount) -> bool {
                 && !colors.is_empty()
                 && colors.iter().all(|c| *c != Color::C)
         }
-        Amount::Distinct { set, .. } => {
-            matches!(set, SetExpr::Matching { zone, .. } if !zone.hidden()) && cda_set(set)
-        }
+        Amount::Distinct {
+            set,
+            characteristic:
+                DistinctCharacteristic::CardType
+                | DistinctCharacteristic::BasicLandType
+                | DistinctCharacteristic::Color,
+        } => matches!(set, SetExpr::Matching { zone, .. } if !zone.hidden()) && cda_set(set),
         Amount::CountPlayers { .. }
         | Amount::History { .. }
         | Amount::Var { .. }
         | Amount::StatOf { .. }
         | Amount::CountersOn { .. }
         | Amount::Total { .. }
+        | Amount::Distinct {
+            characteristic: DistinctCharacteristic::Power,
+            ..
+        }
         | Amount::Greatest { .. }
         | Amount::LifeOf { .. }
         | Amount::PlayerCounters { .. }

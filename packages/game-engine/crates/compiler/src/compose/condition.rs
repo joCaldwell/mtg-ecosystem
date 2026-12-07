@@ -428,7 +428,8 @@ fn lower_clause(
                 value: 1.into(),
             }
         }
-        // CR 201.2: "if you control N or more [filter] with the same name".
+        // CR 201.2, 208.3, 613.4: a controlled group can share one name
+        // or represent distinct values of current creature power.
         C::ControlsSubset(subset) => {
             let ast::ConditionControlsSubset {
                 who,
@@ -437,22 +438,41 @@ fn lower_clause(
                 group_constraints,
             } = subset.as_ref();
             let who = player(site, &format!("{path}/who"), who)?;
-            let [ast::GroupConstraint::SharedValue(shared)] = group_constraints.as_slice() else {
-                return Err(reject("controls_subset"));
-            };
-            let ast::GroupConstraintSharedValue { characteristic } = shared.as_ref();
-            let n = fixed(minimum).filter(|n| *n >= 1);
-            require(
-                site,
-                who == site.you && *characteristic == ast::SharedCharacteristic::Name,
-                "controls_subset",
-            )?;
-            Cond::Measured {
-                measure: kir::Measure::SharedName {
-                    filter: board_pred(site, of, Some(who))?,
-                },
-                cmp: Cmp::AtLeast,
-                value: n.ok_or_else(|| reject("controls_subset"))?.into(),
+            require(site, who == site.you, "controls_subset")?;
+            let minimum = fixed(minimum)
+                .filter(|n| *n >= 1)
+                .ok_or_else(|| reject("controls_subset"))?;
+            match group_constraints.as_slice() {
+                [ast::GroupConstraint::SharedValue(shared)]
+                    if shared.characteristic == ast::SharedCharacteristic::Name =>
+                {
+                    Cond::Measured {
+                        measure: kir::Measure::SharedName {
+                            filter: board_pred(site, of, Some(who))?,
+                        },
+                        cmp: Cmp::AtLeast,
+                        value: minimum.into(),
+                    }
+                }
+                [ast::GroupConstraint::PairwiseDifferent(distinct)]
+                    if distinct.property
+                        == ast::GroupConstraintPairwiseDifferentProperty::Power =>
+                {
+                    require(
+                        site,
+                        site.at != ReadAt::Resolution,
+                        "distinct_power:resolution_site",
+                    )?;
+                    Cond::Compare {
+                        left: kir::Amount::Distinct {
+                            set: kir::SetExpr::battlefield(board_pred(site, of, Some(who))?),
+                            characteristic: kir::DistinctCharacteristic::Power,
+                        },
+                        cmp: Cmp::AtLeast,
+                        right: kir::Amount::fixed(minimum),
+                    }
+                }
+                _ => return Err(reject("controls_subset")),
             }
         }
         // CR 400.7, 608.2h: "if it was a [filter]" / "if it's a [card

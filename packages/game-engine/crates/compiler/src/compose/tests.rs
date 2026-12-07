@@ -158,6 +158,46 @@ fn lower_current<'a>(fixture: impl Into<Fixture<'a>>) -> Result<Definition, Fail
     lower(accepted_manifest(CURRENT).unwrap(), fixture)
 }
 
+#[test]
+fn distinct_power_stays_at_the_intervening_condition() {
+    const WARDENS: &str =
+        include_str!("../../../../tests/fixtures/cards/0604ed6c-a85f-41da-a163-0c414e57d133.json");
+    const LEINORE: &str =
+        include_str!("../../../../tests/fixtures/cards/cd47eedd-57cb-460d-b339-4785f63a5475.json");
+    const ATLAS: &str =
+        include_str!("../../../../tests/fixtures/cards/cb923c4d-1d2e-4039-90bb-72d1981b9738.json");
+    let constraints = |constraint| {
+        edit_source(WARDENS, |row| {
+            let face = &mut row["faces"][0]["result"];
+            face["abilities"][1]["condition"]["groupConstraints"] = json!([constraint]);
+            face["lines"][1]["ability"] = face["abilities"][1].clone();
+        })
+    };
+    for constraint in [
+        json!({"constraint": "pairwise-different", "property": "mana-value"}),
+        json!({"constraint": "pairwise-different", "property": "controller"}),
+        json!({"constraint": "shared-value", "characteristic": "creature-type"}),
+    ] {
+        let failure = lower_current(&constraints(constraint)).unwrap_err();
+        assert_eq!(failure.path, "abilities.condition", "{failure:?}");
+        assert!(failure.reason.contains("controls_subset"), "{failure:?}");
+    }
+    let definition = lower_current(ATLAS).unwrap();
+    assert!(matches!(
+        definition.activated[0]
+            .restriction
+            .as_ref()
+            .and_then(|restriction| restriction.condition.as_ref()),
+        Some(kir::Cond::Measured {
+            measure: kir::Measure::SharedName { .. },
+            ..
+        })
+    ));
+    let failure = lower_current(LEINORE).unwrap_err();
+    assert_eq!(failure.path, "compose.control");
+    assert_eq!(failure.reason, "condition:distinct_power:resolution_site");
+}
+
 const GROUPED_MEMBERS_CARDS: [&str; 2] = [
     include_str!("../../../../tests/fixtures/cards/9f2f12cc-0adb-482d-bbce-05e4ce8850c4.json"),
     include_str!("../../../../tests/fixtures/cards/c598d97f-fec6-4238-8eed-8051e9541d31.json"),
